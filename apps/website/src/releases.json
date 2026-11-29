@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.24.2",
+    "name": "BitSpring 0.24.2",
+    "date": "2026-11-29T17:37:10Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.24.2",
+    "notes": "- **Far less memory with a large library.** The Tracks tab, the album grid and the queue drew every row of the library, whether it was on screen or not, and that memory stayed taken while the player sat idle (issue #48). Now only what is on screen is drawn. Measured on Windows with 30,000 tracks, the whole app at rest: 6 GB before, 229 MB now. The lists scroll as before.\n- The numbers of a long queue no longer run into the track names."
+  },
+  {
     "version": "0.24.1",
     "name": "BitSpring 0.24.1",
     "date": "2026-11-26T11:16:31Z",
