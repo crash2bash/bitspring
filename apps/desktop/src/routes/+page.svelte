@@ -30,6 +30,7 @@
   import { fitRow } from "$lib/fitRow";
   import { startGamepad } from "$lib/gamepad";
   import { nextRepeat, shuffledOrder, straightOrder, type Repeat } from "$lib/playOrder";
+  import { framed, onScrollOrResize, pitchOf, rowsInSight } from "$lib/inSight";
 
   // --- persisted preferences (per machine) ---
   function load<T>(key: string, fallback: T): T {
@@ -508,6 +509,58 @@
     now = null;
   }
 
+  // ---- a long queue is drawn through a window (see inSight.ts) ---------------------------------
+  // "Play" on a row of the Tracks tab puts the whole library in the queue, and on a desktop
+  // the queue is on screen all the time. Drawn whole, each entry cost some 20 KB (measured:
+  // 30,000 tracks, 620 MB), whatever screen was open, until the queue was cleared. Only the
+  // entries in sight are drawn, with a few more on either side; two empty ones hold the height
+  // of the rest. A short queue is drawn whole.
+  const Q_WINDOW_FROM = 200;
+  /** Entries drawn beyond each edge of the screen, and the step the window moves by. */
+  const Q_MARGIN = 40;
+  const Q_STEP = 20;
+  let queueEl = $state<HTMLOListElement>();
+  let qHeight = $state(33);
+  let qSpan = $state({ from: 0, to: 3 * Q_MARGIN });
+  let qWindowed = $derived(queue.length > Q_WINDOW_FROM);
+  let qFrom = $derived(qWindowed ? Math.max(0, Math.min(qSpan.from, queue.length - Q_STEP)) : 0);
+  let qTo = $derived(qWindowed ? Math.min(Math.max(qSpan.to, qFrom + Q_STEP), queue.length) : queue.length);
+  let qDrawn = $derived(qWindowed ? queue.slice(qFrom, qTo) : queue);
+
+  /** Move the queue's window to the entries that are on screen now. */
+  function placeQueue() {
+    if (!queueEl || !qWindowed) return;
+    // (The list scrolls within itself: its first entry starts that far above its own top.)
+    const sight = rowsInSight(queueEl.getBoundingClientRect().top - queueEl.scrollTop, qHeight, Q_MARGIN, Q_STEP);
+    if (sight.from !== qSpan.from || sight.to !== qSpan.to) qSpan = sight;
+  }
+  const placeQueueSoon = framed(placeQueue);
+
+  $effect(() => {
+    if (!qWindowed) return;
+    const stop = onScrollOrResize(placeQueueSoon);
+    return () => {
+      stop();
+      placeQueueSoon.cancel();
+    };
+  });
+
+  // The queue changed, or came on screen (a phone shows it as a screen of its own): look
+  // again where it stands.
+  $effect(() => {
+    void queue.length;
+    void qHeight;
+    void screen;
+    if (qWindowed) placeQueueSoon();
+  });
+
+  $effect(() => {
+    void screen;
+    if (!qWindowed || !queueEl || !qDrawn.length) return;
+    const h = pitchOf(queueEl.querySelectorAll(":scope > li:not(.rest)"));
+    if (h > 0 && Math.abs(h - untrack(() => qHeight)) > 0.01) qHeight = h;
+  });
+
   async function togglePause() {
     if (!status.active) {
       if (queue.length) await playIndex(Math.max(index, 0));
@@ -984,9 +1037,11 @@
     </div>
 
     {#if queue.length}
-      <ol class="q-list">
-        {#each queue as path, i (path + i)}
-          <li class:current={i === index}>
+      <ol class="q-list" bind:this={queueEl} style:--q-digits={String(queue.length).length}>
+        {#if qFrom > 0}<li class="rest" aria-hidden="true" style:height="{qFrom * qHeight}px"></li>{/if}
+        {#each qDrawn as path, k (path + (qFrom + k))}
+          {@const i = qFrom + k}
+          <li class:current={i === index} aria-setsize={qWindowed ? queue.length : undefined} aria-posinset={qWindowed ? i + 1 : undefined}>
             <button class="q-item" onclick={() => playIndex(i)} title={labels[path]?.artist ? `${labels[path].artist} — ${labelOf(path)}` : path}>
               <span class="q-n num">{i + 1}</span>
               <span class="q-name">{labelOf(path)}</span>
@@ -996,6 +1051,7 @@
             </button>
           </li>
         {/each}
+        {#if qTo < queue.length}<li class="rest" aria-hidden="true" style:height="{(queue.length - qTo) * qHeight}px"></li>{/if}
       </ol>
     {:else}
       <p class="q-empty">{t(isAndroid ? "queue.emptyAndroid" : isIOS ? "queue.emptyIos" : "queue.empty")}</p>
@@ -1484,6 +1540,10 @@
   .q-list li.current {
     background: var(--slate-700);
   }
+  /* (What holds the place of the entries that aren't drawn: nothing to point at.) */
+  .q-list li.rest {
+    pointer-events: none;
+  }
   .q-item {
     flex: 1;
     min-width: 0;
@@ -1497,7 +1557,8 @@
   .q-n {
     color: var(--mist-dim);
     font-size: var(--t-sm);
-    width: 1.4em;
+    /* Room for the longest number in the queue: in a long one they ran into the names. */
+    width: max(1.4em, calc(var(--q-digits, 2) * 1ch));
     text-align: end;
     flex: none;
   }
