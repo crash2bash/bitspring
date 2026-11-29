@@ -378,8 +378,9 @@
   async function refresh() {
     status = await api.libraryStatus();
     // What was measured meanwhile (a background analysis stores a track every moment or so:
-    // looked at every few seconds, and only fetched when something changed).
-    if (ticks++ % 4 === 0) loadDynamics();
+    // looked at every few seconds while a scan runs, else at every turn; only fetched when
+    // something changed).
+    if (!status.scanning || ticks++ % 4 === 0) loadDynamics();
     if (status.revision !== revision) {
       revision = status.revision;
       // (Albums may have regrouped: their figures are worked out again.)
@@ -395,10 +396,49 @@
     }
   }
 
+  // Asked for every second while a scan runs (its progress shows), else every ten seconds: a
+  // scan starting or ending and new measurements arrive in between as a "library" event.
+  // Asking every second at rest kept the web view busy for nothing (issue 48).
+  const REFRESH_SCANNING = 1000;
+  const REFRESH_IDLE = 10_000;
   onMount(() => {
-    refresh();
-    const timer = setInterval(refresh, 1000);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let busy = false;
+    let again = false;
+    let gone = false;
+    let unlisten: (() => void) | undefined;
+    const turn = async () => {
+      clearTimeout(timer);
+      if (busy) {
+        again = true;
+        return;
+      }
+      busy = true;
+      try {
+        await refresh();
+      } catch {
+        // (Asked again at the next turn.)
+      } finally {
+        busy = false;
+      }
+      if (gone) return;
+      if (again) {
+        again = false;
+        turn();
+      } else timer = setTimeout(turn, status?.scanning ? REFRESH_SCANNING : REFRESH_IDLE);
+    };
+    turn();
+    if (inTauri)
+      import("@tauri-apps/api/event").then(async ({ listen }) => {
+        const stop = await listen("library", () => turn());
+        if (gone) stop();
+        else unlisten = stop;
+      });
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+      unlisten?.();
+    };
   });
 
   // ---- "go to artist / album" ----------------------------------------------------------------
