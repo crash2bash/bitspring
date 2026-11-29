@@ -3,6 +3,7 @@
   import { api, artistLabel, errorText, coverUrl, entryFromTrack, inTauri, isAndroid, isIOS, longDuration, resolution, UNKNOWN_ARTIST, type Album, type Dynamics, type LibTrack, type QualityReport, type RipResult, type QualityVerdict, type LibraryGoto, type LibraryStatus, type StreamingStatus } from "./api";
   import { collator as makeCollator, i18n, list, num, sentences, t, tn } from "./i18n.svelte";
   import AlbumTile from "./AlbumTile.svelte";
+  import { framed, onScrollOrResize, rowsInSight } from "./inSight";
   import { liquidPill } from "./liquid";
   import QualityDialog from "./QualityDialog.svelte";
   import TagEditor from "./TagEditor.svelte";
@@ -143,6 +144,71 @@
         ? (genres.find(([n]) => n === genre)?.[1] ?? [])
         : visibleAlbums,
   );
+
+  // ---- a long shelf is drawn through a window (see inSight.ts) ----------------------------------
+  // Only the rows of tiles in sight are drawn, with a few more on either side; an empty
+  // stretch above and one below hold the height of the rest. What was learnt of the grid's
+  // layout is kept while an album is open, so "Back" finds the shelf as tall as it was and
+  // can scroll to where it stood.
+  const SHELF_WINDOW_FROM = 150;
+  /** Rows of tiles drawn beyond each edge of the screen, and the step the window moves by. */
+  const SHELF_MARGIN = 6;
+  const SHELF_STEP = 2;
+  let gridEl = $state<HTMLElement>();
+  /** The grid as it is laid out: tiles to a row, from one row's top to the next (0 until a
+   *  shelf has been drawn and looked at), and the gap between rows. */
+  let across = $state(1);
+  let pitch = $state(0);
+  let rowGap = $state(0);
+  let shelfSpan = $state({ from: 0, to: 2 * SHELF_MARGIN });
+  let shelfWindowed = $derived(shelf.length > SHELF_WINDOW_FROM);
+  let shelfRows = $derived(Math.ceil(shelf.length / across));
+  let rowFrom = $derived(shelfWindowed && pitch ? Math.max(0, Math.min(shelfSpan.from, shelfRows - SHELF_STEP)) : 0);
+  let rowTo = $derived(shelfWindowed && pitch ? Math.min(Math.max(shelfSpan.to, rowFrom + SHELF_STEP), shelfRows) : shelfRows);
+  let shelfDrawn = $derived(
+    // (Not looked at yet: a first screenful, to see how the grid lays its tiles out.)
+    !shelfWindowed ? shelf : pitch ? shelf.slice(rowFrom * across, rowTo * across) : shelf.slice(0, SHELF_WINDOW_FROM / 2),
+  );
+
+  /** See how the grid is laid out now, and move the window to the rows that are on screen. */
+  function placeShelf() {
+    if (!gridEl || !shelfWindowed) return;
+    const tiles = gridEl.querySelectorAll<HTMLElement>(":scope > .tile");
+    const style = getComputedStyle(gridEl);
+    // (The columns as the browser worked them out: one width for each.)
+    const columns = style.gridTemplateColumns.split(" ").length;
+    const gap = parseFloat(style.rowGap) || 0;
+    const first = tiles[0]?.getBoundingClientRect();
+    if (!first?.height) return;
+    // Over all the rows drawn where there are several: a row's own height can be a hair off.
+    const rowsApart = Math.floor((tiles.length - 1) / columns);
+    const apart = rowsApart ? (tiles[tiles.length - 1].getBoundingClientRect().top - first.top) / rowsApart : first.height + gap;
+    if (columns !== across) across = columns;
+    if (gap !== rowGap) rowGap = gap;
+    if (Math.abs(apart - pitch) > 0.01) pitch = apart;
+    const now = rowsInSight(gridEl.getBoundingClientRect().top, apart, SHELF_MARGIN, SHELF_STEP);
+    if (now.from !== shelfSpan.from || now.to !== shelfSpan.to) shelfSpan = now;
+  }
+  const placeShelfSoon = framed(placeShelf);
+
+  $effect(() => {
+    if (!gridEl || !shelfWindowed) return;
+    const stop = onScrollOrResize(placeShelfSoon);
+    // The grid can change width with the window staying as it is (the list of artists beside it).
+    const sized = new ResizeObserver(placeShelfSoon);
+    sized.observe(gridEl);
+    return () => {
+      stop();
+      sized.disconnect();
+      placeShelfSoon.cancel();
+    };
+  });
+
+  // The shelf changed (searched, sorted, another artist) or was drawn anew: look again.
+  $effect(() => {
+    void shelfDrawn;
+    if (gridEl && shelfWindowed) placeShelfSoon();
+  });
 
   /** What the counter says: the list as it is shown, so a filter or a search is seen to work
    *  (playlists are not the library's own list: there it stays the library's size). */
@@ -720,10 +786,12 @@
           </ul>
         {/if}
         {#if shelf.length}
-          <div class="grid">
-            {#each shelf as a (a.id)}
+          <div class="grid" bind:this={gridEl}>
+            {#if rowFrom > 0}<div class="rest" aria-hidden="true" style:height="{rowFrom * pitch - rowGap}px"></div>{/if}
+            {#each shelfDrawn as a (a.id)}
               <AlbumTile album={a} playing={a.id === currentAlbumId} favorite={marks.album(a.id)} favTracks={favTracksIn.get(a.id) ?? 0} onopen={enterAlbum} />
             {/each}
+            {#if rowTo < shelfRows}<div class="rest" aria-hidden="true" style:height="{(shelfRows - rowTo) * pitch - rowGap}px"></div>{/if}
           </div>
         {:else}
           <p class="none">{nothing}</p>
@@ -947,6 +1015,10 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
     gap: 24px 20px;
+  }
+  /* the rows of a long shelf that aren't drawn: an empty stretch as tall as all of them */
+  .grid .rest {
+    grid-column: 1 / -1;
   }
   .index {
     list-style: none;
