@@ -3,9 +3,10 @@
 </script>
 
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import { clock, khz, resolution, type Dynamics, type LibTrack } from "./api";
   import { collator as makeCollator, t } from "./i18n.svelte";
+  import { framed, onScrollOrResize, pitchOf, rowsInSight } from "./inSight";
   import Heart from "./Heart.svelte";
   import Stars from "./Stars.svelte";
   import { markable, marks, setFavorite, setRating } from "./marks.svelte";
@@ -100,6 +101,53 @@
     shown = sorted;
   });
 
+  // ---- a long list is drawn through a window (see inSight.ts) -----------------------------------
+  // Only the rows in sight are drawn, with a few more on either side; two empty rows hold
+  // the height of the rest, and the list scrolls as if it were all there. A short list (an
+  // album) is drawn whole.
+  const WINDOW_FROM = 200;
+  /** Rows drawn beyond each edge of the screen, and the step the window moves by. */
+  const MARGIN = 40;
+  const STEP = 20;
+  let rowsEl = $state<HTMLTableSectionElement>();
+  let rowHeight = $state(33);
+  let span = $state({ from: 0, to: 3 * MARGIN });
+  let windowed = $derived(sorted.length > WINDOW_FROM);
+  let from = $derived(windowed ? Math.max(0, Math.min(span.from, sorted.length - STEP)) : 0);
+  let to = $derived(windowed ? Math.min(Math.max(span.to, from + STEP), sorted.length) : sorted.length);
+  let drawn = $derived(windowed ? sorted.slice(from, to) : sorted);
+
+  /** Move the window to the rows that are on screen now. */
+  function place() {
+    if (!rowsEl || !windowed) return;
+    const now = rowsInSight(rowsEl.getBoundingClientRect().top, rowHeight, MARGIN, STEP);
+    if (now.from !== span.from || now.to !== span.to) span = now;
+  }
+  const placeSoon = framed(place);
+
+  $effect(() => {
+    if (!windowed) return;
+    const stop = onScrollOrResize(placeSoon);
+    return () => {
+      stop();
+      placeSoon.cancel();
+    };
+  });
+
+  // The list changed (sorted, filtered, searched) or was first drawn: look again where it stands.
+  $effect(() => {
+    void sorted;
+    void rowHeight;
+    if (windowed) placeSoon();
+  });
+
+  // A row's height as drawn (it differs between a desktop and a phone, and with the font).
+  $effect(() => {
+    if (!windowed || !rowsEl || !drawn.length) return;
+    const h = pitchOf(rowsEl.querySelectorAll(":scope > tr:not(.rest)"));
+    if (h > 0 && Math.abs(h - untrack(() => rowHeight)) > 0.01) rowHeight = h;
+  });
+
   /** A touch screen has no double-click: one tap on a row plays it. */
   const touch = typeof window !== "undefined" && window.matchMedia("(hover: none)").matches;
 
@@ -114,7 +162,7 @@
   }
 </script>
 
-<table class="tracks">
+<table class="tracks" aria-rowcount={windowed ? sorted.length + 1 : undefined}>
   <thead>
     <tr>
       {#each shownColumns as c (c)}
@@ -140,10 +188,12 @@
       {#if actions}<th class="actions"><span class="th"></span></th>{/if}
     </tr>
   </thead>
-  <tbody>
-    {#each sorted as tr, i (tr.path + i)}
+  <tbody bind:this={rowsEl}>
+    {#if from > 0}<tr class="rest" aria-hidden="true" style:height="{from * rowHeight}px"><td></td></tr>{/if}
+    {#each drawn as tr, k (tr.path + (from + k))}
+      {@const i = from + k}
       {@const off = dimmed?.(tr) ?? false}
-      <tr class:current={tr.path === currentPath} class:off ondblclick={() => !off && onplay(sorted, i)} onclick={() => touch && !off && onplay(sorted, i)}>
+      <tr class:current={tr.path === currentPath} class:off aria-rowindex={windowed ? i + 2 : undefined} ondblclick={() => !off && onplay(sorted, i)} onclick={() => touch && !off && onplay(sorted, i)}>
         {#each shownColumns as c (c)}
           <td class={c}>
             {#if c === "number"}
@@ -201,6 +251,7 @@
         {#if actions}<td class="actions">{@render actions(tr, sortable ? tracks.indexOf(tr) : i)}</td>{/if}
       </tr>
     {/each}
+    {#if to < sorted.length}<tr class="rest" aria-hidden="true" style:height="{(sorted.length - to) * rowHeight}px"><td></td></tr>{/if}
   </tbody>
 </table>
 
@@ -248,10 +299,10 @@
     text-overflow: ellipsis;
     border-bottom: 1px solid rgba(43, 65, 76, 0.5);
   }
-  tbody tr {
-    /* long libraries: let the browser skip layout for rows far off-screen */
-    content-visibility: auto;
-    contain-intrinsic-size: auto 33px;
+  /* the rows of a long list that aren't drawn: an empty row as tall as all of them */
+  tr.rest td {
+    padding: 0;
+    border: 0;
   }
   /* hover only where there is a pointer: on a touch screen it sticks after a tap */
   @media (hover: hover) {
