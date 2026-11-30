@@ -251,7 +251,7 @@
   "dev.volume": "Volum",
   "dev.iosNote": "iPhone-ul redă printr-o singură ieșire: cea conectată acum. Conectează un DAC prin USB-C și sunetul ajunge la el la frecvența fișierului. Între timp, celelalte aplicații tac.",
   "dev.androidExclusive": "Bit-perfect pentru DAC-uri USB",
-  "dev.androidExclusiveHelp": "Android 14 și versiunile ulterioare îi predau playerului DAC-ul USB în întregime: fără mixerul Android, fără volumul sistemului, iar frecvența DAC-ului urmează fiecare piesă. Reglează volumul din DAC.",
+  "dev.androidExclusiveHelp": "BitSpring controlează singur DAC-ul USB, ocolind Android: fără mixerul Android, fără volumul sistemului, iar frecvența DAC-ului urmează fiecare piesă. Merge pe orice telefon; când conectezi DAC-ul, Android cere o singură dată permisiunea de acces la el. Cât timp rulează muzica, sunetul celorlalte aplicații iese prin difuzorul telefonului; reglează volumul din DAC.",
   "dev.exclusive": "Acces exclusiv",
   "dev.exclusiveHelp": "Alte aplicații nu își pot amesteca sunetul, iar frecvența DAC-ului urmează fiecare piesă.",
   "dev.dop": "DSD prin DoP",

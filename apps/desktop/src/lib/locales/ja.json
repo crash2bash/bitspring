@@ -251,7 +251,7 @@
   "dev.volume": "音量",
   "dev.iosNote": "iPhoneは、いま接続されている1つの出力からしか音を出せません。USB-CでDACをつなぐと、ファイルのサンプリングレートのままDACへ送られます。その間、ほかのAppは音が出ません。",
   "dev.androidExclusive": "USB DACでBit-perfect",
-  "dev.androidExclusiveHelp": "Android 14以降では、USB DACをプレーヤーが丸ごと専有します。Androidのミキサーもシステム音量も通らず、DACのレートは曲ごとに切り替わります。音量はDAC側で調整してください。",
+  "dev.androidExclusiveHelp": "BitSpringはAndroidを通さず、USB DACを自分で直接駆動します。Androidのミキサーもシステム音量も通らず、DACのレートは曲ごとに切り替わります。どのスマートフォンでも使え、DACをつなぐとAndroidがアクセスの許可を一度だけ求めます。再生中、ほかのアプリの音はスマートフォンのスピーカーから出ます。音量はDAC側で調整してください。",
   "dev.exclusive": "排他モード",
   "dev.exclusiveHelp": "ほかのアプリの音は混ざらず、DACのレートは曲ごとに切り替わります。",
   "dev.dop": "DSDをDoPで出力",

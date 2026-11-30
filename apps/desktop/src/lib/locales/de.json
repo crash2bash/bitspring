@@ -251,7 +251,7 @@
   "dev.volume": "Lautstärke",
   "dev.iosNote": "Das iPhone spielt über einen einzigen Ausgang: den, der gerade verbunden ist. Schließ einen DAC über USB-C an, dann geht der Ton mit der Abtastrate der Datei an ihn. Andere Apps verstummen währenddessen.",
   "dev.androidExclusive": "Bit-perfect für USB-DACs",
-  "dev.androidExclusiveHelp": "Ab Android 14 übergibt das System den USB-DAC komplett an den Player: kein Android-Mixer, keine Systemlautstärke, und die Rate des DAC folgt jedem Titel. Regle die Lautstärke am DAC.",
+  "dev.androidExclusiveHelp": "BitSpring steuert den USB-DAC selbst, an Android vorbei: kein Android-Mixer, keine Systemlautstärke, und die Rate des DAC folgt jedem Titel. Das klappt mit jedem Telefon; nach dem Anstecken fragt Android einmal, ob der Zugriff auf den DAC erlaubt ist. Während Musik läuft, kommt der Ton anderer Apps aus dem Lautsprecher des Telefons; regle die Lautstärke am DAC.",
   "dev.exclusive": "Exklusiver Zugriff",
   "dev.exclusiveHelp": "Andere Apps können ihren Ton nicht beimischen, und die Rate des DAC folgt jedem Titel.",
   "dev.dop": "DSD über DoP",

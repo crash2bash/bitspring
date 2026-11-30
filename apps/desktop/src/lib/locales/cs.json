@@ -251,7 +251,7 @@
   "dev.volume": "Hlasitost",
   "dev.iosNote": "iPhone hraje přes jeden výstup: ten, který je právě připojený. Připojte DAC přes USB-C a zvuk do něj půjde ve vzorkovací frekvenci souboru. Ostatní aplikace mezitím ztichnou.",
   "dev.androidExclusive": "Bit-perfect pro USB převodníky",
-  "dev.androidExclusiveHelp": "Android 14 a novější předá USB převodník celý přehrávači: bez mixéru Androidu, bez systémové hlasitosti a frekvence převodníku se řídí každou skladbou. Hlasitost regulujte na převodníku.",
+  "dev.androidExclusiveHelp": "BitSpring ovládá USB převodník sám, mimo Android: bez mixéru Androidu, bez systémové hlasitosti a frekvence převodníku se řídí každou skladbou. Funguje na každém telefonu; po připojení převodníku se Android jednou zeptá, zda k němu povolit přístup. Během přehrávání zní ostatní aplikace z reproduktoru telefonu; hlasitost regulujte na převodníku.",
   "dev.exclusive": "Výhradní přístup",
   "dev.exclusiveHelp": "Ostatní aplikace nemohou přimíchávat svůj zvuk a frekvence převodníku se řídí každou skladbou.",
   "dev.dop": "DSD přes DoP",

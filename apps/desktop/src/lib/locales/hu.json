@@ -251,7 +251,7 @@
   "dev.volume": "Hangerő",
   "dev.iosNote": "Az iPhone egyetlen kimeneten szól: azon, amelyik éppen csatlakoztatva van. Csatlakoztass egy DAC-ot USB-C-n, és a hang a fájl mintavételi frekvenciáján jut el hozzá. Közben a többi app elhallgat.",
   "dev.androidExclusive": "Bit-perfect USB-s DAC-okhoz",
-  "dev.androidExclusiveHelp": "Az Android 14 és újabb rendszerek teljesen átadják az USB-s DAC-ot a lejátszónak: nincs Android-keverő, nincs rendszerhangerő, és a DAC frekvenciája minden számhoz igazodik. A hangerőt a DAC-on állítsd.",
+  "dev.androidExclusiveHelp": "A BitSpring maga vezérli az USB-s DAC-ot, az Androidot megkerülve: nincs Android-keverő, nincs rendszerhangerő, és a DAC frekvenciája minden számhoz igazodik. Bármelyik telefonon működik; a DAC csatlakoztatásakor az Android egyszer engedélyt kér a hozzáféréshez. Amíg zene szól, a többi app hangja a telefon hangszórójából jön; a hangerőt a DAC-on állítsd.",
   "dev.exclusive": "Kizárólagos hozzáférés",
   "dev.exclusiveHelp": "Más appok nem keverhetik bele a hangjukat, és a DAC frekvenciája minden számhoz igazodik.",
   "dev.dop": "DSD DoP-n keresztül",
