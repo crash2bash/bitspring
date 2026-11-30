@@ -339,13 +339,14 @@ pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeCommand(_env: J
         let state = app.state::<AppState>();
         match cmd {
             0..=2 => {
-                if let Some(p) = state.player.lock().unwrap().as_ref() {
-                    p.set_paused(match cmd {
-                        1 => false,
-                        2 => true,
-                        _ => !p.is_paused(),
-                    });
-                }
+                let play = match cmd {
+                    1 => true,
+                    2 => false,
+                    // (A player whose DAC went away counts as paused: the toggle plays.)
+                    _ => state.player.lock().unwrap().as_ref().is_some_and(|p| p.is_paused() || p.output_error().is_some()),
+                };
+                // (Play after the DAC went away starts the track anew there: see `set_playing`.)
+                crate::set_playing(&state, play);
             }
             3 => crate::jump(&state, 1),
             4 => crate::jump(&state, -1),

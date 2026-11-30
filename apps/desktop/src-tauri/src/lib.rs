@@ -1237,26 +1237,34 @@ fn status(state: State<'_, AppState>) -> StatusDto {
         };
     };
     let s = match player.as_ref() {
-        Some(p) => StatusDto {
-            active: true,
-            position: p.position_secs(),
-            duration: p.duration_secs(),
-            paused: p.is_paused(),
-            finished: p.is_finished(),
-            peak_db: p.output_peak().map(|v| 20.0 * (v.max(1e-9) as f64).log10()),
-            underruns: p.underruns(),
-            buffering: p.is_buffering(),
-            buffered: p.buffered_secs(),
-            error: p.source_error().map(UserError::other).or_else(|| p.output_error()),
-            queue_index,
-            now_rev,
-            advance_error,
-            system_volume,
-            load: p.load(),
-            filter_step,
-            dsd_step,
-            crossfading: p.crossfading(),
-        },
+        Some(p) => {
+            // (First: on Android it pauses a player whose DAC was pulled out.)
+            let output_error = p.output_error();
+            let failed = output_error.is_some();
+            let error = p.source_error().map(UserError::other).or(output_error);
+            StatusDto {
+                active: true,
+                position: p.position_secs(),
+                duration: p.duration_secs(),
+                // A player whose output failed plays no more: Play is what it offers (and
+                // starts the track anew, see `set_playing`).
+                paused: p.is_paused() || failed,
+                finished: p.is_finished(),
+                peak_db: p.output_peak().map(|v| 20.0 * (v.max(1e-9) as f64).log10()),
+                underruns: p.underruns(),
+                buffering: p.is_buffering(),
+                buffered: p.buffered_secs(),
+                error,
+                queue_index,
+                now_rev,
+                advance_error,
+                system_volume,
+                load: p.load(),
+                filter_step,
+                dsd_step,
+                crossfading: p.crossfading(),
+            }
+        }
         None => StatusDto::idle(queue_index, now_rev, advance_error, system_volume, filter_step, dsd_step),
     };
     drop(player);
@@ -1273,8 +1281,62 @@ fn meter(state: State<'_, AppState>) -> [f64; 2] {
 
 #[tauri::command(async)]
 fn set_paused(state: State<'_, AppState>, paused: bool) {
-    if let Some(p) = state.player.lock().unwrap().as_ref() {
-        p.set_paused(paused);
+    set_playing(&state, !paused);
+}
+
+/// What Play or Pause does to a player.
+#[derive(Debug, PartialEq)]
+enum PlayAction {
+    /// Pause it (true) or let it play on (false).
+    Pause(bool),
+    /// Its output failed: a new player, playing, where it stopped.
+    StartAnew,
+}
+
+fn play_action(play: bool, output_failed: bool) -> PlayAction {
+    if play && output_failed { PlayAction::StartAnew } else { PlayAction::Pause(!play) }
+}
+
+/// Play (`play`) or pause what is loaded. A player whose output failed (the DAC was unplugged,
+/// its stream died) can only stay paused: Play starts the track again where it stopped, on its
+/// output looked up anew by uid (a USB DAC plugged in again is the same output), which clears
+/// the error. When the output is still missing, the player and its error stay as they are;
+/// when it is there and won't start, the reason shows as for a track that couldn't play.
+pub(crate) fn set_playing(state: &AppState, play: bool) {
+    let _one = state.play_lock.lock().unwrap();
+    {
+        let player = state.player.lock().unwrap();
+        let Some(p) = player.as_ref() else { return };
+        match play_action(play, p.output_error().is_some()) {
+            PlayAction::Pause(paused) => return p.set_paused(paused),
+            PlayAction::StartAnew => {}
+        }
+    }
+    // (Android only has `log` collected: logcat.)
+    #[cfg(target_os = "android")]
+    log::info!("playing again after an output error: starting the track anew where it stopped");
+    match restart_with(state, None, Some(false)) {
+        Ok(Some(_)) => {
+            // The UI fetches what plays (its new signal path) when the revision moves.
+            let rev = state.now_rev.load(Ordering::Acquire) + 1;
+            if let Some(now) = state.now.lock().unwrap().as_mut() {
+                now.rev = rev;
+            }
+            *state.advance_error.lock().unwrap() = None;
+            state.now_rev.store(rev, Ordering::Release);
+        }
+        Ok(None) => {}
+        Err(e) => {
+            #[cfg(target_os = "android")]
+            log::warn!("playing again after an output error: {e:?}");
+            // Started and failed: the old player is gone, so say why as for any track.
+            if state.player.lock().unwrap().is_none() {
+                let path = state.current.lock().unwrap().take().map(|c| c.path);
+                let name = path.and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_default();
+                *state.advance_error.lock().unwrap() = Some(AdvanceError { name, error: e });
+                state.now_rev.fetch_add(1, Ordering::AcqRel);
+            }
+        }
     }
 }
 
@@ -1440,9 +1502,14 @@ fn restart(state: &AppState) -> CmdResult<Option<SignalDto>> {
 
 /// [`restart`], at `at` seconds instead of where it plays. Call with `play_lock` held.
 fn restart_locked(state: &AppState, at: Option<f64>) -> CmdResult<Option<SignalDto>> {
+    restart_with(state, at, None)
+}
+
+/// [`restart_locked`], playing (`Some(false)`) or paused (`Some(true)`) rather than as it was.
+fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdResult<Option<SignalDto>> {
     let resume = {
         let player = state.player.lock().unwrap();
-        player.as_ref().map(|p| (at.unwrap_or_else(|| p.position_secs()), p.is_paused(), p.is_finished()))
+        player.as_ref().map(|p| (at.unwrap_or_else(|| p.position_secs()), paused.unwrap_or_else(|| p.is_paused()), p.is_finished()))
     };
     let mut current = state.current.lock().unwrap();
     let (Some((pos, paused, false)), Some(cur)) = (resume, current.as_mut()) else { return Ok(None) };
@@ -1838,6 +1905,20 @@ mod tests {
         assert!(!d.reshapes() && !d.is_active());
         assert_eq!((d.upsample_filter, d.dsd_out, d.crossfeed), (None, None, None));
         assert!(AppState::default().dsp.lock().unwrap().is_empty());
+    }
+
+    /// Play on a player whose output failed (a DAC pulled out) starts it anew; Pause, and
+    /// Play on a working one, only flip its pause.
+    #[test]
+    fn play_after_an_output_error_starts_anew() {
+        assert_eq!(play_action(true, true), PlayAction::StartAnew);
+        assert_eq!(play_action(true, false), PlayAction::Pause(false));
+        assert_eq!(play_action(false, true), PlayAction::Pause(true));
+        assert_eq!(play_action(false, false), PlayAction::Pause(true));
+        // Nothing loaded: nothing to do.
+        let state = AppState::default();
+        set_playing(&state, true);
+        assert!(state.player.lock().unwrap().is_none() && state.advance_error.lock().unwrap().is_none());
     }
 
     /// Levelling by album holds while albums play through; a shuffled queue is levelled

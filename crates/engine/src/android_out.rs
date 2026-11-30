@@ -516,6 +516,8 @@ pub struct DeviceInfo {
 /// A USB DAC goes by its UsbManager device id, negated ([`direct_id`]): Android's ids are
 /// positive, and Android's id for the DAC comes and goes as we take it and give it back,
 /// while the output must stay the same one. A DAC both list is one output, with that id.
+/// (The id changes when the DAC is plugged in again; its uid, the model's, doesn't: see
+/// [`listing::stable_uid`].)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
     pub id: i32,
@@ -610,7 +612,7 @@ fn list() -> Result<Vec<DeviceInfo>> {
             (None, None) => String::new(),
         };
         let (id, uid) = match e {
-            Some(e) => (direct_id(e.usb_id), format!("android:usb:{}", e.usb_id)),
+            Some(e) => (direct_id(e.usb_id), listing::stable_uid(e, &usb)),
             None => (r.map_or(0, |r| r.id), format!("android:{}", r.map_or(0, |r| r.id))),
         };
         let info = DeviceInfo {
