@@ -178,6 +178,16 @@ pub fn direct_id(usb_id: i32) -> i32 {
     -usb_id.max(1)
 }
 
+/// The output's uid: the DAC model ([`UsbEntry::model_key`]), not its UsbManager device id,
+/// which changes every time the DAC is plugged in. So the output the user picked, and what was
+/// playing on it, are the same output again after a replug. A second attached DAC of the same
+/// model (`attached`: every DAC UsbManager lists) adds its device id.
+pub fn stable_uid(e: &UsbEntry, attached: &[UsbEntry]) -> String {
+    let key = e.model_key();
+    let first = attached.iter().filter(|o| o.model_key() == key).map(|o| o.usb_id).min();
+    if first.is_none_or(|id| id == e.usb_id) { format!("android:usb:{key}") } else { format!("android:usb:{key}#{}", e.usb_id) }
+}
+
 /// What our driver learned of each DAC model, kept in a small JSON file of the app's.
 #[derive(Debug, Default)]
 pub struct Memory {
@@ -289,6 +299,24 @@ mod tests {
         let (s, _) = slots(&[speaker.clone(), android_q7.clone()], &usb, &known, &none);
         assert_eq!((s.len(), usb_entries(&s)), (2, 1));
         assert_eq!(direct_id(usb[0].usb_id), -1002);
+    }
+
+    /// Unplugged and plugged in again, the DAC gets another device id (and output id) but
+    /// keeps its uid: the output picked and the track on it find it again.
+    #[test]
+    fn uid_survives_a_replug() {
+        let before = q7(1002);
+        let after = q7(1003);
+        assert_eq!(stable_uid(&before, std::slice::from_ref(&before)), "android:usb:2972:0047:1.04");
+        assert_eq!(stable_uid(&after, std::slice::from_ref(&after)), stable_uid(&before, std::slice::from_ref(&before)));
+        assert_ne!(direct_id(before.usb_id), direct_id(after.usb_id));
+        // Two of the same model: the second one is told apart by its device id.
+        let both = [q7(7), q7(5)];
+        assert_eq!(stable_uid(&both[1], &both), "android:usb:2972:0047:1.04");
+        assert_eq!(stable_uid(&both[0], &both), "android:usb:2972:0047:1.04#7");
+        // Another firmware is another model.
+        let newer = UsbEntry { version: "1.10".into(), ..q7(8) };
+        assert_eq!(stable_uid(&newer, &[q7(5), newer.clone()]), "android:usb:2972:0047:1.10");
     }
 
     #[test]
