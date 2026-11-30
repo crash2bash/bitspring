@@ -251,7 +251,7 @@
   "dev.volume": "Głośność",
   "dev.iosNote": "iPhone gra przez jedno wyjście: to, które jest teraz podłączone. Podłącz DAC przez USB-C, a dźwięk trafi do niego z częstotliwością pliku. Inne aplikacje w tym czasie milkną.",
   "dev.androidExclusive": "Bit-perfect dla przetworników USB",
-  "dev.androidExclusiveHelp": "Android 14 i nowsze oddają przetwornik USB w całości odtwarzaczowi: bez miksera Androida, bez głośności systemowej, a częstotliwość przetwornika podąża za każdym utworem. Głośność reguluj na przetworniku.",
+  "dev.androidExclusiveHelp": "BitSpring sam steruje przetwornikiem USB, z pominięciem Androida: bez miksera Androida, bez głośności systemowej, a częstotliwość przetwornika podąża za każdym utworem. Działa na każdym telefonie; po podłączeniu przetwornika Android raz pyta o zgodę na dostęp do niego. Gdy gra muzyka, dźwięk innych aplikacji płynie z głośnika telefonu; głośność reguluj na przetworniku.",
   "dev.exclusive": "Dostęp wyłączny",
   "dev.exclusiveHelp": "Inne aplikacje nie mogą domieszać swojego dźwięku, a częstotliwość przetwornika podąża za każdym utworem.",
   "dev.dop": "DSD przez DoP",

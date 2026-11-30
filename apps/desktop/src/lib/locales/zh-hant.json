@@ -251,7 +251,7 @@
   "dev.volume": "音量",
   "dev.iosNote": "iPhone 只透過一個輸出播放，也就是目前連接的那個。透過 USB-C 連接 DAC，聲音就會以檔案的取樣率送往它。在此期間，其他 App 會靜音。",
   "dev.androidExclusive": "USB DAC Bit-perfect 輸出",
-  "dev.androidExclusiveHelp": "Android 14 以上版本會把 USB DAC 完全交給播放器：不經 Android 混音器、不受系統音量影響，DAC 的取樣率隨每首曲目切換。請在 DAC 上調整音量。",
+  "dev.androidExclusiveHelp": "BitSpring 繞過 Android，直接驅動 USB DAC：不經 Android 混音器、不受系統音量影響，DAC 的取樣率隨每首曲目切換。任何手機都能使用；插上 DAC 後，Android 會詢問一次是否允許存取它。播放音樂時，其他應用程式的聲音會從手機揚聲器發出；請在 DAC 上調整音量。",
   "dev.exclusive": "獨占模式",
   "dev.exclusiveHelp": "其他應用程式無法混入聲音，DAC 的取樣率隨每首曲目切換。",
   "dev.dop": "DoP 傳輸 DSD",

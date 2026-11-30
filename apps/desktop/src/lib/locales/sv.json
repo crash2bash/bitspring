@@ -251,7 +251,7 @@
   "dev.volume": "Volym",
   "dev.iosNote": "iPhone spelar via en utgång: den som är ansluten just nu. Anslut en DAC via USB-C så går ljudet dit i filens samplingsfrekvens. Andra appar tystnar under tiden.",
   "dev.androidExclusive": "Bit-perfect för USB-DAC:ar",
-  "dev.androidExclusiveHelp": "Android 14 och senare lämnar över USB-DAC:en helt till spelaren: ingen Android-mixer, ingen systemvolym, och DAC:ens frekvens följer varje låt. Justera volymen på DAC:en.",
+  "dev.androidExclusiveHelp": "BitSpring styr USB-DAC:en själv, förbi Android: ingen Android-mixer, ingen systemvolym, och DAC:ens frekvens följer varje låt. Det fungerar på alla telefoner; när DAC:en ansluts frågar Android en gång om åtkomst till den ska tillåtas. Medan musiken spelar kommer andra appars ljud ur telefonens högtalare; justera volymen på DAC:en.",
   "dev.exclusive": "Exklusiv åtkomst",
   "dev.exclusiveHelp": "Andra appar kan inte blanda in sitt ljud, och DAC:ens frekvens följer varje låt.",
   "dev.dop": "DSD via DoP",
