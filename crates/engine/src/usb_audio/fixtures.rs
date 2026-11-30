@@ -1,7 +1,8 @@
-//! Descriptor sets for the tests, built by hand field by field from the specifications
-//! (USB 2.0 ch. 9, UAC 1.0 ch. 4, UAC 2.0 ch. 4, Frmts10 / Frmts20). None is a dump of a real
-//! device: the Q7-like one follows what Android's `dumpsys usb` shows of a FiiO Q7 (ids,
-//! endpoints, packet sizes) and the usual XMOS layout for the rest. Vendor 0x1209 is
+//! Descriptor sets for the tests. [`q7_real`] is a real device's dump (a FiiO Q7); the others
+//! are built by hand field by field from the specifications (USB 2.0 ch. 9, UAC 1.0 ch. 4,
+//! UAC 2.0 ch. 4, Frmts10 / Frmts20): the Q7-like one was written from what Android's
+//! `dumpsys usb` shows of a Q7 (ids, endpoints, packet sizes) and the usual XMOS layout for
+//! the rest, before the real dump was captured. Vendor 0x1209 is
 //! pid.codes, used here for made-up devices.
 
 const PCM: u32 = 1 << 0;
@@ -468,9 +469,39 @@ pub fn uac3_only() -> Vec<u8> {
     d
 }
 
+/// The FiiO Q7's descriptors: real, captured 2026-11-30 from Android's
+/// `UsbDeviceConnection.getRawDescriptors()` (600 bytes, as our log printed them in hex).
+/// The device descriptor says two configurations, and the firmware gives both the same
+/// bConfigurationValue (1) and the same contents.
+pub const Q7_REAL_HEX: &str = concat!(
+    "12010002ef02014072294700040101030202090223010401008000080b00020100200009040000000101200309240100",
+    "020836000008240a290307000908240b2801290308112402020101002802000000000b0000060c240314010300022800",
+    "00000904010000010220040904010102010220041024010200010100000002000000000b062402010420070501050803",
+    "010825010000020800070581110400040904010202010220041024010200010100000002000000000b06240201021007",
+    "0501058401010825010000020800070581110400040904010302010220041024010200010000008002000000000b0624",
+    "02010420070501050803010825010000020800070581110400040904020000fe01010a092107fa004000100109040300",
+    "010300000e09211001000122150007058303400008090223010401008000080b00020100200009040000000101200309",
+    "240100020836000008240a290307000908240b2801290308112402020101002802000000000b0000060c240314010300",
+    "02280000000904010000010220040904010102010220041024010200010100000002000000000b062402010420070501",
+    "050803010825010000020800070581110400040904010202010220041024010200010100000002000000000b06240201",
+    "021007050105840101082501000002080007058111040004090401030201022004102401020001000000800200000000",
+    "0b062402010420070501050803010825010000020800070581110400040904020000fe01010a092107fa004000100109",
+    "040300010300000e09211001000122150007058303400008",
+);
+
+/// [`Q7_REAL_HEX`] as bytes.
+pub fn q7_real() -> Vec<u8> {
+    hex(Q7_REAL_HEX)
+}
+
+fn hex(s: &str) -> Vec<u8> {
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+}
+
 /// Every fixture, for tests that run over all of them.
 pub fn all() -> Vec<Vec<u8>> {
     vec![
+        q7_real(),
         q7_like(),
         uac1_adaptive_dongle(),
         uac1_async_24bit(),
