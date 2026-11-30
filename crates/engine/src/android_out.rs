@@ -331,6 +331,21 @@ fn usb_open(usb_id: i32) -> Result<(OwnedFd, Vec<u8>)> {
     }
 }
 
+/// Tell Kotlin a stream on our own driver started (`on`) or stopped. Unlike AAudio, whose
+/// audio server keeps the CPU awake for us, nothing else does while our driver plays: the app
+/// holds a partial wake lock while such a stream runs and the playback isn't paused
+/// (PlaybackService.usbStreaming).
+fn usb_streaming(on: bool) {
+    let r = with_env(|env, ctx| {
+        let class = usb_class(env, ctx)?;
+        env.call_static_method(&class, "streaming", "(Landroid/content/Context;Z)V", &[JValue::Object(ctx), JValue::Bool(on.into())])?;
+        Ok(())
+    });
+    if let Err(e) = r {
+        log::warn!("USB direct: telling the app the stream {}: {e:#}", if on { "started" } else { "stopped" });
+    }
+}
+
 /// Kotlin closes its connection to `usb_id` (ours, the duplicate, closes with the `UsbDac`).
 fn usb_close(usb_id: i32) {
     let r = with_env(|env, ctx| {
@@ -716,6 +731,7 @@ impl UsbOut {
         if let Some(s) = stream {
             log_stats("stream stopped", &s);
             drop(s);
+            usb_streaming(false);
         }
         if let Some(dac) = self.dac.take() {
             park(self.usb_id, dac);
@@ -1020,6 +1036,8 @@ fn play_direct(device: &Device, name: &str, usb_id: i32, dac: &UsbDac<Usbfs>, tr
     let path = output::signal_path(track, &opts_eff, &plan, rate as f64, Some(physical), format, true, Transport::Usb);
     let slot = Arc::new(StreamSlot { stream: Mutex::new(Some(stream)), stopped: Condvar::new() });
     watch_stats(slot.clone());
+    // (Matched by the one in UsbOut::stop, which the player's drop always runs.)
+    usb_streaming(true);
     let unplugged = Arc::new(AtomicBool::new(false));
     usb_state().live.push(Live { usb_id, failure: failure.clone(), unplugged: unplugged.clone() });
     Ok(Player {

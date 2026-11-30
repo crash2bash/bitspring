@@ -4,6 +4,8 @@
     <!-- Keep playing with the screen off: a foreground media-playback service. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- The CPU stays awake while our own USB driver plays (PlaybackService.syncWakeLock). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The library: the shared Music folder and the cover images next to it. -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />

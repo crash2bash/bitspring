@@ -17,6 +17,7 @@ pub mod marks;
 pub mod net;
 pub mod opus;
 pub mod output;
+mod perf_hint;
 pub mod player;
 pub mod playlist;
 pub mod quality;
