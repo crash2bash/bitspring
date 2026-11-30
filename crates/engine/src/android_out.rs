@@ -947,6 +947,15 @@ fn play_direct(device: &Device, name: &str, usb_id: i32, dac: &UsbDac<Usbfs>, tr
     let dop_ok = output::wire_dsd_rate(track, opts).is_some_and(|r| dac.supports_dop(r).unwrap_or(false));
     let opts_eff = PlayOptions { exclusive: true, ..opts.clone() };
     let plan = output::plan(track, &opts_eff, &rates, name, dop_ok, &crate::channels::default_layout(2)).map_err(tell)?;
+    if let Some(out) = opts.dsp.dsd_out.filter(|_| plan.encode.is_none() && !track.is_dop()) {
+        log::info!(
+            "USB direct: {} asked for, PCM planned ({} Hz source, DoP at {} Hz {})",
+            crate::dsd::dsd_name(out.rate.hz()),
+            track.sample_rate,
+            out.rate.wire_rate(),
+            if dop_ok { "possible" } else { "not possible" },
+        );
+    }
     let rate = plan.target.round() as u32;
     let source_bits = if plan.dop {
         24
@@ -1034,7 +1043,12 @@ impl Player {
             } else {
                 match start_direct(&device, &info, &usb, &track, opts) {
                     Ok(p) => return Ok(p),
-                    Err(Direct::Tell(e)) => return Err(e),
+                    Err(Direct::Tell(e)) => {
+                        // (The app may try again another way, e.g. PCM after DSD output: the
+                        // log keeps why this one didn't start.)
+                        log::warn!("USB direct: {} refused this playback: {e:#}", info.name.trim());
+                        return Err(e);
+                    }
                     Err(Direct::Fallback { why, claimed: c }) => {
                         log::warn!("USB direct: {why}; playing through Android instead");
                         claimed = c;
