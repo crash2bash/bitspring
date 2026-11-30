@@ -482,7 +482,10 @@ impl<T: Transport> UsbDac<T> {
 
     /// The sample format a stream for `want` will take, known before starting it (to build
     /// the render callback): the same choice [`UsbDac::start`] makes, from the descriptors.
-    #[cfg_attr(not(test), expect(dead_code, reason = "android_out uses it once it drives USB DACs itself"))]
+    #[cfg_attr(
+        not(any(test, target_os = "android")),
+        expect(dead_code, reason = "only android_out drives USB DACs itself so far")
+    )]
     pub(crate) fn out_format(&self, want: Want) -> Result<OutFormat, UsbAudioError> {
         let alt = choose_alt(&self.function.streams, self.speed, want)?;
         out_format_for(alt).ok_or(UsbAudioError::NoAlt { rate: want.rate, dop: want.dop })
@@ -885,7 +888,10 @@ impl UsbStream {
     }
 
     /// The sample format `render` writes.
-    #[cfg_attr(not(test), expect(dead_code, reason = "android_out uses it once it drives USB DACs itself"))]
+    #[cfg_attr(
+        not(any(test, target_os = "android")),
+        expect(dead_code, reason = "only android_out drives USB DACs itself so far")
+    )]
     pub(crate) fn out_format(&self) -> OutFormat {
         self.format
     }
