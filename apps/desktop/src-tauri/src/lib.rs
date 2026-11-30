@@ -461,7 +461,9 @@ fn start(state: &AppState, device: &Output, track: Arc<Track>, opts: PlayOptions
         // Opened for DSD output and failed, whatever the reason (the device refused DoP, or
         // the format, or the rate, or didn't open at that rate at all): once more with PCM.
         // Should that fail too, its error is the one to show: it is about plain playback.
-        (Err(_), Some(asked)) if !track.is_dop() => {
+        (Err(_e), Some(asked)) if !track.is_dop() => {
+            #[cfg(target_os = "android")]
+            log::warn!("DSD output didn't start ({_e:?}): PCM instead");
             refused = Some(DsdOutNote::refused(device.name(), asked));
             // The track's gain stays as it was set for the encoder (`set_level`): levelling
             // gives the same gain either way, and the peak headroom it adds (a dB or so, at
@@ -1623,6 +1625,8 @@ fn step_down(state: &AppState) {
             *state.dsd_step.lock().unwrap() = Some(dsd_out::DsdStep { seq, dsd_out, order, device_key });
         }
     }
+    #[cfg(target_os = "android")]
+    log::info!("the processor can't keep up: stepping down to {step:?}");
     // (A failure shows as the next status's error, as for any restart.)
     let _ = restart_locked(state, None);
 }
