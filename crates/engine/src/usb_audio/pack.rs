@@ -15,7 +15,10 @@ use crate::output::OutFormat;
 /// scales to the full 32 bits, so a 16- or 24-bit sample lands left-justified with zeros
 /// below, which is the UAC layout. (`I32 { bits: 24 }` would right-justify it, which is
 /// what some OS APIs want but not USB.)
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the usbfs streaming thread, the next step"))]
+#[cfg_attr(
+    not(any(target_os = "android", target_os = "linux", test)),
+    expect(dead_code, reason = "the usbfs stream that uses it only builds on Linux and Android")
+)]
 pub(crate) fn out_format_for(alt: &StreamAlt) -> Option<OutFormat> {
     if alt.format != FormatKind::Pcm {
         return None;

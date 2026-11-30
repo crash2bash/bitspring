@@ -17,6 +17,14 @@
 //! - [`pack`]: choosing the stream format for a track, and the engine sample format that
 //!   writes it on the wire.
 //!
+//! On Linux and Android two more parts do the I/O (the tests build them everywhere, against a
+//! fake device):
+//!
+//! - [`usbfs`]: the kernel's usbfs interface on the device's file descriptor (control
+//!   transfers, claiming interfaces, isochronous URBs).
+//! - [`stream`]: the DAC as a whole: taking it from the kernel's driver, its rates, setting it
+//!   up for a track and the thread that streams to it.
+//!
 //! Spec references: USB 2.0, USB Audio Class 1.0 (`audio10.pdf`, `frmts10.pdf`) and 2.0
 //! (`Audio20 final.pdf`, `Frmts20 final.pdf`).
 
@@ -24,6 +32,10 @@ pub mod descriptors;
 pub mod pack;
 pub mod pacing;
 pub mod requests;
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+pub mod stream;
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+pub mod usbfs;
 
 #[cfg(test)]
 mod fixtures;
@@ -35,6 +47,10 @@ pub use descriptors::{
 pub use pack::{Want, choose_alt};
 pub use pacing::{FeedbackDecoder, Pacer, nominal_q16};
 pub use requests::{ControlRequest, Data, FreqRange, VolumeRange};
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+pub use stream::{Feedback, OnError, Render, StreamInfo, StreamStats, Transport, UsbDac, UsbStream};
+#[cfg(any(target_os = "android", target_os = "linux"))]
+pub use usbfs::Usbfs;
 
 use std::fmt;
 
@@ -81,6 +97,21 @@ pub enum UsbAudioError {
     NoAlt { rate: u32, dop: bool },
     /// A control request's answer is shorter than its layout.
     ShortResponse { need: usize, got: usize },
+    /// The device was unplugged (or reset) under us.
+    DeviceGone,
+    /// Another program holds this interface (another app driving the DAC itself).
+    Busy { interface: u8 },
+    /// The DAC lists no way to run at this rate (no clock or alt setting takes it).
+    RateUnsupported { rate: u32 },
+    /// The DAC was asked for `rate` and runs at `got` instead, or (`got` None) its clock never
+    /// reported valid at it.
+    RateNotAccepted { rate: u32, got: Option<u32> },
+    /// Isochronous transfers stopped coming back, or kept failing, for a second.
+    Stalled,
+    /// A stream is already playing on this device.
+    AlreadyStreaming,
+    /// An operation on the device failed with this (Linux) errno.
+    Io { op: &'static str, errno: i32 },
 }
 
 impl fmt::Display for UsbAudioError {
@@ -100,8 +131,40 @@ impl fmt::Display for UsbAudioError {
             NoAlt { rate, dop: false } => write!(f, "no stereo stream at {rate} Hz"),
             NoAlt { rate, dop: true } => write!(f, "no stereo stream of 24 bits or more at {rate} Hz for DoP"),
             ShortResponse { need, got } => write!(f, "control answer of {got} bytes, expected {need}"),
+            DeviceGone => write!(f, "the USB device was disconnected"),
+            Busy { interface } => write!(f, "another app is using the USB device (interface {interface})"),
+            RateUnsupported { rate } => write!(f, "the DAC can't run at {rate} Hz"),
+            RateNotAccepted { rate, got: Some(got) } => write!(f, "the DAC was set to {rate} Hz but runs at {got} Hz"),
+            RateNotAccepted { rate, got: None } => write!(f, "the DAC's clock didn't lock at {rate} Hz"),
+            Stalled => write!(f, "the USB DAC stopped taking audio"),
+            AlreadyStreaming => write!(f, "the USB DAC is already playing"),
+            Io { op, errno } => write!(f, "{op}: {}", errno_text(*errno)),
         }
     }
 }
 
 impl std::error::Error for UsbAudioError {}
+
+/// Words for the Linux errno values usbfs gives (the numbers are the same on every Android
+/// ABI; see `usbfs::errno`). Not `std::io::Error`, which would read them as the host's.
+fn errno_text(errno: i32) -> String {
+    let words = match errno {
+        1 => "not permitted",
+        2 => "no such entity",
+        5 => "I/O error",
+        12 => "out of memory",
+        13 => "permission denied",
+        16 => "busy",
+        18 => "transfer late",
+        19 | 108 => "device gone",
+        22 => "invalid argument",
+        25 => "not supported by this kernel",
+        32 => "stalled",
+        61 => "no data",
+        71 => "protocol error",
+        75 => "overflow",
+        110 => "timed out",
+        _ => return format!("errno {errno}"),
+    };
+    format!("{words} (errno {errno})")
+}
