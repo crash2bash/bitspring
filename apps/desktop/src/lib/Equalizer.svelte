@@ -25,6 +25,7 @@
   import HeadphonePicker from "./HeadphonePicker.svelte";
   import { TEMPLATES, effectivePreamp, hasGain, hasSlope, maxBoostDb, newBand } from "./eqmath";
   import { list, num, t, tn } from "./i18n.svelte";
+  import { sheet } from "./sheet";
 
   let {
     devices,
@@ -746,7 +747,7 @@
 
 {#if pasting}
   <div class="modal-bg" role="presentation" onclick={(e) => e.target === e.currentTarget && (pasting = false)}>
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="eq-paste-title">
+    <div class="modal sheet" role="dialog" aria-modal="true" aria-labelledby="eq-paste-title" use:sheet={() => (pasting = false)}>
     <form class="modal-form" onsubmit={(e) => (e.preventDefault(), importText())}>
       <h2 id="eq-paste-title">{t("eq.pasteTitle")}</h2>
       <p class="fine">{t("eq.pasteHint")}</p>

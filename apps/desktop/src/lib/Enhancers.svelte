@@ -1,6 +1,8 @@
 <script lang="ts">
   import { api, deviceLabel, dsdOutNoteText, isAndroid, isIOS, type Crossfeed, type DsdOrder, type DsdOut, type DspSettings, type IrInfo, type LevelMode, type LoudnessStatus, type Signal, type UpsampleFilter, type UpsampleTaps } from "./api";
   import { list, num, sentences, t } from "./i18n.svelte";
+  import SheetBar from "./SheetBar.svelte";
+  import { sheet } from "./sheet";
   import { liquidPill } from "./liquid";
   import { startAbx } from "./abx.svelte";
 
@@ -204,7 +206,8 @@
   </button>
 
   {#if open}
-    <div class="panel" role="dialog" aria-label={t("enh.dialog")}>
+    <div class="panel sheet" role="dialog" aria-label={t("enh.dialog")} use:sheet={() => (open = false)}>
+      <SheetBar title={t("enh.dialog")} onclose={() => (open = false)} />
       <!-- Whose settings these are: each output keeps its own. -->
       <div class="whose">
         <div class="whose-row">

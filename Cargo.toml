@@ -15,3 +15,11 @@ strip = true
 # DSP must keep up with realtime even in debug builds of the app.
 [profile.dev.package.hifi-engine]
 opt-level = 3
+
+# Small copies of covers (library.rs): unoptimised, one 4000 px cover takes seconds.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3

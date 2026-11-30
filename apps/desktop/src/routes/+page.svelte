@@ -25,6 +25,7 @@
   import AbxDialog from "$lib/AbxDialog.svelte";
   import { startUpdateChecks, updateNoticeShown } from "$lib/updates.svelte";
   import { look } from "$lib/look.svelte";
+  import { blurredCover } from "$lib/backdrop";
   import { fade } from "svelte/transition";
   import { liquidPill } from "$lib/liquid";
   import { fitRow } from "$lib/fitRow";
@@ -217,6 +218,23 @@
   let error = $state<string | null>(null);
   let loading = $state(false);
   let testing = $state(false);
+
+  /** The glass backdrop: the cover blurred once into a small image (`pre`), or where the browser
+   *  can't do that, the cover itself under the CSS blur. The old one stays until the new is ready. */
+  let ambient = $state<{ src: string; pre: boolean } | null>(null);
+  $effect(() => {
+    const cover = look.value === "glass" && !testing ? (now?.cover ?? null) : null;
+    if (!cover) {
+      ambient = null;
+      return;
+    }
+    let stale = false;
+    // `.ambient img` spans 124% of the window each way
+    blurredCover(cover, innerWidth * 1.24, innerHeight * 1.24).then((src) => {
+      if (!stale) ambient = src ? { src, pre: true } : { src: cover, pre: false };
+    });
+    return () => (stale = true);
+  });
   // Desktop: the transport buttons' tooltips name their keyboard shortcuts.
   const modKey = isMac ? "⌘" : "Ctrl+";
   function hint(label: string, keys: string): string | undefined {
@@ -986,8 +1004,8 @@
 {#if look.value === "glass"}
   <!-- The glass look's backdrop: the playing album's cover, blurred down to its colours. -->
   <div class="ambient" class:bp={signalState === "bp"} class:dsp={signalState === "dsp"} style={`--veil: ${coverVeil}`} aria-hidden="true">
-    {#if now?.cover && !testing}
-      {#key now.cover}<img src={now.cover} alt="" transition:fade={{ duration: 900 }} />{/key}
+    {#if ambient}
+      {#key ambient.src}<img src={ambient.src} class:pre={ambient.pre} alt="" transition:fade={{ duration: 900 }} />{/key}
     {/if}
   </div>
 {/if}
