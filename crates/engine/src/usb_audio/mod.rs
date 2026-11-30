@@ -1,0 +1,107 @@
+//! Our own USB Audio Class driver: the pure layer, with no I/O.
+//!
+//! Many Android phones have no bit-perfect mixer, so Android resamples everything to 48 kHz.
+//! The way around it is to drive the USB DAC ourselves: Android's `UsbManager` hands us the
+//! device's file descriptor, and we speak USB Audio Class 1.0 / 2.0 to it over Linux usbfs
+//! with isochronous transfers.
+//!
+//! This module is the part of that driver that never touches a device, so it builds and is
+//! tested on every platform:
+//!
+//! - [`descriptors`]: what the DAC can play, from its raw descriptors (stream formats, the
+//!   endpoints and their feedback, the UAC2 clock tree, volume controls).
+//! - [`requests`]: class control requests (sample rate, clock selector, volume, mute) as
+//!   plain data for an ioctl to send, and parsers for their answers.
+//! - [`pacing`]: how many frames go into each isochronous packet, from the nominal rate or
+//!   the DAC's feedback, so the long-run rate is exactly right.
+//! - [`pack`]: choosing the stream format for a track, and the engine sample format that
+//!   writes it on the wire.
+//!
+//! Spec references: USB 2.0, USB Audio Class 1.0 (`audio10.pdf`, `frmts10.pdf`) and 2.0
+//! (`Audio20 final.pdf`, `Frmts20 final.pdf`).
+
+pub mod descriptors;
+pub mod pack;
+pub mod pacing;
+pub mod requests;
+
+#[cfg(test)]
+mod fixtures;
+
+pub use descriptors::{
+    Access, AltRates, AudioFunction, ClockKind, ClockNode, ClockSource, DataEndpoint, FeatureControls, FeatureUnit,
+    FeedbackEndpoint, FormatKind, StreamAlt, SyncType, UacVersion, UsbAudioDevice, parse,
+};
+pub use pack::{Want, choose_alt};
+pub use pacing::{FeedbackDecoder, Pacer, nominal_q16};
+pub use requests::{ControlRequest, Data, FreqRange, VolumeRange};
+
+use std::fmt;
+
+/// Bus speed the device runs at. Not in the descriptors: usbfs reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsbSpeed {
+    /// USB 1.1: one isochronous service opportunity per 1 ms frame.
+    Full,
+    /// USB 2.0: one per 125 µs microframe.
+    High,
+}
+
+impl UsbSpeed {
+    /// (Micro)frames per second: what bInterval and feedback values count in.
+    pub fn frames_per_second(self) -> u32 {
+        match self {
+            Self::Full => 1000,
+            Self::High => 8000,
+        }
+    }
+}
+
+/// What can go wrong in this layer. The streaming code wraps these into a
+/// [`crate::UserError`] where a listener should see them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UsbAudioError {
+    /// The bytes don't start with a USB device descriptor.
+    NotADevice,
+    /// No USB Audio function at all.
+    NotAudio,
+    /// The only audio functions are USB Audio Class 3.0, which we don't drive.
+    Uac3Unsupported,
+    /// An AudioControl interface with a protocol that is no UAC version we know.
+    UnknownProtocol(u8),
+    /// Audio functions, but none has a playback stream.
+    NoPlayback,
+    /// An isochronous bInterval outside 1..=16.
+    BadInterval(u8),
+    /// `rate` needs up to `need` frames per packet; the endpoint takes `room`.
+    PacketTooSmall { rate: u32, need: u32, room: u32 },
+    /// Only streams with more than two channels; not supported yet.
+    MultichannelOnly { channels: u8 },
+    /// No stereo stream carries `rate` (with 24 bits or more, for DoP).
+    NoAlt { rate: u32, dop: bool },
+    /// A control request's answer is shorter than its layout.
+    ShortResponse { need: usize, got: usize },
+}
+
+impl fmt::Display for UsbAudioError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use UsbAudioError::*;
+        match self {
+            NotADevice => write!(f, "not a USB device descriptor"),
+            NotAudio => write!(f, "not a USB audio device"),
+            Uac3Unsupported => write!(f, "USB Audio Class 3.0 devices aren't supported"),
+            UnknownProtocol(p) => write!(f, "unknown USB audio protocol {p:#04x}"),
+            NoPlayback => write!(f, "the USB audio device has no playback stream"),
+            BadInterval(i) => write!(f, "isochronous endpoint interval {i} is out of range"),
+            PacketTooSmall { rate, need, room } => {
+                write!(f, "{rate} Hz needs {need} frames per packet; the endpoint takes {room}")
+            }
+            MultichannelOnly { channels } => write!(f, "the device only plays {channels}-channel streams"),
+            NoAlt { rate, dop: false } => write!(f, "no stereo stream at {rate} Hz"),
+            NoAlt { rate, dop: true } => write!(f, "no stereo stream of 24 bits or more at {rate} Hz for DoP"),
+            ShortResponse { need, got } => write!(f, "control answer of {got} bytes, expected {need}"),
+        }
+    }
+}
+
+impl std::error::Error for UsbAudioError {}
