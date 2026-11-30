@@ -1636,6 +1636,12 @@ pub fn run() {
             // Android: `log` messages to logcat (elsewhere nothing collects them).
             #[cfg(target_os = "android")]
             android_media::init_logging();
+            // Android: what our USB Audio driver learns of a DAC model (rates, DoP), so the
+            // output list has them before the DAC is first opened at the next plug-in.
+            #[cfg(target_os = "android")]
+            if let Ok(dir) = app.path().app_data_dir() {
+                hifi_engine::android_out::remember_dacs_in(dir.join("usb-dacs.json"));
+            }
             // First: whatever breaks from here on leaves a report (on this device only).
             crash::install(app.handle());
             // (Before the library: its first scan looks the favourite albums up when it ends.)

@@ -37,6 +37,7 @@ use crate::UserError;
 use crate::decode::Track;
 use crate::output::{self, OutBuf, OutFormat, PlayOptions, Playback, SignalPath, StreamFormat, Transport};
 use crate::rate::RateRange;
+use crate::usb_audio::listing::{self, Caps, Known, Memory, UsbEntry, direct_id};
 use crate::usb_audio::requests::rate_ranges;
 use crate::usb_audio::{OnError, Render, UsbAudioError, UsbDac, UsbStream, Usbfs, Want};
 
@@ -251,33 +252,6 @@ fn usb_class<'a>(env: &mut JNIEnv<'a>, context: &JObject) -> jni::errors::Result
     Ok(JClass::from(class))
 }
 
-/// An attached USB device with an audio interface, as UsbManager lists it (not opened).
-#[derive(Debug, Clone, PartialEq)]
-struct UsbEntry {
-    /// `UsbDevice.getDeviceId()`: stable while it stays attached, another one after a replug.
-    usb_id: i32,
-    vendor: u16,
-    product: u16,
-    /// We may open it without asking.
-    permitted: bool,
-    name: String,
-    maker: String,
-}
-
-impl UsbEntry {
-    /// One line of `UsbAudio.list`: id, vendor, product, permitted, name, maker, split by tabs.
-    fn parse(line: &str) -> Option<Self> {
-        let mut f = line.split('\t');
-        let usb_id = f.next()?.parse().ok()?;
-        let vendor = f.next()?.parse::<i32>().ok()? as u16;
-        let product = f.next()?.parse::<i32>().ok()? as u16;
-        let permitted = f.next()? == "1";
-        let name = f.next().unwrap_or("").trim().to_string();
-        let maker = f.next().unwrap_or("").trim().to_string();
-        Some(Self { usb_id, vendor, product, permitted, name, maker })
-    }
-}
-
 static LIST_FAILED: AtomicBool = AtomicBool::new(false);
 
 /// The USB audio devices attached now. Cheap, opens nothing, never asks the user.
@@ -373,19 +347,6 @@ fn usb_close(usb_id: i32) {
 // The DACs we drive ourselves: what we know of them, and the one we hold
 // ---------------------------------------------------------------------------------------------
 
-/// What we learned about an attached USB DAC; forgotten when it is unplugged.
-#[derive(Debug, Clone, Default)]
-struct Known {
-    /// Android's name for it (its AudioDeviceInfo's), so the output keeps that name while we
-    /// hold the DAC and Android lists it no more. The app keeps each output's settings under
-    /// its name (`device_key.rs`), so it must not change.
-    name: Option<String>,
-    /// From our driver, once it opened the DAC: the rates it plays, and the DSD rates it can
-    /// carry as DoP.
-    rates: Option<Vec<RateRange>>,
-    dop: Vec<u32>,
-}
-
 /// The DAC we hold with nothing playing on it.
 struct Held {
     usb_id: i32,
@@ -410,12 +371,21 @@ struct UsbState {
     held: Option<Held>,
     live: Vec<Live>,
     parkings: u64,
+    /// What our driver learned of each DAC model, across plug-ins and runs.
+    memory: Memory,
 }
 
 static USB: LazyLock<Mutex<UsbState>> = LazyLock::new(Default::default);
 
 fn usb_state() -> std::sync::MutexGuard<'static, UsbState> {
     USB.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Keep what our driver learns of each DAC model (its rates, its DoP rates) in `file`, so a
+/// DAC plugged in again is listed with them before it is opened. The app calls this at
+/// start-up; without it they are remembered only while the app runs.
+pub fn remember_dacs_in(file: std::path::PathBuf) {
+    usb_state().memory.set_file(file);
 }
 
 /// Play `usb_id` through Android from now until it is replugged.
@@ -545,14 +515,10 @@ pub struct DeviceInfo {
 /// An output. Android's own outputs go by their AudioDeviceInfo id (stable while connected).
 /// A USB DAC goes by its UsbManager device id, negated ([`direct_id`]): Android's ids are
 /// positive, and Android's id for the DAC comes and goes as we take it and give it back,
-/// while the output must stay the same one.
+/// while the output must stay the same one. A DAC both list is one output, with that id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
     pub id: i32,
-}
-
-fn direct_id(usb_id: i32) -> i32 {
-    -usb_id.max(1)
 }
 
 /// Device types worth listing, with how they connect, a name for the built-in ones, and a
@@ -578,57 +544,6 @@ struct Raw {
     channels: u32,
     prio: u8,
     bit_perfect: Vec<BitPerfect>,
-}
-
-fn norm(name: &str) -> String {
-    name.trim().to_lowercase()
-}
-
-/// Which of Android's USB outputs (indices into `android`) is which UsbManager device: for
-/// each of `usb`, the index of its output, if one is found.
-///
-/// Neither side names the other (Android's output carries an ALSA card number, UsbManager a
-/// bus address), so they are matched by name, in this order:
-/// 1. the name Android gave the DAC before (remembered while it stays attached);
-/// 2. the same name, or one containing the other ("USB-Audio - FiiO Q7" and "FiiO Q7"), when
-///    only one output fits;
-/// 3. one device and one output left over: they are the same DAC (the usual case: one DAC).
-///
-/// A DAC we hold (`ours`) has no output on Android's side: it pairs with none.
-fn pair(android: &[(i32, String)], usb: &[UsbEntry], known: &HashMap<i32, Known>, ours: &HashSet<i32>) -> Vec<Option<usize>> {
-    let mut out: Vec<Option<usize>> = vec![None; usb.len()];
-    let mut taken = vec![false; android.len()];
-    let free = |e: &UsbEntry| !ours.contains(&e.usb_id);
-    for (u, e) in usb.iter().enumerate().filter(|(_, e)| free(e)) {
-        let Some(name) = known.get(&e.usb_id).and_then(|k| k.name.as_deref()).map(norm) else { continue };
-        if let Some(a) = (0..android.len()).find(|&a| !taken[a] && norm(&android[a].1) == name) {
-            out[u] = Some(a);
-            taken[a] = true;
-        }
-    }
-    for (u, e) in usb.iter().enumerate().filter(|(_, e)| free(e)) {
-        let name = norm(&e.name);
-        if out[u].is_some() || name.len() < 3 {
-            continue;
-        }
-        let fits: Vec<usize> = (0..android.len())
-            .filter(|&a| !taken[a])
-            .filter(|&a| {
-                let n = norm(&android[a].1);
-                n.len() >= 3 && (n == name || n.contains(&name) || name.contains(&n))
-            })
-            .collect();
-        if let [a] = fits[..] {
-            out[u] = Some(a);
-            taken[a] = true;
-        }
-    }
-    let free_usb: Vec<usize> = (0..usb.len()).filter(|&u| out[u].is_none() && free(&usb[u])).collect();
-    let free_android: Vec<usize> = (0..android.len()).filter(|&a| !taken[a]).collect();
-    if let ([u], [a]) = (&free_usb[..], &free_android[..]) {
-        out[*u] = Some(*a);
-    }
-    out
 }
 
 fn list() -> Result<Vec<DeviceInfo>> {
@@ -658,23 +573,26 @@ fn list() -> Result<Vec<DeviceInfo>> {
 
     let mut u = usb_state();
     let ours: HashSet<i32> = u.held.iter().map(|h| h.usb_id).chain(u.live.iter().map(|l| l.usb_id)).collect();
-    let android_usb: Vec<usize> = (0..raw.len()).filter(|&i| raw[i].transport == Transport::Usb).collect();
-    let names: Vec<(i32, String)> = android_usb.iter().map(|&i| (raw[i].id, raw[i].name.clone())).collect();
-    let pairs = pair(&names, &usb, &u.known, &ours);
-    // Android's output index → the USB device it is.
-    let mut usb_of: HashMap<usize, usize> = HashMap::new();
-    for (e, p) in pairs.iter().enumerate() {
-        if let Some(a) = p {
-            usb_of.insert(android_usb[*a], e);
-            u.known.entry(usb[e].usb_id).or_default().name = Some(raw[android_usb[*a]].name.clone());
-        }
+    let android_usb: Vec<Option<String>> =
+        raw.iter().map(|r| (r.transport == Transport::Usb).then(|| r.name.clone())).collect();
+    let (slots, pairs) = listing::slots(&android_usb, &usb, &u.known, &ours);
+    for &(e, a) in &pairs {
+        u.known.entry(usb[e].usb_id).or_default().name = Some(raw[a].name.clone());
     }
 
     let mut out: Vec<(DeviceInfo, u8)> = Vec::new();
-    let entry = |r: Option<&Raw>, e: Option<&UsbEntry>, known: Option<&Known>| -> (DeviceInfo, u8) {
+    for slot in slots {
+        let r = slot.android.map(|a| &raw[a]);
+        let e = slot.usb.map(|i| &usb[i]);
+        let known = e.and_then(|e| u.known.get(&e.usb_id)).cloned();
+        let caps = e.and_then(|e| {
+            let refused = u.refused.contains(&e.usb_id);
+            listing::driver_caps(e, known.as_ref(), &mut u.memory, refused)
+        });
         let bit_perfect = r.map(|r| r.bit_perfect.clone()).unwrap_or_default();
-        let mut rates: Vec<RateRange> = match known.and_then(|k| k.rates.clone()) {
-            Some(rates) => rates,
+        // Our driver's rates (it plays the DAC whenever it can), else Android's.
+        let mut rates: Vec<RateRange> = match &caps {
+            Some(c) => c.rate_ranges(),
             None => {
                 let mut v: Vec<u32> = bit_perfect.iter().map(|b| b.rate).collect();
                 v.sort_unstable();
@@ -688,7 +606,7 @@ fn list() -> Result<Vec<DeviceInfo>> {
         rates.sort_by(|a, b| a.min.total_cmp(&b.min));
         let name = match (r, e) {
             (Some(r), _) => r.name.clone(),
-            (None, Some(e)) => known.and_then(|k| k.name.clone()).unwrap_or_else(|| e.name.clone()),
+            (None, Some(e)) => known.as_ref().and_then(|k| k.name.clone()).unwrap_or_else(|| e.name.clone()),
             (None, None) => String::new(),
         };
         let (id, uid) = match e {
@@ -708,20 +626,11 @@ fn list() -> Result<Vec<DeviceInfo>> {
             mixer_rate: mixer,
             android_id: r.map(|r| r.id),
             usb: e.cloned(),
-            direct_dop: known.map(|k| k.dop.clone()).unwrap_or_default(),
+            direct_dop: caps.map(|c| c.dop).unwrap_or_default(),
         };
-        (info, r.map_or(4, |r| r.prio))
-    };
-    for (i, r) in raw.iter().enumerate() {
-        let e = usb_of.get(&i).map(|&e| &usb[e]);
-        out.push(entry(Some(r), e, e.and_then(|e| u.known.get(&e.usb_id))));
-    }
-    // A DAC Android doesn't list (any more): one we hold, or have opened since it was plugged in.
-    for (e, dev) in usb.iter().enumerate() {
-        let known = u.known.get(&dev.usb_id);
-        if pairs[e].is_none() && (ours.contains(&dev.usb_id) || known.is_some_and(|k| k.rates.is_some())) {
-            out.push(entry(None, Some(dev), known));
-        }
+        // A DAC Android doesn't list ranks as Android's USB outputs do: it stays the default
+        // output while we hold it.
+        out.push((info, r.map_or(4, |r| r.prio)));
     }
     drop(u);
 
@@ -951,22 +860,20 @@ fn open_dac(usb: &UsbEntry, name: &str) -> Result<UsbDac<Usbfs>, Direct> {
     let dop: Vec<u32> =
         [1, 2, 4, 8].into_iter().map(|m| crate::dsd::DSD64 * m).filter(|&r| dac.supports_dop(r).unwrap_or(false)).collect();
     log::info!(
-        "USB direct: {name}: {:04x}:{:04x}, {:?} at {:?} speed, rates {} kHz ({ranges:?}), DoP {}",
-        dac.device().vendor_id,
-        dac.device().product_id,
+        "USB direct: {name}: {:?}, {:?} speed, rates {}, DoP {}",
         dac.function().uac,
         dac.speed(),
-        output::format_rates(&rates),
+        if rates.is_empty() { "none".to_string() } else { output::format_rates(&rates) },
         if dop.is_empty() { "none".to_string() } else { dop.iter().map(|&r| crate::dsd::dsd_name(r)).collect::<Vec<_>>().join(", ") },
     );
     if rates.is_empty() {
         release(usb_id, dac);
         return Err(Direct::Fallback { why: format!("{name} lists no stereo PCM rate our driver can play"), claimed: true });
     }
+    let caps = Caps::new(&rates, &dop);
     let mut u = usb_state();
-    let k = u.known.entry(usb_id).or_default();
-    k.rates = Some(rates);
-    k.dop = dop;
+    u.known.entry(usb_id).or_default().caps = Some(caps.clone());
+    u.memory.learn(&usb.model_key(), caps);
     drop(u);
     Ok(dac)
 }

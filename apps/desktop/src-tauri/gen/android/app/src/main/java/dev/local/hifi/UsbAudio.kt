@@ -64,8 +64,8 @@ object UsbAudio {
   /**
    * Rust: the attached USB devices with an audio interface, one line each, fields split by tabs:
    * device id (stable while attached), vendor id, product id, 1 if we may open it already
-   * (else 0), product name, manufacturer name. Nothing is opened to list them, and no dialog
-   * is shown.
+   * (else 0), product name, manufacturer name, version (bcdDevice, "1.04"). Nothing is opened
+   * to list them, and no dialog is shown.
    */
   @JvmStatic
   fun list(ctx: Context): Array<String> {
@@ -74,7 +74,7 @@ object UsbAudio {
     val m = manager(app) ?: return emptyArray()
     return m.deviceList.values.filter(::isAudio).map { d ->
       val permitted = if (m.hasPermission(d)) 1 else 0
-      "${d.deviceId}\t${d.vendorId}\t${d.productId}\t$permitted\t${field(d.productName)}\t${field(d.manufacturerName)}"
+      "${d.deviceId}\t${d.vendorId}\t${d.productId}\t$permitted\t${field(d.productName)}\t${field(d.manufacturerName)}\t${field(d.version)}"
     }.toTypedArray()
   }
 
