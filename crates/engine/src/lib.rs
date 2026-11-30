@@ -28,6 +28,7 @@ pub mod ring;
 pub mod store;
 pub mod tags;
 pub mod testsignal;
+pub mod usb_audio;
 
 #[cfg(target_os = "macos")]
 pub mod coreaudio;
