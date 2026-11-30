@@ -1,8 +1,10 @@
 //! Speed of PCM → DSD, stereo, one thread. First the encoder alone: for each rate and
 //! modulator order, 30 s of a 997 Hz tone at the wire rate fed in 2048-frame blocks. Then the
 //! whole chain the render thread runs: 44.1 kHz in 2048-frame blocks, upsampled to the wire
-//! rate (the standard filter, or the longest linear one), clamped, encoded. Real-time factor
-//! over the whole run, and the longest single call against the time that block lasts.
+//! rate (the standard filter, or a long linear one), clamped, encoded. Real-time factor over
+//! the whole run, the longest single call against the time that block lasts, and each step's
+//! share of the time (the encoder's own split: test `dsd_encode::tests::stage_split`; the
+//! render thread with its helper against one thread: test `split::split_speed`).
 //! `cargo run --release -p hifi-engine --example dsd_speed`
 use hifi_engine::dsp::dsd_encode::{DsdOut, DsdRate, Encoder, ModOrder};
 use hifi_engine::dsp::upsample::{FilterKind, FilterSpec};
@@ -66,9 +68,12 @@ fn encoder() {
 fn chain() {
     const FROM: u32 = 44_100;
     let secs = 30.0;
-    let filters = [(None, "standard"), (Some(1 << 20), "Linear 2^20")];
+    let filters = [(None, "standard"), (Some(1 << 16), "Linear 2^16"), (Some(1 << 20), "Linear 2^20")];
     println!("\nWhole chain, stereo, {secs} s of 44.1 kHz in {BLOCK}-frame blocks ({:.1} ms each):", BLOCK as f64 / FROM as f64 * 1000.0);
-    println!("{:<8} {:>6} {:<12} {:>11} {:>14} {:>14}", "rate", "order", "filter", "real time", "longest call", "longest tail");
+    println!(
+        "{:<8} {:>6} {:<12} {:>11} {:>14} {:>14}   {:>7} {:>7} {:>7}",
+        "rate", "order", "filter", "real time", "longest call", "longest tail", "chain", "clamp", "encoder"
+    );
     let frames = (FROM as f64 * secs) as usize;
     let input: Vec<f32> = (0..frames)
         .flat_map(|i| {
@@ -90,17 +95,24 @@ fn chain() {
                 let mut enc = Encoder::new(out, 2);
                 let (mut pcm, mut words) = (Vec::new(), Vec::new());
                 let (mut total, mut longest, mut tail) = (Duration::ZERO, Duration::ZERO, Duration::ZERO);
+                // Time in the chain, the conversion and clamp, the encoder.
+                let mut parts = [Duration::ZERO; 3];
                 let mut out_frames = 0;
                 let mut blocks = input.chunks(BLOCK * 2);
                 loop {
                     let block = blocks.next();
                     let t = Instant::now();
                     let y = chain.process(block.unwrap_or(&[]), 1.0, block.is_none());
+                    let t1 = Instant::now();
                     pcm.clear();
                     pcm.extend(y.iter().map(|&v| (v as f32).clamp(-1.0, 1.0)));
+                    let t2 = Instant::now();
                     words.clear();
                     enc.process(&pcm, &mut words);
                     let took = t.elapsed();
+                    parts[0] += t1 - t;
+                    parts[1] += t2 - t1;
+                    parts[2] += took - (t2 - t);
                     out_frames += words.len() / 2;
                     total += took;
                     match block {
@@ -114,14 +126,18 @@ fn chain() {
                 let want = frames as f64 * rate.wire_rate() as f64 / FROM as f64;
                 assert!(out_frames as f64 >= want * 0.999, "{out_frames} of {want}");
                 assert_eq!(enc.overloads(), 0);
+                let share = |d: Duration| 100.0 * d.as_secs_f64() / total.as_secs_f64();
                 println!(
-                    "{:<8} {:>6} {:<12} {:>10.1}× {:>11.1} ms {:>11.1} ms",
+                    "{:<8} {:>6} {:<12} {:>10.1}× {:>11.1} ms {:>11.1} ms   {:>6.0}% {:>6.0}% {:>6.0}%",
                     format!("DSD{}", rate.multiple()),
                     order.get(),
                     name,
                     secs / total.as_secs_f64(),
                     longest.as_secs_f64() * 1000.0,
-                    tail.as_secs_f64() * 1000.0
+                    tail.as_secs_f64() * 1000.0,
+                    share(parts[0]),
+                    share(parts[1]),
+                    share(parts[2])
                 );
             }
         }

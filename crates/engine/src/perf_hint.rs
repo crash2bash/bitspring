@@ -9,6 +9,12 @@
 //! work takes longer than the target and lets it fall back to nothing while it takes less, so a
 //! session costs no power while the work is light, and none while we report nothing (paused).
 //!
+//! When PCM is encoded to DSD the render thread splits the work with a helper thread (see
+//! render_helper.rs): both are in the one session, and a cycle's duration is the render
+//! thread's, which takes in its waits for the helper: the time the pair took for the cycle,
+//! what the system has to make fast enough. So the session asks for the speed of the slower
+//! of the two, on both, as the work needs it.
+//!
 //! Our work isn't frame-based: the render loop processes blocks of audio as fast as the ring
 //! takes them. So a "cycle" here is [`CYCLE_SECS`] of audio, and what we report is the time the
 //! work took scaled to that much audio. The target is [`HEADROOM`] of the cycle's real time.
@@ -47,14 +53,24 @@ pub(crate) struct RenderHint {
 }
 
 impl RenderHint {
-    /// A session for the calling thread (call it on the render thread), or None where there
-    /// is none to have; the log says which, on Android.
-    pub(crate) fn for_this_thread() -> Option<Self> {
+    /// A session for the calling thread (call it on the render thread) and its `helper`
+    /// thread if it has one, or None where there is none to have; the log says which, on
+    /// Android.
+    pub(crate) fn for_this_thread(helper: Option<i32>) -> Option<Self> {
         let target = Duration::from_secs_f64(CYCLE_SECS * HEADROOM);
-        match sys::start(target) {
-            Ok((session, rate)) => {
+        // (Should the system refuse the pair, the render thread alone is better than nothing.)
+        let started = sys::start(target, helper).map(|s| (s, helper)).or_else(|why| match helper {
+            Some(_) => {
+                log::info!("performance hint session for the render thread and its helper: refused ({why}); trying the render thread alone");
+                sys::start(target, None).map(|s| (s, None))
+            }
+            None => Err(why),
+        });
+        match started {
+            Ok(((session, rate), helper)) => {
                 log::info!(
-                    "performance hint session for the render thread: on (target {} ms per {} ms of audio{})",
+                    "performance hint session for the render thread{}: on (target {} ms per {} ms of audio{})",
+                    if helper.is_some() { " and its helper" } else { "" },
                     target.as_millis(),
                     (CYCLE_SECS * 1000.0).round(),
                     if rate > 0 { format!(", the system wants reports at least {:.1} ms apart", rate as f64 / 1e6) } else { String::new() },
@@ -162,14 +178,15 @@ mod sys {
         api: &'static Api,
     }
 
-    /// A session for the calling thread with `target` per cycle, and the system's preferred
-    /// rate of reports in ns.
-    pub(super) fn start(target: Duration) -> Result<(Session, i64), &'static str> {
+    /// A session for the calling thread (and `helper`, another thread of this process) with
+    /// `target` per cycle, and the system's preferred rate of reports in ns.
+    pub(super) fn start(target: Duration, helper: Option<i32>) -> Result<(Session, i64), &'static str> {
         let api = api()?;
         // SAFETY: a plain syscall.
-        let tid: i32 = unsafe { libc::gettid() };
-        // SAFETY: the manager from getManager, one valid tid, a positive target.
-        let ptr = unsafe { (api.create)(api.manager as *mut c_void, &tid, 1, target.as_nanos() as i64) };
+        let tids: [i32; 2] = [unsafe { libc::gettid() }, helper.unwrap_or(0)];
+        let n = if helper.is_some() { 2 } else { 1 };
+        // SAFETY: the manager from getManager, `n` valid tids of this process, a positive target.
+        let ptr = unsafe { (api.create)(api.manager as *mut c_void, tids.as_ptr(), n, target.as_nanos() as i64) };
         let ptr = NonNull::new(ptr).ok_or("the system offers no hint sessions on this device: createSession returned null")?;
         Ok((Session { ptr, api }, api.preferred_rate))
     }
@@ -200,7 +217,7 @@ mod sys {
     /// No sessions off Android.
     pub(super) enum Session {}
 
-    pub(super) fn start(_target: Duration) -> Result<(Session, i64), &'static str> {
+    pub(super) fn start(_target: Duration, _helper: Option<i32>) -> Result<(Session, i64), &'static str> {
         Err("Android only")
     }
 

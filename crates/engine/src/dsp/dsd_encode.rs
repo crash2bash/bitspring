@@ -737,6 +737,9 @@ const CHUNK: usize = 256;
 pub struct Encoder {
     design: Arc<Design>,
     channels: usize,
+    /// Which channel of the whole stream the first one here is (see [`Encoder::for_channels`]):
+    /// it picks the dither streams.
+    first: usize,
     /// Per channel, the input of each interpolation stage: its history, then a block.
     bufs: Vec<[Vec<f64>; 4]>,
     /// Per channel, the modulator input of a block (16·CHUNK) and its words.
@@ -755,11 +758,23 @@ impl Encoder {
         Self::with_design(design(out), channels)
     }
 
+    /// An encoder for the channels `range` of a stream of more: each channel gets the dither
+    /// stream it has in an encoder of the whole stream, so encoders for parts of the channels
+    /// together make exactly the words one encoder for all of them makes (the channels share
+    /// nothing else). The render thread splits the work between two threads this way.
+    pub fn for_channels(out: DsdOut, range: std::ops::Range<usize>) -> Self {
+        let mut e = Self::new(out, range.len());
+        e.first = range.start;
+        e.reset();
+        e
+    }
+
     fn with_design(design: Arc<Design>, channels: usize) -> Self {
         assert!(channels > 0);
         let bufs = (0..channels).map(|_| std::array::from_fn(|s| vec![0.0; design.stages[s].history() + (CHUNK << s)])).collect();
         Self {
             channels,
+            first: 0,
             bufs,
             u: vec![vec![0.0; 16 * CHUNK]; channels],
             wbuf: vec![vec![0; CHUNK]; channels],
@@ -782,7 +797,7 @@ impl Encoder {
         }
         self.state.fill([0.0; 7]);
         for (c, x) in self.rng.iter_mut().enumerate() {
-            *x = seed(c);
+            *x = seed(self.first + c);
         }
         self.overloads = 0;
         self.clips = 0;
@@ -1941,6 +1956,34 @@ mod tests {
         }
     }
 
+    /// Encoders for parts of the channels make, together, the words one for all of them
+    /// makes: from new, and again after a reset.
+    #[test]
+    fn parts_make_the_whole() {
+        for order in ModOrder::ALL {
+            let out = dsd64(order);
+            let (frames, ch) = (7_000, 5);
+            let pcm = music(frames, ch);
+            let whole = encode_in(out, ch, &pcm, 1000);
+            for split in 1..ch {
+                let mut parts = [Encoder::for_channels(out, 0..split), Encoder::for_channels(out, split..ch)];
+                for round in 0..2 {
+                    let mut words = [Vec::new(), Vec::new()];
+                    for (p, (enc, w)) in parts.iter_mut().zip(&mut words).enumerate() {
+                        let range = if p == 0 { 0..split } else { split..ch };
+                        let mine: Vec<f32> = pcm.chunks_exact(ch).flat_map(|f| f[range.clone()].to_vec()).collect();
+                        for b in mine.chunks(777 * range.len()) {
+                            enc.process(b, w);
+                        }
+                    }
+                    let joined: Vec<u16> = words[0].chunks_exact(split).zip(words[1].chunks_exact(ch - split)).flat_map(|(a, b)| a.iter().chain(b).copied()).collect();
+                    assert!(joined == whole, "{} split at {split}, round {round}", name(out));
+                    parts.iter_mut().for_each(Encoder::reset);
+                }
+            }
+        }
+    }
+
     #[test]
     fn reset_equals_new() {
         for order in ModOrder::ALL {
@@ -2095,6 +2138,83 @@ mod tests {
         });
         for r in rows {
             println!("{r}");
+        }
+    }
+
+    /// Where the encoder's time goes, stereo, 10 s of music-like PCM at the wire rate in
+    /// 2048-frame blocks, one thread: the ×16 interpolation (with level and limiter), the
+    /// modulator as `process` runs it (both channels in step), the modulator one channel at a
+    /// time (what each of two threads would run), and the interleaving of the words.
+    /// `cargo test --release -p hifi-engine -- --ignored dsd_encode::tests::stage_split --nocapture`
+    #[test]
+    #[ignore]
+    fn stage_split() {
+        use std::time::{Duration, Instant};
+        let secs = 10.0;
+        println!("{:<10} {:>12} {:>12} {:>14} {:>10} {:>10}", "", "interpolate", "mod (pair)", "mod (1 + 1)", "pack", "total");
+        for out in all() {
+            let d = design(out);
+            let k = (out.order.get() - 1) / 2;
+            let frames = (secs * out.rate.wire_rate() as f64) as usize;
+            let pcm = music(frames, 2);
+            let mut bufs: Vec<[Vec<f64>; 4]> = (0..2).map(|_| std::array::from_fn(|s| vec![0.0; d.stages[s].history() + (CHUNK << s)])).collect();
+            let mut u = vec![vec![0.0; 16 * CHUNK]; 2];
+            let mut w = vec![vec![0u16; CHUNK]; 2];
+            let (mut st, mut rng) = (vec![[0.0; 7]; 2], vec![seed(0), seed(1)]);
+            let (mut st1, mut rng1) = (st.clone(), rng.clone());
+            let mut words = Vec::with_capacity(2 * CHUNK);
+            let mut t = [Duration::ZERO; 4];
+            for block in pcm.chunks(CHUNK * 2) {
+                let n = block.len() / 2;
+                let h0 = d.stages[0].history();
+                let c0 = Instant::now();
+                for c in 0..2 {
+                    for (dst, f) in bufs[c][0][h0..h0 + n].iter_mut().zip(block.iter().skip(c).step_by(2)) {
+                        *dst = *f as f64;
+                    }
+                    interpolate(&d, &mut bufs[c], &mut u[c], n);
+                }
+                let c1 = Instant::now();
+                match k {
+                    2 => run::<2, 2>(&d, &mut st, &mut rng, &u, &mut w, n),
+                    _ => run::<3, 2>(&d, &mut st, &mut rng, &u, &mut w, n),
+                };
+                let c2 = Instant::now();
+                for c in 0..2 {
+                    let (s, r, uu, ww) = (&mut st1[c..c + 1], &mut rng1[c..c + 1], &u[c..c + 1], &mut w[c..c + 1]);
+                    match k {
+                        2 => run::<2, 1>(&d, s, r, uu, ww, n),
+                        _ => run::<3, 1>(&d, s, r, uu, ww, n),
+                    };
+                }
+                let c3 = Instant::now();
+                words.clear();
+                for f in 0..n {
+                    words.extend(w.iter().map(|w| w[f]));
+                }
+                std::hint::black_box(&words);
+                let c4 = Instant::now();
+                t[0] += c1 - c0;
+                t[1] += c2 - c1;
+                t[2] += c3 - c2;
+                t[3] += c4 - c3;
+            }
+            let load = |x: Duration| x.as_secs_f64() / secs;
+            let total = t[0] + t[1] + t[3];
+            let pc = |x: Duration| 100.0 * x.as_secs_f64() / total.as_secs_f64();
+            println!(
+                "{:<10} {:>5.3} ({:>2.0}%) {:>5.3} ({:>2.0}%) {:>7.3} ({:>3.0}%) {:>5.3} ({:.0}%) {:>8.3}",
+                name(out),
+                load(t[0]),
+                pc(t[0]),
+                load(t[1]),
+                pc(t[1]),
+                load(t[2]),
+                pc(t[2]),
+                load(t[3]),
+                pc(t[3]),
+                load(total)
+            );
         }
     }
 }

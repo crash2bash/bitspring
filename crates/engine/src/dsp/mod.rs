@@ -262,6 +262,18 @@ impl Chain {
     pub fn finishing(&self) -> bool {
         self.finishing
     }
+
+    /// What the last [`Chain::process`] call returned.
+    pub fn output(&self) -> &[f64] {
+        &self.out
+    }
+
+    /// No stage mixes the channels (crossfeed does; the FIR stage may, convolution being
+    /// able to): then a chain for some of the channels puts out exactly what one for all of
+    /// them puts out on those channels, and the channels can be split between threads.
+    pub fn separable(settings: &DspSettings, has_fir: bool) -> bool {
+        settings.crossfeed.is_none() && !has_fir
+    }
 }
 
 #[cfg(test)]
