@@ -97,10 +97,12 @@
   let loadPct = $derived((signal?.upsampleFilter || signal?.dsdOut) && load ? load * 100 : null);
   let loadText = $derived(loadPct === null ? null : t("enh.load", { pct: num(loadPct, { maximumFractionDigits: loadPct < 10 ? 1 : 0 }) }));
 
-  // DSD output: phones take DSD64 only (the higher rates cost a core's worth of battery or more).
-  const DSD_OUT: (DsdOut | null)[] = phone ? [null, 64] : [null, 64, 128, 256];
-  /** The rate chosen, as it plays: a higher one in a phone's settings plays as DSD64. */
-  let dsdChosen = $derived<DsdOut | null>(phone && settings.dsdOut ? 64 : settings.dsdOut);
+  // DSD output: an iPhone takes DSD64 only (the higher rates cost a core's worth of battery or
+  // more). Android offers them all: its USB driver carries up to DSD256, and the output steps
+  // down by itself when the processor can't keep up.
+  const DSD_OUT: (DsdOut | null)[] = isIOS ? [null, 64] : [null, 64, 128, 256];
+  /** The rate chosen, as it plays: a higher one in an iPhone's settings plays as DSD64. */
+  let dsdChosen = $derived<DsdOut | null>(isIOS && settings.dsdOut ? 64 : settings.dsdOut);
   const ORDERS: DsdOrder[] = [7, 5];
   /** Each modulator's signal-to-noise at each rate, dB: measured by the engine's tests (a 1 kHz
    *  tone at full scale against the noise from 20 Hz to 20 kHz), rounded down. */
