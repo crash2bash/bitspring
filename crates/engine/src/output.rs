@@ -2855,6 +2855,18 @@ mod tests {
             PlayOptions { dsp: DspSettings { dsd_out: Some(out), ..Default::default() }, fades, ..Default::default() }
         }
 
+        /// A 48 kHz-family source is encoded too: 96 → 176.4 kHz takes 147 phases, well
+        /// within the resampler's limit, so DSD64 plans and starts at its wire rate.
+        #[test]
+        fn a_96k_source_is_encoded_too() {
+            let t = tones(96_000, 1000.0, 1000.0, 0.5, 0, 9_600);
+            assert_eq!(crate::dsp::resample::phases(96_000, 176_400), 147);
+            let o = opts(DSD64_7, true);
+            let p = plan(&t, &o, &dac_rates(), "DAC", true, &crate::channels::default_layout(2)).unwrap();
+            assert_eq!((p.encode, p.target, p.dop, p.processing, p.resampled), (Some(DSD64_7), 176_400.0, true, true, true));
+            assert!(Playback::new(t, &o, &p, 176_400.0).is_ok());
+        }
+
         /// A DAC with the usual PCM rates, the DoP wire rates among them.
         fn dac_rates() -> Vec<RateRange> {
             [44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0, 352_800.0, 384_000.0, 705_600.0, 768_000.0].map(RateRange::exact).to_vec()
