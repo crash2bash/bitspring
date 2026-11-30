@@ -952,6 +952,71 @@ mod tests {
         assert_eq!(s.feature_units, [FeatureUnit { id: 0x0A, channels: vec![master, channel, channel] }]);
     }
 
+    /// The FiiO Q7's real descriptors (see [`fixtures::q7_real`]).
+    #[test]
+    fn q7_real_dump() {
+        let raw = fixtures::q7_real();
+        assert_eq!(raw.len(), 600);
+        let dev = parse(&raw).unwrap();
+        assert_eq!((dev.vendor_id, dev.product_id), (0x2972, 0x0047));
+        // Two configurations with the same value and contents: two equal functions; the DFU
+        // (class 0xFE) and HID interfaces are not audio.
+        assert_eq!(dev.functions.len(), 2);
+        assert_eq!(dev.functions[0], dev.functions[1]);
+        let f = dev.playback().unwrap();
+        assert_eq!((f.configuration, f.uac, f.control_interface), (1, UacVersion::Uac2, 0));
+
+        // Interface 1: alt 1 PCM 32 bits in 4 bytes, alt 2 PCM 16 in 2, alt 3 RAW_DATA (native
+        // DSD) 32 in 4; each with the same endpoints.
+        let layouts: Vec<_> =
+            f.streams.iter().map(|s| (s.interface, s.alt_setting, s.format, s.channels, s.subslot_bytes, s.bit_resolution)).collect();
+        assert_eq!(
+            layouts,
+            [(1, 1, FormatKind::Pcm, 2, 4, 32), (1, 2, FormatKind::Pcm, 2, 2, 16), (1, 3, FormatKind::RawData, 2, 4, 32)]
+        );
+        let packets: Vec<u32> = f.streams.iter().map(|s| s.endpoint.max_packet_bytes).collect();
+        assert_eq!(packets, [776, 388, 776]);
+        // The clock: selector 0x28 (one pin) in front of programmable source 0x29.
+        let clock = ClockNode::Selector {
+            id: 0x28,
+            control: Access::Programmable,
+            inputs: vec![source(0x29, ClockKind::InternalProgrammable, Access::Programmable, Access::ReadOnly)],
+        };
+        for s in &f.streams {
+            assert_eq!(s.rates, AltRates::FromClock);
+            assert_eq!(s.terminal_link, 0x02);
+            assert_eq!(
+                (s.endpoint.address, s.endpoint.interval, s.endpoint.sync, s.endpoint.sam_freq_control, s.endpoint.max_packets_only),
+                (0x01, 1, SyncType::Asynchronous, false, false)
+            );
+            assert_eq!(s.feedback, Some(FeedbackEndpoint { address: 0x81, max_packet_bytes: 4, interval: 4, refresh: 0 }));
+            assert_eq!(s.clock.as_ref(), Some(&clock));
+            // The input terminal goes straight to the output terminal: no feature unit, so no
+            // volume or mute on the USB side (the Q7's own knob is the volume).
+            assert!(s.feature_units.is_empty());
+        }
+        assert_eq!(f.streams[0].max_frames_per_packet(), 97);
+        assert_eq!(f.streams[1].max_frames_per_packet(), 97);
+    }
+
+    /// The first 400 hex characters of the real dump (a log line cut short): no panic, and
+    /// what is whole is read.
+    #[test]
+    fn q7_real_truncated() {
+        let raw = fixtures::q7_real();
+        let dev = parse(&raw[..200]).unwrap();
+        assert_eq!((dev.vendor_id, dev.product_id), (0x2972, 0x0047));
+        let f = dev.playback().unwrap();
+        assert_eq!((f.uac, f.control_interface), (UacVersion::Uac2, 0));
+        let s = &f.streams[0];
+        assert_eq!((s.alt_setting, s.format, s.channels, s.subslot_bytes, s.bit_resolution), (1, FormatKind::Pcm, 2, 4, 32));
+        assert_eq!((s.endpoint.address, s.endpoint.sync), (0x01, SyncType::Asynchronous));
+        assert_eq!(s.feedback.map(|f| f.address), Some(0x81));
+        for len in 0..raw.len() {
+            let _ = parse(&raw[..len]);
+        }
+    }
+
     #[test]
     fn uac1_adaptive_dongle() {
         let dev = parse(&fixtures::uac1_adaptive_dongle()).unwrap();

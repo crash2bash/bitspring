@@ -1734,6 +1734,35 @@ mod tests {
         assert!(fake.events().ends_with(&[Ev::SetAlt(1, 0), Ev::Release(1), Ev::Release(0), Ev::Attach(0), Ev::Attach(1)]));
     }
 
+    /// The FiiO Q7's real descriptors: a one-pin clock selector in front of the source, alt 1
+    /// for 32-bit PCM, alt 2 for 16-bit, alt 3 RAW_DATA (never chosen for PCM or DoP).
+    #[test]
+    fn q7_real_descriptors() {
+        let raw = fixtures::q7_real();
+        assert_eq!(audio_interfaces(&raw, 1), [0, 1], "DFU and HID stay Android's");
+        let fake = q7_fake(0);
+        let dac = open(&fake, &raw, UsbSpeed::High);
+        fake.clear();
+        assert_eq!(dac.rates().unwrap(), exact(&Q7_RATES));
+        // The selector has one pin: nothing asks it which, the range comes from the source.
+        assert!(fake.events().iter().all(|e| !matches!(e, Ev::Control(_, _, _, 0x2800, _))));
+        let dop: Vec<u32> = [1, 2, 4, 8].iter().map(|m| 2_822_400 * m).filter(|&r| dac.supports_dop(r).unwrap()).collect();
+        assert_eq!(dop, [2_822_400, 5_644_800, 11_289_600], "DSD64 to DSD256 as DoP (705.6 kHz)");
+
+        let stream = dac.start(want(96_000, 24), silence(), errors().1).unwrap();
+        let info = stream.info().clone();
+        assert_eq!((info.rate, info.alt_setting, info.bit_resolution, info.subslot_bytes), (96_000, 1, 32, 4));
+        assert_eq!(stream.out_format(), OutFormat::I32 { bits: 32 });
+        drop(stream);
+        let stream = dac.start(Want { rate: 705_600, source_bits: 24, dop: true }, silence(), errors().1).unwrap();
+        assert_eq!((stream.info().rate, stream.info().alt_setting), (705_600, 1));
+        drop(stream);
+        // 16-bit tracks go out in the widest alt too, left-justified (as on the device).
+        let stream = dac.start(want(44_100, 16), silence(), errors().1).unwrap();
+        assert_eq!((stream.info().alt_setting, stream.out_format()), (1, OutFormat::I32 { bits: 32 }));
+        drop(stream);
+    }
+
     #[test]
     fn rate_read_back() {
         // Answers the old rate twice, then the new one: retried, accepted.
