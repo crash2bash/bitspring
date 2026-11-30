@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { SmartField, SmartOp, SmartRule, SmartRules, SmartSort } from "./api";
   import { t } from "./i18n.svelte";
+  import { sheet } from "./sheet";
   import { marks } from "./marks.svelte";
 
   let {
@@ -88,7 +89,7 @@
 <svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
 
 <div class="bg" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="sp-title">
+  <div class="dialog sheet" role="dialog" aria-modal="true" aria-labelledby="sp-title" use:sheet={onclose}>
     <h3 id="sp-title">{t("sp.title")}</h3>
     <p class="sub">{t("sp.note")}</p>
 

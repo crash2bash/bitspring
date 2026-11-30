@@ -6,6 +6,7 @@
   import "@fontsource/barlow-semi-condensed/600.css";
   import "$lib/theme.css";
   import "$lib/glass.css";
+  import "$lib/sheet.css";
   // Applies the saved look to <html> before the first paint.
   import "$lib/look.svelte";
 

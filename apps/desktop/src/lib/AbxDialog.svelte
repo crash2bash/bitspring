@@ -3,6 +3,7 @@
   import { api, clock, errorText, type AbxPrepared, type AbxResult, type AbxWhich } from "./api";
   import type { AbxRequest } from "./abx.svelte";
   import { num, t } from "./i18n.svelte";
+  import { sheet } from "./sheet";
 
   let { request, device, exclusive, onclose }: { request: AbxRequest; device: string; exclusive: boolean; onclose: () => void } = $props();
 
@@ -169,7 +170,7 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="bg" role="presentation">
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="abx-title">
+  <div class="dialog sheet" role="dialog" aria-modal="true" aria-labelledby="abx-title" use:sheet={close}>
     <header>
       <div>
         <h3 id="abx-title">{t("abx.title")}</h3>

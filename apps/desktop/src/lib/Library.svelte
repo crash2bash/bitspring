@@ -2,6 +2,8 @@
   import { onMount, tick, untrack } from "svelte";
   import { api, artistLabel, errorText, coverUrl, entryFromTrack, inTauri, isAndroid, isIOS, longDuration, resolution, UNKNOWN_ARTIST, type Album, type Dynamics, type LibTrack, type QualityReport, type RipResult, type QualityVerdict, type LibraryGoto, type LibraryStatus, type StreamingStatus } from "./api";
   import { collator as makeCollator, i18n, list, num, sentences, t, tn } from "./i18n.svelte";
+  import SheetBar from "./SheetBar.svelte";
+  import { sheet } from "./sheet";
   import AlbumTile from "./AlbumTile.svelte";
   import { framed, onScrollOrResize, rowsInSight } from "./inSight";
   import { liquidPill } from "./liquid";
@@ -563,7 +565,8 @@
         {/if}
       </button>
       {#if foldersOpen && status}
-        <div class="folders-panel" role="dialog" aria-label={t("lib.foldersDialog")}>
+        <div class="folders-panel sheet" role="dialog" aria-label={t("lib.foldersDialog")} use:sheet={() => (foldersOpen = false)}>
+          <SheetBar title={t("lib.foldersDialog")} onclose={() => (foldersOpen = false)} />
           <LibraryFolders bind:status onadd={addFolder} onimport={importFiles} />
         </div>
       {/if}

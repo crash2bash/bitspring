@@ -277,8 +277,15 @@ impl Library {
 
     /// Serve `cover://localhost/<album id>`: cached embedded art, else a cover.jpg-style file
     /// next to the tracks, else 404 (the UI draws its own placeholder).
+    /// `cover://localhost/<album id>/small`: the same at most SMALL_COVER px a side, for the
+    /// grid. Covers come up to 4000 px (64 MB once decoded): a phone scrolling a grid of them
+    /// spends its time decoding.
     pub fn cover_response(&self, app: &AppHandle, path: &str) -> Response<Vec<u8>> {
-        let id = path.trim_start_matches('/');
+        let path = path.trim_start_matches('/');
+        let (id, small) = match path.strip_suffix("/small") {
+            Some(id) => (id, true),
+            None => (path, false),
+        };
         let not_found = || Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()).unwrap();
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit()) {
             return not_found();
@@ -289,14 +296,92 @@ impl Library {
             let album = g.albums.iter().find(|a| a.id == id)?;
             album.tracks.iter().find_map(|&i| folder_image(Path::new(&g.tracks[i].path)))
         });
-        match file.and_then(|f| std::fs::read(&f).ok().map(|b| (f, b))) {
-            Some((f, bytes)) => Response::builder()
-                .header("Content-Type", if f.extension().is_some_and(|e| e == "png") { "image/png" } else { "image/jpeg" })
+        let Some(file) = file else { return not_found() };
+        let served = if small { small_cover(app, id, &file).unwrap_or(file) } else { file };
+        match std::fs::read(&served) {
+            Ok(bytes) => Response::builder()
+                .header("Content-Type", if served.extension().is_some_and(|e| e == "png") { "image/png" } else { "image/jpeg" })
                 .header("Cache-Control", "max-age=31536000")
                 .body(bytes)
                 .unwrap(),
-            None => not_found(),
+            Err(_) => not_found(),
         }
+    }
+}
+
+/// Longest side of a grid cover: a phone's two-column tile is ~180 CSS px at ~2.75 device px
+/// each, a desktop tile less.
+const SMALL_COVER: u32 = 512;
+
+/// The grid's copy of a cover (made once, kept with the cached covers), or None to serve the
+/// cover itself: already small, or not an image this can read.
+fn small_cover(app: &AppHandle, id: &str, full: &Path) -> Option<PathBuf> {
+    let dir = covers_dir(app)?.join("small");
+    let out = dir.join(format!("{id}.jpg"));
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    // made after the cover last changed: still good
+    if let (Some(made), Some(changed)) = (modified(&out), modified(full)) {
+        if made >= changed {
+            return Some(out);
+        }
+    }
+    let bytes = shrink_cover(&std::fs::read(full).ok()?)?;
+    std::fs::create_dir_all(&dir).ok()?;
+    // through a temporary name of its own: a half-written file is never served, and two
+    // requests for the same cover at once don't write into one file
+    static PART: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let part = dir.join(format!("{id}.{}.part", PART.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::write(&part, bytes).ok()?;
+    std::fs::rename(&part, &out).ok()?;
+    Some(out)
+}
+
+/// A JPEG of the image at most SMALL_COVER px a side, or None when it is that small already or
+/// isn't an image this can read.
+fn shrink_cover(bytes: &[u8]) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(bytes).ok()?;
+    if img.width().max(img.height()) <= SMALL_COVER {
+        return None;
+    }
+    let small = img.resize(SMALL_COVER, SMALL_COVER, image::imageops::FilterType::Triangle).into_rgb8();
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85).encode_image(&small).ok()?;
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn jpeg(w: u32, h: u32) -> Vec<u8> {
+        let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x % 256) as u8, (y % 256) as u8, 128]));
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90).encode_image(&img).unwrap();
+        out
+    }
+
+    #[test]
+    fn shrinks_big_covers_keeping_the_shape() {
+        let small = image::load_from_memory(&shrink_cover(&jpeg(3000, 2000)).unwrap()).unwrap();
+        assert_eq!((small.width(), small.height()), (512, 341));
+    }
+
+    #[test]
+    fn leaves_small_covers_and_non_images_alone() {
+        assert!(shrink_cover(&jpeg(500, 500)).is_none());
+        assert!(shrink_cover(b"not an image").is_none());
+    }
+
+    /// A real 4000 px cover, when the test machine has the music drive (timing in release builds).
+    #[test]
+    fn real_cover() {
+        let path = "/Volumes/SSD/music/Dire Straits - 1988 - Money For Nothing (2022 Remaster) (24bit-192kHz)/folder.jpg";
+        let Ok(bytes) = std::fs::read(path) else { return };
+        let t = std::time::Instant::now();
+        let small = shrink_cover(&bytes).unwrap();
+        eprintln!("{} KB -> {} KB in {:?}", bytes.len() / 1024, small.len() / 1024, t.elapsed());
+        let img = image::load_from_memory(&small).unwrap();
+        assert_eq!(img.width().max(img.height()), 512);
     }
 }
 

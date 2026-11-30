@@ -1781,11 +1781,16 @@ pub fn run() {
             })?;
             Ok(())
         })
-        // Album art for the library grid: cover://localhost/<album id>
-        .register_uri_scheme_protocol("cover", |ctx, request| {
+        // Album art for the library grid: cover://localhost/<album id>[/small]. Off the thread
+        // that asks (the Mac's main thread): reading a cover, or making its small copy the first
+        // time, would stall the window.
+        .register_asynchronous_uri_scheme_protocol("cover", |ctx, request, responder| {
             use tauri::Manager;
-            let app = ctx.app_handle();
-            app.state::<library::Library>().cover_response(app, request.uri().path())
+            let app = ctx.app_handle().clone();
+            let path = request.uri().path().to_owned();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(app.state::<library::Library>().cover_response(&app, &path));
+            });
         })
         .invoke_handler(tauri::generate_handler![
             list_devices,
