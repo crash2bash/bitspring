@@ -27,6 +27,9 @@
 -keep class dev.local.hifi.Updater { *; }
 -keep class dev.local.hifi.MainActivity { *; }
 -keep class dev.local.hifi.MainActivity$Companion { *; }
+# Our USB Audio driver's door to UsbManager (crates/engine/src/android_out.rs): list, open,
+# requestPermission, descriptors, close, and the nativeUsbChanged callback.
+-keep class dev.local.hifi.UsbAudio { *; }
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }

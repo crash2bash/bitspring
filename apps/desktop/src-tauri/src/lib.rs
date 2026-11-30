@@ -1633,6 +1633,9 @@ pub fn run() {
         .manage(AppState::default())
         .setup(|app| {
             use tauri::Manager;
+            // Android: `log` messages to logcat (elsewhere nothing collects them).
+            #[cfg(target_os = "android")]
+            android_media::init_logging();
             // First: whatever breaks from here on leaves a report (on this device only).
             crash::install(app.handle());
             // (Before the library: its first scan looks the favourite albums up when it ends.)

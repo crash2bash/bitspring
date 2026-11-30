@@ -3,7 +3,8 @@
 //! - its media notification / lock-screen player (MediaSession), whose buttons and headphone
 //!   keys come back here as [`Java_dev_local_hifi_PlaybackService_nativeCommand`];
 //! - the music folders, the system's folder picker for adding more, and the moment storage
-//!   permission is granted (library rescan).
+//!   permission is granted (library rescan);
+//! - the `log` messages, to logcat under the tag `BitSpring` (`adb logcat -s BitSpring`).
 //!
 //! Same shape as `apple_media.rs` and `windows_media.rs`, so `lib.rs` drives both the same way.
 
@@ -39,6 +40,53 @@ fn with_env<R>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<R>) 
         let _ = env.exception_clear();
     }
     r.map_err(|e| log::warn!("JNI: {e}")).ok()
+}
+
+/// `log` to logcat, tag "BitSpring": the app's and the engine's messages from Info up
+/// (Debug for the USB driver), other crates' from Warn up.
+struct Logcat;
+
+#[link(name = "log")]
+unsafe extern "C" {
+    fn __android_log_write(prio: std::ffi::c_int, tag: *const std::ffi::c_char, text: *const std::ffi::c_char) -> std::ffi::c_int;
+}
+
+impl log::Log for Logcat {
+    fn enabled(&self, m: &log::Metadata) -> bool {
+        let t = m.target();
+        m.level() <= log::Level::Warn
+            || (t.starts_with("hifi") && m.level() <= log::Level::Info)
+            || ((t.starts_with("hifi_engine::usb_audio") || t.starts_with("hifi_engine::android_out")) && m.level() <= log::Level::Debug)
+    }
+
+    fn log(&self, r: &log::Record) {
+        if !self.enabled(r.metadata()) {
+            return;
+        }
+        // android/log.h: ANDROID_LOG_VERBOSE 2 … ERROR 6.
+        let prio = match r.level() {
+            log::Level::Error => 6,
+            log::Level::Warn => 5,
+            log::Level::Info => 4,
+            log::Level::Debug => 3,
+            log::Level::Trace => 2,
+        };
+        let text = if r.target().starts_with("hifi") { r.args().to_string() } else { format!("{}: {}", r.target(), r.args()) };
+        let Ok(text) = std::ffi::CString::new(text.replace('\0', " ")) else { return };
+        // SAFETY: both are NUL-terminated strings that live through the call.
+        unsafe { __android_log_write(prio, c"BitSpring".as_ptr(), text.as_ptr()) };
+    }
+
+    fn flush(&self) {}
+}
+
+static LOGCAT: Logcat = Logcat;
+
+/// Send `log` messages to logcat. First thing at start-up; once is enough.
+pub fn init_logging() {
+    if log::set_logger(&LOGCAT).is_ok() {
+        log::set_max_level(log::LevelFilter::Debug);
+    }
 }
 
 /// Our own classes must come from the app's class loader: a native thread only sees the
