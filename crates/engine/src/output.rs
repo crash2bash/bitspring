@@ -28,6 +28,7 @@ use crate::dsp::fir::{FirControl, FirDesigner};
 use crate::dsp::upsample::FilterSpec;
 use crate::dsp::{Chain, DspSettings, Upsample};
 use crate::rate::{RateDecision, RateRange, choose_device_rate, upsample_target};
+use crate::render_helper::Helper;
 use crate::ring::Ring;
 
 #[cfg(target_os = "macos")]
@@ -424,6 +425,29 @@ fn audio_priority() {
 #[cfg(not(target_os = "android"))]
 fn audio_priority() {}
 
+#[cfg(test)]
+thread_local! {
+    /// Tests, for the playbacks this thread starts: whether a render helper may start, and
+    /// how long it sleeps before each job (a slow core).
+    static TEST_SPLIT: std::cell::Cell<(bool, Duration)> = const { std::cell::Cell::new((true, Duration::ZERO)) };
+}
+
+/// The render thread's helper (see render_helper.rs), where there are two cores to share the
+/// work; None: the render thread does it all, as it would without one.
+fn start_helper() -> Option<Helper> {
+    if std::thread::available_parallelism().map_or(1, |n| n.get()) < 2 {
+        return None;
+    }
+    #[cfg(test)]
+    let started = match TEST_SPLIT.with(|t| t.get()) {
+        (false, _) => return None,
+        (true, delay) => Helper::start_slowed(audio_priority, delay),
+    };
+    #[cfg(not(test))]
+    let started = Helper::start(audio_priority);
+    started.map_err(|e| log::warn!("render helper: not started ({e}); the render thread does it all")).ok()
+}
+
 /// Fill in the signal path from what the backend actually got from the device.
 pub(crate) fn signal_path(
     track: &Track,
@@ -706,7 +730,8 @@ struct RingState {
     /// buffering, not a dropout of ours.
     starved: AtomicBool,
     /// The render thread's processing time over the audio it handled, as f32 bits (see
-    /// [`Playback::load`]). With the EQ and the encoder when it encodes.
+    /// [`Playback::load`]). With the EQ and the encoder when it encodes, and its waits for
+    /// the render helper.
     load: AtomicU32,
     /// The parametric EQ, run by the callback on what it pops from the ring — or, when
     /// `dop_words`, by the render thread ahead of the encoder (and then never by the callback).
@@ -801,20 +826,18 @@ impl Playback {
                 eq: eq.map(|e| EqStage::new(e, fs, channels, opts.dsp.eq_bypass)),
                 fir: fir.as_ref().map(|(c, _)| c.clone()),
             });
-            let chain = Chain::new(&dsp, plan.lossy.as_ref(), fir, track.sample_rate, out_rate, channels);
+            // PCM to DSD splits its channels between the render thread and a helper (see
+            // render_helper.rs), where there are two channels or more and two cores.
+            let helper = if plan.encode.is_some() && channels >= 2 { start_helper() } else { None };
+            let split = helper.is_some();
+            let chain = Chains::new(&dsp, plan.lossy.as_ref(), fir, track.sample_rate, out_rate, channels, split);
             // (The modulator's design is computed here, once per rate and order, before the
             // render thread starts: see `Encoder::new`.)
             let encode = plan.encode.map(|out| {
                 let fade_len = if opts.fades { ((device_rate * FADE_SECS) as u32).max(1) } else { 0 };
-                Encode {
-                    encoder: Encoder::new(out, channels),
-                    pcm: Vec::new(),
-                    words: Vec::new(),
-                    fade_len,
-                    // As on the PCM path: a track from its top starts at full level, one picked
-                    // up in the middle fades in.
-                    fade: if plan.start_frame == 0 { fade_len } else { 0 },
-                }
+                // As on the PCM path: a track from its top starts at full level, one picked up
+                // in the middle fades in.
+                Encode::new(out, channels, split, fade_len, if plan.start_frame == 0 { fade_len } else { 0 })
             });
             let handle = {
                 let (slots, rs) = (slots.clone(), rs.clone());
@@ -825,7 +848,7 @@ impl Playback {
                     .name("hifi-render".into())
                     .spawn(move || {
                         audio_priority();
-                        render_loop(slots, rs, chain, encode, start, route, leveled)
+                        render_loop(slots, rs, chain, encode, helper, start, route, leveled)
                     })?
             };
             // Let the ring fill a little before IO starts, so playback doesn't open on silence.
@@ -1065,6 +1088,14 @@ impl Playback {
     /// of the audio it went through, refreshed about once a second of audio. 0.02 = 2% of one
     /// core; 1.0 or more = it can't keep up (dropouts follow once the buffer runs dry). 0 until
     /// the first second is through; None on the direct, unprocessed path.
+    ///
+    /// When PCM is encoded to DSD and the work is split with the render helper (see
+    /// render_helper.rs), the time is still the render thread's from the start of a block to
+    /// its end, which takes in its waits for the helper's half: the time the slower of the two
+    /// threads kept the block from being done, plus what only the render thread does (the EQ,
+    /// the clamp, the fade, the hand-offs). Not the sum of the two threads' work: 1.0 still
+    /// means the pair can't keep up, and an even split shows about half of what one thread
+    /// would.
     pub fn load(&self) -> Option<f32> {
         self.shared.ring.as_ref().map(|rs| f32::from_bits(rs.load.load(Ordering::Relaxed)))
     }
@@ -1236,7 +1267,21 @@ pub(crate) fn render_offline(track: Arc<Track>, dsp: &DspSettings) -> Result<Vec
 /// the words. The position, `played`, the boundary of a join and the ring all count wire
 /// frames, one per device frame, just as they count PCM frames otherwise. The encoder's state
 /// runs on across a join like the filters'; a seek starts it, the chain and the EQ over.
-fn render_loop(slots: Arc<Slots>, rs: Arc<RingState>, mut chain: Chain, mut encode: Option<Encode>, start_frame: usize, route: Route, leveled: bool) {
+///
+/// `helper`: when encoding, the thread that runs the second half of the channels through the
+/// chain (when `chain` is split) and the encoder, while this one runs the first (see
+/// render_helper.rs). Owned here: it stops when this thread does.
+#[allow(clippy::too_many_arguments)]
+fn render_loop(
+    slots: Arc<Slots>,
+    rs: Arc<RingState>,
+    mut chain: Chains,
+    mut encode: Option<Encode>,
+    mut helper: Option<Helper>,
+    start_frame: usize,
+    route: Route,
+    leveled: bool,
+) {
     // Our own thread: flush-to-zero for its whole life (the FIR's tails, see fpu.rs).
     let _ftz = crate::fpu::FlushDenormals::on();
     const BLOCK: usize = 2048;
@@ -1252,8 +1297,9 @@ fn render_loop(slots: Arc<Slots>, rs: Arc<RingState>, mut chain: Chain, mut enco
     let mut mixed: Vec<f32> = Vec::new();
     let mut sent = 0usize;
     let nap = || std::thread::sleep(Duration::from_millis(2));
-    // On Android: ask the system for CPU speed when the work gets heavy (see perf_hint.rs).
-    let mut load = Load { hint: crate::perf_hint::RenderHint::for_this_thread(), ..Load::default() };
+    // On Android: ask the system for CPU speed when the work gets heavy (see perf_hint.rs),
+    // for the helper too.
+    let mut load = Load { hint: crate::perf_hint::RenderHint::for_this_thread(helper.as_ref().and_then(Helper::tid)), ..Load::default() };
 
     while !rs.quit.load(Ordering::Acquire) {
         // SAFETY: `cur` stays in a slot (and so owned by the Playback) until we move it on.
@@ -1362,7 +1408,7 @@ fn render_loop(slots: Arc<Slots>, rs: Arc<RingState>, mut chain: Chain, mut enco
             } else if !flushed && chain.finishing() {
                 // The tail is on its way out, a block at a time (a long upsampling filter's
                 // can be many seconds): nothing joins on any more.
-                flushed = tail(&mut chain, encode.as_mut(), &rs, &mut load, &mut out);
+                flushed = tail(&mut chain, encode.as_mut(), helper.as_mut(), &rs, &mut load, &mut out);
                 sent = 0;
                 continue;
             } else if !flushed {
@@ -1380,7 +1426,7 @@ fn render_loop(slots: Arc<Slots>, rs: Arc<RingState>, mut chain: Chain, mut enco
                         rs.tail_out.store(false, Ordering::Release);
                         continue;
                     }
-                    flushed = tail(&mut chain, encode.as_mut(), &rs, &mut load, &mut out);
+                    flushed = tail(&mut chain, encode.as_mut(), helper.as_mut(), &rs, &mut load, &mut out);
                     sent = 0;
                     continue;
                 }
@@ -1439,14 +1485,14 @@ fn render_loop(slots: Arc<Slots>, rs: Arc<RingState>, mut chain: Chain, mut enco
         let t = Instant::now();
         let processed = if route.folds() {
             route.fold_block(input, &mut folded);
-            chain.process(&folded, gain, false)
+            chain.process(&folded, gain, false, helper.as_mut())
         } else {
-            chain.process(input, gain, false)
+            chain.process(input, gain, false, helper.as_mut())
         };
         let (frames_in, frames_out) = (input.len() / track.channels, processed.len() / rs.channels);
         match &mut encode {
             Some(e) => {
-                e.run(&rs, processed, &mut out);
+                e.run(&rs, processed, &mut out, helper.as_mut());
                 // (The EQ and the encoder are work of this thread too.)
                 load.add(&rs, t.elapsed(), frames_in, frames_out);
             }
@@ -1463,14 +1509,14 @@ fn render_loop(slots: Arc<Slots>, rs: Arc<RingState>, mut chain: Chain, mut enco
 
 /// One step of letting the chain's tail out at the end, into `out`. True once it is all out
 /// (and, when encoding, the encoder's own after it).
-fn tail(chain: &mut Chain, encode: Option<&mut Encode>, rs: &RingState, load: &mut Load, out: &mut Vec<f32>) -> bool {
+fn tail(chain: &mut Chains, encode: Option<&mut Encode>, mut helper: Option<&mut Helper>, rs: &RingState, load: &mut Load, out: &mut Vec<f32>) -> bool {
     let t = Instant::now();
-    let processed = chain.process(&[], 1.0, true);
+    let processed = chain.process(&[], 1.0, true, helper.as_deref_mut());
     match encode {
         Some(e) => {
-            e.run(rs, processed, out);
+            e.run(rs, processed, out, helper.as_deref_mut());
             if !chain.finishing() {
-                e.finish(rs, out);
+                e.finish(rs, out, helper);
             }
             load.add(rs, t.elapsed(), 0, out.len() / rs.channels);
         }
@@ -1487,11 +1533,20 @@ fn tail(chain: &mut Chain, encode: Option<&mut Encode>, rs: &RingState, load: &m
 /// on the processed path — the EQ, the clamp, a fade-in — done here instead, ahead of the
 /// modulator, since no level can change after it. Pause, stop and the cut at a seek are
 /// abrupt, as for a DSD track (the DAC mutes on idle DoP by itself).
+///
+/// The encoder is one for all channels, or one per half of them (`Encoder::for_channels`:
+/// together they make exactly the words one would), the second half run on the render
+/// thread's helper.
 struct Encode {
-    encoder: Encoder,
+    encoders: Vec<Encoder>,
+    /// With two encoders: the first takes this many channels, the second the rest.
+    half: usize,
     /// One block of PCM at the wire rate on its way to the encoder.
     pcm: Vec<f32>,
     words: Vec<u16>,
+    /// With two encoders, each one's PCM and words.
+    lane_pcm: [Vec<f32>; 2],
+    lane_words: [Vec<u16>; 2],
     /// Length of the fade-in in wire frames; 0 = no fades (they were off when the playback
     /// was created: `Playback::set_fades` isn't followed here).
     fade_len: u32,
@@ -1500,9 +1555,20 @@ struct Encode {
 }
 
 impl Encode {
+    /// `channels` encoded as one, or (`split`, two channels or more) in two halves.
+    fn new(out: DsdOut, channels: usize, split: bool, fade_len: u32, fade: u32) -> Self {
+        let half = half(channels);
+        let encoders = if split && half < channels {
+            vec![Encoder::for_channels(out, 0..half), Encoder::for_channels(out, half..channels)]
+        } else {
+            vec![Encoder::new(out, channels)]
+        };
+        Self { encoders, half, pcm: Vec::new(), words: Vec::new(), lane_pcm: Default::default(), lane_words: Default::default(), fade_len, fade }
+    }
+
     /// A seek (or a swap): start over, fading in unless the new place is the track's top.
     fn reset(&mut self, rs: &RingState, at_top: bool) {
-        self.encoder.reset();
+        self.encoders.iter_mut().for_each(Encoder::reset);
         if let Some(eq) = &rs.eq {
             // SAFETY: while encoding, the render thread is the only one that runs the EQ: the
             // callback never touches it in this mode (see `Shared::render_words`).
@@ -1513,7 +1579,7 @@ impl Encode {
 
     /// One block from the chain (program channels at the wire rate) into words, which go
     /// into `out` (replacing what it held) as their numeric values (see `RingState::ring`).
-    fn run(&mut self, rs: &RingState, block: &[f64], out: &mut Vec<f32>) {
+    fn run(&mut self, rs: &RingState, block: &[f64], out: &mut Vec<f32>, helper: Option<&mut Helper>) {
         let ch = rs.channels;
         self.pcm.clear();
         self.pcm.extend(block.iter().map(|&v| v as f32));
@@ -1538,8 +1604,7 @@ impl Encode {
                 self.fade += 1;
             }
         }
-        self.words.clear();
-        self.encoder.process(&self.pcm, &mut self.words);
+        self.encode(ch, helper);
         out.clear();
         out.extend(self.words.iter().map(|&w| w as f32));
     }
@@ -1547,18 +1612,154 @@ impl Encode {
     /// The end of the stream: silence through the encoder for as long as its delay and 2 ms
     /// more, appended to `out`, so the last of the music is out and the stream ends in coded
     /// silence rather than in the middle of a waveform.
-    fn finish(&mut self, rs: &RingState, out: &mut Vec<f32>) {
-        let frames = self.encoder.latency_frames() + (rs.device_rate * 0.002).ceil() as usize;
+    fn finish(&mut self, rs: &RingState, out: &mut Vec<f32>, helper: Option<&mut Helper>) {
+        let frames = self.encoders[0].latency_frames() + (rs.device_rate * 0.002).ceil() as usize;
         self.pcm.clear();
         self.pcm.resize(frames * rs.channels, 0.0);
-        self.words.clear();
-        self.encoder.process(&self.pcm, &mut self.words);
+        self.encode(rs.channels, helper);
         out.extend(self.words.iter().map(|&w| w as f32));
+    }
+
+    /// `pcm` (`ch` channels) into `words`: one encoder, or the two halves at once.
+    fn encode(&mut self, ch: usize, helper: Option<&mut Helper>) {
+        self.words.clear();
+        let [first, second] = match &mut self.encoders[..] {
+            [one] => return one.process(&self.pcm, &mut self.words),
+            [a, b] => [a, b],
+            _ => unreachable!("one encoder or two"),
+        };
+        let [pa, pb] = &mut self.lane_pcm;
+        deinterleave(&self.pcm, ch, self.half, pa, pb);
+        let [wa, wb] = &mut self.lane_words;
+        wa.clear();
+        wb.clear();
+        let (pa, pb) = (&*pa, &*pb);
+        crate::render_helper::join(helper, || first.process(pa, wa), || second.process(pb, wb));
+        interleave(wa, wb, self.half, ch, &mut self.words);
     }
 }
 
-/// The render thread's tally for [`Playback::load`]: time in the chain, and the audio that
-/// went in and came out, since it was last published. The same timings feed the thread's
+/// The render thread's chain: one for all the channels, or one per half of them, the second
+/// half run on the render thread's helper (PCM to DSD: see render_helper.rs). Split only when
+/// no stage mixes the channels (`Chain::separable`): then each half comes out exactly as it
+/// would from one chain. (One value per playback, made before its render thread starts and
+/// never moved after: the size of the unboxed variant costs nothing.)
+#[allow(clippy::large_enum_variant)]
+enum Chains {
+    One(Chain),
+    Two(Box<TwoChains>),
+}
+
+struct TwoChains {
+    /// For the first `half` channels and for the rest.
+    chains: [Chain; 2],
+    half: usize,
+    channels: usize,
+    /// Each half's input, and the two outputs interleaved again.
+    input: [Vec<f32>; 2],
+    out: Vec<f64>,
+}
+
+/// The channels the render thread takes when the work is split: the first half (the left of a
+/// pair), the helper the rest.
+fn half(channels: usize) -> usize {
+    channels.div_ceil(2)
+}
+
+impl Chains {
+    /// [`Chain::new`]; with `split` (two channels or more), one chain per half of the
+    /// channels, unless a stage mixes them.
+    fn new(
+        dsp: &DspSettings,
+        lossy: Option<&LossyPlan>,
+        fir: Option<(Arc<FirControl>, Arc<crate::dsp::fir::FirFilters>)>,
+        in_rate: u32,
+        out_rate: u32,
+        channels: usize,
+        split: bool,
+    ) -> Self {
+        let half = half(channels);
+        if split && half < channels && Chain::separable(dsp, fir.is_some()) {
+            let lane = |n| Chain::new(dsp, lossy, None, in_rate, out_rate, n);
+            Chains::Two(Box::new(TwoChains { chains: [lane(half), lane(channels - half)], half, channels, input: Default::default(), out: Vec::new() }))
+        } else {
+            Chains::One(Chain::new(dsp, lossy, fir, in_rate, out_rate, channels))
+        }
+    }
+
+    /// [`Chain::process`].
+    fn process(&mut self, input: &[f32], gain: f64, last: bool, helper: Option<&mut Helper>) -> &[f64] {
+        match self {
+            Chains::One(c) => c.process(input, gain, last),
+            Chains::Two(t) => {
+                let TwoChains { chains: [a, b], half, channels, input: [ia, ib], out } = &mut **t;
+                deinterleave(input, *channels, *half, ia, ib);
+                let (ia, ib) = (&*ia, &*ib);
+                crate::render_helper::join(
+                    helper,
+                    || {
+                        a.process(ia, gain, last);
+                    },
+                    || {
+                        b.process(ib, gain, last);
+                    },
+                );
+                debug_assert_eq!(a.output().len() / *half, b.output().len() / (*channels - *half));
+                debug_assert_eq!(a.finishing(), b.finishing());
+                interleave(a.output(), b.output(), *half, *channels, out);
+                out
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        match self {
+            Chains::One(c) => c.reset(),
+            Chains::Two(t) => t.chains.iter_mut().for_each(Chain::reset),
+        }
+    }
+
+    /// [`Chain::finishing`] (the halves always finish together).
+    fn finishing(&self) -> bool {
+        match self {
+            Chains::One(c) => c.finishing(),
+            Chains::Two(t) => t.chains[0].finishing(),
+        }
+    }
+}
+
+/// Interleaved frames of `ch` channels into the first `half` channels (`a`) and the rest (`b`).
+fn deinterleave<T: Copy>(x: &[T], ch: usize, half: usize, a: &mut Vec<T>, b: &mut Vec<T>) {
+    a.clear();
+    b.clear();
+    if (ch, half) == (2, 1) {
+        a.extend(x.iter().step_by(2));
+        b.extend(x.iter().skip(1).step_by(2));
+        return;
+    }
+    for f in x.chunks_exact(ch) {
+        a.extend_from_slice(&f[..half]);
+        b.extend_from_slice(&f[half..]);
+    }
+}
+
+/// The two halves from [`deinterleave`] (as many frames each) back into frames of `ch`, into
+/// `out` (replacing what it held).
+fn interleave<T: Copy>(a: &[T], b: &[T], half: usize, ch: usize, out: &mut Vec<T>) {
+    out.clear();
+    if (ch, half) == (2, 1) {
+        out.extend(a.iter().zip(b).flat_map(|(&l, &r)| [l, r]));
+        return;
+    }
+    for (fa, fb) in a.chunks_exact(half).zip(b.chunks_exact(ch - half)) {
+        out.extend_from_slice(fa);
+        out.extend_from_slice(fb);
+    }
+}
+
+/// The render thread's tally for [`Playback::load`]: time in the chain (from the start of a
+/// block to its end on the render thread, waits for the helper's half included), and the
+/// audio that went in and came out, since it was last published. The same timings feed the thread's
 /// performance hint session, where there is one.
 #[derive(Default)]
 struct Load {
@@ -3356,6 +3557,296 @@ mod tests {
             assert_eq!(plain.len(), 2 * 22_050);
             assert!(asked == plain, "the same samples with dsd_out set");
             assert!(asked.iter().all(|v| v.abs() <= 1.0), "samples, not words");
+        }
+
+        /// The work split between the render thread and its helper (render_helper.rs) makes
+        /// exactly the words one thread makes.
+        mod split {
+            use super::*;
+            use crate::dsp::upsample::{FilterKind as UpKind, FilterSpec};
+
+            /// The hand-off state the render thread's code needs, for a stereo stream.
+            fn ring_state(source_rate: f64, device_rate: f64) -> RingState {
+                RingState {
+                    ring: Ring::new(1024),
+                    dop_words: true,
+                    channels: 2,
+                    source_rate,
+                    device_rate,
+                    scratch: UnsafeCell::new(Vec::new()),
+                    refilling: AtomicBool::new(false),
+                    played: AtomicU64::new(0),
+                    base_frame: AtomicUsize::new(0),
+                    boundary: AtomicU64::new(NO_BOUNDARY),
+                    flush_gen: AtomicU64::new(0),
+                    flush_ack: AtomicU64::new(0),
+                    render_done: AtomicBool::new(false),
+                    tail_out: AtomicBool::new(false),
+                    quit: AtomicBool::new(false),
+                    peak: AtomicU32::new(0),
+                    underruns: AtomicU64::new(0),
+                    starved: AtomicBool::new(false),
+                    load: AtomicU32::new(0),
+                    eq: None,
+                    fir: None,
+                }
+            }
+
+            /// Stereo at 44.1 kHz, a stretch of each: tones, white noise, silence, a full-scale
+            /// sine, a square far beyond full scale (clamped), noise again.
+            fn programme(secs: f64) -> Vec<f32> {
+                let n = (secs * 44_100.0) as usize;
+                let part = n / 6;
+                let mut x = 0x9E37_79B9_7F4A_7C15u64;
+                let mut noise = move || {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    (x >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+                };
+                (0..n)
+                    .flat_map(|i| {
+                        let t = i as f64 / 44_100.0;
+                        let (l, r) = match i / part {
+                            0 => (0.5 * (2.0 * PI * 997.0 * t).sin(), 0.3 * (2.0 * PI * 3000.0 * t).sin()),
+                            1 => (0.7 * noise(), 0.7 * noise()),
+                            2 => (0.0, 0.0),
+                            3 => ((2.0 * PI * 100.0 * t).sin(), -(2.0 * PI * 1000.0 * t).sin()),
+                            4 => (if ((t * 200.0) as usize).is_multiple_of(2) { 1.4 } else { -1.4 }, 1.4 * (2.0 * PI * 50.0 * t).sin()),
+                            _ => (noise(), 0.25 * noise()),
+                        };
+                        [l as f32, r as f32]
+                    })
+                    .collect()
+            }
+
+            enum Step {
+                /// A block of this many source frames, as `render_loop` reads them.
+                Block(usize),
+                /// A seek to this frame: everything starts over, fading in.
+                Seek(usize),
+                /// The end: the tail out a call at a time, then the encoder's own.
+                End,
+            }
+
+            /// What the render thread puts into the ring for `script` over `pcm`, through the
+            /// same code `render_loop` runs, split between two threads or not. With `slow`, the
+            /// helper sleeps that long before each job.
+            fn render(dsp: &DspSettings, pcm: &[f32], script: &[Step], split: bool, slow: Duration) -> (Vec<f32>, bool) {
+                let out = dsp.dsd_out.unwrap();
+                let wire = out.rate.wire_rate();
+                let rs = ring_state(44_100.0, wire as f64);
+                let _ftz = crate::fpu::FlushDenormals::on();
+                let mut helper = split.then(|| Helper::start_slowed(|| (), slow).unwrap());
+                let mut chain = Chains::new(dsp, None, None, 44_100, wire, 2, split);
+                let two_chains = matches!(chain, Chains::Two(_));
+                let fade_len = (wire as f64 * FADE_SECS) as u32;
+                let mut enc = Encode::new(out, 2, split, fade_len, fade_len);
+                assert_eq!(enc.encoders.len(), if split { 2 } else { 1 });
+                let (mut all, mut block, mut load) = (Vec::new(), Vec::new(), Load::default());
+                let mut src = 0;
+                for step in script {
+                    match *step {
+                        Step::Block(n) => {
+                            let input = &pcm[2 * src..2 * (src + n)];
+                            src += n;
+                            let processed = chain.process(input, 0.9, false, helper.as_mut());
+                            enc.run(&rs, processed, &mut block, helper.as_mut());
+                            all.extend_from_slice(&block);
+                        }
+                        Step::Seek(to) => {
+                            src = to;
+                            chain.reset();
+                            enc.reset(&rs, to == 0);
+                        }
+                        Step::End => loop {
+                            let done = tail(&mut chain, Some(&mut enc), helper.as_mut(), &rs, &mut load, &mut block);
+                            all.extend_from_slice(&block);
+                            if done {
+                                break;
+                            }
+                        },
+                    }
+                }
+                (all, two_chains)
+            }
+
+            /// Blocks as the render loop makes them: 2048 frames, shorter ones where a track
+            /// (or a crossfade's overlap) ends, a single frame; a seek back, more, the end.
+            fn script(frames: usize) -> Vec<Step> {
+                let mut s = vec![Step::Block(2048), Step::Block(2048), Step::Block(777), Step::Block(1), Step::Block(2048), Step::Block(5)];
+                s.push(Step::Seek(frames / 7));
+                let mut at = frames / 7;
+                while at < frames {
+                    let n = 2048.min(frames - at);
+                    s.push(Step::Block(n));
+                    at += n;
+                }
+                s.push(Step::End);
+                s
+            }
+
+            fn check(dsp: &DspSettings, secs: f64, want_two_chains: bool, slow: Duration) {
+                let pcm = programme(secs);
+                let script = script(pcm.len() / 2);
+                let (one, _) = render(dsp, &pcm, &script, false, Duration::ZERO);
+                let (two, two_chains) = render(dsp, &pcm, &script, true, slow);
+                let out = dsp.dsd_out.unwrap();
+                let what = format!("DSD{}/{}, filter {:?}, crossfeed {:?}", out.rate.multiple(), out.order.get(), dsp.upsample_filter, dsp.crossfeed);
+                assert_eq!(two_chains, want_two_chains, "{what}: the chain split");
+                assert!(one.len() > (secs * out.rate.wire_rate() as f64 * 2.0 * 0.8) as usize, "{what}: {} words", one.len());
+                assert_eq!(one.len(), two.len(), "{what}");
+                if let Some(i) = one.iter().zip(&two).position(|(a, b)| a != b) {
+                    panic!("{what}: word {i} (frame {}, channel {}) differs", i / 2, i % 2);
+                }
+            }
+
+            fn settings(rate: DsdRate, order: ModOrder, filter: Option<FilterSpec>) -> DspSettings {
+                DspSettings { dsd_out: Some(DsdOut { rate, order }), upsample_filter: filter, ..Default::default() }
+            }
+
+            /// Every rate and order, the standard upsampling and a long filter (whose tail
+            /// comes out over several calls at the end), through seeks, odd blocks and the end.
+            #[test]
+            fn two_threads_make_the_words_one_does() {
+                let long = Some(FilterSpec { kind: UpKind::Linear, taps: 1 << 16 });
+                std::thread::scope(|sc| {
+                    for rate in DsdRate::ALL {
+                        for order in ModOrder::ALL {
+                            for filter in [None, long] {
+                                // (Shorter at the higher rates: the same blocks, more words.)
+                                let secs = [1.2, 0.8, 0.6][rate as usize];
+                                sc.spawn(move || check(&settings(rate, order, filter), secs, true, Duration::ZERO));
+                            }
+                        }
+                    }
+                });
+            }
+
+            /// Crossfeed mixes the channels: the chain stays whole, the encoder still splits.
+            #[test]
+            fn a_chain_that_mixes_the_channels_stays_whole() {
+                let dsp = DspSettings { crossfeed: Some(CrossfeedLevel::DEFAULT), ..settings(DsdRate::Dsd128, ModOrder::Seventh, None) };
+                check(&dsp, 0.6, false, Duration::ZERO);
+            }
+
+            /// A helper far slower than the render thread: the render thread waits for it,
+            /// nothing deadlocks, and the words are the same.
+            #[test]
+            fn a_slow_helper_is_waited_for() {
+                check(&settings(DsdRate::Dsd64, ModOrder::Fifth, None), 0.5, true, Duration::from_millis(3));
+            }
+
+            /// Mono has nothing to split; three channels split two and one.
+            #[test]
+            fn other_channel_counts() {
+                let out = DsdOut { rate: DsdRate::Dsd64, order: ModOrder::Seventh };
+                assert_eq!(Encode::new(out, 1, true, 0, 0).encoders.len(), 1);
+                let dsp = settings(out.rate, out.order, None);
+                assert!(matches!(Chains::new(&dsp, None, None, 44_100, 176_400, 1, true), Chains::One(_)));
+                let Chains::Two(t) = Chains::new(&dsp, None, None, 44_100, 176_400, 3, true) else { panic!("three channels split") };
+                assert_eq!((t.half, t.channels), (2, 3));
+                // Three channels through the split chain and encoder against one of each.
+                let frames = 20_000;
+                let pcm: Vec<f32> = (0..frames * 3).map(|i| (0.4 * ((i / 3) as f64 * (0.01 + 0.013 * (i % 3) as f64)).sin()) as f32).collect();
+                let _ftz = crate::fpu::FlushDenormals::on();
+                let mut helper = Helper::start(|| ()).ok();
+                let run = |split: bool, helper: Option<&mut Helper>| {
+                    let mut helper = helper;
+                    let mut chain = Chains::new(&dsp, None, None, 44_100, 176_400, 3, split);
+                    let mut enc = Encode::new(out, 3, split, 0, 0);
+                    let rs = RingState { channels: 3, ..ring_state(44_100.0, 176_400.0) };
+                    let (mut all, mut block) = (Vec::new(), Vec::new());
+                    for b in pcm.chunks(2048 * 3) {
+                        let p = chain.process(b, 1.0, false, helper.as_deref_mut());
+                        enc.run(&rs, p, &mut block, helper.as_deref_mut());
+                        all.extend_from_slice(&block);
+                    }
+                    all
+                };
+                let one = run(false, None);
+                assert!(one.len() > 3 * 70_000);
+                assert!(run(true, helper.as_mut()) == one, "three channels split");
+            }
+
+            /// Two tracks played through, joined gapless, to the end: the words a device gets,
+            /// with the helper and without; and with a slow helper.
+            #[test]
+            fn a_playback_sounds_the_same_split() {
+                let played = |split: bool, slow: Duration| {
+                    TEST_SPLIT.with(|t| t.set((split, slow)));
+                    let a = tones(44_100, 1000.0, 3000.0, 0.5, 0, 44_100 / 2 + 333);
+                    let b = tones(44_100, 440.0, 0.0, 0.9, 0, 44_100 / 3);
+                    let p = start(a, &opts(DsdOut { rate: DsdRate::Dsd128, order: ModOrder::Seventh }, true));
+                    assert!(p.queue_next(b));
+                    let all = pull_all(&p, OutFormat::I32 { bits: 32 });
+                    TEST_SPLIT.with(|t| t.set((true, Duration::ZERO)));
+                    assert_eq!(p.switches(), 1);
+                    assert_eq!(p.underruns(), 0);
+                    // Up to the end of the music and the coded silence after it (what follows
+                    // is the idle pattern, however many callbacks it took to see the end).
+                    let mut words: Vec<[u16; 2]> = all.iter().map(|f| [payload(f[0]), payload(f[1])]).collect();
+                    while words.last() == Some(&[DOP_IDLE; 2]) {
+                        words.pop();
+                    }
+                    words
+                };
+                let one = played(false, Duration::ZERO);
+                assert!(one.len() > 352_800 * 8 / 10, "{} words", one.len());
+                assert!(played(true, Duration::ZERO) == one, "split");
+                assert!(played(true, Duration::from_millis(2)) == one, "split, the helper slow");
+            }
+
+            /// The render thread's load (its time per second of audio, waits for the helper
+            /// included: what `Playback::load` reports) for 44.1 kHz stereo to every DSD rate
+            /// and order, one thread against two, 20 s of the varied programme in 2048-frame
+            /// blocks; the best of three runs each.
+            /// `cargo test --release -p hifi-engine --lib -- --ignored split::split_speed --nocapture`
+            #[test]
+            #[ignore]
+            fn split_speed() {
+                let secs = 20.0;
+                let pcm = programme(secs);
+                let frames = pcm.len() / 2;
+                let script: Vec<Step> = (0..frames).step_by(2048).map(|at| Step::Block(2048.min(frames - at))).chain([Step::End]).collect();
+                let long = Some(FilterSpec { kind: UpKind::Linear, taps: 1 << 16 });
+                println!("{:<8} {:>5} {:<12} {:>10} {:>10} {:>7}", "rate", "order", "filter", "1 thread", "2 threads", "ratio");
+                for (filter, fname) in [(None, "standard"), (long, "Linear 2^16")] {
+                    for rate in DsdRate::ALL {
+                        for order in ModOrder::ALL {
+                            let dsp = settings(rate, order, filter);
+                            // Designs cached before the clock starts.
+                            render(&dsp, &pcm[..2 * 4096], &[Step::Block(4096)], false, Duration::ZERO);
+                            let time = |split: bool| {
+                                (0..3)
+                                    .map(|_| {
+                                        let t = Instant::now();
+                                        render(&dsp, &pcm, &script, split, Duration::ZERO);
+                                        t.elapsed().as_secs_f64() / secs
+                                    })
+                                    .fold(f64::INFINITY, f64::min)
+                            };
+                            let (one, two) = (time(false), time(true));
+                            println!("DSD{:<5} {:>5} {:<12} {:>10.4} {:>10.4} {:>7.3}", rate.multiple(), order.get(), fname, one, two, two / one);
+                        }
+                    }
+                }
+            }
+
+            /// Stopped while the helper is in the middle of a job: the playback goes away
+            /// once that job is through, the threads with it.
+            #[test]
+            fn stopping_mid_block_waits_for_the_helper_only() {
+                TEST_SPLIT.with(|t| t.set((true, Duration::from_millis(150))));
+                let t = tones(44_100, 1000.0, 3000.0, 0.5, 0, 44_100 * 3);
+                let p = start(t, &opts(DsdOut { rate: DsdRate::Dsd64, order: ModOrder::Fifth }, true));
+                TEST_SPLIT.with(|t| t.set((true, Duration::ZERO)));
+                std::thread::sleep(Duration::from_millis(40));
+                let at = Instant::now();
+                drop(p);
+                // At most the job under way and the block's second one.
+                assert!(at.elapsed() < Duration::from_millis(1000), "took {:?}", at.elapsed());
+            }
         }
     }
 
