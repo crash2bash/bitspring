@@ -1581,14 +1581,14 @@ fn step_down(state: &AppState) {
         if heavy {
             static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             if CALLS.fetch_add(1, Ordering::Relaxed) % 20 == 0 {
-                log::info!("processing load {:?}, {} dropouts", p.load(), p.underruns());
+                log::info!("processing load {:?}, buffer {:?}, {} dropouts", p.load(), p.buffer_fill(), p.underruns());
             }
         }
-        if p.is_finished() || !upsampling::should_step_down(p.load(), p.underruns(), heavy) {
+        if p.is_finished() || !upsampling::should_step_down(p.load(), p.underruns(), heavy, p.buffer_fill()) {
             return;
         }
         #[cfg(target_os = "android")]
-        log::info!("the processor can't keep up: load {:?}, {} dropouts", p.load(), p.underruns());
+        log::info!("the processor can't keep up: load {:?}, buffer {:?}, {} dropouts", p.load(), p.buffer_fill(), p.underruns());
         (p.path.upsample_filter, p.path.dsd_out)
     };
     let (filter, out) = playing;
