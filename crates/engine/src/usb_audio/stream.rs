@@ -1,0 +1,1972 @@
+//! A USB DAC driven over usbfs: taking it from the kernel's driver, asking its rates, setting
+//! it up for a track, and the thread that streams to it.
+//!
+//! Everything here talks to the device through [`Transport`], which [`super::Usbfs`] implements
+//! on the real file descriptor and the tests implement with a fake device, so the whole start
+//! sequence and the streaming loop run in the tests on any host.
+//!
+//! Lifecycle: [`UsbDac::open`] takes the audio interfaces from snd-usb-audio (Android loses the
+//! DAC as a sound device until the `UsbDac` and its last stream are dropped, which gives it
+//! back). [`UsbDac::start`] sets the rate and the alt setting and starts a [`UsbStream`];
+//! dropping the stream stops it and puts the interface back to alt 0. One stream at a time;
+//! a rate change is a new stream on the same `UsbDac`.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use super::pack::out_format_for;
+use super::requests::{self, ControlRequest, Data, FreqRange, uac1, uac2};
+use super::usbfs::{IsoUrb, Urb, errno};
+use super::{
+    Access, AltRates, AudioFunction, ClockKind, ClockNode, ClockSource, FeedbackDecoder, FormatKind, Pacer, StreamAlt,
+    SyncType, UacVersion, UsbAudioDevice, UsbAudioError, UsbSpeed, Want, choose_alt, parse,
+};
+use crate::output::OutFormat;
+
+/// Control transfers time out after this (snd-usb-audio uses 1 s for its class requests too).
+const CONTROL_TIMEOUT_MS: u32 = 1000;
+/// Audio per OUT URB. See [`ring_plan`] for the numbers.
+const URB_US: u32 = 2000;
+/// OUT URBs kept in flight.
+const OUT_URBS: usize = 6;
+/// Feedback URBs kept in flight.
+const FEEDBACK_URBS: usize = 2;
+/// Reads of a just-set rate before giving up on it, `SETTLE_MS` apart: some DACs answer the
+/// old rate for a moment.
+const RATE_TRIES: u32 = 10;
+/// Reads of a clock's validity after a rate change: a PLL takes a while to lock.
+const VALID_TRIES: u32 = 25;
+const SETTLE_MS: u32 = 20;
+/// Longest wait for a URB in the streaming loop before checking for stop again.
+const POLL_MS: u32 = 50;
+/// No URB back for this long while streaming: the device or the host controller stopped.
+const STALL: Duration = Duration::from_secs(1);
+/// URBs failing in a row for this long: give up.
+const BAD_URBS: u32 = 1_000_000 / URB_US;
+/// Endpoint stalls in a row before giving up (each one is cleared and retried).
+const MAX_PIPE_STALLS: u32 = 3;
+/// Stop waits this long for discarded URBs to come back; what doesn't is leaked, not freed.
+const DRAIN: Duration = Duration::from_secs(1);
+/// Subranges asked for in a RANGE request at most (the answer must fit a page for usbfs).
+const MAX_SUBRANGES: u16 = 64;
+
+// ---------------------------------------------------------------------------------------------
+// The transport
+// ---------------------------------------------------------------------------------------------
+
+/// What the DAC code needs from usbfs. Errors are [`UsbAudioError::DeviceGone`] when the
+/// device is no longer there, [`UsbAudioError::Busy`] for an interface another program holds,
+/// and [`UsbAudioError::Io`] with the errno otherwise (EPIPE: the device stalled the request).
+pub trait Transport: Send + Sync + 'static {
+    /// One control transfer on endpoint 0: `data` receives a device-to-host answer (and is at
+    /// least `wLength` long); a host-to-device request sends `req.out_bytes()`. Returns the
+    /// bytes received.
+    fn control(&self, req: &ControlRequest, data: &mut [u8], timeout_ms: u32) -> Result<usize, UsbAudioError>;
+    /// Unbind the kernel's driver from `interface` and claim it.
+    fn claim_interface(&self, interface: u8) -> Result<(), UsbAudioError>;
+    fn release_interface(&self, interface: u8) -> Result<(), UsbAudioError>;
+    /// Let the kernel's drivers bind to `interface` again.
+    fn attach_kernel_driver(&self, interface: u8) -> Result<(), UsbAudioError>;
+    fn set_interface(&self, interface: u8, alt_setting: u8) -> Result<(), UsbAudioError>;
+    fn clear_halt(&self, endpoint: u8) -> Result<(), UsbAudioError>;
+    /// Hand a URB to the device.
+    ///
+    /// # Safety
+    /// `urb` must be a URB header followed by its packet descriptors and pointing at its
+    /// buffer (an [`IsoUrb`]), all of which stay valid and unmoved until [`Transport::reap_urb`]
+    /// returns it (or the transport is dropped).
+    unsafe fn submit_urb(&self, urb: *mut Urb) -> Result<(), UsbAudioError>;
+    /// Ask for a submitted URB to be cancelled; it still has to be reaped. Only the address is
+    /// used, so this is safe with any value.
+    fn discard_urb(&self, urb: *mut Urb);
+    /// The next completed URB, waiting up to `timeout_ms`; None if none came. Completed URBs
+    /// stay reapable after the device is gone; [`UsbAudioError::DeviceGone`] means none is
+    /// left (for now).
+    fn reap_urb(&self, timeout_ms: u32) -> Result<Option<*mut Urb>, UsbAudioError>;
+    /// Wait for the device to settle (a fake device doesn't need to).
+    fn settle(&self, ms: u32) {
+        std::thread::sleep(Duration::from_millis(u64::from(ms)));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the descriptors alone answer (no file descriptor needed)
+// ---------------------------------------------------------------------------------------------
+
+/// The alt settings we play: stereo linear PCM.
+fn stereo_pcm(alts: &[StreamAlt]) -> impl Iterator<Item = &StreamAlt> {
+    alts.iter().filter(|a| a.format == FormatKind::Pcm && a.channels == 2)
+}
+
+/// The function to play through: the first in the active configuration (as the kernel set
+/// it), else the first one at all.
+pub fn pick_function(device: &UsbAudioDevice, active_configuration: Option<u8>) -> Option<&AudioFunction> {
+    device
+        .functions
+        .iter()
+        .find(|f| Some(f.configuration) == active_configuration)
+        .or_else(|| device.functions.first())
+}
+
+/// Every audio-class interface (AudioControl, AudioStreaming, MIDI) of a configuration, in
+/// descriptor order. snd-usb-audio binds them all; it only binds again cleanly once it has
+/// let go of every one, so we take them all.
+pub fn audio_interfaces(raw: &[u8], configuration: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut current = None;
+    let mut pos = 0;
+    while let Some(&len) = raw.get(pos) {
+        let len = usize::from(len);
+        let Some(d) = raw.get(pos..pos + len).filter(|_| len >= 2) else { break };
+        pos += len;
+        match d[1] {
+            0x02 if d.len() >= 6 => current = Some(d[5]),
+            0x04 if d.len() >= 9 && current == Some(configuration) && d[5] == 0x01 && !out.contains(&d[2]) => out.push(d[2]),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The bus speed when the kernel can't say: USB Audio 2.0 DACs run at high speed (the class
+/// was made for it), 1.0 ones nearly always at full speed.
+pub fn guess_speed(uac: UacVersion) -> UsbSpeed {
+    match uac {
+        UacVersion::Uac2 => UsbSpeed::High,
+        UacVersion::Uac1 => UsbSpeed::Full,
+    }
+}
+
+/// The highest rate an alt's packets carry.
+fn max_rate(alt: &StreamAlt, speed: UsbSpeed) -> u32 {
+    if !(1..=16).contains(&alt.endpoint.interval) {
+        return 0;
+    }
+    let per_second = u64::from(alt.max_frames_per_packet()) * u64::from(speed.frames_per_second());
+    (per_second >> (alt.endpoint.interval - 1)).min(u64::from(u32::MAX)) as u32
+}
+
+/// `ranges` cut down to what the stereo PCM alts among `alts` can carry: whatever is above
+/// the most any packet holds goes.
+pub fn fit_ranges(ranges: &[FreqRange], alts: &[StreamAlt], speed: UsbSpeed) -> Vec<FreqRange> {
+    let top = stereo_pcm(alts).map(|a| max_rate(a, speed)).max().unwrap_or(0);
+    let mut out: Vec<FreqRange> = ranges
+        .iter()
+        .filter(|r| r.min > 0 && r.min <= r.max && r.min <= top)
+        .map(|&r| {
+            let mut r = r;
+            if r.max > top {
+                r.max = match r.res {
+                    0 => top,
+                    res => r.min + (top - r.min) / res * res,
+                };
+            }
+            r
+        })
+        .collect();
+    out.sort_by_key(|r| (r.min, r.max, r.res));
+    out.dedup();
+    out
+}
+
+/// A UAC 1.0 device's rates: what its stereo PCM alts list, each cut to what its own packets
+/// carry.
+pub fn uac1_ranges(alts: &[StreamAlt], speed: UsbSpeed) -> Vec<FreqRange> {
+    let mut out = Vec::new();
+    for a in stereo_pcm(alts) {
+        let listed: Vec<FreqRange> = match &a.rates {
+            AltRates::Discrete(list) => list.iter().map(|&r| FreqRange { min: r, max: r, res: 0 }).collect(),
+            AltRates::Continuous { min, max } => vec![FreqRange { min: *min, max: *max, res: 0 }],
+            AltRates::FromClock => Vec::new(),
+        };
+        out.extend(fit_ranges(&listed, std::slice::from_ref(a), speed));
+    }
+    fit_ranges(&out, alts, speed)
+}
+
+/// How the stream's rate is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feedback {
+    /// An asynchronous DAC with a feedback endpoint: we send what it asks for.
+    Explicit,
+    /// An asynchronous DAC that takes its timing from a capture stream (implicit feedback),
+    /// which we don't run: the nominal rate, so its buffer drifts slowly.
+    Implicit,
+    /// Adaptive or synchronous: the DAC follows the nominal rate we send.
+    None,
+}
+
+fn feedback_mode(alt: &StreamAlt) -> Feedback {
+    match (alt.endpoint.sync, alt.feedback) {
+        (SyncType::Adaptive | SyncType::Synchronous, _) => Feedback::None,
+        (_, Some(_)) => Feedback::Explicit,
+        (SyncType::Asynchronous, None) => Feedback::Implicit,
+        (SyncType::None, None) => Feedback::None,
+    }
+}
+
+/// How the stream's transfers are cut up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RingPlan {
+    pub urbs: usize,
+    pub packets: usize,
+    /// Time one packet covers, µs.
+    pub packet_us: u32,
+    pub feedback_urbs: usize,
+    pub feedback_packets: usize,
+}
+
+impl RingPlan {
+    /// Audio queued at the host controller when every OUT URB is in flight.
+    pub fn queued_us(&self) -> u32 {
+        self.urbs as u32 * self.packets as u32 * self.packet_us
+    }
+}
+
+/// URBs of `URB_US` (2 ms: 16 packets on a high-speed bInterval-1 endpoint, 2 on full speed),
+/// `OUT_URBS` (6) of them in flight: 12 ms queued. The thread wakes every 2 ms and has 10 ms
+/// to refill before the queue runs dry, which covers the scheduling hiccups of an app thread
+/// that gets no realtime priority (most Android apps don't), while one URB of a 768 kHz
+/// 32-bit stream is still only 16 × 776 bytes. The feedback endpoint gets the same 2 ms per
+/// URB, 2 in flight.
+pub fn ring_plan(alt: &StreamAlt, speed: UsbSpeed, feedback: bool) -> Result<RingPlan, UsbAudioError> {
+    let frame_us = 1_000_000 / speed.frames_per_second();
+    let interval = alt.endpoint.interval;
+    if !(1..=16).contains(&interval) {
+        return Err(UsbAudioError::BadInterval(interval));
+    }
+    let packet_us = frame_us << (interval - 1);
+    let packets = ((URB_US / packet_us) as usize).clamp(1, super::usbfs::MAX_ISO_PACKETS);
+    let (feedback_urbs, feedback_packets) = match alt.feedback.filter(|_| feedback) {
+        Some(fb) => {
+            if !(1..=16).contains(&fb.interval) {
+                return Err(UsbAudioError::BadInterval(fb.interval));
+            }
+            let fb_us = frame_us << (fb.interval - 1);
+            (FEEDBACK_URBS, ((URB_US / fb_us) as usize).clamp(1, super::usbfs::MAX_ISO_PACKETS))
+        }
+        None => (0, 0),
+    };
+    Ok(RingPlan { urbs: OUT_URBS, packets, packet_us, feedback_urbs, feedback_packets })
+}
+
+/// `USB_REQ_GET_CONFIGURATION` (USB 2.0 §9.4.2), to a device: one byte.
+fn get_configuration() -> ControlRequest {
+    ControlRequest { request_type: 0x80, request: 0x08, value: 0, index: 0, data: Data::In { len: 1 } }
+}
+
+fn is_stall(e: &UsbAudioError) -> bool {
+    matches!(e, UsbAudioError::Io { errno: errno::EPIPE, .. })
+}
+
+/// Ok(Some) on success, Ok(None) for a request the device refused or failed, Err only when the
+/// device is gone: for queries we can do without.
+fn soft<R>(r: Result<R, UsbAudioError>) -> Result<Option<R>, UsbAudioError> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(UsbAudioError::DeviceGone) => Err(UsbAudioError::DeviceGone),
+        Err(e) => {
+            log::debug!("USB audio: {e}");
+            Ok(None)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The device
+// ---------------------------------------------------------------------------------------------
+
+/// The transport and the interfaces held, shared by the `UsbDac` and its stream's thread:
+/// whichever goes last gives the DAC back.
+struct Shared<T: Transport> {
+    t: T,
+    control_interface: u8,
+    /// Interfaces we claimed, in order.
+    claimed: Vec<u8>,
+    /// Interfaces we tried to claim: the kernel driver may be unbound from any of them.
+    touched: Vec<u8>,
+    gone: AtomicBool,
+    streaming: AtomicBool,
+}
+
+impl<T: Transport> Shared<T> {
+    /// `r`, noting a vanished device.
+    fn note<R>(&self, r: Result<R, UsbAudioError>) -> Result<R, UsbAudioError> {
+        if let Err(UsbAudioError::DeviceGone) = r {
+            self.gone.store(true, Ordering::Release);
+        }
+        r
+    }
+
+    fn control_in(&self, req: ControlRequest) -> Result<Vec<u8>, UsbAudioError> {
+        let mut buf = vec![0; usize::from(req.length())];
+        let n = self.note(self.t.control(&req, &mut buf, CONTROL_TIMEOUT_MS))?;
+        buf.truncate(n);
+        Ok(buf)
+    }
+
+    fn control_out(&self, req: ControlRequest) -> Result<(), UsbAudioError> {
+        self.note(self.t.control(&req, &mut [], CONTROL_TIMEOUT_MS)).map(|_| ())
+    }
+
+    fn set_interface(&self, interface: u8, alt: u8) -> Result<(), UsbAudioError> {
+        self.note(self.t.set_interface(interface, alt))
+    }
+}
+
+impl<T: Transport> Drop for Shared<T> {
+    /// Give the DAC back to Android: release every interface, then let snd-usb-audio bind
+    /// again. It probes on the AudioControl interface and claims the streaming ones itself
+    /// (`usb_audio_probe` → `snd_usb_create_streams`), so all must be free first and the
+    /// AudioControl one goes first; the others then answer EBUSY (already bound), which is
+    /// fine.
+    fn drop(&mut self) {
+        if self.gone.load(Ordering::Acquire) {
+            return;
+        }
+        for &i in self.claimed.iter().rev() {
+            if let Err(e) = self.t.release_interface(i) {
+                log::warn!("USB audio: releasing interface {i}: {e}");
+            }
+        }
+        let control = self.touched.iter().copied().filter(|&i| i == self.control_interface);
+        let others = self.touched.iter().copied().filter(|&i| i != self.control_interface);
+        for i in control.chain(others) {
+            if let Err(e) = self.t.attach_kernel_driver(i) {
+                log::debug!("USB audio: reattaching the kernel driver to interface {i}: {e}");
+            }
+        }
+    }
+}
+
+/// A USB DAC taken from the kernel's driver, ready to play.
+pub struct UsbDac<T: Transport> {
+    shared: Arc<Shared<T>>,
+    device: UsbAudioDevice,
+    function: AudioFunction,
+    speed: UsbSpeed,
+    rates: OnceLock<Vec<FreqRange>>,
+}
+
+#[cfg(any(target_os = "android", target_os = "linux"))]
+impl UsbDac<super::usbfs::Usbfs> {
+    /// Open the DAC behind a usbfs file descriptor (Android: a `dup` of
+    /// `UsbDeviceConnection.getFileDescriptor()`), which is ours from now on: read its
+    /// descriptors and speed, and take its audio interfaces from snd-usb-audio.
+    pub fn open(fd: std::os::fd::OwnedFd) -> Result<Self, UsbAudioError> {
+        let t = super::usbfs::Usbfs::new(fd);
+        let raw = t.read_descriptors()?;
+        let speed = t.speed()?;
+        Self::with_transport(t, &raw, speed)
+    }
+}
+
+impl<T: Transport> UsbDac<T> {
+    /// [`UsbDac::open`] over any transport: `raw` are the device's descriptors, `speed` its bus
+    /// speed if known.
+    pub fn with_transport(t: T, raw: &[u8], speed: Option<UsbSpeed>) -> Result<Self, UsbAudioError> {
+        let device = parse(raw)?;
+        let mut shared = Shared {
+            t,
+            control_interface: 0,
+            claimed: Vec::new(),
+            touched: Vec::new(),
+            gone: AtomicBool::new(false),
+            streaming: AtomicBool::new(false),
+        };
+        let active = soft(shared.control_in(get_configuration()))?.and_then(|a| a.first().copied());
+        let function = pick_function(&device, active).ok_or(UsbAudioError::NoPlayback)?.clone();
+        let speed = speed.unwrap_or_else(|| {
+            let guess = guess_speed(function.uac);
+            log::warn!("USB audio: the kernel doesn't report the bus speed; assuming {guess:?}");
+            guess
+        });
+        shared.control_interface = function.control_interface;
+
+        // The AudioControl interface (UAC 2.0 clock requests and every volume request go to
+        // it, and usbfs only sends requests to interfaces we hold) and the streaming
+        // interfaces we play on are needed; the rest of the function (capture, MIDI) is taken
+        // so the kernel driver lets go of the whole device, but may fail.
+        let mut needed = vec![function.control_interface];
+        for s in &function.streams {
+            if !needed.contains(&s.interface) {
+                needed.push(s.interface);
+            }
+        }
+        let others: Vec<u8> =
+            audio_interfaces(raw, function.configuration).into_iter().filter(|i| !needed.contains(i)).collect();
+        for &i in &needed {
+            shared.touched.push(i);
+            shared.note(shared.t.claim_interface(i))?;
+            shared.claimed.push(i);
+        }
+        for &i in &others {
+            shared.touched.push(i);
+            match shared.note(shared.t.claim_interface(i)) {
+                Ok(()) => shared.claimed.push(i),
+                Err(UsbAudioError::DeviceGone) => return Err(UsbAudioError::DeviceGone),
+                Err(e) => log::warn!("USB audio: couldn't take interface {i}: {e}"),
+            }
+        }
+        log::info!(
+            "USB audio: {:04x}:{:04x}, {:?} at {speed:?} speed, interfaces {:?} taken",
+            device.vendor_id,
+            device.product_id,
+            function.uac,
+            shared.claimed
+        );
+        Ok(Self { shared: Arc::new(shared), device, function, speed, rates: OnceLock::new() })
+    }
+
+    pub fn device(&self) -> &UsbAudioDevice {
+        &self.device
+    }
+
+    /// The audio function played through.
+    pub fn function(&self) -> &AudioFunction {
+        &self.function
+    }
+
+    pub fn speed(&self) -> UsbSpeed {
+        self.speed
+    }
+
+    /// False once the device was found unplugged; nothing works after that.
+    pub fn is_connected(&self) -> bool {
+        !self.shared.gone.load(Ordering::Acquire)
+    }
+
+    /// The rates the DAC plays stereo PCM at (for [`requests::rate_ranges`]): UAC 2.0 asks
+    /// every clock source the streams can reach (GET RANGE); UAC 1.0 reads the alt settings.
+    /// Either way cut to what the endpoints' packets carry. Asked once, then remembered.
+    pub fn rates(&self) -> Result<Vec<FreqRange>, UsbAudioError> {
+        if let Some(r) = self.rates.get() {
+            return Ok(r.clone());
+        }
+        let r = match self.function.uac {
+            UacVersion::Uac1 => uac1_ranges(&self.function.streams, self.speed),
+            UacVersion::Uac2 => {
+                let mut clocks: Vec<&ClockNode> = Vec::new();
+                for node in stereo_pcm(&self.function.streams).filter_map(|a| a.clock.as_ref()) {
+                    if !clocks.contains(&node) {
+                        clocks.push(node);
+                    }
+                }
+                let mut ranges = Vec::new();
+                for node in clocks {
+                    for s in self.reachable_sources(node)? {
+                        match self.clock_ranges(s.id)? {
+                            Some(r) => ranges.extend(r),
+                            None => ranges.extend(self.clock_rate(s.id)?.map(|r| FreqRange { min: r, max: r, res: 0 })),
+                        }
+                    }
+                }
+                fit_ranges(&ranges, &self.function.streams, self.speed)
+            }
+        };
+        Ok(self.rates.get_or_init(|| r).clone())
+    }
+
+    /// Whether DoP at `dsd_rate` can play: an alt of 24 bits or more carries `dsd_rate / 16`,
+    /// and the clock runs at it.
+    pub fn supports_dop(&self, dsd_rate: u32) -> Result<bool, UsbAudioError> {
+        if dsd_rate == 0 || !dsd_rate.is_multiple_of(16) {
+            return Ok(false);
+        }
+        let rate = dsd_rate / 16;
+        let alt = choose_alt(&self.function.streams, self.speed, Want { rate, source_bits: 24, dop: true });
+        Ok(alt.is_ok() && self.rates()?.iter().any(|r| r.contains(rate)))
+    }
+
+    /// The sample format a stream for `want` will take, known before starting it (to build
+    /// the render callback): the same choice [`UsbDac::start`] makes, from the descriptors.
+    #[cfg_attr(not(test), expect(dead_code, reason = "android_out uses it once it drives USB DACs itself"))]
+    pub(crate) fn out_format(&self, want: Want) -> Result<OutFormat, UsbAudioError> {
+        let alt = choose_alt(&self.function.streams, self.speed, want)?;
+        out_format_for(alt).ok_or(UsbAudioError::NoAlt { rate: want.rate, dop: want.dop })
+    }
+
+    /// Set the DAC up for `want` and start streaming. `render` fills each transfer: it gets
+    /// the bytes of `frames` interleaved stereo frames in [`UsbStream::out_format`] and must
+    /// fill them all; it runs on the streaming thread, which is realtime. `on_error` is called
+    /// at most once, from that thread, if the stream dies on its own (not when it is dropped):
+    /// it must not drop the stream. For DoP, `want.rate` is the PCM carrier rate (DSD / 16).
+    pub fn start(&self, want: Want, render: Render, on_error: OnError) -> Result<UsbStream, UsbAudioError> {
+        if !self.is_connected() {
+            return Err(UsbAudioError::DeviceGone);
+        }
+        if self.shared.streaming.swap(true, Ordering::AcqRel) {
+            return Err(UsbAudioError::AlreadyStreaming);
+        }
+        let r = self.start_stream(want, render, on_error);
+        if r.is_err() {
+            self.shared.streaming.store(false, Ordering::Release);
+        }
+        r
+    }
+
+    fn start_stream(&self, want: Want, render: Render, on_error: OnError) -> Result<UsbStream, UsbAudioError> {
+        let alt = choose_alt(&self.function.streams, self.speed, want)?.clone();
+        let format = out_format_for(&alt).ok_or(UsbAudioError::NoAlt { rate: want.rate, dop: want.dop })?;
+        let feedback = feedback_mode(&alt);
+        let plan = ring_plan(&alt, self.speed, feedback == Feedback::Explicit)?;
+        let pacer = Pacer::for_alt(&alt, want.rate, self.speed)?;
+        let decoder = (feedback == Feedback::Explicit).then(|| FeedbackDecoder::new(want.rate, self.speed));
+        if feedback == Feedback::Implicit {
+            log::warn!(
+                "USB audio: alt {} is asynchronous with implicit feedback, which isn't supported: \
+                 sending the nominal rate, so the DAC may drop or repeat a sample now and then",
+                alt.alt_setting
+            );
+        }
+
+        if let Err(e) = self.configure(&alt, want.rate) {
+            if self.is_connected() {
+                let _ = self.shared.set_interface(alt.interface, 0);
+            }
+            return Err(e);
+        }
+
+        let control = Arc::new(StreamControl { running: AtomicBool::new(true), ..Default::default() });
+        let (tx, rx) = mpsc::sync_channel(1);
+        let job = Job { shared: self.shared.clone(), control: control.clone(), alt: alt.clone(), plan, pacer, decoder, render, on_error };
+        let thread = match std::thread::Builder::new().name("usb-audio".into()).spawn(move || run(job, tx)) {
+            Ok(h) => h,
+            Err(e) => {
+                let _ = self.shared.set_interface(alt.interface, 0);
+                return Err(UsbAudioError::Io { op: "starting the streaming thread", errno: e.raw_os_error().unwrap_or(0) });
+            }
+        };
+        match rx.recv() {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                let _ = thread.join();
+                return Err(e);
+            }
+            Err(_) => {
+                let _ = thread.join();
+                return Err(UsbAudioError::Io { op: "the streaming thread ended", errno: 0 });
+            }
+        }
+        let info = StreamInfo {
+            rate: want.rate,
+            channels: 2,
+            bit_resolution: alt.bit_resolution,
+            subslot_bytes: alt.subslot_bytes,
+            interface: alt.interface,
+            alt_setting: alt.alt_setting,
+            speed: self.speed,
+            feedback,
+            urbs: plan.urbs,
+            packets_per_urb: plan.packets,
+            queued_us: plan.queued_us(),
+        };
+        log::info!(
+            "USB audio: {} Hz on alt {} ({} bits in {} bytes), {:?} feedback, {} URBs of {} packets ({} µs queued)",
+            info.rate,
+            info.alt_setting,
+            info.bit_resolution,
+            info.subslot_bytes,
+            info.feedback,
+            info.urbs,
+            info.packets_per_urb,
+            info.queued_us
+        );
+        Ok(UsbStream { info, format, fps: self.speed.frames_per_second(), control, thread: Some(thread) })
+    }
+
+    /// The start sequence of snd-usb-audio's `snd_usb_endpoint_prepare()`: deselect the alt
+    /// setting first; UAC 1.0 selects the alt before setting the rate (its rate lives on the
+    /// endpoint, which only exists in the alt), UAC 2.0 sets the clock first and selects the
+    /// alt last.
+    fn configure(&self, alt: &StreamAlt, rate: u32) -> Result<(), UsbAudioError> {
+        self.shared.set_interface(alt.interface, 0)?;
+        match self.function.uac {
+            UacVersion::Uac1 => {
+                self.shared.set_interface(alt.interface, alt.alt_setting)?;
+                self.set_rate_uac1(alt, rate)
+            }
+            UacVersion::Uac2 => {
+                self.set_rate_uac2(alt, rate)?;
+                self.shared.set_interface(alt.interface, alt.alt_setting)
+            }
+        }
+    }
+
+    /// snd-usb-audio's `set_sample_rate_v1()`: SET CUR on the endpoint if it has the control,
+    /// then read it back. Devices that can't be read back (a STALL, an error, or 0) are
+    /// trusted, as Linux does; one that reads back another rate is not.
+    fn set_rate_uac1(&self, alt: &StreamAlt, rate: u32) -> Result<(), UsbAudioError> {
+        if !alt.rates.allows(rate) {
+            return Err(UsbAudioError::RateUnsupported { rate });
+        }
+        if !alt.endpoint.sam_freq_control {
+            return Ok(());
+        }
+        let ep = alt.endpoint.address;
+        match self.shared.control_out(uac1::set_sam_freq(ep, rate)) {
+            Err(e) if is_stall(&e) => return Err(UsbAudioError::RateNotAccepted { rate, got: None }),
+            r => r?,
+        }
+        let mut last = None;
+        for _ in 0..RATE_TRIES {
+            match soft(self.shared.control_in(uac1::get_sam_freq(ep)).and_then(|a| uac1::parse_sam_freq(&a)))? {
+                None | Some(0) => {
+                    log::info!("USB audio: the DAC doesn't read its rate back; trusting {rate} Hz");
+                    return Ok(());
+                }
+                Some(r) if r == rate => return Ok(()),
+                Some(r) => {
+                    last = Some(r);
+                    self.shared.t.settle(SETTLE_MS);
+                }
+            }
+        }
+        Err(UsbAudioError::RateNotAccepted { rate, got: last })
+    }
+
+    /// UAC 2.0: find the clock source for the rate (through selectors), set it, check it.
+    fn set_rate_uac2(&self, alt: &StreamAlt, rate: u32) -> Result<(), UsbAudioError> {
+        let node = alt.clock.as_ref().ok_or(UsbAudioError::RateUnsupported { rate })?;
+        let source = self.route_clock(node, rate)?.ok_or(UsbAudioError::RateUnsupported { rate })?;
+        self.set_clock_rate(&source, rate)
+    }
+
+    /// The clock source under `node` that will run `rate`, switching selectors on the way if
+    /// the input they have selected can't. Mirrors snd-usb-audio's `__uac_clock_find_source()`
+    /// (keep the current pin if it works, else try the others and select the first that does),
+    /// judging "works" by the source's rate range rather than only its validity, since a DAC
+    /// may have one clock per rate family behind a selector. Multipliers pass through, as in
+    /// Linux: the rate is set on the source.
+    fn route_clock(&self, node: &ClockNode, rate: u32) -> Result<Option<ClockSource>, UsbAudioError> {
+        match node {
+            ClockNode::Source(s) => Ok(self.source_can(s, rate)?.then_some(*s)),
+            ClockNode::Multiplier { input, .. } => self.route_clock(input, rate),
+            ClockNode::Missing(_) => Ok(None),
+            ClockNode::Selector { inputs, .. } if inputs.len() == 1 => self.route_clock(&inputs[0], rate),
+            ClockNode::Selector { id, control, inputs } => {
+                let current = self.selector_pin(*id)?.map(usize::from).filter(|p| (1..=inputs.len()).contains(p));
+                if let Some(pin) = current
+                    && let Some(s) = self.route_clock(&inputs[pin - 1], rate)?
+                {
+                    return Ok(Some(s));
+                }
+                if *control != Access::Programmable {
+                    return Ok(None);
+                }
+                for (i, input) in inputs.iter().enumerate() {
+                    let pin = i + 1;
+                    if Some(pin) == current {
+                        continue;
+                    }
+                    let Some(s) = self.route_clock(input, rate)? else { continue };
+                    if self.select_pin(*id, pin as u8)? {
+                        log::info!("USB audio: clock selector {id} set to input {pin} (clock {}) for {rate} Hz", s.id);
+                        return Ok(Some(s));
+                    }
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    /// Whether clock source `s` can run `rate`: its RANGE says so, or (no RANGE answer) it is
+    /// programmable, or it already runs at it. An external clock must also be valid (locked to
+    /// its input), as Linux requires of every clock it switches to.
+    fn source_can(&self, s: &ClockSource, rate: u32) -> Result<bool, UsbAudioError> {
+        if s.kind == ClockKind::External && s.validity != Access::None && self.clock_valid(s.id)? == Some(false) {
+            return Ok(false);
+        }
+        Ok(match self.clock_ranges(s.id)? {
+            Some(ranges) => ranges.iter().any(|r| r.contains(rate)),
+            None => s.frequency == Access::Programmable || self.clock_rate(s.id)?.is_none_or(|r| r == rate),
+        })
+    }
+
+    /// Every clock source the streams can be switched to under `node`: all inputs of a
+    /// programmable selector, only the selected one of a fixed selector.
+    fn reachable_sources(&self, node: &ClockNode) -> Result<Vec<ClockSource>, UsbAudioError> {
+        Ok(match node {
+            ClockNode::Source(s) => vec![*s],
+            ClockNode::Multiplier { input, .. } => self.reachable_sources(input)?,
+            ClockNode::Missing(_) => Vec::new(),
+            ClockNode::Selector { id, control, inputs } => {
+                let pin = match control {
+                    Access::Programmable => None,
+                    _ if inputs.len() == 1 => None,
+                    _ => self.selector_pin(*id)?.map(usize::from).filter(|p| (1..=inputs.len()).contains(p)),
+                };
+                match pin {
+                    Some(p) => self.reachable_sources(&inputs[p - 1])?,
+                    None => {
+                        let mut out = Vec::new();
+                        for input in inputs {
+                            out.extend(self.reachable_sources(input)?);
+                        }
+                        out
+                    }
+                }
+            }
+        })
+    }
+
+    /// A clock source's rates (GET RANGE, asking the subrange count first as Linux does).
+    /// None when the device doesn't answer.
+    fn clock_ranges(&self, clock: u8) -> Result<Option<Vec<FreqRange>>, UsbAudioError> {
+        let iface = self.function.control_interface;
+        let Some(head) = soft(self.shared.control_in(uac2::get_sam_freq_range(clock, iface, uac2::range_len(0, 4))))? else {
+            return Ok(None);
+        };
+        let n = match uac2::parse_range_count(&head) {
+            Ok(0) | Err(_) => return Ok(None),
+            Ok(n) => n.min(MAX_SUBRANGES),
+        };
+        let full = soft(self.shared.control_in(uac2::get_sam_freq_range(clock, iface, uac2::range_len(n, 4))))?;
+        Ok(full.and_then(|a| uac2::parse_freq_ranges(&a).ok()).filter(|r| !r.is_empty()))
+    }
+
+    fn clock_rate(&self, clock: u8) -> Result<Option<u32>, UsbAudioError> {
+        let iface = self.function.control_interface;
+        soft(self.shared.control_in(uac2::get_sam_freq(clock, iface)).and_then(|a| uac2::parse_sam_freq(&a)))
+    }
+
+    fn clock_valid(&self, clock: u8) -> Result<Option<bool>, UsbAudioError> {
+        let iface = self.function.control_interface;
+        soft(self.shared.control_in(uac2::get_clock_valid(clock, iface)).and_then(|a| requests::parse_bool(&a)))
+    }
+
+    fn selector_pin(&self, selector: u8) -> Result<Option<u8>, UsbAudioError> {
+        let iface = self.function.control_interface;
+        soft(self.shared.control_in(uac2::get_clock_selector(selector, iface)).and_then(|a| requests::parse_u8(&a)))
+    }
+
+    /// snd-usb-audio's `uac_clock_selector_set_val()`: SET CUR, then read it back.
+    fn select_pin(&self, selector: u8, pin: u8) -> Result<bool, UsbAudioError> {
+        let iface = self.function.control_interface;
+        if soft(self.shared.control_out(uac2::set_clock_selector(selector, iface, pin)))?.is_none() {
+            return Ok(false);
+        }
+        Ok(match self.selector_pin(selector)? {
+            Some(p) if p != pin => {
+                log::warn!("USB audio: clock selector {selector} set to {pin} reads back {p}");
+                false
+            }
+            _ => true,
+        })
+    }
+
+    /// snd-usb-audio's `snd_usb_set_sample_rate_v2v3()`: read the rate, SET CUR it if it
+    /// differs and the control is programmable, read it back, then check the clock's validity.
+    /// Linux carries on after a mismatch; a bit-perfect player can't, so a rate that never reads
+    /// back right (after `RATE_TRIES` reads) is an error. A rate or validity that can't be read
+    /// at all is trusted.
+    fn set_clock_rate(&self, s: &ClockSource, rate: u32) -> Result<(), UsbAudioError> {
+        let iface = self.function.control_interface;
+        let before = self.clock_rate(s.id)?;
+        if before != Some(rate) {
+            if s.frequency == Access::Programmable {
+                match self.shared.control_out(uac2::set_sam_freq(s.id, iface, rate)) {
+                    Err(e) if is_stall(&e) => return Err(UsbAudioError::RateNotAccepted { rate, got: before }),
+                    r => r?,
+                }
+            } else if before.is_some() {
+                return Err(UsbAudioError::RateNotAccepted { rate, got: before });
+            }
+            let mut last = before;
+            let mut ok = false;
+            for _ in 0..RATE_TRIES {
+                match self.clock_rate(s.id)? {
+                    Some(r) if r == rate => {
+                        ok = true;
+                        break;
+                    }
+                    Some(r) => {
+                        last = Some(r);
+                        self.shared.t.settle(SETTLE_MS);
+                    }
+                    None => {
+                        log::info!("USB audio: clock {} doesn't read its rate back; trusting {rate} Hz", s.id);
+                        ok = true;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                return Err(UsbAudioError::RateNotAccepted { rate, got: last });
+            }
+        }
+        if s.validity != Access::None {
+            for _ in 0..VALID_TRIES {
+                match self.clock_valid(s.id)? {
+                    Some(false) => self.shared.t.settle(SETTLE_MS),
+                    Some(true) => return Ok(()),
+                    None => {
+                        log::info!("USB audio: clock {} doesn't say whether it is valid; trusting it", s.id);
+                        return Ok(());
+                    }
+                }
+            }
+            return Err(UsbAudioError::RateNotAccepted { rate, got: None });
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The stream
+// ---------------------------------------------------------------------------------------------
+
+/// Fills `frames` interleaved stereo frames into the bytes given, in the stream's format.
+pub type Render = Box<dyn FnMut(&mut [u8], usize) + Send>;
+/// Told why the stream died.
+pub type OnError = Box<dyn FnOnce(UsbAudioError) + Send>;
+
+/// What a stream plays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamInfo {
+    pub rate: u32,
+    pub channels: u32,
+    /// Significant bits of the alt setting (bBitResolution).
+    pub bit_resolution: u8,
+    /// Bytes per sample on the wire.
+    pub subslot_bytes: u8,
+    pub interface: u8,
+    pub alt_setting: u8,
+    pub speed: UsbSpeed,
+    pub feedback: Feedback,
+    pub urbs: usize,
+    pub packets_per_urb: usize,
+    /// Audio queued at the host controller (the latency we add).
+    pub queued_us: u32,
+}
+
+/// Counters a stream keeps, for logs and the interface.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct StreamStats {
+    /// Times the queue at the host controller ran dry or packets went out late.
+    pub underruns: u64,
+    /// Packets the host controller reported an error for.
+    pub packet_errors: u64,
+    /// Transfers that failed as a whole.
+    pub urb_errors: u64,
+    /// Frames sent.
+    pub frames: u64,
+    /// The rate the DAC asks for on its feedback endpoint, Hz.
+    pub feedback_hz: Option<f64>,
+}
+
+#[derive(Default)]
+struct StreamControl {
+    stop: AtomicBool,
+    running: AtomicBool,
+    underruns: AtomicU64,
+    packet_errors: AtomicU64,
+    urb_errors: AtomicU64,
+    frames: AtomicU64,
+    feedback_q16: AtomicU32,
+}
+
+/// A playing stream. Dropping it stops it: the transfers are cancelled and reaped, the
+/// interface goes back to alt 0, and the thread is joined (within about a second even if the
+/// device stopped answering).
+pub struct UsbStream {
+    info: StreamInfo,
+    format: OutFormat,
+    fps: u32,
+    control: Arc<StreamControl>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl UsbStream {
+    pub fn info(&self) -> &StreamInfo {
+        &self.info
+    }
+
+    /// The sample format `render` writes.
+    #[cfg_attr(not(test), expect(dead_code, reason = "android_out uses it once it drives USB DACs itself"))]
+    pub(crate) fn out_format(&self) -> OutFormat {
+        self.format
+    }
+
+    pub fn stats(&self) -> StreamStats {
+        let c = &self.control;
+        let q16 = c.feedback_q16.load(Ordering::Relaxed);
+        StreamStats {
+            underruns: c.underruns.load(Ordering::Relaxed),
+            packet_errors: c.packet_errors.load(Ordering::Relaxed),
+            urb_errors: c.urb_errors.load(Ordering::Relaxed),
+            frames: c.frames.load(Ordering::Relaxed),
+            feedback_hz: (q16 != 0).then(|| f64::from(q16) / 65_536.0 * f64::from(self.fps)),
+        }
+    }
+
+    /// False once the stream died on its own (after `on_error`).
+    pub fn is_running(&self) -> bool {
+        self.control.running.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for UsbStream {
+    fn drop(&mut self) {
+        self.control.stop.store(true, Ordering::Release);
+        if let Some(h) = self.thread.take() {
+            // Dropped from its own thread (inside on_error, against the rules): it ends by
+            // itself, joining it would deadlock.
+            if h.thread().id() != std::thread::current().id() {
+                let _ = h.join();
+            }
+        }
+    }
+}
+
+/// Everything the streaming thread owns.
+struct Job<T: Transport> {
+    shared: Arc<Shared<T>>,
+    control: Arc<StreamControl>,
+    alt: StreamAlt,
+    plan: RingPlan,
+    pacer: Pacer,
+    decoder: Option<FeedbackDecoder>,
+    render: Render,
+    on_error: OnError,
+}
+
+/// Raise the streaming thread's priority as far as allowed: SCHED_FIFO at a low priority
+/// (Android apps rarely may), else nice −19 (Android's THREAD_PRIORITY_URGENT_AUDIO).
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn raise_priority() -> &'static str {
+    // SAFETY: plain syscalls on the calling thread with a valid sched_param.
+    unsafe {
+        let mut p: libc::sched_param = std::mem::zeroed();
+        p.sched_priority = 2;
+        if libc::sched_setscheduler(0, libc::SCHED_FIFO, &p) == 0 {
+            return "SCHED_FIFO 2";
+        }
+        if libc::setpriority(libc::PRIO_PROCESS as _, libc::gettid() as _, -19) == 0 {
+            return "nice -19";
+        }
+    }
+    "normal priority (no SCHED_FIFO, no nice -19)"
+}
+
+#[cfg(not(any(target_os = "android", target_os = "linux")))]
+fn raise_priority() -> &'static str {
+    "normal priority"
+}
+
+static PRIORITY_LOGGED: AtomicBool = AtomicBool::new(false);
+
+/// Hand `u` to the device.
+fn submit<T: Transport>(t: &T, u: &mut IsoUrb) -> Result<(), UsbAudioError> {
+    // SAFETY: `u`'s header, descriptors and buffer are heap memory it owns, freed only once
+    // reaped (an IsoUrb dropped while submitted leaks them), and nothing touches them until
+    // the URB is reaped.
+    unsafe { t.submit_urb(u.as_ptr())? };
+    u.set_submitted(true);
+    Ok(())
+}
+
+/// Pace the next OUT transfer and render into it. The bytes are zeroed first, so a render
+/// that leaves some unwritten sends silence, never an earlier transfer's audio.
+fn fill(u: &mut IsoUrb, packets: usize, pacer: &mut Pacer, frame_bytes: u32, render: &mut Render, control: &StreamControl) {
+    let mut frames = 0u32;
+    let data = u.prepare_out(packets, || {
+        let n = pacer.next_frames();
+        frames += n;
+        n * frame_bytes
+    });
+    data.fill(0);
+    render(data, frames as usize);
+    control.frames.fetch_add(u64::from(frames), Ordering::Relaxed);
+}
+
+/// Logs each kind of trouble once per stream; the counters keep the rest.
+#[derive(Default)]
+struct Seen {
+    late: bool,
+    packet: bool,
+    urb: bool,
+    feedback: bool,
+}
+
+/// The streaming thread: prime the ring, report to `start`, then reap, refill and resubmit
+/// until told to stop or the device fails.
+fn run<T: Transport>(job: Job<T>, ready: mpsc::SyncSender<Result<(), UsbAudioError>>) {
+    let Job { shared, control, alt, plan, mut pacer, mut decoder, mut render, on_error } = job;
+    let priority = raise_priority();
+    if !PRIORITY_LOGGED.swap(true, Ordering::Relaxed) {
+        log::info!("USB audio thread: {priority}");
+    }
+    let t = &shared.t;
+    let ep = alt.endpoint;
+    let frame_bytes = alt.frame_bytes();
+    let mut out: Vec<IsoUrb> = (0..plan.urbs).map(|_| IsoUrb::new(ep.address, plan.packets, ep.max_packet_bytes)).collect();
+    let mut fb: Vec<IsoUrb> = match alt.feedback.filter(|_| decoder.is_some()) {
+        Some(f) => (0..plan.feedback_urbs).map(|_| IsoUrb::new(f.address, plan.feedback_packets, f.max_packet_bytes)).collect(),
+        None => Vec::new(),
+    };
+
+    // Prime: every OUT URB with audio (render gives silence until the music is there), then
+    // the feedback URBs.
+    let mut primed = Ok(());
+    for u in &mut out {
+        fill(u, plan.packets, &mut pacer, frame_bytes, &mut render, &control);
+        if let Err(e) = submit(t, u) {
+            primed = Err(e);
+            break;
+        }
+    }
+    if primed.is_ok() {
+        for u in &mut fb {
+            u.prepare_in(plan.feedback_packets);
+            if let Err(e) = submit(t, u) {
+                primed = Err(e);
+                break;
+            }
+        }
+    }
+    if let Err(e) = primed {
+        finish(&shared, &control, &alt, &mut out, &mut fb, Some(&e));
+        let _ = ready.send(Err(e));
+        return;
+    }
+    let _ = ready.send(Ok(()));
+    drop(ready);
+
+    let mut fatal: Option<UsbAudioError> = None;
+    let mut in_flight = out.len();
+    let mut last_progress = Instant::now();
+    let mut bad_urbs = 0u32;
+    let mut pipe_stalls = 0u32;
+    let mut seen = Seen::default();
+    while !control.stop.load(Ordering::Acquire) {
+        let p = match t.reap_urb(POLL_MS) {
+            Ok(Some(p)) => p,
+            Ok(None) => {
+                if last_progress.elapsed() >= STALL {
+                    fatal = Some(UsbAudioError::Stalled);
+                    break;
+                }
+                continue;
+            }
+            Err(e) => {
+                fatal = Some(e);
+                break;
+            }
+        };
+        last_progress = Instant::now();
+
+        if let Some(u) = out.iter_mut().find(|u| u.as_ptr() == p) {
+            u.set_submitted(false);
+            in_flight -= 1;
+            let status = -u.status();
+            let mut late = in_flight == 0 || status == errno::EXDEV;
+            let mut packet_errors = 0u64;
+            for d in u.packets() {
+                let s = -(d.status as i32);
+                if s != 0 {
+                    packet_errors += 1;
+                    late |= s == errno::EXDEV;
+                }
+            }
+            if packet_errors > 0 {
+                control.packet_errors.fetch_add(packet_errors, Ordering::Relaxed);
+                if !seen.packet {
+                    seen.packet = true;
+                    log::warn!("USB audio: {packet_errors} packets of a transfer failed");
+                }
+            }
+            if late {
+                control.underruns.fetch_add(1, Ordering::Relaxed);
+                if !seen.late {
+                    seen.late = true;
+                    log::warn!("USB audio: underrun (the transfer queue ran dry or packets went out late)");
+                }
+            }
+            match status {
+                0 | errno::EXDEV => {
+                    bad_urbs = 0;
+                    pipe_stalls = 0;
+                }
+                errno::ENODEV | errno::ESHUTDOWN => {
+                    fatal = Some(UsbAudioError::DeviceGone);
+                    break;
+                }
+                s => {
+                    control.urb_errors.fetch_add(1, Ordering::Relaxed);
+                    bad_urbs += 1;
+                    if !seen.urb {
+                        seen.urb = true;
+                        log::warn!("USB audio: a transfer failed with errno {s}");
+                    }
+                    if s == errno::EPIPE {
+                        pipe_stalls += 1;
+                        if pipe_stalls > MAX_PIPE_STALLS {
+                            fatal = Some(UsbAudioError::Io { op: "the DAC's endpoint keeps stalling", errno: s });
+                            break;
+                        }
+                        if let Err(e) = shared.note(t.clear_halt(ep.address))
+                            && e == UsbAudioError::DeviceGone
+                        {
+                            fatal = Some(e);
+                            break;
+                        }
+                    }
+                    if bad_urbs >= BAD_URBS {
+                        fatal = Some(UsbAudioError::Stalled);
+                        break;
+                    }
+                }
+            }
+            fill(u, plan.packets, &mut pacer, frame_bytes, &mut render, &control);
+            if let Err(e) = submit(t, u) {
+                fatal = Some(e);
+                break;
+            }
+            in_flight += 1;
+        } else if let Some(u) = fb.iter_mut().find(|u| u.as_ptr() == p) {
+            u.set_submitted(false);
+            let status = -u.status();
+            if status == errno::ENODEV || status == errno::ESHUTDOWN {
+                fatal = Some(UsbAudioError::DeviceGone);
+                break;
+            }
+            if let Some(dec) = decoder.as_mut() {
+                for i in 0..u.packets().len() {
+                    if u.packets()[i].status != 0 {
+                        continue;
+                    }
+                    if let Some(q16) = dec.push(u.in_packet(i)) {
+                        pacer.set_feedback(q16);
+                        control.feedback_q16.store(q16, Ordering::Relaxed);
+                    }
+                }
+            }
+            u.prepare_in(plan.feedback_packets);
+            match submit(t, u) {
+                Ok(()) => {}
+                Err(UsbAudioError::DeviceGone) => {
+                    fatal = Some(UsbAudioError::DeviceGone);
+                    break;
+                }
+                Err(e) => {
+                    // Without feedback the stream goes on at the last rate the DAC asked for.
+                    if !seen.feedback {
+                        seen.feedback = true;
+                        log::warn!("USB audio: feedback transfer failed: {e}");
+                    }
+                }
+            }
+        }
+        // Anything else is a URB an earlier stream left behind (its memory was kept for it).
+    }
+
+    if let Some(e) = &fatal {
+        log::warn!("USB audio: stream stopped: {e}");
+    }
+    finish(&shared, &control, &alt, &mut out, &mut fb, fatal.as_ref());
+    let stats = (
+        control.underruns.load(Ordering::Relaxed),
+        control.packet_errors.load(Ordering::Relaxed),
+        control.urb_errors.load(Ordering::Relaxed),
+    );
+    if stats != (0, 0, 0) {
+        log::info!("USB audio: stream ended with {} underruns, {} packet errors, {} failed transfers", stats.0, stats.1, stats.2);
+    }
+    let stopped = control.stop.load(Ordering::Acquire);
+    drop(shared);
+    if let Some(e) = fatal
+        && !stopped
+    {
+        on_error(e);
+    }
+}
+
+/// End a stream: cancel and reap every URB, put the interface back to alt 0 (snd-usb-audio's
+/// `endpoint_set_interface(…, false)` on stop), and mark the device free for the next one.
+fn finish<T: Transport>(
+    shared: &Shared<T>,
+    control: &StreamControl,
+    alt: &StreamAlt,
+    out: &mut [IsoUrb],
+    fb: &mut [IsoUrb],
+    error: Option<&UsbAudioError>,
+) {
+    let t = &shared.t;
+    for u in out.iter().chain(fb.iter()).filter(|u| u.is_submitted()) {
+        t.discard_urb(u.as_ptr());
+    }
+    let deadline = Instant::now() + DRAIN;
+    while out.iter().chain(fb.iter()).any(|u| u.is_submitted()) && Instant::now() < deadline {
+        match t.reap_urb(20) {
+            Ok(Some(p)) => {
+                if let Some(u) = out.iter_mut().chain(fb.iter_mut()).find(|u| u.as_ptr() == p) {
+                    u.set_submitted(false);
+                }
+            }
+            Ok(None) => {}
+            // Gone: the kernel kills what's left and makes it reapable shortly.
+            Err(_) => t.settle(5),
+        }
+    }
+    let left = out.iter().chain(fb.iter()).filter(|u| u.is_submitted()).count();
+    if left > 0 {
+        log::warn!("USB audio: {left} transfers never came back; their memory is left to the kernel");
+    }
+    if error == Some(&UsbAudioError::DeviceGone) {
+        shared.gone.store(true, Ordering::Release);
+    } else if !shared.gone.load(Ordering::Acquire)
+        && let Err(e) = shared.set_interface(alt.interface, 0)
+    {
+        log::warn!("USB audio: back to alt 0: {e}");
+    }
+    shared.streaming.store(false, Ordering::Release);
+    control.running.store(false, Ordering::Release);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fixtures;
+    use super::super::usbfs::iso_descs;
+    use super::*;
+    use std::collections::{HashSet, VecDeque};
+    use std::sync::{Mutex, MutexGuard};
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Ev {
+        /// bmRequestType, bRequest, wValue, wIndex, OUT bytes.
+        Control(u8, u8, u16, u16, Vec<u8>),
+        Claim(u8),
+        Release(u8),
+        Attach(u8),
+        SetAlt(u8, u8),
+        ClearHalt(u8),
+    }
+
+    #[derive(Debug, Clone)]
+    struct Clock {
+        id: u8,
+        rate: u32,
+        ranges: Vec<FreqRange>,
+        valid: bool,
+    }
+
+    /// A pretend DAC: answers class requests from a small model, records what was asked, and
+    /// "plays" URBs the moment they are reaped.
+    #[derive(Default)]
+    struct State {
+        events: Vec<Ev>,
+        clocks: Vec<Clock>,
+        /// (selector id, pin)
+        selectors: Vec<(u8, u8)>,
+        /// After a rate SET, this many GETs still answer the old rate.
+        lag: u32,
+        lagging: u32,
+        old_rate: u32,
+        /// The clock ignores rate SETs.
+        stuck: bool,
+        /// After a rate SET, the clock reads invalid this many times.
+        invalid_reads: u32,
+        invalid_left: u32,
+        uac1_rate: u32,
+        uac1_get_stalls: bool,
+        /// UAC 1.0 GETs answer this instead of what was set.
+        uac1_reads: Option<u32>,
+        busy: Vec<u8>,
+        pending: VecDeque<usize>,
+        discarded: HashSet<usize>,
+        /// What every feedback packet carries.
+        feedback: Vec<u8>,
+        /// Lengths of the OUT packets played, in bytes.
+        out_packets: Vec<u32>,
+        /// The first MB of OUT data played.
+        out_data: Vec<u8>,
+        in_endpoints: HashSet<u8>,
+        reaped: usize,
+        /// Every n-th URB's first packet comes back late (-EXDEV).
+        exdev_every: usize,
+        gone_after: Option<usize>,
+        gone: bool,
+        /// Nothing ever completes, not even discarded URBs.
+        frozen: bool,
+    }
+
+    #[derive(Clone, Default)]
+    struct Fake(Arc<Mutex<State>>);
+
+    impl Fake {
+        fn with(f: impl FnOnce(&mut State)) -> Self {
+            let fake = Self::default();
+            f(&mut fake.st());
+            fake
+        }
+        fn st(&self) -> MutexGuard<'_, State> {
+            self.0.lock().unwrap()
+        }
+        fn events(&self) -> Vec<Ev> {
+            self.st().events.clone()
+        }
+        fn clear(&self) {
+            self.st().events.clear();
+        }
+    }
+
+    fn answer(data: &mut [u8], bytes: &[u8]) -> Result<usize, UsbAudioError> {
+        let n = bytes.len().min(data.len());
+        data[..n].copy_from_slice(&bytes[..n]);
+        Ok(n)
+    }
+
+    const STALL_ERR: UsbAudioError = UsbAudioError::Io { op: "control transfer", errno: errno::EPIPE };
+
+    impl Transport for Fake {
+        fn control(&self, req: &ControlRequest, data: &mut [u8], _timeout_ms: u32) -> Result<usize, UsbAudioError> {
+            let mut s = self.st();
+            if s.gone {
+                return Err(UsbAudioError::DeviceGone);
+            }
+            s.events.push(Ev::Control(req.request_type, req.request, req.value, req.index, req.out_bytes().to_vec()));
+            let entity = (req.index >> 8) as u8;
+            let control = (req.value >> 8) as u8;
+            let selector = s.selectors.iter().position(|x| x.0 == entity);
+            let clock = s.clocks.iter().position(|c| c.id == entity);
+            let le32 = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], *b.get(3).unwrap_or(&0)]);
+            match (req.request_type, req.request, control) {
+                (0x80, 0x08, _) => answer(data, &[1]),
+                (0xA1, 0x01, 0x01) if selector.is_some() => answer(data, &[s.selectors[selector.unwrap()].1]),
+                (0x21, 0x01, 0x01) if selector.is_some() => {
+                    let i = selector.unwrap();
+                    s.selectors[i].1 = req.out_bytes()[0];
+                    Ok(0)
+                }
+                (0xA1, 0x01, 0x01) if clock.is_some() => {
+                    let rate = if s.lagging > 0 {
+                        s.lagging -= 1;
+                        s.old_rate
+                    } else {
+                        s.clocks[clock.unwrap()].rate
+                    };
+                    answer(data, &rate.to_le_bytes())
+                }
+                (0x21, 0x01, 0x01) if clock.is_some() => {
+                    if !s.stuck {
+                        let i = clock.unwrap();
+                        s.old_rate = s.clocks[i].rate;
+                        s.clocks[i].rate = le32(req.out_bytes());
+                        s.lagging = s.lag;
+                        s.invalid_left = s.invalid_reads;
+                    }
+                    Ok(0)
+                }
+                (0xA1, 0x02, 0x01) if clock.is_some() => {
+                    let ranges = &s.clocks[clock.unwrap()].ranges;
+                    let mut b = (ranges.len() as u16).to_le_bytes().to_vec();
+                    for r in ranges {
+                        b.extend(r.min.to_le_bytes());
+                        b.extend(r.max.to_le_bytes());
+                        b.extend(r.res.to_le_bytes());
+                    }
+                    answer(data, &b)
+                }
+                (0xA1, 0x01, 0x02) if clock.is_some() => {
+                    let valid = s.clocks[clock.unwrap()].valid && s.invalid_left == 0;
+                    s.invalid_left = s.invalid_left.saturating_sub(1);
+                    answer(data, &[u8::from(valid)])
+                }
+                (0x22, 0x01, 0x01) => {
+                    s.uac1_rate = le32(req.out_bytes());
+                    Ok(0)
+                }
+                (0xA2, 0x81, 0x01) if s.uac1_get_stalls => Err(STALL_ERR),
+                (0xA2, 0x81, 0x01) => answer(data, &s.uac1_reads.unwrap_or(s.uac1_rate).to_le_bytes()[..3]),
+                _ => Err(STALL_ERR),
+            }
+        }
+
+        fn claim_interface(&self, interface: u8) -> Result<(), UsbAudioError> {
+            let mut s = self.st();
+            if s.busy.contains(&interface) {
+                return Err(UsbAudioError::Busy { interface });
+            }
+            s.events.push(Ev::Claim(interface));
+            Ok(())
+        }
+
+        fn release_interface(&self, interface: u8) -> Result<(), UsbAudioError> {
+            self.st().events.push(Ev::Release(interface));
+            Ok(())
+        }
+
+        fn attach_kernel_driver(&self, interface: u8) -> Result<(), UsbAudioError> {
+            self.st().events.push(Ev::Attach(interface));
+            Ok(())
+        }
+
+        fn set_interface(&self, interface: u8, alt_setting: u8) -> Result<(), UsbAudioError> {
+            let mut s = self.st();
+            if s.gone {
+                return Err(UsbAudioError::DeviceGone);
+            }
+            s.events.push(Ev::SetAlt(interface, alt_setting));
+            Ok(())
+        }
+
+        fn clear_halt(&self, endpoint: u8) -> Result<(), UsbAudioError> {
+            self.st().events.push(Ev::ClearHalt(endpoint));
+            Ok(())
+        }
+
+        unsafe fn submit_urb(&self, urb: *mut Urb) -> Result<(), UsbAudioError> {
+            let mut s = self.st();
+            if s.gone {
+                return Err(UsbAudioError::DeviceGone);
+            }
+            s.pending.push_back(urb as usize);
+            Ok(())
+        }
+
+        fn discard_urb(&self, urb: *mut Urb) {
+            let mut s = self.st();
+            if !s.frozen {
+                s.discarded.insert(urb as usize);
+            }
+        }
+
+        fn reap_urb(&self, _timeout_ms: u32) -> Result<Option<*mut Urb>, UsbAudioError> {
+            let mut s = self.st();
+            if s.frozen {
+                drop(s);
+                std::thread::sleep(Duration::from_millis(1));
+                return Ok(None);
+            }
+            if !s.gone && s.gone_after.is_some_and(|n| s.reaped >= n) {
+                s.gone = true;
+            }
+            let Some(p) = s.pending.pop_front() else {
+                return if s.gone { Err(UsbAudioError::DeviceGone) } else { Ok(None) };
+            };
+            s.reaped += 1;
+            let urb = p as *mut Urb;
+            // SAFETY: the stream submitted it and leaves it alone until it is reaped, now, on
+            // this same thread; we write what the kernel would.
+            unsafe {
+                let descs = iso_descs(urb);
+                let killed = if s.gone {
+                    Some(errno::ESHUTDOWN)
+                } else if s.discarded.remove(&p) {
+                    Some(errno::ENOENT)
+                } else {
+                    None
+                };
+                if let Some(e) = killed {
+                    (*urb).status = -e;
+                    for d in descs.iter_mut() {
+                        d.actual_length = 0;
+                        d.status = (-e) as u32;
+                    }
+                    return Ok(Some(urb));
+                }
+                (*urb).status = 0;
+                let buf = (*urb).buffer.cast::<u8>();
+                let mut off = 0usize;
+                if (*urb).endpoint & 0x80 != 0 {
+                    s.in_endpoints.insert((*urb).endpoint);
+                    let fb = s.feedback.clone();
+                    for d in descs.iter_mut() {
+                        let n = fb.len().min(d.length as usize);
+                        std::ptr::copy_nonoverlapping(fb.as_ptr(), buf.add(off), n);
+                        d.actual_length = n as u32;
+                        d.status = 0;
+                        off += d.length as usize;
+                    }
+                } else {
+                    let late = s.exdev_every > 0 && s.reaped.is_multiple_of(s.exdev_every);
+                    for (i, d) in descs.iter_mut().enumerate() {
+                        let len = d.length as usize;
+                        s.out_packets.push(d.length);
+                        if s.out_data.len() < 1 << 20 {
+                            let bytes = std::slice::from_raw_parts(buf.add(off), len);
+                            s.out_data.extend_from_slice(bytes);
+                        }
+                        off += len;
+                        d.actual_length = d.length;
+                        d.status = if late && i == 0 { (-errno::EXDEV) as u32 } else { 0 };
+                    }
+                }
+            }
+            Ok(Some(urb))
+        }
+
+        fn settle(&self, _ms: u32) {}
+    }
+
+    const Q7_RATES: [u32; 10] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000, 705_600, 768_000];
+
+    fn exact(rates: &[u32]) -> Vec<FreqRange> {
+        rates.iter().map(|&r| FreqRange { min: r, max: r, res: 0 }).collect()
+    }
+
+    /// The Q7 at 44.1 kHz; its feedback asks for `fb` (16.16 per microframe).
+    fn q7_fake(fb: u32) -> Fake {
+        Fake::with(|s| {
+            s.clocks = vec![Clock { id: 0x29, rate: 44_100, ranges: exact(&Q7_RATES), valid: true }];
+            s.feedback = fb.to_le_bytes().to_vec();
+        })
+    }
+
+    fn open(fake: &Fake, raw: &[u8], speed: UsbSpeed) -> UsbDac<Fake> {
+        UsbDac::with_transport(fake.clone(), raw, Some(speed)).unwrap()
+    }
+
+    fn silence() -> Render {
+        Box::new(|data, _| data.fill(0))
+    }
+
+    type Errors = Arc<Mutex<Vec<UsbAudioError>>>;
+
+    fn errors() -> (Errors, OnError) {
+        let errors = Errors::default();
+        let e = errors.clone();
+        (errors, Box::new(move |err| e.lock().unwrap().push(err)))
+    }
+
+    fn want(rate: u32, source_bits: u32) -> Want {
+        Want { rate, source_bits, dop: false }
+    }
+
+    fn wait_for(what: &str, cond: impl Fn() -> bool) {
+        let t = Instant::now();
+        while !cond() {
+            assert!(t.elapsed() < Duration::from_secs(10), "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Requests matching (bmRequestType, bRequest, wValue, wIndex), with their OUT bytes.
+    fn requests(events: &[Ev], rt: u8, req: u8, value: u16, index: u16) -> Vec<Vec<u8>> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Ev::Control(a, b, c, d, data) if (*a, *b, *c, *d) == (rt, req, value, index) => Some(data.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn descriptor_only_answers() {
+        let q7 = fixtures::q7_like();
+        assert_eq!(audio_interfaces(&q7, 1), [0, 1], "the HID interface stays Android's");
+        assert_eq!(audio_interfaces(&q7, 2), [] as [u8; 0]);
+        assert_eq!(audio_interfaces(&fixtures::uac1_adaptive_dongle(), 1), [0, 1, 2]);
+        assert_eq!((guess_speed(UacVersion::Uac2), guess_speed(UacVersion::Uac1)), (UsbSpeed::High, UsbSpeed::Full));
+
+        let dev = parse(&q7).unwrap();
+        assert_eq!(pick_function(&dev, Some(1)).unwrap().control_interface, 0);
+        assert_eq!(pick_function(&dev, None).unwrap().control_interface, 0);
+        let alts = &dev.functions[0].streams;
+
+        // 97 frames per microframe: 776 kHz at most; a continuous range is cut there, a
+        // stepped one at its last step below, rates above go.
+        let r = |min, max, res| FreqRange { min, max, res };
+        let ranges = [r(44_100, 44_100, 0), r(8_000, 1_000_000, 0), r(48_000, 1_536_000, 48_000), r(1_536_000, 1_536_000, 0)];
+        assert_eq!(fit_ranges(&ranges, alts, UsbSpeed::High), [r(8_000, 776_000, 0), r(44_100, 44_100, 0), r(48_000, 768_000, 48_000)]);
+        // At full speed a microframe's worth becomes a millisecond's: 97 kHz.
+        assert_eq!(fit_ranges(&exact(&Q7_RATES), alts, UsbSpeed::Full), exact(&[44_100, 48_000, 88_200, 96_000]));
+
+        // UAC 1.0: each alt's own rates, cut to its own packets.
+        let dev = parse(&fixtures::uac1_async_24bit()).unwrap();
+        assert_eq!(uac1_ranges(&dev.functions[0].streams, UsbSpeed::Full), [r(44_100, 44_100, 0), r(44_100, 96_000, 0), r(48_000, 48_000, 0), r(88_200, 88_200, 0), r(96_000, 96_000, 0)]);
+    }
+
+    /// 2 ms URBs: 16 microframe packets, 2 one-millisecond ones; 6 in flight, 12 ms queued.
+    #[test]
+    fn ring_numbers() {
+        let dev = parse(&fixtures::q7_like()).unwrap();
+        let mut alt = dev.functions[0].streams[2].clone();
+        let plan = ring_plan(&alt, UsbSpeed::High, true).unwrap();
+        assert_eq!(plan, RingPlan { urbs: 6, packets: 16, packet_us: 125, feedback_urbs: 2, feedback_packets: 2 });
+        assert_eq!(plan.queued_us(), 12_000);
+        // 768 kHz, 32 bits: 6 × 16 × 776 bytes in flight.
+        assert_eq!(plan.urbs * plan.packets * alt.endpoint.max_packet_bytes as usize, 74_496);
+        assert_eq!(ring_plan(&alt, UsbSpeed::High, false).unwrap().feedback_urbs, 0);
+        assert_eq!(ring_plan(&alt, UsbSpeed::Full, true).unwrap().packets, 2);
+        alt.endpoint.interval = 4;
+        assert_eq!(ring_plan(&alt, UsbSpeed::High, true).unwrap().packets, 2);
+        alt.endpoint.interval = 0;
+        assert_eq!(ring_plan(&alt, UsbSpeed::High, true), Err(UsbAudioError::BadInterval(0)));
+    }
+
+    /// Open takes the AudioControl and streaming interfaces; dropping gives them back and lets
+    /// snd-usb-audio bind again, AudioControl first.
+    #[test]
+    fn open_takes_and_drop_gives_back() {
+        let fake = q7_fake(0);
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        assert_eq!(fake.events(), [Ev::Control(0x80, 0x08, 0, 0, vec![]), Ev::Claim(0), Ev::Claim(1)]);
+        assert_eq!((dac.device().vendor_id, dac.speed(), dac.is_connected()), (0x2972, UsbSpeed::High, true));
+        fake.clear();
+        drop(dac);
+        assert_eq!(fake.events(), [Ev::Release(1), Ev::Release(0), Ev::Attach(0), Ev::Attach(1)]);
+
+        // The microphone interface is taken too, so the driver lets go of the whole device.
+        let fake = Fake::default();
+        let dac = UsbDac::with_transport(fake.clone(), &fixtures::uac1_adaptive_dongle(), None).unwrap();
+        assert_eq!(dac.speed(), UsbSpeed::Full, "guessed for UAC 1.0");
+        assert_eq!(fake.events()[1..], [Ev::Claim(0), Ev::Claim(1), Ev::Claim(2)]);
+    }
+
+    #[test]
+    fn busy_interface() {
+        let fake = Fake::with(|s| s.busy = vec![1]);
+        let r = UsbDac::with_transport(fake.clone(), &fixtures::q7_like(), Some(UsbSpeed::High));
+        assert_eq!(r.err(), Some(UsbAudioError::Busy { interface: 1 }));
+        // Interface 0 was taken and is given back; the kernel driver may bind to both again.
+        assert_eq!(fake.events()[1..], [Ev::Claim(0), Ev::Release(0), Ev::Attach(0), Ev::Attach(1)]);
+    }
+
+    #[test]
+    fn rates_and_dop() {
+        let fake = q7_fake(0);
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        fake.clear();
+        assert_eq!(dac.rates().unwrap(), exact(&Q7_RATES));
+        // Two-step GET RANGE on clock 0x29: the count, then all 10 subranges.
+        assert_eq!(requests(&fake.events(), 0xA1, 0x02, 0x0100, 0x2900).len(), 2);
+        assert_eq!(dac.rates().unwrap().len(), 10);
+        assert_eq!(fake.events().len(), 2, "asked once");
+        assert!(dac.supports_dop(2_822_400).unwrap());
+        assert!(dac.supports_dop(11_289_600).unwrap());
+        assert!(!dac.supports_dop(22_579_200).unwrap(), "1411.2 kHz is past the clock and the packets");
+        assert!(!dac.supports_dop(2_822_401).unwrap());
+
+        // The 16-bit dongle has no alt for DoP, and its rates come from its descriptors alone.
+        let fake = Fake::default();
+        let dac = open(&fake, &fixtures::uac1_adaptive_dongle(), UsbSpeed::Full);
+        fake.clear();
+        assert_eq!(dac.rates().unwrap(), exact(&[44_100, 48_000]));
+        assert!(!dac.supports_dop(768_000).unwrap());
+        assert!(fake.events().is_empty());
+    }
+
+    /// The whole UAC 2.0 start, then streaming that follows the DAC's feedback.
+    #[test]
+    fn q7_plays_at_the_rate_the_dac_asks_for() {
+        // The DAC's clock runs 0.1 % fast: 12.012 frames per microframe at 96 kHz.
+        let fb = (12.0 * 1.001 * 65_536.0f64).round() as u32;
+        let fake = q7_fake(fb);
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        fake.clear();
+        let rendered = Arc::new(AtomicU64::new(0));
+        let r = rendered.clone();
+        let render: Render = Box::new(move |data, frames| {
+            assert_eq!(data.len(), frames * 8);
+            for (i, b) in data.iter_mut().enumerate() {
+                *b = i as u8 | 1;
+            }
+            r.fetch_add(frames as u64, Ordering::Relaxed);
+        });
+        let (errs, on_error) = errors();
+        assert_eq!(dac.out_format(want(96_000, 24)), Ok(OutFormat::I32 { bits: 32 }));
+        let stream = dac.start(want(96_000, 24), render, on_error).unwrap();
+
+        let ev = fake.events();
+        let setup: Vec<Ev> = ev.iter().take_while(|e| !matches!(e, Ev::SetAlt(1, 3))).cloned().collect();
+        assert_eq!(
+            setup,
+            [
+                Ev::SetAlt(1, 0),
+                Ev::Control(0xA1, 0x02, 0x0100, 0x2900, vec![]),
+                Ev::Control(0xA1, 0x02, 0x0100, 0x2900, vec![]),
+                Ev::Control(0xA1, 0x01, 0x0100, 0x2900, vec![]),
+                Ev::Control(0x21, 0x01, 0x0100, 0x2900, 96_000u32.to_le_bytes().to_vec()),
+                Ev::Control(0xA1, 0x01, 0x0100, 0x2900, vec![]),
+                Ev::Control(0xA1, 0x01, 0x0200, 0x2900, vec![]),
+            ]
+        );
+        assert!(ev.contains(&Ev::SetAlt(1, 3)), "the 32-bit alt, selected last");
+        let info = stream.info().clone();
+        assert_eq!((info.rate, info.alt_setting, info.bit_resolution, info.subslot_bytes, info.channels), (96_000, 3, 32, 4, 2));
+        assert_eq!((info.feedback, info.urbs, info.packets_per_urb, info.queued_us), (Feedback::Explicit, 6, 16, 12_000));
+        assert_eq!(stream.out_format(), OutFormat::I32 { bits: 32 });
+        assert_eq!(dac.start(want(96_000, 24), silence(), errors().1).err(), Some(UsbAudioError::AlreadyStreaming));
+
+        wait_for("4000 packets", || fake.st().out_packets.len() >= 4000);
+        let stats = stream.stats();
+        drop(stream);
+        let s = fake.st();
+        assert!(s.in_endpoints.contains(&0x81), "feedback endpoint polled");
+        assert!(s.out_packets.iter().all(|&b| b % 8 == 0 && b <= 776));
+        // Before the first feedback: exactly 12 frames per packet.
+        assert!(s.out_packets[..96].iter().all(|&b| b == 96));
+        // After it: the DAC's rate, to within a frame.
+        let frames: u32 = s.out_packets[200..3800].iter().map(|b| b / 8).sum();
+        let want_frames = 3600.0 * f64::from(fb) / 65_536.0;
+        assert!((f64::from(frames) - want_frames).abs() <= 2.0, "{frames} vs {want_frames}");
+        // What was rendered is what went out, byte for byte, from the first packet.
+        assert_eq!(&s.out_data[..8], &[1, 1, 3, 3, 5, 5, 7, 7]);
+        assert!((stats.feedback_hz.unwrap() - 96_096.0).abs() < 1.0, "{:?}", stats.feedback_hz);
+        assert_eq!((stats.underruns, stats.packet_errors, stats.urb_errors), (0, 0, 0));
+        assert!(stats.frames >= 3800 * 12 && stats.frames <= rendered.load(Ordering::Relaxed));
+        // Stopping put the interface back to alt 0.
+        assert_eq!(s.events.last(), Some(&Ev::SetAlt(1, 0)));
+        drop(s);
+        assert!(errs.lock().unwrap().is_empty());
+
+        // Next track, same rate: the clock already runs at it, nothing is set.
+        fake.clear();
+        let stream = dac.start(want(96_000, 16), silence(), errors().1).unwrap();
+        assert!(requests(&fake.events(), 0x21, 0x01, 0x0100, 0x2900).is_empty());
+        drop(stream);
+        // The DAC dropped while its stream plays: given back when the stream ends.
+        let stream = dac.start(want(44_100, 16), silence(), errors().1).unwrap();
+        drop(dac);
+        assert!(!fake.events().contains(&Ev::Release(0)));
+        drop(stream);
+        assert!(fake.events().ends_with(&[Ev::SetAlt(1, 0), Ev::Release(1), Ev::Release(0), Ev::Attach(0), Ev::Attach(1)]));
+    }
+
+    #[test]
+    fn rate_read_back() {
+        // Answers the old rate twice, then the new one: retried, accepted.
+        let fake = q7_fake(0);
+        fake.st().lag = 2;
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        fake.clear();
+        drop(dac.start(want(192_000, 24), silence(), errors().1).unwrap());
+        assert_eq!(requests(&fake.events(), 0xA1, 0x01, 0x0100, 0x2900).len(), 4, "before, 2 stale, right");
+
+        // Never changes: refused with what it runs at, and the device is free for another try.
+        let fake = q7_fake(0);
+        fake.st().stuck = true;
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        let r = dac.start(want(192_000, 24), silence(), errors().1);
+        assert_eq!(r.err(), Some(UsbAudioError::RateNotAccepted { rate: 192_000, got: Some(44_100) }));
+        assert_eq!(fake.events().last(), Some(&Ev::SetAlt(1, 0)));
+        assert!(dac.start(want(44_100, 24), silence(), errors().1).is_ok());
+
+        // A rate the clock doesn't list.
+        let fake = q7_fake(0);
+        fake.st().clocks[0].ranges = exact(&[44_100, 48_000]);
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        assert_eq!(dac.start(want(96_000, 24), silence(), errors().1).err(), Some(UsbAudioError::RateUnsupported { rate: 96_000 }));
+        // One no packet can carry.
+        assert_eq!(
+            dac.start(want(1_536_000, 24), silence(), errors().1).err(),
+            Some(UsbAudioError::NoAlt { rate: 1_536_000, dop: false })
+        );
+
+        // A clock that takes a while to lock is waited for; one that never does is refused.
+        let fake = q7_fake(0);
+        fake.st().invalid_reads = 3;
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        assert!(dac.start(want(96_000, 24), silence(), errors().1).is_ok());
+        let fake = q7_fake(0);
+        fake.st().invalid_reads = 1000;
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        assert_eq!(dac.start(want(96_000, 24), silence(), errors().1).err(), Some(UsbAudioError::RateNotAccepted { rate: 96_000, got: None }));
+    }
+
+    /// A 44.1 kHz-family clock and a 48 kHz-family clock behind a selector: the selector is
+    /// switched only when the selected clock can't run the rate.
+    #[test]
+    fn clock_selector() {
+        let fake = Fake::with(|s| {
+            s.clocks = vec![
+                Clock { id: 0x10, rate: 44_100, ranges: exact(&[44_100, 88_200, 176_400]), valid: true },
+                Clock { id: 0x11, rate: 48_000, ranges: exact(&[48_000, 96_000, 192_000]), valid: true },
+            ];
+            s.selectors = vec![(0x12, 1)];
+            s.feedback = (6u32 << 16).to_le_bytes().to_vec();
+        });
+        let dac = open(&fake, &fixtures::uac2_clock_selector(), UsbSpeed::High);
+        assert_eq!(dac.rates().unwrap(), exact(&[44_100, 48_000, 88_200, 96_000, 176_400, 192_000]));
+
+        fake.clear();
+        drop(dac.start(want(88_200, 24), silence(), errors().1).unwrap());
+        assert!(requests(&fake.events(), 0x21, 0x01, 0x0100, 0x1200).is_empty(), "pin 1 already runs 88.2 kHz");
+        assert_eq!(requests(&fake.events(), 0x21, 0x01, 0x0100, 0x1000), [88_200u32.to_le_bytes().to_vec()]);
+
+        fake.clear();
+        let stream = dac.start(want(96_000, 24), silence(), errors().1).unwrap();
+        assert_eq!(requests(&fake.events(), 0x21, 0x01, 0x0100, 0x1200), [vec![2]]);
+        assert_eq!(requests(&fake.events(), 0x21, 0x01, 0x0100, 0x1100), [96_000u32.to_le_bytes().to_vec()]);
+        assert_eq!(fake.st().selectors[0].1, 2);
+        // Alt 1: 24 bits in 3 bytes.
+        assert_eq!((stream.info().alt_setting, stream.out_format()), (1, OutFormat::I24Packed));
+        drop(stream);
+
+        // Back to 44.1 kHz: back to pin 1.
+        fake.clear();
+        drop(dac.start(want(44_100, 16), silence(), errors().1).unwrap());
+        assert_eq!(requests(&fake.events(), 0x21, 0x01, 0x0100, 0x1200), [vec![1]]);
+        assert_eq!(dac.start(want(64_000, 16), silence(), errors().1).err(), Some(UsbAudioError::RateUnsupported { rate: 64_000 }));
+    }
+
+    /// UAC 1.0, full speed, adaptive: the alt goes first, then the rate on the endpoint; a
+    /// GET that stalls is tolerated; the nominal rate goes out exactly.
+    #[test]
+    fn uac1_dongle() {
+        let fake = Fake::with(|s| s.uac1_get_stalls = true);
+        let dac = open(&fake, &fixtures::uac1_adaptive_dongle(), UsbSpeed::Full);
+        fake.clear();
+        assert_eq!(dac.out_format(want(44_100, 16)), Ok(OutFormat::I16));
+        assert_eq!(dac.out_format(want(96_000, 16)), Err(UsbAudioError::NoAlt { rate: 96_000, dop: false }));
+        let stream = dac.start(want(44_100, 16), silence(), errors().1).unwrap();
+        assert_eq!(
+            fake.events(),
+            [
+                Ev::SetAlt(1, 0),
+                Ev::SetAlt(1, 1),
+                Ev::Control(0x22, 0x01, 0x0100, 0x0001, vec![0x44, 0xAC, 0x00]),
+                Ev::Control(0xA2, 0x81, 0x0100, 0x0001, vec![]),
+            ]
+        );
+        let info = stream.info().clone();
+        assert_eq!((info.feedback, info.packets_per_urb, info.queued_us, info.bit_resolution), (Feedback::None, 2, 12_000, 16));
+        assert_eq!(stream.out_format(), OutFormat::I16);
+        wait_for("2000 packets", || fake.st().out_packets.len() >= 2000);
+        drop(stream);
+        let s = fake.st();
+        assert!(s.in_endpoints.is_empty());
+        // 44.1 frames per millisecond: 44 × 9 then 45, exactly 44 100 frames a second.
+        let frames: u32 = s.out_packets[..1000].iter().map(|b| b / 4).sum();
+        assert_eq!(frames, 44_100);
+        assert_eq!(s.uac1_rate, 44_100);
+        drop(s);
+
+        // A device that reads back another rate is refused; one that reads back 0 is trusted.
+        let fake = Fake::with(|s| s.uac1_reads = Some(44_100));
+        let dac = open(&fake, &fixtures::uac1_adaptive_dongle(), UsbSpeed::Full);
+        assert_eq!(dac.start(want(48_000, 16), silence(), errors().1).err(), Some(UsbAudioError::RateNotAccepted { rate: 48_000, got: Some(44_100) }));
+        fake.st().uac1_reads = Some(0);
+        assert!(dac.start(want(48_000, 16), silence(), errors().1).is_ok());
+        assert_eq!(dac.start(want(96_000, 16), silence(), errors().1).err(), Some(UsbAudioError::NoAlt { rate: 96_000, dop: false }));
+    }
+
+    /// UAC 1.0 full-speed feedback is 10.14 in 3 bytes.
+    #[test]
+    fn uac1_feedback() {
+        let fb = (44.1 * 1.0005 * 16_384.0f64).round() as u32;
+        let fake = Fake::with(|s| s.feedback = fb.to_le_bytes()[..3].to_vec());
+        let dac = open(&fake, &fixtures::uac1_async_24bit(), UsbSpeed::Full);
+        let stream = dac.start(want(44_100, 24), silence(), errors().1).unwrap();
+        assert_eq!((stream.info().feedback, stream.out_format()), (Feedback::Explicit, OutFormat::I24Packed));
+        wait_for("feedback", || stream.stats().feedback_hz.is_some());
+        let hz = stream.stats().feedback_hz.unwrap();
+        assert!((hz - 44_122.05).abs() < 0.1, "{hz}");
+    }
+
+    /// An asynchronous endpoint without a feedback endpoint: nominal rate, no IN transfers.
+    #[test]
+    fn implicit_feedback_runs_nominal() {
+        let mut raw = fixtures::q7_like();
+        // Make every feedback endpoint an interrupt endpoint: no longer a feedback endpoint.
+        let mut at = 0;
+        while let Some(i) = raw[at..].windows(4).position(|w| w == [7, 0x05, 0x81, 0x11]) {
+            raw[at + i + 3] = 0x03;
+            at += i + 4;
+        }
+        let fake = q7_fake(0);
+        let dac = open(&fake, &raw, UsbSpeed::High);
+        let stream = dac.start(want(48_000, 24), silence(), errors().1).unwrap();
+        assert_eq!(stream.info().feedback, Feedback::Implicit);
+        wait_for("packets", || fake.st().out_packets.len() >= 800);
+        drop(stream);
+        let s = fake.st();
+        assert!(s.in_endpoints.is_empty());
+        assert!(s.out_packets.iter().all(|&b| b == 6 * 8));
+    }
+
+    /// Late packets are counted as underruns and the stream goes on; a render that doesn't
+    /// fill its bytes sends zeros, not stale audio.
+    #[test]
+    fn underruns_and_zero_fill() {
+        let fake = q7_fake(0);
+        fake.st().exdev_every = 7;
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        let render: Render = Box::new(|data, _| {
+            let half = data.len() / 2;
+            data[..half].fill(0xAB);
+        });
+        let stream = dac.start(want(48_000, 24), render, errors().1).unwrap();
+        wait_for("underruns", || stream.stats().underruns >= 3);
+        let frames = stream.stats().frames;
+        wait_for("more audio", || stream.stats().frames > frames + 1000);
+        assert!(stream.is_running());
+        let stats = stream.stats();
+        assert!(stats.packet_errors >= 3 && stats.urb_errors == 0);
+        drop(stream);
+        let s = fake.st();
+        // First URB: 16 packets of 48 bytes, the first half rendered, the rest silence.
+        let urb = &s.out_data[..16 * 48];
+        assert!(urb[..384].iter().all(|&b| b == 0xAB) && urb[384..].iter().all(|&b| b == 0));
+    }
+
+    /// Unplugged mid-stream: on_error once with DeviceGone, the thread ends by itself, nothing
+    /// more is sent to the device, and the DAC refuses new streams.
+    #[test]
+    fn device_gone() {
+        let fake = q7_fake(6 << 16);
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        fake.st().gone_after = Some(100);
+        let (errs, on_error) = errors();
+        let stream = dac.start(want(48_000, 24), silence(), on_error).unwrap();
+        wait_for("the stream to end", || !stream.is_running());
+        assert_eq!(*errs.lock().unwrap(), [UsbAudioError::DeviceGone]);
+        assert!(!dac.is_connected());
+        let t = Instant::now();
+        drop(stream);
+        assert!(t.elapsed() < Duration::from_millis(500));
+        assert_eq!(dac.start(want(48_000, 24), silence(), errors().1).err(), Some(UsbAudioError::DeviceGone));
+        assert_eq!(dac.rates().err(), Some(UsbAudioError::DeviceGone));
+        fake.clear();
+        drop(dac);
+        assert!(fake.events().is_empty(), "nothing to give back to a device that's gone");
+        assert_eq!(errs.lock().unwrap().len(), 1);
+    }
+
+    /// A device that stops completing transfers: the stream reports it within about a
+    /// second, and stopping one never hangs.
+    #[test]
+    fn stall_and_stop_never_hang() {
+        let fake = q7_fake(6 << 16);
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        let (errs, on_error) = errors();
+        let stream = dac.start(want(48_000, 24), silence(), on_error).unwrap();
+        wait_for("audio", || fake.st().out_packets.len() > 100);
+        fake.st().frozen = true;
+        let t = Instant::now();
+        wait_for("the stall", || !stream.is_running());
+        assert!(t.elapsed() < Duration::from_secs(4));
+        assert_eq!(*errs.lock().unwrap(), [UsbAudioError::Stalled]);
+        drop(stream);
+        assert_eq!(fake.events().last(), Some(&Ev::SetAlt(1, 0)));
+
+        // Stopped while frozen: back within the drain time, URBs left to the "kernel".
+        fake.st().frozen = false;
+        fake.st().pending.clear();
+        let (errs, on_error) = errors();
+        let stream = dac.start(want(48_000, 24), silence(), on_error).unwrap();
+        wait_for("audio", || fake.st().out_packets.len() > 300);
+        fake.st().frozen = true;
+        let t = Instant::now();
+        drop(stream);
+        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+        assert!(errs.lock().unwrap().is_empty(), "stopped, not failed");
+        assert_eq!(fake.events().last(), Some(&Ev::SetAlt(1, 0)));
+    }
+
+    #[test]
+    fn errors_read_well() {
+        assert_eq!(UsbAudioError::Busy { interface: 1 }.to_string(), "another app is using the USB device (interface 1)");
+        assert_eq!(
+            UsbAudioError::RateNotAccepted { rate: 96_000, got: Some(44_100) }.to_string(),
+            "the DAC was set to 96000 Hz but runs at 44100 Hz"
+        );
+        assert_eq!(UsbAudioError::Io { op: "control transfer", errno: 32 }.to_string(), "control transfer: stalled (errno 32)");
+        assert_eq!(UsbAudioError::Io { op: "x", errno: 999 }.to_string(), "x: errno 999");
+    }
+}
