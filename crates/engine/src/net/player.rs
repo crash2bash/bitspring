@@ -365,6 +365,12 @@ impl NetPlayer {
         self.inner.playback.load()
     }
 
+    /// None: a network player is fed ahead of time, not as it plays, so its buffer's level says
+    /// nothing about keeping up; the load alone decides, as before.
+    pub fn buffer_fill(&self) -> Option<f32> {
+        None
+    }
+
     pub fn is_buffering(&self) -> bool {
         self.inner.playback.is_buffering() || (!self.is_paused() && !self.inner.clock.lock().unwrap().started)
     }

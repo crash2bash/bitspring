@@ -1084,6 +1084,14 @@ impl Playback {
         self.shared.ring.as_ref().map_or(0, |rs| rs.underruns.load(Ordering::Relaxed))
     }
 
+    /// How full the processed path's buffer is, 0 to 1 (None on the direct path). The render
+    /// thread keeps it full while it keeps up, however busy it looks: a processor that slows
+    /// its clock to the work at hand shows a high [`Self::load`] with a full buffer. Only a
+    /// buffer that drains says the processing really is too slow.
+    pub fn buffer_fill(&self) -> Option<f32> {
+        self.shared.ring.as_ref().map(|rs| rs.ring.available() as f32 / rs.ring.capacity().max(1) as f32)
+    }
+
     /// How hard the processing works: the render thread's time in the chain over the duration
     /// of the audio it went through, refreshed about once a second of audio. 0.02 = 2% of one
     /// core; 1.0 or more = it can't keep up (dropouts follow once the buffer runs dry). 0 until
