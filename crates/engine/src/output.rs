@@ -403,6 +403,27 @@ pub(crate) fn plan(track: &Track, opts: &PlayOptions, rates: &[RateRange], devic
     Ok(Plan { target, start_frame, lossy, resampled, processing, dop: dop || encode.is_some(), encode, route })
 }
 
+/// The render thread feeds the output's ring: when it falls behind, the sound drops out. On
+/// Android give it the audio priority (nice −16, THREAD_PRIORITY_AUDIO: just under the output
+/// thread's own), so other work in the app doesn't push it aside.
+///
+/// This does not keep heavy processing alive with the screen off. Measured on a Snapdragon
+/// 7s Gen 3: PCM to DSD256 takes 0.54 of the fastest core with the screen on; with it off the
+/// governor stops raising that core's frequency for us, DSD128 alone then takes 0.68, and
+/// the app steps DSD256 down. Keeping the thread on the fast cores (sched_setaffinity) was
+/// tried and changes nothing: the cores are free, just slow. What would help is Android's
+/// performance hint API (a hint session for this thread).
+#[cfg(target_os = "android")]
+fn audio_priority() {
+    // SAFETY: a plain syscall on the calling thread.
+    if unsafe { libc::setpriority(libc::PRIO_PROCESS as _, libc::gettid() as _, -16) } != 0 {
+        log::warn!("render thread: couldn't raise its priority");
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn audio_priority() {}
+
 /// Fill in the signal path from what the backend actually got from the device.
 pub(crate) fn signal_path(
     track: &Track,
@@ -802,7 +823,10 @@ impl Playback {
                 let leveled = opts.dsp.levels();
                 std::thread::Builder::new()
                     .name("hifi-render".into())
-                    .spawn(move || render_loop(slots, rs, chain, encode, start, route, leveled))?
+                    .spawn(move || {
+                        audio_priority();
+                        render_loop(slots, rs, chain, encode, start, route, leveled)
+                    })?
             };
             // Let the ring fill a little before IO starts, so playback doesn't open on silence.
             let deadline = Instant::now() + Duration::from_millis(500);

@@ -1576,9 +1576,19 @@ fn step_down(state: &AppState) {
             );
         }
         let heavy = p.path.upsample_filter.is_some() || p.path.dsd_out.is_some();
+        // What the heavy processing costs on this phone, now and then, for whoever reads logcat.
+        #[cfg(target_os = "android")]
+        if heavy {
+            static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            if CALLS.fetch_add(1, Ordering::Relaxed) % 20 == 0 {
+                log::info!("processing load {:?}, {} dropouts", p.load(), p.underruns());
+            }
+        }
         if p.is_finished() || !upsampling::should_step_down(p.load(), p.underruns(), heavy) {
             return;
         }
+        #[cfg(target_os = "android")]
+        log::info!("the processor can't keep up: load {:?}, {} dropouts", p.load(), p.underruns());
         (p.path.upsample_filter, p.path.dsd_out)
     };
     let (filter, out) = playing;
