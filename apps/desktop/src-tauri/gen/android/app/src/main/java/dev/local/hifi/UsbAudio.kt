@@ -141,6 +141,12 @@ object UsbAudio {
     synchronized(lock) { connections.remove(deviceId) }?.close()
   }
 
+  /** Rust: a stream on our driver started or stopped (the wake lock, see [PlaybackService.usbStreaming]). */
+  @JvmStatic
+  fun streaming(ctx: Context, on: Boolean) {
+    PlaybackService.usbStreaming(ctx, on)
+  }
+
   /** Tell Rust when USB audio devices come and go (once, on the first [list]). */
   private fun watch(app: Context) {
     synchronized(lock) {

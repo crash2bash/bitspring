@@ -411,8 +411,8 @@ pub(crate) fn plan(track: &Track, opts: &PlayOptions, rates: &[RateRange], devic
 /// 7s Gen 3: PCM to DSD256 takes 0.54 of the fastest core with the screen on; with it off the
 /// governor stops raising that core's frequency for us, DSD128 alone then takes 0.68, and
 /// the app steps DSD256 down. Keeping the thread on the fast cores (sched_setaffinity) was
-/// tried and changes nothing: the cores are free, just slow. What would help is Android's
-/// performance hint API (a hint session for this thread).
+/// tried and changes nothing: the cores are free, just slow. For that the render loop opens a
+/// performance hint session for this thread (see perf_hint.rs).
 #[cfg(target_os = "android")]
 fn audio_priority() {
     // SAFETY: a plain syscall on the calling thread.
@@ -1252,7 +1252,8 @@ fn render_loop(slots: Arc<Slots>, rs: Arc<RingState>, mut chain: Chain, mut enco
     let mut mixed: Vec<f32> = Vec::new();
     let mut sent = 0usize;
     let nap = || std::thread::sleep(Duration::from_millis(2));
-    let mut load = Load::default();
+    // On Android: ask the system for CPU speed when the work gets heavy (see perf_hint.rs).
+    let mut load = Load { hint: crate::perf_hint::RenderHint::for_this_thread(), ..Load::default() };
 
     while !rs.quit.load(Ordering::Acquire) {
         // SAFETY: `cur` stays in a slot (and so owned by the Playback) until we move it on.
@@ -1557,12 +1558,14 @@ impl Encode {
 }
 
 /// The render thread's tally for [`Playback::load`]: time in the chain, and the audio that
-/// went in and came out, since it was last published.
+/// went in and came out, since it was last published. The same timings feed the thread's
+/// performance hint session, where there is one.
 #[derive(Default)]
 struct Load {
     busy: Duration,
     frames_in: usize,
     frames_out: usize,
+    hint: Option<crate::perf_hint::RenderHint>,
 }
 
 impl Load {
@@ -1572,6 +1575,13 @@ impl Load {
     /// out: a long filter takes seconds of input before its first output (and after each
     /// seek), and lets its tail out with no input at the end.
     fn add(&mut self, rs: &RingState, took: Duration, frames_in: usize, frames_out: usize) {
+        if let Some(h) = &mut self.hint {
+            // This call's audio, measured as below.
+            let secs = (frames_out as f64 / rs.device_rate).max(frames_in as f64 / rs.source_rate);
+            if !h.add(took, secs) {
+                self.hint = None;
+            }
+        }
         self.busy += took;
         self.frames_in += frames_in;
         self.frames_out += frames_out;
@@ -1579,7 +1589,9 @@ impl Load {
         if out_secs >= 1.0 {
             let secs = out_secs.max(self.frames_in as f64 / rs.source_rate);
             rs.load.store(((self.busy.as_secs_f64() / secs) as f32).to_bits(), Ordering::Relaxed);
-            *self = Self::default();
+            self.busy = Duration::ZERO;
+            self.frames_in = 0;
+            self.frames_out = 0;
         }
     }
 }
