@@ -13,6 +13,10 @@
   "nav.screens": "畫面",
   "nav.player": "正在播放",
   "tab.player": "正在播放",
+  "tab.library": "資料庫",
+  "tab.streaming": "串流",
+  "tab.eq": "等化器",
+  "tab.queue": "播放佇列",
   "nav.library": "資料庫",
   "nav.queue": "播放佇列",
 

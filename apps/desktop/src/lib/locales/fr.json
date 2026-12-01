@@ -13,6 +13,10 @@
   "nav.screens": "Écrans",
   "nav.player": "À l’écoute",
   "tab.player": "À l’écoute",
+  "tab.library": "Musique",
+  "tab.streaming": "Streaming",
+  "tab.eq": "Égaliseur",
+  "tab.queue": "À suivre",
   "nav.library": "Bibliothèque",
   "nav.queue": "File d’attente",
 

@@ -13,6 +13,10 @@
   "nav.screens": "Képernyők",
   "nav.player": "Most szól",
   "tab.player": "Most szól",
+  "tab.library": "Könyvtár",
+  "tab.streaming": "Streaming",
+  "tab.eq": "EQ",
+  "tab.queue": "Sor",
   "nav.library": "Könyvtár",
   "nav.queue": "Lejátszási sor",
 

@@ -12,7 +12,11 @@
 
   "nav.screens": "Screens",
   "nav.player": "Now Playing",
-  "tab.player": "Now Playing",
+  "tab.player": "Player",
+  "tab.library": "Library",
+  "tab.streaming": "Streaming",
+  "tab.eq": "Equalizer",
+  "tab.queue": "Queue",
   "nav.library": "Library",
   "nav.queue": "Queue",
 

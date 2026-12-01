@@ -13,6 +13,10 @@
   "nav.screens": "Ansichten",
   "nav.player": "Jetzt läuft",
   "tab.player": "Jetzt läuft",
+  "tab.library": "Mediathek",
+  "tab.streaming": "Streaming",
+  "tab.eq": "Equalizer",
+  "tab.queue": "Liste",
   "nav.library": "Mediathek",
   "nav.queue": "Warteschlange",
 

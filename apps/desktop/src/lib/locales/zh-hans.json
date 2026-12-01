@@ -13,6 +13,10 @@
   "nav.screens": "页面",
   "nav.player": "正在播放",
   "tab.player": "正在播放",
+  "tab.library": "资料库",
+  "tab.streaming": "流媒体",
+  "tab.eq": "均衡器",
+  "tab.queue": "播放队列",
   "nav.library": "资料库",
   "nav.queue": "播放队列",
 

@@ -13,6 +13,10 @@
   "nav.screens": "画面",
   "nav.player": "再生中",
   "tab.player": "再生中",
+  "tab.library": "ライブラリ",
+  "tab.streaming": "配信",
+  "tab.eq": "EQ",
+  "tab.queue": "再生キュー",
   "nav.library": "ライブラリ",
   "nav.queue": "再生キュー",
 

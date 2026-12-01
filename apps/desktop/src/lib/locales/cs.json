@@ -13,6 +13,10 @@
   "nav.screens": "Obrazovky",
   "nav.player": "Právě hraje",
   "tab.player": "Právě hraje",
+  "tab.library": "Knihovna",
+  "tab.streaming": "Stream",
+  "tab.eq": "Ekvalizér",
+  "tab.queue": "Fronta",
   "nav.library": "Knihovna",
   "nav.queue": "Fronta",
 

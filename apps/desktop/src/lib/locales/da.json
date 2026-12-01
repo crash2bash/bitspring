@@ -13,6 +13,10 @@
   "nav.screens": "Skærme",
   "nav.player": "Afspilles nu",
   "tab.player": "Afspilles nu",
+  "tab.library": "Bibliotek",
+  "tab.streaming": "Streaming",
+  "tab.eq": "Equalizer",
+  "tab.queue": "Kø",
   "nav.library": "Bibliotek",
   "nav.queue": "Kø",
 

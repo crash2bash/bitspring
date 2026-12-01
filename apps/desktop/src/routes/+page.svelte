@@ -1374,25 +1374,25 @@
   <nav class="tabbar" aria-label={t("nav.screens")} use:lens={screen}>
     <button class:sel={screen === "player"} aria-current={screen === "player" ? "page" : undefined} onclick={() => openTab("player")}>
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" /><circle cx="11" cy="11" r="2.2" fill="currentColor" /></svg>
-      <span class="tl" data-label={t("tab.player")}>{t("tab.player")}</span>
+      <span class="tl" data-label={t("tab.player")} title={t("nav.player")}>{t("tab.player")}</span>
     </button>
     <button class:sel={screen === "library"} aria-current={screen === "library" ? "page" : undefined} onclick={() => openTab("library")}>
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="12" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="3" y="12" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="12" y="12" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>
-      <span class="tl" data-label={t("nav.library")}>{t("nav.library")}</span>
+      <span class="tl" data-label={t("tab.library")} title={t("nav.library")}>{t("tab.library")}</span>
     </button>
     {#if streaming?.available}
       <button class:sel={screen === "streaming"} aria-current={screen === "streaming" ? "page" : undefined} onclick={() => openTab("streaming")}>
         <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 13a8 8 0 0 1 16 0M6.5 13a4.5 4.5 0 0 1 9 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><circle cx="11" cy="14.5" r="1.8" fill="currentColor" /></svg>
-        <span class="tl" data-label={t("nav.streaming")}>{t("nav.streaming")}</span>
+        <span class="tl" data-label={t("tab.streaming")} title={t("nav.streaming")}>{t("tab.streaming")}</span>
       </button>
     {/if}
     <button class:sel={screen === "eq"} aria-current={screen === "eq" ? "page" : undefined} onclick={() => openTab("eq")}>
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M5 3v16M11 3v16M17 3v16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><rect x="2.5" y="12" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /><rect x="8.5" y="6" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /><rect x="14.5" y="10" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /></svg>
-      <span class="tl" data-label={t("nav.eq")}>{t("nav.eq")}</span>
+      <span class="tl" data-label={t("tab.eq")} title={t("nav.eq")}>{t("tab.eq")}</span>
     </button>
     <button class:sel={screen === "queue"} aria-current={screen === "queue" ? "page" : undefined} onclick={() => openTab("queue")}>
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 5h16M3 11h16M3 17h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
-      <span class="tl" data-label={t("nav.queue")}>{t("nav.queue")}</span>{#if queue.length}<span class="badge num">{queue.length}</span>{/if}
+      <span class="tl" data-label={t("tab.queue")} title={t("nav.queue")}>{t("tab.queue")}</span>{#if queue.length}<span class="badge num">{queue.length}</span>{/if}
     </button>
   </nav>
 
@@ -2083,13 +2083,20 @@
        the lens (lens.ts), the others quieter */
     .tabbar button.sel {
       color: var(--porcelain);
-      font-weight: 600;
     }
+    .tabbar button.sel .tl {
+      font-weight: 650;
+    }
+    /* the bar's own short names (tab.* in the locales: "EQ", "Sonando", …) at a size that fits
+       inside the lens with room on both sides in all 24 languages; a longer one ends in "…" */
     .tl {
       max-width: 100%;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.01em;
     }
     /* each name keeps room for its semibold self, so tabs don't shift as the choice moves */
     .tl::after {
@@ -2098,7 +2105,7 @@
       height: 0;
       overflow: hidden;
       visibility: hidden;
-      font-weight: 600;
+      font-weight: 650;
     }
     /* the lens (lens.ts): two round ends that only slide and a middle that stretches, so the
        ends stay round however it moves. The classic look: a flat rounded box. */

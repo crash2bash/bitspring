@@ -622,8 +622,8 @@ html[data-look="glass"] .display:hover .glint {
       0 10px 28px rgba(0, 0, 0, 0.32);
   }
   html[data-look="glass"] .app > .tabbar button {
-    padding: 6px 4px 5px;
-    gap: 1px;
+    padding: 7px 8px 6px;
+    gap: 2px;
   }
   /* the lens: a capsule set inside the bar's capsule (same centres, so the curves run parallel),
      a brighter pane with light along its top rim */
