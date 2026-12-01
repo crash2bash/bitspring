@@ -606,9 +606,17 @@ impl Player {
         self.device
     }
 
-    /// The device went away mid-stream. (CoreAudio keeps the IOProc alive; nothing to report.)
+    /// The device went away mid-stream (unplugged, switched off). CoreAudio says nothing to
+    /// the IOProc: it just stops calling it, and the playback would look like one that plays
+    /// and stands still. Asked whenever the app reads the status: one property read. A device
+    /// that no longer answers at all is gone too.
     pub fn output_error(&self) -> Option<crate::UserError> {
-        None
+        let alive = get::<u32>(self.device.id, ca::kAudioDevicePropertyDeviceIsAlive as u32, GLOBAL).is_ok_and(|a| a != 0);
+        if alive {
+            return None;
+        }
+        self.set_paused(true);
+        Some(crate::UserError::DeviceUnplugged)
     }
 }
 
