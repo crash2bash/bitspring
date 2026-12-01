@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.25.0",
+    "name": "BitSpring 0.25.0",
+    "date": "2026-12-01T06:40:20Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.25.0",
+    "notes": "- **Bit-perfect on any Android phone.** Until now BitSpring asked Android for a bit-perfect path to the USB DAC, and many phones don't have one: the music then went through the Android mixer, resampled to 48 kHz. BitSpring now drives the USB DAC itself, past Android, with its own USB Audio driver (USB Audio Class 1 and 2). The DAC's rate follows each track, from 44.1 to 768 kHz, and DSD goes out as DoP. Android asks once to allow access to the DAC. It is the \"Bit-perfect for USB DACs\" switch in the output list, on by default. While music plays this way, other apps' sound comes from the phone's speaker, and the volume is set on the DAC. So far it is tested with one DAC, a FiiO Q7: if yours misbehaves, turn the switch off and open an issue.\n- **DSD128 and DSD256 from PCM on Android.** DSD output offered only DSD64 on a phone. The encoder now shares the work between two threads, one channel each, on every system, and the phone keeps DSD256 with the screen off.\n- A DAC unplugged and plugged back in is the same output again, and Play starts the track where it stood. On a Mac an unplugged DAC used to leave the player showing a track that plays and stands still; it now pauses.\n- The player no longer steps the DSD rate down just because the processor is busy: only when the buffer really drains.\n- The window at rest asks the player for its state far less often, and the level meters stop when nothing plays: less work for the processor while the app sits idle.\n- On a phone, dialogs open as full-screen sheets and the album grid loads small covers: smoother scrolling and opening."
+  },
+  {
     "version": "0.24.2",
     "name": "BitSpring 0.24.2",
     "date": "2026-11-29T17:37:10Z",
