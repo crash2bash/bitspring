@@ -5,11 +5,13 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
@@ -17,9 +19,9 @@ import androidx.core.view.WindowInsetsCompat
 import java.lang.ref.WeakReference
 
 class MainActivity : TauriActivity() {
-  // Back goes back in the WebView's history first: a full-screen sheet (sheet.ts) puts an entry
-  // there, so Back closes it. With nothing to go back to, Back leaves the app as before.
-  override val handleBackNavigation: Boolean = true
+  // Back is ours (onWebViewCreate), not wry's: wry's finishes the activity when the WebView has
+  // nothing to go back to, and the music stopped with it.
+  override val handleBackNavigation: Boolean = false
 
   companion object {
     /** Rust (android_media.rs): storage access was just granted — scan the Music folder. */
@@ -95,11 +97,39 @@ class MainActivity : TauriActivity() {
     this.webView = webView
     // before the page loads (wry calls this ahead of loadUrl), so the page finds it at start
     webView.addJavascriptInterface(InsetsBridge(), "BitSpringInsets")
+    // Back goes back in the WebView's history first: a full-screen sheet or a page the app went
+    // into (sheet.ts) puts an entry there, so Back closes it. With nothing to go back to, the app
+    // goes to the background like any music player, and the music plays on.
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        if (webView.canGoBack()) webView.goBack() else moveTaskToBack(true)
+      }
+    })
   }
 
   private inner class InsetsBridge {
     @JavascriptInterface
     fun get(): String = insetsJson
+
+    /** The page's sliders and the EQ curve near the screen's sides (gestureGuard.ts), as JSON
+     *  [[left, top, right, bottom], …] in CSS px: a drag that starts there moves them instead of
+     *  being taken for the Back gesture. */
+    @JavascriptInterface
+    fun excludeGestures(json: String) {
+      if (Build.VERSION.SDK_INT < 29) return
+      val view = webView ?: return
+      val d = resources.displayMetrics.density
+      val rects = try {
+        val list = org.json.JSONArray(json)
+        (0 until list.length()).map { i ->
+          val r = list.getJSONArray(i)
+          Rect((r.getDouble(0) * d).toInt(), (r.getDouble(1) * d).toInt(), (r.getDouble(2) * d).toInt(), (r.getDouble(3) * d).toInt())
+        }
+      } catch (_: Exception) {
+        return
+      }
+      view.post { view.systemGestureExclusionRects = rects }
+    }
   }
 
   /** The shared Music folder (and folder.jpg covers) needs the media permissions; the media

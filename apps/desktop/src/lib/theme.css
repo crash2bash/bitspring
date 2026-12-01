@@ -132,23 +132,27 @@ select:disabled {
 }
 
 /* Scroll bars (shown when macOS is set to always show them, and on Windows): a thin rounded
-   thumb on no track, instead of the light system bar over the content. */
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-::-webkit-scrollbar-track,
-::-webkit-scrollbar-corner {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: var(--slate-500);
-  background-clip: content-box;
-  border: 3px solid transparent;
-  border-radius: 999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background-color: var(--mist-dim);
+   thumb on no track, instead of the light system bar over the content. With a mouse only: on a
+   touch screen these replaced the phone's own thin bars that show while scrolling, and stood
+   10px wide under every row that scrolls sideways (the library's sections on Android). */
+@media (pointer: fine) {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--slate-500);
+    background-clip: content-box;
+    border: 3px solid transparent;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--mist-dim);
+  }
 }
 
 .num {
@@ -162,5 +166,20 @@ select:disabled {
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* A search field's clear (×) on a touch screen: the browser's own is about 12px, too small to
+   hit with a finger (on the Android phone a tap there put the caret in the text instead). */
+@media (pointer: coarse) {
+  input[type="search"]::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 36px;
+    height: 36px;
+    margin: -8px -10px -8px 0;
+    background: var(--mist);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 2l8 8M10 2l-8 8' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 2l8 8M10 2l-8 8' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
   }
 }
