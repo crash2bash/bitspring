@@ -100,6 +100,31 @@ pub fn find(uid: &str) -> Result<Option<Output>> {
     Ok(output::output_devices()?.into_iter().find(|d| d.uid == uid).map(Output::Device))
 }
 
+/// The hardware volume, 0…100, of output `uid` while it plays: on Android, the USB DAC's own
+/// volume (its feature unit's: the samples stay untouched) while our USB driver plays on a DAC
+/// that has one (see `android_out::hardware_volume`). None for every other output, and on other
+/// systems. A network player's volume is its own (see `net::Target::volume`).
+pub fn hardware_volume(uid: &str) -> Option<u32> {
+    #[cfg(target_os = "android")]
+    return crate::android_out::hardware_volume(uid);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = uid;
+        None
+    }
+}
+
+/// Set the hardware volume of output `uid` (see [`hardware_volume`]). False when it has none.
+pub fn set_hardware_volume(uid: &str, percent: u32) -> bool {
+    #[cfg(target_os = "android")]
+    return crate::android_out::set_hardware_volume(uid, percent);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (uid, percent);
+        false
+    }
+}
+
 /// Start looking for network players in the background. (Not at launch: the first search
 /// makes macOS ask for local network access, which should come when the user looks for
 /// network players.)

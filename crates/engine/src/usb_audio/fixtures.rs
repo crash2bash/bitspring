@@ -399,6 +399,37 @@ pub fn uac2_clock_selector() -> Vec<u8> {
     d
 }
 
+/// (e) A UAC 2.0 high-speed DAC whose feature unit 0x0B reports its volume but won't let the
+/// host set it: master and both channels read-only (bit pair 01), mute programmable on the
+/// master. Path: input terminal 0x02 → feature unit 0x0B → headphones 0x0C. One alt: 24-bit in
+/// 4 bytes. Endpoint 0x01 OUT, feedback 0x81.
+pub fn uac2_read_only_volume() -> Vec<u8> {
+    let ac = ac2_header(&[
+        &clock_source(0x29, 0x03, 0x07),
+        &input_terminal2(0x02, 0x0101, 0x29, 2),
+        &feature_unit2(0x0B, 0x02, &[0x07, 0x04, 0x04]),
+        &output_terminal2(0x0C, 0x0302, 0x0B, 0x29),
+    ]);
+    let mut d = device(0x1209, 0x0007, [0xEF, 0x02, 0x01]);
+    d.extend(config(
+        1,
+        2,
+        &[
+            &iad(0, 2, 0x20),
+            &interface(0, 0, 0, 0x01, 0x20),
+            &ac,
+            &interface(1, 0, 0, 0x02, 0x20),
+            &interface(1, 1, 2, 0x02, 0x20),
+            &as_general2(0x02, PCM, 2),
+            &format_type_i2(4, 24),
+            &endpoint(0x01, 0x05, 392, 1),
+            &cs_endpoint2(),
+            &endpoint(0x81, 0x11, 4, 4),
+        ],
+    ));
+    d
+}
+
 /// A UAC 2.0 device that only plays 8 channels.
 pub fn uac2_eight_channel() -> Vec<u8> {
     let ac = ac2_header(&[
@@ -506,6 +537,7 @@ pub fn all() -> Vec<Vec<u8>> {
         uac1_adaptive_dongle(),
         uac1_async_24bit(),
         uac2_clock_selector(),
+        uac2_read_only_volume(),
         uac2_eight_channel(),
         uac2_clock_loop(),
         uac3_only(),

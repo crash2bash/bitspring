@@ -33,7 +33,9 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 # Our USB Audio driver's door to UsbManager (crates/engine/src/android_out.rs): list, open,
-# requestPermission, descriptors, close, and the nativeUsbChanged callback.
+# requestPermission, descriptors, close, streaming, hardwareVolume, and the nativeUsbChanged
+# callback. (PlaybackService.hardwareVolume and its nativeSetVolume callback are kept by the
+# PlaybackService rules above and the native-methods rule below.)
 -keep class dev.local.hifi.UsbAudio { *; }
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;

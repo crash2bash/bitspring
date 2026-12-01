@@ -175,6 +175,13 @@ object UsbAudio {
     PlaybackService.usbStreaming(ctx, on)
   }
 
+  /** Rust: the DAC's own volume while our driver plays on it, in percent, or -1 for none (the
+   *  volume keys, see [PlaybackService.hardwareVolume]). */
+  @JvmStatic
+  fun hardwareVolume(ctx: Context, percent: Int) {
+    PlaybackService.hardwareVolume(ctx, percent)
+  }
+
   /** Tell Rust when USB audio devices come and go (once, on the first [list]). */
   private fun watch(app: Context) {
     synchronized(lock) {

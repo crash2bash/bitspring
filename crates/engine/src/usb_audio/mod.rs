@@ -16,6 +16,9 @@
 //!   the DAC's feedback, so the long-run rate is exactly right.
 //! - [`pack`]: choosing the stream format for a track, and the engine sample format that
 //!   writes it on the wire.
+//! - [`volume`]: the DAC's own volume (a feature unit's), which leaves the samples untouched:
+//!   which control, and the percent scale over its range. Its handle on a DAC builds with
+//!   [`stream`].
 //!
 //! On Linux and Android two more parts do the I/O (the tests build them everywhere, against a
 //! fake device):
@@ -37,6 +40,7 @@ pub mod pacing;
 pub mod requests;
 #[cfg(any(target_os = "android", target_os = "linux", test))]
 pub mod stream;
+pub mod volume;
 #[cfg(any(target_os = "android", target_os = "linux", test))]
 pub mod usbfs;
 
@@ -54,6 +58,8 @@ pub use pacing::{FeedbackDecoder, Pacer, nominal_q16};
 pub use requests::{ControlRequest, Data, FreqRange, VolumeRange};
 #[cfg(any(target_os = "android", target_os = "linux", test))]
 pub use stream::{Fill, OnError, Render, StreamInfo, StreamStats, Transport, UsbDac, UsbStream};
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+pub use volume::Volume;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub use usbfs::Usbfs;
 
