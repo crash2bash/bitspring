@@ -117,6 +117,9 @@ for (const look of ["glass", "classic"]) {
   await tab("Equalizer");
   await shot("eq");
   await tab("Now Playing");
+  // A phone shows the readout in its Signal view (the cover view has only the one-line strip):
+  // the site's bit-perfect / processing switch is about the signal path, so show that.
+  if (phone) await page.getByRole("tab", { name: "Signal", exact: true }).click();
   await shot("processing", 4000);
 
   // Equalizer off: bit-perfect.
