@@ -215,6 +215,15 @@ pub fn find_audio_files(folders: &[PathBuf]) -> Vec<PathBuf> {
     find_files(folders, &[]).0
 }
 
+/// The folders under `folders` (less the `skip` ones) that hold audio files: where a sheet
+/// the file system hides may be (see [`crate::cue::keep_hidden_sheets_in`]).
+pub fn audio_dirs(folders: &[PathBuf], skip: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = find_files(folders, skip).0.iter().filter_map(|f| f.parent().map(Path::to_path_buf)).collect();
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
 /// All audio files and CUE sheets under `folders`, recursively, skipping hidden entries and
 /// the `skip` folders with everything in them.
 ///
@@ -240,6 +249,8 @@ fn find_files(folders: &[PathBuf], skip: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathB
                 sheets.push(p);
             }
         }
+        // (and the ones the file system hides, as copies: see cue::keep_hidden_sheets_in)
+        sheets.extend(crate::cue::hidden_in(dir));
     }
     let (mut audio, mut sheets) = (Vec::new(), Vec::new());
     for f in folders {

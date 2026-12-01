@@ -40,6 +40,12 @@ struct Inner {
     failed: Vec<(String, String)>,
     /// Bumped after every scan so the UI knows to refetch.
     revision: u64,
+    /// Android: the folders the user gave the app through the folder picker, whose CUE sheets
+    /// can be read (see `copy_hidden_sheets`).
+    granted: Vec<String>,
+    /// Android: look at every granted folder's sheets on the next scan, not only at the folders
+    /// changed since the last look (a rescan the user asked for).
+    recheck: bool,
 }
 
 #[derive(Default, Clone)]
@@ -56,6 +62,9 @@ pub struct LibraryStatus {
     tracks: usize,
     failed: usize,
     revision: u64,
+    /// Android: library folders whose CUE sheets Android hides until the user gives the app
+    /// the folder in the system's picker (`library_allow_folder`).
+    hidden: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -78,6 +87,13 @@ pub struct TrackDto {
 
 fn index_path(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_data_dir().ok()?.join("library.json"))
+}
+
+/// Android: where copies of the CUE sheets Android hides are kept (see
+/// `hifi_engine::cue::keep_hidden_sheets_in`), and beside it, which folders were looked at.
+#[cfg(target_os = "android")]
+fn hidden_sheets_dir(app: &AppHandle) -> Option<PathBuf> {
+    Some(app.path().app_local_data_dir().ok()?.join("cue-sheets"))
 }
 
 fn covers_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -172,6 +188,13 @@ impl Library {
                 g.folders = dirs.into_iter().chain(added).collect();
             }
         }
+        #[cfg(target_os = "android")]
+        {
+            if let Some(d) = hidden_sheets_dir(app) {
+                hifi_engine::cue::keep_hidden_sheets_in(d);
+            }
+            lib.0.lock().unwrap().granted = crate::android_media::granted_folders();
+        }
         lib.rescan(app.clone());
         lib
     }
@@ -223,6 +246,8 @@ impl Library {
                     let paths = |v: &[String]| v.iter().map(PathBuf::from).collect::<Vec<_>>();
                     (paths(&g.folders), paths(&g.skipped), g.tracks.clone())
                 };
+                #[cfg(target_os = "android")]
+                lib.copy_hidden_sheets(&app, &folders, &skipped);
                 let result = library::scan(
                     &folders,
                     &skipped,
@@ -264,8 +289,64 @@ impl Library {
         self.0.lock().unwrap().tracks.clone()
     }
 
+    /// Android: before a scan, copy out the CUE sheets Android hides in the folders the user
+    /// gave us (HiddenSheets.kt). Only folders changed since they were last looked at (by their
+    /// time, which a file added or removed moves), unless a rescan asked for all: that keeps a
+    /// launch from asking the system about every album each time.
+    #[cfg(target_os = "android")]
+    fn copy_hidden_sheets(&self, app: &AppHandle, folders: &[PathBuf], skipped: &[PathBuf]) {
+        let Some(root) = hidden_sheets_dir(app) else { return };
+        let granted = crate::android_media::granted_folders();
+        let all = {
+            let mut g = self.0.lock().unwrap();
+            g.granted = granted.clone();
+            std::mem::take(&mut g.recheck)
+        };
+        if granted.is_empty() {
+            return;
+        }
+        let record = root.with_extension("json");
+        let mut looked: HashMap<String, u64> =
+            if all { HashMap::new() } else { hifi_engine::store::load_json(&record).unwrap_or_default() };
+        let time = |d: &Path| {
+            let t = std::fs::metadata(d).and_then(|m| m.modified()).ok()?;
+            Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
+        };
+        let due: Vec<(String, Option<u64>)> = library::audio_dirs(folders, skipped)
+            .into_iter()
+            .filter(|d| granted.iter().any(|g| d.starts_with(g)))
+            .map(|d| {
+                let t = time(&d);
+                (d.to_string_lossy().into_owned(), t)
+            })
+            .filter(|(d, t)| t.is_none() || looked.get(d) != t.as_ref())
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        let names: Vec<String> = due.iter().map(|(d, _)| d.clone()).collect();
+        let done = crate::android_media::copy_hidden_sheets(&names, &root.to_string_lossy());
+        for (d, t) in due {
+            if let (Some(t), true) = (t, done.contains(&d)) {
+                looked.insert(d, t);
+            }
+        }
+        looked.retain(|d, _| Path::new(d).is_dir());
+        let _ = hifi_engine::store::save_json(&record, &looked);
+    }
+
     fn status(&self) -> LibraryStatus {
         let g = self.0.lock().unwrap();
+        // (a phone's own app folder, under Android/data, is ours to read whole)
+        let hidden = if cfg!(target_os = "android") {
+            g.folders
+                .iter()
+                .filter(|f| !f.contains("/Android/data/") && !g.granted.iter().any(|d| Path::new(f.as_str()).starts_with(d)))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
         LibraryStatus {
             folders: g.folders.clone(),
             skipped: g.skipped.clone(),
@@ -275,6 +356,7 @@ impl Library {
             tracks: g.tracks.len(),
             failed: g.failed.len(),
             revision: g.revision,
+            hidden,
         }
     }
 
@@ -556,17 +638,39 @@ pub fn library_add_folder(app: AppHandle, lib: State<'_, Library>, path: String)
 pub fn library_pick_folder(app: AppHandle, lib: State<'_, Library>) -> Result<Option<LibraryStatus>, UserError> {
     #[cfg(target_os = "android")]
     {
-        let Some(uri) = crate::android_media::pick_folder() else { return Ok(None) };
+        let Some(uri) = crate::android_media::pick_folder(None) else { return Ok(None) };
         let path = crate::android_media::storage_root()
             .and_then(|root| crate::folders::tree_uri_path(&uri, Path::new(&root)))
             .filter(|p| p.is_dir())
             .ok_or(UserError::FolderNotOnDevice)?;
+        // (the picker's grant was kept: its CUE sheets can be read now)
+        lib.0.lock().unwrap().granted = crate::android_media::granted_folders();
         Ok(Some(lib.add_folder(app, path.to_string_lossy().into_owned())))
     }
     #[cfg(not(target_os = "android"))]
     {
         let _ = (app, lib);
         Ok(None)
+    }
+}
+
+/// Android: give the app a library folder (`path`) in the system's folder picker, opened at it,
+/// so the CUE sheets Android hides there can be read; then scan again. None: the picker was
+/// closed without a choice. Whatever folder is chosen is kept: it counts for the folders it
+/// holds.
+#[tauri::command(async)]
+pub fn library_allow_folder(app: AppHandle, lib: State<'_, Library>, path: String) -> Option<LibraryStatus> {
+    #[cfg(target_os = "android")]
+    {
+        crate::android_media::pick_folder(Some(&path))?;
+        lib.0.lock().unwrap().granted = crate::android_media::granted_folders();
+        lib.rescan(app);
+        Some(lib.status())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, lib, path);
+        None
     }
 }
 
@@ -622,6 +726,7 @@ pub fn library_subfolders(lib: State<'_, Library>, path: Option<String>) -> Vec<
 
 #[tauri::command]
 pub fn library_rescan(app: AppHandle, lib: State<'_, Library>) -> LibraryStatus {
+    lib.0.lock().unwrap().recheck = true;
     lib.rescan(app);
     lib.status()
 }

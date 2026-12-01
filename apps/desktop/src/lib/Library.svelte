@@ -244,6 +244,23 @@
     const inLibrary = status.folders.some((f) => f !== common && isInside(common, f));
     return inLibrary && !status.folders.includes(common) ? common : null;
   });
+  /** Android: the open album is one long file in a folder whose CUE sheets Android hides: most
+   *  likely a CD ripped to one file whose sheet we can't see. The library folder to ask for. */
+  const sheetFolder = $derived.by(() => {
+    if (!isAndroid || albumTracks.length !== 1 || albumTracks[0].duration < 20 * 60 || !status?.hidden) return null;
+    const path = albumTracks[0].path;
+    return status.hidden.filter((f) => isInside(path, f)).sort((a, b) => a.length - b.length)[0] ?? null;
+  });
+  let sheetError = $state("");
+  async function allowSheets() {
+    if (!sheetFolder) return;
+    sheetError = "";
+    try {
+      status = (await api.libraryAllowFolder(sheetFolder)) ?? status;
+    } catch (e) {
+      sheetError = errorText(e);
+    }
+  }
   /** "Don't show this folder" was pressed and waits for a yes. */
   let hiding = $state(false);
   async function hideFolder() {
@@ -769,6 +786,15 @@
                 {/if}
               </p>
             {/if}
+            {#if sheetFolder}
+              <p class="facts sheet-hint">
+                <span>{t("lib.oneFileHint")}</span>
+                <button class="quiet-link" onclick={allowSheets}>{t("lib.allowAccess")}</button>
+              </p>
+              {#if sheetError}
+                <p class="facts sheet-error" role="alert">{sheetError}</p>
+              {/if}
+            {/if}
           </div>
         {/if}
         <TrackTable
@@ -1290,6 +1316,17 @@
   .folder-answer {
     display: inline-flex;
     gap: 14px;
+  }
+  /* Android: a whole CD in one file, its CUE sheet out of the app's sight. */
+  .facts.sheet-hint {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    align-items: baseline;
+    max-width: 46em;
+  }
+  .facts.sheet-error {
+    color: var(--alarm);
   }
   .quiet-link {
     padding: 6px 0;

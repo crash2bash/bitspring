@@ -200,21 +200,83 @@ pub fn storage_root() -> Option<String> {
     })
 }
 
+/// One of our Kotlin classes, through the app's class loader (a native thread's default one
+/// can't see app classes).
+fn app_class<'a>(env: &mut JNIEnv<'a>, ctx: &JObject, name: &str) -> jni::errors::Result<JClass<'a>> {
+    let loader = env.call_method(ctx, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+    let name = env.new_string(name)?;
+    let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+    Ok(JClass::from(class))
+}
+
+fn strings(env: &mut JNIEnv, array: JObject) -> jni::errors::Result<Vec<String>> {
+    let array = jni::objects::JObjectArray::from(array);
+    let mut out = Vec::new();
+    for i in 0..env.get_array_length(&array)? {
+        let s = JString::from(env.get_object_array_element(&array, i)?);
+        out.push(env.get_string(&s)?.into());
+        env.delete_local_ref(s)?;
+    }
+    Ok(out)
+}
+
+/// The folders the user gave the app through the folder picker (HiddenSheets.kt), as paths:
+/// the ones whose CUE sheets can be read.
+pub fn granted_folders() -> Vec<String> {
+    with_env(|env, ctx| {
+        let class = app_class(env, ctx, "dev.local.hifi.HiddenSheets")?;
+        let array = env.call_static_method(class, "granted", "(Landroid/content/Context;)[Ljava/lang/String;", &[JValue::Object(ctx)])?.l()?;
+        strings(env, array)
+    })
+    .unwrap_or_default()
+}
+
+/// Copy the CUE sheets Android hides in `dirs` to `into` + each sheet's path (HiddenSheets.kt).
+/// Returns the folders that were looked at. Blocks for a few milliseconds a folder.
+pub fn copy_hidden_sheets(dirs: &[String], into: &str) -> Vec<String> {
+    if dirs.is_empty() {
+        return Vec::new();
+    }
+    with_env(|env, ctx| {
+        let class = app_class(env, ctx, "dev.local.hifi.HiddenSheets")?;
+        let array = env.new_object_array(dirs.len() as i32, "java/lang/String", JObject::null())?;
+        for (i, d) in dirs.iter().enumerate() {
+            let s = env.new_string(d)?;
+            env.set_object_array_element(&array, i as i32, &s)?;
+            env.delete_local_ref(s)?;
+        }
+        let into = env.new_string(into)?;
+        let looked = env
+            .call_static_method(
+                class,
+                "copy",
+                "(Landroid/content/Context;[Ljava/lang/String;Ljava/lang/String;)[Ljava/lang/String;",
+                &[JValue::Object(ctx), JValue::Object(&array), JValue::Object(&into)],
+            )?
+            .l()?;
+        strings(env, looked)
+    })
+    .unwrap_or_default()
+}
+
 /// Whoever waits for the folder picker's answer.
 static PICKING: Mutex<Option<std::sync::mpsc::Sender<Option<String>>>> = Mutex::new(None);
 
 /// Show Android's folder picker and wait for the answer: the chosen folder as a `content://`
 /// tree URI (see `folders::tree_uri_path`), or None when the user closed it. Blocks: call it
 /// off the UI thread.
-pub fn pick_folder() -> Option<String> {
+/// `start`: a folder to open the picker at (None: wherever it opens by itself).
+pub fn pick_folder(start: Option<&str>) -> Option<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     // A picker still open from an earlier call answers nobody: its waiter gets None.
     *PICKING.lock().unwrap() = Some(tx);
     let shown = with_env(|env, ctx| {
-        let loader = env.call_method(ctx, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
-        let name = env.new_string("dev.local.hifi.MainActivity")?;
-        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
-        env.call_static_method(JClass::from(class), "pickFolder", "()Z", &[])?.z()
+        let class = app_class(env, ctx, "dev.local.hifi.MainActivity")?;
+        let start: JObject = match start {
+            Some(s) => env.new_string(s)?.into(),
+            None => JObject::null(),
+        };
+        env.call_static_method(class, "pickFolder", "(Ljava/lang/String;)Z", &[JValue::Object(&start)])?.z()
     })
     .unwrap_or(false);
     if !shown {
