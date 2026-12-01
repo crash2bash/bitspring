@@ -251,7 +251,7 @@
   "dev.volume": "Volume",
   "dev.iosNote": "O iPhone toca por uma única saída: a que estiver conectada no momento. Conecte um DAC por USB-C e o som vai para ele na taxa do arquivo. Enquanto isso, os outros apps ficam em silêncio.",
   "dev.androidExclusive": "Bit-perfect para DACs USB",
-  "dev.androidExclusiveHelp": "O Android 14 e posteriores entregam o DAC USB inteiro ao player: sem mixer do Android, sem volume do sistema, e a taxa do DAC acompanha cada faixa. Ajuste o volume no DAC.",
+  "dev.androidExclusiveHelp": "O BitSpring controla o DAC USB por conta própria, sem passar pelo Android: sem mixer do Android, sem volume do sistema, e a taxa do DAC acompanha cada faixa. Funciona em qualquer celular; ao conectar o DAC, o Android pede uma única vez permissão para acessá-lo. Enquanto a música toca, o som dos outros apps sai pelo alto-falante do celular; ajuste o volume no DAC.",
   "dev.exclusive": "Acesso exclusivo",
   "dev.exclusiveHelp": "Outros apps não conseguem misturar o som deles, e a taxa do DAC acompanha cada faixa.",
   "dev.dop": "DSD via DoP",

@@ -1,0 +1,55 @@
+/* Phones: every dialog (class "sheet") takes the whole screen, on a plain opaque surface.
+
+   Floating frosted panels made a phone stutter: the blur behind a panel nearly the size of the
+   screen was redone on every frame of its 420 ms opening and on every repaint under it (the
+   level meters repaint 25 times a second). A sheet covers everything, so there is nothing
+   to frost, and it opens with a short slide that moves one flat layer.
+
+   `:root:root` outranks the components' own scoped rules (a class and Svelte's hash) and the
+   glass look's `html[data-look] [role="dialog"]`, whichever loads last. */
+
+:root {
+  --sheet-bg: var(--slate-800);
+}
+:root[data-look="glass"] {
+  /* the glass look's slate, opaque */
+  --sheet-bg: #111b21;
+}
+
+@media (max-width: 700px), (max-height: 500px) {
+  :root:root .sheet[role="dialog"] {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    width: auto;
+    height: auto;
+    min-width: 0;
+    max-width: none;
+    min-height: 0;
+    max-height: none;
+    margin: 0;
+    padding: calc(var(--safe-top, env(safe-area-inset-top)) + 18px) max(18px, var(--safe-right, env(safe-area-inset-right))) calc(var(--safe-bottom, env(safe-area-inset-bottom)) + 18px) max(18px, var(--safe-left, env(safe-area-inset-left)));
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--sheet-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    animation: sheet-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:root .sheet[role="dialog"] {
+    animation: none;
+  }
+}

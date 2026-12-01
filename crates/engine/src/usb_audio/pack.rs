@@ -1,0 +1,217 @@
+//! Choosing a stream for a track, and the sample format that writes it on the wire.
+//!
+//! UAC PCM is little-endian with each sample left-justified in its subslot: 24 bits in a
+//! 4-byte subslot are the top 3 bytes, the low byte zero (Frmts10 §2.2, Frmts20 §2.3.1.5).
+//! The engine's renderer already writes these layouts ([`OutFormat`]), so a packet is
+//! filled by rendering straight into it; this module picks the layout.
+
+use super::{FormatKind, Pacer, StreamAlt, UsbAudioError, UsbSpeed};
+use crate::output::OutFormat;
+
+/// The engine format that writes `alt`'s PCM bit-exactly, or None for one we don't write
+/// (RAW_DATA, other formats, odd subslots).
+///
+/// A 4-byte subslot always takes `I32 { bits: 32 }`, whatever the resolution: that writer
+/// scales to the full 32 bits, so a 16- or 24-bit sample lands left-justified with zeros
+/// below, which is the UAC layout. (`I32 { bits: 24 }` would right-justify it, which is
+/// what some OS APIs want but not USB.)
+#[cfg_attr(
+    not(any(target_os = "android", target_os = "linux", test)),
+    expect(dead_code, reason = "the usbfs stream that uses it only builds on Linux and Android")
+)]
+pub(crate) fn out_format_for(alt: &StreamAlt) -> Option<OutFormat> {
+    if alt.format != FormatKind::Pcm {
+        return None;
+    }
+    match alt.subslot_bytes {
+        2 => Some(OutFormat::I16),
+        3 => Some(OutFormat::I24Packed),
+        4 => Some(OutFormat::I32 { bits: 32 }),
+        _ => None,
+    }
+}
+
+/// What a track needs from the stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Want {
+    pub rate: u32,
+    /// The source's significant bits (16, 24; 32 for float).
+    pub source_bits: u32,
+    /// DoP: 24-bit words that must reach the DAC untouched.
+    pub dop: bool,
+}
+
+/// The stereo PCM alt to play `want` on.
+///
+/// The widest resolution wins, not the narrowest that fits: DACs take 32 bits natively and
+/// zero-padded low bits are still bit-perfect, while a 16-bit alt for a 16-bit track gains
+/// nothing. (If any alt is at least as wide as the source, the widest is too.) Then the
+/// smaller subslot (less bus time for the same bits), then the lower interface and alt
+/// number, so the choice is stable. The rate must fit the endpoint's packets, and be one of
+/// a UAC 1.0 alt's rates; a UAC 2.0 clock's rates are the caller's to check.
+pub fn choose_alt(alts: &[StreamAlt], speed: UsbSpeed, want: Want) -> Result<&StreamAlt, UsbAudioError> {
+    let pcm = || alts.iter().filter(|a| a.format == FormatKind::Pcm);
+    if !pcm().any(|a| a.channels == 2)
+        && let Some(channels) = pcm().map(|a| a.channels).filter(|&c| c > 2).min()
+    {
+        return Err(UsbAudioError::MultichannelOnly { channels });
+    }
+    pcm()
+        .filter(|a| a.channels == 2)
+        .filter(|a| a.rates.allows(want.rate))
+        .filter(|a| !want.dop || a.bit_resolution >= 24)
+        .filter(|a| Pacer::for_alt(a, want.rate, speed).is_ok())
+        .max_by_key(|a| {
+            (a.bit_resolution, std::cmp::Reverse(a.subslot_bytes), std::cmp::Reverse((a.interface, a.alt_setting)))
+        })
+        .ok_or(UsbAudioError::NoAlt { rate: want.rate, dop: want.dop })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{fixtures, parse};
+    use super::*;
+
+    fn alt_with(subslot: u8, resolution: u8) -> StreamAlt {
+        let mut alt = parse(&fixtures::q7_like()).unwrap().functions[0].streams[0].clone();
+        alt.subslot_bytes = subslot;
+        alt.bit_resolution = resolution;
+        alt
+    }
+
+    fn write(alt: &StreamAlt, s: f32) -> Vec<u8> {
+        let format = out_format_for(alt).unwrap();
+        let mut out = vec![0; format.bytes()];
+        format.write(&mut out, s);
+        out
+    }
+
+    #[test]
+    fn formats_per_subslot() {
+        assert_eq!(out_format_for(&alt_with(2, 16)), Some(OutFormat::I16));
+        assert_eq!(out_format_for(&alt_with(3, 24)), Some(OutFormat::I24Packed));
+        assert_eq!(out_format_for(&alt_with(4, 24)), Some(OutFormat::I32 { bits: 32 }));
+        assert_eq!(out_format_for(&alt_with(4, 32)), Some(OutFormat::I32 { bits: 32 }));
+        assert_eq!(out_format_for(&alt_with(1, 8)), None);
+        let mut raw = alt_with(4, 32);
+        raw.format = FormatKind::RawData;
+        assert_eq!(out_format_for(&raw), None);
+    }
+
+    /// Every 16-bit sample comes out as the same integer, left-justified, in each subslot.
+    #[test]
+    fn sixteen_bit_sources_are_bit_exact() {
+        let (s2, s3, s4) = (alt_with(2, 16), alt_with(3, 24), alt_with(4, 32));
+        for v in i16::MIN..=i16::MAX {
+            let s = f32::from(v) / 32_768.0;
+            let le = v.to_le_bytes();
+            assert_eq!(write(&s2, s), le);
+            assert_eq!(write(&s3, s), [0, le[0], le[1]]);
+            assert_eq!(write(&s4, s), [0, 0, le[0], le[1]]);
+        }
+    }
+
+    /// Every 24-bit sample has identical bits in a 3-byte subslot and in the top of a 4-byte
+    /// one, with a zero low byte.
+    #[test]
+    fn twenty_four_bit_sources_are_bit_exact() {
+        let (s3, s4) = (alt_with(3, 24), alt_with(4, 24));
+        let (f3, f4) = (out_format_for(&s3).unwrap(), out_format_for(&s4).unwrap());
+        let (mut b3, mut b4) = ([0u8; 3], [0u8; 4]);
+        for v in -(1i32 << 23)..(1i32 << 23) {
+            let s = v as f32 / 8_388_608.0;
+            f3.write(&mut b3, s);
+            f4.write(&mut b4, s);
+            assert_eq!(b3, v.to_le_bytes()[..3], "{v}");
+            assert_eq!(b4[0], 0, "{v}");
+            assert_eq!(b4[1..], b3, "{v}");
+        }
+    }
+
+    /// A 32-bit source reaches the renderer as f32, so only values f32 holds exactly (24
+    /// significant bits at any position) can survive; those do, in a 4-byte subslot.
+    #[test]
+    fn thirty_two_bit_sources_keep_what_f32_holds() {
+        let s4 = alt_with(4, 32);
+        let mut x = 0x2545_F491u32;
+        for _ in 0..100_000 {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            let mantissa = (x & 0x00FF_FFFF) as i32 - (1 << 23);
+            let v = mantissa << ((x >> 24) & 7);
+            assert_eq!(write(&s4, v as f32 / 2_147_483_648.0), v.to_le_bytes(), "{v:#x}");
+        }
+        assert_eq!(write(&s4, -1.0), i32::MIN.to_le_bytes());
+        // Full scale positive clamps to the largest value rather than wrapping.
+        assert_eq!(write(&s4, 1.0), i32::MAX.to_le_bytes());
+    }
+
+    /// DoP words go out with the marker in the top byte of either subslot.
+    #[test]
+    fn dop_words_left_justified() {
+        let word = 0x05_1234u32;
+        let mut b3 = [0u8; 3];
+        out_format_for(&alt_with(3, 24)).unwrap().write_dop(&mut b3, word);
+        assert_eq!(b3, [0x34, 0x12, 0x05]);
+        let mut b4 = [0u8; 4];
+        out_format_for(&alt_with(4, 24)).unwrap().write_dop(&mut b4, word);
+        assert_eq!(b4, [0x00, 0x34, 0x12, 0x05]);
+    }
+
+    #[test]
+    fn chooses_the_widest_alt() {
+        let dev = parse(&fixtures::q7_like()).unwrap();
+        let alts = &dev.functions[0].streams;
+        let pick = |rate, source_bits, dop| {
+            choose_alt(alts, UsbSpeed::High, Want { rate, source_bits, dop }).map(|a| a.alt_setting)
+        };
+        // Alt 3 is 32-bit in 4 bytes: the widest, for any source, at any rate up to 768 kHz.
+        assert_eq!(pick(44_100, 16, false), Ok(3));
+        assert_eq!(pick(768_000, 24, false), Ok(3));
+        assert_eq!(pick(176_400, 24, true), Ok(3));
+        // On full speed 768 kHz can't fit the packets.
+        assert_eq!(
+            choose_alt(alts, UsbSpeed::Full, Want { rate: 768_000, source_bits: 24, dop: false }),
+            Err(UsbAudioError::NoAlt { rate: 768_000, dop: false })
+        );
+
+        // UAC 1.0 rates come from the alt: the 24-bit alt lists up to 96 kHz, the 16-bit one
+        // is continuous to 96 kHz.
+        let dev = parse(&fixtures::uac1_async_24bit()).unwrap();
+        let alts = &dev.functions[0].streams;
+        let pick = |rate, source_bits, dop| {
+            choose_alt(alts, UsbSpeed::Full, Want { rate, source_bits, dop }).map(|a| a.alt_setting)
+        };
+        assert_eq!(pick(96_000, 16, false), Ok(1));
+        assert_eq!(pick(88_200, 24, true), Ok(1));
+        // 64 kHz isn't in the 24-bit alt's list but is in the 16-bit alt's range.
+        assert_eq!(pick(64_000, 24, false), Ok(2));
+        assert_eq!(pick(64_000, 24, true), Err(UsbAudioError::NoAlt { rate: 64_000, dop: true }));
+        assert_eq!(pick(192_000, 16, false), Err(UsbAudioError::NoAlt { rate: 192_000, dop: false }));
+
+        // A 16-bit dongle: no DoP, and only its two rates.
+        let dev = parse(&fixtures::uac1_adaptive_dongle()).unwrap();
+        let alts = &dev.functions[0].streams;
+        let want = |rate, dop| Want { rate, source_bits: 24, dop };
+        assert_eq!(choose_alt(alts, UsbSpeed::Full, want(48_000, false)).map(|a| a.bit_resolution), Ok(16));
+        assert!(choose_alt(alts, UsbSpeed::Full, want(48_000, true)).is_err());
+        assert!(choose_alt(alts, UsbSpeed::Full, want(96_000, false)).is_err());
+
+        // Same resolution in 3 and 4 bytes: the 3-byte one, less bus time.
+        let mut alts = vec![alt_with(4, 24), alt_with(3, 24)];
+        alts[1].alt_setting = 2;
+        let want = Want { rate: 96_000, source_bits: 24, dop: false };
+        assert_eq!(choose_alt(&alts, UsbSpeed::High, want).map(|a| a.alt_setting), Ok(2));
+    }
+
+    #[test]
+    fn multichannel_only_is_reported() {
+        let dev = parse(&fixtures::uac2_eight_channel()).unwrap();
+        let want = Want { rate: 48_000, source_bits: 24, dop: false };
+        assert_eq!(
+            choose_alt(&dev.functions[0].streams, UsbSpeed::High, want),
+            Err(UsbAudioError::MultichannelOnly { channels: 8 })
+        );
+    }
+}

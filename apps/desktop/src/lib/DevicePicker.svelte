@@ -1,6 +1,8 @@
 <script lang="ts">
   import { api, deviceLabel, isAndroid, isIOS, khz, transportLabel, type Device } from "./api";
   import { list, t } from "./i18n.svelte";
+  import SheetBar from "./SheetBar.svelte";
+  import { sheet } from "./sheet";
 
   let {
     devices,
@@ -95,7 +97,8 @@
   </button>
 
   {#if open}
-    <div class="panel" role="dialog" aria-label={t("dev.dialog")}>
+    <div class="panel sheet" role="dialog" aria-label={t("dev.dialog")} use:sheet={() => (open = false)}>
+      <SheetBar title={t("dev.dialog")} onclose={() => (open = false)} />
       {#snippet item(d: Device)}
         <li>
           <button

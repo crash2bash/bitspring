@@ -15,6 +15,10 @@ import androidx.core.view.WindowInsetsCompat
 import java.lang.ref.WeakReference
 
 class MainActivity : TauriActivity() {
+  // Back goes back in the WebView's history first: a full-screen sheet (sheet.ts) puts an entry
+  // there, so Back closes it. With nothing to go back to, Back leaves the app as before.
+  override val handleBackNavigation: Boolean = true
+
   companion object {
     /** Rust (android_media.rs): storage access was just granted — scan the Music folder. */
     @JvmStatic external fun nativeStorageGranted()

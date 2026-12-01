@@ -166,6 +166,48 @@ struct LinedUp {
     refused: bool,
 }
 
+/// What the window shows of the player, short of the position and the levels. The window asks
+/// for the state often only while music plays; when this changes by itself (the next track,
+/// the end of the queue, a device gone, waiting for a stream), the queue thread tells it at
+/// once with a `player` event, so a window at rest needn't keep asking.
+#[derive(PartialEq, Eq, Default)]
+struct Pulse {
+    now_rev: u64,
+    queue_index: Option<usize>,
+    active: bool,
+    paused: bool,
+    finished: bool,
+    buffering: bool,
+    error: bool,
+    advance_error: bool,
+    crossfading: bool,
+    filter_step_seq: u64,
+    dsd_step_seq: u64,
+}
+
+/// The [`Pulse`] now; None while a track is starting (the next tick sees how it went).
+fn pulse(state: &AppState) -> Option<Pulse> {
+    // (The other locks first, as `status` takes them: never one of them while holding the player.)
+    let queue_index = state.queue.lock().unwrap().index;
+    let advance_error = state.advance_error.lock().unwrap().is_some();
+    let player = player_now(state)?;
+    let p = player.as_ref();
+    let pulse = Pulse {
+        now_rev: state.now_rev.load(Ordering::Acquire),
+        queue_index,
+        active: p.is_some(),
+        paused: p.is_some_and(|p| p.is_paused()),
+        finished: p.is_some_and(|p| p.is_finished()),
+        buffering: p.is_some_and(|p| p.is_buffering()),
+        error: p.is_some_and(|p| p.source_error().is_some() || p.output_error().is_some()),
+        advance_error,
+        crossfading: p.is_some_and(|p| p.crossfading()),
+        filter_step_seq: state.filter_step_seq.load(Ordering::Acquire),
+        dsd_step_seq: state.dsd_step_seq.load(Ordering::Acquire),
+    };
+    Some(pulse)
+}
+
 /// The player, unless a track is starting right now. Starting holds this lock for as long as
 /// the device takes to switch rates (up to seconds); the UI's polling must not wait for that.
 fn player_now(state: &AppState) -> Option<MutexGuard<'_, Option<Player>>> {
@@ -461,7 +503,9 @@ fn start(state: &AppState, device: &Output, track: Arc<Track>, opts: PlayOptions
         // Opened for DSD output and failed, whatever the reason (the device refused DoP, or
         // the format, or the rate, or didn't open at that rate at all): once more with PCM.
         // Should that fail too, its error is the one to show: it is about plain playback.
-        (Err(_), Some(asked)) if !track.is_dop() => {
+        (Err(_e), Some(asked)) if !track.is_dop() => {
+            #[cfg(target_os = "android")]
+            log::warn!("DSD output didn't start ({_e:?}): PCM instead");
             refused = Some(DsdOutNote::refused(device.name(), asked));
             // The track's gain stays as it was set for the encoder (`set_level`): levelling
             // gives the same gain either way, and the peak headroom it adds (a dB or so, at
@@ -1237,26 +1281,34 @@ fn status(state: State<'_, AppState>) -> StatusDto {
         };
     };
     let s = match player.as_ref() {
-        Some(p) => StatusDto {
-            active: true,
-            position: p.position_secs(),
-            duration: p.duration_secs(),
-            paused: p.is_paused(),
-            finished: p.is_finished(),
-            peak_db: p.output_peak().map(|v| 20.0 * (v.max(1e-9) as f64).log10()),
-            underruns: p.underruns(),
-            buffering: p.is_buffering(),
-            buffered: p.buffered_secs(),
-            error: p.source_error().map(UserError::other).or_else(|| p.output_error()),
-            queue_index,
-            now_rev,
-            advance_error,
-            system_volume,
-            load: p.load(),
-            filter_step,
-            dsd_step,
-            crossfading: p.crossfading(),
-        },
+        Some(p) => {
+            // (First: on Android it pauses a player whose DAC was pulled out.)
+            let output_error = p.output_error();
+            let failed = output_error.is_some();
+            let error = p.source_error().map(UserError::other).or(output_error);
+            StatusDto {
+                active: true,
+                position: p.position_secs(),
+                duration: p.duration_secs(),
+                // A player whose output failed plays no more: Play is what it offers (and
+                // starts the track anew, see `set_playing`).
+                paused: p.is_paused() || failed,
+                finished: p.is_finished(),
+                peak_db: p.output_peak().map(|v| 20.0 * (v.max(1e-9) as f64).log10()),
+                underruns: p.underruns(),
+                buffering: p.is_buffering(),
+                buffered: p.buffered_secs(),
+                error,
+                queue_index,
+                now_rev,
+                advance_error,
+                system_volume,
+                load: p.load(),
+                filter_step,
+                dsd_step,
+                crossfading: p.crossfading(),
+            }
+        }
         None => StatusDto::idle(queue_index, now_rev, advance_error, system_volume, filter_step, dsd_step),
     };
     drop(player);
@@ -1273,8 +1325,62 @@ fn meter(state: State<'_, AppState>) -> [f64; 2] {
 
 #[tauri::command(async)]
 fn set_paused(state: State<'_, AppState>, paused: bool) {
-    if let Some(p) = state.player.lock().unwrap().as_ref() {
-        p.set_paused(paused);
+    set_playing(&state, !paused);
+}
+
+/// What Play or Pause does to a player.
+#[derive(Debug, PartialEq)]
+enum PlayAction {
+    /// Pause it (true) or let it play on (false).
+    Pause(bool),
+    /// Its output failed: a new player, playing, where it stopped.
+    StartAnew,
+}
+
+fn play_action(play: bool, output_failed: bool) -> PlayAction {
+    if play && output_failed { PlayAction::StartAnew } else { PlayAction::Pause(!play) }
+}
+
+/// Play (`play`) or pause what is loaded. A player whose output failed (the DAC was unplugged,
+/// its stream died) can only stay paused: Play starts the track again where it stopped, on its
+/// output looked up anew by uid (a USB DAC plugged in again is the same output), which clears
+/// the error. When the output is still missing, the player and its error stay as they are;
+/// when it is there and won't start, the reason shows as for a track that couldn't play.
+pub(crate) fn set_playing(state: &AppState, play: bool) {
+    let _one = state.play_lock.lock().unwrap();
+    {
+        let player = state.player.lock().unwrap();
+        let Some(p) = player.as_ref() else { return };
+        match play_action(play, p.output_error().is_some()) {
+            PlayAction::Pause(paused) => return p.set_paused(paused),
+            PlayAction::StartAnew => {}
+        }
+    }
+    // (Android only has `log` collected: logcat.)
+    #[cfg(target_os = "android")]
+    log::info!("playing again after an output error: starting the track anew where it stopped");
+    match restart_with(state, None, Some(false)) {
+        Ok(Some(_)) => {
+            // The UI fetches what plays (its new signal path) when the revision moves.
+            let rev = state.now_rev.load(Ordering::Acquire) + 1;
+            if let Some(now) = state.now.lock().unwrap().as_mut() {
+                now.rev = rev;
+            }
+            *state.advance_error.lock().unwrap() = None;
+            state.now_rev.store(rev, Ordering::Release);
+        }
+        Ok(None) => {}
+        Err(e) => {
+            #[cfg(target_os = "android")]
+            log::warn!("playing again after an output error: {e:?}");
+            // Started and failed: the old player is gone, so say why as for any track.
+            if state.player.lock().unwrap().is_none() {
+                let path = state.current.lock().unwrap().take().map(|c| c.path);
+                let name = path.and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_default();
+                *state.advance_error.lock().unwrap() = Some(AdvanceError { name, error: e });
+                state.now_rev.fetch_add(1, Ordering::AcqRel);
+            }
+        }
     }
 }
 
@@ -1440,9 +1546,14 @@ fn restart(state: &AppState) -> CmdResult<Option<SignalDto>> {
 
 /// [`restart`], at `at` seconds instead of where it plays. Call with `play_lock` held.
 fn restart_locked(state: &AppState, at: Option<f64>) -> CmdResult<Option<SignalDto>> {
+    restart_with(state, at, None)
+}
+
+/// [`restart_locked`], playing (`Some(false)`) or paused (`Some(true)`) rather than as it was.
+fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdResult<Option<SignalDto>> {
     let resume = {
         let player = state.player.lock().unwrap();
-        player.as_ref().map(|p| (at.unwrap_or_else(|| p.position_secs()), p.is_paused(), p.is_finished()))
+        player.as_ref().map(|p| (at.unwrap_or_else(|| p.position_secs()), paused.unwrap_or_else(|| p.is_paused()), p.is_finished()))
     };
     let mut current = state.current.lock().unwrap();
     let (Some((pos, paused, false)), Some(cur)) = (resume, current.as_mut()) else { return Ok(None) };
@@ -1507,9 +1618,19 @@ fn step_down(state: &AppState) {
             );
         }
         let heavy = p.path.upsample_filter.is_some() || p.path.dsd_out.is_some();
-        if p.is_finished() || !upsampling::should_step_down(p.load(), p.underruns(), heavy) {
+        // What the heavy processing costs on this phone, now and then, for whoever reads logcat.
+        #[cfg(target_os = "android")]
+        if heavy {
+            static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            if CALLS.fetch_add(1, Ordering::Relaxed) % 20 == 0 {
+                log::info!("processing load {:?}, buffer {:?}, {} dropouts", p.load(), p.buffer_fill(), p.underruns());
+            }
+        }
+        if p.is_finished() || !upsampling::should_step_down(p.load(), p.underruns(), heavy, p.buffer_fill()) {
             return;
         }
+        #[cfg(target_os = "android")]
+        log::info!("the processor can't keep up: load {:?}, buffer {:?}, {} dropouts", p.load(), p.buffer_fill(), p.underruns());
         (p.path.upsample_filter, p.path.dsd_out)
     };
     let (filter, out) = playing;
@@ -1556,6 +1677,8 @@ fn step_down(state: &AppState) {
             *state.dsd_step.lock().unwrap() = Some(dsd_out::DsdStep { seq, dsd_out, order, device_key });
         }
     }
+    #[cfg(target_os = "android")]
+    log::info!("the processor can't keep up: stepping down to {step:?}");
     // (A failure shows as the next status's error, as for any restart.)
     let _ = restart_locked(state, None);
 }
@@ -1633,6 +1756,15 @@ pub fn run() {
         .manage(AppState::default())
         .setup(|app| {
             use tauri::Manager;
+            // Android: `log` messages to logcat (elsewhere nothing collects them).
+            #[cfg(target_os = "android")]
+            android_media::init_logging();
+            // Android: what our USB Audio driver learns of a DAC model (rates, DoP), so the
+            // output list has them before the DAC is first opened at the next plug-in.
+            #[cfg(target_os = "android")]
+            if let Ok(dir) = app.path().app_data_dir() {
+                hifi_engine::android_out::remember_dacs_in(dir.join("usb-dacs.json"));
+            }
             // First: whatever breaks from here on leaves a report (on this device only).
             crash::install(app.handle());
             // (Before the library: its first scan looks the favourite albums up when it ends.)
@@ -1670,8 +1802,10 @@ pub fn run() {
             pad::install(app.handle());
             let handle = app.handle().clone();
             std::thread::Builder::new().name("hifi-queue".into()).spawn(move || {
+                use tauri::Emitter;
                 let mut ended: Option<std::time::Instant> = None;
                 let mut load_checked = std::time::Instant::now();
+                let mut told = Pulse::default();
                 loop {
                     std::thread::sleep(Duration::from_millis(40));
                     let state = handle.state::<AppState>();
@@ -1689,6 +1823,12 @@ pub fn run() {
                     } else {
                         ended = None;
                     }
+                    if let Some(now) = pulse(&state)
+                        && now != told
+                    {
+                        told = now;
+                        let _ = handle.emit("player", ());
+                    }
                     #[cfg(system_media)]
                     {
                         let rev = state.now_rev.load(Ordering::Acquire);
@@ -1701,11 +1841,16 @@ pub fn run() {
             })?;
             Ok(())
         })
-        // Album art for the library grid: cover://localhost/<album id>
-        .register_uri_scheme_protocol("cover", |ctx, request| {
+        // Album art for the library grid: cover://localhost/<album id>[/small]. Off the thread
+        // that asks (the Mac's main thread): reading a cover, or making its small copy the first
+        // time, would stall the window.
+        .register_asynchronous_uri_scheme_protocol("cover", |ctx, request, responder| {
             use tauri::Manager;
-            let app = ctx.app_handle();
-            app.state::<library::Library>().cover_response(app, request.uri().path())
+            let app = ctx.app_handle().clone();
+            let path = request.uri().path().to_owned();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(app.state::<library::Library>().cover_response(&app, &path));
+            });
         })
         .invoke_handler(tauri::generate_handler![
             list_devices,
@@ -1829,6 +1974,20 @@ mod tests {
         assert!(!d.reshapes() && !d.is_active());
         assert_eq!((d.upsample_filter, d.dsd_out, d.crossfeed), (None, None, None));
         assert!(AppState::default().dsp.lock().unwrap().is_empty());
+    }
+
+    /// Play on a player whose output failed (a DAC pulled out) starts it anew; Pause, and
+    /// Play on a working one, only flip its pause.
+    #[test]
+    fn play_after_an_output_error_starts_anew() {
+        assert_eq!(play_action(true, true), PlayAction::StartAnew);
+        assert_eq!(play_action(true, false), PlayAction::Pause(false));
+        assert_eq!(play_action(false, true), PlayAction::Pause(true));
+        assert_eq!(play_action(false, false), PlayAction::Pause(true));
+        // Nothing loaded: nothing to do.
+        let state = AppState::default();
+        set_playing(&state, true);
+        assert!(state.player.lock().unwrap().is_none() && state.advance_error.lock().unwrap().is_none());
     }
 
     /// Levelling by album holds while albums play through; a shuffled queue is levelled

@@ -243,6 +243,10 @@ impl Player {
     pub fn load(&self) -> Option<f32> {
         each!(self, p => p.load())
     }
+    /// How full the processing's buffer is (see [`output::Playback::buffer_fill`]).
+    pub fn buffer_fill(&self) -> Option<f32> {
+        each!(self, p => p.buffer_fill())
+    }
     pub fn is_buffering(&self) -> bool {
         each!(self, p => p.is_buffering())
     }

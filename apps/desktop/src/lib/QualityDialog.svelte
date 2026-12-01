@@ -2,6 +2,7 @@
   import { inTauri, isAndroid, isIOS, resolution, type Dynamics, type LibTrack, type QualityReport } from "./api";
   import { startAbx } from "./abx.svelte";
   import { num, t } from "./i18n.svelte";
+  import { sheet } from "./sheet";
   import { SUSPECT, verdictDetail, verdictLabel } from "./quality";
 
   let { track, report, dynamics = null, onclose }: { track: LibTrack; report: QualityReport; dynamics?: Dynamics | null; onclose: () => void } = $props();
@@ -62,7 +63,7 @@
 <svelte:window onkeydown={(e) => e.key === "Escape" && onclose()} />
 
 <div class="bg" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="q-title">
+  <div class="dialog sheet" role="dialog" aria-modal="true" aria-labelledby="q-title" use:sheet={onclose}>
     <header>
       <div>
         <p class="eyebrow">{t("q.dialog")}</p>

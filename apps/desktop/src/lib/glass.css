@@ -112,6 +112,10 @@ html[data-look="glass"] body {
   opacity: 0.85;
   will-change: transform;
 }
+/* already blurred once into a small image (backdrop.ts): only scaled up */
+.ambient img.pre {
+  filter: none;
+}
 /* the signal's glow, rising from below, then a veil that darkens more over a bright cover */
 .ambient::after {
   content: "";

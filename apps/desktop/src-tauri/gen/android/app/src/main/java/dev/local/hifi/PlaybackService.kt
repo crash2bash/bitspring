@@ -1,5 +1,6 @@
 package dev.local.hifi
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -16,7 +17,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 
 /**
  * Keeps BitSpring alive with the screen off (a foreground "media playback" service) and shows the
@@ -46,6 +49,10 @@ class PlaybackService : Service() {
     private var playing = false
     private var running = false
     private val main = Handler(Looper.getMainLooper())
+    /** Streams on our own USB driver running now (usually 0 or 1; counted, so the start of
+     *  one and the stop of another can come in either order). */
+    private var usbStreams = 0
+    private var wakeLock: PowerManager.WakeLock? = null
 
     /** Rust calls in from its own threads; MediaSession and notifications live on the main one. */
     private fun onMain(block: () -> Unit) {
@@ -87,9 +94,40 @@ class PlaybackService : Service() {
       }
     }
 
+    /** Rust (UsbAudio.streaming): a stream on our own USB driver started or stopped. */
+    @JvmStatic fun usbStreaming(ctx: Context, on: Boolean) = onMain {
+      usbStreams = if (on) usbStreams + 1 else maxOf(0, usbStreams - 1)
+      syncWakeLock(ctx)
+    }
+
+    /**
+     * Keep the CPU awake while our own USB driver plays: through AAudio the audio server holds a
+     * wake lock for us, but with our driver nothing does, and with the screen off Android may let
+     * the CPU sleep between our wake-ups (dropouts) or suspend altogether. Held only while a
+     * stream on our driver runs and the playback isn't paused or finished (the queue thread
+     * reports both through [progress]); let go on pause, stop, a stream error (it pauses),
+     * [clear] and the service's end. Not on a timeout: it follows those events instead.
+     */
+    @SuppressLint("WakelockTimeout")
+    private fun syncWakeLock(ctx: Context) {
+      val want = playing && usbStreams > 0
+      val held = wakeLock?.isHeld == true
+      if (want && !held) {
+        val lock = wakeLock ?: ctx.applicationContext.getSystemService(PowerManager::class.java)
+          .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BitSpring:usb-playback")
+          .also { it.setReferenceCounted(false); wakeLock = it }
+        lock.acquire()
+        Log.i("BitSpring", "wake lock: held while our USB driver plays")
+      } else if (!want && held) {
+        wakeLock?.release()
+        Log.i("BitSpring", "wake lock: let go")
+      }
+    }
+
     /** Position and play state; Android runs the clock on from here by itself. */
     @JvmStatic fun progress(ctx: Context, positionMs: Long, isPlaying: Boolean) = onMain {
       playing = isPlaying
+      syncWakeLock(ctx)
       val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
         PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO
       val state = PlaybackState.Builder()
@@ -102,6 +140,8 @@ class PlaybackService : Service() {
 
     /** Nothing loaded: remove the notification and stop being a foreground service. */
     @JvmStatic fun clear(ctx: Context) = onMain {
+      playing = false
+      syncWakeLock(ctx)
       ctx.stopService(Intent(ctx, PlaybackService::class.java))
       session?.isActive = false
       session?.release()
@@ -166,6 +206,13 @@ class PlaybackService : Service() {
 
   override fun onDestroy() {
     running = false
+    // (Normally let go already: clear() stops the service.)
+    wakeLock?.let {
+      if (it.isHeld) {
+        it.release()
+        Log.i("BitSpring", "wake lock: let go (service ended)")
+      }
+    }
     super.onDestroy()
   }
 }

@@ -25,6 +25,7 @@
   import AbxDialog from "$lib/AbxDialog.svelte";
   import { startUpdateChecks, updateNoticeShown } from "$lib/updates.svelte";
   import { look } from "$lib/look.svelte";
+  import { blurredCover } from "$lib/backdrop";
   import { fade } from "svelte/transition";
   import { liquidPill } from "$lib/liquid";
   import { fitRow } from "$lib/fitRow";
@@ -217,6 +218,23 @@
   let error = $state<string | null>(null);
   let loading = $state(false);
   let testing = $state(false);
+
+  /** The glass backdrop: the cover blurred once into a small image (`pre`), or where the browser
+   *  can't do that, the cover itself under the CSS blur. The old one stays until the new is ready. */
+  let ambient = $state<{ src: string; pre: boolean } | null>(null);
+  $effect(() => {
+    const cover = look.value === "glass" && !testing ? (now?.cover ?? null) : null;
+    if (!cover) {
+      ambient = null;
+      return;
+    }
+    let stale = false;
+    // `.ambient img` spans 124% of the window each way
+    blurredCover(cover, innerWidth * 1.24, innerHeight * 1.24).then((src) => {
+      if (!stale) ambient = src ? { src, pre: true } : { src: cover, pre: false };
+    });
+    return () => (stale = true);
+  });
   // Desktop: the transport buttons' tooltips name their keyboard shortcuts.
   const modKey = isMac ? "⌘" : "Ctrl+";
   function hint(label: string, keys: string): string | undefined {
@@ -225,6 +243,11 @@
   let dragOver = $state(false);
   let sweepKey = $state(0);
   let advancing = false;
+  /** How often the player's state is asked for (ms): while music plays and the window is seen,
+   *  at rest, and while the window is hidden (see the polling in `onMount`). */
+  const POLL_PLAYING = 250;
+  const POLL_IDLE = 2000;
+  const POLL_HIDDEN = 5000;
   type Screen = "player" | "library" | "queue" | "streaming" | "eq" | "settings";
   let screen = $state<Screen>(load("screen", "player"));
   /** The settings open over whatever screen was up, and go back to it. */
@@ -897,27 +920,65 @@
     loadRemote();
     loadMarks();
     const stopUpdateChecks = startUpdateChecks();
-    const timer = setInterval(async () => {
-      // The backend moved on to the next track (or stopped at one it couldn't play).
-      await catchUp();
-      // iPhone: the output route changed (DAC unplugged) — pick up the new one; the device
-      // effect above then restarts the track there, paused.
-      const outputError = status.error && JSON.stringify(status.error);
-      if (isIOS && outputError && outputError !== lastOutputError) refreshDevices();
-      lastOutputError = outputError;
-      if (status.finished && testing && !advancing) {
-        advancing = true;
-        testing = false;
-        await api.stop();
-        now = null;
-        if (index >= 0) await playIndex(index);
-        advancing = false;
+    // The player's state is asked for often only while music plays and the window is seen (the
+    // position, the lamp); at rest every few seconds, and seldom while the window is hidden.
+    // What the player changes by itself (the next track, the end of the queue, a device gone)
+    // comes at once as a "player" event in between. Asking four times a second at rest kept the
+    // web view busy for nothing (issue 48: steady traffic between the app and its web view).
+    const pollEvery = () =>
+      document.visibilityState === "hidden"
+        ? POLL_HIDDEN
+        : loading || testing || advancing || (status.active && (!status.paused || status.buffering))
+          ? POLL_PLAYING
+          : POLL_IDLE;
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    let polling = false;
+    let pollAgain = false;
+    let stopped = false;
+    async function poll() {
+      clearTimeout(pollTimer);
+      // (One at a time: asked for while one runs, another follows it at once.)
+      if (polling) {
+        pollAgain = true;
+        return;
       }
-    }, 250);
+      polling = true;
+      try {
+        // The backend moved on to the next track (or stopped at one it couldn't play).
+        await catchUp();
+        // iPhone: the output route changed (DAC unplugged) — pick up the new one; the device
+        // effect above then restarts the track there, paused.
+        const outputError = status.error && JSON.stringify(status.error);
+        if (isIOS && outputError && outputError !== lastOutputError) refreshDevices();
+        lastOutputError = outputError;
+        if (status.finished && testing && !advancing) {
+          advancing = true;
+          testing = false;
+          await api.stop();
+          now = null;
+          if (index >= 0) await playIndex(index);
+          advancing = false;
+        }
+      } catch {
+        // (Asked again at the next turn.)
+      } finally {
+        polling = false;
+      }
+      if (stopped) return;
+      if (pollAgain) {
+        pollAgain = false;
+        poll();
+      } else pollTimer = setTimeout(poll, pollEvery());
+    }
+    poll();
+    // Back in sight: the state at once, not at the end of the slow wait.
+    const onVisibility = () => document.visibilityState === "visible" && poll();
+    document.addEventListener("visibilitychange", onVisibility);
 
     let unlisten: (() => void) | undefined;
     let unlistenRemote: (() => void) | undefined;
     let unlistenMarks: (() => void) | undefined;
+    let unlistenPlayer: (() => void) | undefined;
     let stopGamepad: (() => void) | undefined;
     // Linux: a game controller drives the window.
     if (inTauri && isLinux) {
@@ -937,6 +998,8 @@
       import("@tauri-apps/api/event").then(async ({ listen }) => {
         // A mark made without the window (the phone remote, the API, a scan): show it.
         unlistenMarks = await listen("marks", () => loadMarks());
+        // The player changed by itself: its state now (see the polling above).
+        unlistenPlayer = await listen("player", () => poll());
         unlistenRemote = await listen<RemoteCommand>("remote", ({ payload: c }) => {
           if (c.kind === "toggle") togglePause();
           // (The API's own: play and pause that say which, and stop.)
@@ -971,11 +1034,14 @@
       });
     }
     return () => {
-      clearInterval(timer);
+      stopped = true;
+      clearTimeout(pollTimer);
+      document.removeEventListener("visibilitychange", onVisibility);
       stopUpdateChecks();
       unlisten?.();
       unlistenRemote?.();
       unlistenMarks?.();
+      unlistenPlayer?.();
       stopGamepad?.();
     };
   });
@@ -986,8 +1052,8 @@
 {#if look.value === "glass"}
   <!-- The glass look's backdrop: the playing album's cover, blurred down to its colours. -->
   <div class="ambient" class:bp={signalState === "bp"} class:dsp={signalState === "dsp"} style={`--veil: ${coverVeil}`} aria-hidden="true">
-    {#if now?.cover && !testing}
-      {#key now.cover}<img src={now.cover} alt="" transition:fade={{ duration: 900 }} />{/key}
+    {#if ambient}
+      {#key ambient.src}<img src={ambient.src} class:pre={ambient.pre} alt="" transition:fade={{ duration: 900 }} />{/key}
     {/if}
   </div>
 {/if}

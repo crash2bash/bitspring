@@ -82,17 +82,19 @@ pub fn startup_frames(spec: FilterSpec) -> usize {
     f
 }
 
-/// The render thread's share of a core from which the filter is stepped down: well before
-/// 1.0 (falling behind), with room for whatever else the machine does meanwhile.
+/// The render thread's share of a core from which the filter is stepped down, when its
+/// buffer is draining too (see [`should_step_down`]): well before 1.0 (falling behind), with
+/// room for whatever else the machine does meanwhile.
 pub const MAX_LOAD: f32 = 0.8;
-/// [`MAX_LOAD`], or in a debug build what `BITSPRING_STEP_DOWN_AT` says instead (0.0001: any
-/// measured load is too much), to watch the step down on a machine that keeps up.
-fn max_load() -> f32 {
-    static AT: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *AT.get_or_init(|| {
-        let asked = cfg!(debug_assertions).then(|| std::env::var("BITSPRING_STEP_DOWN_AT").ok()?.parse().ok()).flatten();
-        asked.unwrap_or(MAX_LOAD)
-    })
+/// The buffer level under which a busy render thread counts as losing: half of its half
+/// second. A thread that keeps up holds it full.
+pub const LOW_BUFFER: f32 = 0.5;
+/// In a debug build, what `BITSPRING_STEP_DOWN_AT` says instead of [`MAX_LOAD`] (0.0001: any
+/// measured load is too much, whatever the buffer), to watch the step down on a machine that
+/// keeps up.
+fn asked_load() -> Option<f32> {
+    static AT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    *AT.get_or_init(|| cfg!(debug_assertions).then(|| std::env::var("BITSPRING_STEP_DOWN_AT").ok()?.parse().ok()).flatten())
 }
 
 /// Dropouts on one playback from which the filter is stepped down.
@@ -100,9 +102,20 @@ pub const MAX_UNDERRUNS: u64 = 3;
 
 /// Whether the processor is losing the race and the long filter should give way to a
 /// cheaper one. `load`: the render thread's share of a core (None or 0: not measured yet);
-/// `underruns`: dropouts since this playback started.
-pub fn should_step_down(load: Option<f32>, underruns: u64, long_filter: bool) -> bool {
-    long_filter && (load.is_some_and(|l| l >= max_load()) || underruns >= MAX_UNDERRUNS)
+/// `underruns`: dropouts since this playback started; `fill`: how full the render thread's
+/// buffer is, 0 to 1.
+///
+/// A high load alone is not losing. A phone with its screen off runs the cores only as fast
+/// as the work needs, so the thread looks 70 to 85 % busy whatever it does (seen on a
+/// Snapdragon 7s Gen 3: DSD64, DSD128 and DSD256 all sat there, with a full buffer and no
+/// dropout, and the old rule stepped DSD256 down to DSD64). Losing is a busy thread whose
+/// buffer drains.
+pub fn should_step_down(load: Option<f32>, underruns: u64, long_filter: bool, fill: Option<f32>) -> bool {
+    let busy = match asked_load() {
+        Some(at) => load.is_some_and(|l| l >= at),
+        None => load.is_some_and(|l| l >= MAX_LOAD) && fill.is_none_or(|f| f < LOW_BUFFER),
+    };
+    long_filter && (busy || underruns >= MAX_UNDERRUNS)
 }
 
 #[cfg(test)]
@@ -179,17 +192,22 @@ mod tests {
     #[test]
     fn the_filter_steps_down_when_the_processor_cannot_keep_up() {
         // Comfortable: stays.
-        assert!(!should_step_down(Some(0.02), 0, true));
-        assert!(!should_step_down(Some(0.79), 2, true));
-        // Not measured yet.
-        assert!(!should_step_down(None, 0, true));
-        assert!(!should_step_down(Some(0.0), 0, true));
-        // Close to a full core, or dropouts already heard.
-        assert!(should_step_down(Some(0.8), 0, true));
-        assert!(should_step_down(Some(1.7), 0, true));
-        assert!(should_step_down(Some(0.1), 3, true));
-        assert!(should_step_down(None, 12, true));
-        // Nothing to step down from: the standard filter, or none at all.
-        assert!(!should_step_down(Some(1.2), 9, false));
+        let low = Some(0.2);
+        assert!(!should_step_down(Some(0.02), 0, true, low));
+        assert!(!should_step_down(Some(0.79), 2, true, low));
+        assert!(!should_step_down(None, 0, true, low));
+        assert!(!should_step_down(Some(0.0), 0, true, low));
+        assert!(should_step_down(Some(0.8), 0, true, low));
+        assert!(should_step_down(Some(1.7), 0, true, low));
+        assert!(should_step_down(Some(0.1), 3, true, low));
+        assert!(should_step_down(None, 12, true, low));
+        // Busy with a full buffer is keeping up (a phone's slowed cores); no buffer level is
+        // taken as before.
+        assert!(!should_step_down(Some(0.85), 0, true, Some(0.9)));
+        assert!(!should_step_down(Some(0.99), 2, true, Some(0.5)));
+        assert!(should_step_down(Some(0.85), 0, true, Some(0.49)));
+        assert!(should_step_down(Some(0.85), 0, true, None));
+        assert!(should_step_down(Some(0.2), 3, true, Some(1.0)));
+        assert!(!should_step_down(Some(1.2), 9, false, Some(0.0)));
     }
 }

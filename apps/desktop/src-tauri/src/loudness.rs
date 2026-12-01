@@ -98,11 +98,19 @@ impl Loudness {
         let file = app.path().app_data_dir().ok().map(|d| d.join("loudness.json"));
         let cache = file.as_deref().and_then(hifi_engine::store::load_json).unwrap_or_default();
         let l = Self { cache: Arc::new(Mutex::new(cache)), dirty: Arc::default(), rev: Arc::default(), file, work: Arc::default() };
-        // Results arrive one track at a time: write them out at most every few seconds.
+        // Results arrive one track at a time: write them out at most every few seconds, and
+        // tell the window there are new figures to show (no more often than that either).
         let saver = l.clone();
+        let app = app.clone();
         std::thread::spawn(move || {
+            let mut told = 0;
             loop {
                 std::thread::sleep(Duration::from_secs(3));
+                let rev = saver.rev.load(Ordering::Acquire);
+                if rev != told {
+                    told = rev;
+                    crate::library::changed_event(&app);
+                }
                 if saver.dirty.swap(false, Ordering::AcqRel)
                     && let Some(f) = &saver.file
                 {

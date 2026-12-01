@@ -13,8 +13,10 @@ use hifi_engine::output;
 use hifi_engine::player::Output;
 use serde::Serialize;
 
-/// Phones get DSD64 only: the higher rates take a core's worth of battery or more.
-const PHONE: bool = cfg!(mobile);
+/// An iPhone gets DSD64 only: the higher rates take a core's worth of battery or more. Android
+/// gets them all (its USB driver carries up to DSD256; the output steps down when the processor
+/// can't keep up).
+const PHONE: bool = cfg!(target_os = "ios");
 
 /// The setting the UI sent: the rate as a multiple of 44.1 kHz (64, 128 or 256; anything else:
 /// off) and the modulator's order (5 or 7; anything else: 7).

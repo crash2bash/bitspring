@@ -251,7 +251,7 @@
   "dev.volume": "Ses düzeyi",
   "dev.iosNote": "iPhone tek bir çıkıştan çalar: o an hangisi bağlıysa. USB-C ile bir DAC bağla, ses dosyanın örnekleme hızında ona gitsin. Bu sırada diğer uygulamalar susar.",
   "dev.androidExclusive": "USB DAC'lar için bit-perfect",
-  "dev.androidExclusiveHelp": "Android 14 ve sonrası USB DAC'ı tamamen çalara bırakır: Android mikseri yok, sistem ses seviyesi yok ve DAC'ın hızı her parçaya uyar. Sesi DAC'tan ayarla.",
+  "dev.androidExclusiveHelp": "BitSpring USB DAC'ı Android'i atlayarak kendisi sürer: Android mikseri yok, sistem ses seviyesi yok ve DAC'ın hızı her parçaya uyar. Her telefonda çalışır; DAC takıldığında Android ona erişim için bir kez izin ister. Müzik çalarken diğer uygulamaların sesi telefonun hoparlöründen gelir; sesi DAC'tan ayarla.",
   "dev.exclusive": "Özel erişim",
   "dev.exclusiveHelp": "Diğer uygulamalar kendi seslerini karıştıramaz ve DAC'ın hızı her parçaya uyar.",
   "dev.dop": "DoP ile DSD",

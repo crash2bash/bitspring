@@ -27,7 +27,7 @@
 <button class="tile" onclick={() => onopen(album)} title={`${artistLabel(album.artist)} — ${album.title}`}>
   <span class="art">
     {#if album.hasCover && !broken}
-      <img src={src ?? coverUrl(album.id)} alt="" loading="lazy" decoding="async" onerror={() => (broken = true)} />
+      <img src={src ?? coverUrl(album.id, true)} alt="" loading="lazy" decoding="async" onerror={() => (broken = true)} />
     {:else}
       <span class="initial" aria-hidden="true">{album.title.slice(0, 1)}</span>
     {/if}
