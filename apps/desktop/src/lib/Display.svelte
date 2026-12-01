@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { api, clock, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, transportLabel, type NowPlaying, type Status } from "./api";
+  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, transportLabel, type NowPlaying, type Status } from "./api";
   import { list, num, sentences, t } from "./i18n.svelte";
   import { sheetCovers } from "./sheet";
+  import Scrub from "./Scrub.svelte";
 
   let {
     now,
@@ -11,7 +12,9 @@
     error = null,
     deviceName,
     sweepKey = 0,
+    part = "all",
     onseek,
+    onopen,
   }: {
     now: NowPlaying | null;
     status: Status;
@@ -20,7 +23,12 @@
     deviceName: string;
     /** Changes on each new track: replays the one "cable lights up" sweep. */
     sweepKey?: number;
+    /** "all": the readout with the slider under it. "readout": without the slider (a phone
+     *  keeps it under the title). "strip": one line, the lamp and the rates, that opens the
+     *  readout (`onopen`); no meters, so nothing ticks. */
+    part?: "all" | "readout" | "strip";
     onseek: (seconds: number) => void;
+    onopen?: () => void;
   } = $props();
 
   let signal = $derived(now?.signal ?? null);
@@ -141,7 +149,7 @@
   let last = 0;
   let wasHidden = false;
   function startMeters() {
-    if (!alive || running) return;
+    if (!alive || running || part === "strip") return;
     running = true;
     requestAnimationFrame(tick);
   }
@@ -231,11 +239,25 @@
     });
   }
 
-  // ---- position ------------------------------------------------------------------------------
-  let scrubbing = $state<number | null>(null);
-  let duration = $derived(status.duration || now?.duration || 0);
-  let position = $derived(scrubbing ?? status.position);
+  // ---- the strip: the rates in one line ------------------------------------------------------
+  /** "FLAC 192/24 → 48/32", or "FLAC 96/24" when the DAC gets what the file holds. */
+  let rates = $derived.by(() => {
+    if (!signal || testing) return null;
+    const from = signal.dsdRate !== null ? dsdName(signal.dsdRate) : `${khz(signal.sourceRate)}/${signal.sourceBits ?? "?"}`;
+    const to = dsdShown ? `${dsdShown} DoP` : `${khz(signal.deviceRate)}/${signal.dacBits}`;
+    // (a DSD file as DoP: "DSF DSD64 DoP", not "DSD64 → DSD64 DoP")
+    const same = to === from || to === `${from} DoP`;
+    return [format, same ? to : `${from} → ${to}`].filter(Boolean).join(" ");
+  });
 </script>
+
+{#if part === "strip"}
+<button class="strip" onclick={onopen} aria-label={list([t("np.openSignal"), lamp.text, rates ?? ""].filter(Boolean))}>
+  <span class="lamp {lamp.tone}"><i aria-hidden="true"></i>{lamp.text}</span>
+  {#if rates}<span class="rates num" dir="ltr">{rates}</span>{/if}
+  <svg class="up" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 9l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+</button>
+{:else}
 
 <!-- the glass look lights the pane where the pointer is (glass.css draws the .glint layers) -->
 <section class="display" bind:this={root} aria-label={t("display.label")} onpointerenter={() => (glintBox = null)} onpointermove={glint}>
@@ -306,27 +328,11 @@
 
   <p class="verdict {lamp.tone}">{verdict}</p>
 
-  <!-- media time runs left to right in every language (like the transport keys) -->
-  <div class="scrub" dir="ltr">
-    <span class="t num">{clock(position)}</span>
-    <input
-      type="range"
-      min="0"
-      max={duration || 1}
-      step="0.1"
-      value={position}
-      style={`--p: ${duration ? (position / duration) * 100 : 0}%`}
-      aria-label={t("display.scrub")}
-      disabled={!signal || testing}
-      oninput={(e) => (scrubbing = +(e.target as HTMLInputElement).value)}
-      onchange={(e) => {
-        onseek(+(e.target as HTMLInputElement).value);
-        scrubbing = null;
-      }}
-    />
-    <span class="t num">{clock(duration)}</span>
-  </div>
+  {#if part === "all"}
+    <Scrub position={status.position} duration={status.duration || now?.duration || 0} disabled={!signal || testing} {onseek} />
+  {/if}
 </section>
+{/if}
 
 <style>
   .display {
@@ -548,49 +554,41 @@
     color: var(--alarm);
   }
 
-  .scrub {
-    display: grid;
-    grid-template-columns: 44px 1fr 44px;
+  /* --- the strip (a phone's cover and lyrics views): the lamp, the rates, a way up --- */
+  .strip {
+    display: flex;
     align-items: center;
-    gap: 10px;
-    margin-top: 14px;
-  }
-  .t {
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 14px;
+    border-radius: var(--r-lg);
+    background: var(--slate-900);
+    border: 1px solid var(--slate-600);
     font-size: var(--t-sm);
-    color: var(--mist);
+    text-align: start;
   }
-  .t:last-child {
+  .strip .lamp {
+    flex: none;
+  }
+  .rates {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-family: var(--font-display);
+    font-size: var(--t-md);
+    color: var(--porcelain);
     text-align: end;
   }
-  .scrub input {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 100%;
-    height: 18px;
-    background: transparent;
-    cursor: pointer;
-    margin: 0;
+  .up {
+    flex: none;
+    margin-inline-start: auto;
+    color: var(--mist);
   }
-  .scrub input:disabled {
-    cursor: default;
-  }
-  .scrub input::-webkit-slider-runnable-track {
-    height: 4px;
-    border-radius: 2px;
-    background: linear-gradient(90deg, var(--porcelain) var(--p), #1f3039 var(--p));
-  }
-  .scrub input::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    width: 12px;
-    height: 12px;
-    margin-top: -4px;
-    border-radius: 50%;
-    background: var(--porcelain);
-    opacity: 0;
-  }
-  .scrub:hover input:not(:disabled)::-webkit-slider-thumb,
-  .scrub input:focus-visible::-webkit-slider-thumb {
-    opacity: 1;
+  .strip:active {
+    background: var(--slate-700);
   }
 
   @media (max-height: 700px) {
