@@ -299,7 +299,7 @@ html[data-look="glass"] .display .ladder b {
 html[data-look="glass"] .display .chain {
   border-top-color: rgba(255, 255, 255, 0.09);
 }
-html[data-look="glass"] .display .scrub input::-webkit-slider-runnable-track {
+html[data-look="glass"] .scrub input::-webkit-slider-runnable-track {
   background: linear-gradient(90deg, var(--porcelain) var(--p), rgba(255, 255, 255, 0.16) var(--p));
 }
 
@@ -625,6 +625,21 @@ html[data-look="glass"] .display:hover .glint {
     border-radius: 999px;
     transition: background 0.2s;
   }
+}
+
+/* the phone player's Cover / Signal / Lyrics switch: frosted like the tab bar under it, the
+   same liquid pill moving between the three */
+html[data-look="glass"] .app .faces {
+  border: 1px solid var(--glass-edge);
+  border-radius: 999px;
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-rim);
+}
+html[data-look="glass"] .app .faces button {
+  border-radius: 999px;
+  transition: color 0.2s;
 }
 
 @media (prefers-reduced-transparency: reduce) {
