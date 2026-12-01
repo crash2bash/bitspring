@@ -611,6 +611,27 @@
     }
   }
 
+  /* an upright phone's Signal view: the readout shares the screen with the title and the
+     keys, so it is a little tighter (a long verdict, like the iPhone volume one, still fits) */
+  @media (max-width: 700px) and (min-height: 501px) {
+    .display {
+      padding: 14px 16px 12px;
+    }
+    .value {
+      font-size: 2.75rem;
+    }
+    .readout {
+      gap: 10px;
+    }
+    .chain {
+      margin-top: 12px;
+      padding-top: 10px;
+    }
+    .verdict {
+      margin-top: 8px;
+    }
+  }
+
   @media (max-width: 700px), (max-height: 500px) {
     /* "Hovedtelefoner", "celočíselně, přímo": two short lines (hyphenated in the UI's language)
        rather than a cut word */
