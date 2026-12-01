@@ -3,7 +3,7 @@
   import { api, artistLabel, errorText, coverUrl, entryFromTrack, inTauri, isAndroid, isIOS, longDuration, resolution, UNKNOWN_ARTIST, type Album, type Dynamics, type LibTrack, type QualityReport, type RipResult, type QualityVerdict, type LibraryGoto, type LibraryStatus, type StreamingStatus } from "./api";
   import { collator as makeCollator, i18n, list, num, sentences, t, tn } from "./i18n.svelte";
   import SheetBar from "./SheetBar.svelte";
-  import { sheet } from "./sheet";
+  import { backCloses, sheet } from "./sheet";
   import AlbumTile from "./AlbumTile.svelte";
   import { framed, onScrollOrResize, rowsInSight } from "./inSight";
   import { liquidPill } from "./liquid";
@@ -22,6 +22,7 @@
   let {
     currentPath = null,
     goto = null,
+    home = 0,
     streaming = null,
     onplay,
     onshuffle,
@@ -31,6 +32,8 @@
     streaming?: StreamingStatus | null;
     /** Show this artist or album (from a click on the now-playing track). */
     goto?: LibraryGoto | null;
+    /** Goes up when the Library tab is tapped while open: back out of an album, or up to the top. */
+    home?: number;
     onplay: (paths: string[], start: number) => void;
     /** Play these in a random order. */
     onshuffle: (paths: string[]) => void;
@@ -470,6 +473,20 @@
     await tick();
     body?.scrollTo({ top: gridScroll });
   }
+  let homeSeen = untrack(() => home);
+  $effect(() => {
+    if (home === homeSeen) return;
+    homeSeen = home;
+    untrack(() => {
+      if (openAlbum) leaveAlbum();
+      else body?.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  });
+  // Android Back leaves the album page, as its Back button does.
+  const albumOpen = $derived(openAlbum !== null);
+  $effect(() => {
+    if (albumOpen) return backCloses(() => leaveAlbum());
+  });
 
   function show(g: LibraryGoto) {
     query = "";

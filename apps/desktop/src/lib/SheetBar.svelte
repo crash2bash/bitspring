@@ -21,8 +21,12 @@
   @media (max-width: 700px), (max-height: 500px) {
     .sheet-bar {
       position: sticky;
-      top: 0;
-      z-index: 1;
+      /* Chromium sticks it inside the sheet's top padding, which left a strip where the page
+         showed above it: stick at the sheet's very top edge instead */
+      top: calc(-1 * var(--safe-top, env(safe-area-inset-top)) - 18px);
+      /* above what scrolls under it: the glass look lifts segment buttons to z-index 1 over
+         their sliding pill, and those come later in the page */
+      z-index: 10;
       display: flex;
       align-items: center;
       justify-content: space-between;
