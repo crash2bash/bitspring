@@ -8,7 +8,7 @@
 // depth goes to both sides (iOS keeps landscape symmetric), the top keeps room for the status bar
 // (iOS 27 shows it sideways too) and the bottom only for the home indicator. Elsewhere env() is right and the variables aren't set.
 
-import { inTauri, isIOS } from "./api";
+import { inTauri, isAndroid, isIOS } from "./api";
 
 export interface Insets {
   top: number;
@@ -30,8 +30,37 @@ export function fitInsets(reported: Insets, width: number, height: number): Inse
   return { top: Math.min(reported.top, LANDSCAPE_TOP), right: reported.top, bottom: Math.min(reported.bottom, LANDSCAPE_BOTTOM), left: reported.top };
 }
 
-/** Start keeping --safe-* up to date (iPhone app only); returns a function that stops it. */
+/** What the Android app's MainActivity hands the page (CSS px), and tells it about with a
+ *  "bitspring-insets" event when they change (the phone turns, the keyboard comes up). */
+interface AndroidInsets {
+  get(): string;
+}
+
+/** Android: the page draws under the status and gesture bars (so the backdrop shows there) and
+ *  keeps clear of them with the insets MainActivity measures: its WebView reports none to
+ *  env(safe-area-inset-*). */
+function trackAndroidInsets(): () => void {
+  const bridge = (window as unknown as { BitSpringInsets?: AndroidInsets }).BitSpringInsets;
+  if (!bridge) return () => {};
+  const root = document.documentElement.style;
+  const update = () => {
+    try {
+      const insets = JSON.parse(bridge.get()) as Insets & { keyboard?: boolean };
+      for (const side of ["top", "right", "bottom", "left"] as const) root.setProperty(`--safe-${side}`, `${insets[side] ?? 0}px`);
+      // the tab bar steps aside while typing, as Android apps' bottom bars do
+      document.documentElement.toggleAttribute("data-keyboard", !!insets.keyboard);
+    } catch {
+      // keep what was set
+    }
+  };
+  update();
+  addEventListener("bitspring-insets", update);
+  return () => removeEventListener("bitspring-insets", update);
+}
+
+/** Start keeping --safe-* up to date (iPhone and Android apps); returns a function that stops it. */
 export function trackSafeArea(): () => void {
+  if (isAndroid && inTauri) return trackAndroidInsets();
   if (!isIOS || !inTauri) return () => {};
   const probe = document.createElement("div");
   probe.setAttribute("aria-hidden", "true");

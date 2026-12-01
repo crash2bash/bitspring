@@ -37,7 +37,16 @@
     backdrop-filter: none;
     overflow-y: auto;
     overscroll-behavior: contain;
+    /* no desktop scrollbar or its reserved gutter on a phone (the library's lists have none
+       either): it cut the header's edges in by 10px */
+    scrollbar-width: none;
+    scrollbar-gutter: auto;
     animation: sheet-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  /* the Android WebView keeps theme.css's 10px ::-webkit-scrollbar despite scrollbar-width */
+  :root:root .sheet[role="dialog"]::-webkit-scrollbar {
+    width: 0;
+    height: 0;
   }
 }
 
