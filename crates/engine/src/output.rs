@@ -2146,6 +2146,33 @@ impl Shared {
         }
     }
 
+    /// Fill the device's buffers with silence of this playback's format, taking nothing from
+    /// the music: the position, the ring, the fades and the meters stay as they are, so the
+    /// next [`Shared::render`] starts where it would have. For the lead-in of a DAC that has to
+    /// lock first. PCM gets zeros (silence in every [`OutFormat`]); DoP gets the DSD idle
+    /// pattern under the next markers, advancing the same marker state `render` uses, so the
+    /// alternation runs on unbroken into the first frame of music. Realtime-safe: no locks,
+    /// no allocation.
+    #[cfg_attr(
+        not(any(test, target_os = "android")),
+        expect(dead_code, reason = "only android_out sends a lead-in (its own USB driver) so far")
+    )]
+    pub(crate) fn render_idle(&self, buffers: &mut [OutBuf<'_>]) {
+        let dop = self.dop || self.ring.as_ref().is_some_and(|rs| rs.dop_words);
+        if dop {
+            let frames = buffers
+                .iter()
+                .find(|b| b.channels > 0)
+                .map(|b| b.data.len() / (b.channels * b.format.bytes()))
+                .unwrap_or(0);
+            fill_dop(buffers, 0..frames, 0, &self.dop_phase, |_, _| DOP_IDLE);
+        } else {
+            for b in buffers.iter_mut() {
+                b.data.fill(0);
+            }
+        }
+    }
+
     /// The processed path's bookkeeping at the end of a callback that wrote `got` of `frames`
     /// frames from the ring, `counted` of them played music: the position, the switch to the
     /// next track once its first frame is out, dropouts, and the end.
@@ -2585,6 +2612,60 @@ mod tests {
             assert!(markers.windows(2).all(|w| w[0] != w[1]), "markers break");
             assert!(payload[..1_001].iter().all(|&b| b == 0x69));
             assert!(payload[1_001..1_701].iter().all(|&b| b == 0x96));
+        }
+
+        /// A lead-in on a DoP playback: idle DSD under the markers, which run on unbroken into
+        /// the music, and the music from its first frame (nothing taken by the lead-in).
+        #[test]
+        fn dop_lead_in_keeps_the_markers_and_the_music() {
+            let t = Track::new_dop(2_822_400, 2, TrackMeta::default(), 1_000);
+            t.push_dop(&[0x69; 4_000]);
+            t.finish(None);
+            let p = playback(Arc::new(t), false);
+            let mut words: Vec<[u8; 3]> = Vec::new();
+            // Two idle pieces of odd lengths (the marker state carries across), then music.
+            for (frames, idle) in [(7, true), (300, true), (512, false), (512, false)] {
+                let mut data = vec![0u8; frames * 2 * 3];
+                let bufs = &mut [OutBuf { data: &mut data, channels: 2, format: OutFormat::I24Packed }];
+                if idle {
+                    p.shared().render_idle(bufs);
+                } else {
+                    p.shared().render(bufs);
+                }
+                for f in data.chunks(6) {
+                    assert_eq!(f[..3], f[3..], "both channels alike");
+                    words.push([f[0], f[1], f[2]]);
+                }
+            }
+            assert_eq!(words[0][2], 0x05, "the first marker");
+            assert!(words.windows(2).all(|w| w[0][2] != w[1][2]), "markers break");
+            let idle = DOP_IDLE.to_le_bytes();
+            assert!(words[..307].iter().all(|w| w[..2] == idle), "the lead-in is the idle pattern");
+            assert!(words[307..1_307].iter().all(|w| w[..2] == [0x69, 0x69]), "the whole track after it");
+            assert!(words[1_307..].iter().all(|w| w[..2] == idle), "then idle again");
+            assert_eq!(p.position_secs(), p.duration_secs());
+        }
+
+        /// A lead-in on a PCM playback is zeros, and the music then starts at its first frame,
+        /// on both the direct and the processed path.
+        #[test]
+        fn pcm_lead_in_is_zeros_and_takes_nothing() {
+            for processing in [false, true] {
+                let p = playback(ramp(44_100, 0, 10_000), processing);
+                for format in [OutFormat::I16, OutFormat::I24Packed, OutFormat::I32 { bits: 32 }, OutFormat::F32] {
+                    let mut data = vec![0xAAu8; 300 * 2 * format.bytes()];
+                    p.shared().render_idle(&mut [OutBuf { data: &mut data, channels: 2, format }]);
+                    assert!(data.iter().all(|&b| b == 0), "{format:?}");
+                }
+                assert_eq!(p.position_secs(), 0.0);
+                if processing {
+                    let rs = p.shared().ring.as_ref().unwrap();
+                    while rs.ring.available() < 512 * 2 {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
+                assert_eq!(callback(&p, 512), expected(512), "processing {processing}");
+            }
         }
 
         #[test]
@@ -3220,6 +3301,30 @@ mod tests {
         /// which the converter scales by `PCM_GAIN`.
         fn decoded_amp(pcm: f64) -> f64 {
             pcm * LEVEL * PCM_GAIN
+        }
+
+        /// A lead-in on PCM encoded to DSD: the idle pattern under the markers, which run on
+        /// into the encoded music, and nothing taken from the ring.
+        #[test]
+        fn lead_in_keeps_the_markers() {
+            let fmt = OutFormat::I32 { bits: 32 };
+            let p = start(tones(44_100, 1000.0, 1000.0, 0.5, 0, 44_100), &opts(DSD64_7, false));
+            let rs = p.shared().ring.as_ref().unwrap();
+            wait(&p);
+            let queued = rs.ring.available();
+            let mut data = vec![0u8; 333 * 2 * fmt.bytes()];
+            p.shared().render_idle(&mut [OutBuf { data: &mut data, channels: 2, format: fmt }]);
+            assert!(rs.ring.available() >= queued, "the lead-in took from the ring");
+            let b = fmt.bytes();
+            let mut all: Vec<[u32; 2]> = data.chunks_exact(2 * b).map(|f| [0, 1].map(|c| word(&f[c * b..(c + 1) * b], fmt))).collect();
+            assert!(all.iter().flatten().all(|&w| payload(w) == DOP_IDLE));
+            all.extend(pull(&p, 2_048, fmt));
+            assert_eq!(marker(all[0][0]), 0x05);
+            for (i, f) in all.iter().enumerate() {
+                assert_eq!(marker(f[0]), marker(f[1]), "frame {i}: the channels' markers differ");
+                assert_eq!(marker(f[0]), if i % 2 == 0 { 0x05 } else { 0xFA }, "frame {i}: the alternation breaks");
+            }
+            assert!(all[333..].iter().any(|f| payload(f[0]) != DOP_IDLE), "music after the lead-in");
         }
 
         /// The markers alternate on every frame, both channels alike, for the whole life of a

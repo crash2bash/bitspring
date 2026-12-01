@@ -5,8 +5,44 @@
 //! The engine's renderer already writes these layouts ([`OutFormat`]), so a packet is
 //! filled by rendering straight into it; this module picks the layout.
 
-use super::{FormatKind, Pacer, StreamAlt, UsbAudioError, UsbSpeed};
+use super::{FormatKind, Pacer, StreamAlt, SyncType, UsbAudioError, UsbSpeed};
 use crate::output::OutFormat;
+
+/// How the stream's rate is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feedback {
+    /// An asynchronous DAC with a feedback endpoint: we send what it asks for.
+    Explicit,
+    /// An asynchronous DAC that takes its timing from a capture stream (implicit feedback).
+    /// This driver doesn't run that capture stream, and the nominal rate would drift against
+    /// the DAC's clock and click, so such alt settings are never played (see
+    /// [`UsbAudioError::ImplicitFeedback`]).
+    Implicit,
+    /// Adaptive or synchronous: the DAC follows the nominal rate we send.
+    None,
+}
+
+/// How `alt`'s rate is kept, from its descriptors.
+pub fn feedback_mode(alt: &StreamAlt) -> Feedback {
+    match (alt.endpoint.sync, alt.feedback) {
+        (SyncType::Adaptive | SyncType::Synchronous, _) => Feedback::None,
+        (_, Some(_)) => Feedback::Explicit,
+        (SyncType::Asynchronous, None) => Feedback::Implicit,
+        (SyncType::None, None) => Feedback::None,
+    }
+}
+
+/// An alt setting this driver can keep at the DAC's rate: anything but implicit feedback.
+pub(crate) fn playable(alt: &StreamAlt) -> bool {
+    feedback_mode(alt) != Feedback::Implicit
+}
+
+/// True when there are stereo PCM alts but every one of them needs implicit feedback: the
+/// DAC is one this driver can't play yet (rather than one with no stereo PCM at all).
+pub(crate) fn only_implicit_feedback(alts: &[StreamAlt]) -> bool {
+    let mut stereo = alts.iter().filter(|a| a.format == FormatKind::Pcm && a.channels == 2).peekable();
+    stereo.peek().is_some() && stereo.all(|a| !playable(a))
+}
 
 /// The engine format that writes `alt`'s PCM bit-exactly, or None for one we don't write
 /// (RAW_DATA, other formats, odd subslots).
@@ -48,7 +84,8 @@ pub struct Want {
 /// nothing. (If any alt is at least as wide as the source, the widest is too.) Then the
 /// smaller subslot (less bus time for the same bits), then the lower interface and alt
 /// number, so the choice is stable. The rate must fit the endpoint's packets, and be one of
-/// a UAC 1.0 alt's rates; a UAC 2.0 clock's rates are the caller's to check.
+/// a UAC 1.0 alt's rates; a UAC 2.0 clock's rates are the caller's to check. Alts that need
+/// implicit feedback are left out; a DAC with nothing else is [`UsbAudioError::ImplicitFeedback`].
 pub fn choose_alt(alts: &[StreamAlt], speed: UsbSpeed, want: Want) -> Result<&StreamAlt, UsbAudioError> {
     let pcm = || alts.iter().filter(|a| a.format == FormatKind::Pcm);
     if !pcm().any(|a| a.channels == 2)
@@ -56,8 +93,12 @@ pub fn choose_alt(alts: &[StreamAlt], speed: UsbSpeed, want: Want) -> Result<&St
     {
         return Err(UsbAudioError::MultichannelOnly { channels });
     }
+    if only_implicit_feedback(alts) {
+        return Err(UsbAudioError::ImplicitFeedback);
+    }
     pcm()
         .filter(|a| a.channels == 2)
+        .filter(|a| playable(a))
         .filter(|a| a.rates.allows(want.rate))
         .filter(|a| !want.dop || a.bit_resolution >= 24)
         .filter(|a| Pacer::for_alt(a, want.rate, speed).is_ok())
@@ -203,6 +244,41 @@ mod tests {
         alts[1].alt_setting = 2;
         let want = Want { rate: 96_000, source_bits: 24, dop: false };
         assert_eq!(choose_alt(&alts, UsbSpeed::High, want).map(|a| a.alt_setting), Ok(2));
+    }
+
+    /// An asynchronous alt without a feedback endpoint is never chosen: a DAC with both kinds
+    /// plays on the explicit ones, one with only that kind is refused as such. Adaptive and
+    /// synchronous alts need no feedback and stay.
+    #[test]
+    fn implicit_feedback_alts_are_left_out() {
+        let dev = parse(&fixtures::q7_like()).unwrap();
+        let mut alts = dev.functions[0].streams.clone();
+        let want = Want { rate: 96_000, source_bits: 24, dop: false };
+        assert_eq!(choose_alt(&alts, UsbSpeed::High, want).map(|a| a.alt_setting), Ok(3));
+        assert!(alts.iter().filter(|a| a.format == FormatKind::Pcm).all(|a| feedback_mode(a) == Feedback::Explicit));
+
+        // Alt 3 loses its feedback endpoint: the next widest, alt 1 (24 bits), plays.
+        let three = alts.iter().position(|a| a.alt_setting == 3).unwrap();
+        alts[three].feedback = None;
+        assert_eq!(feedback_mode(&alts[three]), Feedback::Implicit);
+        assert_eq!(choose_alt(&alts, UsbSpeed::High, want).map(|a| a.alt_setting), Ok(1));
+        assert!(!only_implicit_feedback(&alts));
+
+        // Every alt loses it: refused, for PCM and for DoP alike.
+        alts.iter_mut().for_each(|a| a.feedback = None);
+        assert!(only_implicit_feedback(&alts));
+        assert_eq!(choose_alt(&alts, UsbSpeed::High, want), Err(UsbAudioError::ImplicitFeedback));
+        assert_eq!(choose_alt(&alts, UsbSpeed::High, Want { dop: true, ..want }), Err(UsbAudioError::ImplicitFeedback));
+
+        // The same alts made adaptive, or synchronous: the nominal rate is right, they play.
+        for sync in [SyncType::Adaptive, SyncType::Synchronous] {
+            alts.iter_mut().for_each(|a| a.endpoint.sync = sync);
+            assert_eq!(feedback_mode(&alts[three]), Feedback::None);
+            assert_eq!(choose_alt(&alts, UsbSpeed::High, want).map(|a| a.alt_setting), Ok(3));
+        }
+
+        // No stereo PCM at all is not an implicit-feedback DAC.
+        assert!(!only_implicit_feedback(&[]));
     }
 
     #[test]
