@@ -1235,7 +1235,7 @@
         <div class="np-names">
           <h1>{now.title}</h1>
           <p class="sub">
-            {#if now.artist}{#if testing}{now.artist}{:else}<button class="link" onclick={() => goToLibrary("artist")} title={t("np.openArtist")}>{artistLabel(now.artist)}</button>{/if}{/if}{#if now.artist && now.album}<span class="dot" aria-hidden="true"> · </span>{/if}{#if now.album}{#if testing}{now.album}{:else}<button class="link" onclick={() => goToLibrary("album")} title={t("np.openAlbum")}><bdi>{now.album}</bdi></button>{/if}{/if}
+            {#if now.artist}{#if testing}{now.artist}{:else}<button class="link" onclick={() => goToLibrary("artist")} title={t("np.openArtist")}>{artistLabel(now.artist)}</button>{/if}{/if}{#if now.artist && now.album}<span class="dot" aria-hidden="true">{" · "}</span>{/if}{#if now.album}{#if testing}{now.album}{:else}<button class="link" onclick={() => goToLibrary("album")} title={t("np.openAlbum")}><bdi>{now.album}</bdi></button>{/if}{/if}
           </p>
           {#if marks.ratings && canMark}
             <p class="np-stars"><Stars value={marks.rating(now.path)} label={t("rate.of", { title: now.title })} onchange={(n) => setRating(now!.path, n)} /></p>
@@ -1254,9 +1254,12 @@
     </div>
     <Scrub large position={status.position} duration={status.duration || now?.duration || 0} disabled={!now?.signal || testing} onseek={(s) => api.seek(s)} />
     {@render transport()}
-    {#if face !== "signal"}
-      <Display {now} {status} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} part="strip" onseek={(s) => api.seek(s)} onopen={() => pickFace("signal")} />
-    {/if}
+    <!-- (kept the strip's height while the readout is up, so the title and keys stay put) -->
+    <div class="strip-slot">
+      {#if face !== "signal"}
+        <Display {now} {status} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} part="strip" onseek={(s) => api.seek(s)} onopen={() => pickFace("signal")} />
+      {/if}
+    </div>
   </main>
   {:else if screen === "player" || screen === "queue"}
   <main class="panel" class:phone-hidden={screen === "queue"} class:with-lyrics={showLyrics}>
@@ -2432,22 +2435,29 @@
       display: flex;
       gap: 2px;
       padding: 3px;
-      border-radius: var(--r-md);
-      background: var(--slate-900);
     }
     .faces button {
-      padding: 6px 16px;
-      border-radius: var(--r-md);
+      padding: 6px 18px;
       font-size: var(--t-sm);
       color: var(--mist);
     }
     .faces button.sel {
-      background: var(--slate-600);
       color: var(--porcelain);
       font-weight: 600;
     }
     .faces button:disabled {
       color: var(--slate-500);
+    }
+    /* the classic look's segments (the glass look draws its own: glass.css) */
+    :global(html:not([data-look="glass"])) .faces {
+      border-radius: var(--r-md);
+      background: var(--slate-900);
+    }
+    :global(html:not([data-look="glass"])) .faces button {
+      border-radius: var(--r-md);
+    }
+    :global(html:not([data-look="glass"])) .faces button.sel {
+      background: var(--slate-600);
     }
     /* takes the height the rest leaves; the cover is the biggest square that fits in it */
     .panel.phone-np > .face {
@@ -2479,6 +2489,10 @@
       width: 100%;
       height: 100%;
       min-height: 0;
+    }
+    .strip-slot {
+      flex: none;
+      min-height: 44px;
     }
     .np-title {
       flex: none;
