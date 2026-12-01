@@ -627,6 +627,21 @@ html[data-look="glass"] .display:hover .glint {
   }
 }
 
+/* the phone player's Cover / Signal / Lyrics switch: frosted like the tab bar under it, the
+   same liquid pill moving between the three */
+html[data-look="glass"] .app .faces {
+  border: 1px solid var(--glass-edge);
+  border-radius: 999px;
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-rim);
+}
+html[data-look="glass"] .app .faces button {
+  border-radius: 999px;
+  transition: color 0.2s;
+}
+
 @media (prefers-reduced-transparency: reduce) {
   :root[data-look="glass"] {
     --glass-tint: rgba(22, 30, 38, 0.9);
