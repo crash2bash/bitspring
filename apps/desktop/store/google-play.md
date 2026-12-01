@@ -12,14 +12,24 @@ streaming anywhere in the listing.
 
 ## Play Console steps
 
-A personal developer account made after November 2023 has to run a **closed test with at least
-12 testers for at least 14 days in a row** before it may publish to everyone. Internal testing
-doesn't count towards it. In order:
+The account is an **organization** account on the developer's Georgian individual
+entrepreneur (decided 2026-12-01, after the personal account's address check failed). It needs
+a free D-U-N-S number for the business (Dun & Bradstreet; dnb.com's global form or Apple's
+D-U-N-S lookup, since D&B's Google-developer page sends Georgia to a broken partner site). The
+business name and address must read the same in D-U-N-S, the Google payments profile (type
+Business) and the registry extract. Organization accounts verify a public phone and email;
+a free app shows no address on the store page.
 
-1. **Account.** https://play.google.com/console/signup → Personal account, $25 once, identity
-   check with an ID document. Play then asks to verify the account on a real Android device
-   with the Play Console app (Google's own check; an emulator won't do). The developer name and
-   the contact email are shown on the store page.
+A *personal* account made after November 2023 has to run a **closed test with at least 12
+testers for at least 14 days in a row** before production (Google's text names personal
+accounts only; organization accounts are said to be exempt). Steps 4–7 below are that test:
+for the organization account, a short closed or internal test is still worth doing, then go
+straight to step 8 if Play offers production. In order:
+
+1. **Account.** https://play.google.com/console/signup → Organization, D-U-N-S number, $25
+   once, verification of the business, phone and email. Play then asks to verify the account
+   on a real Android device with the Play Console app (Google's own check; an emulator won't
+   do). The developer name and the contact email are shown on the store page.
 2. **Create app.** Home → Create app: name "BitSpring: Bit-Perfect Player", default language
    English (United States), App, Free, accept the declarations.
 3. **Set up your app** (Dashboard): fill every item of "App content" and "Store listing" with
@@ -36,7 +46,7 @@ doesn't count towards it. In order:
      generates and protects the app signing key" (Play App Signing). Upload the signed .aab
      (`store/play/BitSpring-<version>-play.aab`); the first upload makes its signing
      certificate the upload key, so every later bundle must be signed with the same
-     `~/.android/hifi-release.jks`. Release name: the version (e.g. 0.23.0); release notes
+     `~/.android/hifi-release.jks`. Release name: the version (e.g. 0.25.2); release notes
      below. Next → Save → "Send for review" on the Publishing overview page. The first review
      takes from a few hours to a few days.
 5. **Testers join.** After review the track shows "Available to testers" and, under Testers,
@@ -47,7 +57,7 @@ doesn't count towards it. In order:
    count only while at least 12 opted-in testers have the app. Ask them to open it now and
    then; Google asks about their engagement later.
 6. **Updates during the test.** Each new bundle needs a higher versionCode, i.e. a new app
-   version (0.23.0 → 23000). Upload it as a new release on the same closed track.
+   version (0.25.2 → 25002). Upload it as a new release on the same closed track.
 7. **Apply for production.** When the Dashboard shows that 12 testers have been opted in for
    14 days, "Apply for production" opens. Google asks: how testers were recruited, how easy it
    was to get them, what they said and what was changed after it, who the app is for, how it
@@ -90,8 +100,9 @@ BitSpring plays your music exactly as it was recorded. Every bit of the file rea
 
 It's free and open source. No account, no subscription, no ads, no in-app purchases, and nothing about you is collected.
 
-BIT-PERFECT
-• On Android 14 and later, a USB DAC gets each track at its own sample rate, bit for bit, past the Android mixer.
+BIT-PERFECT ON ANY PHONE
+• BitSpring drives your USB DAC itself, with its own USB Audio driver (USB Audio Class 1 and 2), past the Android mixer. No root, any Android phone.
+• Every track at its own sample rate, from 44.1 to 768 kHz, bit for bit. DSD goes to the DAC as DoP.
 • A clear indicator shows whether the signal is bit-perfect or being processed, and why.
 • Gapless playback for live albums, operas and DJ mixes.
 
@@ -111,8 +122,10 @@ ENHANCERS, ONLY WHEN YOU WANT THEM
 • Parametric EQ with ready-made corrections for thousands of headphones and IEMs from AutoEQ: pick your model by name.
 • Crossfeed for a more natural stereo image on headphones.
 • Upsampling with a choice of filters: standard, long linear phase, long minimum phase and apodizing.
-• DSD output: any music turned into DSD64 and sent to the DAC over DoP.
+• DSD output: any music turned into DSD64, DSD128 or DSD256 and sent to the DAC over DoP.
 • Volume levelling by track or album (ReplayGain tags, or measured with EBU R128), and automatic headroom against clipping.
+• Crossfade between albums in a playlist or a shuffled queue; tracks of one album still follow gapless.
+• Every output keeps its own settings: the correction for your headphones on the DAC never plays on the phone's speaker.
 Turn them all off and the signal is bit-perfect again.
 
 YOUR LIBRARY
@@ -140,7 +153,7 @@ Play takes no screenshot whose long side is more than twice the short one, so th
 1080 × 2400 phone pictures (`play/phone/`) can't go up as they are: upload the captioned
 1080 × 1920 ones in `play/captioned/`, in their order:
 
-1. Every bit reaches your DAC — Bit-perfect over USB on Android 14 and later.
+1. Every bit reaches your DAC — Bit-perfect over USB on any Android phone.
 2. See what happens to the sound — From the file to your ears, and what changes it on the way.
 3. Your music, your folders — The Music folder, a memory card or a USB drive.
 4. EQ made for your headphones — AutoEQ corrections for thousands of models.
@@ -236,15 +249,15 @@ Play's upload key; Play App Signing holds the key that signs what users install)
 
 ```
 export PW="$(security find-generic-password -s hifi-android-release-keystore -a hifi-android -w)"
-cp src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab store/play/BitSpring-0.23.0-play.aab
-jarsigner -sigalg SHA256withRSA -digestalg SHA-256 -keystore ~/.android/hifi-release.jks -storepass:env PW store/play/BitSpring-0.23.0-play.aab hifi
-jarsigner -verify store/play/BitSpring-0.23.0-play.aab
+cp src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab store/play/BitSpring-0.25.2-play.aab
+jarsigner -sigalg SHA256withRSA -digestalg SHA-256 -keystore ~/.android/hifi-release.jks -storepass:env PW store/play/BitSpring-0.25.2-play.aab hifi
+jarsigner -verify store/play/BitSpring-0.25.2-play.aab
 ```
 
 Upload key certificate SHA-256 (Play Console shows it under Setup → App signing):
 `37:71:2B:37:0D:AD:CF:A0:BF:C2:6B:3A:48:11:37:4C:6F:A4:D9:AF:D8:D2:71:16:63:0E:D4:C6:AE:A4:6A:C5`.
 
-versionCode comes from the version in tauri.conf.json (0.23.0 → 23000); each upload needs a
+versionCode comes from the version in tauri.conf.json (0.25.2 → 25002); each upload needs a
 higher one, so every Play upload is a new version. `store/play/*.aab` is kept out of git.
 
 To try the Play build on a phone or the emulator, build an APK with the same switch
@@ -273,8 +286,9 @@ BitSpring играет музыку ровно такой, какой она з�
 
 Он бесплатный и с открытым кодом. Без аккаунта, подписки, рекламы и встроенных покупок, и о вас ничего не собирается.
 
-BIT-PERFECT
-• На Android 14 и новее USB-ЦАП получает каждый трек на его собственной частоте, бит в бит, в обход микшера Android.
+BIT-PERFECT НА ЛЮБОМ ТЕЛЕФОНЕ
+• BitSpring сам управляет вашим USB-ЦАП своим драйвером USB Audio (USB Audio Class 1 и 2), в обход микшера Android. Без root, на любом Android-телефоне.
+• Каждый трек на его собственной частоте, от 44,1 до 768 кГц, бит в бит. DSD идёт на ЦАП через DoP.
 • Индикатор честно показывает, идёт ли сигнал bit-perfect или обрабатывается, и почему.
 • Воспроизведение без пауз для концертных альбомов, опер и диджей-миксов.
 
@@ -294,8 +308,10 @@ BIT-PERFECT
 • Параметрический эквалайзер с готовыми коррекциями для тысяч наушников и IEM из AutoEQ: выберите свою модель по названию.
 • Кроссфид для более естественной стереопанорамы в наушниках.
 • Апсемплинг с выбором фильтра: стандартный, длинный линейно-фазовый, длинный минимально-фазовый и аподизирующий.
-• Вывод в DSD: любая музыка превращается в DSD64 и идёт на ЦАП через DoP.
+• Вывод в DSD: любая музыка превращается в DSD64, DSD128 или DSD256 и идёт на ЦАП через DoP.
 • Выравнивание громкости по трекам или альбомам (теги ReplayGain или замер по EBU R128) и автоматический запас против клиппинга.
+• Плавный переход между альбомами в плейлисте или перемешанной очереди; треки одного альбома по-прежнему идут без пауз.
+• У каждого выхода свои настройки: коррекция для наушников на ЦАП никогда не заиграет в динамике телефона.
 Выключите их все — и сигнал снова bit-perfect.
 
 ВАША МЕДИАТЕКА
