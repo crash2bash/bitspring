@@ -29,11 +29,15 @@ pub struct UsbEntry {
     pub maker: String,
     /// `UsbDevice.getVersion()`: bcdDevice as "1.04" (the firmware's version, more or less).
     pub version: String,
+    /// It has a playback stream: an AudioStreaming interface with an isochronous OUT endpoint
+    /// (a DAC, not only a microphone or a MIDI device). Known without opening it.
+    pub playback: bool,
 }
 
 impl UsbEntry {
-    /// One line of `UsbAudio.list`: id, vendor, product, permitted, name, maker, version, split
-    /// by tabs.
+    /// One line of `UsbAudio.list`: id, vendor, product, permitted, name, maker, version,
+    /// playback, split by tabs. (A line without the later fields, from an older UsbAudio.kt,
+    /// reads them as empty, and as no playback.)
     pub fn parse(line: &str) -> Option<Self> {
         let mut f = line.split('\t');
         let usb_id = f.next()?.parse().ok()?;
@@ -42,7 +46,8 @@ impl UsbEntry {
         let permitted = f.next()? == "1";
         let mut text = || f.next().unwrap_or("").trim().to_string();
         let (name, maker, version) = (text(), text(), text());
-        Some(Self { usb_id, vendor, product, permitted, name, maker, version })
+        let playback = f.next().is_some_and(|s| s.trim() == "1");
+        Some(Self { usb_id, vendor, product, permitted, name, maker, version, playback })
     }
 
     /// What the DAC's capabilities are remembered under: the model and its firmware version.
@@ -144,16 +149,25 @@ pub struct Slot {
     pub usb: Option<usize>,
 }
 
+/// How long a DAC UsbManager lists must stay unmatched with any of Android's outputs before it
+/// is listed on its own (see [`slots`]): Android takes a moment to list a DAC just plugged in
+/// or just given back, and the DAC shouldn't flicker into the list meanwhile.
+pub const UNPAIRED_SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// The output list: each of Android's outputs (`android_usb[i]`: Android's name for it if it
 /// is a USB one, else None), with the DAC it is when one pairs with it; then each DAC Android
-/// doesn't list (any more) that we hold (`ours`) or have opened since it was plugged in.
-/// Every DAC is in it at most once. Also returns the pairs (DAC index, Android index), for
-/// remembering Android's names.
+/// doesn't list (any more) that we hold (`ours`), have opened since it was plugged in, or that
+/// can play (`UsbEntry::playback`) and has gone unpaired for [`UNPAIRED_SETTLE`] (`settled`:
+/// the caller keeps the time). The last is for a DAC Android has dropped from its list (some
+/// phones do when a process that held it died, until it is replugged) and we may not repair:
+/// our driver can still play it, after asking for access. Every DAC is in it at most once.
+/// Also returns the pairs (DAC index, Android index), for remembering Android's names.
 pub fn slots(
     android_usb: &[Option<String>],
     usb: &[UsbEntry],
     known: &HashMap<i32, Known>,
     ours: &HashSet<i32>,
+    settled: &HashSet<i32>,
 ) -> (Vec<Slot>, Vec<(usize, usize)>) {
     let usb_outputs: Vec<usize> = (0..android_usb.len()).filter(|&i| android_usb[i].is_some()).collect();
     let names: Vec<String> = usb_outputs.iter().filter_map(|&i| android_usb[i].clone()).collect();
@@ -164,11 +178,33 @@ pub fn slots(
     for (u, e) in usb.iter().enumerate() {
         let paired = pairs.iter().any(|p| p.0 == u);
         let opened = known.get(&e.usb_id).is_some_and(|k| k.caps.is_some());
-        if !paired && (ours.contains(&e.usb_id) || opened) {
+        let dropped = e.playback && settled.contains(&e.usb_id);
+        if !paired && (ours.contains(&e.usb_id) || opened || dropped) {
             out.push(Slot { android: None, usb: Some(u) });
         }
     }
     (out, pairs)
+}
+
+/// The DACs of `unpaired_since` (since when each has gone unmatched with Android's outputs)
+/// that have been for [`UNPAIRED_SETTLE`] by `now`: [`slots`]'s `settled`.
+pub fn settled(unpaired_since: &HashMap<i32, std::time::Instant>, now: std::time::Instant) -> HashSet<i32> {
+    unpaired_since.iter().filter(|(_, t)| now.saturating_duration_since(**t) >= UNPAIRED_SETTLE).map(|(id, _)| *id).collect()
+}
+
+/// Keep `unpaired_since` up to date after a listing: a DAC that paired, or that UsbManager
+/// lists no more, is forgotten; one unpaired is noted from `now` unless it was already.
+pub fn note_unpaired(
+    unpaired_since: &mut HashMap<i32, std::time::Instant>,
+    usb: &[UsbEntry],
+    pairs: &[(usize, usize)],
+    now: std::time::Instant,
+) {
+    let unpaired: HashSet<i32> = (0..usb.len()).filter(|u| !pairs.iter().any(|p| p.0 == *u)).map(|u| usb[u].usb_id).collect();
+    unpaired_since.retain(|id, _| unpaired.contains(id));
+    for id in unpaired {
+        unpaired_since.entry(id).or_insert(now);
+    }
 }
 
 /// The output id of a DAC our driver can play to: its UsbManager device id, negated. Android's
@@ -247,7 +283,12 @@ mod tests {
     use super::*;
 
     fn q7(usb_id: i32) -> UsbEntry {
-        UsbEntry::parse(&format!("{usb_id}\t10610\t71\t0\tFiiO Q7\tFiiO\t1.04")).unwrap()
+        UsbEntry::parse(&format!("{usb_id}\t10610\t71\t0\tFiiO Q7\tFiiO\t1.04\t1")).unwrap()
+    }
+
+    /// A USB microphone: an audio device with no playback stream.
+    fn mic(usb_id: i32) -> UsbEntry {
+        UsbEntry::parse(&format!("{usb_id}\t1234\t5\t1\tUSB Mic\tMaker\t1.00\t0")).unwrap()
     }
 
     fn caps() -> Caps {
@@ -257,11 +298,14 @@ mod tests {
     #[test]
     fn list_lines() {
         let e = q7(1002);
-        assert_eq!((e.usb_id, e.vendor, e.product, e.permitted), (1002, 0x2972, 0x0047, false));
+        assert_eq!((e.usb_id, e.vendor, e.product, e.permitted, e.playback), (1002, 0x2972, 0x0047, false, true));
         assert_eq!((e.name.as_str(), e.maker.as_str(), e.model_key()), ("FiiO Q7", "FiiO", "2972:0047:1.04".to_string()));
-        // A line without the version (older UsbAudio.kt) still reads.
+        assert!(!mic(3).playback);
+        // A line without the version or the playback flag (older UsbAudio.kt) still reads.
         let old = UsbEntry::parse("7\t1\t2\t1\tDAC\tMaker").unwrap();
-        assert_eq!((old.permitted, old.version.as_str(), old.model_key()), (true, "", "0001:0002".to_string()));
+        assert_eq!((old.permitted, old.version.as_str(), old.model_key(), old.playback), (true, "", "0001:0002".to_string(), false));
+        let no_flag = UsbEntry::parse("7\t1\t2\t1\tDAC\tMaker\t1.00").unwrap();
+        assert_eq!((no_flag.version.as_str(), no_flag.playback), ("1.00", false));
         assert_eq!(UsbEntry::parse("x\t1\t2\t1"), None);
     }
 
@@ -278,27 +322,74 @@ mod tests {
         let usb_entries = |slots: &[Slot]| slots.iter().filter(|s| s.usb == Some(0)).count();
 
         // Plugged in, not opened: Android lists it, paired by name.
-        let (s, pairs) = slots(&[speaker.clone(), android_q7.clone()], &usb, &known, &none);
+        let (s, pairs) = slots(&[speaker.clone(), android_q7.clone()], &usb, &known, &none, &none);
         assert_eq!(s, [Slot { android: Some(0), usb: None }, Slot { android: Some(1), usb: Some(0) }]);
         assert_eq!(pairs, [(0, 1)]);
         known.entry(1002).or_default().name = android_q7.clone();
+        // (However long it has been unpaired before: no second entry.)
+        let (s, _) = slots(&[speaker.clone(), android_q7.clone()], &usb, &known, &none, &held);
+        assert_eq!((s.len(), usb_entries(&s)), (2, 1));
 
         // We hold it, and this phone still lists Android's entry: still one, paired.
         known.get_mut(&1002).unwrap().caps = Some(caps());
-        let (s, _) = slots(&[speaker.clone(), android_q7.clone()], &usb, &known, &held);
+        let (s, _) = slots(&[speaker.clone(), android_q7.clone()], &usb, &known, &held, &none);
         assert_eq!(s, [Slot { android: Some(0), usb: None }, Slot { android: Some(1), usb: Some(0) }]);
 
         // We hold it and Android dropped it: listed from our own records.
-        let (s, _) = slots(&speaker_only, &usb, &known, &held);
+        let (s, _) = slots(&speaker_only, &usb, &known, &held, &none);
         assert_eq!(s, [Slot { android: Some(0), usb: None }, Slot { android: None, usb: Some(0) }]);
 
         // Given back, Android not listing it yet: still there (opened since plug-in).
-        let (s, _) = slots(&speaker_only, &usb, &known, &none);
+        let (s, _) = slots(&speaker_only, &usb, &known, &none, &none);
         assert_eq!(usb_entries(&s), 1);
         // Given back, listed again: paired by the remembered name.
-        let (s, _) = slots(&[speaker.clone(), android_q7.clone()], &usb, &known, &none);
+        let (s, _) = slots(&[speaker.clone(), android_q7.clone()], &usb, &known, &none, &none);
         assert_eq!((s.len(), usb_entries(&s)), (2, 1));
         assert_eq!(direct_id(usb[0].usb_id), -1002);
+    }
+
+    /// A DAC Android has dropped (and we have never opened since it was plugged in) is listed
+    /// on its own once it has stayed unpaired for 3 s; a device with no playback stream never
+    /// is, and neither gets a second entry once Android lists it.
+    #[test]
+    fn a_dropped_dac_is_listed_after_three_seconds() {
+        use std::time::{Duration, Instant};
+        let usb = [q7(1002), mic(1003)];
+        let speaker_only = [None::<String>];
+        let known = HashMap::new();
+        let none = HashSet::new();
+        let t0 = Instant::now();
+        let mut since = HashMap::new();
+
+        // First look: both unpaired, neither listed yet, both noted.
+        let (s, pairs) = slots(&speaker_only, &usb, &known, &none, &settled(&since, t0));
+        assert_eq!(s, [Slot { android: Some(0), usb: None }]);
+        note_unpaired(&mut since, &usb, &pairs, t0);
+        assert_eq!(since.len(), 2);
+
+        // 2.9 s on: still not; 3 s on: the DAC is, the microphone never.
+        let early = settled(&since, t0 + Duration::from_millis(2900));
+        assert!(early.is_empty());
+        let (s, pairs) = slots(&speaker_only, &usb, &known, &none, &early);
+        assert_eq!(s.len(), 1);
+        note_unpaired(&mut since, &usb, &pairs, t0 + Duration::from_millis(2900));
+        assert_eq!(since.get(&1002), Some(&t0), "the first time it was seen unpaired counts");
+        let later = settled(&since, t0 + UNPAIRED_SETTLE);
+        assert_eq!(later, HashSet::from([1002, 1003]));
+        let (s, _) = slots(&speaker_only, &usb, &known, &none, &later);
+        assert_eq!(s, [Slot { android: Some(0), usb: None }, Slot { android: None, usb: Some(0) }]);
+
+        // Android lists it again: paired, one entry, and forgotten as unpaired. The microphone
+        // stays unpaired (it plays nothing) and still isn't listed.
+        let android = [None, Some("FiiO Q7".to_string())];
+        let (s, pairs) = slots(&android, &usb, &known, &none, &later);
+        assert_eq!(s, [Slot { android: Some(0), usb: None }, Slot { android: Some(1), usb: Some(0) }]);
+        note_unpaired(&mut since, &usb, &pairs, t0 + Duration::from_secs(4));
+        assert_eq!(since.keys().copied().collect::<Vec<_>>(), [1003]);
+
+        // Unplugged: forgotten.
+        note_unpaired(&mut since, &[], &[], t0 + Duration::from_secs(5));
+        assert!(since.is_empty());
     }
 
     /// Unplugged and plugged in again, the DAC gets another device id (and output id) but

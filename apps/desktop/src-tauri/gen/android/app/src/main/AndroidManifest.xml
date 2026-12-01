@@ -38,6 +38,18 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- USB DACs (our own driver, UsbAudio.kt): with this the system's access dialog
+                 offers "Always open BitSpring when … is connected", so access is asked once per
+                 DAC rather than at every plug-in, and Android offers to open BitSpring when a
+                 USB audio device is plugged in (access comes with that intent). The attach
+                 itself reaches Rust through UsbAudio's broadcast receiver; the activity does
+                 nothing with the intent (singleTask: playback goes on). -->
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/usb_device_filter" />
         </activity>
 
         <service

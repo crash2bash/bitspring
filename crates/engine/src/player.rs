@@ -259,6 +259,26 @@ impl Player {
     pub fn output_error(&self) -> Option<UserError> {
         each!(self, p => p.output_error())
     }
+    /// A long pause: give the output back to the system, keeping the playback (track,
+    /// position, paused) so Play can start it anew where it stands. Only Android's own USB
+    /// driver does (see `android_out::Player::release_output`), which otherwise holds the DAC
+    /// away from every other app; anywhere else nothing happens and this is false.
+    pub fn release_output(&mut self) -> bool {
+        match &mut self.kind {
+            #[cfg(target_os = "android")]
+            Kind::Device(p) => p.release_output(),
+            _ => false,
+        }
+    }
+    /// The output was given back during a pause ([`Player::release_output`]): this player plays
+    /// no more, and Play starts the track anew.
+    pub fn output_released(&self) -> bool {
+        match &self.kind {
+            #[cfg(target_os = "android")]
+            Kind::Device(p) => p.output_released(),
+            _ => false,
+        }
+    }
     pub fn update_eq(&self, eq: &EqPreset, bypass: bool) -> bool {
         each!(self, p => p.update_eq(eq, bypass))
     }

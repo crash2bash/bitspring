@@ -131,6 +131,11 @@ struct AppState {
     now: Mutex<Option<NowPlayingDto>>,
     /// Bumped whenever `now` changes, so the UI knows to fetch it.
     now_rev: AtomicU64,
+    /// The `now_rev` the system's media controls (lock screen, notification) were last given a
+    /// track under. `now_rev` also moves when the same track starts anew (Play after an output
+    /// error or a long pause) or the signal path changes, with nothing new for them: the queue
+    /// thread keeps their position and play state current under this one.
+    media_rev: AtomicU64,
     /// One start at a time: a click in the UI and the queue's own advance can't race.
     play_lock: Mutex<()>,
     /// The user turned off the short fades at pause, seek and stop (on unless they did).
@@ -153,6 +158,10 @@ struct AppState {
     /// The last automatic step down of the DSD output (see `step_down`), likewise.
     dsd_step: Mutex<Option<dsd_out::DsdStep>>,
     dsd_step_seq: AtomicU64,
+    /// Where a player whose output was given back during a long pause (see [`PAUSE_RELEASE`])
+    /// is to start again, when a seek there couldn't be done in place: Play starts it there.
+    /// Cleared whenever a player starts. Locked on its own, never while taking another lock.
+    resume_at: Mutex<Option<f64>>,
 }
 
 /// A queue entry opened ahead of time, to join on after the current track (gapless).
@@ -493,6 +502,8 @@ fn find_device(uid: &str) -> CmdResult<Output> {
 /// path. A device that was opened for DSD output and failed to start (for any reason) gets
 /// one more try with PCM, and the signal path says why.
 fn start(state: &AppState, device: &Output, track: Arc<Track>, opts: PlayOptions, dsd_out_note: Option<DsdOutNote>) -> CmdResult<SignalDto> {
+    // (Whatever was to resume has been read by now: the new player has its own position.)
+    *state.resume_at.lock().unwrap() = None;
     let mut slot = state.player.lock().unwrap();
     if let Some(p) = slot.take() {
         // What sounds now ends in a short fade, not a click.
@@ -876,6 +887,7 @@ fn record_now(state: &AppState, current: Current, device_name: String, signal: S
     state.now_rev.store(rev, Ordering::Release);
     #[cfg(system_media)]
     if let Some(app) = APP.get() {
+        state.media_rev.store(rev, Ordering::Release);
         media::set_track(app, rev, lock_screen);
     }
     now
@@ -1016,6 +1028,36 @@ fn release_if_still_finished(state: &AppState) {
     if player.as_ref().is_some_and(|p| p.is_finished()) {
         drop(player.take());
     }
+}
+
+/// How long a pause keeps the output. After that the output goes back to the system, where
+/// the engine can do that (Android, our own USB driver: otherwise the DAC stays taken from
+/// every other app, which then plays through the phone's speaker, for as long as the pause
+/// lasts). Measured from the pause on: seeking or anything else meanwhile doesn't count,
+/// playing again starts it over. Play then starts the track anew where it stands.
+const PAUSE_RELEASE: Duration = Duration::from_secs(30);
+
+/// What is loaded sits paused holding its output: paused (not finished), the output working
+/// and not given back yet, and a track Play can start anew (a track of the queue's or the
+/// library's, which `current` describes: not a channel check or a listening test). None while
+/// a track is starting.
+fn paused_holding(state: &AppState) -> Option<bool> {
+    let restartable = state.current.lock().unwrap().is_some();
+    let player = player_now(state)?;
+    Some(restartable && player.as_ref().is_some_and(|p| p.is_paused() && !p.is_finished() && !p.output_released() && p.output_error().is_none()))
+}
+
+/// The pause has lasted [`PAUSE_RELEASE`]: give the output back (see
+/// `Player::release_output`). None when a track is starting or restarting (look again
+/// later); otherwise whether it was given back.
+fn release_paused_output(state: &AppState) -> Option<bool> {
+    let _one = state.play_lock.try_lock().ok()?;
+    // Still so, now that nothing can start meanwhile?
+    if !paused_holding(state)? {
+        return Some(false);
+    }
+    let released = state.player.lock().unwrap().as_mut().is_some_and(|p| p.release_output());
+    Some(released)
 }
 
 /// How long before the end of a track the next one in the queue is opened and lined up
@@ -1196,15 +1238,20 @@ fn take_lined_up(state: &AppState, i: usize, path: &str) -> Option<Arc<Track>> {
 #[cfg_attr(desktop, allow(dead_code))]
 pub(crate) fn jump(state: &AppState, delta: i64) {
     let _one = state.play_lock.lock().unwrap();
+    // (A player given back its output in a pause may be due to start elsewhere: see `resume_at`.)
+    let resume_at = *state.resume_at.lock().unwrap();
     let restart_here = {
         let player = state.player.lock().unwrap();
         match player.as_ref() {
-            Some(p) if delta < 0 && p.position_secs() > 3.0 => Some(p.seek(0.0)),
+            Some(p) if delta < 0 && resume_at.unwrap_or_else(|| p.position_secs()) > 3.0 => Some(p.seek(0.0)),
             _ => None,
         }
     };
     match restart_here {
-        Some(true) => return,
+        Some(true) => {
+            *state.resume_at.lock().unwrap() = None;
+            return;
+        }
         Some(false) => {
             let _ = restart_locked(state, Some(0.0));
             return;
@@ -1271,6 +1318,7 @@ fn status(state: State<'_, AppState>) -> StatusDto {
     let system_volume = output::system_volume();
     let filter_step = state.filter_step.lock().unwrap().clone();
     let dsd_step = state.dsd_step.lock().unwrap().clone();
+    let resume_at = *state.resume_at.lock().unwrap();
     let Some(player) = player_now(&state) else {
         // A track is starting: the last answer, as waiting for audio (and not finished: what
         // was finished is being replaced).
@@ -1288,10 +1336,11 @@ fn status(state: State<'_, AppState>) -> StatusDto {
             let error = p.source_error().map(UserError::other).or(output_error);
             StatusDto {
                 active: true,
-                position: p.position_secs(),
+                position: resume_at.unwrap_or_else(|| p.position_secs()),
                 duration: p.duration_secs(),
                 // A player whose output failed plays no more: Play is what it offers (and
-                // starts the track anew, see `set_playing`).
+                // starts the track anew, see `set_playing`). One whose output was given back
+                // in a long pause is paused itself, and no error: nothing went wrong.
                 paused: p.is_paused() || failed,
                 finished: p.is_finished(),
                 peak_db: p.output_peak().map(|v| 20.0 * (v.max(1e-9) as f64).log10()),
@@ -1333,12 +1382,14 @@ fn set_paused(state: State<'_, AppState>, paused: bool) {
 enum PlayAction {
     /// Pause it (true) or let it play on (false).
     Pause(bool),
-    /// Its output failed: a new player, playing, where it stopped.
+    /// Its output failed, or was given back in a long pause: a new player, playing, where it
+    /// stopped.
     StartAnew,
 }
 
-fn play_action(play: bool, output_failed: bool) -> PlayAction {
-    if play && output_failed { PlayAction::StartAnew } else { PlayAction::Pause(!play) }
+/// `output_gone`: the player's output failed, or was given back during a long pause.
+fn play_action(play: bool, output_gone: bool) -> PlayAction {
+    if play && output_gone { PlayAction::StartAnew } else { PlayAction::Pause(!play) }
 }
 
 /// Play (`play`) or pause what is loaded. A player whose output failed (the DAC was unplugged,
@@ -1346,19 +1397,21 @@ fn play_action(play: bool, output_failed: bool) -> PlayAction {
 /// output looked up anew by uid (a USB DAC plugged in again is the same output), which clears
 /// the error. When the output is still missing, the player and its error stay as they are;
 /// when it is there and won't start, the reason shows as for a track that couldn't play.
+/// A player whose output was given back during a long pause (see [`PAUSE_RELEASE`]) is
+/// started anew the same way: it has no error to show, only no output any more.
 pub(crate) fn set_playing(state: &AppState, play: bool) {
     let _one = state.play_lock.lock().unwrap();
     {
         let player = state.player.lock().unwrap();
         let Some(p) = player.as_ref() else { return };
-        match play_action(play, p.output_error().is_some()) {
+        match play_action(play, p.output_error().is_some() || p.output_released()) {
             PlayAction::Pause(paused) => return p.set_paused(paused),
             PlayAction::StartAnew => {}
         }
     }
     // (Android only has `log` collected: logcat.)
     #[cfg(target_os = "android")]
-    log::info!("playing again after an output error: starting the track anew where it stopped");
+    log::info!("playing again after an output error or a long pause: starting the track anew where it stopped");
     match restart_with(state, None, Some(false)) {
         Ok(Some(_)) => {
             // The UI fetches what plays (its new signal path) when the revision moves.
@@ -1393,6 +1446,9 @@ fn seek(state: State<'_, AppState>, seconds: f64) {
 /// is already on its way to the device: then the track starts anew at that point.
 pub(crate) fn seek_to(state: &AppState, seconds: f64) {
     let _one = state.play_lock.lock().unwrap();
+    // (A seek done in place is where a player without its output resumes; one that can't be
+    // notes it again: see `restart_with`.)
+    *state.resume_at.lock().unwrap() = None;
     let done = state.player.lock().unwrap().as_ref().map(|p| p.seek(seconds));
     if done == Some(false) {
         let _ = restart_locked(state, Some(seconds));
@@ -1550,13 +1606,27 @@ fn restart_locked(state: &AppState, at: Option<f64>) -> CmdResult<Option<SignalD
 }
 
 /// [`restart_locked`], playing (`Some(false)`) or paused (`Some(true)`) rather than as it was.
+///
+/// A player whose output was given back during a long pause (see [`PAUSE_RELEASE`]) stays
+/// without one until Play: a restart that would leave it paused (new settings, a seek it
+/// couldn't do in place, a step down) starts nothing, so the DAC stays with Android; it only
+/// notes where to start (`resume_at`). Play then starts it there with the settings as they are
+/// by then (`set_playing`).
 fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdResult<Option<SignalDto>> {
     let resume = {
         let player = state.player.lock().unwrap();
-        player.as_ref().map(|p| (at.unwrap_or_else(|| p.position_secs()), paused.unwrap_or_else(|| p.is_paused()), p.is_finished()))
+        player.as_ref().map(|p| (p.position_secs(), paused.unwrap_or_else(|| p.is_paused()), p.is_finished(), p.output_released()))
     };
+    let Some((heard_at, paused, false, released)) = resume else { return Ok(None) };
+    if released && paused {
+        if at.is_some() {
+            *state.resume_at.lock().unwrap() = at;
+        }
+        return Ok(None);
+    }
+    let pos = at.or(*state.resume_at.lock().unwrap()).unwrap_or(heard_at);
     let mut current = state.current.lock().unwrap();
-    let (Some((pos, paused, false)), Some(cur)) = (resume, current.as_mut()) else { return Ok(None) };
+    let Some(cur) = current.as_mut() else { return Ok(None) };
     let device = find_device(&cur.device_uid)?;
     let (settings, dsd_out_note) = dsp_for(state, &device, cur.exclusive, cur.dop);
     // A DSD file may have to switch between DoP and PCM (the EQ and friends need PCM).
@@ -1626,7 +1696,8 @@ fn step_down(state: &AppState) {
                 log::info!("processing load {:?}, buffer {:?}, {} dropouts", p.load(), p.buffer_fill(), p.underruns());
             }
         }
-        if p.is_finished() || !upsampling::should_step_down(p.load(), p.underruns(), heavy, p.buffer_fill()) {
+        // (Nor one whose output was given back in a pause: it processes nothing.)
+        if p.is_finished() || p.output_released() || !upsampling::should_step_down(p.load(), p.underruns(), heavy, p.buffer_fill()) {
             return;
         }
         #[cfg(target_os = "android")]
@@ -1806,12 +1877,33 @@ pub fn run() {
                 let mut ended: Option<std::time::Instant> = None;
                 let mut load_checked = std::time::Instant::now();
                 let mut told = Pulse::default();
+                // Since when what is loaded has sat paused holding its output, and whether it
+                // was asked to let go of it in this pause yet (see PAUSE_RELEASE).
+                let mut paused_since: Option<std::time::Instant> = None;
+                let mut release_asked = false;
                 loop {
                     std::thread::sleep(Duration::from_millis(40));
                     let state = handle.state::<AppState>();
                     if load_checked.elapsed() >= STEP_CHECK_EVERY {
                         load_checked = std::time::Instant::now();
                         step_down(&state);
+                    }
+                    // (Only Android's own USB driver gives its output back.)
+                    if cfg!(target_os = "android") {
+                        match paused_holding(&state) {
+                            Some(true) => {
+                                let since = *paused_since.get_or_insert_with(std::time::Instant::now);
+                                if !release_asked && since.elapsed() >= PAUSE_RELEASE {
+                                    release_asked = release_paused_output(&state).is_some();
+                                }
+                            }
+                            Some(false) => {
+                                paused_since = None;
+                                release_asked = false;
+                            }
+                            // A track is starting: the pause goes on as far as we know.
+                            None => {}
+                        }
                     }
                     follow_queue(&state);
                     if advance(&state) {
@@ -1831,8 +1923,14 @@ pub fn run() {
                     }
                     #[cfg(system_media)]
                     {
-                        let rev = state.now_rev.load(Ordering::Acquire);
-                        let now = state.player.lock().unwrap().as_ref().map(|p| (p.position_secs(), p.is_paused() || p.is_finished()));
+                        let rev = state.media_rev.load(Ordering::Acquire);
+                        let resume_at = *state.resume_at.lock().unwrap();
+                        let now = state
+                            .player
+                            .lock()
+                            .unwrap()
+                            .as_ref()
+                            .map(|p| (resume_at.unwrap_or_else(|| p.position_secs()), p.is_paused() || p.is_finished()));
                         if let Some((position, paused)) = now {
                             media::sync(&handle, rev, position, paused);
                         }
@@ -1977,18 +2075,23 @@ mod tests {
         assert!(AppState::default().dsp.lock().unwrap().is_empty());
     }
 
-    /// Play on a player whose output failed (a DAC pulled out) starts it anew; Pause, and
-    /// Play on a working one, only flip its pause.
+    /// Play on a player whose output failed (a DAC pulled out) or was given back in a long
+    /// pause (`set_playing` passes either as gone) starts it anew; Pause, and Play on a
+    /// working one, only flip its pause.
     #[test]
-    fn play_after_an_output_error_starts_anew() {
+    fn play_after_an_output_error_or_a_long_pause_starts_anew() {
         assert_eq!(play_action(true, true), PlayAction::StartAnew);
         assert_eq!(play_action(true, false), PlayAction::Pause(false));
         assert_eq!(play_action(false, true), PlayAction::Pause(true));
         assert_eq!(play_action(false, false), PlayAction::Pause(true));
-        // Nothing loaded: nothing to do.
+        // Nothing loaded: nothing to do, and nothing waits to resume.
         let state = AppState::default();
         set_playing(&state, true);
         assert!(state.player.lock().unwrap().is_none() && state.advance_error.lock().unwrap().is_none());
+        assert_eq!(paused_holding(&state), Some(false));
+        assert_eq!(release_paused_output(&state), Some(false));
+        assert!(matches!(restart_with(&state, Some(12.0), None), Ok(None)));
+        assert_eq!(*state.resume_at.lock().unwrap(), None);
     }
 
     /// Levelling by album holds while albums play through; a shuffled queue is levelled

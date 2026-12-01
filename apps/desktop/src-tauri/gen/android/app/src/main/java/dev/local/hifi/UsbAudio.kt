@@ -12,7 +12,9 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.ParcelFileDescriptor
 import androidx.core.content.ContextCompat
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -58,14 +60,27 @@ object UsbAudio {
       intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
     }
 
+  /**
+   * The device can play: an AudioStreaming interface (audio class, subclass 2) with an
+   * isochronous OUT endpoint. UsbManager lists every interface and alternate setting with its
+   * endpoints without opening the device. (A microphone's or a MIDI device's streams have none.)
+   */
+  private fun canPlay(d: UsbDevice): Boolean =
+    (0 until d.interfaceCount).map { d.getInterface(it) }.any { i ->
+      i.interfaceClass == UsbConstants.USB_CLASS_AUDIO && i.interfaceSubclass == 2 &&
+        (0 until i.endpointCount).map { i.getEndpoint(it) }.any {
+          it.type == UsbConstants.USB_ENDPOINT_XFER_ISOC && it.direction == UsbConstants.USB_DIR_OUT
+        }
+    }
+
   /** One field of a [list] line: no tabs or line breaks inside. */
   private fun field(s: String?): String = (s ?: "").replace('\t', ' ').replace('\n', ' ').trim()
 
   /**
    * Rust: the attached USB devices with an audio interface, one line each, fields split by tabs:
    * device id (stable while attached), vendor id, product id, 1 if we may open it already
-   * (else 0), product name, manufacturer name, version (bcdDevice, "1.04"). Nothing is opened
-   * to list them, and no dialog is shown.
+   * (else 0), product name, manufacturer name, version (bcdDevice, "1.04"), 1 if it can play
+   * ([canPlay], else 0). Nothing is opened to list them, and no dialog is shown.
    */
   @JvmStatic
   fun list(ctx: Context): Array<String> {
@@ -74,7 +89,8 @@ object UsbAudio {
     val m = manager(app) ?: return emptyArray()
     return m.deviceList.values.filter(::isAudio).map { d ->
       val permitted = if (m.hasPermission(d)) 1 else 0
-      "${d.deviceId}\t${d.vendorId}\t${d.productId}\t$permitted\t${field(d.productName)}\t${field(d.manufacturerName)}\t${field(d.version)}"
+      val playback = if (canPlay(d)) 1 else 0
+      "${d.deviceId}\t${d.vendorId}\t${d.productId}\t$permitted\t${field(d.productName)}\t${field(d.manufacturerName)}\t${field(d.version)}\t$playback"
     }.toTypedArray()
   }
 
@@ -115,8 +131,14 @@ object UsbAudio {
   }
 
   /**
-   * Rust: open the device and keep the connection until [close]. Returns the connection's file
-   * descriptor (Rust duplicates it), or -1 without permission or when it couldn't be opened.
+   * Rust: open the device and keep the connection until [close]. Returns a duplicate of the
+   * connection's file descriptor, which Rust owns (and closes) from then on, or -1 without
+   * permission or when it couldn't be opened.
+   *
+   * Duplicated here, under [lock], before the connection goes into [connections] (where a
+   * detach finds it to close it, see [close]): so the duplicate is always of the open device.
+   * Rust duplicating the returned number itself, after this returned, could pick up a number a
+   * detach had closed meanwhile and the system had reused for another file.
    */
   @JvmStatic
   fun open(ctx: Context, deviceId: Int): Int {
@@ -126,8 +148,14 @@ object UsbAudio {
     synchronized(lock) {
       connections.remove(deviceId)?.close()
       val c = m.openDevice(device) ?: return -1
+      val fd = try {
+        ParcelFileDescriptor.fromFd(c.fileDescriptor).detachFd()
+      } catch (_: IOException) {
+        c.close()
+        return -1
+      }
       connections[deviceId] = c
-      return c.fileDescriptor
+      return fd
     }
   }
 
