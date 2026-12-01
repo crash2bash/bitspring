@@ -91,6 +91,8 @@ for (const look of ["glass", "classic"]) {
   });
   await page.addInitScript((l) => localStorage.setItem("look", JSON.stringify(l)), look);
   const tab = (name) => page.getByRole("button", { name, exact: true }).first().click();
+  // (a phone's tab bar uses short names: "Player" for Now Playing)
+  const player = phone ? "Player" : "Now Playing";
   const shot = async (screen, wait = 1500) => {
     if (!phone) await page.mouse.move(1, device.size.height - 5);
     await page.waitForTimeout(wait);
@@ -116,7 +118,7 @@ for (const look of ["glass", "classic"]) {
   // The mock starts with the equalizer on: its screen, and the player showing the processing.
   await tab("Equalizer");
   await shot("eq");
-  await tab("Now Playing");
+  await tab(player);
   // A phone shows the readout in its Signal view (the cover view has only the one-line strip):
   // the site's bit-perfect / processing switch is about the signal path, so show that.
   if (phone) await page.getByRole("tab", { name: "Signal", exact: true }).click();
@@ -125,7 +127,7 @@ for (const look of ["glass", "classic"]) {
   // Equalizer off: bit-perfect.
   await tab("Equalizer");
   await page.getByRole("switch").first().evaluate((el) => el.click());
-  await tab("Now Playing");
+  await tab(player);
   await shot("player", 4000);
 
   await tab("Library");
