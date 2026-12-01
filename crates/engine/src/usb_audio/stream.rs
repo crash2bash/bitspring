@@ -284,7 +284,7 @@ fn is_stall(e: &UsbAudioError) -> bool {
 
 /// Ok(Some) on success, Ok(None) for a request the device refused or failed, Err only when the
 /// device is gone: for queries we can do without.
-fn soft<R>(r: Result<R, UsbAudioError>) -> Result<Option<R>, UsbAudioError> {
+pub(super) fn soft<R>(r: Result<R, UsbAudioError>) -> Result<Option<R>, UsbAudioError> {
     match r {
         Ok(v) => Ok(Some(v)),
         Err(UsbAudioError::DeviceGone) => Err(UsbAudioError::DeviceGone),
@@ -300,8 +300,9 @@ fn soft<R>(r: Result<R, UsbAudioError>) -> Result<Option<R>, UsbAudioError> {
 // ---------------------------------------------------------------------------------------------
 
 /// The transport and the interfaces held, shared by the `UsbDac` and its stream's thread:
-/// whichever goes last gives the DAC back.
-struct Shared<T: Transport> {
+/// whichever goes last gives the DAC back. (A [`super::Volume`] only holds a weak reference:
+/// it never keeps the DAC from Android.)
+pub(super) struct Shared<T: Transport> {
     t: T,
     control_interface: u8,
     /// Interfaces we claimed, in order.
@@ -317,6 +318,9 @@ struct Shared<T: Transport> {
     /// What the last stream started on this handle ran, to tell whether the next one makes
     /// the DAC lock to something new (see [`LEAD_IN_MS`]). Only the starting side touches it.
     last_stream: Mutex<Option<StreamKey>>,
+    /// The DAC's volume levels as our driver first found them, given back with the DAC if they
+    /// were changed through us (see [`super::volume::give_back_levels`]).
+    pub(super) volume_found: Mutex<Vec<super::volume::Found>>,
 }
 
 /// What a DAC locks to: a new one of these may mute it for a moment.
@@ -344,6 +348,11 @@ impl<T: Transport> Shared<T> {
     /// that is gone fails it with ENODEV ([`UsbAudioError::DeviceGone`]); anything else
     /// (an answer, or another failure) means the stream was interrupted under a device that is
     /// still there.
+    /// The device was found unplugged.
+    pub(super) fn is_gone(&self) -> bool {
+        self.gone.load(Ordering::Acquire)
+    }
+
     fn shutdown_cause(&self) -> UsbAudioError {
         match self.control_in(get_configuration()) {
             Err(UsbAudioError::DeviceGone) => UsbAudioError::DeviceGone,
@@ -360,14 +369,14 @@ impl<T: Transport> Shared<T> {
         }
     }
 
-    fn control_in(&self, req: ControlRequest) -> Result<Vec<u8>, UsbAudioError> {
+    pub(super) fn control_in(&self, req: ControlRequest) -> Result<Vec<u8>, UsbAudioError> {
         let mut buf = vec![0; usize::from(req.length())];
         let n = self.note(self.t.control(&req, &mut buf, CONTROL_TIMEOUT_MS))?;
         buf.truncate(n);
         Ok(buf)
     }
 
-    fn control_out(&self, req: ControlRequest) -> Result<(), UsbAudioError> {
+    pub(super) fn control_out(&self, req: ControlRequest) -> Result<(), UsbAudioError> {
         self.note(self.t.control(&req, &mut [], CONTROL_TIMEOUT_MS)).map(|_| ())
     }
 
@@ -377,8 +386,8 @@ impl<T: Transport> Shared<T> {
 }
 
 impl<T: Transport> Drop for Shared<T> {
-    /// Give the DAC back to Android: release every interface, then let snd-usb-audio bind
-    /// again. It probes on the AudioControl interface and claims the streaming ones itself
+    /// Give the DAC back to Android: put its volume back as we found it (if we changed it),
+    /// release every interface, then let snd-usb-audio bind again. It probes on the AudioControl interface and claims the streaming ones itself
     /// (`usb_audio_probe` → `snd_usb_create_streams`), so all must be free first and the
     /// AudioControl one goes first; the others then answer EBUSY (already bound), which is
     /// fine.
@@ -387,6 +396,8 @@ impl<T: Transport> Drop for Shared<T> {
     /// flush on suspend), and on a device that really is unplugged these just fail with
     /// ENODEV, which is harmless (so it is only logged at debug level then).
     fn drop(&mut self) {
+        // (Before the interfaces go: requests only reach interfaces we hold.)
+        super::volume::give_back_levels(self);
         let gone = self.gone.load(Ordering::Acquire);
         for &i in self.claimed.iter().rev() {
             if let Err(e) = self.t.release_interface(i) {
@@ -456,11 +467,14 @@ pub fn reattach_orphan_fd(fd: std::os::fd::OwnedFd) -> Result<bool, UsbAudioErro
 
 /// A USB DAC taken from the kernel's driver, ready to play.
 pub struct UsbDac<T: Transport> {
-    shared: Arc<Shared<T>>,
+    pub(super) shared: Arc<Shared<T>>,
     device: UsbAudioDevice,
-    function: AudioFunction,
+    pub(super) function: AudioFunction,
     speed: UsbSpeed,
     rates: OnceLock<Vec<FreqRange>>,
+    /// The volume control found for each input terminal's path (by terminal id), or None for
+    /// none: asked once (see [`UsbDac::volume`]).
+    pub(super) volumes: Mutex<Vec<(u8, Option<super::volume::Spec>)>>,
 }
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
@@ -490,6 +504,7 @@ impl<T: Transport> UsbDac<T> {
             stale: AtomicBool::new(false),
             streaming: AtomicBool::new(false),
             last_stream: Mutex::new(None),
+            volume_found: Mutex::new(Vec::new()),
         };
         let active = soft(shared.control_in(get_configuration()))?.and_then(|a| a.first().copied());
         let function = pick_function(&device, active).ok_or(UsbAudioError::NoPlayback)?.clone();
@@ -532,7 +547,7 @@ impl<T: Transport> UsbDac<T> {
             function.uac,
             shared.claimed
         );
-        Ok(Self { shared: Arc::new(shared), device, function, speed, rates: OnceLock::new() })
+        Ok(Self { shared: Arc::new(shared), device, function, speed, rates: OnceLock::new(), volumes: Mutex::new(Vec::new()) })
     }
 
     pub fn device(&self) -> &UsbAudioDevice {
@@ -1510,16 +1525,18 @@ fn finish<T: Transport>(
     control.running.store(false, Ordering::Release);
 }
 
+/// The fake device, which [`super::volume`]'s tests use too.
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::fixtures;
     use super::super::usbfs::iso_descs;
+    use super::super::VolumeRange;
     use super::*;
     use std::collections::{HashSet, VecDeque};
     use std::sync::{Mutex, MutexGuard};
 
     #[derive(Debug, Clone, PartialEq, Eq)]
-    enum Ev {
+    pub(in crate::usb_audio) enum Ev {
         /// bmRequestType, bRequest, wValue, wIndex, OUT bytes.
         Control(u8, u8, u16, u16, Vec<u8>),
         Claim(u8),
@@ -1537,11 +1554,67 @@ mod tests {
         valid: bool,
     }
 
+    /// A feature unit's volume control (both UAC versions: the request decides which answers).
+    #[derive(Debug, Clone, Default)]
+    pub(in crate::usb_audio) struct Unit {
+        pub(in crate::usb_audio) id: u8,
+        /// CUR of each channel that has a volume, (channel, raw); requests to others stall.
+        pub(in crate::usb_audio) cur: Vec<(u8, i16)>,
+        /// UAC 1.0 GET_MIN / GET_MAX / GET_RES answers; None stalls.
+        pub(in crate::usb_audio) min: Option<i16>,
+        pub(in crate::usb_audio) max: Option<i16>,
+        pub(in crate::usb_audio) res: Option<i16>,
+        /// The UAC 2.0 GET RANGE answer's subranges (the same for every channel).
+        pub(in crate::usb_audio) ranges: Vec<VolumeRange>,
+        /// Every volume request stalls.
+        pub(in crate::usb_audio) stall: bool,
+    }
+
+    impl Unit {
+        /// A volume request (control selector 2) to this unit.
+        fn request(&mut self, req: &ControlRequest, data: &mut [u8]) -> Result<usize, UsbAudioError> {
+            let channel = req.value as u8;
+            let cur = self.cur.iter().position(|c| c.0 == channel);
+            if self.stall || cur.is_none() {
+                return Err(STALL_ERR);
+            }
+            let cur = cur.unwrap();
+            let some = |data: &mut [u8], v: Option<i16>| v.map_or(Err(STALL_ERR), |v| answer(data, &v.to_le_bytes()));
+            match (req.request_type, req.request) {
+                // GET CUR (UAC 2.0) / GET_CUR (UAC 1.0)
+                (0xA1, 0x01 | 0x81) => answer(data, &self.cur[cur].1.to_le_bytes()),
+                // SET CUR, both
+                (0x21, 0x01) if req.out_bytes().len() == 2 => {
+                    self.cur[cur].1 = i16::from_le_bytes([req.out_bytes()[0], req.out_bytes()[1]]);
+                    Ok(0)
+                }
+                (0xA1, 0x82) => some(data, self.min),
+                (0xA1, 0x83) => some(data, self.max),
+                (0xA1, 0x84) => some(data, self.res),
+                // GET RANGE
+                (0xA1, 0x02) if !self.ranges.is_empty() => {
+                    let mut b = (self.ranges.len() as u16).to_le_bytes().to_vec();
+                    for r in &self.ranges {
+                        b.extend(r.min.to_le_bytes());
+                        b.extend(r.max.to_le_bytes());
+                        b.extend(r.res.to_le_bytes());
+                    }
+                    answer(data, &b)
+                }
+                _ => Err(STALL_ERR),
+            }
+        }
+    }
+
     /// A pretend DAC: answers class requests from a small model, records what was asked, and
     /// "plays" URBs the moment they are reaped.
     #[derive(Default)]
-    struct State {
-        events: Vec<Ev>,
+    pub(in crate::usb_audio) struct State {
+        pub(in crate::usb_audio) events: Vec<Ev>,
+        /// Feature units with a volume control.
+        pub(in crate::usb_audio) units: Vec<Unit>,
+        /// Control requests tried after the device went (not in `events`).
+        pub(in crate::usb_audio) gone_controls: u32,
         clocks: Vec<Clock>,
         /// (selector id, pin)
         selectors: Vec<(u8, u8)>,
@@ -1572,7 +1645,7 @@ mod tests {
         /// Every n-th URB's first packet comes back late (-EXDEV).
         exdev_every: usize,
         gone_after: Option<usize>,
-        gone: bool,
+        pub(in crate::usb_audio) gone: bool,
         /// After this many URBs reaped, every URB completes with -ESHUTDOWN while the device
         /// stays and answers control requests: the host controller flushed the endpoints, as
         /// on system suspend.
@@ -1591,21 +1664,21 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct Fake(Arc<Mutex<State>>);
+    pub(in crate::usb_audio) struct Fake(Arc<Mutex<State>>);
 
     impl Fake {
-        fn with(f: impl FnOnce(&mut State)) -> Self {
+        pub(in crate::usb_audio) fn with(f: impl FnOnce(&mut State)) -> Self {
             let fake = Self::default();
             f(&mut fake.st());
             fake
         }
-        fn st(&self) -> MutexGuard<'_, State> {
+        pub(in crate::usb_audio) fn st(&self) -> MutexGuard<'_, State> {
             self.0.lock().unwrap()
         }
-        fn events(&self) -> Vec<Ev> {
+        pub(in crate::usb_audio) fn events(&self) -> Vec<Ev> {
             self.st().events.clone()
         }
-        fn clear(&self) {
+        pub(in crate::usb_audio) fn clear(&self) {
             self.st().events.clear();
         }
     }
@@ -1616,17 +1689,22 @@ mod tests {
         Ok(n)
     }
 
-    const STALL_ERR: UsbAudioError = UsbAudioError::Io { op: "control transfer", errno: errno::EPIPE };
+    pub(in crate::usb_audio) const STALL_ERR: UsbAudioError = UsbAudioError::Io { op: "control transfer", errno: errno::EPIPE };
 
     impl Transport for Fake {
         fn control(&self, req: &ControlRequest, data: &mut [u8], _timeout_ms: u32) -> Result<usize, UsbAudioError> {
             let mut s = self.st();
             if s.gone {
+                s.gone_controls += 1;
                 return Err(UsbAudioError::DeviceGone);
             }
             s.events.push(Ev::Control(req.request_type, req.request, req.value, req.index, req.out_bytes().to_vec()));
             let entity = (req.index >> 8) as u8;
             let control = (req.value >> 8) as u8;
+            let to_interface = matches!(req.request_type, 0x21 | 0xA1);
+            if let Some(u) = s.units.iter_mut().find(|u| u.id == entity).filter(|_| to_interface && control == 0x02) {
+                return u.request(req, data);
+            }
             let selector = s.selectors.iter().position(|x| x.0 == entity);
             let clock = s.clocks.iter().position(|c| c.id == entity);
             let le32 = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], *b.get(3).unwrap_or(&0)]);
@@ -1826,35 +1904,35 @@ mod tests {
 
     const Q7_RATES: [u32; 10] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000, 705_600, 768_000];
 
-    fn exact(rates: &[u32]) -> Vec<FreqRange> {
+    pub(in crate::usb_audio) fn exact(rates: &[u32]) -> Vec<FreqRange> {
         rates.iter().map(|&r| FreqRange { min: r, max: r, res: 0 }).collect()
     }
 
     /// The Q7 at 44.1 kHz; its feedback asks for `fb` (16.16 per microframe).
-    fn q7_fake(fb: u32) -> Fake {
+    pub(in crate::usb_audio) fn q7_fake(fb: u32) -> Fake {
         Fake::with(|s| {
             s.clocks = vec![Clock { id: 0x29, rate: 44_100, ranges: exact(&Q7_RATES), valid: true }];
             s.feedback = fb.to_le_bytes().to_vec();
         })
     }
 
-    fn open(fake: &Fake, raw: &[u8], speed: UsbSpeed) -> UsbDac<Fake> {
+    pub(in crate::usb_audio) fn open(fake: &Fake, raw: &[u8], speed: UsbSpeed) -> UsbDac<Fake> {
         UsbDac::with_transport(fake.clone(), raw, Some(speed)).unwrap()
     }
 
-    fn silence() -> Render {
+    pub(in crate::usb_audio) fn silence() -> Render {
         Box::new(|data, _, _| data.fill(0))
     }
 
-    type Errors = Arc<Mutex<Vec<UsbAudioError>>>;
+    pub(in crate::usb_audio) type Errors = Arc<Mutex<Vec<UsbAudioError>>>;
 
-    fn errors() -> (Errors, OnError) {
+    pub(in crate::usb_audio) fn errors() -> (Errors, OnError) {
         let errors = Errors::default();
         let e = errors.clone();
         (errors, Box::new(move |err| e.lock().unwrap().push(err)))
     }
 
-    fn want(rate: u32, source_bits: u32) -> Want {
+    pub(in crate::usb_audio) fn want(rate: u32, source_bits: u32) -> Want {
         Want { rate, source_bits, dop: false }
     }
 
@@ -1867,7 +1945,7 @@ mod tests {
     }
 
     /// Requests matching (bmRequestType, bRequest, wValue, wIndex), with their OUT bytes.
-    fn requests(events: &[Ev], rt: u8, req: u8, value: u16, index: u16) -> Vec<Vec<u8>> {
+    pub(in crate::usb_audio) fn requests(events: &[Ev], rt: u8, req: u8, value: u16, index: u16) -> Vec<Vec<u8>> {
         events
             .iter()
             .filter_map(|e| match e {

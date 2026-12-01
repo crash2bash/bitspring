@@ -10,7 +10,9 @@
 //!   playback stops (see [`IDLE_RELEASE`]), and during a long pause ([`Player::release_output`]).
 //!   A DAC a crashed run of the app left without its kernel driver is given back at start-up
 //!   ([`give_back_orphans`]). Whatever keeps our driver from opening the DAC
-//!   falls back to the paths below, so no phone plays worse than before it.
+//!   falls back to the paths below, so no phone plays worse than before it. Android's volume
+//!   keys don't reach a DAC we hold: a DAC with a volume of its own (a feature unit) gets them
+//!   instead, through the media session (see [`hardware_volume`]).
 //! - **Bit-perfect mixer** (Android 14+, USB DACs): Android can hand a USB device to one app
 //!   unmixed — `AudioManager.setPreferredMixerAttributes` with a *bit-perfect* mixer. We pick
 //!   one at the track's rate in the DAC's own integer format, open an AAudio stream in exactly
@@ -40,8 +42,8 @@ use crate::decode::Track;
 use crate::output::{self, OutBuf, OutFormat, PlayOptions, Playback, SignalPath, StreamFormat, Transport};
 use crate::rate::RateRange;
 use crate::usb_audio::listing::{self, Caps, Known, Memory, UsbEntry, direct_id};
-use crate::usb_audio::requests::rate_ranges;
-use crate::usb_audio::{Fill, OnError, Render, UsbAudioError, UsbDac, UsbStream, Usbfs, Want};
+use crate::usb_audio::requests::{rate_ranges, volume_to_db};
+use crate::usb_audio::{Fill, OnError, Render, StreamInfo, UsbAudioError, UsbDac, UsbStream, Usbfs, Volume, Want};
 
 // android.media constants (AudioDeviceInfo.TYPE_*, AudioFormat.ENCODING_*, …).
 const GET_DEVICES_OUTPUTS: i32 = 2;
@@ -244,6 +246,8 @@ pub const IDLE_RELEASE: Duration = Duration::from_secs(5);
 const ANDROID_BACK: Duration = Duration::from_secs(2);
 /// How often a stream on our driver logs its counters.
 const STATS_EVERY: Duration = Duration::from_secs(10);
+/// A volume level set is written out this long after the first change (see [`save_volume_soon`]).
+const VOLUME_SAVE_AFTER: Duration = Duration::from_secs(2);
 
 /// Our Kotlin `UsbAudio`, through the app's class loader (a native thread's default one can't
 /// see app classes).
@@ -351,6 +355,21 @@ fn usb_streaming(on: bool) {
     }
 }
 
+/// Tell Kotlin the DAC's own volume now, in percent, or that there is none (None): the media
+/// session then has the volume keys and the system's volume panel drive it, or gives them back
+/// to Android's own volume (PlaybackService.hardwareVolume).
+fn tell_volume(percent: Option<u32>) {
+    let v = percent.map_or(-1, |p| p.min(100) as i32);
+    let r = with_env(|env, ctx| {
+        let class = usb_class(env, ctx)?;
+        env.call_static_method(&class, "hardwareVolume", "(Landroid/content/Context;I)V", &[JValue::Object(ctx), JValue::Int(v)])?;
+        Ok(())
+    });
+    if let Err(e) = r {
+        log::warn!("USB direct: telling the app the DAC's volume: {e:#}");
+    }
+}
+
 /// Kotlin closes its connection to `usb_id` (ours, the duplicate, closes with the `UsbDac`).
 fn usb_close(usb_id: i32) {
     let r = with_env(|env, ctx| {
@@ -375,11 +394,24 @@ struct Held {
     parked: u64,
 }
 
-/// A playback on our driver, for telling it the DAC was unplugged.
+/// A playback on our driver, for telling it the DAC was unplugged, and for the DAC's own volume.
 struct Live {
     usb_id: i32,
+    /// The output's uid, which the app's volume commands name it by.
+    uid: String,
     failure: Arc<Mutex<Option<UserError>>>,
     unplugged: Arc<AtomicBool>,
+    /// The DAC's own volume on this playback's path, if it has one. Taken away when the DAC
+    /// stops being this playback's (unplugged, given back during a pause, the player dropped).
+    volume: Option<LiveVolume>,
+}
+
+/// The DAC's own volume on a playback of our driver.
+struct LiveVolume {
+    /// It never keeps the DAC from Android (see [`Volume`]).
+    handle: Volume<Usbfs>,
+    /// The DAC model ([`UsbEntry::model_key`]) the level the user sets is remembered under.
+    model: String,
 }
 
 #[derive(Default)]
@@ -408,6 +440,22 @@ impl UsbState {
     /// The DACs we hold or play on.
     fn ours(&self) -> HashSet<i32> {
         self.held.iter().map(|h| h.usb_id).chain(self.live.iter().map(|l| l.usb_id)).collect()
+    }
+
+    /// A playback on our driver has the DAC's own volume.
+    fn has_volume(&self) -> bool {
+        self.live.iter().any(|l| l.volume.is_some())
+    }
+
+    /// The DAC's own volume of the newest playback on our driver that has one (on output
+    /// `uid`, if given), and the model it is remembered under.
+    fn volume_of(&self, uid: Option<&str>) -> Option<(Volume<Usbfs>, String)> {
+        self.live
+            .iter()
+            .rev()
+            .filter(|l| uid.is_none_or(|u| l.uid == u))
+            .find_map(|l| l.volume.as_ref())
+            .map(|v| (v.handle.clone(), v.model.clone()))
     }
 }
 
@@ -502,22 +550,29 @@ pub extern "system" fn Java_dev_local_hifi_UsbAudio_nativeUsbChanged(_env: JNIEn
 
 fn usb_changed(usb_id: i32, attached: bool) {
     log::info!("USB direct: USB device {usb_id} {}", if attached { "attached" } else { "detached" });
-    let held = {
+    let (held, volume_gone) = {
         let mut u = usb_state();
         u.refused.remove(&usb_id);
         if attached {
-            None
+            (None, false)
         } else {
             u.known.remove(&usb_id);
             u.orphan_checked.remove(&usb_id);
             u.unpaired_since.remove(&usb_id);
-            for l in u.live.iter().chain(u.released.iter()).filter(|l| l.usb_id == usb_id) {
+            let mut had_volume = false;
+            let st = &mut *u;
+            for l in st.live.iter_mut().chain(st.released.iter_mut()).filter(|l| l.usb_id == usb_id) {
                 l.failure.lock().unwrap().get_or_insert(UserError::DeviceUnplugged);
                 l.unplugged.store(true, Ordering::Release);
+                had_volume |= l.volume.take().is_some();
             }
-            if u.held.as_ref().is_some_and(|h| h.usb_id == usb_id) { u.held.take() } else { None }
+            let held = if u.held.as_ref().is_some_and(|h| h.usb_id == usb_id) { u.held.take() } else { None };
+            (held, had_volume && !u.has_volume())
         }
     };
+    if volume_gone {
+        tell_volume(None);
+    }
     if let Some(h) = held {
         release(h.usb_id, h.dac);
     }
@@ -1024,7 +1079,7 @@ fn start_direct(device: &Device, info: &DeviceInfo, usb: &UsbEntry, track: &Arc<
             }
         }
     };
-    match play_direct(device, &name, usb_id, &dac, track, opts) {
+    match play_direct(device, &name, usb, &info.uid, &dac, track, opts) {
         Ok(mut p) => {
             if let Out::Usb(u) = &mut p.out {
                 u.dac = Some(dac);
@@ -1046,7 +1101,16 @@ fn start_direct(device: &Device, info: &DeviceInfo, usb: &UsbEntry, track: &Arc<
 
 /// Plan the playback for what the DAC plays and start a stream on it. The returned player
 /// has no DAC yet: the caller puts it in.
-fn play_direct(device: &Device, name: &str, usb_id: i32, dac: &UsbDac<Usbfs>, track: &Arc<Track>, opts: &PlayOptions) -> Result<Player, Direct> {
+fn play_direct(
+    device: &Device,
+    name: &str,
+    usb: &UsbEntry,
+    uid: &str,
+    dac: &UsbDac<Usbfs>,
+    track: &Arc<Track>,
+    opts: &PlayOptions,
+) -> Result<Player, Direct> {
+    let usb_id = usb.usb_id;
     let tell = |e: anyhow::Error| Direct::Tell(e);
     let ranges = dac.rates().map_err(|e| match e {
         UsbAudioError::DeviceGone => Direct::Tell(UserError::DeviceUnplugged.into()),
@@ -1139,12 +1203,23 @@ fn play_direct(device: &Device, name: &str, usb_id: i32, dac: &UsbDac<Usbfs>, tr
         non_mixable: true,
     };
     let path = output::signal_path(track, &opts_eff, &plan, rate as f64, Some(physical), format, true, Transport::Usb);
+    let volume = dac_volume(dac, &si, name, &usb.model_key());
     let slot = Arc::new(StreamSlot { stream: Mutex::new(Some(stream)), stopped: Condvar::new() });
     watch_stats(slot.clone());
     // (Matched by the one in UsbOut::stop, which the player's drop always runs.)
     usb_streaming(true);
     let unplugged = Arc::new(AtomicBool::new(false));
-    usb_state().live.push(Live { usb_id, failure: failure.clone(), unplugged: unplugged.clone() });
+    let level = volume.as_ref().map(|v| v.1);
+    usb_state().live.push(Live {
+        usb_id,
+        uid: uid.to_string(),
+        failure: failure.clone(),
+        unplugged: unplugged.clone(),
+        volume: volume.map(|v| v.0),
+    });
+    if level.is_some() {
+        tell_volume(level);
+    }
     Ok(Player {
         device: device.clone(),
         out: Out::Usb(UsbOut { usb_id, dac: None, stream: slot }),
@@ -1154,6 +1229,135 @@ fn play_direct(device: &Device, name: &str, usb_id: i32, dac: &UsbDac<Usbfs>, tr
         released: false,
         path,
     })
+}
+
+/// The DAC's own volume on the path of the stream just started (see
+/// [`crate::usb_audio::volume`]), with its level in percent. If the user has set a level for
+/// this DAC model through the app before, the DAC is set to it; otherwise its level is left as
+/// it is. None when the DAC has no volume of its own there (the samples are never touched
+/// either way).
+fn dac_volume(dac: &UsbDac<Usbfs>, si: &StreamInfo, name: &str, model: &str) -> Option<(LiveVolume, u32)> {
+    let handle = match dac.volume(si.interface, si.alt_setting) {
+        Ok(Some(h)) => h,
+        Ok(None) => {
+            log::info!("USB direct: {name} has no volume of its own on this path: its level stays as it is");
+            return None;
+        }
+        Err(e) => {
+            log::warn!("USB direct: looking for {name}'s own volume: {e}");
+            return None;
+        }
+    };
+    let remembered = usb_state().memory.volume(model);
+    let level = match remembered {
+        Some(p) => {
+            // (Only when it differs: most tracks start with the DAC already there.)
+            if handle.raw().ok() != Some(handle.scale().raw(p))
+                && let Err(e) = handle.set(p)
+            {
+                log::warn!("USB direct: setting {name}'s own volume to {p} %: {e}");
+            }
+            p
+        }
+        None => match handle.get() {
+            Ok(p) => p,
+            Err(e) => {
+                log::warn!("USB direct: reading {name}'s own volume: {e}");
+                return None;
+            }
+        },
+    };
+    let db = volume_to_db(handle.scale().raw(level)).map_or("silence".to_string(), |d| format!("{d:.1} dB"));
+    log::info!(
+        "USB direct: {name}'s own volume at {level} % ({db}){}",
+        if remembered.is_some() { ", as last set for it" } else { ", as found" }
+    );
+    Some((LiveVolume { handle, model: model.to_string() }, level))
+}
+
+/// Write the remembered volume levels out a moment after the last change (a held volume key
+/// changes the level many times a second), and at the end of a playback.
+fn save_volume_soon() {
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    if PENDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("usb-volume-save".into()).spawn(|| {
+        std::thread::sleep(VOLUME_SAVE_AFTER);
+        PENDING.store(false, Ordering::Release);
+        usb_state().memory.save();
+    });
+    if spawned.is_err() {
+        PENDING.store(false, Ordering::Release);
+        usb_state().memory.save();
+    }
+}
+
+/// Set the DAC's own volume of the newest playback on our driver that has one (on output `uid`,
+/// if given) to `percent`, and remember it for the DAC model. The handle set, or None when
+/// there is none or the DAC refused.
+fn set_volume(uid: Option<&str>, percent: u32) -> Option<Volume<Usbfs>> {
+    let percent = percent.min(100);
+    let (handle, model) = usb_state().volume_of(uid)?;
+    if let Err(e) = handle.set(percent) {
+        log::warn!("USB direct: setting the DAC's own volume to {percent} %: {e}");
+        return None;
+    }
+    if usb_state().memory.set_volume(&model, percent) {
+        save_volume_soon();
+    }
+    Some(handle)
+}
+
+/// The DAC's own volume, 0…100, of output `uid` while our driver plays on it. None for any
+/// other output, and for a DAC without a volume of its own.
+pub fn hardware_volume(uid: &str) -> Option<u32> {
+    let (handle, _) = usb_state().volume_of(Some(uid))?;
+    handle.get().inspect_err(|e| log::debug!("USB direct: reading the DAC's own volume: {e}")).ok()
+}
+
+/// Set the DAC's own volume of output `uid` (see [`hardware_volume`]) from the app; the media
+/// session follows. False when there is none.
+pub fn set_hardware_volume(uid: &str, percent: u32) -> bool {
+    let Some(handle) = set_volume(Some(uid), percent) else { return false };
+    tell_volume(Some(handle.get().unwrap_or(percent.min(100))));
+    true
+}
+
+/// The latest level the media session asked for (the volume keys, the system's volume panel),
+/// and whether a thread is applying it: the requests are applied in turn, the last one winning,
+/// off Android's main thread (each is a control transfer to the DAC).
+static SYSTEM_VOLUME: Mutex<(Option<u32>, bool)> = Mutex::new((None, false));
+
+/// PlaybackService: the volume keys or the system's volume panel set the DAC's own volume to
+/// `percent`. (Not told back: the session already shows it.)
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeSetVolume(_env: JNIEnv, _class: JClass, percent: jint) {
+    let mut g = SYSTEM_VOLUME.lock().unwrap_or_else(|p| p.into_inner());
+    g.0 = Some(percent.clamp(0, 100) as u32);
+    if g.1 {
+        return;
+    }
+    g.1 = true;
+    let spawned = std::thread::Builder::new().name("usb-volume".into()).spawn(|| {
+        loop {
+            let next = {
+                let mut g = SYSTEM_VOLUME.lock().unwrap_or_else(|p| p.into_inner());
+                match g.0.take() {
+                    Some(p) => p,
+                    None => {
+                        g.1 = false;
+                        return;
+                    }
+                }
+            };
+            set_volume(None, next);
+        }
+    });
+    if let Err(e) = spawned {
+        g.1 = false;
+        log::warn!("USB direct: no thread for the volume ({e})");
+    }
 }
 
 impl Player {
@@ -1337,12 +1541,19 @@ impl Player {
         }
         // (Paused already, as the caller saw it: nothing sounds, so nothing to fade.)
         self.io.playback.set_paused(true);
-        {
+        let volume_gone = {
             let mut st = usb_state();
+            let mut had_volume = false;
             if let Some(i) = st.live.iter().position(|l| Arc::ptr_eq(&l.failure, &self.failure)) {
-                let l = st.live.remove(i);
+                let mut l = st.live.remove(i);
+                had_volume = l.volume.take().is_some();
                 st.released.push(l);
             }
+            st.memory.save();
+            had_volume && !st.has_volume()
+        };
+        if volume_gone {
+            tell_volume(None);
         }
         log::info!("USB direct: paused a long while: the stream stops, the DAC goes back to Android in {} s", IDLE_RELEASE.as_secs());
         u.stop();
@@ -1382,10 +1593,18 @@ impl Drop for Player {
                 // Then the stream closes (its field drops first), then `io` joins the render thread.
             }
             Out::Usb(u) => {
-                {
+                let volume_gone = {
                     let mut st = usb_state();
+                    let had_volume = st.live.iter().any(|l| Arc::ptr_eq(&l.failure, &self.failure) && l.volume.is_some());
                     st.live.retain(|l| !Arc::ptr_eq(&l.failure, &self.failure));
                     st.released.retain(|l| !Arc::ptr_eq(&l.failure, &self.failure));
+                    st.memory.save();
+                    had_volume && !st.has_volume()
+                };
+                // (The next track's stream, if one follows, tells it again: the app waits a
+                // moment before giving the keys back to Android's volume.)
+                if volume_gone {
+                    tell_volume(None);
                 }
                 // The stream stops here, before `io` drops (after a release it is gone
                 // already, and the DAC parked: nothing left to do).

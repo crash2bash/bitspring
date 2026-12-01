@@ -7,7 +7,8 @@
 //! Android still lists it while we hold it (some phones do, others drop it). It also remembers
 //! what our driver learned about a DAC model (its rates, its DoP rates), so the list is right
 //! before the first playback the next time the DAC is plugged in: UAC 2.0 rates can only be
-//! asked of the DAC with its interfaces taken from Android's driver.
+//! asked of the DAC with its interfaces taken from Android's driver. And the level the user
+//! last set the DAC's own volume to through the app (see [`super::volume`]).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -74,8 +75,10 @@ pub struct Known {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Caps {
     /// Stereo PCM rates, as (min, max) in Hz: a single rate has min = max.
+    #[serde(default)]
     pub rates: Vec<(f64, f64)>,
     /// DSD rates it carries as DoP, in Hz.
+    #[serde(default)]
     pub dop: Vec<u32>,
 }
 
@@ -224,12 +227,26 @@ pub fn stable_uid(e: &UsbEntry, attached: &[UsbEntry]) -> String {
     if first.is_none_or(|id| id == e.usb_id) { format!("android:usb:{key}") } else { format!("android:usb:{key}#{}", e.usb_id) }
 }
 
+/// What is remembered of one DAC model: one entry of the file, `{"rates": …, "dop": …,
+/// "volume": 40}`. Files from before the volume have none (and older versions of the app read
+/// this one, ignoring it).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+struct Model {
+    #[serde(flatten)]
+    caps: Caps,
+    /// The level, in percent, the user last set the DAC's own volume to through the app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    volume: Option<u32>,
+}
+
 /// What our driver learned of each DAC model, kept in a small JSON file of the app's.
 #[derive(Debug, Default)]
 pub struct Memory {
     file: Option<PathBuf>,
     loaded: bool,
-    by_model: HashMap<String, Caps>,
+    by_model: HashMap<String, Model>,
+    /// A volume level changed since the file was last written (see [`Memory::save`]).
+    dirty: bool,
 }
 
 impl Memory {
@@ -242,28 +259,62 @@ impl Memory {
     fn load(&mut self) {
         if !self.loaded {
             self.loaded = true;
-            if let Some(m) = self.file.as_deref().and_then(crate::store::load_json::<HashMap<String, Caps>>) {
+            if let Some(m) = self.file.as_deref().and_then(crate::store::load_json::<HashMap<String, Model>>) {
                 self.by_model = m;
             }
         }
     }
 
+    fn write(&mut self) {
+        self.dirty = false;
+        if let Some(f) = &self.file
+            && let Err(e) = crate::store::save_json(f, &self.by_model)
+        {
+            log::warn!("USB direct: can't save {}: {e}", f.display());
+        }
+    }
+
+    /// The model's rates, if our driver ever found them (a model only known for its volume has
+    /// none to show).
     pub fn get(&mut self, model_key: &str) -> Option<Caps> {
         self.load();
-        self.by_model.get(model_key).cloned()
+        self.by_model.get(model_key).map(|m| m.caps.clone()).filter(|c| !c.rates.is_empty())
     }
 
     /// Remember `caps` for `model_key`; written out when they changed.
     pub fn learn(&mut self, model_key: &str, caps: Caps) {
         self.load();
-        if self.by_model.get(model_key) == Some(&caps) {
+        let m = self.by_model.entry(model_key.to_string()).or_default();
+        if m.caps == caps {
             return;
         }
-        self.by_model.insert(model_key.to_string(), caps);
-        if let Some(f) = &self.file
-            && let Err(e) = crate::store::save_json(f, &self.by_model)
-        {
-            log::warn!("USB direct: can't save {}: {e}", f.display());
+        m.caps = caps;
+        self.write();
+    }
+
+    /// The level the user last set the model's own volume to, in percent.
+    pub fn volume(&mut self, model_key: &str) -> Option<u32> {
+        self.load();
+        self.by_model.get(model_key).and_then(|m| m.volume)
+    }
+
+    /// Remember `percent` as the model's volume level. Not written out yet (a held key sets
+    /// it many times a second): [`Memory::save`] does. True if it changed.
+    pub fn set_volume(&mut self, model_key: &str, percent: u32) -> bool {
+        self.load();
+        let m = self.by_model.entry(model_key.to_string()).or_default();
+        if m.volume == Some(percent) {
+            return false;
+        }
+        m.volume = Some(percent);
+        self.dirty = true;
+        true
+    }
+
+    /// Write out a volume level changed since the last write, if any.
+    pub fn save(&mut self) {
+        if self.dirty {
+            self.write();
         }
     }
 }
@@ -452,6 +503,44 @@ mod tests {
         let k = Known { name: None, caps: Some(fresh.clone()) };
         assert_eq!(driver_caps(&replugged, Some(&k), &mut m, false), Some(fresh));
         assert_eq!(caps().rate_ranges().last().map(|r| r.max), Some(768_000.0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The volume level per model: kept apart from the rates, written only by `save`, and a
+    /// file from before it still reads (and keeps its rates).
+    #[test]
+    fn volume_per_model() {
+        let dir = std::env::temp_dir().join(format!("hifi-usb-volume-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("usb-dacs.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        // As the app wrote it before the volume.
+        std::fs::write(&file, r#"{"2972:0047:1.04":{"rates":[[44100.0,44100.0],[768000.0,768000.0]],"dop":[2822400,5644800,11289600]}}"#).unwrap();
+        let q7 = q7(1).model_key();
+        let mut m = Memory::default();
+        m.set_file(file.clone());
+        assert_eq!((m.get(&q7), m.volume(&q7)), (Some(caps()), None));
+
+        assert!(m.set_volume(&q7, 40));
+        assert!(!m.set_volume(&q7, 40), "unchanged");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        assert!(!read().contains("volume"), "not written on every change");
+        m.save();
+        assert!(read().contains(r#""volume":40"#));
+        // Learning the rates again keeps the level, and the level the rates.
+        m.learn(&q7, caps());
+        m.set_volume(&q7, 35);
+        m.save();
+        let mut again = Memory::default();
+        again.set_file(file.clone());
+        assert_eq!((again.get(&q7), again.volume(&q7)), (Some(caps()), Some(35)));
+
+        // A model known only for its volume shows no rates.
+        again.set_volume("1209:0001", 50);
+        again.save();
+        let mut third = Memory::default();
+        third.set_file(file);
+        assert_eq!((third.get("1209:0001"), third.volume("1209:0001")), (None, Some(50)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

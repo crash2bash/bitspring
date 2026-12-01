@@ -729,9 +729,14 @@ fn list_devices(search: Option<bool>) -> CmdResult<Vec<DeviceDto>> {
     Ok(outputs::outputs().map_err(err)?.iter().map(DeviceDto::from).collect())
 }
 
-/// A network player's own volume, 0…100 (None for other outputs and players without one).
+/// An output's own volume, 0…100: a network player's, or (Android) a USB DAC's own while our
+/// USB driver plays on it. None for other outputs and those without one. Local outputs are
+/// never listed for this: the picker asks every second while it is open.
 #[tauri::command(async)]
 fn output_volume(uid: String) -> Option<u32> {
+    if !hifi_engine::net::is_network_uid(&uid) {
+        return outputs::hardware_volume(&uid);
+    }
     match outputs::find(&uid).ok()?? {
         Output::Network(t) if t.has_volume() => t.volume().ok(),
         _ => None,
@@ -740,7 +745,9 @@ fn output_volume(uid: String) -> Option<u32> {
 
 #[tauri::command(async)]
 fn set_output_volume(uid: String, volume: u32) {
-    if let Ok(Some(Output::Network(t))) = outputs::find(&uid) {
+    if !hifi_engine::net::is_network_uid(&uid) {
+        outputs::set_hardware_volume(&uid, volume);
+    } else if let Ok(Some(Output::Network(t))) = outputs::find(&uid) {
         let _ = t.set_volume(volume);
     }
 }

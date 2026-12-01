@@ -44,18 +44,35 @@
     return () => clearInterval(timer);
   });
 
-  // A network player's own volume, when it has one.
+  // The output's own volume, when it has one: a network player's, or (Android) a USB DAC's own
+  // while our driver plays on it. That one is read again every second: the volume keys move it
+  // too, and it comes and goes with playback.
   let volume = $state<number | null>(null);
+  let lastInput = 0;
+  // (By value: the list is read anew every few seconds while open, the output stays the same.)
+  let currentUid = $derived(current?.uid);
+  let currentNetwork = $derived(current?.network ?? false);
   $effect(() => {
-    if (!open || !current?.network) {
+    const uid = currentUid;
+    if (!open || !uid) {
       volume = null;
       return;
     }
-    api.outputVolume(current.uid).then((v) => (volume = v)).catch(() => (volume = null));
+    const read = () => {
+      // (Not while the slider is being moved: the read could lag behind it.)
+      if (Date.now() - lastInput < 1500) return;
+      api.outputVolume(uid).then((v) => { if (uid === currentUid) volume = v; }).catch(() => (volume = null));
+    };
+    volume = null;
+    read();
+    if (currentNetwork) return;
+    const timer = setInterval(read, 1000);
+    return () => clearInterval(timer);
   });
   let volumeTimer: ReturnType<typeof setTimeout> | undefined;
   function setVolume(v: number) {
     volume = v;
+    lastInput = Date.now();
     const uid = current?.uid;
     clearTimeout(volumeTimer);
     if (uid) volumeTimer = setTimeout(() => api.setOutputVolume(uid, v), 120);
@@ -127,16 +144,16 @@
         {/if}
       {/if}
 
+      {#if current && volume !== null}
+        <label class="option volume">
+          <span>
+            <strong>{t("dev.volume")}</strong>
+            <input type="range" min="0" max="100" step="1" value={volume} oninput={(e) => setVolume(Number(e.currentTarget.value))} aria-label={t("dev.volume")} />
+          </span>
+          <span class="num">{volume}</span>
+        </label>
+      {/if}
       {#if current?.network}
-        {#if volume !== null}
-          <label class="option volume">
-            <span>
-              <strong>{t("dev.volume")}</strong>
-              <input type="range" min="0" max="100" step="1" value={volume} oninput={(e) => setVolume(Number(e.currentTarget.value))} aria-label={t("dev.volume")} />
-            </span>
-            <span class="num">{volume}</span>
-          </label>
-        {/if}
         <p class="note">{t("dev.networkHelp")}</p>
       {:else if isIOS}
         <p class="note">{t("dev.iosNote")}</p>
