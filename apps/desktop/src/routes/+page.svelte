@@ -1211,7 +1211,7 @@
   <main class="panel phone-np" class:phone-hidden={screen === "queue"}>
     <div class="faces seg" role="tablist" aria-label={t("np.faces")} use:liquidPill={face}>
       {#each ["cover", "signal", "lyrics"] as const as f (f)}
-        <button role="tab" aria-selected={face === f} class:sel={face === f} disabled={f === "lyrics" && (!now || testing)} onclick={() => pickFace(f)}>{t(`np.face.${f}`)}</button>
+        <button role="tab" aria-selected={face === f} class:sel={face === f} disabled={f === "lyrics" && (!now || testing)} data-label={t(`np.face.${f}`)} onclick={() => pickFace(f)}>{t(`np.face.${f}`)}</button>
       {/each}
     </div>
     <div class="face">
@@ -2499,11 +2499,14 @@
       margin: 0;
       max-width: none;
     }
+    /* three equal segments, each as wide as the longest name: the middle one sits on the
+       screen's centre line whatever the words are */
     .panel.phone-np > .faces {
       align-self: center;
       width: auto;
       flex: none;
-      display: flex;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
       gap: 2px;
       padding: 3px;
     }
@@ -2511,6 +2514,16 @@
       padding: 6px 18px;
       font-size: var(--t-sm);
       color: var(--mist);
+      text-align: center;
+    }
+    /* room for the name in bold, so choosing it changes no width */
+    .faces button::after {
+      content: attr(data-label);
+      display: block;
+      height: 0;
+      overflow: hidden;
+      visibility: hidden;
+      font-weight: 600;
     }
     .faces button.sel {
       color: var(--porcelain);
