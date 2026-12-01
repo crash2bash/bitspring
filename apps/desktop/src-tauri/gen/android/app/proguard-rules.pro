@@ -27,6 +27,11 @@
 -keep class dev.local.hifi.Updater { *; }
 -keep class dev.local.hifi.MainActivity { *; }
 -keep class dev.local.hifi.MainActivity$Companion { *; }
+# The page's window.BitSpringInsets (safeArea.ts): the WebView finds its get() by name.
+-keep class dev.local.hifi.MainActivity$InsetsBridge { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 # Our USB Audio driver's door to UsbManager (crates/engine/src/android_out.rs): list, open,
 # requestPermission, descriptors, close, and the nativeUsbChanged callback.
 -keep class dev.local.hifi.UsbAudio { *; }

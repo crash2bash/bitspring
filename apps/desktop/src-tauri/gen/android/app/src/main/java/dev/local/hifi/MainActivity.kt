@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
@@ -64,16 +66,40 @@ class MainActivity : TauriActivity() {
     requestAccess()
   }
 
-  /** Android draws edge to edge, but its WebView reports no safe-area insets to CSS: pad the
-   *  page clear of the status bar and gesture bar here, behind it the panel colour. */
+  /** The system bars and cutout in CSS px, as JSON for the page (safeArea.ts). */
+  @Volatile private var insetsJson = "{\"top\":0,\"right\":0,\"bottom\":0,\"left\":0}"
+  private var webView: WebView? = null
+
+  /** Android draws edge to edge, and the page draws under the status bar and gesture bar too
+   *  (the glass backdrop shows there instead of a flat band). Its WebView reports no safe-area
+   *  insets to CSS, so the page gets them from here and keeps its content clear of the bars.
+   *  Only the keyboard still shrinks the WebView: it covers the gesture bar, and an input must
+   *  stay above it. */
   private fun keepClearOfSystemBars() {
     val root = findViewById<View>(android.R.id.content)
     root.setBackgroundColor(Color.parseColor("#121d23"))
     ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-      v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+      val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+      v.setPadding(0, 0, 0, ime.bottom)
+      val d = resources.displayMetrics.density
+      val bottom = if (ime.bottom > 0) 0 else bars.bottom
+      insetsJson = "{\"top\":${bars.top / d},\"right\":${bars.right / d},\"bottom\":${bottom / d},\"left\":${bars.left / d},\"keyboard\":${ime.bottom > 0}}"
+      webView?.post { webView?.evaluateJavascript("window.dispatchEvent(new Event('bitspring-insets'))", null) }
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    this.webView = webView
+    // before the page loads (wry calls this ahead of loadUrl), so the page finds it at start
+    webView.addJavascriptInterface(InsetsBridge(), "BitSpringInsets")
+  }
+
+  private inner class InsetsBridge {
+    @JavascriptInterface
+    fun get(): String = insetsJson
   }
 
   /** The shared Music folder (and folder.jpg covers) needs the media permissions; the media
