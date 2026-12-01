@@ -120,7 +120,8 @@ fn play(state: &AppState, s: &Session, at: f64) -> CmdResult<()> {
         if let Some(p) = player.as_ref() {
             let heard = p.heard();
             let ours = Arc::ptr_eq(&heard, &s.a) || Arc::ptr_eq(&heard, &s.b);
-            if ours && !p.is_finished() && p.swap(track.clone()) {
+            // (Not into a player that has given its output back: nothing would sound.)
+            if ours && !p.is_finished() && !p.output_released() && p.swap(track.clone()) {
                 return Ok(());
             }
         }

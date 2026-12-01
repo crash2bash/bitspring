@@ -6,8 +6,10 @@
 //!   from Android (`UsbManager` hands us its file descriptor, through `UsbAudio.kt`) and stream
 //!   to it ourselves over usbfs ([`crate::usb_audio`]), as USB Audio Player Pro does. Android
 //!   loses the DAC as a sound device while we hold it; we give it back when playback moves to
-//!   another output or through Android, when the switch goes off, and a few seconds after
-//!   playback stops (see [`IDLE_RELEASE`]). Whatever keeps our driver from opening the DAC
+//!   another output or through Android, when the switch goes off, a few seconds after
+//!   playback stops (see [`IDLE_RELEASE`]), and during a long pause ([`Player::release_output`]).
+//!   A DAC a crashed run of the app left without its kernel driver is given back at start-up
+//!   ([`give_back_orphans`]). Whatever keeps our driver from opening the DAC
 //!   falls back to the paths below, so no phone plays worse than before it.
 //! - **Bit-perfect mixer** (Android 14+, USB DACs): Android can hand a USB device to one app
 //!   unmixed — `AudioManager.setPreferredMixerAttributes` with a *bit-perfect* mixer. We pick
@@ -19,7 +21,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
-use std::os::fd::{BorrowedFd, OwnedFd};
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -304,29 +306,32 @@ fn usb_request_permission(usb_id: i32, wait: Duration) -> Option<bool> {
     }
 }
 
-/// Open `usb_id` (Kotlin keeps the connection until [`usb_close`]): our own duplicate of its
-/// file descriptor, and its raw descriptors.
+/// Open `usb_id` (Kotlin keeps the connection until [`usb_close`]): our own file descriptor
+/// for it, and its raw descriptors.
+///
+/// Kotlin duplicates the connection's descriptor itself, under the lock its detach handling
+/// closes connections with, and hands over the duplicate: duplicating it here, after the call,
+/// could pick up a number the detach had closed meanwhile and reused for another file.
 fn usb_open(usb_id: i32) -> Result<(OwnedFd, Vec<u8>)> {
-    let (fd, raw) = with_env(|env, ctx| {
+    let r = with_env(|env, ctx| {
         let class = usb_class(env, ctx)?;
         let fd = env.call_static_method(&class, "open", "(Landroid/content/Context;I)I", &[JValue::Object(ctx), JValue::Int(usb_id)])?.i()?;
         if fd < 0 {
-            return Ok((fd, Vec::new()));
+            return Ok(None);
         }
+        // SAFETY: Kotlin detached this duplicate from its ParcelFileDescriptor: it is open and
+        // nobody else's. Owned from here, so an error below closes it.
+        let owned = unsafe { OwnedFd::from_raw_fd(fd) };
         let o = env.call_static_method(&class, "descriptors", "(I)[B", &[JValue::Int(usb_id)])?.l()?;
         let raw = if o.is_null() { Vec::new() } else { env.convert_byte_array(JByteArray::from(o))? };
-        Ok((fd, raw))
-    })?;
-    if fd < 0 {
-        bail!("Android didn't open the device");
-    }
-    // SAFETY: `fd` is the open descriptor of the connection Kotlin keeps until `usb_close`;
-    // it is only borrowed here to duplicate it.
-    match unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned() {
-        Ok(owned) => Ok((owned, raw)),
+        Ok(Some((owned, raw)))
+    });
+    match r {
+        Ok(Some(opened)) => Ok(opened),
+        Ok(None) => bail!("Android didn't open the device"),
         Err(e) => {
             usb_close(usb_id);
-            bail!("duplicating the device's file descriptor: {e}")
+            Err(e)
         }
     }
 }
@@ -385,9 +390,25 @@ struct UsbState {
     refused: HashSet<i32>,
     held: Option<Held>,
     live: Vec<Live>,
+    /// Playbacks on our driver whose output was given back during a long pause
+    /// ([`Player::release_output`]): the DAC isn't ours any more, but an unplug is still told
+    /// to them, so Play says why it can't start.
+    released: Vec<Live>,
     parkings: u64,
     /// What our driver learned of each DAC model, across plug-ins and runs.
     memory: Memory,
+    /// Devices already checked for a missing kernel driver ([`give_back_orphans`]).
+    orphan_checked: HashSet<i32>,
+    /// Since when each DAC UsbManager lists has gone unmatched with Android's outputs (see
+    /// [`listing::slots`]).
+    unpaired_since: HashMap<i32, Instant>,
+}
+
+impl UsbState {
+    /// The DACs we hold or play on.
+    fn ours(&self) -> HashSet<i32> {
+        self.held.iter().map(|h| h.usb_id).chain(self.live.iter().map(|l| l.usb_id)).collect()
+    }
 }
 
 static USB: LazyLock<Mutex<UsbState>> = LazyLock::new(Default::default);
@@ -488,7 +509,9 @@ fn usb_changed(usb_id: i32, attached: bool) {
             None
         } else {
             u.known.remove(&usb_id);
-            for l in u.live.iter().filter(|l| l.usb_id == usb_id) {
+            u.orphan_checked.remove(&usb_id);
+            u.unpaired_since.remove(&usb_id);
+            for l in u.live.iter().chain(u.released.iter()).filter(|l| l.usb_id == usb_id) {
                 l.failure.lock().unwrap().get_or_insert(UserError::DeviceUnplugged);
                 l.unplugged.store(true, Ordering::Release);
             }
@@ -563,8 +586,47 @@ struct Raw {
     bit_perfect: Vec<BitPerfect>,
 }
 
-fn list() -> Result<Vec<DeviceInfo>> {
-    let (raw, mixer) = with_env(|env, ctx| {
+/// One orphan check at a time. It opens the DAC through Kotlin, which must not overlap our
+/// driver opening the same DAC to play: every playback lists the devices first (this check
+/// included, waiting here for one under way), and only then opens the DAC.
+static ORPHAN_CHECK: Mutex<()> = Mutex::new(());
+
+/// Give back to Android every DAC left without its kernel driver by a process of ours that
+/// died while it held it (see [`crate::usb_audio::stream::reattach_orphan`]): its sound card
+/// stays gone until it is replugged otherwise. Each attached DAC is checked once: at the first
+/// listing of the process, or when it is first seen after that. Only DACs we may open without
+/// asking (never a permission dialog for this) and don't hold or play on. Returns the ids of
+/// those given back. Failures are only logged.
+fn give_back_orphans(usb: &[UsbEntry]) -> HashSet<i32> {
+    let _one = ORPHAN_CHECK.lock().unwrap_or_else(|p| p.into_inner());
+    let todo: Vec<&UsbEntry> = {
+        let mut u = usb_state();
+        let ours = u.ours();
+        usb.iter()
+            .filter(|e| u.orphan_checked.insert(e.usb_id))
+            .filter(|e| e.permitted && e.playback && !ours.contains(&e.usb_id))
+            .collect()
+    };
+    let mut given_back = HashSet::new();
+    for e in todo {
+        let name = e.name.trim();
+        let r = usb_open(e.usb_id).and_then(|(fd, _)| crate::usb_audio::stream::reattach_orphan_fd(fd).map_err(anyhow::Error::from));
+        usb_close(e.usb_id);
+        match r {
+            Ok(true) => {
+                log::info!("USB direct: {name} had no kernel driver (the app was killed while it held it); given back to Android");
+                given_back.insert(e.usb_id);
+            }
+            Ok(false) => log::debug!("USB direct: {name} has its driver"),
+            Err(err) => log::debug!("USB direct: checking {name} for its kernel driver: {err:#}"),
+        }
+    }
+    given_back
+}
+
+/// Android's outputs, and its mixer's rate.
+fn android_outputs() -> Result<(Vec<Raw>, u32)> {
+    with_env(|env, ctx| {
         let am = audio_manager(env, ctx)?;
         let mixer = mixer_rate(env, &am)?;
         let mut out = Vec::new();
@@ -585,14 +647,42 @@ fn list() -> Result<Vec<DeviceInfo>> {
             out.push(Raw { id, transport, name, channels, prio, bit_perfect });
         }
         Ok((out, mixer))
-    })?;
+    })
+}
+
+/// Android's names for its USB outputs (None for the others), as [`listing::slots`] takes them.
+fn usb_names(raw: &[Raw]) -> Vec<Option<String>> {
+    raw.iter().map(|r| (r.transport == Transport::Usb).then(|| r.name.clone())).collect()
+}
+
+fn list() -> Result<Vec<DeviceInfo>> {
     let usb = usb_devices();
+    let given_back = give_back_orphans(&usb);
+    let (mut raw, mut mixer) = android_outputs()?;
+    // A DAC just given back: Android lists it a moment later. Wait for that (up to
+    // ANDROID_BACK, once after a crash), so it comes under Android's name, which its settings
+    // are kept under; failing that it is listed on its own (the same output) rather than not
+    // at all.
+    let until = Instant::now() + ANDROID_BACK;
+    while !given_back.is_empty() && Instant::now() < until {
+        let names: Vec<String> = usb_names(&raw).into_iter().flatten().collect();
+        let paired = listing::pair(&names, &usb, &usb_state().known);
+        if usb.iter().zip(&paired).all(|(e, p)| p.is_some() || !given_back.contains(&e.usb_id)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        (raw, mixer) = android_outputs()?;
+    }
 
     let mut u = usb_state();
-    let ours: HashSet<i32> = u.held.iter().map(|h| h.usb_id).chain(u.live.iter().map(|l| l.usb_id)).collect();
-    let android_usb: Vec<Option<String>> =
-        raw.iter().map(|r| (r.transport == Transport::Usb).then(|| r.name.clone())).collect();
-    let (slots, pairs) = listing::slots(&android_usb, &usb, &u.known, &ours);
+    let now = Instant::now();
+    for &id in &given_back {
+        u.unpaired_since.insert(id, now.checked_sub(listing::UNPAIRED_SETTLE).unwrap_or(now));
+    }
+    let ours = u.ours();
+    let settled = listing::settled(&u.unpaired_since, now);
+    let (slots, pairs) = listing::slots(&usb_names(&raw), &usb, &u.known, &ours, &settled);
+    listing::note_unpaired(&mut u.unpaired_since, &usb, &pairs, now);
     for &(e, a) in &pairs {
         u.known.entry(usb[e].usb_id).or_default().name = Some(raw[a].name.clone());
     }
@@ -742,12 +832,13 @@ impl UsbOut {
 fn log_stats(when: &str, s: &UsbStream) {
     let st = s.stats();
     log::info!(
-        "USB direct stats ({when}): {} frames, {} underruns, {} packet errors, {} failed transfers, feedback {}",
+        "USB direct stats ({when}): {} frames, {} underruns, {} packet errors, {} failed transfers, feedback {}, {} µs queued",
         st.frames,
         st.underruns,
         st.packet_errors,
         st.urb_errors,
         st.feedback_hz.map_or("none".to_string(), |hz| format!("{hz:.3} Hz")),
+        st.queued_us,
     );
 }
 
@@ -779,6 +870,8 @@ pub struct Player {
     failure: Arc<Mutex<Option<UserError>>>,
     /// UsbManager said the DAC was unplugged: pause at the next look.
     unplugged: Arc<AtomicBool>,
+    /// The output was given back during a long pause ([`Player::release_output`]).
+    released: bool,
     pub path: SignalPath,
 }
 
@@ -1058,6 +1151,7 @@ fn play_direct(device: &Device, name: &str, usb_id: i32, dac: &UsbDac<Usbfs>, tr
         io,
         failure,
         unplugged,
+        released: false,
         path,
     })
 }
@@ -1212,6 +1306,7 @@ impl Player {
             io,
             failure,
             unplugged: Arc::new(AtomicBool::new(false)),
+            released: false,
             path,
         })
     }
@@ -1226,6 +1321,38 @@ impl Player {
             self.io.playback.set_paused(true);
         }
         self.failure.lock().unwrap().clone()
+    }
+
+    /// A long pause on our own driver: give the DAC back to Android (other apps' sound goes
+    /// to it again, and no stream of silence runs on with no wake lock), keeping the playback
+    /// itself — the track, the position, paused. The stream stops and the DAC is parked as at
+    /// the end of a playback, so it goes back to Android after [`IDLE_RELEASE`] unless a new
+    /// playback takes it first. The player plays no more after this: Play has to start the
+    /// track anew where it stands. True if it was released now; false for any other output,
+    /// one that failed, or one released already.
+    pub fn release_output(&mut self) -> bool {
+        let Out::Usb(u) = &mut self.out else { return false };
+        if self.released || self.failure.lock().unwrap().is_some() || self.unplugged.load(Ordering::Acquire) {
+            return false;
+        }
+        // (Paused already, as the caller saw it: nothing sounds, so nothing to fade.)
+        self.io.playback.set_paused(true);
+        {
+            let mut st = usb_state();
+            if let Some(i) = st.live.iter().position(|l| Arc::ptr_eq(&l.failure, &self.failure)) {
+                let l = st.live.remove(i);
+                st.released.push(l);
+            }
+        }
+        log::info!("USB direct: paused a long while: the stream stops, the DAC goes back to Android in {} s", IDLE_RELEASE.as_secs());
+        u.stop();
+        self.released = true;
+        true
+    }
+
+    /// The output was given back during a long pause ([`Player::release_output`]).
+    pub fn output_released(&self) -> bool {
+        self.released
     }
 }
 
@@ -1255,8 +1382,13 @@ impl Drop for Player {
                 // Then the stream closes (its field drops first), then `io` joins the render thread.
             }
             Out::Usb(u) => {
-                usb_state().live.retain(|l| !Arc::ptr_eq(&l.failure, &self.failure));
-                // The stream stops here, before `io` drops.
+                {
+                    let mut st = usb_state();
+                    st.live.retain(|l| !Arc::ptr_eq(&l.failure, &self.failure));
+                    st.released.retain(|l| !Arc::ptr_eq(&l.failure, &self.failure));
+                }
+                // The stream stops here, before `io` drops (after a release it is gone
+                // already, and the DAC parked: nothing left to do).
                 u.stop();
             }
         }

@@ -78,6 +78,9 @@ pub trait Transport: Send + Sync + 'static {
     fn release_interface(&self, interface: u8) -> Result<(), UsbAudioError>;
     /// Let the kernel's drivers bind to `interface` again.
     fn attach_kernel_driver(&self, interface: u8) -> Result<(), UsbAudioError>;
+    /// The driver bound to `interface` now ("snd-usb-audio", or "usbfs" for a program's
+    /// claim), or None when none is.
+    fn kernel_driver(&self, interface: u8) -> Result<Option<String>, UsbAudioError>;
     fn set_interface(&self, interface: u8, alt_setting: u8) -> Result<(), UsbAudioError>;
     fn clear_halt(&self, endpoint: u8) -> Result<(), UsbAudioError>;
     /// Hand a URB to the device.
@@ -402,6 +405,53 @@ impl<T: Transport> Drop for Shared<T> {
             }
         }
     }
+}
+
+/// Give a DAC that was left without its kernel driver back to it. True if it did.
+///
+/// When the process that holds a DAC dies (a crash, a kill, an app update), usbfs releases
+/// its claims but nothing binds snd-usb-audio again: the DAC's sound card stays gone until it
+/// is replugged. (Android's own list may not show it: some phones keep listing the DAC all
+/// along.) So a DAC whose AudioControl interface has no driver at all is such an orphan,
+/// and this lets the kernel's drivers bind again exactly as [`Shared`]'s drop does: every
+/// audio interface of the configuration, AudioControl first (snd-usb-audio probes there and
+/// claims the streaming ones itself, which then answer EBUSY: fine).
+///
+/// A DAC with any driver on its AudioControl interface (snd-usb-audio, or "usbfs": a program
+/// holds it, ourselves included) is left alone. Nothing is claimed. `raw` are the device's
+/// descriptors; the function and configuration are found as [`UsbDac::with_transport`] finds
+/// them.
+pub fn reattach_orphan<T: Transport>(t: &T, raw: &[u8]) -> Result<bool, UsbAudioError> {
+    let device = parse(raw)?;
+    let mut answer = [0u8; 1];
+    let active = soft(t.control(&get_configuration(), &mut answer, CONTROL_TIMEOUT_MS))?.filter(|&n| n >= 1).map(|_| answer[0]);
+    let function = pick_function(&device, active).ok_or(UsbAudioError::NoPlayback)?;
+    if t.kernel_driver(function.control_interface)?.is_some() {
+        return Ok(false);
+    }
+    let mut interfaces = vec![function.control_interface];
+    for i in function.streams.iter().map(|s| s.interface).chain(audio_interfaces(raw, function.configuration)) {
+        if !interfaces.contains(&i) {
+            interfaces.push(i);
+        }
+    }
+    for i in interfaces {
+        match t.attach_kernel_driver(i) {
+            Ok(()) => {}
+            Err(UsbAudioError::DeviceGone) => return Err(UsbAudioError::DeviceGone),
+            Err(e) => log::debug!("USB audio: reattaching the kernel driver to interface {i}: {e}"),
+        }
+    }
+    Ok(true)
+}
+
+/// [`reattach_orphan`] on the DAC behind a usbfs file descriptor (Android: as
+/// [`UsbDac::open`] takes it), which is closed afterwards.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+pub fn reattach_orphan_fd(fd: std::os::fd::OwnedFd) -> Result<bool, UsbAudioError> {
+    let t = super::usbfs::Usbfs::new(fd);
+    let raw = t.read_descriptors()?;
+    reattach_orphan(&t, &raw)
 }
 
 /// A USB DAC taken from the kernel's driver, ready to play.
@@ -1534,6 +1584,10 @@ mod tests {
         new_out_urbs: Vec<usize>,
         /// Nothing ever completes, not even discarded URBs.
         frozen: bool,
+        /// The driver bound to each interface (none for those not here).
+        drivers: Vec<(u8, String)>,
+        /// Reattaching the kernel driver to these says EBUSY (already bound).
+        attach_busy: Vec<u8>,
     }
 
     #[derive(Clone, Default)]
@@ -1647,7 +1701,21 @@ mod tests {
         fn attach_kernel_driver(&self, interface: u8) -> Result<(), UsbAudioError> {
             let mut s = self.st();
             s.events.push(Ev::Attach(interface));
-            if s.gone { Err(UsbAudioError::DeviceGone) } else { Ok(()) }
+            if s.gone {
+                Err(UsbAudioError::DeviceGone)
+            } else if s.attach_busy.contains(&interface) {
+                Err(UsbAudioError::Io { op: "reattaching the kernel driver", errno: errno::EBUSY })
+            } else {
+                Ok(())
+            }
+        }
+
+        fn kernel_driver(&self, interface: u8) -> Result<Option<String>, UsbAudioError> {
+            let s = self.st();
+            if s.gone {
+                return Err(UsbAudioError::DeviceGone);
+            }
+            Ok(s.drivers.iter().find(|d| d.0 == interface).map(|d| d.1.clone()))
         }
 
         fn set_interface(&self, interface: u8, alt_setting: u8) -> Result<(), UsbAudioError> {
@@ -1906,6 +1974,42 @@ mod tests {
         let dac = UsbDac::with_transport(fake.clone(), &fixtures::uac1_adaptive_dongle(), None).unwrap();
         assert_eq!(dac.speed(), UsbSpeed::Full, "guessed for UAC 1.0");
         assert_eq!(fake.events()[1..], [Ev::Claim(0), Ev::Claim(1), Ev::Claim(2)]);
+    }
+
+    /// A DAC left without a driver (the process that held it died) is given back to the
+    /// kernel's driver, AudioControl first, every audio interface of it, with nothing claimed;
+    /// streaming interfaces snd-usb-audio has already taken (EBUSY) don't stop it.
+    #[test]
+    fn an_orphaned_dac_is_given_back() {
+        let fake = Fake::with(|s| s.attach_busy = vec![1]);
+        assert_eq!(reattach_orphan(&fake, &fixtures::uac1_adaptive_dongle()), Ok(true));
+        assert_eq!(fake.events()[1..], [Ev::Attach(0), Ev::Attach(1), Ev::Attach(2)]);
+        assert!(!fake.events().iter().any(|e| matches!(e, Ev::Claim(_))));
+
+        let fake = Fake::default();
+        assert_eq!(reattach_orphan(&fake, &fixtures::q7_like()), Ok(true));
+        assert_eq!(fake.events(), [Ev::Control(0x80, 0x08, 0, 0, vec![]), Ev::Attach(0), Ev::Attach(1)]);
+    }
+
+    /// A DAC with a driver on its AudioControl interface — the kernel's, or another program's
+    /// claim (usbfs) — is left as it is.
+    #[test]
+    fn a_dac_with_a_driver_is_left_alone() {
+        for driver in ["snd-usb-audio", "usbfs"] {
+            let fake = Fake::with(|s| s.drivers = vec![(0, driver.to_string())]);
+            assert_eq!(reattach_orphan(&fake, &fixtures::q7_like()), Ok(false));
+            assert_eq!(fake.events(), [Ev::Control(0x80, 0x08, 0, 0, vec![])], "{driver}");
+        }
+    }
+
+    /// Unplugged: an error, and nothing tried.
+    #[test]
+    fn an_unplugged_dac_is_not_given_back() {
+        let fake = Fake::with(|s| s.gone = true);
+        assert_eq!(reattach_orphan(&fake, &fixtures::q7_like()), Err(UsbAudioError::DeviceGone));
+        assert_eq!(fake.events(), []);
+        // Not a DAC at all: an error too.
+        assert!(reattach_orphan(&Fake::default(), &fixtures::uac3_only()).is_err());
     }
 
     #[test]
