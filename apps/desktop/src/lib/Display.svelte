@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { api, clock, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, transportLabel, type NowPlaying, type Status } from "./api";
   import { list, num, sentences, t } from "./i18n.svelte";
   import { sheetCovers } from "./sheet";
@@ -130,44 +130,69 @@
   let hold = $state([FLOOR, FLOOR]);
   let holdAt = [0, 0];
 
-  onMount(() => {
-    let alive = true;
-    let last = 0;
-    // Out of sight (the queue screen on a phone hides it; a phone sheet covers it) the meters
-    // neither ask the engine nor repaint: on a phone each repaint also redraws the glass blur
-    // behind this pane.
-    let wasHidden = false;
-    const tick = async (t: number) => {
-      if (!alive) return;
-      // (checkVisibility: Safari 17.4 on; older iPhones go by offsetParent, null under display: none)
-      const hidden = !root || !(root.checkVisibility ? root.checkVisibility() : root.offsetParent !== null) || sheetCovers();
-      if (hidden) {
-        wasHidden = true;
-      } else if (t - last >= 40) {
-        last = t;
-        const playing = status.active && !status.paused;
-        // the engine keeps the loudest peak since it was last asked: after a pause in asking,
-        // that one is old news
-        if (playing && wasHidden) await api.meter();
-        wasHidden = false;
-        const peaks = playing ? await api.meter() : [FLOOR, FLOOR];
-        for (const c of [0, 1]) {
-          // Instant attack, ~20 dB/s release — the usual peak-meter ballistics.
-          level[c] = Math.max(peaks[c], level[c] - 0.8, FLOOR);
-          // The peak mark holds for 1.5 s, then sinks at ~10 dB/s until the level meets it:
-          // snapping straight down to the level made it jump about.
-          if (level[c] >= hold[c]) {
-            hold[c] = level[c];
-            holdAt[c] = t;
-          } else if (t - holdAt[c] > 1500) {
-            hold[c] = Math.max(level[c], hold[c] - 0.4);
-          }
+  // The meters move once a frame while music plays, and for as long as they take to fall back
+  // after it stops; then the frames stop too, until it plays again (a window at rest draws
+  // nothing). Out of sight (the queue screen on a phone hides it; a phone sheet covers it) they
+  // neither ask the engine nor repaint: on a phone each repaint also redraws the glass blur
+  // behind this pane.
+  let playing = $derived(status.active && !status.paused);
+  let alive = false;
+  let running = false;
+  let last = 0;
+  let wasHidden = false;
+  function startMeters() {
+    if (!alive || running) return;
+    running = true;
+    requestAnimationFrame(tick);
+  }
+  const atRest = () => level.every((v) => v <= FLOOR) && hold.every((v) => v <= FLOOR);
+  async function tick(t: number) {
+    if (!alive) {
+      running = false;
+      return;
+    }
+    // (checkVisibility: Safari 17.4 on; older iPhones go by offsetParent, null under display: none)
+    const hidden = !root || !(root.checkVisibility ? root.checkVisibility() : root.offsetParent !== null) || sheetCovers();
+    if (hidden) {
+      wasHidden = true;
+      // (Nothing playing and nothing to see: the meters are down by the time they show again.)
+      if (!playing) {
+        level = [FLOOR, FLOOR];
+        hold = [FLOOR, FLOOR];
+      }
+    } else if (t - last >= 40) {
+      last = t;
+      // the engine keeps the loudest peak since it was last asked: after a pause in asking,
+      // that one is old news
+      if (playing && wasHidden) await api.meter();
+      wasHidden = false;
+      const peaks = playing ? await api.meter() : [FLOOR, FLOOR];
+      for (const c of [0, 1]) {
+        // Instant attack, ~20 dB/s release — the usual peak-meter ballistics.
+        level[c] = Math.max(peaks[c], level[c] - 0.8, FLOOR);
+        // The peak mark holds for 1.5 s, then sinks at ~10 dB/s until the level meets it:
+        // snapping straight down to the level made it jump about.
+        if (level[c] >= hold[c]) {
+          hold[c] = level[c];
+          holdAt[c] = t;
+        } else if (t - holdAt[c] > 1500) {
+          hold[c] = Math.max(level[c], hold[c] - 0.4);
         }
       }
-      requestAnimationFrame(tick);
-    };
+    }
+    if (!playing && atRest()) {
+      running = false;
+      return;
+    }
     requestAnimationFrame(tick);
+  }
+  onMount(() => {
+    alive = true;
+    startMeters();
     return () => (alive = false);
+  });
+  $effect(() => {
+    if (playing) untrack(startMeters);
   });
 
   /** The one segment the held peak falls in (segment i spans (segDb(i) − step, segDb(i)]), or −1. */

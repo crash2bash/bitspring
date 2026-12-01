@@ -166,6 +166,48 @@ struct LinedUp {
     refused: bool,
 }
 
+/// What the window shows of the player, short of the position and the levels. The window asks
+/// for the state often only while music plays; when this changes by itself (the next track,
+/// the end of the queue, a device gone, waiting for a stream), the queue thread tells it at
+/// once with a `player` event, so a window at rest needn't keep asking.
+#[derive(PartialEq, Eq, Default)]
+struct Pulse {
+    now_rev: u64,
+    queue_index: Option<usize>,
+    active: bool,
+    paused: bool,
+    finished: bool,
+    buffering: bool,
+    error: bool,
+    advance_error: bool,
+    crossfading: bool,
+    filter_step_seq: u64,
+    dsd_step_seq: u64,
+}
+
+/// The [`Pulse`] now; None while a track is starting (the next tick sees how it went).
+fn pulse(state: &AppState) -> Option<Pulse> {
+    // (The other locks first, as `status` takes them: never one of them while holding the player.)
+    let queue_index = state.queue.lock().unwrap().index;
+    let advance_error = state.advance_error.lock().unwrap().is_some();
+    let player = player_now(state)?;
+    let p = player.as_ref();
+    let pulse = Pulse {
+        now_rev: state.now_rev.load(Ordering::Acquire),
+        queue_index,
+        active: p.is_some(),
+        paused: p.is_some_and(|p| p.is_paused()),
+        finished: p.is_some_and(|p| p.is_finished()),
+        buffering: p.is_some_and(|p| p.is_buffering()),
+        error: p.is_some_and(|p| p.source_error().is_some() || p.output_error().is_some()),
+        advance_error,
+        crossfading: p.is_some_and(|p| p.crossfading()),
+        filter_step_seq: state.filter_step_seq.load(Ordering::Acquire),
+        dsd_step_seq: state.dsd_step_seq.load(Ordering::Acquire),
+    };
+    Some(pulse)
+}
+
 /// The player, unless a track is starting right now. Starting holds this lock for as long as
 /// the device takes to switch rates (up to seconds); the UI's polling must not wait for that.
 fn player_now(state: &AppState) -> Option<MutexGuard<'_, Option<Player>>> {
@@ -1760,8 +1802,10 @@ pub fn run() {
             pad::install(app.handle());
             let handle = app.handle().clone();
             std::thread::Builder::new().name("hifi-queue".into()).spawn(move || {
+                use tauri::Emitter;
                 let mut ended: Option<std::time::Instant> = None;
                 let mut load_checked = std::time::Instant::now();
+                let mut told = Pulse::default();
                 loop {
                     std::thread::sleep(Duration::from_millis(40));
                     let state = handle.state::<AppState>();
@@ -1778,6 +1822,12 @@ pub fn run() {
                         }
                     } else {
                         ended = None;
+                    }
+                    if let Some(now) = pulse(&state)
+                        && now != told
+                    {
+                        told = now;
+                        let _ = handle.emit("player", ());
                     }
                     #[cfg(system_media)]
                     {

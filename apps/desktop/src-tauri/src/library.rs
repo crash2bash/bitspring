@@ -212,6 +212,8 @@ impl Library {
             }
             g.progress = Some((0, 0));
         }
+        // (The window asks for the library's state often only while it knows a scan runs.)
+        changed_event(&app);
         let lib = self.clone();
         std::thread::spawn(move || {
             let covers = covers_dir(&app);
@@ -249,6 +251,7 @@ impl Library {
                 lib.save(&app);
                 // Albums may have new ids (their tags were edited): the favourites follow.
                 crate::marks::after_scan(&app, &lib);
+                changed_event(&app);
                 if !again {
                     break;
                 }
@@ -389,6 +392,13 @@ mod tests {
 pub struct TagFailure {
     path: String,
     error: String,
+}
+
+/// Tell the window the library changed (a scan started or ended, new measurements): it then
+/// asks for the library's state, rather than asking every second whether anything happened.
+pub(crate) fn changed_event(app: &AppHandle) {
+    use tauri::Emitter;
+    let _ = app.emit("library", ());
 }
 
 /// Write tags into library files (each its own change), then rescan so the library shows
