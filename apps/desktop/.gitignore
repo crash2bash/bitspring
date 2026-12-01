@@ -11,3 +11,6 @@ vite.config.ts.timestamp-*
 
 # Signed Play bundles: built by npm run build:play, uploaded to Play Console, not kept in git.
 store/play/*.aab
+
+# 4PDA APKs: built by npm run build:4pda, posted on 4PDA, not kept in git.
+store/4pda/*.apk

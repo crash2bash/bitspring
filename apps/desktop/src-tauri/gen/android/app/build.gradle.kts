@@ -20,13 +20,17 @@ val tauriProperties = Properties().apply {
 // website APK stays dev.local.hifi so it keeps updating over installed copies. The Kotlin
 // namespace stays dev.local.hifi in both: the JNI names in src/android_media.rs depend on it.
 val playStore = System.getenv("BITSPRING_PLAY") == "1"
+// The 4PDA build (`npm run build:4pda` sets BITSPRING_4PDA=1): the Play package, so the two are
+// one app (signed with the same CN=BitSpring key), but everything else as on the website: covers
+// from folder.jpg and streaming stay in. Only self-update goes: 4PDA posts each version itself.
+val forum = System.getenv("BITSPRING_4PDA") == "1"
 
 android {
     compileSdk = 37
     namespace = "dev.local.hifi"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = if (playStore) "app.bitspring.player" else "dev.local.hifi"
+        applicationId = if (playStore || forum) "app.bitspring.player" else "dev.local.hifi"
         buildConfigField("boolean", "PLAY_STORE", playStore.toString())
         minSdk = 28
         targetSdk = 37
@@ -60,6 +64,8 @@ android {
     }
     if (playStore) {
         sourceSets.getByName("release").manifest.srcFile("src/play/AndroidManifest.xml")
+    } else if (forum) {
+        sourceSets.getByName("release").manifest.srcFile("src/forum/AndroidManifest.xml")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8

@@ -42,11 +42,14 @@ straight to step 8 if Play offers production. In order:
      (e.g. bitspring-testers@googlegroups.com; anyone who joins the group becomes a tester,
      which is easier to share on a forum). Fill "Feedback URL or email address" with
      https://github.com/crash2bash/bitspring/issues. Save.
-   - **Create new release**: on the first release Play asks about app signing: keep "Google
-     generates and protects the app signing key" (Play App Signing). Upload the signed .aab
-     (`store/play/BitSpring-<version>-play.aab`); the first upload makes its signing
-     certificate the upload key, so every later bundle must be signed with the same
-     `~/.android/hifi-release.jks`. Release name: the version (e.g. 0.25.2); release notes
+   - **Create new release**: on the first release Play asks about app signing. Do NOT keep
+     "Google generates and protects the app signing key": choose **"Use a different key" →
+     "Export and upload a key from Java keystore"** and upload `~/.android/bitspring-release.jks`
+     (alias `bitspring`) with Google's PEPK tool, as the page instructs. Then the APK posted on
+     4PDA (same package, same key) and the Play version are one app and update over each other;
+     with Google's own key they could not. This choice can't be made later. Upload the signed
+     .aab (`store/play/BitSpring-<version>-play.aab`), signed with the same key (it is also the
+     upload key). Release name: the version (e.g. 0.25.2); release notes
      below. Next → Save → "Send for review" on the Publishing overview page. The first review
      takes from a few hours to a few days.
 5. **Testers join.** After review the track shows "Available to testers" and, under Testers,
@@ -244,18 +247,41 @@ gen/android/app/src/play/; `--no-default-features` leaves out streaming and the 
 the App Store builds). Android env as for the website APK: ANDROID_HOME, NDK_HOME, JAVA_HOME
 on JDK 21. The bundle is
 `src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab`,
-unsigned. Sign it with the upload key (the same keystore as the website APK, used here only as
-Play's upload key; Play App Signing holds the key that signs what users install):
+unsigned. Sign it with the BitSpring key (made 2026-12-01, `CN=BitSpring`, RSA 4096, valid to
+2059; password in the macOS Keychain, service "bitspring-android-release-keystore", account
+"bitspring-android"). It signs everything under the package app.bitspring.player: the Play
+bundle and the 4PDA APK. The website APK (dev.local.hifi) stays on the old
+`~/.android/hifi-release.jks` (`CN=Hifi`), or installed copies could not update. Losing
+`bitspring-release.jks` means no more updates for 4PDA and Play users: keep a backup off this
+Mac.
 
 ```
-export PW="$(security find-generic-password -s hifi-android-release-keystore -a hifi-android -w)"
+export PW="$(security find-generic-password -s bitspring-android-release-keystore -a bitspring-android -w)"
 cp src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab store/play/BitSpring-0.25.2-play.aab
-jarsigner -sigalg SHA256withRSA -digestalg SHA-256 -keystore ~/.android/hifi-release.jks -storepass:env PW store/play/BitSpring-0.25.2-play.aab hifi
+jarsigner -sigalg SHA256withRSA -digestalg SHA-256 -keystore ~/.android/bitspring-release.jks -storepass:env PW store/play/BitSpring-0.25.2-play.aab bitspring
 jarsigner -verify store/play/BitSpring-0.25.2-play.aab
 ```
 
-Upload key certificate SHA-256 (Play Console shows it under Setup → App signing):
-`37:71:2B:37:0D:AD:CF:A0:BF:C2:6B:3A:48:11:37:4C:6F:A4:D9:AF:D8:D2:71:16:63:0E:D4:C6:AE:A4:6A:C5`.
+Certificate SHA-256 (Play Console shows it under Setup → App signing):
+`11:97:29:AB:D9:88:F0:30:78:FB:18:00:BD:0C:7F:92:15:99:83:A1:65:02:64:B2:26:06:32:6D:8E:57:3E:36`.
+
+### The 4PDA build
+
+`npm run build:4pda` = `BITSPRING_4PDA=1 tauri android build --apk --target aarch64 --
+--no-default-features --features streaming`: package app.bitspring.player like Play, but with
+covers from folder.jpg (READ_MEDIA_IMAGES) and Qobuz/TIDAL; only self-update is left out
+(overlay manifest gen/android/app/src/forum/ drops REQUEST_INSTALL_PACKAGES). Then zipalign
+`-P 16 4` and apksigner with the BitSpring key:
+
+```
+BT=$ANDROID_HOME/build-tools/36.0.0
+$BT/zipalign -f -P 16 4 src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk /tmp/aligned.apk
+$BT/apksigner sign --ks ~/.android/bitspring-release.jks --ks-key-alias bitspring --ks-pass env:PW --out store/4pda/BitSpring-<version>-4pda.apk /tmp/aligned.apk
+```
+
+`store/4pda/*.apk` is kept out of git. A Play update over a 4PDA install keeps the app and its
+data (same package and key) but drops the folder.jpg covers and streaming, which Play's
+build doesn't have.
 
 versionCode comes from the version in tauri.conf.json (0.25.2 → 25002); each upload needs a
 higher one, so every Play upload is a new version. `store/play/*.aab` is kept out of git.
