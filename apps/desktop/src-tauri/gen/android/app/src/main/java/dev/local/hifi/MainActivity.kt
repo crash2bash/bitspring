@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -33,19 +34,23 @@ class MainActivity : TauriActivity() {
     private var current: WeakReference<MainActivity>? = null
 
     /**
-     * Rust (android_media.rs): show the system's folder picker; the answer comes through
-     * [nativeFolderPicked]. False when there is no screen to show it on.
+     * Rust (android_media.rs): show the system's folder picker, opened at `start` (a folder's
+     * path) when there is one; the answer comes through [nativeFolderPicked]. False when there
+     * is no screen to show it on.
      *
-     * Only the choice is used, turned into a path: files are read as files, under the audio
-     * permission, so nothing has to be kept of the picker's own grant.
+     * The choice is turned into a path, and audio files are read as files under the audio
+     * permission. The picker's grant is kept too: it is the only way to the CUE sheets Android
+     * hides from an app (see [HiddenSheets]).
      */
     @JvmStatic
-    fun pickFolder(): Boolean {
+    fun pickFolder(start: String?): Boolean {
       val activity = current?.get() ?: return false
       activity.runOnUiThread {
         try {
+          val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+          start?.let { HiddenSheets.documentUri(it) }?.let { intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, it) }
           @Suppress("DEPRECATION")
-          activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQUEST_FOLDER)
+          activity.startActivityForResult(intent, REQUEST_FOLDER)
         } catch (_: ActivityNotFoundException) {
           // A device without the system's file picker (some TVs).
           folderPicked(null)
@@ -149,7 +154,14 @@ class MainActivity : TauriActivity() {
     @Suppress("DEPRECATION")
     super.onActivityResult(requestCode, resultCode, data)
     if (requestCode != REQUEST_FOLDER) return
-    folderPicked(if (resultCode == RESULT_OK) data?.data?.toString() else null)
+    val uri = if (resultCode == RESULT_OK) data?.data else null
+    if (uri != null) {
+      // Kept across restarts (HiddenSheets reads the folder's CUE sheets through it).
+      try {
+        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      } catch (_: SecurityException) {}
+    }
+    folderPicked(uri?.toString())
   }
 
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
