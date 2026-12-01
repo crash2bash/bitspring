@@ -41,6 +41,8 @@
     /** The folders inside it that are skipped. */
     except: string[];
     canSkipInside: boolean;
+    /** Android hides the CUE sheets in it: the app needs the folder from the system's picker. */
+    hidden: boolean;
   }
 
   /** The library folder a skipped one belongs to: the nearest one that holds it. */
@@ -77,6 +79,7 @@
         off,
         except: status.skipped.filter((s) => homeOf(s) === path),
         canSkipInside: !!info?.hasSubfolders,
+        hidden: !off && !!status.hidden?.includes(path),
       });
     }
     return out;
@@ -199,6 +202,12 @@
               <button class="link" onclick={() => enter(r)}>{t("lib.skipFolder")}</button>
             </div>
           {/if}
+          {#if r.hidden}
+            <div class="sheets">
+              <span class="word">{t("lib.sheetsHidden")}</span>
+              <button class="link" onclick={() => run(() => api.libraryAllowFolder(r.path))}>{t("lib.allowAccess")}</button>
+            </div>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -306,6 +315,15 @@
   }
   .word {
     color: var(--mist);
+  }
+  /* Android: why albums ripped to one file play whole here, and the way to fix it. */
+  .sheets {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    padding: 0 0 10px;
+    font-size: var(--t-sm);
   }
   .chip {
     display: inline-flex;

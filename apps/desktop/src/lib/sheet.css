@@ -47,11 +47,6 @@
   :root:root .sheet[role="dialog"]:has(> .sheet-bar) {
     padding-top: 0;
   }
-  /* the Android WebView keeps theme.css's 10px ::-webkit-scrollbar despite scrollbar-width */
-  :root:root .sheet[role="dialog"]::-webkit-scrollbar {
-    width: 0;
-    height: 0;
-  }
 }
 
 @keyframes sheet-in {

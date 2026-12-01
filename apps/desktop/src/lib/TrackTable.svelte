@@ -481,12 +481,28 @@
     }
     td {
       padding-block: 11px;
+      padding-inline: 6px;
     }
     td.fav {
       padding-block: 0;
     }
     .heart {
       height: 42px;
+    }
+    /* the title gets the width: the number, time and buttons only what they need (on a phone
+       the title kept about 100px and most names ended in "…") */
+    th button,
+    .th {
+      padding-inline: 6px;
+    }
+    .number {
+      width: 30px;
+    }
+    .duration {
+      width: 48px;
+    }
+    .actions {
+      width: 40px;
     }
   }
 </style>

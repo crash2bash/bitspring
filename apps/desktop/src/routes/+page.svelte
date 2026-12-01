@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { trackSafeArea } from "$lib/safeArea";
+  import { trackTouch } from "$lib/touch";
   import { api, clock, isNetworkUid, inTauri, isMac, isIOS, isAndroid, isLinux, khz, dsdName, artistLabel, errorText, AUDIO_EXTENSIONS, type Device, type DspSettings, type DsdStep, type FilterStep, type UpsampleFilter, type LibraryGoto, type EqState, type IrInfo, type NowPlaying, type PlaylistEntry, type Status, type StreamingStatus, type RemoteCommand } from "$lib/api";
   import { i18n, sentences, t } from "$lib/i18n.svelte";
   import Settings from "$lib/Settings.svelte";
@@ -30,6 +31,7 @@
   import { backCloses } from "$lib/sheet";
   import { fade } from "svelte/transition";
   import { liquidPill } from "$lib/liquid";
+  import { lens } from "$lib/lens";
   import { fitRow } from "$lib/fitRow";
   import { startGamepad } from "$lib/gamepad";
   import { nextRepeat, shuffledOrder, straightOrder, type Repeat } from "$lib/playOrder";
@@ -340,6 +342,7 @@
   /** The library tab on a phone is the library alone; a desktop window shows the queue beside everything. */
   const phone = typeof window !== "undefined" ? window.matchMedia("(max-width: 700px), (max-height: 500px)") : null;
   onMount(() => trackSafeArea());
+  onMount(() => trackTouch());
   onMount(() => {
     const fit = () => {
       if (!phone?.matches && screen === "queue") screen = "player";
@@ -1208,7 +1211,7 @@
   <main class="panel phone-np" class:phone-hidden={screen === "queue"}>
     <div class="faces seg" role="tablist" aria-label={t("np.faces")} use:liquidPill={face}>
       {#each ["cover", "signal", "lyrics"] as const as f (f)}
-        <button role="tab" aria-selected={face === f} class:sel={face === f} disabled={f === "lyrics" && (!now || testing)} onclick={() => pickFace(f)}>{t(`np.face.${f}`)}</button>
+        <button role="tab" aria-selected={face === f} class:sel={face === f} disabled={f === "lyrics" && (!now || testing)} data-label={t(`np.face.${f}`)} onclick={() => pickFace(f)}>{t(`np.face.${f}`)}</button>
       {/each}
     </div>
     <div class="face">
@@ -1368,28 +1371,28 @@
     </div>
   {/if}
 
-  <nav class="tabbar" aria-label={t("nav.screens")} use:liquidPill={{ key: screen, part: "svg" }}>
+  <nav class="tabbar" aria-label={t("nav.screens")} use:lens={screen}>
     <button class:sel={screen === "player"} aria-current={screen === "player" ? "page" : undefined} onclick={() => openTab("player")}>
-      <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" /><circle cx="11" cy="11" r="2.2" fill="currentColor" /></svg>
-      <span class="tl">{t("tab.player")}</span>
+      <svg class="ti ti-player" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle class="ring" cx="11" cy="11" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" /><circle class="dot" cx="11" cy="11" r="2.2" fill="currentColor" /></svg>
+      <span class="tl" data-label={t("tab.player")} title={t("nav.player")}>{t("tab.player")}</span>
     </button>
     <button class:sel={screen === "library"} aria-current={screen === "library" ? "page" : undefined} onclick={() => openTab("library")}>
-      <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="12" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="3" y="12" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="12" y="12" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>
-      <span class="tl">{t("nav.library")}</span>
+      <svg class="ti ti-library" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect style="--i: 0" x="3" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect style="--i: 1" x="12" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect style="--i: 2" x="3" y="12" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect style="--i: 3" x="12" y="12" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>
+      <span class="tl" data-label={t("tab.library")} title={t("nav.library")}>{t("tab.library")}</span>
     </button>
     {#if streaming?.available}
       <button class:sel={screen === "streaming"} aria-current={screen === "streaming" ? "page" : undefined} onclick={() => openTab("streaming")}>
-        <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 13a8 8 0 0 1 16 0M6.5 13a4.5 4.5 0 0 1 9 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><circle cx="11" cy="14.5" r="1.8" fill="currentColor" /></svg>
-        <span class="tl">{t("nav.streaming")}</span>
+        <svg class="ti ti-streaming" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path class="wave" style="--i: 1" d="M3 13a8 8 0 0 1 16 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><path class="wave" style="--i: 0" d="M6.5 13a4.5 4.5 0 0 1 9 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><circle class="dot" cx="11" cy="14.5" r="1.8" fill="currentColor" /></svg>
+        <span class="tl" data-label={t("tab.streaming")} title={t("nav.streaming")}>{t("tab.streaming")}</span>
       </button>
     {/if}
     <button class:sel={screen === "eq"} aria-current={screen === "eq" ? "page" : undefined} onclick={() => openTab("eq")}>
-      <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M5 3v16M11 3v16M17 3v16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><rect x="2.5" y="12" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /><rect x="8.5" y="6" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /><rect x="14.5" y="10" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /></svg>
-      <span class="tl">{t("nav.eq")}</span>
+      <svg class="ti ti-eq" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M5 3v16M11 3v16M17 3v16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><rect class="knob" style="--d: -5px; --i: 0" x="2.5" y="12" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /><rect class="knob" style="--d: 6px; --i: 1" x="8.5" y="6" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /><rect class="knob" style="--d: -4px; --i: 2" x="14.5" y="10" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /></svg>
+      <span class="tl" data-label={t("tab.eq")} title={t("nav.eq")}>{t("tab.eq")}</span>
     </button>
     <button class:sel={screen === "queue"} aria-current={screen === "queue" ? "page" : undefined} onclick={() => openTab("queue")}>
-      <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 5h16M3 11h16M3 17h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
-      <span class="tl">{t("nav.queue")}</span>{#if queue.length}<span class="badge num">{queue.length}</span>{/if}
+      <svg class="ti ti-queue" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path style="--i: 0" d="M3 5h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><path style="--i: 1" d="M3 11h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><path style="--i: 2" d="M3 17h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+      <span class="tl" data-label={t("tab.queue")} title={t("nav.queue")}>{t("tab.queue")}</span>{#if queue.length}<span class="badge num">{queue.length}</span>{/if}
     </button>
   </nav>
 
@@ -2056,9 +2059,10 @@
     }
     .tabbar button {
       position: relative;
-      /* widths follow the labels ("Now Playing" needs more than "Queue"); a label that still
-         doesn't fit (long translations on the narrowest phones) ends in an ellipsis */
-      flex: 1 1 auto;
+      /* all tabs one width, so the lens under the chosen one is the same capsule wherever it is
+         (following the labels made "Player" a near-circle and "Equalizer" a long bar); a name
+         that doesn't fit (long translations on the narrowest phones) ends in an ellipsis */
+      flex: 1 1 0;
       min-width: 0;
       padding-inline: 3px;
       display: flex;
@@ -2069,14 +2073,73 @@
       font-size: var(--t-xs);
       color: var(--mist);
     }
+    .tabbar {
+      position: relative;
+    }
+    .tabbar button {
+      z-index: 1;
+    }
+    /* the chosen tab reads as chosen in its name too, not only its icon: bright and semibold on
+       the lens (lens.ts), the others quieter */
     .tabbar button.sel {
       color: var(--porcelain);
     }
+    .tabbar button.sel .tl {
+      font-weight: 650;
+    }
+    /* the bar's own short names (tab.* in the locales: "EQ", "Sonando", …) at a size that fits
+       inside the lens with room on both sides in all 24 languages; a longer one ends in "…" */
     .tl {
       max-width: 100%;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.01em;
+    }
+    /* each name keeps room for its semibold self, so tabs don't shift as the choice moves */
+    .tl::after {
+      content: attr(data-label);
+      display: block;
+      height: 0;
+      overflow: hidden;
+      visibility: hidden;
+      font-weight: 650;
+    }
+    /* the lens (lens.ts): two round ends that only slide and a middle that stretches, so the
+       ends stay round however it moves. The classic look: a flat rounded box. */
+    .tabbar :global(.lens) {
+      --lens-r: 14px;
+      --lens-inset: 5px;
+      position: absolute;
+      left: 0;
+      z-index: 0;
+      pointer-events: none;
+      /* let go: it springs back from the press */
+      transition: transform 460ms var(--spring-bouncy, cubic-bezier(0.34, 1.45, 0.64, 1));
+    }
+    .tabbar :global(.lens.pressed) {
+      transition-duration: 160ms;
+      transition-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1);
+    }
+    .tabbar :global(.lens > i) {
+      position: absolute;
+      top: 0;
+      left: 0;
+      height: 100%;
+      transform-origin: 0 50%;
+      will-change: transform;
+      background: var(--slate-600);
+    }
+    .tabbar :global(.lens-l) {
+      border-radius: var(--lens-r) 0 0 var(--lens-r);
+    }
+    .tabbar :global(.lens-m) {
+      width: 1px;
+    }
+    .tabbar :global(.lens-r) {
+      border-radius: 0 var(--lens-r) var(--lens-r) 0;
     }
     .badge {
       position: absolute;
@@ -2171,6 +2234,14 @@
     }
     .link {
       text-align: start;
+    }
+    /* sideways the height is what's short: each tab's icon beside its name, so the bar takes
+       one row instead of two and leaves the screen to the content */
+    .tabbar button {
+      flex-direction: row;
+      justify-content: center;
+      gap: 8px;
+      padding-block: 4px;
     }
   }
 
@@ -2428,11 +2499,14 @@
       margin: 0;
       max-width: none;
     }
+    /* three equal segments, each as wide as the longest name: the middle one sits on the
+       screen's centre line whatever the words are */
     .panel.phone-np > .faces {
       align-self: center;
       width: auto;
       flex: none;
-      display: flex;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
       gap: 2px;
       padding: 3px;
     }
@@ -2440,6 +2514,16 @@
       padding: 6px 18px;
       font-size: var(--t-sm);
       color: var(--mist);
+      text-align: center;
+    }
+    /* room for the name in bold, so choosing it changes no width */
+    .faces button::after {
+      content: attr(data-label);
+      display: block;
+      height: 0;
+      overflow: hidden;
+      visibility: hidden;
+      font-weight: 600;
     }
     .faces button.sel {
       color: var(--porcelain);
@@ -2561,6 +2645,89 @@
     }
     .phone-np .keys .key.mode {
       order: 0;
+    }
+  }
+
+  /* --- the phone tab bar: the chosen tab's icon and name come alive when it is chosen, each
+     icon in its own way (the ring opens out, the tiles land one by one, the waves go out, the
+     sliders move, the lines fill in), as Telegram's iOS tab bar does. Only transforms and
+     opacity, once per choice; nothing loops, and no part ever vanishes (the icon stays
+     readable through it). `.live` (lens.ts) keeps the first screen still. --- */
+  @media (max-width: 700px), (max-height: 500px) {
+    .tabbar :global(.ti *) {
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    .tabbar:global(.live) button.sel .ti {
+      animation: tab-pop 520ms linear both;
+    }
+    .tabbar:global(.live) button.sel .tl {
+      animation: tab-name 420ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+    }
+    .tabbar:global(.live) button.sel .ti-player .ring {
+      animation: tab-turn 520ms cubic-bezier(0.3, 1.5, 0.5, 1) both;
+    }
+    .tabbar:global(.live) button.sel .ti-player .dot,
+    .tabbar:global(.live) button.sel .ti-streaming .dot {
+      animation: tab-dot 480ms cubic-bezier(0.3, 1.6, 0.5, 1) 60ms both;
+    }
+    .tabbar:global(.live) button.sel .ti-library rect {
+      animation: tab-tile 460ms cubic-bezier(0.3, 1.5, 0.5, 1) calc(var(--i) * 55ms) both;
+    }
+    .tabbar:global(.live) button.sel .ti-streaming .wave {
+      transform-origin: center bottom;
+      animation: tab-wave 520ms cubic-bezier(0.2, 1.3, 0.4, 1) calc(80ms + var(--i) * 90ms) both;
+    }
+    .tabbar:global(.live) button.sel .ti-eq .knob {
+      animation: tab-knob 620ms cubic-bezier(0.4, 0, 0.2, 1) calc(var(--i) * 60ms) both;
+    }
+    .tabbar:global(.live) button.sel .ti-queue path {
+      transform-origin: left center;
+      animation: tab-line 420ms cubic-bezier(0.2, 1.2, 0.4, 1) calc(var(--i) * 70ms) both;
+    }
+  }
+  /* a damped spring: squeezed as the finger lands, over-full, settling */
+  @keyframes tab-pop {
+    0% { transform: scale(1); }
+    18% { transform: scale(0.82); }
+    46% { transform: scale(1.14) translateY(-1px); }
+    68% { transform: scale(0.97); }
+    84% { transform: scale(1.02); }
+    100% { transform: scale(1); }
+  }
+  @keyframes tab-name {
+    from { transform: translateY(3px) scale(0.94); }
+    to { transform: none; }
+  }
+  @keyframes tab-turn {
+    0% { transform: scale(0.7); opacity: 0.5; }
+    100% { transform: scale(1); opacity: 1; }
+  }
+  @keyframes tab-dot {
+    0% { transform: scale(0.45); }
+    100% { transform: scale(1); }
+  }
+  @keyframes tab-tile {
+    0% { transform: scale(0.55); opacity: 0.4; }
+    100% { transform: scale(1); opacity: 1; }
+  }
+  @keyframes tab-wave {
+    0% { transform: scale(0.6); opacity: 0.35; }
+    100% { transform: scale(1); opacity: 1; }
+  }
+  @keyframes tab-knob {
+    0%, 100% { transform: none; }
+    45% { transform: translateY(var(--d)); }
+  }
+  @keyframes tab-line {
+    0% { transform: scaleX(0.35); opacity: 0.45; }
+    100% { transform: scaleX(1); opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tabbar :global(.ti),
+    .tabbar :global(.ti *),
+    .tabbar :global(.tl) {
+      animation: none !important;
     }
   }
 </style>

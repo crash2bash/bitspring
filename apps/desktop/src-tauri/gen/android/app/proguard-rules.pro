@@ -38,3 +38,5 @@
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }
+# CUE sheets Android hides: copied out through the folder grants (android_media.rs).
+-keep class dev.local.hifi.HiddenSheets { *; }

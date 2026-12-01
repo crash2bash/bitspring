@@ -1894,6 +1894,7 @@ pub fn run() {
             library::library_add_folder,
             library::library_remove_folder,
             library::library_pick_folder,
+            library::library_allow_folder,
             library::library_skip_folder,
             library::library_unskip_folder,
             library::library_subfolders,

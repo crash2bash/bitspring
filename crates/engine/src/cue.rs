@@ -237,10 +237,50 @@ impl CueFile {
     }
 }
 
+/// Where copies of sheets the file system hides are kept (see [`keep_hidden_sheets_in`]).
+static HIDDEN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Android shows an app only the audio and image files of shared storage: a CUE sheet next to
+/// its image is there, but not to us. The app copies such sheets out through the folder access
+/// the user gave it, each to `root` + the sheet's own path; from then on a sheet is found and
+/// read either where it is or as that copy, under its own path either way.
+pub fn keep_hidden_sheets_in(root: PathBuf) {
+    let _ = HIDDEN.set(root);
+}
+
+/// Where the copy of what is at `path` is kept, if copies are kept at all.
+pub fn copy_of(path: &Path) -> Option<PathBuf> {
+    Some(HIDDEN.get()?.join(path.strip_prefix("/").ok()?))
+}
+
+/// The sheets in `dir` that are seen only as copies.
+pub(crate) fn hidden_in(dir: &Path) -> Vec<PathBuf> {
+    let Some(Ok(entries)) = copy_of(dir).map(std::fs::read_dir) else { return Vec::new() };
+    entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| dir.join(e.file_name()))
+        .filter(|p| is_sheet(p))
+        .collect()
+}
+
+/// A sheet's bytes, from where it is or else from its copy.
+fn read_sheet(path: &Path) -> std::io::Result<Vec<u8>> {
+    std::fs::read(path).or_else(|e| copy_of(path).map_or(Err(e), std::fs::read))
+}
+
 /// The CUE sheets in `dir` (not in its subfolders).
 pub fn sheets_in(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_sheet(p)).collect()
+    let mut out: Vec<PathBuf> = match std::fs::read_dir(dir) {
+        Ok(entries) => entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_sheet(p)).collect(),
+        Err(_) => Vec::new(),
+    };
+    for p in hidden_in(dir) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// A `.cue` file (macOS's `._` resource-fork shadows on other drives excluded).
@@ -312,7 +352,7 @@ pub fn images(files: &[PathBuf], sheets: &[PathBuf]) -> Vec<Image> {
     // Plain sheets before their variants ("Cue.cue" before "Cue_RepG.cue").
     sheets.sort_by_key(|p| (p.parent().map(Path::to_path_buf), p.as_os_str().len(), p.clone()));
     for sheet in &sheets {
-        let Ok(bytes) = std::fs::read(sheet) else { continue };
+        let Ok(bytes) = read_sheet(sheet) else { continue };
         // A sheet is text of a few kilobytes; anything big is something else.
         if bytes.len() > 1 << 20 {
             continue;
@@ -449,5 +489,27 @@ mod tests {
         assert_eq!(found[0].file, flac);
         assert_eq!(found[0].sheet.tracks.len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_sheet_the_file_system_hides_is_read_from_its_copy() {
+        let base = std::env::temp_dir().join(format!("bitspring-cue-hidden-{}", std::process::id()));
+        let dir = base.join("Music/Album");
+        std::fs::create_dir_all(&dir).unwrap();
+        let flac = dir.join("Image_CD.flac");
+        std::fs::write(&flac, b"").unwrap();
+        // Only the copy exists, at the sheet's own path under the copies' root.
+        let root = base.join("copies");
+        keep_hidden_sheets_in(root.clone());
+        let copy = copy_of(&dir.join("Cue.cue")).unwrap();
+        assert!(copy.starts_with(&root));
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::write(&copy, "FILE \"Image_CD.wav\" WAVE\n TRACK 01 AUDIO\n  INDEX 01 00:00:00\n TRACK 02 AUDIO\n  INDEX 01 03:00:00\n").unwrap();
+        let sheets = sheets_in(&dir);
+        assert_eq!(sheets, [dir.join("Cue.cue")]);
+        let found = images(std::slice::from_ref(&flac), &sheets);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].file, flac);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
