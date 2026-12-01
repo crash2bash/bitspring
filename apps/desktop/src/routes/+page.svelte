@@ -14,6 +14,7 @@
   import DevicePicker from "$lib/DevicePicker.svelte";
   import Display from "$lib/Display.svelte";
   import LyricsView from "$lib/Lyrics.svelte";
+  import Scrub from "$lib/Scrub.svelte";
   import Enhancers from "$lib/Enhancers.svelte";
   import Equalizer from "$lib/Equalizer.svelte";
   import UpdateNotice from "$lib/UpdateNotice.svelte";
@@ -283,6 +284,27 @@
   let lyricsOn = $state<boolean>(load("lyrics", false));
   $effect(() => save("lyrics", lyricsOn));
   let showLyrics = $derived(lyricsOn && !!now && !testing);
+  /** An upright phone shows one of three things above the title: the cover, the signal readout
+   *  or the words (the lyrics switch is the same one the computer's L key flips). */
+  const portraitQuery = typeof window !== "undefined" ? window.matchMedia("(max-width: 700px) and (min-height: 501px)") : null;
+  let portrait = $state(portraitQuery?.matches ?? false);
+  onMount(() => {
+    const fit = () => (portrait = portraitQuery!.matches);
+    portraitQuery?.addEventListener("change", fit);
+    return () => portraitQuery?.removeEventListener("change", fit);
+  });
+  type Face = "cover" | "signal" | "lyrics";
+  let npFace = $state<"cover" | "signal">(load("npFace", "cover"));
+  $effect(() => save("npFace", npFace));
+  let face = $derived<Face>(showLyrics ? "lyrics" : npFace);
+  function pickFace(f: Face) {
+    if (f === "lyrics") {
+      lyricsOn = true;
+      return;
+    }
+    lyricsOn = false;
+    npFace = f;
+  }
   /** Qobuz/TIDAL: null until known; `available` is false in App Store builds. */
   let streaming = $state<StreamingStatus | null>(null);
   async function refreshStreaming() {
@@ -1139,7 +1161,104 @@
     {#if !isAndroid}<button class="q-add" onclick={pickFiles}>{t("common.addFiles")}</button>{/if}
   </aside>
 
-  {#if screen === "player" || screen === "queue"}
+  {#snippet transport()}
+    <!-- transport keys keep their tape direction in right-to-left languages -->
+    <div class="keys" dir="ltr">
+      <button class="key mode fav-key" class:on={isFavorite} onclick={toggleFavorite} aria-pressed={isFavorite} aria-label={t(isFavorite ? "fav.remove" : "fav.add")} title={hint(t(isFavorite ? "fav.remove" : "fav.add"), "F") ?? t(isFavorite ? "fav.remove" : "fav.add")} disabled={!canMark}>
+        {#key now?.path}<Heart on={isFavorite} size={18} beats />{/key}
+      </button>
+      <button class="key mode shuffle-key" class:on={shuffle} onclick={() => setShuffle(!shuffle)} aria-pressed={shuffle} aria-label={t("common.shuffle")} title={hint(t("common.shuffle"), "S") ?? t("common.shuffle")} disabled={testing}>
+        <!-- two lines that trade places -->
+        <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 6.5h3.2c1.6 0 2.7.7 3.6 2.1l2.4 3.8c.9 1.4 2 2.1 3.6 2.1H19M3 14.5h3.2c1.2 0 2.1-.4 2.9-1.4M12.9 7.9c.8-1 1.7-1.4 2.9-1.4H19M16.5 4L19 6.5 16.5 9M16.5 12l2.5 2.5-2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
+      <button class="key" onclick={prev} aria-label={t("common.prev")} title={hint(t("common.prev"), `${modKey}←`)} disabled={!now || testing}>
+        <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M6 4v14M18 4L8 11l10 7z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
+      </button>
+      <button class="play" onclick={togglePause} aria-label={t(status.active && !status.paused ? "common.pause" : "common.play")} title={hint(t(status.active && !status.paused ? "common.pause" : "common.play"), t("keys.space"))} disabled={loading || (!now && !queue.length)}>
+        {#if status.active && !status.paused}
+          <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true"><rect x="6" y="5" width="5" height="16" rx="1" fill="currentColor" /><rect x="15" y="5" width="5" height="16" rx="1" fill="currentColor" /></svg>
+        {:else}
+          <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true"><path d="M8 4.5v17l14-8.5z" fill="currentColor" /></svg>
+        {/if}
+      </button>
+      <button class="key" onclick={next} aria-label={t("common.next")} title={hint(t("common.next"), `${modKey}→`)} disabled={testing || !canNext}>
+        <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M16 4v14M4 4l10 7-10 7z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
+      </button>
+      <button class="key mode repeat-key" class:on={repeat !== "off"} onclick={() => (repeat = nextRepeat(repeat))} aria-label={t(`repeat.${repeat}`)} title={hint(t(`repeat.${repeat}`), "R") ?? t(`repeat.${repeat}`)} disabled={testing}>
+        <!-- a loop; with a 1 inside when it is the one track that repeats -->
+        <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M4 10V8.5a3 3 0 0 1 3-3h10M14.5 3L17 5.5 14.5 8M18 12v1.5a3 3 0 0 1-3 3H5M7.5 14L5 16.5 7.5 19" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />{#if repeat === "one"}<path d="M9.9 9.4l1.7-1.2v5.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />{/if}</svg>
+      </button>
+      <button
+        class="key mode lyr-key"
+        class:on={showLyrics}
+        onclick={() => (lyricsOn = !lyricsOn)}
+        aria-pressed={showLyrics}
+        aria-label={t(showLyrics ? "lyrics.hide" : "lyrics.show")}
+        title={`${t(showLyrics ? "lyrics.hide" : "lyrics.show")} (L)`}
+        disabled={!now || testing}
+      >
+        <!-- a speech bubble with a quotation mark: the words of the song -->
+        <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M4 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-7.5L6 20v-3.5H4A1.5 1.5 0 0 1 2.5 15V6A1.5 1.5 0 0 1 4 4.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /><path d="M8 9.2h2.2v2.1c0 1-.5 1.7-1.6 2M12.4 9.2h2.2v2.1c0 1-.5 1.7-1.6 2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+      </button>
+    </div>
+  {/snippet}
+  {#if (screen === "player" || screen === "queue") && portrait}
+  <!-- an upright phone: what to show above the title (cover, readout, words), then the same
+       title, slider and keys whichever it is, all on one screen -->
+  <main class="panel phone-np" class:phone-hidden={screen === "queue"}>
+    <div class="faces seg" role="tablist" aria-label={t("np.faces")} use:liquidPill={face}>
+      {#each ["cover", "signal", "lyrics"] as const as f (f)}
+        <button role="tab" aria-selected={face === f} class:sel={face === f} disabled={f === "lyrics" && (!now || testing)} onclick={() => pickFace(f)}>{t(`np.face.${f}`)}</button>
+      {/each}
+    </div>
+    <div class="face">
+      {#if face === "lyrics" && now}
+        <LyricsView {now} {status} onseek={(s) => api.seek(s)} />
+      {:else if face === "signal"}
+        <Display {now} {status} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} {sweepKey} part="readout" onseek={(s) => api.seek(s)} />
+      {:else if now && !testing}
+        <button class="cover" onclick={() => goToLibrary("album")} title={t("np.openAlbum")}>
+          {#if now.cover}
+            <img src={now.cover} alt={t("common.cover", { album: now.album ?? now.title })} />
+          {:else}
+            <span class="cover-initial" aria-hidden="true">{(now.album ?? now.title).slice(0, 1)}</span>
+          {/if}
+        </button>
+      {:else}
+        <div class="cover" class:test={testing}>
+          {#if now}<span class="cover-initial" aria-hidden="true">{(now.album ?? now.title).slice(0, 1)}</span>{/if}
+        </div>
+      {/if}
+    </div>
+    <div class="np-title">
+      {#if now}
+        <div class="np-names">
+          <h1>{now.title}</h1>
+          <p class="sub">
+            {#if now.artist}{#if testing}{now.artist}{:else}<button class="link" onclick={() => goToLibrary("artist")} title={t("np.openArtist")}>{artistLabel(now.artist)}</button>{/if}{/if}{#if now.artist && now.album}<span class="dot" aria-hidden="true"> · </span>{/if}{#if now.album}{#if testing}{now.album}{:else}<button class="link" onclick={() => goToLibrary("album")} title={t("np.openAlbum")}><bdi>{now.album}</bdi></button>{/if}{/if}
+          </p>
+          {#if marks.ratings && canMark}
+            <p class="np-stars"><Stars value={marks.rating(now.path)} label={t("rate.of", { title: now.title })} onchange={(n) => setRating(now!.path, n)} /></p>
+          {/if}
+        </div>
+        <button class="heart" class:on={isFavorite} onclick={toggleFavorite} aria-pressed={isFavorite} aria-label={t(isFavorite ? "fav.remove" : "fav.add")} disabled={!canMark}>
+          {#key now.path}<Heart on={isFavorite} size={22} beats />{/key}
+        </button>
+      {:else}
+        <div class="np-names">
+          <h1 class="idle">{t("np.idle")}</h1>
+          <p class="sub">{sentences([t(isAndroid ? "np.hintAndroid" : isIOS ? "np.hintIos" : "np.hint"), t("np.promise")])}</p>
+          {#if !isAndroid}<button class="primary" onclick={pickFiles}>{t("common.addFiles")}</button>{/if}
+        </div>
+      {/if}
+    </div>
+    <Scrub large position={status.position} duration={status.duration || now?.duration || 0} disabled={!now?.signal || testing} onseek={(s) => api.seek(s)} />
+    {@render transport()}
+    {#if face !== "signal"}
+      <Display {now} {status} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} part="strip" onseek={(s) => api.seek(s)} onopen={() => pickFace("signal")} />
+    {/if}
+  </main>
+  {:else if screen === "player" || screen === "queue"}
   <main class="panel" class:phone-hidden={screen === "queue"} class:with-lyrics={showLyrics}>
     <div class="np">
       {#if now && !testing}
@@ -1192,45 +1311,7 @@
 
     <Display {now} {status} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} {sweepKey} onseek={(s) => api.seek(s)} />
 
-    <!-- transport keys keep their tape direction in right-to-left languages -->
-    <div class="keys" dir="ltr">
-      <button class="key mode fav-key" class:on={isFavorite} onclick={toggleFavorite} aria-pressed={isFavorite} aria-label={t(isFavorite ? "fav.remove" : "fav.add")} title={hint(t(isFavorite ? "fav.remove" : "fav.add"), "F") ?? t(isFavorite ? "fav.remove" : "fav.add")} disabled={!canMark}>
-        {#key now?.path}<Heart on={isFavorite} size={18} beats />{/key}
-      </button>
-      <button class="key mode shuffle-key" class:on={shuffle} onclick={() => setShuffle(!shuffle)} aria-pressed={shuffle} aria-label={t("common.shuffle")} title={hint(t("common.shuffle"), "S") ?? t("common.shuffle")} disabled={testing}>
-        <!-- two lines that trade places -->
-        <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 6.5h3.2c1.6 0 2.7.7 3.6 2.1l2.4 3.8c.9 1.4 2 2.1 3.6 2.1H19M3 14.5h3.2c1.2 0 2.1-.4 2.9-1.4M12.9 7.9c.8-1 1.7-1.4 2.9-1.4H19M16.5 4L19 6.5 16.5 9M16.5 12l2.5 2.5-2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
-      </button>
-      <button class="key" onclick={prev} aria-label={t("common.prev")} title={hint(t("common.prev"), `${modKey}←`)} disabled={!now || testing}>
-        <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M6 4v14M18 4L8 11l10 7z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
-      </button>
-      <button class="play" onclick={togglePause} aria-label={t(status.active && !status.paused ? "common.pause" : "common.play")} title={hint(t(status.active && !status.paused ? "common.pause" : "common.play"), t("keys.space"))} disabled={loading || (!now && !queue.length)}>
-        {#if status.active && !status.paused}
-          <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true"><rect x="6" y="5" width="5" height="16" rx="1" fill="currentColor" /><rect x="15" y="5" width="5" height="16" rx="1" fill="currentColor" /></svg>
-        {:else}
-          <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true"><path d="M8 4.5v17l14-8.5z" fill="currentColor" /></svg>
-        {/if}
-      </button>
-      <button class="key" onclick={next} aria-label={t("common.next")} title={hint(t("common.next"), `${modKey}→`)} disabled={testing || !canNext}>
-        <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M16 4v14M4 4l10 7-10 7z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
-      </button>
-      <button class="key mode repeat-key" class:on={repeat !== "off"} onclick={() => (repeat = nextRepeat(repeat))} aria-label={t(`repeat.${repeat}`)} title={hint(t(`repeat.${repeat}`), "R") ?? t(`repeat.${repeat}`)} disabled={testing}>
-        <!-- a loop; with a 1 inside when it is the one track that repeats -->
-        <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M4 10V8.5a3 3 0 0 1 3-3h10M14.5 3L17 5.5 14.5 8M18 12v1.5a3 3 0 0 1-3 3H5M7.5 14L5 16.5 7.5 19" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />{#if repeat === "one"}<path d="M9.9 9.4l1.7-1.2v5.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />{/if}</svg>
-      </button>
-      <button
-        class="key mode lyr-key"
-        class:on={showLyrics}
-        onclick={() => (lyricsOn = !lyricsOn)}
-        aria-pressed={showLyrics}
-        aria-label={t(showLyrics ? "lyrics.hide" : "lyrics.show")}
-        title={`${t(showLyrics ? "lyrics.hide" : "lyrics.show")} (L)`}
-        disabled={!now || testing}
-      >
-        <!-- a speech bubble with a quotation mark: the words of the song -->
-        <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M4 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-7.5L6 20v-3.5H4A1.5 1.5 0 0 1 2.5 15V6A1.5 1.5 0 0 1 4 4.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /><path d="M8 9.2h2.2v2.1c0 1-.5 1.7-1.6 2M12.4 9.2h2.2v2.1c0 1-.5 1.7-1.6 2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
-      </button>
-    </div>
+    {@render transport()}
   </main>
   {:else if screen === "eq"}
     <main class="lib">
@@ -2023,7 +2104,7 @@
     .keys {
       order: 1;
     }
-    .panel > :global(:not(.np):not(.keys)) {
+    .panel:not(.phone-np) > :global(:not(.np):not(.keys)) {
       order: 2;
     }
     .np-info {
@@ -2325,6 +2406,147 @@
     .panel.with-lyrics > :global(.lyrics) {
       grid-column: 2;
       grid-row: 1 / -1;
+    }
+  }
+
+  /* --- an upright phone's player: the switch, what it shows (filling what's left), the title,
+     the slider, the keys and the signal strip, on one screen with no scrolling --- */
+  @media (max-width: 700px) and (min-height: 501px) {
+    .panel.phone-np {
+      overflow: hidden;
+      gap: 14px;
+      padding-top: 10px;
+      padding-bottom: 14px;
+    }
+    /* (in the order written: the phone rules above lift the keys over the readout) */
+    .panel.phone-np > :global(*),
+    .panel.phone-np > .keys {
+      order: 0;
+      margin: 0;
+      max-width: none;
+    }
+    .panel.phone-np > .faces {
+      align-self: center;
+      width: auto;
+      flex: none;
+      display: flex;
+      gap: 2px;
+      padding: 3px;
+      border-radius: var(--r-md);
+      background: var(--slate-900);
+    }
+    .faces button {
+      padding: 6px 16px;
+      border-radius: var(--r-md);
+      font-size: var(--t-sm);
+      color: var(--mist);
+    }
+    .faces button.sel {
+      background: var(--slate-600);
+      color: var(--porcelain);
+      font-weight: 600;
+    }
+    .faces button:disabled {
+      color: var(--slate-500);
+    }
+    /* takes the height the rest leaves; the cover is the biggest square that fits in it */
+    .panel.phone-np > .face {
+      flex: 1 1 0;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      container-type: size;
+    }
+    .face .cover {
+      width: min(100cqw, 100cqh);
+      flex: none;
+      border-radius: var(--r-lg);
+      box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.08),
+        0 18px 40px rgba(0, 0, 0, 0.45);
+    }
+    .face .cover-initial {
+      font-size: 5rem;
+    }
+    .face > :global(.display) {
+      width: 100%;
+      max-height: 100%;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .face > :global(.lyrics) {
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+    }
+    .np-title {
+      flex: none;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .np-names {
+      flex: 1;
+      min-width: 0;
+    }
+    .np-title h1 {
+      margin: 0;
+      font-size: var(--t-xl);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .np-title .sub {
+      margin: 2px 0 0;
+      color: var(--mist);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .np-title h1.idle + .sub {
+      white-space: normal;
+    }
+    .np-title .link {
+      text-align: start;
+    }
+    .np-title .np-stars {
+      margin: 4px 0 0;
+      margin-inline-start: -6px;
+    }
+    .heart {
+      flex: none;
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      margin: -6px -10px 0 0;
+      border-radius: 50%;
+      color: var(--mist);
+    }
+    .heart.on {
+      color: var(--porcelain);
+    }
+    .heart:disabled {
+      color: var(--slate-500);
+    }
+    /* the heart is in the title row, the words in the switch: the keys are the five of the
+       transport, in one row across */
+    .phone-np .keys {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-inline: 4px;
+    }
+    .phone-np .keys::before {
+      content: none;
+    }
+    .phone-np .keys > .fav-key,
+    .phone-np .keys > .lyr-key {
+      display: none;
+    }
+    .phone-np .keys .key.mode {
+      order: 0;
     }
   }
 </style>

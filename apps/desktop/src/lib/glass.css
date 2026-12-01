@@ -299,7 +299,7 @@ html[data-look="glass"] .display .ladder b {
 html[data-look="glass"] .display .chain {
   border-top-color: rgba(255, 255, 255, 0.09);
 }
-html[data-look="glass"] .display .scrub input::-webkit-slider-runnable-track {
+html[data-look="glass"] .scrub input::-webkit-slider-runnable-track {
   background: linear-gradient(90deg, var(--porcelain) var(--p), rgba(255, 255, 255, 0.16) var(--p));
 }
 
