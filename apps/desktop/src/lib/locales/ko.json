@@ -13,6 +13,10 @@
   "nav.screens": "화면",
   "nav.player": "지금 재생 중",
   "tab.player": "지금 재생 중",
+  "tab.library": "보관함",
+  "tab.streaming": "스트리밍",
+  "tab.eq": "이퀄라이저",
+  "tab.queue": "재생 대기열",
   "nav.library": "보관함",
   "nav.queue": "재생 대기열",
 

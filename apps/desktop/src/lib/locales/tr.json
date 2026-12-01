@@ -12,7 +12,11 @@
 
   "nav.screens": "Ekranlar",
   "nav.player": "Şimdi Çalıyor",
-  "tab.player": "Şimdi Çalıyor",
+  "tab.player": "Çalıyor",
+  "tab.library": "Kitaplık",
+  "tab.streaming": "Akış",
+  "tab.eq": "Ekolayzır",
+  "tab.queue": "Sıra",
   "nav.library": "Kitaplık",
   "nav.queue": "Sıra",
 

@@ -12,7 +12,11 @@
 
   "nav.screens": "Pantallas",
   "nav.player": "Reproduciendo",
-  "tab.player": "Reproduciendo",
+  "tab.player": "Sonando",
+  "tab.library": "Biblioteca",
+  "tab.streaming": "Streaming",
+  "tab.eq": "Ecualizador",
+  "tab.queue": "Cola",
   "nav.library": "Biblioteca",
   "nav.queue": "Cola",
 

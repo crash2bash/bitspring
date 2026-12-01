@@ -12,7 +12,11 @@
 
   "nav.screens": "Ekrany",
   "nav.player": "Teraz odtwarzane",
-  "tab.player": "Teraz odtwarzane",
+  "tab.player": "Teraz gra",
+  "tab.library": "Biblioteka",
+  "tab.streaming": "Streaming",
+  "tab.eq": "Korektor",
+  "tab.queue": "Kolejka",
   "nav.library": "Biblioteka",
   "nav.queue": "Kolejka",
 

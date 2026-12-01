@@ -13,6 +13,10 @@
   "nav.screens": "Экраны",
   "nav.player": "Сейчас играет",
   "tab.player": "Плеер",
+  "tab.library": "Музыка",
+  "tab.streaming": "Стриминг",
+  "tab.eq": "EQ",
+  "tab.queue": "Очередь",
   "nav.library": "Медиатека",
   "nav.queue": "Очередь",
 

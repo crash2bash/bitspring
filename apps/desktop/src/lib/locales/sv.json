@@ -13,6 +13,10 @@
   "nav.screens": "Skärmar",
   "nav.player": "Spelas nu",
   "tab.player": "Spelas nu",
+  "tab.library": "Bibliotek",
+  "tab.streaming": "Streaming",
+  "tab.eq": "Equalizer",
+  "tab.queue": "Kö",
   "nav.library": "Bibliotek",
   "nav.queue": "Kö",
 

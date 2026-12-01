@@ -12,7 +12,11 @@
 
   "nav.screens": "Schermate",
   "nav.player": "In riproduzione",
-  "tab.player": "In riproduzione",
+  "tab.player": "In ascolto",
+  "tab.library": "Libreria",
+  "tab.streaming": "Streaming",
+  "tab.eq": "EQ",
+  "tab.queue": "Coda",
   "nav.library": "Libreria",
   "nav.queue": "Coda",
 
