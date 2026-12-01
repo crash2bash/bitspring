@@ -26,6 +26,7 @@
   import { startUpdateChecks, updateNoticeShown } from "$lib/updates.svelte";
   import { look } from "$lib/look.svelte";
   import { blurredCover } from "$lib/backdrop";
+  import { backCloses } from "$lib/sheet";
   import { fade } from "svelte/transition";
   import { liquidPill } from "$lib/liquid";
   import { fitRow } from "$lib/fitRow";
@@ -259,6 +260,11 @@
       screen = "settings";
     }
   }
+  // Android Back leaves the settings for the screen they opened over.
+  const inSettings = $derived(screen === "settings");
+  $effect(() => {
+    if (inSettings) return backCloses(() => (screen = behindSettings));
+  });
   /** Pause, seek and stop fade over a few milliseconds instead of clicking. */
   let fades = $state<boolean>(load("fades", true));
   function setFades(on: boolean) {
@@ -290,6 +296,12 @@
   /** The queue as playlist entries (tags come from the library on the Rust side). */
   function queueEntries(): PlaylistEntry[] {
     return queue.map((p) => ({ uri: p, title: labelOf(p), artist: labels[p]?.artist ?? null, album: null, duration: null }));
+  }
+  /** A tap on the tab already open: that screen goes back to its start (out of an album, up to the top). */
+  let tabAgain = $state(0);
+  function openTab(next: Screen) {
+    if (screen === next) tabAgain++;
+    else screen = next;
   }
   let libGoto = $state<LibraryGoto | null>(null);
   let gotoCount = 0;
@@ -1065,12 +1077,12 @@
     <span class="wordmark" data-tauri-drag-region>BitSpring</span>
     <nav class="tabs" aria-label={t("nav.screens")} use:liquidPill={screen}>
       <!-- data-label: the same words in the chosen tab's bold, to keep each tab's width (see .tabs button::after) -->
-      <button class:sel={screen === "player"} aria-current={screen === "player" ? "page" : undefined} data-label={t("nav.player")} onclick={() => (screen = "player")}>{t("nav.player")}</button>
-      <button class:sel={screen === "library"} aria-current={screen === "library" ? "page" : undefined} data-label={t("nav.library")} onclick={() => (screen = "library")}>{t("nav.library")}</button>
+      <button class:sel={screen === "player"} aria-current={screen === "player" ? "page" : undefined} data-label={t("nav.player")} onclick={() => openTab("player")}>{t("nav.player")}</button>
+      <button class:sel={screen === "library"} aria-current={screen === "library" ? "page" : undefined} data-label={t("nav.library")} onclick={() => openTab("library")}>{t("nav.library")}</button>
       {#if streaming?.available}
-        <button class:sel={screen === "streaming"} aria-current={screen === "streaming" ? "page" : undefined} data-label={t("nav.streaming")} onclick={() => (screen = "streaming")}>{t("nav.streaming")}</button>
+        <button class:sel={screen === "streaming"} aria-current={screen === "streaming" ? "page" : undefined} data-label={t("nav.streaming")} onclick={() => openTab("streaming")}>{t("nav.streaming")}</button>
       {/if}
-      <button class:sel={screen === "eq"} aria-current={screen === "eq" ? "page" : undefined} data-label={t("nav.eq")} onclick={() => (screen = "eq")}>{t("nav.eq")}</button>
+      <button class:sel={screen === "eq"} aria-current={screen === "eq" ? "page" : undefined} data-label={t("nav.eq")} onclick={() => openTab("eq")}>{t("nav.eq")}</button>
     </nav>
     <div class="controls">
       <Enhancers settings={dsp} {eqName} {ir} track={now && !testing ? { path: now.path, title: now.title } : null} signal={now && !testing ? now.signal : null} load={status.load} stepped={filterStepped} {dsdStepped} device={dspDeviceName} others={dspOthers} onchange={(s) => applyDsp(s)} oncopy={copyDspFrom} onopeneq={() => (screen = "eq")} />
@@ -1232,11 +1244,11 @@
     </main>
   {:else if screen === "streaming" && streaming?.available}
     <main class="lib">
-      <Streaming status={streaming} currentPath={testing ? null : (now?.path ?? null)} onstatus={refreshStreaming} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
+      <Streaming status={streaming} home={tabAgain} currentPath={testing ? null : (now?.path ?? null)} onstatus={refreshStreaming} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
     </main>
   {:else}
     <main class="lib">
-      <Library currentPath={testing ? null : (now?.path ?? null)} goto={libGoto} {streaming} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
+      <Library currentPath={testing ? null : (now?.path ?? null)} goto={libGoto} home={tabAgain} {streaming} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
     </main>
   {/if}
 
@@ -1273,25 +1285,25 @@
   {/if}
 
   <nav class="tabbar" aria-label={t("nav.screens")} use:liquidPill={{ key: screen, part: "svg" }}>
-    <button class:sel={screen === "player"} aria-current={screen === "player" ? "page" : undefined} onclick={() => (screen = "player")}>
+    <button class:sel={screen === "player"} aria-current={screen === "player" ? "page" : undefined} onclick={() => openTab("player")}>
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" /><circle cx="11" cy="11" r="2.2" fill="currentColor" /></svg>
       <span class="tl">{t("tab.player")}</span>
     </button>
-    <button class:sel={screen === "library"} aria-current={screen === "library" ? "page" : undefined} onclick={() => (screen = "library")}>
+    <button class:sel={screen === "library"} aria-current={screen === "library" ? "page" : undefined} onclick={() => openTab("library")}>
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="12" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="3" y="12" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="12" y="12" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>
       <span class="tl">{t("nav.library")}</span>
     </button>
     {#if streaming?.available}
-      <button class:sel={screen === "streaming"} aria-current={screen === "streaming" ? "page" : undefined} onclick={() => (screen = "streaming")}>
+      <button class:sel={screen === "streaming"} aria-current={screen === "streaming" ? "page" : undefined} onclick={() => openTab("streaming")}>
         <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 13a8 8 0 0 1 16 0M6.5 13a4.5 4.5 0 0 1 9 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><circle cx="11" cy="14.5" r="1.8" fill="currentColor" /></svg>
         <span class="tl">{t("nav.streaming")}</span>
       </button>
     {/if}
-    <button class:sel={screen === "eq"} aria-current={screen === "eq" ? "page" : undefined} onclick={() => (screen = "eq")}>
+    <button class:sel={screen === "eq"} aria-current={screen === "eq" ? "page" : undefined} onclick={() => openTab("eq")}>
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M5 3v16M11 3v16M17 3v16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><rect x="2.5" y="12" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /><rect x="8.5" y="6" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /><rect x="14.5" y="10" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /></svg>
       <span class="tl">{t("nav.eq")}</span>
     </button>
-    <button class:sel={screen === "queue"} aria-current={screen === "queue" ? "page" : undefined} onclick={() => (screen = "queue")}>
+    <button class:sel={screen === "queue"} aria-current={screen === "queue" ? "page" : undefined} onclick={() => openTab("queue")}>
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 5h16M3 11h16M3 17h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
       <span class="tl">{t("nav.queue")}</span>{#if queue.length}<span class="badge num">{queue.length}</span>{/if}
     </button>
@@ -1952,6 +1964,11 @@
       background: var(--slate-900);
       border-top: 1px solid var(--slate-600);
       padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom));
+    }
+    /* Android, keyboard up (safeArea.ts): the bar would ride on top of the keys and take a third
+       of what's left of the screen */
+    :global(:root[data-keyboard]) .app > .tabbar {
+      display: none;
     }
     .tabbar button {
       position: relative;

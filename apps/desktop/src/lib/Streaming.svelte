@@ -10,10 +10,12 @@
   import AlbumTile from "./AlbumTile.svelte";
   import { liquidPill } from "./liquid";
   import TrackTable from "./TrackTable.svelte";
+  import { backCloses } from "./sheet";
 
   let {
     status,
     currentPath = null,
+    home = 0,
     onstatus,
     onplay,
     onshuffle,
@@ -21,6 +23,8 @@
   }: {
     status: StreamingStatus;
     currentPath?: string | null;
+    /** Goes up when the Streaming tab is tapped while open: back out of a page, or up to the top. */
+    home?: number;
     /** Sign-in state changed: fetch it again. */
     onstatus: () => void;
     onplay: (paths: string[], start: number) => void;
@@ -114,6 +118,20 @@
     await tick();
     body?.scrollTo({ top: gridScroll });
   }
+  let homeSeen = untrack(() => home);
+  $effect(() => {
+    if (home === homeSeen) return;
+    homeSeen = home;
+    untrack(() => {
+      if (open) back();
+      else body?.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  });
+  // Android Back leaves the album or playlist page, as its Back button does.
+  const pageOpen = $derived(open !== null);
+  $effect(() => {
+    if (pageOpen) return backCloses(() => back());
+  });
 
   async function openAlbum(a: SAlbum) {
     const page = await run(() => api.streamingAlbum(service, a.id));

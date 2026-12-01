@@ -21,16 +21,21 @@
   @media (max-width: 700px), (max-height: 500px) {
     .sheet-bar {
       position: sticky;
+      /* sheet.css drops the top padding of a sheet that has this bar: engines differ on whether
+         a sticky top counts from the padding (Chromium does, and a strip of the page showed
+         above the bar), and with no padding they agree */
       top: 0;
-      z-index: 1;
+      /* above what scrolls under it: the glass look lifts segment buttons to z-index 1 over
+         their sliding pill, and those come later in the page */
+      z-index: 10;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
       min-height: 56px;
-      /* up over the sheet's top padding (sheet.css: the safe area + 18px): when it sticks, it
-         hides what scrolls under the status bar too */
-      margin: calc(-1 * var(--safe-top, env(safe-area-inset-top)) - 18px) -18px 10px;
+      /* out over the sheet's side padding; it starts at the top of the screen, so when it sticks
+         it hides what scrolls under the status bar too */
+      margin: 0 -18px 10px;
       padding: var(--safe-top, env(safe-area-inset-top)) 6px 0 18px;
       /* what scrolls under it goes under, not through */
       background: var(--sheet-bg);

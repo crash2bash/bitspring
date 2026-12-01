@@ -1,5 +1,5 @@
-// Dialogs as phone sheets (sheet.css draws them): which are open, and Android's Back closing the
-// top one instead of the app.
+// Dialogs as phone sheets (sheet.css draws them), and Android's Back: it closes the top sheet or
+// leaves the page the app went into (an album, settings) instead of leaving the app.
 
 import { pushState } from "$app/navigation";
 import { isAndroid } from "./api";
@@ -14,57 +14,94 @@ interface NavigationLike {
 const navigation = typeof window === "undefined" ? undefined : (window as unknown as { navigation?: NavigationLike }).navigation;
 const historyIndex = () => navigation?.currentEntry?.index ?? -1;
 
-interface Open {
+/** Back works this way here: the Android app (MainActivity hands Back to the WebView). */
+const backHandled = isAndroid && !!navigation;
+
+interface Entry {
   close: () => void;
-  /** The history entry it added for Back to go back over, or null. */
+  /** The history entry it added for Back to go back over; null until it is added. */
   index: number | null;
 }
 
-const open: Open[] = [];
+const entries: Entry[] = [];
+/** A history.back() of ours that hasn't landed yet: a new entry waits for it, or that back
+ *  would take the new entry away instead of the old one. */
+let settled: Promise<void> = Promise.resolve();
 
 if (typeof window !== "undefined") {
-  // Back (or our own history.back() below): every sheet whose entry is now behind us closes. By
-  // position, not by counting events: a Back pressed at any moment can't put them out of step.
+  // Back (or our own history.back() below): every entry now ahead of us closes. By position, not
+  // by counting events: a Back pressed at any moment can't put them out of step.
   addEventListener("popstate", () => {
     const now = historyIndex();
-    for (let i = open.length - 1; i >= 0; i--) {
-      const entry = open[i];
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i];
       if (entry.index !== null && entry.index > now) {
-        open.splice(i, 1);
+        entries.splice(i, 1);
         entry.close();
       }
     }
   });
 }
 
-/** A dialog covers the whole screen now (a phone, with a sheet open). */
-export function sheetCovers(): boolean {
-  return open.length > 0 && !!phoneLayout?.matches;
+function goBackOne() {
+  settled = settled.then(
+    () =>
+      new Promise<void>((resolve) => {
+        const done = () => {
+          removeEventListener("popstate", done);
+          resolve();
+        };
+        addEventListener("popstate", done);
+        // a back that has nothing to go back to never fires popstate
+        setTimeout(done, 400);
+        history.back();
+      }),
+  );
 }
 
 /**
- * `use:sheet={close}` on a dialog that has class "sheet". On Android with the phone layout, Back
- * calls `close` (the WebView goes back through history before it leaves the app, so the sheet
- * puts an entry there for it to go back over).
+ * While something is open (a sheet, an album page), Back on Android calls `close`. Returns the
+ * function to call when it closes some other way. Does nothing elsewhere.
  */
-export function sheet(node: HTMLElement, close: () => void) {
-  let onClose = close;
-  const entry: Open = { close: () => onClose(), index: null };
-  if (isAndroid && navigation && phoneLayout?.matches) {
+export function backCloses(close: () => void): () => void {
+  if (!backHandled) return () => {};
+  const entry: Entry = { close, index: null };
+  entries.push(entry);
+  settled.then(() => {
+    if (!entries.includes(entry)) return; // closed again before its turn
     pushState("", {});
     entry.index = historyIndex();
-  }
-  open.push(entry);
+  });
+  return () => {
+    const i = entries.indexOf(entry);
+    if (i < 0) return; // Back closed it: its entry is behind us already
+    entries.splice(i, 1);
+    // closed from the page: take its entry away, so Back doesn't land on it later
+    if (entry.index !== null && historyIndex() >= entry.index) goBackOne();
+  };
+}
+
+const openSheets = new Set<object>();
+
+/** A dialog covers the whole screen now (a phone, with a sheet open). */
+export function sheetCovers(): boolean {
+  return openSheets.size > 0 && !!phoneLayout?.matches;
+}
+
+/** `use:sheet={close}` on a dialog that has class "sheet": it covers the screen on a phone, and
+ *  Back closes it there. */
+export function sheet(node: HTMLElement, close: () => void) {
+  let onClose = close;
+  const token = {};
+  openSheets.add(token);
+  const release = phoneLayout?.matches ? backCloses(() => onClose()) : () => {};
   return {
     update(next: () => void) {
       onClose = next;
     },
     destroy() {
-      const i = open.indexOf(entry);
-      if (i < 0) return; // Back closed it: its entry is behind us already
-      open.splice(i, 1);
-      // closed from the page: take its entry away, so Back doesn't land on it later
-      if (entry.index !== null && historyIndex() >= entry.index) history.back();
+      openSheets.delete(token);
+      release();
     },
   };
 }
