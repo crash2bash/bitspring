@@ -421,8 +421,7 @@ html[data-look="glass"] .has-liquid-pill > :not(.liquid-pill) {
    on its way there (a second pill waiting at the end of the move). */
 html[data-look="glass"] .has-liquid-pill > .sel,
 html[data-look="glass"] .has-liquid-pill > button.sel,
-html[data-look="glass"] .app > header .tabs button.sel,
-html[data-look="glass"] .app > .tabbar button.sel svg {
+html[data-look="glass"] .app > header .tabs button.sel {
   background: transparent;
   box-shadow: none;
 }
@@ -505,7 +504,6 @@ html[data-look="glass"] .app .keys .play {
 html[data-look="glass"] .app > header .tabs button:active,
 html[data-look="glass"] .app > header .controls .trigger:active,
 html[data-look="glass"] .app > .mini .mini-keys button:active:not(:disabled),
-html[data-look="glass"] .app > .tabbar button:active,
 html[data-look="glass"] .app > .queue .q-add:active,
 html[data-look="glass"] .settings .seg button:active,
 html[data-look="glass"] .app .keys .key:active:not(:disabled),
@@ -604,26 +602,45 @@ html[data-look="glass"] .display:hover .glint {
     margin: 0 12px 8px;
     padding: 6px 12px 6px 6px;
   }
-  /* it floats over nothing but the backdrop, yet it is the one bar the thumb lives on: frosted */
+  /* it floats over nothing but the backdrop, yet it is the one bar the thumb lives on: a slab
+     of frosted glass, lit along its top edge, darker toward the bottom, casting a soft shadow.
+     The one blur is the bar's own; the lens on it adds none. */
   html[data-look="glass"] .app > .tabbar {
     margin: 0 14px max(8px, var(--safe-bottom, env(safe-area-inset-bottom)));
-    padding: 4px;
+    padding: 5px;
     border: 1px solid var(--glass-edge);
     border-radius: 999px;
-    background: var(--glass-tint);
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.015) 48%, rgba(0, 0, 0, 0.06)),
+      var(--glass-tint);
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
-    box-shadow: var(--glass-rim);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.28),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.05),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.05),
+      0 10px 28px rgba(0, 0, 0, 0.32);
   }
   html[data-look="glass"] .app > .tabbar button {
-    padding: 4px 3px 5px;
+    padding: 6px 4px 5px;
+    gap: 1px;
   }
-  /* the selection pill (liquid.ts) sits behind the icon alone, so it never fights the label for width */
-  html[data-look="glass"] .app > .tabbar svg {
-    box-sizing: content-box;
-    padding: 3px 14px;
-    border-radius: 999px;
-    transition: background 0.2s;
+  /* the lens: a capsule set inside the bar's capsule (same centres, so the curves run parallel),
+     a brighter pane with light along its top rim */
+  html[data-look="glass"] .app > .tabbar .lens {
+    --lens-r: 999px;
+    --lens-inset: 0px;
+  }
+  /* opaque pieces, see-through as one group (lens.ts): a pane lighter at the top, light along
+     its top rim */
+  html[data-look="glass"] .app > .tabbar .lens {
+    opacity: 0.36;
+  }
+  html[data-look="glass"] .app > .tabbar .lens > i {
+    background: linear-gradient(180deg, #99a3a8, #4c565b);
+    box-shadow:
+      inset 0 1px 0 #fff,
+      inset 0 -1px 0 #77858b;
   }
 }
 

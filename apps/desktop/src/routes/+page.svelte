@@ -31,6 +31,7 @@
   import { backCloses } from "$lib/sheet";
   import { fade } from "svelte/transition";
   import { liquidPill } from "$lib/liquid";
+  import { lens } from "$lib/lens";
   import { fitRow } from "$lib/fitRow";
   import { startGamepad } from "$lib/gamepad";
   import { nextRepeat, shuffledOrder, straightOrder, type Repeat } from "$lib/playOrder";
@@ -1370,28 +1371,28 @@
     </div>
   {/if}
 
-  <nav class="tabbar" aria-label={t("nav.screens")} use:liquidPill={{ key: screen, part: "svg" }}>
+  <nav class="tabbar" aria-label={t("nav.screens")} use:lens={screen}>
     <button class:sel={screen === "player"} aria-current={screen === "player" ? "page" : undefined} onclick={() => openTab("player")}>
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" /><circle cx="11" cy="11" r="2.2" fill="currentColor" /></svg>
-      <span class="tl">{t("tab.player")}</span>
+      <span class="tl" data-label={t("tab.player")}>{t("tab.player")}</span>
     </button>
     <button class:sel={screen === "library"} aria-current={screen === "library" ? "page" : undefined} onclick={() => openTab("library")}>
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="12" y="3" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="3" y="12" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="12" y="12" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>
-      <span class="tl">{t("nav.library")}</span>
+      <span class="tl" data-label={t("nav.library")}>{t("nav.library")}</span>
     </button>
     {#if streaming?.available}
       <button class:sel={screen === "streaming"} aria-current={screen === "streaming" ? "page" : undefined} onclick={() => openTab("streaming")}>
         <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 13a8 8 0 0 1 16 0M6.5 13a4.5 4.5 0 0 1 9 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><circle cx="11" cy="14.5" r="1.8" fill="currentColor" /></svg>
-        <span class="tl">{t("nav.streaming")}</span>
+        <span class="tl" data-label={t("nav.streaming")}>{t("nav.streaming")}</span>
       </button>
     {/if}
     <button class:sel={screen === "eq"} aria-current={screen === "eq" ? "page" : undefined} onclick={() => openTab("eq")}>
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M5 3v16M11 3v16M17 3v16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><rect x="2.5" y="12" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /><rect x="8.5" y="6" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /><rect x="14.5" y="10" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /></svg>
-      <span class="tl">{t("nav.eq")}</span>
+      <span class="tl" data-label={t("nav.eq")}>{t("nav.eq")}</span>
     </button>
     <button class:sel={screen === "queue"} aria-current={screen === "queue" ? "page" : undefined} onclick={() => openTab("queue")}>
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 5h16M3 11h16M3 17h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
-      <span class="tl">{t("nav.queue")}</span>{#if queue.length}<span class="badge num">{queue.length}</span>{/if}
+      <span class="tl" data-label={t("nav.queue")}>{t("nav.queue")}</span>{#if queue.length}<span class="badge num">{queue.length}</span>{/if}
     </button>
   </nav>
 
@@ -2058,9 +2059,10 @@
     }
     .tabbar button {
       position: relative;
-      /* widths follow the labels ("Now Playing" needs more than "Queue"); a label that still
-         doesn't fit (long translations on the narrowest phones) ends in an ellipsis */
-      flex: 1 1 auto;
+      /* all tabs one width, so the lens under the chosen one is the same capsule wherever it is
+         (following the labels made "Player" a near-circle and "Equalizer" a long bar); a name
+         that doesn't fit (long translations on the narrowest phones) ends in an ellipsis */
+      flex: 1 1 0;
       min-width: 0;
       padding-inline: 3px;
       display: flex;
@@ -2071,14 +2073,66 @@
       font-size: var(--t-xs);
       color: var(--mist);
     }
+    .tabbar {
+      position: relative;
+    }
+    .tabbar button {
+      z-index: 1;
+    }
+    /* the chosen tab reads as chosen in its name too, not only its icon: bright and semibold on
+       the lens (lens.ts), the others quieter */
     .tabbar button.sel {
       color: var(--porcelain);
+      font-weight: 600;
     }
     .tl {
       max-width: 100%;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    /* each name keeps room for its semibold self, so tabs don't shift as the choice moves */
+    .tl::after {
+      content: attr(data-label);
+      display: block;
+      height: 0;
+      overflow: hidden;
+      visibility: hidden;
+      font-weight: 600;
+    }
+    /* the lens (lens.ts): two round ends that only slide and a middle that stretches, so the
+       ends stay round however it moves. The classic look: a flat rounded box. */
+    .tabbar :global(.lens) {
+      --lens-r: 14px;
+      --lens-inset: 5px;
+      position: absolute;
+      left: 0;
+      z-index: 0;
+      pointer-events: none;
+      /* let go: it springs back from the press */
+      transition: transform 460ms var(--spring-bouncy, cubic-bezier(0.34, 1.45, 0.64, 1));
+    }
+    .tabbar :global(.lens.pressed) {
+      transition-duration: 160ms;
+      transition-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1);
+    }
+    .tabbar :global(.lens > i) {
+      position: absolute;
+      top: 0;
+      left: 0;
+      height: 100%;
+      transform-origin: 0 50%;
+      will-change: transform;
+      background: var(--slate-600);
+    }
+    .tabbar :global(.lens-l) {
+      border-radius: var(--lens-r) 0 0 var(--lens-r);
+    }
+    .tabbar :global(.lens-m) {
+      width: 1px;
+    }
+    .tabbar :global(.lens-r) {
+      border-radius: 0 var(--lens-r) var(--lens-r) 0;
     }
     .badge {
       position: absolute;
