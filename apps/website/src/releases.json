@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.25.1",
+    "name": "BitSpring 0.25.1",
+    "date": "2026-12-01T08:09:44Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.25.1",
+    "notes": "- **The player on a phone fits one screen.** The seek bar sits under the title, the five keys in one row under it, and nothing scrolls. A switch above chooses what fills the top: the cover, the signal readout with its meters, or the lyrics, and the phone remembers the choice. Under the keys, one line shows the signal at a glance (\"FLAC 192/24 → 48/32\") and opens the readout.\n- **Android: Back goes back.** The Back key and the edge swipe close a dialog, leave an album, a streaming page or the settings, and only then leave the app.\n- **Android: no more dark bands** above and below the app. The background now runs under the status bar and the gesture bar.\n- **Phone dialogs** (Enhancers, Library folders and the rest): the title bar sits flush at the top and no longer covers the first line, and nothing scrolls through it.\n- Tapping the tab you're on takes it back to its start: out of an album to the grid, or up to the top.\n- The tab bar steps aside while the keyboard is up.\n- A tapped button no longer stays highlighted on a touch screen."
+  },
+  {
     "version": "0.25.0",
     "name": "BitSpring 0.25.0",
     "date": "2026-12-01T06:40:20Z",
