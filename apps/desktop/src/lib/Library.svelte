@@ -7,6 +7,7 @@
   import AlbumTile from "./AlbumTile.svelte";
   import { framed, onScrollOrResize, rowsInSight } from "./inSight";
   import { liquidPill } from "./liquid";
+  import { edgeFade } from "./edgeFade";
   import QualityDialog from "./QualityDialog.svelte";
   import TagEditor from "./TagEditor.svelte";
   import { SUSPECT, verdictLabel } from "./quality";
@@ -572,7 +573,7 @@
   <!-- An open album has its own Back button; the tabs, search and filters belong to the lists. -->
   {#if !openAlbum}
   <div class="toolbar">
-    <div class="seg" role="tablist" aria-label={t("lib.section")} use:liquidPill={view}>
+    <div class="seg" role="tablist" aria-label={t("lib.section")} use:liquidPill={view} use:edgeFade>
       {#each VIEWS as v (v)}
         <button role="tab" aria-selected={view === v} class:sel={view === v} onclick={() => ((view = v), (openAlbum = null))}>{t(`lib.${v}`)}</button>
       {/each}
@@ -1302,6 +1303,10 @@
   }
   .q-badge {
     flex: none;
+    /* a long verdict ("Upsampled") gives way to the title before the title does */
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     padding: 1px 7px;
     border-radius: 999px;
     font-size: var(--t-xs);
@@ -1386,8 +1391,26 @@
       scrollbar-width: none;
     }
     .seg button {
-      flex: 1;
-      padding: 7px 8px;
+      flex: 1 0 auto;
+      padding: 7px 10px;
+      white-space: nowrap;
+    }
+    /* names that don't fit (Russian, Greek, Hungarian…): the row scrolls, and fades where there
+       is more of it */
+    .seg:global([data-more="end"]) {
+      mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+    }
+    .seg:global([data-more="start"]) {
+      mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+    }
+    .seg:global([data-more="both"]) {
+      mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+    }
+    :global([dir="rtl"]) .seg:global([data-more="end"]) {
+      mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+    }
+    :global([dir="rtl"]) .seg:global([data-more="start"]) {
+      mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
     }
     .search {
       flex: 1 1 100%;

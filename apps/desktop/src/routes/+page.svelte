@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { trackSafeArea } from "$lib/safeArea";
+  import { trackTouch } from "$lib/touch";
   import { api, clock, isNetworkUid, inTauri, isMac, isIOS, isAndroid, isLinux, khz, dsdName, artistLabel, errorText, AUDIO_EXTENSIONS, type Device, type DspSettings, type DsdStep, type FilterStep, type UpsampleFilter, type LibraryGoto, type EqState, type IrInfo, type NowPlaying, type PlaylistEntry, type Status, type StreamingStatus, type RemoteCommand } from "$lib/api";
   import { i18n, sentences, t } from "$lib/i18n.svelte";
   import Settings from "$lib/Settings.svelte";
@@ -340,6 +341,7 @@
   /** The library tab on a phone is the library alone; a desktop window shows the queue beside everything. */
   const phone = typeof window !== "undefined" ? window.matchMedia("(max-width: 700px), (max-height: 500px)") : null;
   onMount(() => trackSafeArea());
+  onMount(() => trackTouch());
   onMount(() => {
     const fit = () => {
       if (!phone?.matches && screen === "queue") screen = "player";
@@ -2171,6 +2173,14 @@
     }
     .link {
       text-align: start;
+    }
+    /* sideways the height is what's short: each tab's icon beside its name, so the bar takes
+       one row instead of two and leaves the screen to the content */
+    .tabbar button {
+      flex-direction: row;
+      justify-content: center;
+      gap: 8px;
+      padding-block: 4px;
     }
   }
 
