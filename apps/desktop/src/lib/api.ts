@@ -346,6 +346,9 @@ export interface LibraryStatus {
   tracks: number;
   failed: number;
   revision: number;
+  /** Android: folders of `folders` whose CUE sheets Android hides from the app until it is
+   *  given the folder in the system's picker (`libraryAllowFolder`). */
+  hidden?: string[];
 }
 
 /** A folder holding library tracks, in the "skip a folder" list. */
@@ -773,6 +776,9 @@ export const api = {
   libraryRemoveFolder: (path: string) => call<LibraryStatus>("library_remove_folder", { path }),
   /** Android: add a folder chosen in the system's picker. Null: nothing was chosen. */
   libraryPickFolder: () => call<LibraryStatus | null>("library_pick_folder"),
+  /** Android: give the app `path` in the system's folder picker (opened there), so its CUE
+   *  sheets can be read. null: the picker was closed. */
+  libraryAllowFolder: (path: string) => call<LibraryStatus | null>("library_allow_folder", { path }),
   librarySkipFolder: (path: string) => call<LibraryStatus>("library_skip_folder", { path }),
   libraryUnskipFolder: (path: string) => call<LibraryStatus>("library_unskip_folder", { path }),
   /** Folders with library tracks right inside `path`; null: the library's own folders. */

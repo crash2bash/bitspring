@@ -12,7 +12,11 @@
 
   "nav.screens": "Screens",
   "nav.player": "Now Playing",
-  "tab.player": "Now Playing",
+  "tab.player": "Player",
+  "tab.library": "Library",
+  "tab.streaming": "Streaming",
+  "tab.eq": "Equalizer",
+  "tab.queue": "Queue",
   "nav.library": "Library",
   "nav.queue": "Queue",
 
@@ -307,6 +311,9 @@
   "lib.ownFolderHelp": "for DSD files (DSF, DFF), which Android hides from apps in other folders: {path}",
   "lib.skippedState": "skipped",
   "lib.hideFolder": "Don't show this folder",
+  "lib.sheetsHidden": "Android hides the CUE sheets here: an album ripped to one file plays as one track.",
+  "lib.allowAccess": "Allow access",
+  "lib.oneFileHint": "The whole album in one file? Android hides its CUE sheet from BitSpring until you allow access to the folder.",
   "lib.hideFolderAsk": "Skip the folder “{name}” with everything in it?",
   "lib.iosOnlyFolder": "iPhone gives an app only its own folder, so there are no other folders to choose.",
   "lib.skipHelp": "A skipped folder stays out of the library with everything inside it: handy for ringtones, call recordings or podcasts. Playlists keep their tracks.",

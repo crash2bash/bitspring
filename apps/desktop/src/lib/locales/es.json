@@ -12,7 +12,11 @@
 
   "nav.screens": "Pantallas",
   "nav.player": "Reproduciendo",
-  "tab.player": "Reproduciendo",
+  "tab.player": "Sonando",
+  "tab.library": "Biblioteca",
+  "tab.streaming": "Streaming",
+  "tab.eq": "Ecualizador",
+  "tab.queue": "Cola",
   "nav.library": "Biblioteca",
   "nav.queue": "Cola",
 
@@ -307,6 +311,9 @@
   "lib.ownFolderHelp": "para archivos DSD (DSF, DFF), que Android oculta a las apps en otras carpetas: {path}",
   "lib.skippedState": "omitida",
   "lib.hideFolder": "No mostrar esta carpeta",
+  "lib.sheetsHidden": "Android oculta aquí las hojas CUE: un álbum ripeado en un solo archivo suena como una sola pista.",
+  "lib.allowAccess": "Permitir acceso",
+  "lib.oneFileHint": "¿Todo el álbum en un solo archivo? Android le oculta su hoja CUE a BitSpring hasta que permitas el acceso a la carpeta.",
   "lib.hideFolderAsk": "¿Omitir la carpeta «{name}» con todo lo que contiene?",
   "lib.iosOnlyFolder": "El iPhone solo da a cada app su propia carpeta, así que no hay otras carpetas que elegir.",
   "lib.skipHelp": "Una carpeta omitida queda fuera de la biblioteca con todo lo que contiene: útil para tonos de llamada, grabaciones de llamadas o podcasts. Las playlists conservan sus pistas.",

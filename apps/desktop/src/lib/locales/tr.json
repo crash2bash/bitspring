@@ -12,7 +12,11 @@
 
   "nav.screens": "Ekranlar",
   "nav.player": "Şimdi Çalıyor",
-  "tab.player": "Şimdi Çalıyor",
+  "tab.player": "Çalıyor",
+  "tab.library": "Kitaplık",
+  "tab.streaming": "Akış",
+  "tab.eq": "Ekolayzır",
+  "tab.queue": "Sıra",
   "nav.library": "Kitaplık",
   "nav.queue": "Sıra",
 
@@ -307,6 +311,9 @@
   "lib.ownFolderHelp": "Android'in diğer klasörlerde uygulamalardan gizlediği DSD dosyaları (DSF, DFF) için: {path}",
   "lib.skippedState": "atlanıyor",
   "lib.hideFolder": "Bu klasörü gösterme",
+  "lib.sheetsHidden": "Android buradaki CUE dosyalarını gizliyor: tek dosyaya aktarılmış bir albüm tek parça olarak çalar.",
+  "lib.allowAccess": "Erişime izin ver",
+  "lib.oneFileHint": "Albümün tamamı tek dosyada mı? Klasöre erişime izin verene kadar Android, CUE dosyasını BitSpring’den gizler.",
   "lib.hideFolderAsk": "“{name}” klasörü içindeki her şeyle birlikte atlansın mı?",
   "lib.iosOnlyFolder": "iPhone bir uygulamaya yalnızca kendi klasörünü verir, bu yüzden seçilecek başka klasör yok.",
   "lib.skipHelp": "Atlanan bir klasör, içindeki her şeyle birlikte kitaplığın dışında kalır: zil sesleri, arama kayıtları veya podcast’ler için kullanışlıdır. Çalma listeleri parçalarını korur.",
