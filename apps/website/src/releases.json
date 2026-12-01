@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.25.2",
+    "name": "BitSpring 0.25.2",
+    "date": "2026-12-01T18:24:26Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.25.2",
+    "notes": "- **Android: albums ripped to one file play track by track again.** Android hides a CUE sheet from apps (they may see only audio and image files), so an album with an image and a sheet played as one long track. Such an album now says so and offers **Allow access**; the folders panel does the same for each library folder. One tap in Android's folder picker, and the album shows its tracks with the sheet's titles. The access is kept, and new albums in that folder split on their own.\n- **A new tab bar on phones.** The chosen tab sits on a glass lens that flows to the next one as you tap. Its icon and name come alive for a moment, each icon in its own way. Short names keep every language inside the lens.\n- **The player's Cover / Signal / Lyrics switch is centred**: three equal parts, Signal in the middle of the screen.\n- **Android: Back on the first screen keeps the music playing.** It sends the app to the background instead of closing it.\n- **Android: sliders near the screen's edge stay sliders.** Dragging the seek bar from 0:00, or the EQ curve, no longer counts as the Back gesture.\n- The keyboard's Search key now closes the keyboard, and the search field's clear button is easier to hit with a finger.\n- On a phone: no scroll bar under the library's sections (they fade at the edge when there is more), and track lists give the title more room."
+  },
+  {
     "version": "0.25.1",
     "name": "BitSpring 0.25.1",
     "date": "2026-12-01T08:09:44Z",
