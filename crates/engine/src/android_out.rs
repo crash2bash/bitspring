@@ -39,7 +39,7 @@ use crate::output::{self, OutBuf, OutFormat, PlayOptions, Playback, SignalPath, 
 use crate::rate::RateRange;
 use crate::usb_audio::listing::{self, Caps, Known, Memory, UsbEntry, direct_id};
 use crate::usb_audio::requests::rate_ranges;
-use crate::usb_audio::{OnError, Render, UsbAudioError, UsbDac, UsbStream, Usbfs, Want};
+use crate::usb_audio::{Fill, OnError, Render, UsbAudioError, UsbDac, UsbStream, Usbfs, Want};
 
 // android.media constants (AudioDeviceInfo.TYPE_*, AudioFormat.ENCODING_*, …).
 const GET_DEVICES_OUTPUTS: i32 = 2;
@@ -811,7 +811,9 @@ fn start_refusal(e: &UsbAudioError, name: &str, want: Want) -> Option<anyhow::Er
     Some(match *e {
         DeviceGone => UserError::DeviceUnplugged.into(),
         Busy { .. } => UserError::DeviceBusy.into(),
-        Stalled => UserError::DeviceStalled.into(),
+        // (Interrupted: the handle can't start streams any more; the next playback opens the
+        // DAC again.)
+        Stalled | Interrupted => UserError::DeviceStalled.into(),
         RateUnsupported { rate } | RateNotAccepted { rate, got: None } => UserError::RateRefused { khz: khz(rate) }.into(),
         RateNotAccepted { rate, got: Some(got) } => UserError::RateStuck { khz: khz(rate), current: khz(got) }.into(),
         NoAlt { .. } | PacketTooSmall { .. } | MultichannelOnly { .. } | BadInterval(_) if want.dop => {
@@ -826,7 +828,8 @@ fn start_refusal(e: &UsbAudioError, name: &str, want: Want) -> Option<anyhow::Er
 fn stream_failure(e: UsbAudioError) -> UserError {
     match e {
         UsbAudioError::DeviceGone => UserError::DeviceUnplugged,
-        UsbAudioError::Stalled => UserError::DeviceStalled,
+        // Killed under us (the phone slept): the DAC is there but must be opened again.
+        UsbAudioError::Stalled | UsbAudioError::Interrupted => UserError::DeviceStalled,
         e => UserError::OutputFailed { detail: e.to_string() },
     }
 }
@@ -992,11 +995,19 @@ fn play_direct(device: &Device, name: &str, usb_id: i32, dac: &UsbDac<Usbfs>, tr
     let io = Box::new(IoContext { playback, format, channels });
     let io_addr = &*io as *const IoContext as usize;
     let failure = Arc::new(Mutex::new(None));
-    let render: Render = Box::new(move |data: &mut [u8], _frames: usize| {
+    let render: Render = Box::new(move |data: &mut [u8], _frames: usize, fill: Fill| {
         // SAFETY: `io` is boxed and outlives the stream: the player stops the stream (joining
         // its thread) before `io` drops. `data` holds whole frames in `format`.
         let io = unsafe { &*(io_addr as *const IoContext) };
-        io.playback.shared().render(&mut [OutBuf { data, channels: io.channels, format: io.format }]);
+        let buffers = &mut [OutBuf { data, channels: io.channels, format: io.format }];
+        match fill {
+            // The lead-in while the DAC locks: silence (DoP idle under the markers), the
+            // music untouched.
+            Fill::Idle => io.playback.shared().render_idle(buffers),
+            Fill::Audio => {
+                io.playback.shared().render(buffers);
+            }
+        }
     });
     let on_error: OnError = {
         let failure = failure.clone();
@@ -1013,7 +1024,7 @@ fn play_direct(device: &Device, name: &str, usb_id: i32, dac: &UsbDac<Usbfs>, tr
     }
     let si = stream.info().clone();
     log::info!(
-        "USB direct: playing on {name}: {} Hz, {} bits in {} bytes, alt {} of interface {}, {:?} speed, {:?} feedback, {} URBs × {} packets, {} µs queued{}",
+        "USB direct: playing on {name}: {} Hz, {} bits in {} bytes, alt {} of interface {}, {:?} speed, {:?} feedback, {} URBs × {} packets, {} µs queued, {} frames of lead-in{}",
         si.rate,
         si.bit_resolution,
         si.subslot_bytes,
@@ -1024,6 +1035,7 @@ fn play_direct(device: &Device, name: &str, usb_id: i32, dac: &UsbDac<Usbfs>, tr
         si.urbs,
         si.packets_per_urb,
         si.queued_us,
+        si.lead_in_frames,
         if plan.dop { ", DoP" } else { "" },
     );
     let physical = StreamFormat {
