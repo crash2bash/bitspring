@@ -162,6 +162,8 @@ export function lens(node: HTMLElement, _key: unknown) {
     });
   };
   later(false);
+  // the chosen tab's own animation (the page's CSS) plays on a choice, not on the first screen
+  const live = setTimeout(() => node.classList.add("live"), 400);
   const ro = new ResizeObserver(() => place(at !== null));
   ro.observe(node);
   const mo = new MutationObserver((records) => {
@@ -175,6 +177,8 @@ export function lens(node: HTMLElement, _key: unknown) {
       later(true);
     },
     destroy() {
+      clearTimeout(live);
+      node.classList.remove("live");
       cancelAnimationFrame(queued);
       mo.disconnect();
       ro.disconnect();
