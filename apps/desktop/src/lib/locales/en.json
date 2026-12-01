@@ -251,7 +251,7 @@
   "dev.volume": "Volume",
   "dev.iosNote": "iPhone plays through one output: whichever is connected now. Connect a DAC over USB-C and the sound goes to it at the file's sample rate. Other apps go quiet meanwhile.",
   "dev.androidExclusive": "Bit-perfect for USB DACs",
-  "dev.androidExclusiveHelp": "Android 14 and later hand the USB DAC over to the player entirely: no Android mixer, no system volume, and the DAC's rate follows each track. Adjust the volume on the DAC.",
+  "dev.androidExclusiveHelp": "BitSpring drives the USB DAC itself, past Android: no Android mixer, no system volume, and the DAC's rate follows each track. It works on any phone; when the DAC is plugged in, Android asks once to allow access to it. While music plays, other apps' sound comes from the phone's speaker; adjust the volume on the DAC.",
   "dev.exclusive": "Exclusive access",
   "dev.exclusiveHelp": "Other apps can't mix in their sound, and the DAC's rate follows each track.",
   "dev.dop": "DSD over DoP",

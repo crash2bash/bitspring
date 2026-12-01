@@ -869,12 +869,14 @@ export function trackName(p: string): string {
   return name.replace(/^\d{1,3}(?:[\s._-]+|$)/, "") || name;
 }
 
-/** URL of an album's artwork (served by the backend's cover:// protocol). */
-export function coverUrl(albumId: string): string {
+/** URL of an album's artwork (served by the backend's cover:// protocol). `small`: a copy at
+ *  most 512 px a side, for tiles (a full cover can be 4000 px). */
+export function coverUrl(albumId: string, small = false): string {
   if (!inTauri) return mockCover(albumId);
+  const path = small ? `${albumId}/small` : albumId;
   // Tauri serves custom schemes as scheme://localhost on Apple platforms and Linux,
   // http://scheme.localhost on Windows and Android.
-  return isWindows || isAndroid ? `http://cover.localhost/${albumId}` : `cover://localhost/${albumId}`;
+  return isWindows || isAndroid ? `http://cover.localhost/${path}` : `cover://localhost/${path}`;
 }
 
 /** "DSD64", "DSD256" from a 1-bit rate (Hz). */

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, errorText, type LibTrack, type TagEdit } from "./api";
   import { t } from "./i18n.svelte";
+  import { sheet } from "./sheet";
 
   let { tracks, onclose, onsaved }: { tracks: LibTrack[]; onclose: () => void; onsaved: (path: string) => void } = $props();
 
@@ -72,7 +73,7 @@
 <svelte:window onkeydown={(e) => e.key === "Escape" && !saving && onclose()} />
 
 <div class="bg" role="presentation" onclick={(e) => e.target === e.currentTarget && !saving && onclose()}>
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="tags-title">
+  <div class="dialog sheet" role="dialog" aria-modal="true" aria-labelledby="tags-title" use:sheet={() => !saving && onclose()}>
     <header>
       <h3 id="tags-title">{t("tags.edit")}</h3>
       <p class="sub">{t("tags.note")}</p>

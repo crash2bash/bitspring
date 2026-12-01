@@ -1,5 +1,7 @@
 <script lang="ts">
   import { t } from "./i18n.svelte";
+  import SheetBar from "./SheetBar.svelte";
+  import { sheet } from "./sheet";
   import { newAddress, remote } from "./remote.svelte";
 
   // In the header only while the remote is on: the code at hand for another phone, and a
@@ -25,7 +27,8 @@
     </button>
 
     {#if open}
-      <div class="panel" role="dialog" aria-label={t("remote.setting")}>
+      <div class="panel sheet" role="dialog" aria-label={t("remote.setting")} use:sheet={() => (open = false)}>
+        <SheetBar title={t("remote.setting")} onclose={() => (open = false)} />
         <p class="title">{t("remote.setting")}</p>
         <p class="note">{t("remote.scan")}</p>
         <!-- Our own SVG, made by the app from the address. -->
@@ -78,6 +81,12 @@
   }
   .title {
     font-weight: 600;
+  }
+  /* phone: the sheet's bar carries the title */
+  @media (max-width: 700px), (max-height: 500px) {
+    .title {
+      display: none;
+    }
   }
   .note {
     margin-top: 4px;

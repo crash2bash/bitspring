@@ -251,7 +251,7 @@
   "dev.volume": "음량",
   "dev.iosNote": "iPhone은 지금 연결된 하나의 출력으로만 재생합니다. USB-C로 DAC를 연결하면 파일의 샘플레이트 그대로 DAC로 소리가 갑니다. 그동안 다른 앱은 소리가 나지 않습니다.",
   "dev.androidExclusive": "USB DAC Bit-perfect",
-  "dev.androidExclusiveHelp": "Android 14 이상에서는 USB DAC를 플레이어가 통째로 넘겨받습니다. Android 믹서와 시스템 볼륨을 거치지 않고, DAC 샘플레이트가 곡마다 바뀝니다. 볼륨은 DAC에서 조절하세요.",
+  "dev.androidExclusiveHelp": "BitSpring이 Android를 거치지 않고 USB DAC를 직접 구동합니다. Android 믹서와 시스템 볼륨을 거치지 않고, DAC 샘플레이트가 곡마다 바뀝니다. 어떤 휴대폰에서도 작동하며, DAC를 연결하면 Android가 접근 허용을 한 번 묻습니다. 재생 중에는 다른 앱의 소리가 휴대폰 스피커로 나오니, 볼륨은 DAC에서 조절하세요.",
   "dev.exclusive": "독점 모드",
   "dev.exclusiveHelp": "다른 앱의 소리가 섞이지 않고, DAC 샘플레이트가 곡마다 바뀝니다.",
   "dev.dop": "DoP로 DSD 출력",

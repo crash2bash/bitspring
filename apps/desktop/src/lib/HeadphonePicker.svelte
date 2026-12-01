@@ -2,6 +2,8 @@
   import { onMount, tick, untrack } from "svelte";
   import { api, errorText, type EqChanged } from "./api";
   import { num, t, tn } from "./i18n.svelte";
+  import SheetBar from "./SheetBar.svelte";
+  import { sheet } from "./sheet";
 
   let {
     device,
@@ -218,7 +220,8 @@
 
 <div class="modal-bg" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div class="picker" role="dialog" aria-modal="true" aria-labelledby="hp-title" tabindex="-1" onkeydown={onKey}>
+  <div class="picker sheet" role="dialog" aria-modal="true" aria-labelledby="hp-title" tabindex="-1" onkeydown={onKey} use:sheet={onclose}>
+    <SheetBar title={t("eq.hpTitle")} {onclose} />
     <h2 id="hp-title">{t("eq.hpTitle")}</h2>
 
     {#if chosen}
@@ -469,5 +472,11 @@
   button:focus-visible {
     outline: 2px solid var(--porcelain);
     outline-offset: 2px;
+  }
+  /* phone: the sheet's bar carries the title */
+  @media (max-width: 700px), (max-height: 500px) {
+    #hp-title {
+      display: none;
+    }
   }
 </style>

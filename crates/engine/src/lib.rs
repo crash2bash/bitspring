@@ -17,6 +17,8 @@ pub mod marks;
 pub mod net;
 pub mod opus;
 pub mod output;
+mod perf_hint;
+mod render_helper;
 pub mod player;
 pub mod playlist;
 pub mod quality;
@@ -28,6 +30,7 @@ pub mod ring;
 pub mod store;
 pub mod tags;
 pub mod testsignal;
+pub mod usb_audio;
 
 #[cfg(target_os = "macos")]
 pub mod coreaudio;

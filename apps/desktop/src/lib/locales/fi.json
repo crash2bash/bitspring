@@ -251,7 +251,7 @@
   "dev.volume": "Äänenvoimakkuus",
   "dev.iosNote": "iPhone soittaa yhden lähdön kautta: sen, joka on nyt yhdistettynä. Yhdistä DAC USB-C:llä, niin ääni menee siihen tiedoston näytetaajuudella. Muut apit hiljenevät sillä aikaa.",
   "dev.androidExclusive": "Bit-perfect USB-DAC:eille",
-  "dev.androidExclusiveHelp": "Android 14 ja uudemmat luovuttavat USB-DAC:n kokonaan soittimelle: ei Androidin mikseriä, ei järjestelmän äänenvoimakkuutta, ja DAC:n näytetaajuus seuraa jokaista kappaletta. Säädä voimakkuutta DAC:sta.",
+  "dev.androidExclusiveHelp": "BitSpring ohjaa USB-DAC:ia itse, Androidin ohi: ei Androidin mikseriä, ei järjestelmän äänenvoimakkuutta, ja DAC:n näytetaajuus seuraa jokaista kappaletta. Toimii millä tahansa puhelimella; kun DAC kytketään, Android kysyy kerran luvan käyttää sitä. Musiikin soidessa muiden appien ääni kuuluu puhelimen kaiuttimesta; säädä voimakkuutta DAC:sta.",
   "dev.exclusive": "Yksinomainen käyttö",
   "dev.exclusiveHelp": "Muut apit eivät voi sekoittaa ääntään mukaan, ja DAC:n näytetaajuus seuraa jokaista kappaletta.",
   "dev.dop": "DSD DoP:n kautta",
