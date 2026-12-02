@@ -59,10 +59,20 @@ where.
 | `-face <cover\|signal\|lyrics>` | With `-demo`: the player's face. |
 | `-language <code>` | With `-demo`: the app's own language setting (`ru`, `ar`, ...). |
 | `-sheet <output\|enhancers\|settings>` | A sheet open at the start (with or without `-demo`). |
+| `-open <path>` | Real core: plays this file or folder at the start (repeatable: the queue, in order). On the Mac it needs `-output`. |
+| `-output <name>` | Real core: the output to play on, by its name or uid as the list has it; no such output, nothing is opened. |
 | `-AppleLanguages (ar)` | The system language for the app, as for any app. |
 
-Without `-demo` the app starts the Rust core and shows what it says: no track until files are
-played (a later stage), and the real outputs.
+Without `-demo` the app starts the Rust core and shows what it says: the real outputs, and the
+music opened with Add files (the Queue's toolbar, the empty player, File › Add files… on the
+Mac), dropped on the Mac's window, handed over by Finder, or opened in the app from Files on the
+iPhone. On the iPhone picked and opened files are copied into the app's music folder (the
+library there), as the Tauri app did; on the Mac they play where they are.
+
+```sh
+# Quiet test files on the iPhone simulator (it plays to the Mac's default output)
+xcrun simctl launch booted dev.local.hifi.native -open /path/a.flac -open /path/b.flac
+```
 
 ```sh
 # iPhone simulator
