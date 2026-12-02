@@ -68,7 +68,8 @@ struct TitleRow: View {
 }
 
 /// Where the track is, and the way to move in it: the system's slider (glass on iOS 26), with
-/// the time under it following the thumb while it is dragged.
+/// the time under it following the thumb while it is dragged. A timeline: it runs left to right
+/// in every language (Apple's guidance for playback), its times too.
 struct SeekBar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
@@ -105,6 +106,7 @@ struct SeekBar: View {
                 .font(BrandType.figures)
                 .accessibilityHidden(true)
             }
+            .environment(\.layoutDirection, .leftToRight)
         }
     }
 }

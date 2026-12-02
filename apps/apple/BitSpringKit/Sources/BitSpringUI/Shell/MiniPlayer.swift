@@ -141,6 +141,8 @@ private struct Progress: View {
             }
             .frame(height: 2)
         }
+        // A timeline: left to right in every language, as the seek bar.
+        .environment(\.layoutDirection, .leftToRight)
         .accessibilityHidden(true)
     }
 }
