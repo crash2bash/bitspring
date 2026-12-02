@@ -3,6 +3,7 @@ package dev.local.hifi.core
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -123,6 +124,39 @@ class PlayerApi(private val backend: Backend) {
     suspend fun libraryAlbums(): List<Album> = call("library_albums")
     suspend fun libraryTracks(): List<LibTrack> = call("library_tracks")
     suspend fun libraryRescan(): LibraryStatus = call("library_rescan")
+
+    suspend fun libraryRemoveFolder(path: String): LibraryStatus = call("library_remove_folder") { put("path", path) }
+    suspend fun librarySkipFolder(path: String): LibraryStatus = call("library_skip_folder") { put("path", path) }
+    suspend fun libraryUnskipFolder(path: String): LibraryStatus = call("library_unskip_folder") { put("path", path) }
+
+    /** The folders holding library tracks right inside [path], or the library's own folders for null. */
+    suspend fun librarySubfolders(path: String?): List<LibrarySubfolder> = call("library_subfolders") { put("path", path) }
+
+    /** Android: give the app library folder [path] in the system's picker (opened at it), so the
+     *  CUE sheets Android hides there can be read. Null: the picker was closed. Blocks until then. */
+    suspend fun libraryAllowFolder(path: String): LibraryStatus? = call("library_allow_folder") { put("path", path) }
+
+    suspend fun playlists(): List<PlaylistSummary> = call("playlists_list")
+
+    /** Ids of the playlists that hold this file or stream (not smart ones). */
+    suspend fun playlistsWith(uri: String): List<String> = call("playlists_with") { put("uri", uri) }
+
+    /** Adds what the playlist doesn't hold yet (a track is in a playlist once). */
+    suspend fun playlistAdd(id: String, entries: List<PlaylistEntry>): PlaylistSummary = call("playlist_add") {
+        put("id", id)
+        put("entries", json.encodeToJsonElement(ListSerializer(PlaylistEntry.serializer()), entries))
+    }
+
+    suspend fun playlistRemoveUri(id: String, uri: String): PlaylistSummary = call("playlist_remove_uri") {
+        put("id", id)
+        put("uri", uri)
+    }
+
+    suspend fun playlistCreate(name: String, entries: List<PlaylistEntry>): PlaylistSummary = call("playlist_create") {
+        put("name", name)
+        put("entries", json.encodeToJsonElement(ListSerializer(PlaylistEntry.serializer()), entries))
+        put("smart", null as String?)
+    }
 
     /** Android: add a folder chosen in the system's picker. Null: nothing was chosen. Blocks
      *  (off the main thread, as every call here) until the picker closes. */

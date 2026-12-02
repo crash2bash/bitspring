@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
  * second while a scan runs and every ten seconds at rest, while the app can be seen; a `library`
  * event (a scan starting or ending) asks at once. Runs on the app's main-thread scope.
  */
-class LibraryState(private val api: PlayerApi, private val scope: CoroutineScope, private val labels: Labels) {
+class LibraryState(val api: PlayerApi, private val scope: CoroutineScope, private val labels: Labels) {
     var status by mutableStateOf<LibraryStatus?>(null)
         private set
     var albums by mutableStateOf<List<Album>>(emptyList())
@@ -127,6 +127,19 @@ class LibraryState(private val api: PlayerApi, private val scope: CoroutineScope
             turn()
         }
     }
+
+    /**
+     * A change to the library's folders (the Folders sheet, the album page's "Don't show this
+     * folder", "Allow access"): the status it answers is shown at once, and the albums follow
+     * when the scan it starts moves the revision. Throws the engine's error for the caller to show.
+     */
+    suspend fun change(command: suspend PlayerApi.() -> LibraryStatus?) {
+        api.command()?.let { status = it }
+        turn()
+    }
+
+    /** The folders holding library tracks right inside [path] (the library's own for null). */
+    suspend fun subfolders(path: String?): List<LibrarySubfolder> = api.librarySubfolders(path)
 
     private companion object {
         // Asked for every second while a scan runs (its progress shows), else every ten seconds: a

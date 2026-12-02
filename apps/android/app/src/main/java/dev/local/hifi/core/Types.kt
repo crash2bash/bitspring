@@ -217,6 +217,44 @@ data class LibTrack(
     val format: String,
     val lossless: Boolean = true,
     val hasCover: Boolean = false,
+    /** When the file last changed (seconds): the albums' "recently added" order. */
+    val mtime: Long = 0,
     val albumId: String = "",
     val hiRes: Boolean = false,
+)
+
+/** A folder holding library tracks, in the Folders sheet's "skip a folder" walk. */
+@Serializable
+data class LibrarySubfolder(
+    val path: String,
+    val name: String,
+    /** Tracks in it, at any depth. */
+    val tracks: Int,
+    val hasSubfolders: Boolean = false,
+)
+
+// ---- playlists (api.ts PlaylistEntry, PlaylistSummary) ----
+
+@Serializable
+data class PlaylistEntry(
+    /** File path or streaming id; null: not found when imported. */
+    val uri: String?,
+    val title: String,
+    val artist: String? = null,
+    val album: String? = null,
+    val duration: Double? = null,
+)
+
+/** api.ts entryFromTrack. */
+fun LibTrack.entry() = PlaylistEntry(uri = path, title = title, artist = artist ?: albumArtist, album = album, duration = duration.takeIf { it > 0 })
+
+@Serializable
+data class PlaylistSummary(
+    val id: String,
+    val name: String,
+    val count: Int,
+    val duration: Double = 0.0,
+    val updated: Long = 0,
+    /** Its tracks come from rules over the library: nothing is added to it by hand. */
+    val smart: Boolean = false,
 )
