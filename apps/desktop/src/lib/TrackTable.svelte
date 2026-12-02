@@ -10,7 +10,7 @@
   import Heart from "./Heart.svelte";
   import Stars from "./Stars.svelte";
   import { markable, marks, setFavorite, setRating } from "./marks.svelte";
-  import { swipe, type SwipeOptions, type SwipeSide } from "./swipe";
+  import { swipe, swipeBusy, type SwipeOptions, type SwipeSide } from "./swipe";
 
   let {
     tracks,
@@ -217,7 +217,7 @@
     {#each drawn as tr, k (tr.path + (from + k))}
       {@const i = from + k}
       {@const off = dimmed?.(tr) ?? false}
-      <tr use:swipe={swipesOf(tr)} class:current={tr.path === currentPath} class:off aria-rowindex={windowed ? i + 2 : undefined} ondblclick={(e) => !off && !inControl(e) && onplay(sorted, i)} onclick={(e) => touch && !off && !inControl(e) && onplay(sorted, i)}>
+      <tr use:swipe={swipesOf(tr)} class:current={tr.path === currentPath} class:off aria-rowindex={windowed ? i + 2 : undefined} ondblclick={(e) => !off && !inControl(e) && onplay(sorted, i)} onclick={(e) => touch && !off && !inControl(e) && !swipeBusy(e.currentTarget) && onplay(sorted, i)}>
         {#each shownColumns as c (c)}
           <td class={c}>
             {#if c === "number"}
@@ -522,9 +522,9 @@
     .number {
       width: 30px;
     }
-    /* a row a finger can take hold of to swipe (it was 42px) */
+    /* as tall as a playlist's rows (64px; it was 42): a row a finger can take hold of to swipe */
     .swipes td {
-      padding-block: 17px;
+      padding-block: 22px;
     }
     /* swiped instead: right for the heart, left for a playlist */
     .swipes .fav,

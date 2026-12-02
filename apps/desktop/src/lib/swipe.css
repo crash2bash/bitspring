@@ -37,7 +37,8 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
+  padding-inline: 10px;
   border-radius: 14px;
   background: rgba(232, 237, 234, 0.1);
   box-shadow: inset 0 0 0 1px rgba(232, 237, 234, 0.12);
@@ -73,8 +74,8 @@
 .swipe-strip.full i {
   transform: scale(1.12);
 }
-.swipe-strip span {
-  max-width: calc(100% - 8px);
+.swipe-strip .cap span {
+  max-width: 100%;
   font-size: var(--t-xs);
   font-weight: 600;
   line-height: 1.1;
@@ -82,13 +83,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.swipe-strip.full .cap span,
 .swipe-strip.full .cap {
   color: var(--ink);
 }
-/* a short row (a track list on a phone): the icon alone */
-.swipe-strip.low span {
-  display: none;
+/* a short row (a track list on a phone): the icon beside the words, not over them */
+.swipe-strip.low .cap {
+  flex-direction: row;
+  gap: 8px;
+  padding-inline: 12px;
 }
 
 .swipe-strip[data-icon="heart"] {

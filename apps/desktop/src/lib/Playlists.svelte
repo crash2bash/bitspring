@@ -9,7 +9,7 @@
   import TrackTable from "./TrackTable.svelte";
   import SmartEditor from "./SmartEditor.svelte";
   import { phoneLayout } from "./sheet";
-  import { swipe, type SwipeOptions } from "./swipe";
+  import { swipe, swipeBusy, type SwipeOptions } from "./swipe";
   import { markable, marks, setFavorite } from "./marks.svelte";
 
   let {
@@ -400,7 +400,7 @@
                   <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="10" fill="currentColor" /><path d="M6.5 11h9" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" /></svg>
                 </button>
               {/if}
-              <button class="pick" disabled={editing || !r.available} onclick={() => play(r.entry)} aria-label={r.path === currentPath ? `${t("common.playing")}: ${r.title}` : t("track.play", { title: r.title })}>
+              <button class="pick" disabled={editing || !r.available} onclick={(e) => !swipeBusy(e.currentTarget) && play(r.entry)} aria-label={r.path === currentPath ? `${t("common.playing")}: ${r.title}` : t("track.play", { title: r.title })}>
                 <span class="art" aria-hidden="true">
                   {#if r.hasCover && r.albumId}<img src={coverUrl(r.albumId, true)} alt="" loading="lazy" decoding="async" />{:else}<svg width="16" height="16" viewBox="0 0 16 16"><path d="M6 12.5V3.5l7-1.5v9" fill="none" stroke="currentColor" stroke-width="1.3" /><circle cx="4.5" cy="12.5" r="1.8" fill="currentColor" /><circle cx="11.5" cy="11" r="1.8" fill="currentColor" /></svg>{/if}
                   {#if r.path === currentPath}<span class="now"><svg width="12" height="12" viewBox="0 0 10 10"><path d="M2 1v8l7-4z" fill="currentColor" /></svg></span>{/if}

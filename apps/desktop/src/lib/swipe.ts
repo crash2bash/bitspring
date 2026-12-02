@@ -30,13 +30,23 @@ export interface SwipeOptions {
   left?: SwipeSide | null;
 }
 
-/** How wide an open row's button is, in CSS pixels (swipe.css draws its content as wide). */
-const OPEN = 92;
+/** An open button's width, in CSS pixels: as wide as its label needs, within these. */
+const OPEN_MIN = 84;
+const OPEN_MAX = 180;
+/** A short swipe that went at least this far opens the row. */
+const OPENS_AT = 52;
 /** A move shorter than this decides nothing yet. */
 const SLOP = 10;
 /** The share of the row's width past which letting go acts at once. */
 const FULL = 0.5;
 const SETTLE_MS = 220;
+
+/** The row was just swiped, closed, or stands open: a tap on it is not "play this track".
+ *  For a row's own click handler (the swipe also swallows that click, but on a phone the
+ *  order of the events is not to be relied on). */
+export function swipeBusy(el: EventTarget | null): boolean {
+  return el instanceof Element && !!el.closest("[data-swipe-busy]");
+}
 
 const reduceMotion = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -59,6 +69,7 @@ export const swipe: Action<HTMLElement, SwipeOptions> = (node, initial) => {
   let label: HTMLElement | null = null;
   /** The side the gap is on (kept while the row settles back to 0, so it closes where it opened). */
   let at: 1 | -1 = 1;
+  let busyTimer: ReturnType<typeof setTimeout> | undefined;
   const me = { close: () => settle(0) };
 
   node.classList.add("swipe-row");
@@ -93,7 +104,7 @@ export const swipe: Action<HTMLElement, SwipeOptions> = (node, initial) => {
     strip.style.left = `${at > 0 ? r.left : r.right - w}px`;
     strip.style.width = `${w}px`;
     strip.style.setProperty("--swipe-show", `${Math.min(1, Math.max(0, (w - 24) / 40))}`);
-    strip.classList.toggle("low", r.height < 50);
+    strip.classList.toggle("low", r.height < 62);
     if (s) {
       strip.dataset.side = dx > 0 ? "right" : "left";
       strip.dataset.icon = s.icon;
@@ -108,8 +119,25 @@ export const swipe: Action<HTMLElement, SwipeOptions> = (node, initial) => {
     strip = label = null;
   }
 
-  /** Moves the row to `to` (0 closed, ±OPEN open), animated unless motion is reduced. */
+  /** How wide the open button is for what it says now. */
+  function openWidth(): number {
+    const low = strip?.classList.contains("low");
+    const text = label?.scrollWidth ?? 0;
+    // the tile's padding and inset (swipe.css); a low row has the icon beside the words
+    const need = low ? text + 22 + 8 + 2 * 12 + 2 * 8 : Math.max(text, 22) + 2 * 10 + 2 * 8;
+    return Math.round(Math.min(OPEN_MAX, Math.max(OPEN_MIN, need)));
+  }
+
+  /** Marks the row busy now, and for a moment after it closes (see `swipeBusy`). */
+  function busy(open: boolean) {
+    clearTimeout(busyTimer);
+    node.dataset.swipeBusy = "";
+    if (!open) busyTimer = setTimeout(() => delete node.dataset.swipeBusy, 450);
+  }
+
+  /** Moves the row to `to` (0 closed, else open that far), animated unless motion is reduced. */
   function settle(to: number) {
+    busy(to !== 0);
     sideways = null;
     id = null;
     full = false;
@@ -185,6 +213,7 @@ export const swipe: Action<HTMLElement, SwipeOptions> = (node, initial) => {
         node.setPointerCapture(e.pointerId);
       } catch {}
       node.classList.add("swipe-active");
+      busy(true);
     }
     if (!sideways) return;
     const width = node.getBoundingClientRect().width;
@@ -214,7 +243,7 @@ export const swipe: Action<HTMLElement, SwipeOptions> = (node, initial) => {
     if (full && s) {
       settle(0);
       s.run();
-    } else settle(Math.abs(dx) > OPEN * 0.6 ? Math.sign(dx) * OPEN : 0);
+    } else settle(Math.abs(dx) >= OPENS_AT ? Math.sign(dx) * openWidth() : 0);
   }
 
   function cancel(e: PointerEvent) {
@@ -242,6 +271,8 @@ export const swipe: Action<HTMLElement, SwipeOptions> = (node, initial) => {
       node.removeEventListener("pointercancel", cancel);
       listenForOutside(false);
       if (openRow === me) openRow = null;
+      clearTimeout(busyTimer);
+      delete node.dataset.swipeBusy;
       node.classList.remove("swipe-row", "swipe-active", "swipe-settling");
       dropStrip();
     },
