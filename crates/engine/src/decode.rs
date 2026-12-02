@@ -23,7 +23,7 @@ use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::{MetadataOptions, MetadataRevision, StandardTag, StandardVisualKey};
 
 use crate::cue::Range;
-use crate::dsp::loudness::Level;
+use crate::dsp::loudness::{Follow, Level, Measured, Meter, Running};
 
 /// Frames per storage chunk. Chunks never move once allocated, so a reader holding a frame
 /// index below `ready` can always find its sample — the buffer grows without reallocating.
@@ -86,7 +86,71 @@ pub struct Track {
     level: Mutex<Option<Level>>,
     /// `level`'s linear gain as f32 bits, for the render thread (1.0 when there is none).
     gain: AtomicU32,
+    /// A live meter is attached (see [`measure`](Self::measure)): the decoder feeds it. The
+    /// one thing the decoder looks at per `push` when nobody measures.
+    live_on: AtomicBool,
+    /// Every frame below this has been through the live meter, and `gain` already reflects
+    /// it; it only grows. `usize::MAX` when nothing holds a renderer back: no live meter, or
+    /// its measurement is over. (See [`level_limit`](Self::level_limit).)
+    metered: AtomicUsize,
+    /// The live meter and what follows it. The level is only ever worked out by the thread
+    /// holding this lock.
+    live: Mutex<LiveSlot>,
 }
+
+/// Frames a playback that applies a track's gain stays behind what the track's live meter has
+/// measured (see [`Track::level_limit`]). No less than the render thread's block: a gain that
+/// falls does so within one block, and every frame of that block must already have been
+/// measured when the gain it falls from was worked out (see `output::render_loop`). And the
+/// true-peak filter's length on top: a peak between two samples shows in the meter only once
+/// the samples after it have gone in (half that length of them).
+pub const LEVEL_LOOKAHEAD: usize = 2048 + crate::dsp::loudness::TP_TAPS;
+
+/// A track's live meter, behind its lock.
+#[derive(Default)]
+struct LiveSlot {
+    /// The decoder has finished (`finish` ran): nobody frees chunks any more, so any thread
+    /// may read back what is held.
+    decoded: bool,
+    /// Decoding stopped before the end because nobody wanted the rest: what was measured is
+    /// not the whole track.
+    cut: bool,
+    /// Gets the whole-track measurement once it is there (see `Track::on_measured`).
+    on_measured: Option<Box<dyn FnOnce(Measured) + Send>>,
+    state: Option<LiveState>,
+}
+
+struct LiveState {
+    /// None once the measurement is over.
+    meter: Option<Meter>,
+    /// Next frame to meter.
+    pos: usize,
+    /// Metered from frame 0 with nothing skipped.
+    whole: bool,
+    /// The rule the gain follows (see `Track::follow`); None: a fixed level, or none.
+    follow: Option<Follow>,
+    /// The loudness, frozen: from here on only a higher peak can lower the gain.
+    settled: Option<Option<f64>>,
+    /// The meter's last true peak, kept once the meter is gone.
+    peak: f64,
+    /// The level last stored by the rule (None: nothing stored since the rule was set).
+    applied: Option<Option<Level>>,
+    /// The whole-track measurement, once there.
+    result: Option<Measured>,
+}
+
+impl LiveState {
+    fn running(&self) -> Running {
+        let peak = self.meter.as_ref().map_or(self.peak, Meter::peak);
+        match self.settled {
+            Some(lufs) => Running { lufs, peak, settled: true },
+            None => Running { lufs: self.meter.as_ref().and_then(Meter::so_far), peak, settled: false },
+        }
+    }
+}
+
+/// A callback and what it gets, to call once the lock is released.
+type Delivery = (Box<dyn FnOnce(Measured) + Send>, Measured);
 
 /// How much of a local file is kept decoded, in frames.
 #[derive(Debug, Clone, Copy)]
@@ -245,6 +309,9 @@ impl Track {
             dop: false,
             level: Mutex::new(None),
             gain: AtomicU32::new(1f32.to_bits()),
+            live_on: AtomicBool::new(false),
+            metered: AtomicUsize::new(usize::MAX),
+            live: Mutex::new(LiveSlot::default()),
         }
     }
 
@@ -272,6 +339,9 @@ impl Track {
             dop: true,
             level: Mutex::new(None),
             gain: AtomicU32::new(1f32.to_bits()),
+            live_on: AtomicBool::new(false),
+            metered: AtomicUsize::new(usize::MAX),
+            live: Mutex::new(LiveSlot::default()),
         }
     }
 
@@ -397,6 +467,13 @@ impl Track {
         let peak = data.iter().fold(0f32, |m, v| m.max(v.abs()));
         self.peak.fetch_max(peak.to_bits(), Ordering::Relaxed);
         let mut frame = self.ready.load(Ordering::Relaxed);
+        if self.live_on.load(Ordering::Relaxed) {
+            // Measured before it is published, so whatever a reader can see is already in the
+            // gain. Only what fits in the sample table: the rest is never published.
+            let fits = (self.chunks.len() * CHUNK_FRAMES).saturating_sub(frame);
+            let n = (data.len() / ch).min(fits);
+            self.feed_live(frame, &data[..n * ch]);
+        }
         while data.len() >= ch {
             let (ci, off) = (frame / CHUNK_FRAMES, frame % CHUNK_FRAMES);
             let Some(p) = self.chunk_for_writing(ci) else {
@@ -420,7 +497,283 @@ impl Track {
             // Never panics: this also runs while a decoding thread unwinds (FinishOnPanic).
             *self.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(e);
         }
+        let failed = self.error().is_some();
+        // The live meter's measurement ends before `complete` is stored: a reader that sees
+        // the track complete also sees `metered` at usize::MAX, never held back by it.
+        let delivery = {
+            let mut slot = self.live();
+            if slot.decoded {
+                None
+            } else {
+                slot.decoded = true;
+                self.finalize(&mut slot, failed)
+            }
+        };
         self.complete.store(true, Ordering::Release);
+        // Outside the lock: the callback takes its own locks and writes files.
+        if let Some((f, m)) = delivery {
+            f(m);
+        }
+    }
+
+    fn live(&self) -> std::sync::MutexGuard<'_, LiveSlot> {
+        // Never panics, as `finish` must not.
+        self.live.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Measure this track as it is decoded: no separate pass, no wait. Its gain can then
+    /// follow what the meter finds ([`follow`](Self::follow)), and the whole track's figure
+    /// arrives once decoding ends ([`on_measured`](Self::on_measured)) when it was measured
+    /// from its first frame. False for a DoP track, which is never measured. Calling it again
+    /// changes nothing.
+    ///
+    /// Call it before the track plays: a playback that applies the gain renders only what is
+    /// measured (see [`level_limit`](Self::level_limit)), so attaching while it plays holds it
+    /// back until the decoder has measured what was already decoded.
+    pub fn measure(&self) -> bool {
+        if self.dop {
+            return false;
+        }
+        let delivery = {
+            let mut slot = self.live();
+            if slot.state.is_some() {
+                return true;
+            }
+            let pos = self.base.load(Ordering::Acquire);
+            slot.state = Some(LiveState {
+                meter: Some(Meter::new(self.sample_rate, self.channels, &self.layout)),
+                pos,
+                whole: pos == 0 && !slot.cut,
+                follow: None,
+                settled: None,
+                peak: 0.0,
+                applied: None,
+                result: None,
+            });
+            if slot.decoded {
+                // The decoder is gone (a short track, or one built in memory): nobody frees
+                // anything any more, so the measurement is done here and now. `metered` stays
+                // at usize::MAX: the track is complete, and a reader must never be held back
+                // from a complete track (it would take the hold for its end).
+                let failed = self.error().is_some();
+                self.finalize(&mut slot, failed)
+            } else {
+                // Held back from here until the decoder has measured its way up (`metered`
+                // before `live_on`: a decoder that doesn't see the meter yet publishes frames
+                // nobody may render).
+                self.metered.store(pos, Ordering::Release);
+                self.live_on.store(true, Ordering::Release);
+                None
+            }
+        };
+        if let Some((f, m)) = delivery {
+            f(m);
+        }
+        true
+    }
+
+    /// The gain follows the live meter by `rule` from now on: worked out from what is
+    /// measured so far, then again as more is (see [`Follow::level`]). Calling it again
+    /// replaces the rule (the settings changed). Without [`measure`](Self::measure) first
+    /// there is nothing to follow: the track plays as it is.
+    pub fn follow(&self, rule: Follow) {
+        let mut slot = self.live();
+        if let Some(st) = &mut slot.state {
+            st.follow = Some(rule);
+            st.applied = None;
+            self.relevel(st);
+            return;
+        }
+        drop(slot);
+        self.set_level(None);
+    }
+
+    /// `f` gets the whole track's measurement, once: from the decoder thread when decoding
+    /// ends, or right away when it is already there. Never for a partial one (not measured
+    /// from the first frame, something skipped, decoding cut short or failed), nor for a DoP
+    /// track. Setting another replaces one not yet called.
+    pub fn on_measured(&self, f: impl FnOnce(Measured) + Send + 'static) {
+        let mut slot = self.live();
+        let Some(m) = slot.state.as_ref().and_then(|s| s.result.clone()) else {
+            slot.on_measured = Some(Box::new(f));
+            return;
+        };
+        drop(slot);
+        f(m);
+    }
+
+    /// The whole track's measurement, once there (see [`on_measured`](Self::on_measured)).
+    pub fn measured(&self) -> Option<Measured> {
+        self.live().state.as_ref().and_then(|s| s.result.clone())
+    }
+
+    /// The live meter has (so far) been through every frame from the first: decoded to its
+    /// end like this, the track gets its whole figure. False for one opened in the middle, one
+    /// whose meter was attached after its start had left memory, or with no live meter.
+    pub fn measures_whole(&self) -> bool {
+        self.live().state.as_ref().is_some_and(|s| s.whole)
+    }
+
+    /// The frame below which a playback that applies this track's gain may render:
+    /// [`LEVEL_LOOKAHEAD`] behind what the live meter has measured, or `usize::MAX` when
+    /// nothing holds it back (no live meter, or its measurement is over).
+    #[inline]
+    pub fn level_limit(&self) -> usize {
+        match self.metered.load(Ordering::Acquire) {
+            usize::MAX => usize::MAX,
+            m => m.saturating_sub(LEVEL_LOOKAHEAD),
+        }
+    }
+
+    // The live meter's side of the decoder. The invariant: every frame below `metered` has
+    // been through the meter, and `gain` already reflects it (the gain is stored before
+    // `metered`, which is stored before `ready` publishes the frames); `metered` only grows;
+    // the level is worked out only by the thread holding the `live` lock.
+
+    /// Meter what is decoded and not yet metered, read back from the chunks (a meter attached
+    /// late), `budget` frames of it at most. True when nothing decoded is left unmetered. Only
+    /// on the decoder thread while it runs, or on any thread once it has finished: then
+    /// nothing frees chunks under it.
+    fn catch_up(&self, st: &mut LiveState, budget: usize) -> bool {
+        let Some(meter) = &mut st.meter else { return true };
+        let base = self.base.load(Ordering::Acquire);
+        if st.pos < base {
+            // The window moved on before the meter got there.
+            st.pos = base;
+            st.whole = false;
+        }
+        let mut left = budget;
+        loop {
+            let s = self.slice(st.pos, left.max(1));
+            if s.is_empty() {
+                return true;
+            }
+            if left == 0 {
+                return false;
+            }
+            meter.push(s);
+            st.pos += s.len() / self.channels;
+            left -= s.len() / self.channels;
+        }
+    }
+
+    /// What a meter attached late takes of its backlog in one go (a second of audio): it
+    /// lets go of the lock between such pieces, publishing how far it has got, so that
+    /// neither a caller of `follow` nor a playback already waiting behind it has to wait for
+    /// the whole backlog (minutes of audio for a long track).
+    fn catch_up_piece(&self) -> usize {
+        self.sample_rate as usize
+    }
+
+    /// The decoder's `push`: `data` goes in at `frame`, after anything not yet metered.
+    fn feed_live(&self, frame: usize, data: &[f32]) {
+        loop {
+            let mut slot = self.live();
+            let Some(st) = &mut slot.state else { return };
+            if st.meter.is_none() {
+                return;
+            }
+            let caught_up = self.catch_up(st, self.catch_up_piece());
+            if caught_up {
+                if st.pos != frame {
+                    // (Never: what is decoded and held was just read back.) What lies
+                    // between is missing from the measurement.
+                    st.pos = frame;
+                    st.whole = false;
+                }
+                if let Some(meter) = &mut st.meter {
+                    meter.push(data);
+                }
+                st.pos += data.len() / self.channels;
+            }
+            self.relevel(st);
+            self.metered.store(st.pos, Ordering::Release);
+            if caught_up {
+                return;
+            }
+            drop(slot);
+            std::thread::yield_now();
+        }
+    }
+
+    /// The decoder between packets (see `make_room`): catch up with what is decoded, and once
+    /// the window is full freeze the loudness — a long track must not drift in level for its
+    /// whole length as later minutes come in.
+    fn serve_live(&self, settle: bool) {
+        if !self.live_on.load(Ordering::Relaxed) {
+            return;
+        }
+        if !settle && self.metered.load(Ordering::Relaxed) >= self.ready.load(Ordering::Relaxed) {
+            return;
+        }
+        loop {
+            let mut slot = self.live();
+            let Some(st) = &mut slot.state else { return };
+            if st.meter.is_none() {
+                return;
+            }
+            let caught_up = self.catch_up(st, self.catch_up_piece());
+            if caught_up && settle && st.settled.is_none() {
+                st.settled = Some(st.meter.as_ref().and_then(Meter::so_far));
+            }
+            self.relevel(st);
+            self.metered.store(st.pos, Ordering::Release);
+            if caught_up {
+                return;
+            }
+            drop(slot);
+            std::thread::yield_now();
+        }
+    }
+
+    /// Decoding stops short: what is measured is not the whole track.
+    fn cut_live(&self) {
+        let mut slot = self.live();
+        slot.cut = true;
+        if let Some(st) = &mut slot.state {
+            st.whole = false;
+        }
+    }
+
+    /// End the measurement (decoding is over): the whole track's figure when it was measured
+    /// whole, the level worked out a last time with the loudness settled, and nothing held
+    /// back any more. Returns the callback to call once the lock is released.
+    fn finalize(&self, slot: &mut LiveSlot, failed: bool) -> Option<Delivery> {
+        let st = slot.state.as_mut()?;
+        self.catch_up(st, usize::MAX);
+        let meter = st.meter.take()?;
+        st.peak = meter.peak();
+        // (A loudness that settled earlier, when the window was first full, stays what this
+        // playback goes by: the level of a long track must not move when its last minutes
+        // are decoded, well before they play. The whole track's figure is for the next time.)
+        if st.whole && !failed && !slot.cut && st.pos == self.ready_frames() {
+            let m = meter.finish();
+            st.settled.get_or_insert(m.lufs);
+            st.result = Some(m);
+        } else {
+            let so_far = meter.so_far();
+            st.settled.get_or_insert(so_far);
+        }
+        self.relevel(st);
+        self.metered.store(usize::MAX, Ordering::Release);
+        let m = st.result.clone()?;
+        let f = slot.on_measured.take()?;
+        Some((f, m))
+    }
+
+    /// Store the level the rule gives for what is measured, when it changed.
+    fn relevel(&self, st: &mut LiveState) {
+        let Some(rule) = st.follow else { return };
+        let level = rule.level(&st.running());
+        if st.applied != Some(level) {
+            self.store_level(level);
+            st.applied = Some(level);
+        }
+    }
+
+    fn store_level(&self, level: Option<Level>) {
+        self.gain.store(level.map_or(1.0, |l| l.gain as f32).to_bits(), Ordering::Release);
+        *self.level.lock().unwrap_or_else(|p| p.into_inner()) = level;
     }
 
     /// Frames decoded so far — everything below this index is readable.
@@ -442,10 +795,16 @@ impl Track {
 
     /// Set the gain this track plays at (volume levelling, peak headroom — see
     /// [`crate::dsp::loudness::resolve`]), before it is started or lined up. It is applied only
-    /// by a playback whose settings have levelling or headroom on. None = as it is.
+    /// by a playback whose settings have levelling or headroom on. None = as it is. A fixed
+    /// level: the gain no longer follows the live meter (see [`follow`](Self::follow)).
     pub fn set_level(&self, level: Option<Level>) {
-        self.gain.store(level.map_or(1.0, |l| l.gain as f32).to_bits(), Ordering::Release);
-        *self.level.lock().unwrap_or_else(|p| p.into_inner()) = level;
+        // Under the meter's lock, so the decoder can't store a level by the old rule after it.
+        let mut slot = self.live();
+        if let Some(st) = &mut slot.state {
+            st.follow = None;
+            st.applied = None;
+        }
+        self.store_level(level);
     }
 
     pub fn level(&self) -> Option<Level> {
@@ -572,8 +931,20 @@ impl Track {
     /// Writer side, before decoding more: free what is well behind the reader, then wait while
     /// the window ahead is full. False when `alive` says to stop.
     pub(crate) fn make_room(&self, alive: impl Fn() -> bool) -> bool {
+        let go = self.wait_for_room(alive);
+        if !go {
+            self.cut_live();
+        }
+        go
+    }
+
+    fn wait_for_room(&self, alive: impl Fn() -> bool) -> bool {
         let Some(w) = self.window else { return alive() };
         loop {
+            // The live meter first, before anything is freed; and here too, not only in
+            // `push`: with the window full the decoder can sit in this loop for minutes, and
+            // a meter attached meanwhile must not wait that long.
+            self.serve_live(self.window_full());
             self.free_behind(w);
             if !self.window_full() {
                 return alive();
@@ -1342,6 +1713,288 @@ pub(crate) mod tests {
         assert!(t.is_complete());
         assert_eq!(t.frames(), 32);
         assert!(t.error().is_some_and(|e| e.contains("crashed")));
+    }
+
+    /// The live meter: a track measured as it is decoded.
+    mod live {
+        use super::*;
+        use crate::dsp::loudness::{CEILING, Known, LevelMode, LevelSettings, analyze};
+        use crate::net::encode::{Codec, Encoder, Format};
+
+        /// A 16-bit stereo FLAC of something like music: two tones whose level moves, and in
+        /// the last fifth a stretch that peaks near full scale.
+        fn music_flac(name: &str, rate: u32, secs: f64) -> std::path::PathBuf {
+            let n = (rate as f64 * secs) as usize;
+            let samples: Vec<i32> = (0..n)
+                .flat_map(|i| {
+                    let t = i as f64 / rate as f64;
+                    let env = if i > n / 5 * 4 { 0.66 } else { 0.12 + 0.08 * (2.0 * std::f64::consts::PI * 0.3 * t).sin() };
+                    let tone = |f: f64, ph: f64| (2.0 * std::f64::consts::PI * f * t + ph).sin();
+                    let l = env * (tone(220.0, 0.0) + 0.5 * tone(1375.0, 0.3));
+                    let r = env * (0.8 * tone(220.0, 0.1) + 0.5 * tone(2750.0, 0.0));
+                    [(l * 32_767.0).round() as i32, (r * 32_767.0).round() as i32]
+                })
+                .collect();
+            let mut enc = Encoder::new(Format { codec: Codec::Flac, rate, channels: 2, bits: 16 });
+            let mut bytes = enc.header();
+            for block in samples.chunks(4096 * 2) {
+                enc.encode(block, &mut bytes);
+            }
+            let path = std::env::temp_dir().join(format!("hifi-live-{name}-{}.flac", std::process::id()));
+            std::fs::write(&path, bytes).unwrap();
+            path
+        }
+
+        fn sine(rate: u32, frames: usize, amp: f64) -> Vec<f32> {
+            (0..frames).flat_map(|i| [(amp * (2.0 * std::f64::consts::PI * 1000.0 * i as f64 / rate as f64).sin()) as f32; 2]).collect()
+        }
+
+        fn until(what: impl Fn() -> bool) {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !what() {
+                assert!(Instant::now() < deadline, "timed out");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+
+        fn headroom() -> Follow {
+            Follow { settings: LevelSettings { mode: LevelMode::Off, headroom: true }, processing: true, known: Known::default() }
+        }
+
+        /// Collects what `on_measured` delivers.
+        fn collect(t: &Track) -> Arc<Mutex<Vec<Measured>>> {
+            let got = Arc::new(Mutex::new(Vec::new()));
+            let g = got.clone();
+            t.on_measured(move |m| g.lock().unwrap().push(m));
+            got
+        }
+
+        #[test]
+        fn a_track_measured_as_it_decodes_gets_the_figure_of_a_separate_pass() {
+            let path = music_flac("pass", 44_100, 30.0);
+            let want = analyze(&path).unwrap();
+            // Attached right after opening.
+            let t = open_track(&path).unwrap();
+            assert!(t.measure());
+            assert!(t.measure(), "again: changes nothing");
+            let got = collect(&t);
+            until(|| t.is_complete());
+            assert_eq!(t.measured().as_ref(), Some(&want));
+            until(|| !got.lock().unwrap().is_empty());
+            assert_eq!(*got.lock().unwrap(), std::slice::from_ref(&want));
+            assert_eq!(t.level_limit(), usize::MAX);
+            // Its gain by headroom, once measured, is what the finished figure gives.
+            t.follow(headroom());
+            let whole = Known { track: want.loudness(), album: None };
+            assert_eq!(t.level(), crate::dsp::loudness::resolve(&headroom().settings, true, &whole));
+            assert!(t.level().is_some_and(|l| l.limited), "the loud stretch overshoots the ceiling");
+
+            // Attached only once decoding is over: measured there and then.
+            let t = open_track(&path).unwrap();
+            let early = collect(&t);
+            until(|| t.is_complete());
+            assert!(t.measure());
+            assert_eq!(t.measured().as_ref(), Some(&want));
+            assert_eq!(*early.lock().unwrap(), std::slice::from_ref(&want), "a callback set before");
+            // A callback set after the figure is there gets it at once.
+            assert_eq!(*collect(&t).lock().unwrap(), std::slice::from_ref(&want));
+            assert_eq!(*early.lock().unwrap(), std::slice::from_ref(&want), "and only once");
+            let _ = std::fs::remove_file(&path);
+        }
+
+        /// A long track held in a window gets its whole figure too, though its first minutes
+        /// are long gone from memory by the end.
+        #[test]
+        fn a_windowed_track_is_measured_whole_by_the_time_it_has_played() {
+            let path = music_flac("window", 44_100, 30.0);
+            let want = analyze(&path).unwrap();
+            let t = open_windowed(&path, 2 << 20);
+            assert!(t.measure());
+            let got = collect(&t);
+            // A reader that plays it through, faster than real time.
+            let mut pos = 0;
+            loop {
+                pos = t.claim(pos);
+                let s = t.slice(pos, 4_410);
+                if s.is_empty() {
+                    if t.is_complete() && pos >= t.ready_frames() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                pos += s.len() / 2;
+            }
+            assert!(t.held_from() > 0, "the start was freed long ago");
+            assert_eq!(t.measured().as_ref(), Some(&want));
+            until(|| !got.lock().unwrap().is_empty());
+            assert_eq!(*got.lock().unwrap(), [want]);
+            let _ = std::fs::remove_file(&path);
+        }
+
+        #[test]
+        fn a_track_opened_in_the_middle_follows_its_peak_but_has_no_figure() {
+            let path = music_flac("middle", 44_100, 20.0);
+            let t = crate::open_file_at(&path, crate::dsd::DsdMode::Pcm, 10.0).unwrap();
+            assert!(t.held_from() > 0);
+            assert!(t.measure());
+            let got = collect(&t);
+            t.follow(headroom());
+            until(|| t.is_complete());
+            assert_eq!(t.measured(), None);
+            assert_eq!(t.level_limit(), usize::MAX);
+            // The gain went by what was decoded, from where it started.
+            let mut m = Meter::new(t.sample_rate, t.channels, &t.layout);
+            m.push(&t.to_vec());
+            let own = Running { lufs: m.so_far(), peak: m.peak(), settled: true };
+            assert_eq!(t.level(), headroom().level(&own));
+            assert!(t.level().is_some_and(|l| l.limited));
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(got.lock().unwrap().is_empty(), "no figure for part of a track");
+            let _ = std::fs::remove_file(&path);
+        }
+
+        /// Whatever a reader can see is already measured and in the gain; a playback that
+        /// applies it stays LEVEL_LOOKAHEAD behind until decoding ends.
+        #[test]
+        fn the_gain_covers_everything_a_reader_can_see() {
+            let rate = 48_000;
+            let t = Track::new(rate, 2, Some(24), false, TrackMeta::default(), 0);
+            assert!(t.measure());
+            assert_eq!(t.level_limit(), 0);
+            t.follow(headroom());
+            let quiet = sine(rate, rate as usize, 0.3);
+            let loud = sine(rate, rate as usize / 2, 1.2);
+            let mut all: Vec<f32> = Vec::new();
+            for (i, piece) in quiet.chunks(2 * 4_000).chain(loud.chunks(2 * 4_000)).enumerate() {
+                t.push(piece);
+                all.extend_from_slice(piece);
+                let ready = t.ready_frames();
+                let mut m = Meter::new(rate, 2, &t.layout);
+                m.push(&all[..ready * 2]);
+                assert!(t.gain() as f64 * m.peak() <= CEILING + 1e-6, "piece {i}: gain {} for a peak of {}", t.gain(), m.peak());
+                assert_eq!(t.level_limit(), ready - LEVEL_LOOKAHEAD);
+                if ready <= rate as usize {
+                    assert_eq!(t.gain(), 1.0, "under the ceiling");
+                } else {
+                    assert_eq!(t.gain(), (CEILING / m.peak()) as f32, "lowered by exactly the overshoot");
+                }
+            }
+            t.finish(None);
+            assert_eq!(t.level_limit(), usize::MAX);
+            assert!(t.measured().is_some());
+        }
+
+        /// Once the window is full the loudness holds: louder audio later on no longer turns
+        /// the track down by its loudness, only a higher peak can.
+        #[test]
+        fn the_loudness_settles_once_the_window_is_full() {
+            let rate = 48_000;
+            let t = Track::new(rate, 2, Some(24), false, TrackMeta::default(), 0).windowed(1);
+            let ahead = t.window.unwrap().ahead;
+            assert!(t.measure());
+            let rule = Follow { settings: LevelSettings { mode: LevelMode::Track, headroom: false }, processing: false, known: Known::default() };
+            t.follow(rule);
+            // About 12 dB under the target, until the decoder has to wait.
+            t.push(&sine(rate, ahead, 0.0316));
+            assert_eq!(t.gain(), 1.0, "never boosted on a guess");
+            assert!(t.window_full());
+            assert!(!t.make_room(|| false));
+            let settled = t.gain();
+            assert!(settled > 3.5, "{settled}");
+            // Ten dB louder, the peak still well inside: the gain holds.
+            t.push(&sine(rate, 2 * rate as usize, 0.1));
+            assert_eq!(t.gain(), settled);
+            // A higher peak lowers it, to exactly what fits.
+            t.push(&sine(rate, rate as usize / 2, 0.5));
+            let l = t.level().unwrap();
+            assert!(l.limited);
+            let mut m = Meter::new(rate, 2, &t.layout);
+            m.push(&t.to_vec());
+            assert_eq!(t.gain(), (CEILING / m.peak()) as f32);
+            // The end of decoding doesn't move it either: the level a long track settled at
+            // holds for this playback, whatever its last minutes turned out to be. (By the
+            // loudness of all of it, this one would be turned down by some 5 dB.)
+            let held = t.level();
+            t.finish(None);
+            assert_eq!(t.level(), held);
+            assert_eq!(t.level_limit(), usize::MAX);
+        }
+
+        /// A meter attached to a track that is already being decoded (processing switched on
+        /// while it plays) works through what is decoded a piece at a time, saying how far
+        /// it has got, and then goes on as if it had been there from the start.
+        #[test]
+        fn a_meter_attached_late_catches_up_and_measures_the_whole() {
+            let rate = 48_000;
+            let t = Track::new(rate, 2, Some(24), false, TrackMeta::default(), 0);
+            let got = collect(&t);
+            // Three and a half seconds decoded before anyone measures: quiet, then over the
+            // ceiling.
+            t.push(&sine(rate, 3 * rate as usize, 0.25));
+            t.push(&sine(rate, rate as usize / 2, 0.99));
+            assert_eq!(t.level_limit(), usize::MAX);
+            assert!(t.measure());
+            t.follow(Follow { settings: LevelSettings { mode: LevelMode::Off, headroom: true }, processing: true, known: Known::default() });
+            // Nothing of it may be rendered at the gain a playback would start with…
+            assert_eq!((t.level_limit(), t.gain()), (0, 1.0));
+            assert!(t.measures_whole());
+            // …until the decoder, at its next packet, has been through all of it.
+            t.push(&sine(rate, 1_000, 0.25));
+            assert_eq!(t.level_limit(), t.ready_frames() - LEVEL_LOOKAHEAD);
+            let mut m = Meter::new(rate, 2, &t.layout);
+            m.push(&t.to_vec());
+            assert!(m.peak() > CEILING);
+            assert_eq!(t.gain(), (CEILING / m.peak()) as f32);
+            t.finish(None);
+            let whole = m.finish();
+            assert_eq!(t.measured(), Some(whole.clone()));
+            assert_eq!(*got.lock().unwrap(), vec![whole]);
+        }
+
+        #[test]
+        fn dop_is_never_measured() {
+            let t = Track::new_dop(2_822_400, 2, TrackMeta::default(), 1_000);
+            assert!(!t.measure());
+            assert_eq!(t.level_limit(), usize::MAX);
+        }
+
+        /// Without a live meter nothing changes: nothing held back, nothing measured.
+        #[test]
+        fn a_track_nobody_measures_is_as_it_was() {
+            let t = Track::new(48_000, 2, Some(24), false, TrackMeta::default(), 0);
+            let got = collect(&t);
+            t.push(&sine(48_000, 10_000, 0.5));
+            assert_eq!(t.level_limit(), usize::MAX);
+            t.finish(None);
+            assert_eq!((t.level_limit(), t.measured(), t.gain()), (usize::MAX, None, 1.0));
+            assert!(got.lock().unwrap().is_empty());
+            let built = Track::from_samples(48_000, 2, Some(24), &sine(48_000, 1_000, 0.5), TrackMeta::default());
+            assert_eq!(built.level_limit(), usize::MAX);
+        }
+
+        /// A decoder that crashes or is stopped short leaves no figure, and holds nothing back.
+        #[test]
+        fn a_track_cut_short_has_no_figure() {
+            let t = Arc::new(Track::new(48_000, 2, Some(24), false, TrackMeta::default(), 0));
+            assert!(t.measure());
+            let mine = t.clone();
+            let joined = std::thread::spawn(move || {
+                let _guard = FinishOnPanic(&mine);
+                mine.push(&sine(48_000, 10_000, 0.5));
+                panic!("decoder bug");
+            })
+            .join();
+            assert!(joined.is_err());
+            assert_eq!((t.level_limit(), t.measured()), (usize::MAX, None));
+            // Nobody wanted the rest.
+            let t = Track::new(48_000, 2, Some(24), false, TrackMeta::default(), 0);
+            assert!(t.measure());
+            t.push(&sine(48_000, 10_000, 0.5));
+            assert!(!t.make_room(|| false));
+            t.finish(None);
+            assert_eq!((t.level_limit(), t.measured()), (usize::MAX, None));
+        }
     }
 
     #[test]

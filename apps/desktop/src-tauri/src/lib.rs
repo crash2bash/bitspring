@@ -477,6 +477,20 @@ struct StatusDto {
     /// bit-perfect, whatever `signal.bit_perfect` says of the rest of the path. None at 100 %
     /// and wherever there is no such volume.
     volume_db: Option<f64>,
+    /// The gain the track heard now plays at (volume levelling, peak headroom), when one
+    /// applies. A track nobody measured before is measured as it loads, so this can settle a
+    /// moment after the start: the readout shows this rather than the signal path's copy.
+    /// The player's software volume is not part of it.
+    level: Option<LevelDto>,
+}
+
+/// A track's gain as the readout shows it (see `SignalDto`'s `level_*`).
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LevelDto {
+    db: f64,
+    basis: Basis,
+    limited: bool,
 }
 
 #[derive(Serialize)]
@@ -827,14 +841,14 @@ fn dsp_offline(state: &AppState, device: &Output) -> DspSettings {
 }
 
 /// Set the gain `track` plays at with these settings (volume levelling, peak headroom): call
-/// after opening it, before it starts or is lined up. `wait`: how long a track nothing is
-/// known about may take to load so it can be measured on the spot.
-fn set_level(dsp: &DspSettings, file: &std::path::Path, track: &Arc<Track>, wait: Duration) {
+/// after opening it, before it starts or is lined up. It never waits: a track nothing is
+/// known about is measured while it is decoded, and its gain follows (see `Loudness::level`).
+fn set_level(dsp: &DspSettings, file: &std::path::Path, track: &Arc<Track>) {
     use tauri::Manager;
     let Some(app) = APP.get() else { return };
     let (levels, lib) = (app.state::<loudness::Loudness>(), app.state::<library::Library>());
     let shuffled = app.state::<AppState>().queue.lock().unwrap().shuffle;
-    levels.level(&lib, &level_for(dsp, shuffled), &file.to_string_lossy(), track, wait);
+    levels.level(&lib, &level_for(dsp, shuffled), &file.to_string_lossy(), track);
 }
 
 /// The settings a track's gain goes by. An album's one gain keeps its quiet tracks quiet next
@@ -848,11 +862,6 @@ fn level_for(dsp: &DspSettings, shuffled: bool) -> std::borrow::Cow<'_, DspSetti
     }
     std::borrow::Cow::Borrowed(dsp)
 }
-
-/// How long opening a track may wait for it to load, to measure a loudness nobody knows yet:
-/// when the user asked for it now, and when it is lined up well before its turn.
-const MEASURE_NOW: Duration = Duration::from_millis(1500);
-const MEASURE_AHEAD: Duration = Duration::from_secs(6);
 
 /// Start `file` (already opened as `track`) and record it as what plays now.
 fn begin(
@@ -952,7 +961,7 @@ async fn play_file(
         let at = start_at.unwrap_or(0.0);
         tauri::async_runtime::spawn_blocking(move || {
             let track = open_for_at(&file, mode, at)?;
-            set_level(&dsp, &file, &track, MEASURE_NOW);
+            set_level(&dsp, &file, &track);
             Ok::<_, UserError>(track)
         })
         .await
@@ -1012,12 +1021,12 @@ fn play_queue_at(state: &AppState, i: usize) {
         let track = match ahead.filter(|t| t.is_dop() == (mode == DsdMode::Dop)) {
             // (Its level was set when it was lined up; again, in case more is known by now.)
             Some(t) => {
-                set_level(&dsp, &file, &t, Duration::ZERO);
+                set_level(&dsp, &file, &t);
                 t
             }
             None => {
                 let t = open_for(&file, mode)?;
-                set_level(&dsp, &file, &t, MEASURE_NOW);
+                set_level(&dsp, &file, &t);
                 t
             }
         };
@@ -1142,7 +1151,7 @@ fn follow_queue(state: &AppState) {
                     return;
                 }
             };
-            set_level(&dsp, &file, &track, MEASURE_AHEAD);
+            set_level(&dsp, &file, &track);
             let mut l = state.lined_up.lock().unwrap();
             l.retain(|e| e.index == want.index);
             l.push(LinedUp { index: want.index, path: want.path.clone(), track: track.clone(), dsd_note, refused: false });
@@ -1342,6 +1351,7 @@ impl StatusDto {
             dsd_step,
             crossfading: false,
             volume_db: None,
+            level: None,
         }
     }
 }
@@ -1393,6 +1403,7 @@ fn status(state: State<'_, AppState>) -> StatusDto {
                 dsd_step,
                 crossfading: p.crossfading(),
                 volume_db: p.volume_db(),
+                level: p.path.level_of(&p.heard()).map(|l| LevelDto { db: l.gain_db(), basis: l.basis, limited: l.limited }),
             }
         }
         None => StatusDto::idle(queue_index, now_rev, advance_error, system_volume, filter_step, dsd_step),
@@ -1681,12 +1692,11 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
     if !cur.track.can_seek_to(frame) {
         cur.track = open_for_at(&cur.path, mode, pos)?;
     }
-    // The settings may be new, or the track just opened: its gain under them. (Measured on
-    // the spot only if it is in memory whole already.)
-    set_level(&settings, &cur.path, &cur.track, Duration::ZERO);
+    // The settings may be new, or the track just opened: its gain under them.
+    set_level(&settings, &cur.path, &cur.track);
     // So does what is lined up to follow it: it joins the new player as it is.
     for next in state.lined_up.lock().unwrap().iter() {
-        set_level(&settings, std::path::Path::new(&next.path), &next.track, Duration::ZERO);
+        set_level(&settings, std::path::Path::new(&next.path), &next.track);
     }
     let opts = PlayOptions { exclusive: cur.exclusive, dsp: settings, start_at: pos, start_paused: paused, fades: !state.fades_off.load(Ordering::Relaxed) };
     let mut signal = start(state, &device, cur.track.clone(), opts, dsd_out_note)?;

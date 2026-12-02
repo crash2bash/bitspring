@@ -319,6 +319,17 @@ export interface Status {
    *  bit-perfect whatever `signal.bitPerfect` says of the rest of the path. Null at 100 and
    *  wherever there is no such volume. */
   volumeDb: number | null;
+  /** The gain the track heard now plays at, when one applies. A track nobody measured before
+   *  is measured as it loads, so this can settle a moment after the start. The player's
+   *  software volume is not part of it. */
+  level: Level | null;
+}
+
+/** A track's gain (volume levelling or peak headroom): what `Signal`'s level fields say, as it stands now. */
+export interface Level {
+  db: number;
+  basis: "track" | "album" | "peak" | "unknown";
+  limited: boolean;
 }
 
 /** An output's volume. `kind`: "device" = the output's own; "software" = the player's, for a

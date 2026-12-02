@@ -595,6 +595,8 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
         filterStep: mockStep,
         dsdStep: mockDsdStep,
         crossfading: false,
+        // (As the backend: the gain as it stands now, which is what the readout shows.)
+        level: long && long.levelBasis !== null && long.levelDb !== null ? { db: long.levelDb, basis: long.levelBasis, limited: long.levelLimited } : null,
       };
       return s as T;
     }

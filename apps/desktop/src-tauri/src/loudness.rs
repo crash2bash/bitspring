@@ -2,9 +2,10 @@
 //! file's loudness, kept in loudness.json; the analysis of the library in the background; and
 //! the gain a track gets when it is opened.
 //!
-//! A file's own ReplayGain tags come first. Without them the track is measured: at once when
-//! it is opened and fits in memory whole (most do), else by the background analysis. A result
-//! counts as long as the file has the same size and modification time.
+//! A file's own ReplayGain tags come first. Without them the track is measured: while it is
+//! decoded to be played (nothing waits for that: the gain follows the meter, see
+//! [`Loudness::level`]), or by the background analysis. A result counts as long as the file
+//! has the same size and modification time.
 //!
 //! What we measured can be written into the files' own tags (ReplayGain), when the user asks:
 //! other players then level them the same way, and the figures travel with the files.
@@ -17,7 +18,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use hifi_engine::Track;
 use hifi_engine::dsp::DspSettings;
-use hifi_engine::dsp::loudness::{self, Known, LevelMode, Measured};
+use hifi_engine::dsp::loudness::{self, Follow, Known, LevelMode, Measured};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
@@ -284,9 +285,13 @@ impl Loudness {
                 paths.iter().filter(|p| *p == path || !self.failed(p)).map(|p| if p == path { own.cloned() } else { self.cached(p) }).collect();
             loudness::album(all?.iter())
         };
-        // A tag that gives a gain without a peak: ours, if we have it.
+        // A tag that gives a gain without a peak, or with a lower one than we measured (a
+        // tag's peak is the highest sample, ours what lies between the samples too): ours.
         let with_peak = |mut l: loudness::Loudness| {
-            l.peak = l.peak.or(measured_peak);
+            l.peak = match (l.peak, measured_peak) {
+                (Some(tag), Some(ours)) => Some(tag.max(ours)),
+                (tag, ours) => tag.or(ours),
+            };
             l
         };
         // Measured and found silent (or shorter than one gating block): known, with nothing
@@ -296,12 +301,13 @@ impl Loudness {
     }
 
     /// Set the gain `track` (the file at `path`) plays at with these settings — call before it
-    /// is started or lined up. A track we know nothing about is measured here if it will be
-    /// in memory whole within `wait` (a second or so for an ordinary file being opened); else
-    /// it plays as it is this time and is analysed in the background for the next.
-    pub fn level(&self, lib: &Library, dsp: &DspSettings, path: &str, track: &Arc<Track>, wait: Duration) {
+    /// is started or lined up. Nothing here waits for the track to load. A track we know
+    /// nothing about is measured while it is decoded (`Track::measure`): its gain follows what
+    /// the meter has found, which is always ahead of what is heard, so a peak is lowered
+    /// before it plays; and what the meter ends with is kept for the next time.
+    pub fn level(&self, lib: &Library, dsp: &DspSettings, path: &str, track: &Arc<Track>) {
         // Nothing would use a gain: levelling is off, and headroom only matters under
-        // processing that rebuilds the waveform. (The usual case — no waiting, no measuring.)
+        // processing that rebuilds the waveform. (The usual case — no measuring.)
         let wanted = dsp.level.mode != LevelMode::Off || (dsp.level.headroom && dsp.reshapes());
         if !wanted || track.is_dop() {
             return track.set_level(None);
@@ -309,25 +315,24 @@ impl Loudness {
         // The album's figure: for album mode, and as the peak headroom goes by.
         let album = dsp.level.mode != LevelMode::Track;
         let is_file = stamp(path).is_some();
-        let mut own = self.cached(path);
+        // What we measured of the file — or of this very track since it was opened (asked
+        // again for a track that plays: the settings changed; and all there is to go by
+        // where there is no file to remember it by).
+        let mut own = self.cached(path).or_else(|| track.measured());
         let tags = track.meta.gain.known().track;
         // The track's own figure is needed in every mode: as the gain, the fallback, or (for
         // headroom) the peak.
+        let mut following = false;
         if own.is_none() && !tags.is_some_and(|t| t.peak.is_some()) {
-            // Worth waiting for only if it can be in memory whole: not a stream still
-            // arriving, a file opened in the middle, or one too long for its window.
-            if is_file && track.loads_whole() {
-                track.wait_for(usize::MAX, wait);
+            following = track.measure();
+            if following && is_file {
+                let (me, path) = (self.clone(), path.to_string());
+                track.on_measured(move |m| me.store(&path, m));
             }
-            match loudness::measure_loaded(track) {
-                Some(m) => {
-                    self.store(path, m.clone());
-                    // (Kept for this once where there is no file to remember it by.)
-                    own = Some(m);
-                }
-                None if is_file => self.want(vec![path.to_string()]),
-                None => {}
-            }
+            // (Decoded to its end already — a short track, or one lined up a while ago: there
+            // is nothing left to follow.)
+            own = track.measured();
+            following &= own.is_none();
         }
         let known = self.known(lib, path, track, own.as_ref(), album);
         // What goes by the album's figure and doesn't have it yet: its gain in album mode, its
@@ -339,10 +344,27 @@ impl Loudness {
             LevelMode::Track => false,
         };
         if album_missing {
-            // The rest of the album, so its tracks agree from the next one on.
-            self.want(lib.album_of(path));
+            // The rest of the album, so its tracks agree from the next one on. (Not this
+            // track when its own meter will have it in a moment: no second decode beside the
+            // one that plays. One too long to be in memory whole gets its figure only once
+            // most of it has played, and never if it is skipped, so the background takes it
+            // as well.)
+            let mut rest = lib.album_of(path);
+            if following && track.loads_whole() {
+                rest.retain(|p| p != path);
+            }
+            self.want(rest);
         }
-        track.set_level(loudness::resolve(&dsp.level, dsp.reshapes(), &known));
+        if following && is_file && !track.measures_whole() {
+            // Opened in the middle (playback resumed there): its own meter never sees all of
+            // it, so the background measures it for the next time.
+            self.want(vec![path.to_string()]);
+        }
+        if following {
+            track.follow(Follow { settings: dsp.level, processing: dsp.reshapes(), known });
+        } else {
+            track.set_level(loudness::resolve(&dsp.level, dsp.reshapes(), &known));
+        }
     }
 
     /// Analyse `paths` in the background: those not known yet, not queued already, and not
@@ -606,22 +628,37 @@ mod tests {
 
     const WAIT: Duration = Duration::from_secs(10);
 
+    /// Wait for something another thread gets done (a decoder, the background analysis).
+    fn until(what: &str, done: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + WAIT;
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
-    fn a_track_nobody_measured_is_measured_when_opened_and_remembered() {
+    fn a_track_nobody_measured_is_measured_as_it_loads_and_remembered() {
         let d = tmpdir("track");
         let path = tone(&d, "tone.flac", 0.5);
         let (l, lib) = (Loudness::default(), Library::default());
         assert!(l.cached(&path).is_none());
         let t = open(&path);
-        l.level(&lib, &settings(LevelMode::Track), &path, &t, WAIT);
+        l.level(&lib, &settings(LevelMode::Track), &path, &t);
+        // At once it goes by what its meter has so far; decoded to its end, by all of it,
+        // and that is kept.
+        assert_eq!(t.level().expect("levelled from the start").basis, Basis::Track);
+        until("the track's own meter never finished", || l.cached(&path).is_some());
         let level = t.level().expect("levelled");
         assert_eq!(level.basis, Basis::Track);
         // −6.02 LUFS brought to −18.
         assert!((level.gain_db() + 11.98).abs() < 0.15, "{:.2} dB", level.gain_db());
-        assert!(l.cached(&path).is_some());
-        // Next time there is nothing to wait for.
+        // Next time it starts at the very gain this one ended at.
         let again = open(&path);
-        l.level(&lib, &settings(LevelMode::Track), &path, &again, Duration::ZERO);
+        l.level(&lib, &settings(LevelMode::Track), &path, &again);
+        assert_eq!(again.level(), t.level());
+        // …and so does this track itself, asked again (the settings changed while it plays).
+        l.level(&lib, &settings(LevelMode::Track), &path, &t);
         assert_eq!(again.level(), t.level());
         // The file changed: what we knew about it no longer counts.
         tone(&d, "tone.flac", 0.25);
@@ -629,13 +666,13 @@ mod tests {
         f.set_modified(std::time::SystemTime::now() + Duration::from_secs(5)).unwrap();
         assert!(l.cached(&path).is_none());
         // Levelling off: the track plays as it is.
-        l.level(&lib, &DspSettings::default(), &path, &t, WAIT);
+        l.level(&lib, &DspSettings::default(), &path, &t);
         assert_eq!(t.level(), None);
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// The usual case: nothing would use a gain, so nothing is waited for or measured — not
-    /// with everything off, and not with only "headroom for peaks" on (its default) while no
+    /// The usual case: nothing would use a gain, so nothing is measured — not with
+    /// everything off, and not with only "headroom for peaks" on (its default) while no
     /// processing runs.
     #[test]
     fn nothing_is_measured_when_nothing_would_use_it() {
@@ -645,42 +682,69 @@ mod tests {
         let headroom_only = DspSettings { level: LevelSettings { mode: LevelMode::Off, headroom: true }, ..Default::default() };
         for dsp in [DspSettings::default(), headroom_only.clone()] {
             let t = open(&path);
-            let started = std::time::Instant::now();
-            l.level(&lib, &dsp, &path, &t, Duration::from_secs(30));
+            l.level(&lib, &dsp, &path, &t);
             assert_eq!(t.level(), None);
-            assert!(l.cached(&path).is_none(), "not measured");
+            until("the track never loaded", || t.is_complete());
+            assert!(t.measured().is_none() && l.cached(&path).is_none(), "not measured");
             assert_eq!(l.work.total.load(Ordering::Acquire), 0, "nor queued");
-            assert!(started.elapsed() < Duration::from_secs(5));
         }
         // With processing on, headroom needs the track's peak: now it is measured. (A tone
         // at half scale has room to spare, so there is still nothing to lower.)
         let upsampling = DspSettings { upsample: hifi_engine::dsp::Upsample::UpTo(192_000.0), ..headroom_only };
         let t = open(&path);
-        l.level(&lib, &upsampling, &path, &t, WAIT);
-        assert!(l.cached(&path).is_some());
+        l.level(&lib, &upsampling, &path, &t);
+        until("the track's own meter never finished", || l.cached(&path).is_some());
         assert_eq!(t.level(), None);
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// What can't be in memory whole is not waited for: a file opened in the middle goes to
-    /// the background analysis at once.
+    /// Peak headroom on a track nobody measured: its gain is there without waiting for the
+    /// track, never above what the audio decoded so far allows, and ends exactly where a
+    /// track that was measured before starts.
     #[test]
-    fn a_track_that_cannot_be_measured_in_memory_is_not_waited_for() {
-        let d = tmpdir("nowait");
+    fn headroom_follows_a_track_as_it_loads_and_ends_where_a_known_one_starts() {
+        let d = tmpdir("follow");
+        // (Full scale: over the ceiling, so there is something to lower.)
+        let path = tone(&d, "tone.flac", 1.0);
+        let (l, lib) = (Loudness::default(), Library::default());
+        let dsp = DspSettings {
+            level: LevelSettings { mode: LevelMode::Off, headroom: true },
+            upsample: hifi_engine::dsp::Upsample::UpTo(192_000.0),
+            ..Default::default()
+        };
+        let t = open(&path);
+        l.level(&lib, &dsp, &path, &t);
+        until("the track's own meter never finished", || l.cached(&path).is_some());
+        let peak = l.cached(&path).unwrap().peak;
+        let level = t.level().expect("lowered");
+        assert_eq!(level.basis, Basis::Peak);
+        assert!((level.gain * peak - loudness::CEILING).abs() < 1e-9, "{} at a peak of {peak}", level.gain);
+        let known = open(&path);
+        l.level(&lib, &dsp, &path, &known);
+        assert_eq!(known.level(), t.level());
+        // Nothing went to the background analysis: the one decode that plays measured it.
+        assert_eq!(l.work.total.load(Ordering::Acquire), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A file opened in the middle (playback resumed there) can't give the whole track's
+    /// figures: its gain goes by what is decoded from there on — the part that plays — and
+    /// the background analysis measures the file for the next time.
+    #[test]
+    fn a_track_opened_in_the_middle_goes_by_the_part_that_plays() {
+        let d = tmpdir("middle");
         let path = tone(&d, "tone.flac", 0.5);
         let (l, lib) = (Loudness::default(), Library::default());
         let t = hifi_engine::open_file_at(Path::new(&path), DsdMode::Pcm, 3.0).unwrap();
         assert!(!t.loads_whole());
-        let started = std::time::Instant::now();
-        l.level(&lib, &settings(LevelMode::Track), &path, &t, Duration::from_secs(30));
-        assert!(started.elapsed() < Duration::from_secs(5), "no waiting");
-        assert_eq!(t.level().unwrap().basis, Basis::Unknown, "plays as it is this time");
-        // …and the background measures it for the next.
-        let deadline = std::time::Instant::now() + WAIT;
-        while l.cached(&path).is_none() {
-            assert!(std::time::Instant::now() < deadline, "the background analysis never got to it");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        l.level(&lib, &settings(LevelMode::Track), &path, &t);
+        until("the track never loaded", || t.is_complete());
+        let level = t.level().expect("levelled");
+        assert_eq!(level.basis, Basis::Track);
+        // (A steady tone: any part of it is as loud as all of it.)
+        assert!((level.gain_db() + 11.98).abs() < 0.15, "{:.2} dB", level.gain_db());
+        assert!(t.measured().is_none(), "no figure of the whole track from a part of it");
+        until("the background analysis never got to it", || l.cached(&path).is_some());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -697,7 +761,10 @@ mod tests {
         let (l, lib) = (Loudness::default(), Library::of(tracks));
         assert_eq!(lib.album_of(&loud).len(), 4);
         let album = settings(LevelMode::Album);
-        l.level(&lib, &album, &loud, &open(&loud), WAIT);
+        // (Held while its own meter runs: a track nobody holds stops being decoded.)
+        let first = open(&loud);
+        l.level(&lib, &album, &loud, &first);
+        until("the track's own meter never finished", || l.cached(&loud).is_some());
         let idle = |l: &Loudness| {
             let deadline = std::time::Instant::now() + WAIT;
             while l.work.total.load(Ordering::Acquire) != 0 {
@@ -709,7 +776,7 @@ mod tests {
         assert!(l.failed(&broken) && l.cached(&broken).is_none());
         // The album's gain, from the tracks that play (the silent one adds nothing to it).
         let t = open(&quiet);
-        l.level(&lib, &album, &quiet, &t, WAIT);
+        l.level(&lib, &album, &quiet, &t);
         let level = t.level().unwrap();
         assert_eq!(level.basis, Basis::Album);
         assert!((level.gain_db() + 9.23).abs() < 0.2, "{:.2} dB", level.gain_db());
@@ -717,7 +784,7 @@ mod tests {
         assert_eq!(l.work.total.load(Ordering::Acquire), 0);
         // The silent track is known — nothing to level — not "not measured yet".
         let s = open(&silent);
-        l.level(&lib, &settings(LevelMode::Track), &silent, &s, WAIT);
+        l.level(&lib, &settings(LevelMode::Track), &silent, &s);
         let level = s.level().unwrap();
         assert_eq!((level.basis, level.gain), (Basis::Track, 1.0));
         let _ = std::fs::remove_dir_all(&d);
@@ -740,17 +807,14 @@ mod tests {
         // The quiet track first: on its own it has room to spare, and nothing is known of
         // the rest of the album yet.
         let first = open(&quiet);
-        l.level(&lib, &dsp, &quiet, &first, WAIT);
+        l.level(&lib, &dsp, &quiet, &first);
         assert_eq!(first.level(), None);
-        let deadline = std::time::Instant::now() + WAIT;
-        while l.cached(&loud).is_none() {
-            assert!(std::time::Instant::now() < deadline, "the rest of the album was never measured");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        until("the album was never measured", || l.cached(&loud).is_some() && l.cached(&quiet).is_some());
+        assert_eq!(first.level(), None, "what plays keeps the gain it has");
         // From then on both are lowered by the loud one's overshoot.
         let (a, b) = (open(&loud), open(&quiet));
-        l.level(&lib, &dsp, &loud, &a, WAIT);
-        l.level(&lib, &dsp, &quiet, &b, WAIT);
+        l.level(&lib, &dsp, &loud, &a);
+        l.level(&lib, &dsp, &quiet, &b);
         let (la, lb) = (a.level().expect("the loud track is lowered"), b.level().expect("and the quiet one with it"));
         assert_eq!((la.basis, lb.basis), (Basis::Peak, Basis::Peak));
         assert_eq!(la.gain, lb.gain);
@@ -776,7 +840,9 @@ mod tests {
         l.write_tags(&lib);
         assert!(tags::read_gain(Path::new(&loud)).unwrap().is_empty());
         // Two of the three measured (the third as the background analysis would).
-        l.level(&lib, &settings(LevelMode::Track), &loud, &open(&loud), WAIT);
+        let played = open(&loud);
+        l.level(&lib, &settings(LevelMode::Track), &loud, &played);
+        until("the track's own meter never finished", || l.cached(&loud).is_some());
         l.store(&theirs, loudness::analyze(Path::new(&theirs)).unwrap());
         assert_eq!(l.untagged(all.into_iter()).len(), 2);
         let audio = std::fs::read(&loud).unwrap().len();
@@ -800,7 +866,7 @@ mod tests {
         // — the same gain as before.
         assert!(l.cached(&loud).is_some());
         let again = open(&loud);
-        l.level(&lib, &settings(LevelMode::Track), &loud, &again, Duration::ZERO);
+        l.level(&lib, &settings(LevelMode::Track), &loud, &again);
         assert!((again.level().unwrap().gain_db() + 11.98).abs() < 0.15);
         // A second run takes the rest; then there is nothing left to offer.
         l.write_tags(&lib);
@@ -845,8 +911,9 @@ mod tests {
         assert!(l.cached(&path).is_some() && !l.has_dynamics(&path));
         assert!(l.dynamics_of(&lib.tracks()).is_empty());
         let t = open(&path);
-        l.level(&lib, &settings(LevelMode::Track), &path, &t, Duration::ZERO);
+        l.level(&lib, &settings(LevelMode::Track), &path, &t);
         assert!((t.level().unwrap().gain_db() + 11.98).abs() < 0.15);
+        assert!(t.measured().is_none(), "not measured again to be played");
         // "Measure the whole library" takes it up again.
         l.want(vec![path.clone()]);
         let deadline = std::time::Instant::now() + WAIT;
@@ -876,25 +943,24 @@ mod tests {
         // The first track opened: the rest of the album isn't measured yet, so it goes by
         // its own loudness — and the rest is measured in the background.
         let first = open(&loud);
-        l.level(&lib, &album, &loud, &first, WAIT);
+        l.level(&lib, &album, &loud, &first);
         assert_eq!(first.level().unwrap().basis, Basis::Track);
-        let deadline = std::time::Instant::now() + WAIT;
-        while l.cached(&quiet).is_none() {
-            assert!(std::time::Instant::now() < deadline, "the background analysis never got to it");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        until("the album was never measured", || l.cached(&quiet).is_some() && l.cached(&loud).is_some());
+        // (What plays keeps to its own figure: the album's comes in with the next track.)
+        assert_eq!(first.level().unwrap().basis, Basis::Track);
+        assert!((first.level().unwrap().gain_db() + 11.98).abs() < 0.15);
         // From then on both tracks get the album's gain, so the quiet one stays quieter.
         // (−6.02 and −18.06 LUFS, equally long: −8.77 LUFS together.)
         let (a, b) = (open(&loud), open(&quiet));
-        l.level(&lib, &album, &loud, &a, WAIT);
-        l.level(&lib, &album, &quiet, &b, WAIT);
+        l.level(&lib, &album, &loud, &a);
+        l.level(&lib, &album, &quiet, &b);
         let (la, lb) = (a.level().unwrap(), b.level().unwrap());
         assert_eq!((la.basis, lb.basis), (Basis::Album, Basis::Album));
         assert!((la.gain_db() + 9.23).abs() < 0.2, "{:.2} dB", la.gain_db());
         assert_eq!(la.gain, lb.gain);
         // By track, each goes to the target on its own. The quiet one would need +0.06 dB.
         let t = open(&quiet);
-        l.level(&lib, &settings(LevelMode::Track), &quiet, &t, WAIT);
+        l.level(&lib, &settings(LevelMode::Track), &quiet, &t);
         assert!((t.level().unwrap().gain_db() - 0.06).abs() < 0.15);
         // The status the panel shows, and the workers back at rest.
         let deadline = std::time::Instant::now() + WAIT;

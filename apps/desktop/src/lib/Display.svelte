@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, transportLabel, type NowPlaying, type Status } from "./api";
+  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, transportLabel, type Level, type NowPlaying, type Status } from "./api";
   import { list, num, sentences, t } from "./i18n.svelte";
   import { sheetCovers } from "./sheet";
   import Scrub from "./Scrub.svelte";
@@ -37,6 +37,14 @@
   let layout = $derived(signal && signal.layout !== "Stereo" ? layoutName(signal.layout) : null);
 
   // ---- signal path ---------------------------------------------------------------------------
+  /** The gain the track plays at. The signal path has it as it stood when the track started;
+   *  a track nobody measured before is measured as it loads, so the status says where it
+   *  stands now (once it speaks of this track). */
+  let trackLevel = $derived.by((): Level | null => {
+    if (!signal) return null;
+    if (status.active && now && status.nowRev === now.rev) return status.level;
+    return signal.levelBasis !== null && signal.levelDb !== null ? { db: signal.levelDb, basis: signal.levelBasis, limited: signal.levelLimited } : null;
+  });
   let processing = $derived.by(() => {
     if (!signal) return [] as string[];
     const steps: string[] = [];
@@ -57,11 +65,11 @@
     if (signal.headroomDb !== null)
       steps.push(t(signal.headroomMeasured ? "step.headroom" : "step.headroomPending", { db: num(signal.headroomDb) }));
     if (signal.restoreFromHz !== null) steps.push(t("step.restore", { rate: khz(signal.restoreFromHz) }));
-    if (signal.levelBasis !== null && signal.levelDb !== null) {
+    if (trackLevel) {
       // A gain shows its sign: +2.1 dB lifts a quiet track, −6.3 dB tames a loud one.
-      const db = (signal.levelDb > 0.05 ? "+" : "") + num(signal.levelDb);
-      const limited = signal.levelLimited && signal.levelBasis !== "peak" ? "Limited" : "";
-      steps.push(t(`step.level.${signal.levelBasis}${signal.levelBasis === "unknown" ? "" : limited}`, { db }));
+      const db = (trackLevel.db > 0.05 ? "+" : "") + num(trackLevel.db);
+      const limited = trackLevel.limited && trackLevel.basis !== "peak" ? "Limited" : "";
+      steps.push(t(`step.level.${trackLevel.basis}${trackLevel.basis === "unknown" ? "" : limited}`, { db }));
     }
     // The last thing done: everything above works on PCM, which is then encoded to DSD.
     if (signal.dsdOut)
