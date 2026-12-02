@@ -151,6 +151,15 @@
   /** A touch screen has no double-click: one tap on a row plays it. */
   const touch = typeof window !== "undefined" && window.matchMedia("(hover: none)").matches;
 
+  /** The tap (or double-click) was on something of the row's own to press or type in: a
+   *  button, a field, the "Add to playlist" panel that opens inside the row. It is that thing's,
+   *  not a "play this row" (on a phone, adding the playing track to a new playlist started it
+   *  over: the panel's buttons reached the row). */
+  function inControl(e: Event): boolean {
+    const el = e.target instanceof Element ? e.target : null;
+    return !!el?.closest("button, a, input, select, textarea, label, [role=dialog], [role=menu], [role=slider]");
+  }
+
   function sortBy(k: SortKey) {
     if (!sortable) return;
     if (sortKey === k) sortAsc = !sortAsc;
@@ -193,7 +202,7 @@
     {#each drawn as tr, k (tr.path + (from + k))}
       {@const i = from + k}
       {@const off = dimmed?.(tr) ?? false}
-      <tr class:current={tr.path === currentPath} class:off aria-rowindex={windowed ? i + 2 : undefined} ondblclick={() => !off && onplay(sorted, i)} onclick={() => touch && !off && onplay(sorted, i)}>
+      <tr class:current={tr.path === currentPath} class:off aria-rowindex={windowed ? i + 2 : undefined} ondblclick={(e) => !off && !inControl(e) && onplay(sorted, i)} onclick={(e) => touch && !off && !inControl(e) && onplay(sorted, i)}>
         {#each shownColumns as c (c)}
           <td class={c}>
             {#if c === "number"}
