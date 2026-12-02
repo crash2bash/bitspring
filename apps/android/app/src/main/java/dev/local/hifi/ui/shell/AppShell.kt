@@ -42,6 +42,8 @@ import dev.local.hifi.core.PlayerState
 import dev.local.hifi.ui.library.PlaylistsState
 import kotlinx.coroutines.CoroutineScope
 import dev.local.hifi.core.UiSettings
+import dev.local.hifi.core.Updates
+import dev.local.hifi.ui.enhancers.EnhancersSheet
 import dev.local.hifi.i18n.Dictionaries
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.i18n.Strings
@@ -107,7 +109,7 @@ class ShellState(private val settings: UiSettings, api: PlayerApi, scope: Corout
  * the header, the open tab, the mini player and the tabs, the settings and the sheets.
  */
 @Composable
-fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, shell: ShellState, dictionaries: Dictionaries, streaming: Boolean = false) {
+fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, shell: ShellState, dictionaries: Dictionaries, updates: Updates, streaming: Boolean = false) {
     val configuration = LocalConfiguration.current
     val systemTags = remember(configuration) {
         val list = configuration.locales
@@ -131,19 +133,26 @@ fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, s
                 }
                 CompositionLocalProvider(LocalHazeState provides if (look == Look.Glass) haze else null, LocalTabEvents provides shell.events, LocalNowCover provides cover) {
                     Crossfade(shell.settingsOpen, animationSpec = tween(180), label = "settings") { open ->
-                        if (open) SettingsScreen(settings, player, systemTags, onClose = { shell.settingsOpen = false })
+                        if (open) SettingsScreen(settings, player, updates, systemTags, onClose = { shell.settingsOpen = false })
                         else Main(player, library, settings, shell, streaming)
                     }
                     PlaylistPickerSheet(shell.picker, library.api, shell.toasts)
                     SmartEditorSheet(shell.playlists, player.marks)
-                    shell.sheet?.let { sheet ->
+                    if (shell.sheet == Sheet.Output) {
                         AppSheet(onDismiss = { shell.sheet = null }) {
-                            when (sheet) {
-                                Sheet.Output -> OutputSheetContent(player) { shell.sheet = null }
-                                Sheet.Enhancers -> EnhancersSheetContent(player.deviceName)
-                            }
+                            OutputSheetContent(player) { shell.sheet = null }
                         }
                     }
+                    // Over the whole screen: the processing is a long read on a phone.
+                    EnhancersSheet(
+                        shell.sheet == Sheet.Enhancers,
+                        player,
+                        onClose = { shell.sheet = null },
+                        onOpenEq = {
+                            shell.settingsOpen = false
+                            shell.open(Tab.Equalizer)
+                        },
+                    )
                 }
             }
         }
@@ -160,6 +169,7 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
     val header = @Composable {
         Header(
             deviceName = player.deviceName,
+            enhancers = player.dsp to player.eqName,
             onDevice = { shell.sheet = Sheet.Output },
             onEnhancers = { shell.sheet = Sheet.Enhancers },
             onSettings = { shell.settingsOpen = true },

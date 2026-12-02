@@ -97,6 +97,25 @@ class PlayerApi(private val backend: Backend) {
     /** Crossfades between tracks of different albums, [secs] long; 0 = off. */
     suspend fun setCrossfade(secs: Double): Unit = run("set_crossfade") { put("secs", secs) }
 
+    /** A low tone on the left, then a high one on the right, on output [deviceUid] (the processing
+     *  bypassed); answers its signal path. What played is stopped. */
+    suspend fun channelTest(deviceUid: String): Signal = call("channel_test") { put("deviceUid", deviceUid) }
+
+    /** How much of the library has its loudness measured (for volume levelling). */
+    suspend fun loudnessStatus(): LoudnessStatus = call("loudness_status")
+
+    /** Measure every library track not measured yet, in the background, or stop doing so. */
+    suspend fun loudnessAnalyze(start: Boolean): Unit = run("loudness_analyze") { put("start", start) }
+
+    /** Write what was measured into the library files' ReplayGain tags, or stop doing so. */
+    suspend fun loudnessWriteTags(start: Boolean): Unit = run("loudness_write_tags") { put("start", start) }
+
+    suspend fun eqState(): EqState = call("eq_state")
+
+    /** Whether this build updates itself, its version, and a newer one if there is (a request to
+     *  GitHub Releases, made by the core). */
+    suspend fun updateCheck(): UpdateCheck = call("update_check")
+
     suspend fun setPaused(paused: Boolean): Unit = run("set_paused") { put("paused", paused) }
     suspend fun seek(seconds: Double): Unit = run("seek") { put("seconds", seconds) }
     suspend fun stop(): Unit = run("stop")

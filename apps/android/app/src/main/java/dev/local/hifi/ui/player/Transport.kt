@@ -61,6 +61,8 @@ fun Transport(
     canNext: Boolean,
     shuffle: Boolean,
     repeat: String,
+    /** Shuffle and repeat can be used (not during the channel test). */
+    modes: Boolean = true,
     onShuffle: () -> Unit,
     onPrev: () -> Unit,
     onPlayPause: () -> Unit,
@@ -72,13 +74,13 @@ fun Transport(
     // The keys keep their tape direction in right-to-left languages.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            ModeKey(R.drawable.ic_shuffle, s.t("common.shuffle"), shuffle, true, onShuffle)
+            ModeKey(R.drawable.ic_shuffle, s.t("common.shuffle"), shuffle, modes, onShuffle)
             SkipKey(R.drawable.ic_skip_previous_fill, s.t("common.prev"), canPrev, onPrev)
             PlayKey(playing, canPlay, if (playing) s.t("common.pause") else s.t("common.play"), onPlayPause)
             SkipKey(R.drawable.ic_skip_next_fill, s.t("common.next"), canNext, onNext)
             ModeKey(
                 if (repeat == "one") R.drawable.ic_repeat_one else R.drawable.ic_repeat,
-                s.t("repeat.$repeat"), repeat != "off", true, onRepeat,
+                s.t("repeat.$repeat"), repeat != "off", modes, onRepeat,
             )
         }
     }

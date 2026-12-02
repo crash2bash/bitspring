@@ -60,6 +60,11 @@ import dev.local.hifi.BuildConfig
 import dev.local.hifi.R
 import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.UiSettings
+import dev.local.hifi.core.Updates
+import dev.local.hifi.core.errorText
+import dev.local.hifi.ui.components.QuietLink
+import dev.local.hifi.ui.library.PillButton
+import androidx.compose.ui.platform.LocalUriHandler
 import dev.local.hifi.i18n.LOCALES
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.i18n.UiLocale
@@ -76,11 +81,12 @@ import dev.local.hifi.ui.theme.Type
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * Settings, over the whole screen (Back closes them): the rows of the desktop's Settings.
- * Look and Language work; the others keep their state and wait for the engine.
+ * Settings, over the whole screen (Back closes them): the phone's rows of Settings.svelte (the
+ * phone remote is the desktop's: not here). Each switch says what it leaves alone where it
+ * touches playback.
  */
 @Composable
-fun SettingsScreen(settings: UiSettings, player: PlayerState, systemTags: List<String>, onClose: () -> Unit, modifier: Modifier = Modifier) {
+fun SettingsScreen(settings: UiSettings, player: PlayerState, updates: Updates, systemTags: List<String>, onClose: () -> Unit, modifier: Modifier = Modifier) {
     var page by rememberSaveable { mutableStateOf("main") }
     BackHandler { if (page == "language") page = "main" else onClose() }
     val t = LocalTokens.current
@@ -88,7 +94,7 @@ fun SettingsScreen(settings: UiSettings, player: PlayerState, systemTags: List<S
     Box(modifier.fillMaxSize().background(if (t.look == Look.Glass) GlassPage else t.colors.background)) {
         AnimatedContent(page, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) }, label = "settingsPage") { p ->
             if (p == "language") LanguagePage(settings, systemTags, onBack = { page = "main" })
-            else MainPage(settings, player, systemTags, onBack = onClose, onLanguage = { page = "language" })
+            else MainPage(settings, player, updates, systemTags, onBack = onClose, onLanguage = { page = "language" })
         }
     }
 }
@@ -110,7 +116,7 @@ private fun TopBar(title: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun MainPage(settings: UiSettings, player: PlayerState, systemTags: List<String>, onBack: () -> Unit, onLanguage: () -> Unit) {
+private fun MainPage(settings: UiSettings, player: PlayerState, updates: Updates, systemTags: List<String>, onBack: () -> Unit, onLanguage: () -> Unit) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     val look = Look.of(settings.string("look", Look.Material.id))
@@ -125,12 +131,9 @@ private fun MainPage(settings: UiSettings, player: PlayerState, systemTags: List
                 .widthIn(max = 720.dp),
         ) {
             Group(s.t("settings.playback")) {
-                SwitchRow(s.t("settings.fades"), s.t("settings.fadesHelp"), s.t("settings.fadesSignal"), settings.bool("fades", true), onChange = player::setFades)
+                SwitchRow(s.t("settings.fades"), s.t("settings.fadesHelp"), s.t("settings.fadesSignal"), player.fadesOn, onChange = player::setFades)
                 Divider()
-                val crossfade = settings.double("crossfade", 0.0)
-                SwitchRow(s.t("settings.crossfade"), s.t("settings.crossfadeHelp"), s.t("settings.crossfadeSignal"), crossfade > 0) {
-                    player.setCrossfade(if (it) 4.0 else 0.0)
-                }
+                Crossfade(player)
             }
             Group(s.t("settings.appearance")) {
                 val current = if (pref == "auto") s.t("settings.system", "name" to system.name) else LOCALES.find { it.code == pref }?.name ?: pref
@@ -159,15 +162,73 @@ private fun MainPage(settings: UiSettings, player: PlayerState, systemTags: List
             Group(s.t("settings.network")) {
                 SwitchRow(s.t("lyrics.setting"), s.t("lyrics.settingHelp"), null, settings.lyricsOnline) { settings.lyricsOnline = it }
             }
-            Group(s.t("settings.about")) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("BitSpring ${BuildConfig.VERSION_NAME}", style = Type.bodyLarge, color = c.on)
-                    Text("bitspring.app", style = Type.body, color = c.mist, modifier = Modifier.padding(top = 2.dp))
-                }
-            }
+            Group(s.t("settings.about")) { About(updates) }
         }
     }
 }
+
+/** The lengths offered (the backend takes anything else to the nearest of them). */
+private val CROSSFADES = listOf(2.0, 4.0, 6.0, 8.0, 12.0)
+
+/** The crossfade switch, and its length while it is on. The switch brings back the length last
+ *  picked (6 s the first time). */
+@Composable
+private fun Crossfade(player: PlayerState) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    val crossfade = player.crossfadeSecs
+    var length by rememberSaveable { mutableStateOf(if (crossfade in CROSSFADES) crossfade else 6.0) }
+    SwitchRow(s.t("settings.crossfade"), s.t("settings.crossfadeHelp"), s.t("settings.crossfadeSignal"), crossfade > 0) {
+        player.setCrossfade(if (it) length else 0.0)
+    }
+    if (crossfade > 0) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+            Text(s.t("settings.crossfadeLength"), style = Type.label, color = c.on, modifier = Modifier.padding(bottom = 10.dp))
+            SegmentedRow(
+                segments = CROSSFADES.map { Segment(it, s.t("settings.crossfadeSecs", "n" to s.num(it))) },
+                selected = crossfade,
+                onSelect = {
+                    length = it
+                    player.setCrossfade(it)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                height = 44.dp,
+            )
+        }
+    }
+}
+
+/**
+ * The version, and for the builds that update themselves (`update_check` says `enabled`) what the
+ * last check found and a way to check now; the website opens in the browser. (Installing is the
+ * update notice's.)
+ */
+@Composable
+private fun About(updates: Updates) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    val uri = LocalUriHandler.current
+    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.Top) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text("BitSpring ${updates.current.ifEmpty { BuildConfig.VERSION_NAME }}", style = Type.bodyLarge, color = c.on)
+            if (updates.enabled) {
+                val update = updates.update
+                when {
+                    update != null -> Text(s.t("upd.available", "version" to update.version), style = Type.body, color = c.on, modifier = Modifier.padding(top = 4.dp))
+                    updates.upToDate -> Text(s.t("upd.upToDate"), style = Type.body, color = c.mist, modifier = Modifier.padding(top = 4.dp))
+                }
+                val error = updates.error
+                if (error != null && update == null) Text(s.errorText(error), style = Type.body, color = c.alarm, modifier = Modifier.padding(top = 4.dp))
+            }
+            QuietLink("bitspring.app", { runCatching { uri.openUri(SITE) } }, Modifier.padding(top = 2.dp))
+        }
+        if (updates.enabled && updates.update == null) {
+            PillButton(s.t(if (updates.checking) "upd.checking" else "upd.check"), primary = false) { updates.check(manual = true) }
+        }
+    }
+}
+
+private const val SITE = "https://bitspring.app"
 
 /** A group of rows under its name, on one panel. */
 @Composable

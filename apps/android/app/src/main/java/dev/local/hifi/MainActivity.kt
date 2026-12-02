@@ -30,6 +30,15 @@ import dev.local.hifi.ui.shell.Sheet
 import dev.local.hifi.ui.shell.Tab
 import dev.local.hifi.ui.theme.LocalGlassBlur
 import androidx.compose.runtime.snapshotFlow
+import dev.local.hifi.core.DSP_DEFAULTS
+import dev.local.hifi.core.DsdStepped
+import dev.local.hifi.core.DspSettings
+import dev.local.hifi.core.FilterStepped
+import dev.local.hifi.core.PlayerApi
+import dev.local.hifi.i18n.Strings
+import dev.local.hifi.i18n.resolveLocale
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -109,7 +118,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             CompositionLocalProvider(LocalGlassBlur provides blur) {
-                AppShell(model.player, model.core.library, model.settings, model.shell, model.dictionaries)
+                AppShell(model.player, model.core.library, model.settings, model.shell, model.dictionaries, model.core.updates)
             }
         }
         requestAccess()
@@ -191,6 +200,12 @@ class MainActivity : ComponentActivity() {
      * opens; "-" back to the list), plEdit (true|false: the page's edit mode), paste (text, its lines
      * apart by " | ": the paste form, filled) with pasteName, smart (new, or a playlist as for `playlist`: the smart playlist editor), and
      * lyricsOnline (true|false: Settings' "Find lyrics online").
+     * Processing and playback settings: dsp (a JSON object of DspSettings fields, put over the
+     * picked output's, e.g. `{"upsampleKhz":192,"upsampleFilter":"minimum"}`; with dspReset true
+     * over the defaults), stepped (the panel's step-down notices without a step:
+     * `filter:<linear|minimum|apodizing|standard>:<taps>`, `dsd:<rate|order|off>:<64|128|256|->:<5|7|->`,
+     * `none`), fades / ratings / dop (true|false), crossfade (seconds, 0 = off), test (true: the
+     * channel test, as the output sheet starts it).
      */
     private fun applyDebugExtras(intent: Intent?) {
         if (!debugExtras || intent == null) return
@@ -307,6 +322,32 @@ class MainActivity : ComponentActivity() {
             withAlbum(q) { a -> player.playPaths(library.tracksOf(a).map { it.path }, x.getInt("track", 0)) }
         }
         x.getString("play")?.let { path -> player.playPaths(listOf(path), 0) }
+        x.getString("dsp")?.let { patch ->
+            runCatching {
+                val json = PlayerApi.json
+                val base = if (x.getString("dspReset") == "true") DSP_DEFAULTS else player.dsp
+                val merged = json.encodeToJsonElement(DspSettings.serializer(), base).jsonObject + json.parseToJsonElement(patch).jsonObject
+                player.changeDsp(json.decodeFromJsonElement(DspSettings.serializer(), JsonObject(merged)))
+            }
+        }
+        x.getString("stepped")?.let { st ->
+            val p = st.split(":")
+            fun int(i: Int) = p.getOrNull(i)?.toIntOrNull()
+            when (p[0]) {
+                "filter" -> player.pretendSteps(FilterStepped(p.getOrNull(1)?.takeIf { it != "standard" }, int(2)), player.dsdStepped)
+                "dsd" -> player.pretendSteps(player.filterStepped, DsdStepped(int(2), int(3), p.getOrNull(1) ?: "rate"))
+                else -> player.pretendSteps(null, null)
+            }
+        }
+        x.getString("fades")?.let { player.setFades(it == "true") }
+        x.getString("ratings")?.let { player.marks.ratings = it == "true" }
+        x.getString("dop")?.let { player.setDop(it == "true") }
+        x.getString("crossfade")?.toDoubleOrNull()?.let(player::setCrossfade)
+        if (x.getString("test") == "true") {
+            val tags = resources.configuration.locales.let { l -> (0 until l.size()).map { l[it].toLanguageTag() } }
+            val words = Strings(resolveLocale(settings.string("language", "auto"), tags), model.dictionaries)
+            player.channelTest(words.t("test.title"), words.t("test.subtitle"))
+        }
         x.getString("seek")?.toDoubleOrNull()?.let(player::seek)
         x.getString("paused")?.let { p ->
             lifecycleScope.launch {

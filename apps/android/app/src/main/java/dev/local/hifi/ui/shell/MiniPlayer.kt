@@ -83,6 +83,7 @@ fun MiniPlayer(player: PlayerState, onOpen: () -> Unit, onGoto: (LibraryGoto.Kin
             CoverArt(
                 now,
                 Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).clickable(
+                    enabled = !player.testing,
                     role = Role.Button,
                     onClickLabel = now.album?.let { s.t("mini.openAlbumNamed", "album" to it) } ?: s.t("mini.openAlbum"),
                 ) { onGoto(LibraryGoto.Kind.Album) },
@@ -97,14 +98,14 @@ fun MiniPlayer(player: PlayerState, onOpen: () -> Unit, onGoto: (LibraryGoto.Kin
                         color = c.mist,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clickable(role = Role.Button, onClickLabel = s.t("mini.openArtist")) { onGoto(LibraryGoto.Kind.Artist) },
+                        modifier = Modifier.clickable(enabled = !player.testing, role = Role.Button, onClickLabel = s.t("mini.openArtist")) { onGoto(LibraryGoto.Kind.Artist) },
                     )
                 }
             }
             // The keys keep their tape direction in right-to-left languages.
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    MiniKey(R.drawable.ic_skip_previous_fill, s.t("common.prev"), true, player::prev)
+                    MiniKey(R.drawable.ic_skip_previous_fill, s.t("common.prev"), !player.testing, player::prev)
                     Box(
                         Modifier.padding(horizontal = 4.dp).size(44.dp).clip(CircleShape).background(live.live)
                             .clickable(role = Role.Button, onClick = player::togglePause),
@@ -112,7 +113,7 @@ fun MiniPlayer(player: PlayerState, onOpen: () -> Unit, onGoto: (LibraryGoto.Kin
                     ) {
                         Ic(if (playing) R.drawable.ic_pause_fill else R.drawable.ic_play_arrow_fill, live.onLive, label = s.t(if (playing) "common.pause" else "common.play"))
                     }
-                    MiniKey(R.drawable.ic_skip_next_fill, s.t("common.next"), player.canNext, player::next)
+                    MiniKey(R.drawable.ic_skip_next_fill, s.t("common.next"), player.canNext && !player.testing, player::next)
                 }
             }
         }

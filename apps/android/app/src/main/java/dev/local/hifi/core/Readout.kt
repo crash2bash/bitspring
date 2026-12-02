@@ -39,10 +39,11 @@ fun signalState(now: NowPlaying?, status: Status): SignalState = when {
     else -> SignalState.Processed
 }
 
-/** [playerError]: the player's own error (a track that didn't start), shown before the engine's. */
-fun Strings.readout(now: NowPlaying?, status: Status, deviceName: String, playerError: String? = null): Readout {
+/** [playerError]: the player's own error (a track that didn't start), shown before the engine's.
+ *  [testing]: [now] is the channel test's stand-in (no file: no format, no rates, its own words). */
+fun Strings.readout(now: NowPlaying?, status: Status, deviceName: String, playerError: String? = null, testing: Boolean = false): Readout {
     val signal = now?.signal
-    val format = now?.let { formatOf(it.path) }
+    val format = now?.takeIf { !testing }?.let { formatOf(it.path) }
     val layout = signal?.layout?.takeIf { it != "Stereo" }?.let { layoutName(it) }
 
     val trackLevel: Level? = when {
@@ -100,6 +101,7 @@ fun Strings.readout(now: NowPlaying?, status: Status, deviceName: String, player
     val (tone, lamp) = when {
         error != null -> Tone.Alarm to t("lamp.error")
         signal == null -> Tone.Off to t("lamp.noSignal")
+        testing -> Tone.Ok to t("test.title")
         clipping -> Tone.Alarm to t("lamp.clipping")
         status.crossfading -> Tone.Dsp to t("lamp.crossfade")
         exact -> Tone.Ok to t("signal.bitPerfect")
@@ -126,12 +128,14 @@ fun Strings.readout(now: NowPlaying?, status: Status, deviceName: String, player
     val verdict = when {
         error != null -> error
         signal == null -> t("verdict.empty")
+        testing -> t("verdict.test")
         status.crossfading -> sentences(t("verdict.crossfade"), if (exact) t("verdict.crossfadeAfter") else steady())
         else -> steady()
     }
 
     val source = when {
         signal == null -> t("source.waiting")
+        testing -> t("source.test")
         signal.dsdRate != null -> t(
             "source.file",
             "details" to list(dsdName(signal.dsdRate), "${num(signal.dsdRate / 1e6, 2)} ${t("unit.mhz")}", format, layout),
@@ -151,7 +155,7 @@ fun Strings.readout(now: NowPlaying?, status: Status, deviceName: String, player
         )
     }
 
-    val rates = signal?.let {
+    val rates = signal?.takeIf { !testing }?.let {
         val from = it.dsdRate?.let(::dsdName) ?: "${khz(it.sourceRate)}/${it.sourceBits ?: "?"}"
         val to = dsdShown?.let { d -> "$d DoP" } ?: "${khz(it.deviceRate)}/${it.dacBits}"
         val same = to == from || to == "$from DoP"

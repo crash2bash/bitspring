@@ -58,6 +58,14 @@ class PlayerState(
     var loading by mutableStateOf(false)
         private set
 
+    /** The channel test plays (the output picker's "Check left and right channels"): [now] is
+     *  its stand-in, and what goes by the playing track (marks, lyrics, the keys) waits. */
+    var testing by mutableStateOf(false)
+        private set
+
+    /** The channel test ended by itself and the queue is being started again. */
+    private var advancing = false
+
     // ---- the queue ---------------------------------------------------------------------------
 
     private var q by mutableStateOf(QueueState())
@@ -156,12 +164,13 @@ class PlayerState(
 
     // ---- what the screens read --------------------------------------------------------------
 
-    val signal: SignalState by derivedStateOf { signalState(now, status) }
+    /** (The test signal is neither: the lamp and the halo stay neutral while it plays.) */
+    val signal: SignalState by derivedStateOf { if (testing) SignalState.None else signalState(now, status) }
 
     val playing: Boolean by derivedStateOf { status.active && !status.paused }
 
     /** The playing track can carry the listener's heart (a file, not a streaming track). */
-    val canMark: Boolean by derivedStateOf { now?.let { markable(it.path) } == true }
+    val canMark: Boolean by derivedStateOf { !testing && now?.let { markable(it.path) } == true }
     val isFavorite: Boolean by derivedStateOf { canMark && marks.fav(now!!.path) }
 
     /** The position now, between two polls. */
@@ -191,10 +200,12 @@ class PlayerState(
             applyDsp(dsp)
             dspPushed = true
         }
-        if (!settings.bool("fades", true)) quietly { api.setFades(false) }
-        val crossfade = settings.double("crossfade", 0.0)
-        if (crossfade > 0) quietly { api.setCrossfade(crossfade) }
+        // Sent either way: an engine built before the fades went off by default has them on.
+        quietly { api.setFades(fadesOn) }
+        if (crossfadeSecs > 0) quietly { api.setCrossfade(crossfadeSecs) }
         scope.launch { marks.load() }
+        // The header's summary names the EQ playing here.
+        scope.launch { loadEq() }
         scope.launch {
             // One at a time and the latest only, as an effect re-runs: the queue as it stands
             // when the call goes out (`set_queue` on every change of the queue or the entry playing).
@@ -264,7 +275,7 @@ class PlayerState(
     }
 
     private fun pollEvery(): Long =
-        if (loading || (status.active && (!status.paused || status.buffering))) POLL_PLAYING else POLL_IDLE
+        if (loading || testing || advancing || (status.active && (!status.paused || status.buffering))) POLL_PLAYING else POLL_IDLE
 
     /** The state now (one at a time: asked for while one runs, another follows it at once). */
     fun pollNow() {
@@ -278,6 +289,8 @@ class PlayerState(
             try {
                 // The backend moved on to the next track (or stopped at one it couldn't play).
                 catchUp()
+                // The channel test is over: what was playing starts again from the top.
+                if (status.finished && testing && !advancing) endTest()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -312,7 +325,8 @@ class PlayerState(
         adoptDsdStep(s.dsdStep)
         if (s.nowRev == knownRev || loading) return
         knownRev = s.nowRev
-        api.nowPlaying()?.let(::showNow)
+        val n = api.nowPlaying()
+        if (n != null && !testing) showNow(n)
         s.queueIndex?.let(::setIndex)
         s.advanceError?.let { error = UiError("err.play", it.name, it.error) }
     }
@@ -331,6 +345,7 @@ class PlayerState(
         if (i < 0 || i >= q.paths.size || selected.isEmpty()) return
         val path = q.paths[i]
         loading = true
+        testing = false
         try {
             api.setQueue(q.paths, i, knownRev)
             val n = api.playFile(path, selected, exclusive, startAt, dop, i, paused)
@@ -490,6 +505,12 @@ class PlayerState(
         if (canMark) marks.setFavorite(path, !isFavorite)
     }
 
+    /** The playing track's stars: 1 to 5, 0 takes them away. */
+    fun setRating(rating: Int) {
+        val path = now?.path ?: return
+        if (canMark) marks.setRating(path, rating)
+    }
+
     // ---- outputs -----------------------------------------------------------------------------
 
     /** Read the outputs again; the picked one gone, the system's default takes its place. */
@@ -584,7 +605,7 @@ class PlayerState(
             if (mine != switches) return
         }
         // Same position, same pause state: switching outputs while paused stays paused.
-        if (status.active && q.index >= 0) playIndexNow(q.index, status.position, status.paused)
+        if (status.active && !testing && q.index >= 0) playIndexNow(q.index, status.position, status.paused)
     }
 
     private var lastDop = dop
@@ -599,7 +620,7 @@ class PlayerState(
         lastDopDevice = selected
         if (dop == lastDop) return
         lastDop = dop
-        if (sameDevice && status.active && q.index >= 0 && (now?.signal?.dsdRate != null || dsp.dsdOut != null)) {
+        if (sameDevice && status.active && !testing && q.index >= 0 && (now?.signal?.dsdRate != null || dsp.dsdOut != null)) {
             val (i, at, paused) = Triple(q.index, status.position, status.paused)
             scope.launch { playIndexNow(i, at, paused) }
         }
@@ -640,12 +661,17 @@ class PlayerState(
         }
         try {
             val res = api.setDsp(uid, next)
+            // Debug builds: what went to the engine and the signal path it answered, in logcat
+            // (`adb logcat -s BitSpring`), to check a setting by the engine's own words.
+            if (dev.local.hifi.BuildConfig.DEBUG) {
+                android.util.Log.i("BitSpring", "set_dsp $uid ${PlayerApi.json.encodeToString(DspSettings.serializer(), next)} → ${res.signal}")
+            }
             // An output that has only ever had the defaults gets no entry: nothing to copy from it.
             if (dspByDevice.containsKey(key) || next != DSP_DEFAULTS) storeDsp(key, next)
             // The impulse response shown is the picked output's (it may have changed meanwhile).
             if (keyOf(selected) == key) ir = res.convolution
             val n = now
-            if (res.signal != null && n != null) now = n.copy(signal = res.signal)
+            if (res.signal != null && n != null && !testing) now = n.copy(signal = res.signal)
             error = null
         } catch (e: CancellationException) {
             throw e
@@ -699,25 +725,114 @@ class PlayerState(
         followSignal()
     }
 
+    /** Debug builds: show the panel's step-down notices as if the engine had stepped down (it
+     *  doesn't on an emulator, whose processor keeps up with anything at 48 kHz). Nothing is sent. */
+    fun pretendSteps(filter: FilterStepped?, dsd: DsdStepped?) {
+        filterStepped = filter
+        dsdStepped = dsd
+    }
+
     /** The track restarted with a step's settings: show its new signal path. */
     private fun followSignal() {
         scope.launch {
             val n = runCatching { api.nowPlaying() }.getOrNull() ?: return@launch
             val cur = now
-            if (cur != null && n.path == cur.path) now = cur.copy(signal = n.signal)
+            if (cur != null && !testing && n.path == cur.path) now = cur.copy(signal = n.signal)
+        }
+    }
+
+    /** Copy another output's processing (not its EQ) to the picked one. */
+    fun copyDspFrom(key: String) {
+        val from = dspByDevice[key] ?: return
+        scope.launch { applyDsp(from.settings) }
+    }
+
+    /** Change the picked output's processing (the Enhancers sheet): kept, sent, and a track playing
+     *  there continues in place with it. */
+    fun changeDsp(next: DspSettings) {
+        scope.launch { applyDsp(next) }
+    }
+
+    /** The EQ's state, for the summaries (the preset playing on an output); null until read. */
+    var eqState by mutableStateOf<EqState?>(null)
+        private set
+
+    /** The EQ preset that plays on the picked output (null: EQ off there). */
+    val eqName: String? get() = eqNameOf(eqState, selectedKey)
+
+    suspend fun loadEq() {
+        eqState = runCatching { api.eqState() }.getOrNull() ?: eqState
+    }
+
+    /** How much of the library has its loudness measured, for volume levelling. */
+    suspend fun loudnessStatus(): LoudnessStatus = api.loudnessStatus()
+    suspend fun loudnessAnalyze(start: Boolean) = api.loudnessAnalyze(start)
+    /** Writes into the listener's files: the sheet asks first. */
+    suspend fun loudnessWriteTags(start: Boolean) = api.loudnessWriteTags(start)
+
+    // ---- the channel test ----------------------------------------------------------------------
+
+    /**
+     * A low tone on the left, then a high one on the right, on the picked output, as the page's
+     * `channelTest`: [now] becomes a stand-in with the test's own signal path and the words
+     * [title] and [subtitle]. When it ends by itself, the queue's track starts again ([endTest]).
+     */
+    fun channelTest(title: String, subtitle: String) {
+        val uid = selected
+        if (uid.isEmpty()) return
+        scope.launch {
+            try {
+                val signal = api.channelTest(uid)
+                testing = true
+                error = null
+                now = NowPlaying(
+                    path = "", title = title, artist = subtitle, channels = 2, duration = 3.0,
+                    deviceName = devices.find { it.uid == uid }?.name ?: "DAC", signal = signal, rev = knownRev,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = UiError("err.test", cause = engineError(e))
+            }
+            pollNow()
+        }
+    }
+
+    /** The test is over: silence, and the queue's track from its start (as the page does). */
+    private suspend fun endTest() {
+        advancing = true
+        testing = false
+        try {
+            runCatching { api.stop() }
+            showNow(null)
+            if (q.index >= 0) playIndexNow(q.index)
+        } finally {
+            advancing = false
         }
     }
 
     // ---- playback settings --------------------------------------------------------------------
 
+    /** Pause, seek, stop and a change of track fade over 10 ms. Off unless the listener turns
+     *  them on (the owner's change of 2 December, feat/fades-off-by-default: a bit-perfect player
+     *  changes no sample it isn't asked to); whoever chose keeps the choice. */
+    var fadesOn by mutableStateOf(settings.bool("fades", false))
+        private set
+
+    /** Seconds tracks of different albums cross into each other over; 0 = off. */
+    var crossfadeSecs by mutableStateOf(settings.double("crossfade", 0.0))
+        private set
+
     /** Pause, seek and stop fade over a few milliseconds instead of clicking. */
     fun setFades(on: Boolean) {
+        fadesOn = on
         settings.putBool("fades", on)
         quietly { api.setFades(on) }
     }
 
     /** Tracks of different albums cross into each other over this many seconds; 0 = off. */
     fun setCrossfade(secs: Double) {
+        crossfadeSecs = secs
         settings.putDouble("crossfade", secs)
         quietly { api.setCrossfade(secs) }
     }

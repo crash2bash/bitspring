@@ -1,6 +1,14 @@
 package dev.local.hifi.ui.shell
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import dev.local.hifi.R
+import dev.local.hifi.core.offersDop
+import dev.local.hifi.ui.components.Ic
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,7 +58,7 @@ import dev.local.hifi.ui.theme.LocalTokens
 import dev.local.hifi.ui.theme.Look
 import dev.local.hifi.ui.theme.Type
 
-/** The header's sheets. */
+/** The header's sheets (the processing one covers the whole screen: EnhancersSheet). */
 enum class Sheet { Output, Enhancers }
 
 /**
@@ -72,7 +80,8 @@ fun AppSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
         scrimColor = Color.Black.copy(alpha = if (glass) 0.45f else 0.5f),
         dragHandle = { BottomSheetDefaults.DragHandle(color = t.colors.outline) },
     ) {
-        Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
+        // (Scrolls: with network players found and every option shown it outgrows a small phone.)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.navigationBars).padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
             content()
         }
     }
@@ -81,7 +90,8 @@ fun AppSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
 /**
  * The outputs to play to (DevicePicker.svelte): the list, read again while the sheet is open
  * (network players answer a few seconds after a search), the one picked with the signal's dot,
- * its volume when it has one of its own, and Android's "Bit-perfect for USB DACs" switch.
+ * its volume when it has one of its own, Android's "Bit-perfect for USB DACs" switch, DSD over
+ * DoP for a DAC that says how far it carries it, and the left/right channel check.
  */
 @Composable
 fun OutputSheetContent(player: PlayerState, onPicked: () -> Unit) {
@@ -109,6 +119,42 @@ fun OutputSheetContent(player: PlayerState, onPicked: () -> Unit) {
     } else {
         SwitchRow(s.t("dev.androidExclusive"), s.t("dev.androidExclusiveHelp"), null, player.exclusive, padded = false, onChange = player::pickExclusive)
         player.usbNoAccess?.let { UsbNoAccessNotice(it, player::askUsbAgain, Modifier.padding(top = 4.dp)) }
+    }
+    // By settings key: on Android the uid changes each time the DAC is plugged in, the key doesn't.
+    if (current != null && offersDop(current)) {
+        SwitchRow(
+            s.t("dev.dop"),
+            s.t("dev.dopHelp", "device" to s.deviceLabel(current.name), "max" to current.maxDop),
+            null,
+            current.key in player.dopDevices,
+            padded = false,
+            onChange = player::setDop,
+        )
+    }
+    ChannelTestRow(enabled = current != null) {
+        onPicked()
+        player.channelTest(s.t("test.title"), s.t("test.subtitle"))
+    }
+}
+
+/** "Check left and right channels": a low tone on the left, then a high one on the right. The
+ *  sheet closes, and the player shows the test while it plays. */
+@Composable
+private fun ChannelTestRow(enabled: Boolean, onTest: () -> Unit) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onTest)
+            .alpha(if (enabled) 1f else 0.45f)
+            .padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Ic(R.drawable.ic_headphones, c.on, size = 24.dp)
+        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+            Text(s.t("dev.test"), style = Type.bodyLarge, color = c.on)
+            Text(s.t("dev.testHelp"), style = Type.body, color = c.mist, modifier = Modifier.padding(top = 2.dp))
+        }
     }
 }
 
@@ -184,19 +230,4 @@ private fun OutputVolumeRow(player: PlayerState, device: Device) {
         }
         if (note != null) Text(note, style = Type.small, color = c.mist)
     }
-}
-
-/** The sound processing of the output picked: what changes the signal, per output. */
-@Composable
-fun EnhancersSheetContent(deviceName: String) {
-    val s = LocalStrings.current
-    val c = LocalTokens.current.colors
-    Text(s.t("enh.dialog"), style = Type.heading, color = c.on)
-    if (deviceName.isNotEmpty()) Text(s.t("enh.forDevice", "device" to s.deviceLabel(deviceName)), style = Type.label, color = c.mist, modifier = Modifier.padding(top = 4.dp))
-    Text(
-        s.t("enh.perDevice"),
-        style = Type.body,
-        color = c.mist,
-        modifier = Modifier.padding(top = 16.dp),
-    )
 }

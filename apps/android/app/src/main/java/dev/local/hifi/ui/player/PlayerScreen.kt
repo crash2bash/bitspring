@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,6 +41,7 @@ import dev.local.hifi.core.errorLine
 import dev.local.hifi.core.readout
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.ui.components.Ic
+import dev.local.hifi.ui.components.Stars
 import dev.local.hifi.ui.components.Segment
 import dev.local.hifi.ui.components.SegmentedRow
 import dev.local.hifi.ui.theme.LocalTokens
@@ -74,16 +76,20 @@ fun UiSettings.pickFace(f: Face) {
 fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, modifier: Modifier = Modifier, onGoto: (LibraryGoto.Kind) -> Unit = {}) {
     val s = LocalStrings.current
     val now = player.now
-    val face = settings.face(now != null)
+    val testing = player.testing
+    // (No words to the channel test: the lyrics face waits for a track.)
+    val face = settings.face(now != null && !testing).let { if (it == Face.Lyrics && testing) Face.Cover else it }
     val error = player.error
-    val readout = remember(now, player.status, player.deviceName, error, s) { s.readout(now, player.status, player.deviceName, error?.let { s.errorLine(it) }) }
+    val readout = remember(now, player.status, player.deviceName, error, testing, s) {
+        s.readout(now, player.status, player.deviceName, error?.let { s.errorLine(it) }, testing)
+    }
 
     val faces = @Composable { m: Modifier ->
         SegmentedRow(
             segments = listOf(
                 Segment(Face.Cover, s.t("np.face.cover")),
                 Segment(Face.Signal, s.t("np.face.signal")),
-                Segment(Face.Lyrics, s.t("np.face.lyrics"), enabled = now != null),
+                Segment(Face.Lyrics, s.t("np.face.lyrics"), enabled = now != null && !testing),
             ),
             selected = face,
             onSelect = settings::pickFace,
@@ -96,7 +102,8 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
                 Face.Signal -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     SignalCard(readout, player.playing, player::meter, notice = player.usbNoAccess?.let { name -> { UsbNoAccessNotice(name, player::askUsbAgain) } })
                 }
-                Face.Cover -> CoverFace(now, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize(), onOpenAlbum = { onGoto(LibraryGoto.Kind.Album) })
+                // (The test's stand-in has no album: its initial on the slate square, no link.)
+                Face.Cover -> CoverFace(now, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize(), onOpenAlbum = { onGoto(LibraryGoto.Kind.Album) }, linked = !testing)
                 Face.Lyrics -> LyricsFace(player, settings, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize())
             }
         }
@@ -108,14 +115,15 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
             position = player::positionAt,
             duration = player.status.duration.takeIf { player.status.active } ?: (now?.duration ?: 0.0),
             playing = player.playing,
-            enabled = now != null,
+            enabled = now != null && !testing,
             onSeek = player::seek,
         )
         Transport(
             playing = player.playing,
             canPlay = now != null || player.queue.isNotEmpty(),
-            canPrev = now != null,
-            canNext = player.canNext,
+            canPrev = now != null && !testing,
+            canNext = player.canNext && !testing,
+            modes = !testing,
             shuffle = player.shuffle,
             repeat = player.repeat,
             onShuffle = player::toggleShuffle,
@@ -152,19 +160,21 @@ private fun TitleRow(player: PlayerState, onGoto: (LibraryGoto.Kind) -> Unit) {
     val t = LocalTokens.current
     val c = t.colors
     val now = player.now
+    // The channel test's names are words, not links.
+    val links = now != null && !player.testing
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         // The cover and the album's name open the album in the library, the artist's the artist.
         CoverArt(
             now,
             Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
-                .clickable(enabled = now != null, role = Role.Button, onClickLabel = s.t("np.openAlbum")) { onGoto(LibraryGoto.Kind.Album) },
+                .clickable(enabled = links, role = Role.Button, onClickLabel = s.t("np.openAlbum")) { onGoto(LibraryGoto.Kind.Album) },
         )
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             if (now != null) {
                 Text(now.title, style = Type.title, color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (now.artist != null || now.album != null) {
                     val link = { kind: LibraryGoto.Kind, label: String ->
-                        Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClickLabel = label) { onGoto(kind) }
+                        Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = links, role = Role.Button, onClickLabel = label) { onGoto(kind) }
                     }
                     Row(Modifier.padding(top = 2.dp)) {
                         now.artist?.let {
@@ -176,6 +186,15 @@ private fun TitleRow(player: PlayerState, onGoto: (LibraryGoto.Kind) -> Unit) {
                         }
                     }
                 }
+                // The stars of what plays, where they are switched on: the one place a phone has for them.
+                if (player.marks.ratings && player.canMark) {
+                    Stars(
+                        value = player.marks.rating(now.path),
+                        label = s.t("rate.of", "title" to now.title),
+                        onChange = player::setRating,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
             } else {
                 Text(s.t("np.idle"), style = Type.title, color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(s.sentences(s.t("np.hintAndroid"), s.t("np.promise")), style = Type.body, color = c.mist, maxLines = 2, modifier = Modifier.padding(top = 2.dp))
@@ -186,8 +205,8 @@ private fun TitleRow(player: PlayerState, onGoto: (LibraryGoto.Kind) -> Unit) {
             val size = if (t.look == Look.Glass) 46.dp else 48.dp
             val surface = if (t.look == Look.Glass) Modifier.glass(CircleShape, blur = false) else Modifier.clip(CircleShape).background(c.raised)
             Box(
-                Modifier.size(size).then(surface).clip(CircleShape)
-                    .clickable(role = Role.Button, onClickLabel = s.t(if (fav) "fav.remove" else "fav.add"), onClick = player::toggleFavorite),
+                Modifier.size(size).alpha(if (player.canMark) 1f else 0.38f).then(surface).clip(CircleShape)
+                    .clickable(enabled = player.canMark, role = Role.Button, onClickLabel = s.t(if (fav) "fav.remove" else "fav.add"), onClick = player::toggleFavorite),
                 contentAlignment = Alignment.Center,
             ) {
                 Ic(if (fav) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, c.on, label = s.t(if (fav) "fav.remove" else "fav.add"))

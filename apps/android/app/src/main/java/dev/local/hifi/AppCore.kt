@@ -9,6 +9,7 @@ import dev.local.hifi.core.MarksStore
 import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.UiSettings
+import dev.local.hifi.core.Updates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,6 +32,7 @@ class AppCore(app: App, val backend: Backend) {
     val marks = MarksStore(api, scope, settings)
     val player = PlayerState(api, settings, scope, marks, labels) { uid -> usbAccessOverride ?: UsbAccess.granted(app, uid) }
     val library = LibraryState(api, scope, labels)
+    val updates = Updates(api, scope)
 
     /** Debug builds (`--es usbAccess denied|granted|real`): what the screens take Android's answer
      *  about a USB DAC to be, to show the refused state without refusing anything. */
@@ -39,6 +41,8 @@ class AppCore(app: App, val backend: Backend) {
     init {
         if (backend is FakeBackend) player.adoptQueue(backend.sampleQueue, 0)
         player.load()
+        // (The stand-in has no updates to look for.)
+        if (backend !is FakeBackend) updates.start()
         if (BuildConfig.DEBUG && backend !is FakeBackend) scope.launch { probe() }
     }
 

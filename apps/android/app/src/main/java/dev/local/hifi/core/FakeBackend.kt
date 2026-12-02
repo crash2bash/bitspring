@@ -233,6 +233,9 @@ class FakeBackend(coverDir: File) : Backend {
             // Taken and forgotten: the stand-in has no processing, no library, no output volume.
             "set_dsp" -> """{"signal":null,"convolution":null}"""
             "set_fades", "set_crossfade", "output_volume", "cover_path" -> "null"
+            "eq_state" -> json.encodeToString(EqState())
+            "loudness_status" -> json.encodeToString(LoudnessStatus())
+            "loudness_analyze", "loudness_write_tags" -> "null"
             "library_status" -> json.encodeToString(LibraryStatus())
             "library_albums", "library_tracks" -> "[]"
             else -> throw BackendError("""{"code":"other","message":"$command: not in the stand-in backend"}""")

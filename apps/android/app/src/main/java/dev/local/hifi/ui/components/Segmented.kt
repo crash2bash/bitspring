@@ -18,7 +18,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
@@ -51,13 +56,32 @@ fun <T> SegmentedRow(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     height: Dp = LocalTokens.current.shapes.segmentHeight,
+    /** Labels shrink (down to 11 sp) rather than lose their ends: four long choices in a
+     *  language with long words ("до 384 кГц"). */
+    shrink: Boolean = false,
 ) {
-    if (LocalTokens.current.look == Look.Glass) GlassSegments(segments, selected, onSelect, modifier, height)
-    else MaterialSegments(segments, selected, onSelect, modifier, height)
+    if (LocalTokens.current.look == Look.Glass) GlassSegments(segments, selected, onSelect, modifier, height, shrink)
+    else MaterialSegments(segments, selected, onSelect, modifier, height, shrink)
+}
+
+/** A segment's words, on one line: cut with an ellipsis, or with [shrink] made smaller to fit. */
+@Composable
+private fun SegmentLabel(text: String, color: Color, shrink: Boolean, modifier: Modifier = Modifier) {
+    if (shrink) {
+        BasicText(
+            text,
+            modifier = modifier,
+            style = Type.label.copy(color = color, textAlign = TextAlign.Center),
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = Type.label.fontSize, stepSize = 0.5.sp),
+        )
+    } else {
+        Text(text, style = Type.label, color = color, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+    }
 }
 
 @Composable
-private fun <T> MaterialSegments(segments: List<Segment<T>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier, height: Dp) {
+private fun <T> MaterialSegments(segments: List<Segment<T>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier, height: Dp, shrink: Boolean) {
     val c = LocalTokens.current.colors
     Row(modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         segments.forEachIndexed { i, s ->
@@ -81,17 +105,17 @@ private fun <T> MaterialSegments(segments: List<Segment<T>>, selected: T, onSele
                     disabledContainerColor = c.control,
                     disabledContentColor = c.mistDim,
                 ),
-                contentPadding = PaddingValues(horizontal = 8.dp),
+                contentPadding = PaddingValues(horizontal = if (shrink) 4.dp else 8.dp),
                 modifier = Modifier.weight(weight).height(height),
             ) {
-                Text(s.label, style = Type.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                SegmentLabel(s.label, LocalContentColor.current, shrink)
             }
         }
     }
 }
 
 @Composable
-private fun <T> GlassSegments(segments: List<Segment<T>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier, height: Dp) {
+private fun <T> GlassSegments(segments: List<Segment<T>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier, height: Dp, shrink: Boolean) {
     val c = LocalTokens.current.colors
     BoxWithConstraints(modifier.height(height).glass(RoundedCornerShape(height / 2)).padding(4.dp)) {
         val segW = maxWidth / segments.size
@@ -110,14 +134,11 @@ private fun <T> GlassSegments(segments: List<Segment<T>>, selected: T, onSelect:
                         .selectable(selected = on, enabled = s.enabled, role = Role.Tab) { onSelect(s.value) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
+                    SegmentLabel(
                         s.label,
-                        style = Type.label,
-                        color = if (on) c.on else if (s.enabled) c.mist else c.mistDim,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 6.dp),
+                        if (on) c.on else if (s.enabled) c.mist else c.mistDim,
+                        shrink,
+                        Modifier.padding(horizontal = if (shrink) 3.dp else 6.dp),
                     )
                 }
             }
