@@ -57,8 +57,10 @@ public struct RootView: View {
                 if scenePhase != .background { await store.whileVisible() }
             }
             .task(id: store.now?.cover) { await model.showCover(store.now?.cover) }
+            .modifier(FileOpening(model: model))
             #if os(macOS)
             .modifier(PlayerKeys(store: store))
+            .task(id: strings.locale.code) { MenuRelabel.shared.apply(strings) }
             #endif
     }
 }
@@ -170,8 +172,8 @@ struct SheetContent: View {
 }
 
 #if os(macOS)
-/// The web UI's keys (+page.svelte's onKey): Space plays and pauses, ⌘→ and ⌘← go to the next
-/// and previous track, → and ← move 10 seconds.
+/// The web UI's keys (+page.svelte's onKey) that aren't in the menus: → and ← move 10 seconds.
+/// (Space, ⌘→ and ⌘← are the Playback menu's own: see ``PlayerCommands``.)
 struct PlayerKeys: ViewModifier {
     let store: PlayerStore
 
@@ -179,17 +181,9 @@ struct PlayerKeys: ViewModifier {
         content
             .focusable()
             .focusEffectDisabled()
-            .onKeyPress(.space) {
-                store.togglePause()
-                return .handled
-            }
             .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
-                let forward = press.key == .rightArrow
-                if press.modifiers.contains(.command) {
-                    if forward { store.next() } else if store.now != nil { store.previous() }
-                    return .handled
-                }
                 guard press.modifiers.isEmpty, store.status.active else { return .ignored }
+                let forward = press.key == .rightArrow
                 let at = store.position()
                 store.seek(forward ? min(at + 10, store.status.duration) : max(at - 10, 0))
                 return .handled

@@ -20,7 +20,7 @@ struct EqualizerScreen: View {
     }
 }
 
-/// The Queue tab: the queue, and "Clear" in the toolbar while it has something.
+/// The Queue tab: the queue, "Add files" in the toolbar, and "Clear" while it has something.
 struct QueueScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
@@ -31,6 +31,9 @@ struct QueueScreen: View {
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
             .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    AddFilesButton()
+                }
                 if !model.store.queue.isEmpty {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(s.t("queue.clear")) { model.store.clearQueue() }
@@ -123,9 +126,12 @@ struct QueueList: View {
         .accessibilityValue(current ? s.t(playing ? "common.playing" : "common.pause") : "")
         .accessibilityAddTraits(current ? .isSelected : [])
         .swipeActions(edge: .trailing) {
+            // The bin alone (the whole sentence doesn't fit a swipe action); said in full to
+            // VoiceOver.
             Button(role: .destructive) { model.store.remove(at: entry.position) } label: {
-                Label(s.t("queue.remove", ["name": name]), systemImage: "trash")
+                Image(systemName: "trash")
             }
+            .accessibilityLabel(s.t("queue.remove", ["name": name]))
         }
     }
 }

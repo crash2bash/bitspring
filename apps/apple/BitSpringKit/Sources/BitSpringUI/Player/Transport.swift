@@ -11,6 +11,22 @@ struct TitleRow: View {
 
     var body: some View {
         let store = model.store
+        VStack(alignment: .leading, spacing: 10) {
+            row(store)
+            // Nothing to play at all: the way to some, under the hint.
+            if store.now == nil && store.queue.isEmpty {
+                AddFilesButton()
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.on)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 40)
+                    .glassPane(in: Capsule(), interactive: true)
+                    .padding(.leading, 64)
+            }
+        }
+    }
+
+    private func row(_ store: PlayerStore) -> some View {
         HStack(spacing: 12) {
             CoverThumb(image: store.now == nil ? nil : model.cover, size: 52)
             VStack(alignment: .leading, spacing: 2) {

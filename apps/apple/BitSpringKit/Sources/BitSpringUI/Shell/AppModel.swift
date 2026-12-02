@@ -53,6 +53,9 @@ public final class AppModel {
 
     public var sheet: AppSheet?
 
+    /// The iPhone's document picker is up ("Add files").
+    public var importing = false
+
     /// The playing track's artwork, and the backdrop picture made from it.
     public private(set) var cover: CGImage?
     public private(set) var ambient: CGImage?
@@ -62,7 +65,7 @@ public final class AppModel {
 
     public init(backend: any Backend, settings: UiSettings, dictionaries: Dictionaries, version: String, demo: DemoScene? = nil, platform: Platform = .current, systemTags: [String] = Locale.preferredLanguages) {
         self.settings = settings
-        self.store = PlayerStore(api: PlayerApi(backend: backend), settings: settings)
+        self.store = PlayerStore(api: PlayerApi(backend: backend), settings: settings, platform: platform)
         self.dictionaries = dictionaries
         self.platform = platform
         self.demo = demo
@@ -99,8 +102,10 @@ public final class AppModel {
         return made
     }
 
-    /// Start the player: its first state, and from then on the core's events.
-    public func start() {
+    /// Start the player: its first state, and from then on the core's events. The task ends
+    /// when the outputs and their processing are in: from then on a track can be played.
+    @discardableResult
+    public func start() -> Task<Void, Never> {
         store.load()
     }
 

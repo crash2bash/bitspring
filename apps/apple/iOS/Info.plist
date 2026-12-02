@@ -17,6 +17,25 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<!-- Audio files can be opened in the app from Files or another app ("Open in BitSpring"): they
+	     are copied into the library folder (BitSpringUI's Opening.swift). Not in the Tauri app's
+	     plist: without it iOS never offers the app for a file. As an alternative, not the owner:
+	     the system's own players stay the default. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Audio</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.audio</string>
+			</array>
+		</dict>
+	</array>
 	<!-- The UI's languages (apps/desktop/src/lib/locales), so iOS lists them for the app's own
 	     language and localizes system UI. -->
 	<key>CFBundleLocalizations</key>
