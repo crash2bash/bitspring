@@ -39,6 +39,7 @@ import dev.local.hifi.core.Readout
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.ui.components.Dot
 import dev.local.hifi.ui.components.Ic
+import dev.local.hifi.ui.library.LocalNowCover
 import dev.local.hifi.ui.theme.BarlowSemiCondensed
 import dev.local.hifi.ui.theme.LocalTokens
 import dev.local.hifi.ui.theme.Look
@@ -47,21 +48,22 @@ import dev.local.hifi.ui.theme.glass
 import dev.local.hifi.ui.theme.toneColor
 import dev.local.hifi.ui.theme.toneDot
 
-/** An album's artwork, or its initial on a slate square when it has none. */
+/** The playing album's artwork ([LocalNowCover]), or its initial on a slate square when it has none. */
 @Composable
 fun CoverArt(now: NowPlaying?, modifier: Modifier = Modifier, corner: Dp = 12.dp) {
     val c = LocalTokens.current.colors
     val s = LocalStrings.current
+    val model = LocalNowCover.current
     Box(modifier.clip(RoundedCornerShape(corner)).background(c.raised), contentAlignment = Alignment.Center) {
-        if (now?.cover != null) {
-            AsyncImage(
-                model = now.cover,
+        if (now != null) {
+            // The initial under the picture: it shows while the picture loads, and for none.
+            Text((now.album ?: now.title).take(1), fontFamily = BarlowSemiCondensed, fontSize = 40.sp, color = c.mist)
+            if (model != null) AsyncImage(
+                model = model,
                 contentDescription = s.t("common.cover", "album" to (now.album ?: now.title)),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-        } else if (now != null) {
-            Text((now.album ?: now.title).take(1), fontFamily = BarlowSemiCondensed, fontSize = 40.sp, color = c.mist)
         } else {
             Ic(R.drawable.ic_music_note, c.mistDim, size = 32.dp)
         }

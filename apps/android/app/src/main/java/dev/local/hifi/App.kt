@@ -8,6 +8,10 @@ import dev.local.hifi.core.CoreException
 import dev.local.hifi.core.FakeBackend
 import dev.local.hifi.core.Native
 import dev.local.hifi.core.RustBackend
+import dev.local.hifi.ui.library.coverImageLoader
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -16,12 +20,12 @@ import java.io.StringWriter
  * The process: the error report it keeps (as the Tauri app's App.kt), the Rust core it starts,
  * and the [AppCore] every screen, the notification's keys and the phone remote share.
  */
-class App : Application() {
+class App : Application(), SingletonImageLoader.Factory {
     /** The app on the real engine. */
     lateinit var core: AppCore
         private set
 
-    /** Why the engine didn't start (the error JSON), shown instead of the music. */
+    /** Why the engine didn't start (the error JSON), when it didn't (also in logcat). */
     var coreError: String? = null
         private set
 
@@ -54,6 +58,9 @@ class App : Application() {
         }
         core = AppCore(this, backend)
     }
+
+    /** Coil for every image in the app, with the engine's artwork (covers through `cover_path`). */
+    override fun newImageLoader(context: PlatformContext): ImageLoader = coverImageLoader(context, core.api)
 
     /** Keeps a note of what brought the app down, for the user to read and pass on if they
      *  choose (src-tauri/src/crash.rs: the app itself sends it nowhere). Set up before anything

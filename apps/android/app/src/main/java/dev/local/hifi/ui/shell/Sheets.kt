@@ -24,7 +24,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import android.os.SystemClock
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import dev.local.hifi.core.Device
+import dev.local.hifi.core.OutputVolume
+import dev.local.hifi.core.PlayerState
+import dev.local.hifi.core.khz
+import dev.local.hifi.ui.settings.SwitchRow
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import dev.local.hifi.core.deviceLabel
 import dev.local.hifi.core.transportLabel
 import dev.local.hifi.i18n.LocalStrings
@@ -62,34 +77,110 @@ fun AppSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     }
 }
 
-/** The outputs to play to; the one picked carries the signal's dot. */
+/**
+ * The outputs to play to (DevicePicker.svelte): the list, read again while the sheet is open
+ * (network players answer a few seconds after a search), the one picked with the signal's dot,
+ * its volume when it has one of its own, and Android's "Bit-perfect for USB DACs" switch.
+ */
 @Composable
-fun OutputSheetContent(devices: List<Device>, selected: Device?, onPick: (Device) -> Unit) {
+fun OutputSheetContent(player: PlayerState, onPicked: () -> Unit) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
+    LaunchedEffect(Unit) {
+        while (true) {
+            player.refreshDevices(search = true)
+            delay(3000)
+        }
+    }
+    val selected = player.selected
+    val current = player.devices.find { it.uid == selected }
     Text(s.t("dev.dialog"), style = Type.heading, color = c.on, modifier = Modifier.padding(bottom = 12.dp))
     Column(Modifier.selectableGroup()) {
-        devices.forEach { d ->
-            val on = d.uid == selected?.uid
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).selectable(on, role = Role.RadioButton) { onPick(d) },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = on, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = c.mark, unselectedColor = c.mist))
-                Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(s.deviceLabel(d.name), style = Type.bodyLarge, color = c.on)
-                        if (on) Dot(LocalLive.current.live, Modifier.padding(start = 8.dp))
-                    }
-                    val details = s.list(
-                        s.transportLabel(d.transport),
-                        d.rates.maxOrNull()?.let { s.t("dev.upTo", "rate" to s.num(it / 1000.0)) },
-                        if (!d.bitPerfectCapable) s.t("dev.noBitPerfect") else null,
-                    )
-                    Text(details, style = Type.body, color = c.mist)
-                }
+        player.devices.filter { !it.network }.forEach { d -> DeviceRow(d, d.uid == selected) { player.pickDevice(d.uid); onPicked() } }
+        Text(s.t("dev.network"), style = Type.label, color = c.mist, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+        val network = player.devices.filter { it.network }
+        if (network.isEmpty()) Text(s.t("dev.networkSearching"), style = Type.small, color = c.mistDim)
+        network.forEach { d -> DeviceRow(d, d.uid == selected) { player.pickDevice(d.uid); onPicked() } }
+    }
+    if (current != null) OutputVolumeRow(player, current)
+    if (current?.network == true) {
+        Text(s.t("dev.networkHelp"), style = Type.small, color = c.mist, modifier = Modifier.padding(top = 12.dp))
+    } else {
+        SwitchRow(s.t("dev.androidExclusive"), s.t("dev.androidExclusiveHelp"), null, player.exclusive, padded = false, onChange = player::pickExclusive)
+    }
+}
+
+@Composable
+private fun DeviceRow(d: Device, on: Boolean, onPick: () -> Unit) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).selectable(on, role = Role.RadioButton, onClick = onPick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = on, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = c.mark, unselectedColor = c.mist))
+        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (d.isDefault) s.t("dev.default", "name" to s.deviceLabel(d.name)) else s.deviceLabel(d.name), style = Type.bodyLarge, color = c.on)
+                if (on) Dot(LocalLive.current.live, Modifier.padding(start = 8.dp))
             }
+            val upTo = d.rates.maxOrNull()?.let { s.t("dev.upTo", "rate" to s.khz(it)) }
+            val details = s.list(
+                *(if (d.network) arrayOf(d.model, d.protocol, upTo) else arrayOf(s.transportLabel(d.transport), upTo)),
+                if (!d.bitPerfectCapable) s.t("dev.noBitPerfect") else null,
+            )
+            Text(details, style = Type.body, color = c.mist)
         }
+    }
+}
+
+/**
+ * The output's own volume, when it has one: a network player's, or a USB DAC's while our driver
+ * plays on it (the DAC's own, or the player's where the DAC has none). Read again every second
+ * (the volume keys move it too, and it comes and goes with playback), not while it is being
+ * moved; a move goes out 120 ms after the finger stops.
+ */
+@Composable
+private fun OutputVolumeRow(player: PlayerState, device: Device) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    var volume by remember(device.uid) { mutableStateOf<OutputVolume?>(null) }
+    var lastInput by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(device.uid) {
+        while (true) {
+            if (SystemClock.uptimeMillis() - lastInput >= 1500) volume = runCatching { player.outputVolume(device.uid) }.getOrNull()
+            if (device.network) break
+            delay(1000)
+        }
+    }
+    val v = volume ?: return
+    LaunchedEffect(v.level, lastInput) {
+        if (lastInput == 0L) return@LaunchedEffect
+        delay(120)
+        player.setOutputVolume(device.uid, v.level)
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(s.t("dev.volume"), style = Type.bodyLarge, color = c.on, modifier = Modifier.weight(1f))
+            Text(s.num(v.level), style = Type.figures, color = c.mist)
+        }
+        Slider(
+            value = v.level.toFloat(),
+            onValueChange = {
+                volume = v.copy(level = it.roundToInt())
+                lastInput = SystemClock.uptimeMillis()
+            },
+            valueRange = 0f..100f,
+            enabled = v.kind != "fixed",
+            colors = SliderDefaults.colors(thumbColor = c.mark, activeTrackColor = c.played, inactiveTrackColor = c.track),
+        )
+        val note = when (v.kind) {
+            "software" -> s.t("dev.volumeSoftware")
+            "fixed" -> if (player.now?.signal?.dsdOut != null) s.t("dev.volumeFixedEncoded", "option" to s.t("enh.dsd"), "panel" to s.t("enh.button"))
+            else s.t("dev.volumeFixed", "option" to s.t("dev.dop"))
+            else -> null
+        }
+        if (note != null) Text(note, style = Type.small, color = c.mist)
     }
 }
 

@@ -50,7 +50,7 @@ private val Base = Color(0xFF091015)
  * cover: nothing is filtered per frame, so the panels over it blur a still image.
  */
 @Composable
-fun Backdrop(cover: String?, signal: SignalState, modifier: Modifier = Modifier) {
+fun Backdrop(cover: Any?, signal: SignalState, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var picture by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(cover) {

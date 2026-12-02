@@ -3,7 +3,10 @@ package dev.local.hifi.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,7 +31,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.local.hifi.R
 import dev.local.hifi.core.PlayerState
-import dev.local.hifi.core.filePath
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.ui.components.Ic
 import dev.local.hifi.ui.shell.LocalTabEvents
@@ -64,12 +66,6 @@ private fun EmptyTab(tab: Tab, title: String, icon: Int, lines: List<String>, mo
 }
 
 @Composable
-fun LibraryScreen(modifier: Modifier = Modifier) {
-    val s = LocalStrings.current
-    EmptyTab(Tab.Library, s.t("lib.label"), R.drawable.ic_grid_view, listOf(s.t("lib.empty"), s.t("np.hintAndroid")), modifier)
-}
-
-@Composable
 fun EqualizerScreen(modifier: Modifier = Modifier) {
     val s = LocalStrings.current
     EmptyTab(Tab.Equalizer, s.t("eq.title"), R.drawable.ic_instant_mix, listOf(s.t("enh.eq"), s.t("enh.eqHelp")), modifier)
@@ -81,7 +77,8 @@ fun StreamingScreen(modifier: Modifier = Modifier) {
     EmptyTab(Tab.Streaming, s.t("nav.streaming"), R.drawable.ic_cloud, listOf(s.t("nav.streaming")), modifier)
 }
 
-/** The queue: each track by name, the one playing in the signal's colour. A tap plays it. */
+/** The queue: each track by name, the one playing in the signal's colour. A tap plays it; the
+ *  cross takes it out; "Clear" empties the queue and stops. */
 @Composable
 fun QueueScreen(player: PlayerState, modifier: Modifier = Modifier) {
     val s = LocalStrings.current
@@ -94,16 +91,27 @@ fun QueueScreen(player: PlayerState, modifier: Modifier = Modifier) {
         return
     }
     LazyColumn(modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-        item {
-            Text(s.t("tab.queue"), style = Type.heading, color = c.on, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
+        item(key = "head") {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(s.t("tab.queue"), style = Type.heading, color = c.on, modifier = Modifier.weight(1f))
+                Text(
+                    s.t("queue.clear"),
+                    style = Type.label,
+                    color = c.on,
+                    modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button, onClick = player::clearQueue)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
         }
+        // (By position: the same file may be in the queue twice.)
         itemsIndexed(player.queue) { i, path ->
             val current = i == player.index
+            val name = player.labels.labelOf(path)
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp))
                     .then(if (current) Modifier.background(c.raised) else Modifier)
                     .clickable(role = Role.Button) { player.playIndex(i) }
-                    .padding(horizontal = 12.dp),
+                    .padding(start = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Start,
             ) {
@@ -114,7 +122,7 @@ fun QueueScreen(player: PlayerState, modifier: Modifier = Modifier) {
                     modifier = Modifier.width(28.dp),
                 )
                 Text(
-                    trackName(path),
+                    name,
                     style = Type.bodyLarge,
                     color = if (current) live.text else c.on,
                     maxLines = 1,
@@ -122,13 +130,13 @@ fun QueueScreen(player: PlayerState, modifier: Modifier = Modifier) {
                     modifier = Modifier.weight(1f),
                 )
                 if (current) Ic(if (player.playing) R.drawable.ic_graphic_eq else R.drawable.ic_pause_fill, live.text, size = 20.dp)
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { player.removeAt(i) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Ic(R.drawable.ic_close, c.mist, size = 18.dp, label = s.t("queue.remove", "name" to name))
+                }
             }
         }
     }
-}
-
-/** A file's name without its folder, extension and leading track number ("01 So What" → "So What"). */
-private fun trackName(p: String): String {
-    val name = filePath(p).substringAfterLast('/').substringBeforeLast('.')
-    return name.replace(Regex("^\\d{1,3}(?:[\\s._-]+|$)"), "").ifEmpty { name }
 }

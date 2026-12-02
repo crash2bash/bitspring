@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.addCallback
@@ -27,7 +28,11 @@ import dev.local.hifi.ui.shell.AppShell
 import dev.local.hifi.ui.shell.Sheet
 import dev.local.hifi.ui.shell.Tab
 import dev.local.hifi.ui.theme.LocalGlassBlur
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.lang.ref.WeakReference
 
 class MainActivity : ComponentActivity() {
@@ -88,18 +93,22 @@ class MainActivity : ComponentActivity() {
         // Before the model is made: which engine a debug build's screens run on.
         if (debugExtras) AppViewModel.useFake = intent?.getStringExtra("backend") == "fake"
         current = WeakReference(this)
+        // Debug and benchmark builds: the screen stays on while the app is in front, so a phone
+        // left to automated checks doesn't lock between them. Never in a release build.
+        if (debugExtras) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // With nothing left to go back to, the app goes to the background like any music player,
         // and the music plays on (the screens' own Back handlers come first: a sheet, an album,
         // another tab).
         onBackPressedDispatcher.addCallback(this) { moveTaskToBack(true) }
-        if (savedInstanceState == null) applyDebugExtras(intent)
+        // (Also when the system brings back a task whose process had ended: the extras are new.)
+        applyDebugExtras(intent)
         lifecycleScope.launch {
             // Ask the engine how it stands only while the app can be seen.
             repeatOnLifecycle(Lifecycle.State.STARTED) { model.core.whileVisible() }
         }
         setContent {
             CompositionLocalProvider(LocalGlassBlur provides blur) {
-                AppShell(model.player, model.settings, model.shell, model.dictionaries)
+                AppShell(model.player, model.core.library, model.settings, model.shell, model.dictionaries)
             }
         }
         requestAccess()
@@ -166,7 +175,10 @@ class MainActivity : ComponentActivity() {
      * language (auto|en|ru|ar|…), tab (player|library|eq|queue), face (cover|signal|lyrics),
      * signal (bitperfect|processed|lossy|none|empty: the stand-in only), settings (true|false),
      * sheet (output|enhancers|none), blur (true|false), seek (seconds), paused (true|false),
-     * orientation (landscape|portrait|auto: the app's own request, the phone's rotation setting is left alone).
+     * orientation (landscape|portrait|auto: the app's own request, the phone's rotation setting is left alone),
+     * album (an album's id, or part of its title or artist: its page opens), playAlbum (the same: it plays,
+     * from track number `--ei track n`, 0-based), play (a file's path: the queue is that file),
+     * output (an output's uid or part of its name), exclusive (true|false: "Bit-perfect for USB DACs").
      */
     private fun applyDebugExtras(intent: Intent?) {
         if (!debugExtras || intent == null) return
@@ -194,6 +206,33 @@ class MainActivity : ComponentActivity() {
                 else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
         }
+        // The output, by uid or part of its name, and the "Bit-perfect for USB DACs" switch.
+        x.getString("exclusive")?.let { player.pickExclusive(it == "true") }
+        x.getString("output")?.let { q ->
+            lifecycleScope.launch {
+                val d = withTimeoutOrNull(10_000) {
+                    snapshotFlow { player.devices.find { it.uid == q } ?: player.devices.find { it.name.contains(q, ignoreCase = true) } }.filterNotNull().first()
+                }
+                d?.let { player.pickDevice(it.uid) }
+            }
+        }
+        // The library's albums, by id or by a part of the title: open one, or play it from a track.
+        val library = model.core.library
+        fun withAlbum(query: String, use: (dev.local.hifi.core.Album) -> Unit) = lifecycleScope.launch {
+            val album = withTimeoutOrNull(15_000) {
+                snapshotFlow {
+                    library.albums.find { it.id == query }
+                        ?: library.albums.find { it.title.contains(query, ignoreCase = true) || it.artist.contains(query, ignoreCase = true) }
+                }
+                    .filterNotNull().first()
+            }
+            album?.let(use)
+        }
+        x.getString("album")?.let { q -> withAlbum(q) { model.shell.library.album = it.id } }
+        x.getString("playAlbum")?.let { q ->
+            withAlbum(q) { a -> player.playPaths(library.tracksOf(a).map { it.path }, x.getInt("track", 0)) }
+        }
+        x.getString("play")?.let { path -> player.playPaths(listOf(path), 0) }
         x.getString("seek")?.toDoubleOrNull()?.let(player::seek)
         x.getString("paused")?.let { p ->
             lifecycleScope.launch {

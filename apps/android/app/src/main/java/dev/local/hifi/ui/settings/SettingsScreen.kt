@@ -124,7 +124,7 @@ private fun MainPage(settings: UiSettings, player: PlayerState, systemTags: List
                 .widthIn(max = 720.dp),
         ) {
             Group(s.t("settings.playback")) {
-                SwitchRow(s.t("settings.fades"), s.t("settings.fadesHelp"), s.t("settings.fadesSignal"), settings.bool("fades", true), player::setFades)
+                SwitchRow(s.t("settings.fades"), s.t("settings.fadesHelp"), s.t("settings.fadesSignal"), settings.bool("fades", true), onChange = player::setFades)
                 Divider()
                 val crossfade = settings.double("crossfade", 0.0)
                 SwitchRow(s.t("settings.crossfade"), s.t("settings.crossfadeHelp"), s.t("settings.crossfadeSignal"), crossfade > 0) {
@@ -186,10 +186,10 @@ private fun Divider() = HorizontalDivider(Modifier.padding(horizontal = 16.dp), 
  * an untouched signal everywhere in the app.
  */
 @Composable
-private fun SwitchRow(label: String, help: String?, signal: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+fun SwitchRow(label: String, help: String?, signal: String?, checked: Boolean, padded: Boolean = true, onChange: (Boolean) -> Unit) {
     val c = LocalTokens.current.colors
     Row(
-        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(horizontal = if (padded) 16.dp else 0.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 16.dp)) {

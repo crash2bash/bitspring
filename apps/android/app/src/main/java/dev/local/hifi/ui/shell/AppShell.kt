@@ -44,7 +44,11 @@ import dev.local.hifi.i18n.Strings
 import dev.local.hifi.i18n.resolveLocale
 import dev.local.hifi.ui.player.PlayerScreen
 import dev.local.hifi.ui.screens.EqualizerScreen
-import dev.local.hifi.ui.screens.LibraryScreen
+import dev.local.hifi.ui.library.LibraryNav
+import dev.local.hifi.ui.library.LibraryScreen
+import dev.local.hifi.ui.library.LocalNowCover
+import dev.local.hifi.ui.library.nowCoverModel
+import dev.local.hifi.core.LibraryState
 import dev.local.hifi.ui.screens.QueueScreen
 import dev.local.hifi.ui.screens.StreamingScreen
 import dev.local.hifi.ui.settings.SettingsScreen
@@ -61,6 +65,7 @@ class ShellState(private val settings: UiSettings) {
     var settingsOpen by mutableStateOf(false)
     var sheet by mutableStateOf<Sheet?>(null)
     val events = TabEvents()
+    val library = LibraryNav()
 
     fun open(next: Tab) {
         if (next == tab) events.reselect(next)
@@ -76,7 +81,7 @@ class ShellState(private val settings: UiSettings) {
  * the header, the open tab, the mini player and the tabs, the settings and the sheets.
  */
 @Composable
-fun AppShell(player: PlayerState, settings: UiSettings, shell: ShellState, dictionaries: Dictionaries, streaming: Boolean = false) {
+fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, shell: ShellState, dictionaries: Dictionaries, streaming: Boolean = false) {
     val configuration = LocalConfiguration.current
     val systemTags = remember(configuration) {
         val list = configuration.locales
@@ -94,21 +99,19 @@ fun AppShell(player: PlayerState, settings: UiSettings, shell: ShellState, dicti
             val tokens = LocalTokens.current
             val haze = rememberHazeState(blurEnabled = LocalGlassBlur.current)
             Box(Modifier.fillMaxSize().background(tokens.colors.background)) {
+                val cover = remember(player.now, library.albumOfPath) { nowCoverModel(player.now, library.albumOfPath) }
                 if (look == Look.Glass) {
-                    Backdrop(player.now?.cover, player.signal, Modifier.hazeSource(haze))
+                    Backdrop(cover, player.signal, Modifier.hazeSource(haze))
                 }
-                CompositionLocalProvider(LocalHazeState provides if (look == Look.Glass) haze else null, LocalTabEvents provides shell.events) {
+                CompositionLocalProvider(LocalHazeState provides if (look == Look.Glass) haze else null, LocalTabEvents provides shell.events, LocalNowCover provides cover) {
                     Crossfade(shell.settingsOpen, animationSpec = tween(180), label = "settings") { open ->
                         if (open) SettingsScreen(settings, player, systemTags, onClose = { shell.settingsOpen = false })
-                        else Main(player, settings, shell, streaming)
+                        else Main(player, library, settings, shell, streaming)
                     }
                     shell.sheet?.let { sheet ->
                         AppSheet(onDismiss = { shell.sheet = null }) {
                             when (sheet) {
-                                Sheet.Output -> OutputSheetContent(player.devices, player.device) {
-                                    player.pickDevice(it.uid)
-                                    shell.sheet = null
-                                }
+                                Sheet.Output -> OutputSheetContent(player) { shell.sheet = null }
                                 Sheet.Enhancers -> EnhancersSheetContent(player.deviceName)
                             }
                         }
@@ -120,7 +123,7 @@ fun AppShell(player: PlayerState, settings: UiSettings, shell: ShellState, dicti
 }
 
 @Composable
-private fun Main(player: PlayerState, settings: UiSettings, shell: ShellState, streaming: Boolean) {
+private fun Main(player: PlayerState, library: LibraryState, settings: UiSettings, shell: ShellState, streaming: Boolean) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val tabs = Tab.entries.filter { it != Tab.Streaming || streaming }
     // Back from another tab goes to the player first, then leaves the app.
@@ -139,7 +142,7 @@ private fun Main(player: PlayerState, settings: UiSettings, shell: ShellState, s
         Box(m) {
             when (shell.tab) {
                 Tab.Player -> PlayerScreen(player, settings, landscape)
-                Tab.Library -> LibraryScreen()
+                Tab.Library -> LibraryScreen(library, player, shell.library)
                 Tab.Streaming -> StreamingScreen()
                 Tab.Equalizer -> EqualizerScreen()
                 Tab.Queue -> QueueScreen(player)
