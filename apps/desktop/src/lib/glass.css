@@ -11,16 +11,6 @@
    dialogs, notices) is frosted so it reads over anything. The slate surface tokens turn
    translucent, which carries most components along without touching them. */
 
-@property --halo {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: transparent;
-}
-@property --veil {
-  syntax: "<number>";
-  inherits: true;
-  initial-value: 0.3;
-}
 
 :root[data-look="glass"] {
   --slate-900: rgba(14, 20, 26, 0.42);
@@ -79,52 +69,58 @@ html[data-look="glass"] body {
   overflow: hidden;
   pointer-events: none;
   background: #091015;
-  /* its own layer, painted once per cover: without it every repaint above (a meter, a progress
-     bar, a moving pill) re-ran the 64px blur of the cover underneath */
+  /* its own layer: a repaint above (a meter, a progress bar, a moving pill) leaves it alone */
   will-change: transform;
-  transition:
-    --halo 1.6s ease,
-    --veil 0.9s ease;
 }
-.ambient.bp {
-  --halo: rgba(201, 164, 92, 0.2);
-}
-.ambient.dsp {
-  --halo: rgba(140, 122, 230, 0.22);
-}
-/* cool, neutral light so there is depth with no cover; no brass or violet in it, those mean something */
+/* With no cover: cool, neutral light so there is depth (no brass or violet in it, those mean
+   something), under a light veil. backdrop.ts paints the same colour and lights into each
+   cover's picture: keep the two in step. */
 .ambient::before {
   content: "";
   position: absolute;
   inset: 0;
   background:
+    rgba(6, 10, 14, 0.3),
     radial-gradient(50% 45% at 20% 12%, rgba(52, 110, 124, 0.38), transparent 72%),
     radial-gradient(55% 50% at 85% 90%, rgba(48, 70, 120, 0.32), transparent 72%);
 }
-/* the cover, blurred down to its colours and muted so it sets a mood without taking over */
+/* The cover, blurred down to its colours and muted so it sets a mood without taking over: a
+   small finished picture (backdrop.ts: blurred, darkened, with no see-through pixel), only
+   scaled up here. On a change of album the new one fades in over the old, opacity alone. */
 .ambient img {
   position: absolute;
   inset: -12%;
   width: 124%;
   height: 124%;
   object-fit: cover;
-  filter: blur(64px) saturate(0.6) brightness(0.72);
-  opacity: 0.85;
   will-change: transform;
 }
-/* already blurred once into a small image (backdrop.ts): only scaled up */
-.ambient img.pre {
-  filter: none;
-}
-/* the signal's glow, rising from below, then a veil that darkens more over a bright cover */
+/* a darkening towards the edges, over the cover */
 .ambient::after {
   content: "";
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(75% 60% at 50% 105%, var(--halo), transparent 70%),
-    radial-gradient(120% 90% at 50% 40%, transparent, rgba(5, 9, 12, 0.4)),
-    rgba(6, 10, 14, var(--veil));
+  z-index: 1;
+  background: radial-gradient(120% 90% at 50% 40%, transparent, rgba(5, 9, 12, 0.4));
+}
+/* The signal's glow, rising from below: brass untouched, violet processed. One finished layer
+   each, and only its opacity moves (a colour changing inside a gradient would be repainted
+   over the whole screen on every frame). */
+.ambient .halo {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 1.6s ease;
+}
+.ambient .halo.bp {
+  background: radial-gradient(75% 60% at 50% 105%, rgba(201, 164, 92, 0.2), transparent 70%);
+}
+.ambient .halo.dsp {
+  background: radial-gradient(75% 60% at 50% 105%, rgba(140, 122, 230, 0.22), transparent 70%);
+}
+.ambient .halo.on {
+  opacity: 1;
 }
 
 /* ---- focus: a light ring that shows over any cover (brass would vanish over a warm one) ---- */

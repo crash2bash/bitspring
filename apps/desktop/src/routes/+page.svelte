@@ -27,9 +27,8 @@
   import AbxDialog from "$lib/AbxDialog.svelte";
   import { startUpdateChecks, updateNoticeShown } from "$lib/updates.svelte";
   import { look } from "$lib/look.svelte";
-  import { blurredCover } from "$lib/backdrop";
+  import { backdrop } from "$lib/backdrop";
   import { backCloses } from "$lib/sheet";
-  import { fade } from "svelte/transition";
   import { liquidPill } from "$lib/liquid";
   import { lens } from "$lib/lens";
   import { fitRow } from "$lib/fitRow";
@@ -223,22 +222,9 @@
   let loading = $state(false);
   let testing = $state(false);
 
-  /** The glass backdrop: the cover blurred once into a small image (`pre`), or where the browser
-   *  can't do that, the cover itself under the CSS blur. The old one stays until the new is ready. */
-  let ambient = $state<{ src: string; pre: boolean } | null>(null);
-  $effect(() => {
-    const cover = look.value === "glass" && !testing ? (now?.cover ?? null) : null;
-    if (!cover) {
-      ambient = null;
-      return;
-    }
-    let stale = false;
-    // `.ambient img` spans 124% of the window each way
-    blurredCover(cover, innerWidth * 1.24, innerHeight * 1.24).then((src) => {
-      if (!stale) ambient = src ? { src, pre: true } : { src: cover, pre: false };
-    });
-    return () => (stale = true);
-  });
+  /** The glass backdrop's cover: the playing album's (lib/backdrop.ts makes its picture and
+   *  fades it in when the album changes). */
+  let backdropCover = $derived(look.value === "glass" && !testing ? (now?.cover ?? null) : null);
   // Desktop: the transport buttons' tooltips name their keyboard shortcuts.
   const modKey = isMac ? "⌘" : "Ctrl+";
   function hint(label: string, keys: string): string | undefined {
@@ -373,43 +359,6 @@
     if (hadTrack && !has) untrack(() => void refreshDevices());
     hadTrack = has;
   });
-  /** How much the glass backdrop darkens the cover: more over a bright one, so text keeps its contrast. */
-  let coverVeil = $state(0.3);
-  $effect(() => {
-    const src = look.value === "glass" && !testing ? now?.cover : null;
-    if (!src) return;
-    let alive = true;
-    coverLuminance(src).then((l) => {
-      if (alive && l !== null) coverVeil = Math.min(0.62, 0.22 + l * 0.6);
-    });
-    return () => {
-      alive = false;
-    };
-  });
-  /** Mean relative luminance (0–1) of an image, from a 16×16 thumbnail; null if it can't be read. */
-  function coverLuminance(src: string): Promise<number | null> {
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        try {
-          const c = document.createElement("canvas");
-          c.width = c.height = 16;
-          const g = c.getContext("2d", { willReadFrequently: true })!;
-          g.drawImage(img, 0, 0, 16, 16);
-          const px = g.getImageData(0, 0, 16, 16).data;
-          const lin = (v: number) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-          let sum = 0;
-          for (let i = 0; i < px.length; i += 4) sum += 0.2126 * lin(px[i]) + 0.7152 * lin(px[i + 1]) + 0.0722 * lin(px[i + 2]);
-          resolve(sum / (px.length / 4));
-        } catch {
-          resolve(null);
-        }
-      };
-      img.onerror = () => resolve(null);
-      img.src = src;
-    });
-  }
-
   let deviceName = $derived(devices.find((d) => d.uid === selected)?.name ?? "DAC");
 
   async function refreshDevices(search = isNetworkUid(selected)) {
@@ -1090,10 +1039,9 @@
 
 {#if look.value === "glass"}
   <!-- The glass look's backdrop: the playing album's cover, blurred down to its colours. -->
-  <div class="ambient" class:bp={signalState === "bp"} class:dsp={signalState === "dsp"} style={`--veil: ${coverVeil}`} aria-hidden="true">
-    {#if ambient}
-      {#key ambient.src}<img src={ambient.src} class:pre={ambient.pre} alt="" transition:fade={{ duration: 900 }} />{/key}
-    {/if}
+  <div class="ambient" aria-hidden="true" use:backdrop={backdropCover}>
+    <i class="halo bp" class:on={signalState === "bp"}></i>
+    <i class="halo dsp" class:on={signalState === "dsp"}></i>
   </div>
 {/if}
 
