@@ -444,6 +444,24 @@ public final class PlayerStore {
         await playIndexNow(from)
     }
 
+    /// Replace the queue with `paths` in a random order and play it (library "Shuffle"):
+    /// shuffle switches on.
+    @discardableResult
+    public func playShuffled(_ paths: [String]) -> Task<Void, Never> {
+        Task { await playShuffledNow(paths) }
+    }
+
+    private func playShuffledNow(_ paths: [String]) async {
+        guard !paths.isEmpty else { return }
+        setShuffleFlag(true)
+        var next = q.replacing(with: paths)
+        next.index = -1
+        setQueue(next.reordered(shuffledOrder(paths.count, first: -1)))
+        // Before the first track opens: volume levelling treats a shuffled queue track by track.
+        try? await api.setPlayModes(shuffle: true, repeat: repeatMode)
+        await playIndexNow(0)
+    }
+
     /// Append to the queue; start playing if nothing is.
     @discardableResult
     public func enqueue(_ paths: [String]) -> Task<Void, Never> {

@@ -133,6 +133,81 @@ public struct PlayerApi: Sendable {
     public func markFavorite(_ path: String, on: Bool) async throws -> Int64 {
         try await backend.call("mark_favorite", MarkFavorite(path: path, on: on))
     }
+
+    private struct MarkRating: Encodable {
+        let path: String
+        let rating: Int
+    }
+
+    /// `rating`: 1 to 5; 0 takes the stars away. Answers with the marks' new `rev`.
+    public func markRating(_ path: String, rating: Int) async throws -> Int64 {
+        try await backend.call("mark_rating", MarkRating(path: path, rating: rating))
+    }
+
+    private struct MarkAlbum: Encodable {
+        let id: String
+        let on: Bool
+    }
+
+    /// The heart on an album (by its library id). Answers with the marks' new `rev`.
+    public func markAlbum(_ id: String, on: Bool) async throws -> Int64 {
+        try await backend.call("mark_album", MarkAlbum(id: id, on: on))
+    }
+
+    // MARK: The library
+
+    public func libraryStatus() async throws -> LibraryStatus { try await backend.call("library_status") }
+    public func libraryAlbums() async throws -> [Album] { try await backend.call("library_albums") }
+    public func libraryTracks() async throws -> [LibTrack] { try await backend.call("library_tracks") }
+
+    /// A folder into the library (the Mac; the sandbox's bookmark for it is made by the core).
+    public func libraryAddFolder(_ path: String) async throws -> LibraryStatus {
+        try await backend.call("library_add_folder", ["path": path])
+    }
+
+    public func libraryRemoveFolder(_ path: String) async throws -> LibraryStatus {
+        try await backend.call("library_remove_folder", ["path": path])
+    }
+
+    /// Leave a folder, with everything in it, out of the library.
+    public func librarySkipFolder(_ path: String) async throws -> LibraryStatus {
+        try await backend.call("library_skip_folder", ["path": path])
+    }
+
+    public func libraryUnskipFolder(_ path: String) async throws -> LibraryStatus {
+        try await backend.call("library_unskip_folder", ["path": path])
+    }
+
+    private struct Subfolders: Encodable {
+        let path: String?
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Key.self)
+            // (null: the library's own folders.)
+            try c.encode(path, forKey: .path)
+        }
+
+        enum Key: String, CodingKey { case path }
+    }
+
+    /// The folders holding library tracks right inside `path`; nil: the library's own folders.
+    public func librarySubfolders(_ path: String?) async throws -> [LibrarySubfolder] {
+        try await backend.call("library_subfolders", Subfolders(path: path))
+    }
+
+    public func libraryRescan() async throws -> LibraryStatus { try await backend.call("library_rescan") }
+
+    private struct CoverPath: Encodable {
+        let id: String
+        let small: Bool
+    }
+
+    /// The file of an album's artwork (`small`: the grid's copy, at most 512 px a side, made
+    /// now if it isn't yet), or nil for an album without one. What the web UI's
+    /// `cover://localhost/<id>[/small]` served.
+    public func coverPath(_ id: String, small: Bool) async throws -> String? {
+        try await backend.call("cover_path", CoverPath(id: id, small: small))
+    }
 }
 
 /// What a command's failure was, as the core says it (`{"code": ...}`), else its text.
