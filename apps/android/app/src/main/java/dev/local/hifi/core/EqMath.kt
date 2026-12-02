@@ -122,8 +122,8 @@ private fun magnitudeDb(b0: Double, b1: Double, b2: Double, a1: Double, a2: Doub
 }
 
 /** The biquads that realise [b] at [fs], added to [out]. */
-fun sectionsInto(b: EqBand, fs: Double, out: Sections) {
-    if (!b.enabled) return
+fun sectionsInto(b: EqBand, fs: Double, out: Sections, asIfOn: Boolean = false) {
+    if (!b.enabled && !asIfOn) return
     val limit = fs * 0.49
     val q = min(50.0, max(0.05, b.q))
     val gain = min(GAIN_LIMIT, max(-GAIN_LIMIT, b.gain))
@@ -168,11 +168,11 @@ fun curveDb(curve: List<List<Double>>, f: Double): Double {
 }
 
 /** Response of one band alone (dB), drawn as if it were on. */
-fun bandDb(b: EqBand, f: Double, fs: Double): Double {
-    val out = Sections()
-    sectionsInto(if (b.enabled) b else b.copy(enabled = true), fs, out)
+fun bandDb(b: EqBand, f: Double, fs: Double, scratch: Sections = Sections()): Double {
+    scratch.clear()
+    sectionsInto(b, fs, scratch, asIfOn = true)
     val w = (2 * PI * f) / fs
-    return out.magnitudeDb(cos(w), sin(w), cos(2 * w), sin(2 * w))
+    return scratch.magnitudeDb(cos(w), sin(w), cos(2 * w), sin(2 * w))
 }
 
 /**
@@ -210,9 +210,12 @@ class EqDesign(var fs: Double = EQ_FS) {
 fun designer(p: EqPreset, fs: Double): EqDesign = EqDesign(fs).design(p)
 
 /** The highest the EQ goes above 0 dB on either channel, up to 22 kHz (0 for a cut-only EQ). */
-fun maxBoostDb(p: EqPreset, fs: Double = EQ_FS): Double {
+fun maxBoostDb(p: EqPreset, fs: Double = EQ_FS): Double = maxBoostDb(p, designer(p, fs))
+
+/** The same with [d] already designed for [p] (the curve's own, reused at every move of a band). */
+fun maxBoostDb(p: EqPreset, d: EqDesign): Double {
+    val fs = d.fs
     val top = min(fs / 2, 22000.0)
-    val d = designer(p, fs)
     val channels = if (p.bands.any { it.channels != BandChannels.Both }) 2 else 1
     var max = 0.0
     for (ch in 0 until channels) {

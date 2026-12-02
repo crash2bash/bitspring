@@ -49,7 +49,11 @@ import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.i18n.Strings
 import dev.local.hifi.i18n.resolveLocale
 import dev.local.hifi.ui.player.PlayerScreen
-import dev.local.hifi.ui.screens.EqualizerScreen
+import dev.local.hifi.ui.eq.EqualizerScreen
+import dev.local.hifi.ui.eq.EqualizerState
+import dev.local.hifi.ui.eq.HeadphonePickerSheet
+import dev.local.hifi.ui.eq.PasteSheet
+import androidx.compose.runtime.LaunchedEffect
 import dev.local.hifi.core.LibraryGoto
 import dev.local.hifi.core.NowPlaying
 import dev.local.hifi.ui.components.ToastHost
@@ -73,7 +77,7 @@ import dev.local.hifi.ui.theme.LocalTokens
 import dev.local.hifi.ui.theme.Look
 
 /** Where the app is: the open tab, the settings over it, a sheet. */
-class ShellState(private val settings: UiSettings, api: PlayerApi, scope: CoroutineScope, labels: Labels) {
+class ShellState(private val settings: UiSettings, api: PlayerApi, scope: CoroutineScope, labels: Labels, player: PlayerState) {
     var tab by mutableStateOf(Tab.of(settings.string("screen", Tab.Player.id))?.takeIf { it != Tab.Streaming } ?: Tab.Player)
         private set
     var settingsOpen by mutableStateOf(false)
@@ -83,6 +87,7 @@ class ShellState(private val settings: UiSettings, api: PlayerApi, scope: Corout
     val picker = PlaylistPickerState()
     val playlists = PlaylistsState(api, scope, labels)
     val toasts = Toasts()
+    val eq = EqualizerState(api, player, settings, scope)
 
     fun open(next: Tab) {
         if (next == tab) events.reselect(next)
@@ -143,6 +148,9 @@ fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, s
                             OutputSheetContent(player) { shell.sheet = null }
                         }
                     }
+                    // The equalizer's sheets, over any tab (the headphone hint opens the picker).
+                    HeadphonePickerSheet(shell.eq)
+                    PasteSheet(shell.eq)
                     // Over the whole screen: the processing is a long read on a phone.
                     EnhancersSheet(
                         shell.sheet == Sheet.Enhancers,
@@ -165,6 +173,17 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
     val tabs = Tab.entries.filter { it != Tab.Streaming || streaming }
     // Back from another tab goes to the player first, then leaves the app.
     BackHandler(enabled = shell.tab != Tab.Player) { shell.open(Tab.Player) }
+    // The headphone hint asks the engine about the picked output (a Bluetooth one never set up).
+    val hintDevice = shell.eq.hintDevice
+    LaunchedEffect(hintDevice?.key, hintDevice?.name) { hintDevice?.let { shell.eq.askHint(it.key, it.name, it.transport) } }
+    // What an EQ command did ("2 presets imported", where an export went): a toast.
+    val said = shell.eq.said
+    LaunchedEffect(said) {
+        said?.let {
+            shell.toasts.say(it.first, it.second)
+            shell.eq.saidShown()
+        }
+    }
 
     val header = @Composable {
         Header(
@@ -183,9 +202,18 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
                 Tab.Player -> PlayerScreen(player, settings, landscape, onGoto = goTo)
                 Tab.Library -> LibraryScreen(library, player, shell.library, shell.picker, shell.playlists, shell.toasts)
                 Tab.Streaming -> StreamingScreen()
-                Tab.Equalizer -> EqualizerScreen()
+                Tab.Equalizer -> EqualizerScreen(shell.eq, player, landscape)
                 Tab.Queue -> QueueScreen(player, shell.picker)
             }
+            // The crash and update notices and the headphone hint, one at a time.
+            NoticeHost(
+                shell.eq,
+                onPickHeadphones = { model ->
+                    shell.eq.pickFromHint(model)
+                    shell.open(Tab.Equalizer)
+                },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+            )
             // What a swipe or the playlist picker just did: a short line above the player bar.
             ToastHost(shell.toasts, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
         }

@@ -68,12 +68,6 @@ private fun EmptyTab(tab: Tab, title: String, icon: Int, lines: List<String>, mo
 }
 
 @Composable
-fun EqualizerScreen(modifier: Modifier = Modifier) {
-    val s = LocalStrings.current
-    EmptyTab(Tab.Equalizer, s.t("eq.title"), R.drawable.ic_instant_mix, listOf(s.t("enh.eq"), s.t("enh.eqHelp")), modifier)
-}
-
-@Composable
 fun StreamingScreen(modifier: Modifier = Modifier) {
     val s = LocalStrings.current
     EmptyTab(Tab.Streaming, s.t("nav.streaming"), R.drawable.ic_cloud, listOf(s.t("nav.streaming")), modifier)

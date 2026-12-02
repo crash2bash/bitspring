@@ -42,6 +42,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import java.lang.ref.WeakReference
 
@@ -175,6 +176,51 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The equalizer's debug extras (see [applyDebugExtras]). */
+    private fun applyEqExtras(x: Bundle) {
+        val eq = model.shell.eq
+        val player = model.player
+        val tags = resources.configuration.locales.let { l -> (0 until l.size()).map { l[it].toLanguageTag() } }
+        val words = Strings(resolveLocale(model.settings.string("language", "auto"), tags), model.dictionaries)
+        // (Each waits for the EQ state, which comes a moment after a cold start.)
+        fun withEq(block: suspend () -> Unit) = lifecycleScope.launch {
+            withTimeoutOrNull(10_000) { snapshotFlow { player.eqState }.filterNotNull().first() }
+            block()
+        }
+        x.getString("eqTemplate")?.let { key ->
+            dev.local.hifi.core.TEMPLATES.find { it.first == key }?.let { (k, make) -> withEq { eq.create(make(eq.freshName(words.t("eq.tpl.$k")))) } }
+        }
+        x.getString("eqPreset")?.let { q ->
+            withEq {
+                val p = player.eqState?.presets?.let { l -> l.find { it.id == q } ?: l.find { it.name.contains(q, ignoreCase = true) } }
+                p?.let { eq.choose(it.id) }
+            }
+        }
+        if (x.getString("eqOff") == "true") withEq { if (eq.heard) eq.toggleOn() }
+        x.getString("eqEdit")?.let { patch ->
+            withEq {
+                delay(600)
+                eq.follow()
+                val d = eq.draft ?: return@withEq
+                runCatching {
+                    val json = PlayerApi.json
+                    val merged = json.encodeToJsonElement(dev.local.hifi.core.EqPreset.serializer(), d).jsonObject + json.parseToJsonElement(patch).jsonObject
+                    eq.edit(json.decodeFromJsonElement(dev.local.hifi.core.EqPreset.serializer(), JsonObject(merged)), true)
+                }
+            }
+        }
+        x.getString("eqBand")?.toIntOrNull()?.let { eq.selectedBand = it.takeIf { i -> i >= 0 } }
+        x.getString("eqRange")?.toIntOrNull()?.takeIf { it in dev.local.hifi.core.EQ_RANGES }?.let { eq.range = it }
+        x.getString("eqCompare")?.let { want -> withEq { if ((player.eqState?.bypass == true) != (want == "true")) eq.toggleCompare() } }
+        x.getString("eqPick")?.let { eq.picking = if (it == "-") null else if (it == "_") "" else it }
+        x.getString("eqPaste")?.let { text ->
+            eq.pasting = text != "-"
+            if (text != "-") eq.pasteText = text.replace(" | ", "\n")
+        }
+        x.getString("eqPasteName")?.let { eq.pasteName = it }
+        x.getString("eqHint")?.let { eq.hintForced = it.takeIf { m -> m != "-" } }
+    }
+
     private val debugExtras get() = BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "benchmark"
 
     /**
@@ -206,6 +252,14 @@ class MainActivity : ComponentActivity() {
      * `filter:<linear|minimum|apodizing|standard>:<taps>`, `dsd:<rate|order|off>:<64|128|256|->:<5|7|->`,
      * `none`), fades / ratings / dop (true|false), crossfade (seconds, 0 = off), test (true: the
      * channel test, as the output sheet starts it).
+     * The equalizer (with tab eq): eqTemplate (a template's key, e.g. headphone: a new preset from it,
+     * playing on the picked output), eqPreset (a preset's id or part of its name: picked, so it plays
+     * there), eqOff (true: the output's EQ off), eqEdit (a JSON object of EqPreset fields put over
+     * the preset shown, written as an edit, e.g. `{"autoPreamp":false,"preamp":0}`), eqBand (the
+     * selected band's index, -1 none), eqRange (6|12|24), eqCompare (true|false), eqPick (the
+     * headphone picker, with that typed in, "_" for nothing; "-" closes it), eqPaste (text, lines apart by " | ":
+     * the paste sheet, filled; "-" closes it) with eqPasteName, eqHint (a model: the headphone hint
+     * as if the engine had found it; "-" takes it away).
      */
     private fun applyDebugExtras(intent: Intent?) {
         if (!debugExtras || intent == null) return
@@ -348,6 +402,7 @@ class MainActivity : ComponentActivity() {
             val words = Strings(resolveLocale(settings.string("language", "auto"), tags), model.dictionaries)
             player.channelTest(words.t("test.title"), words.t("test.subtitle"))
         }
+        applyEqExtras(x)
         x.getString("seek")?.toDoubleOrNull()?.let(player::seek)
         x.getString("paused")?.let { p ->
             lifecycleScope.launch {
