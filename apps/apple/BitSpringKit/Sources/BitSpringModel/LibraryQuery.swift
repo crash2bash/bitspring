@@ -406,6 +406,32 @@ public func discs(_ tracks: [LibTrack]) -> [Disc] {
     return out
 }
 
+/// A run of groups filed under one letter: a section of the artists' list, with the index
+/// beside it.
+public struct IndexSection: Sendable, Hashable, Identifiable {
+    public let letter: String
+    public let groups: [AlbumGroup]
+    /// Its place among the sections (a letter can come twice: the untagged artist goes last).
+    public let place: Int
+
+    public var id: Int { place }
+}
+
+/// The groups (in their order) by first letter, a section for each run of one letter; unnamed
+/// groups under "#".
+public func indexSections(_ groups: [AlbumGroup], locale: Locale) -> [IndexSection] {
+    var out: [IndexSection] = []
+    for g in groups {
+        let letter = unnamedGroup(g.name) ? "#" : indexLetter(g.name, locale: locale)
+        if let last = out.last, last.letter == letter {
+            out[out.count - 1] = IndexSection(letter: letter, groups: last.groups + [g], place: last.place)
+        } else {
+            out.append(IndexSection(letter: letter, groups: [g], place: out.count))
+        }
+    }
+    return out
+}
+
 /// The first letter a name is filed under in an index (A, B, …, # for anything that doesn't
 /// start with a letter): an artist list's sections.
 public func indexLetter(_ name: String, locale: Locale) -> String {

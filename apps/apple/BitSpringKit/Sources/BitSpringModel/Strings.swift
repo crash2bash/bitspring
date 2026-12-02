@@ -47,8 +47,12 @@ public final class Dictionaries: Sendable {
 /// dictionary wins over this table, so moving a string there needs no change here beyond
 /// deleting its line.
 let nativeStrings: [String: String] = [
-    // The Library tab before it is built: what it will hold.
-    "native.libraryLater": "Your albums, artists, genres and tracks will be here, from the music folders you choose.",
+    // The library: a disc's heading on a two-disc album's page; where the album goes beside
+    // the lists, before one is chosen; the menus of the lists' orders and filters.
+    "native.libDisc": "Disc {n}",
+    "native.libPickAlbum": "Choose an album to see its tracks.",
+    "native.libSortTracks": "Sort tracks",
+    "native.libSortFilter": "Sort and filter",
 ]
 
 /// A UI language with its dictionary: what the screens translate with.

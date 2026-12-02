@@ -91,6 +91,8 @@ public final class LibraryStore {
     public private(set) var shelf: [Album] = []
     /// The same albums by artist and by genre, the groups in name order, unnamed last.
     public private(set) var artistGroups: [AlbumGroup] = []
+    /// The artists by first letter, for the list's sections and index.
+    public private(set) var artistSections: [IndexSection] = []
     public private(set) var genreGroups: [AlbumGroup] = []
     /// The track list as it shows: what "Shuffle" over it plays.
     public private(set) var shownTracks: [LibTrack] = []
@@ -282,6 +284,7 @@ public final class LibraryStore {
             guard let out = await Self.albumLists(index, filter, sort, marks), !Task.isCancelled else { return }
             shelf = out.shelf
             artistGroups = out.artists
+            artistSections = out.sections
             genreGroups = out.genres
             albumsReady = true
         }
@@ -301,6 +304,7 @@ public final class LibraryStore {
     private struct AlbumLists: Sendable {
         let shelf: [Album]
         let artists: [AlbumGroup]
+        let sections: [IndexSection]
         let genres: [AlbumGroup]
     }
 
@@ -310,7 +314,10 @@ public final class LibraryStore {
         guard !Task.isCancelled else { return nil }
         let artists = groupAlbums(rows, byGenre: false)
         guard !Task.isCancelled else { return nil }
-        return AlbumLists(shelf: rows.map(\.album), artists: artists, genres: groupAlbums(rows, byGenre: true))
+        return AlbumLists(
+            shelf: rows.map(\.album), artists: artists, sections: indexSections(artists, locale: index.order.locale),
+            genres: groupAlbums(rows, byGenre: true)
+        )
     }
 
     @concurrent
@@ -391,21 +398,34 @@ public final class LibraryStore {
 
     // MARK: Playing
 
-    public func play(_ album: Album, from start: Int = 0) {
-        player.playPaths(tracks(of: album).map(\.path), start: start)
+    public func play(_ album: Album, from start: Int = 0) { play(tracks(of: album), from: start) }
+    public func shuffle(_ album: Album) { shuffle(tracks(of: album)) }
+    public func enqueue(_ album: Album) { enqueue(tracks(of: album)) }
+
+    /// The queue becomes `tracks`, playing from `start`. Each is named in the queue by its
+    /// tags' title (a file's name says "2-03 Dawn").
+    public func play(_ tracks: [LibTrack], from start: Int = 0) {
+        name(tracks)
+        player.playPaths(tracks.map(\.path), start: start)
     }
 
-    public func shuffle(_ album: Album) {
-        player.playShuffled(tracks(of: album).map(\.path))
+    public func shuffle(_ tracks: [LibTrack]) {
+        name(tracks)
+        player.playShuffled(tracks.map(\.path))
     }
 
-    public func enqueue(_ album: Album) {
-        player.enqueue(tracks(of: album).map(\.path))
+    public func enqueue(_ tracks: [LibTrack]) {
+        name(tracks)
+        player.enqueue(tracks.map(\.path))
+    }
+
+    private func name(_ tracks: [LibTrack]) {
+        player.remember(labels: Dictionary(tracks.map { ($0.path, $0.title) }) { _, new in new })
     }
 
     /// Every track of these albums, in order (an artist's or a genre's).
-    public func paths(of albums: [Album]) -> [String] {
-        albums.flatMap { tracks(of: $0).map(\.path) }
+    public func tracks(of albums: [Album]) -> [LibTrack] {
+        albums.flatMap { tracks(of: $0) }
     }
 
     // MARK: "Go to the album / artist"

@@ -20,6 +20,16 @@ let nativeKeys = """
     settings.about common.play common.pause common.next common.prev common.shuffle common.cover repeat.off repeat.all
     repeat.one fav.add fav.remove mini.openPlayer queue.clear queue.remove queue.emptyIos queue.empty lyrics.none
     lyrics.noneHelp lib.label err.play err.devices mixer.ios mixer.mac list.sep lib.back
+    lib.section lib.albums lib.artists lib.tracks lib.genres lib.search lib.sortLabel lib.sort.artist lib.sort.title
+    lib.sort.year lib.sort.added lib.hiresOnly lib.unknownArtist lib.noGenre lib.nTracks lib.nAlbums lib.scanning
+    lib.foldersDialog lib.iosTitle lib.iosHelp lib.foldersTitle lib.removeFolder lib.remove lib.noFolders lib.addFolder
+    lib.except lib.ownFolder lib.skippedState lib.iosOnlyFolder lib.skipHelp lib.skipFolder lib.skip lib.skipThis
+    lib.include lib.includeFolder lib.skipNone lib.openFolder lib.failed lib.empty lib.emptyIos lib.emptyDesktop
+    lib.chooseFolder lib.enqueue lib.nothing lib.nothingFor col.number col.title col.artist col.album col.year
+    col.duration col.format col.rating col.fav track.play swipe.fav swipe.unfav fav.addNamed fav.removeNamed
+    fav.addAlbum fav.removeAlbum fav.album fav.only fav.noTracks fav.noAlbums fav.tracksIn rate.give rate.clear
+    settings.ratings settings.ratingsHelp common.playing common.rescan dur.hm dur.m dialog.musicFolder np.openAlbum
+    np.openArtist mini.openAlbum mini.openArtist common.addFiles
     """.split(whereSeparator: \.isWhitespace).map(String.init)
 
 @Suite struct StringsTests {
@@ -36,7 +46,7 @@ let nativeKeys = """
         #expect(english.t("no.such.key") == "no.such.key")
         #expect(english.tn("layout.channels", 6) == "6 channels")
         #expect(english.tn("layout.channels", 1) == "1 channel")
-        #expect(english.t("native.libraryLater").hasPrefix("Your albums"))
+        #expect(english.t("native.libDisc", ["n": "2"]) == "Disc 2")
         #expect(english.list("a", nil, "", "b") == "a, b")
     }
 
