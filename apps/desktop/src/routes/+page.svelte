@@ -1113,7 +1113,7 @@
     </nav>
     <div class="controls">
       <Enhancers settings={dsp} {eqName} {ir} track={now && !testing ? { path: now.path, title: now.title } : null} signal={now && !testing ? now.signal : null} load={status.load} stepped={filterStepped} {dsdStepped} device={dspDeviceName} others={dspOthers} onchange={(s) => applyDsp(s)} oncopy={copyDspFrom} onopeneq={() => (screen = "eq")} />
-      <DevicePicker {devices} bind:selected bind:exclusive bind:dopDevices playing={liveRate} onrefresh={() => refreshDevices(true)} onchanneltest={channelTest} />
+      <DevicePicker {devices} bind:selected bind:exclusive bind:dopDevices playing={liveRate} dsdEncoded={!!now?.signal.dsdOut} onrefresh={() => refreshDevices(true)} onchanneltest={channelTest} />
       <RemoteButton />
       <button class="trigger gear" class:open={screen === "settings"} onclick={toggleSettings} aria-pressed={screen === "settings"} aria-label={t("settings.label")} title={t("settings.label")}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
