@@ -109,27 +109,64 @@ struct LibraryPage: View {
             EmptyLibrary(state: state)
         } else {
             let wide = model.libraryWide
-            let layout: AnyLayout = if !wide {
-                AnyLayout(ZStackLayout())
-            } else if let split {
-                AnyLayout(MidlineColumns(split: split, gap: 16, inset: 0, widest: [LibraryLayout.listsWidest, LibraryLayout.albumWidest]))
-            } else {
-                AnyLayout(HStackLayout(alignment: .top, spacing: LibraryLayout.gap))
-            }
-            layout {
+            // One layout for every shape, told which shape to take, so the lists stay the same
+            // views (their scroll, a search) when the window folds or is resized.
+            LibraryColumns(wide: wide, split: split) {
                 LibraryLists(route: route)
-                    .frame(maxWidth: wide ? LibraryLayout.listsWidest : .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if wide {
                     AlbumPane()
-                        .frame(maxWidth: LibraryLayout.albumWidest, maxHeight: .infinity)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .frame(maxWidth: wide && split == nil ? LibraryLayout.listsWidest + LibraryLayout.albumWidest + LibraryLayout.gap : .infinity)
             .frame(maxWidth: .infinity)
             .onGeometry({ [direction] geo in
                 Midline.split(geo, direction: direction, least: MidlineColumns.narrowest + 8)
             }) { split = $0 }
         }
+    }
+}
+
+/// The library's columns in every shape. Narrow: the lists alone, filling the space. Wide with
+/// a `split` (the unfolded Duo): the lists and the album either side of the window's midline.
+/// Wide without one (the Mac): the two sharing the width in proportion to the widest each may
+/// get, the pair centred when the window is wider than both need.
+private struct LibraryColumns: Layout {
+    let wide: Bool
+    let split: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let lists = subviews.first else { return }
+        guard wide, subviews.count > 1 else {
+            lists.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+            return
+        }
+        let album = subviews[1]
+        let widest = (lists: LibraryLayout.listsWidest, album: LibraryLayout.albumWidest)
+        let first: (x: CGFloat, width: CGFloat)
+        let second: (x: CGFloat, width: CGFloat)
+        if let split {
+            // Each column as wide as its side of the fold allows, against the gutter.
+            let gap: CGFloat = 16
+            let left = min(max(0, split - gap / 2), widest.lists)
+            let right = min(max(0, bounds.width - split - gap / 2), widest.album)
+            first = (bounds.minX + split - gap / 2 - left, left)
+            second = (bounds.minX + split + gap / 2, right)
+        } else {
+            let gap = LibraryLayout.gap
+            let total = min(bounds.width, widest.lists + widest.album + gap)
+            let share = max(0, total - gap)
+            let left = share * widest.lists / (widest.lists + widest.album)
+            let x = bounds.minX + (bounds.width - total) / 2
+            first = (x, left)
+            second = (x + left + gap, share - left)
+        }
+        lists.place(at: CGPoint(x: first.x, y: bounds.minY), proposal: ProposedViewSize(width: first.width, height: bounds.height))
+        album.place(at: CGPoint(x: second.x, y: bounds.minY), proposal: ProposedViewSize(width: second.width, height: bounds.height))
     }
 }
 

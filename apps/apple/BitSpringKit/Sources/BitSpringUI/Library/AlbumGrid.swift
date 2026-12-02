@@ -37,12 +37,17 @@ struct AlbumGrid: View {
                     }
                 }
             }
-            // (Measured here, as wide as the scroll view even with nothing in it yet.)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometry({ $0.size.width }) { width = $0 + 2 * Self.padding }
+            // No least width: the tiles are a fixed size, and a scroll view is as wide as its
+            // content insists on being. Without this, five columns' worth of tiles kept the
+            // whole list five columns wide after the space shrank (the Duo unfolding: full
+            // width for a moment, then half of it beside the album), and so the width measured
+            // below never came down either.
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Self.padding)
             .padding(.bottom, 24)
         }
+        // The scroll view's own width, not its content's.
+        .onGeometry({ $0.size.width }) { width = $0 }
         .scrollDismissesKeyboard(.immediately)
     }
 
