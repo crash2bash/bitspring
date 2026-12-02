@@ -42,6 +42,8 @@ struct MiniPlayer: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(s.list(now.title, now.artist))
                 .accessibilityHint(s.t("mini.openPlayer"))
+                // The playing track's album or artist in the library.
+                .contextMenu { GoToLibrary(openAlbum: "mini.openAlbum", openArtist: "mini.openArtist") }
 
                 // The keys keep their tape direction in right-to-left languages.
                 HStack(spacing: 2) {

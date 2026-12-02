@@ -21,7 +21,11 @@ public struct PlayerCommands: Commands {
                 .keyboardShortcut("o")
         }
         CommandMenu(s.t("settings.playback")) {
-            Button(s.t(store.playing ? "common.pause" : "common.play")) { store.togglePause() }
+            Button(s.t(store.playing ? "common.pause" : "common.play")) {
+                // Space typed into a text field (the library's search) is a space, not the
+                // play key: the menu's shortcut reaches the menu before the field.
+                if !TypingSpace.forward() { store.togglePause() }
+            }
                 .keyboardShortcut(.space, modifiers: [])
                 .disabled(store.now == nil && store.queue.isEmpty)
             Button(s.t("common.next")) { store.next() }
@@ -38,6 +42,21 @@ public struct PlayerCommands: Commands {
             Button(s.t(store.isFavorite ? "fav.remove" : "fav.add")) { store.toggleFavorite() }
                 .disabled(!store.canMark)
         }
+    }
+}
+
+/// Space pressed while a text field is being typed in: handed to the field. A key equivalent
+/// without modifiers goes to the menu first, so without this Space in the library's search
+/// would pause the music and never reach the field.
+@MainActor
+enum TypingSpace {
+    /// Whether this was Space typed into an editable text field (now typed there).
+    static func forward() -> Bool {
+        guard let event = NSApp.currentEvent, event.type == .keyDown, event.charactersIgnoringModifiers == " ",
+              let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable
+        else { return false }
+        editor.insertText(" ", replacementRange: editor.selectedRange())
+        return true
     }
 }
 

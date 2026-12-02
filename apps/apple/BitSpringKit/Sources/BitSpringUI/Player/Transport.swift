@@ -28,7 +28,14 @@ struct TitleRow: View {
 
     private func row(_ store: PlayerStore) -> some View {
         HStack(spacing: 12) {
-            CoverThumb(image: store.now == nil ? nil : model.cover, size: 52)
+            // The cover opens the album in the library (the web UI's cover button).
+            Button { model.goToLibrary(.album) } label: {
+                CoverThumb(image: store.now == nil ? nil : model.cover, size: 52)
+            }
+            .buttonStyle(.plain)
+            .disabled(store.now == nil)
+            .accessibilityLabel(s.t("np.openAlbum"))
+            .accessibilityHidden(store.now == nil)
             VStack(alignment: .leading, spacing: 2) {
                 if let now = store.now {
                     Text(now.title)
@@ -65,6 +72,7 @@ struct TitleRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
+            .contextMenu { if store.now != nil { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
             if store.now != nil {
                 let fav = store.isFavorite
                 Button { store.toggleFavorite() } label: {
@@ -79,6 +87,24 @@ struct TitleRow: View {
                 .disabled(!store.canMark)
                 .accessibilityLabel(s.t(fav ? "fav.remove" : "fav.add"))
             }
+        }
+    }
+}
+
+/// "Open the album", "Open the artist" in the library: what plays, there (the web UI's links on
+/// the title line and the mini player). `openAlbum`, `openArtist`: their keys where they are.
+struct GoToLibrary: View {
+    let openAlbum: String
+    let openArtist: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        if model.store.now != nil {
+            Button { model.goToLibrary(.album) } label: { Label(s.t(openAlbum), systemImage: "square.stack") }
+        }
+        if model.store.now?.artist != nil {
+            Button { model.goToLibrary(.artist) } label: { Label(s.t(openArtist), systemImage: "music.mic") }
         }
     }
 }
