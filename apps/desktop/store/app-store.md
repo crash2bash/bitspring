@@ -52,13 +52,13 @@ hifi,audiophile,lossless,alac,wav,aiff,crossfeed,autoeq,cue,offline,playlist,equ
 Mac:
 
 ```
-Free, with no subscriptions, no ads and no in-app purchases. Play your own FLAC, ALAC and DSD files bit for bit, and add EQ for your headphones only when you want it.
+Bit-perfect playback up to 768 kHz, native DSD and exclusive mode: your DAC gets every bit. One-click EQ for thousands of headphones. Free, no ads, no subscriptions.
 ```
 
 iPhone:
 
 ```
-Free, with no subscriptions, no ads and no in-app purchases. Play your own FLAC, ALAC and DSD files, and add EQ for your headphones only when you want it.
+Your FLAC, ALAC and DSD library in your pocket, gapless, with one-click EQ for thousands of headphones. Free and open source: no ads, no subscriptions, no tracking.
 ```
 
 ## Description (iPhone)
@@ -155,6 +155,10 @@ A USB DAC is not required: the app plays through the built-in speaker or headpho
   the bit-perfect state (the iPhone isn't sold as bit-perfect).
 - Mac: 2880 × 1800 (16:10), 1 to 10 screenshots: `screenshots/mac`, taken with
   `node scripts/store-screenshots.mjs mac`.
+- iPhone Duo (`APP_IPHONE_DUO` in the API): none yet, so the App Store scales the 6.9" shots.
+  Add real Duo shots (outer and unfolded screen) with the next update; screenshots can't be
+  added while a version is in review. The Duo simulator needs its own iOS runtime
+  (`xcodebuild -downloadPlatform iOS`) — it was missing on 2026-12-02.
 - Both with `npm run dev` running. Like the App Store builds they have no Streaming tab; covers
   are our own abstract art (src/lib/mockCovers.ts). English only: the App Store shows the
   English screenshots for every language.
