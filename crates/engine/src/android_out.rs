@@ -369,8 +369,8 @@ enum Shown {
 
 /// Tell Kotlin the volume of what our driver plays now (the DAC's own, or the player's), or
 /// that there is none (None): the media session then has the volume keys and the system's
-/// volume panel drive it, or shows it fixed, or gives them back to Android's own volume
-/// (PlaybackService.hardwareVolume).
+/// volume panel drive it, or keeps them and stays at full level, or gives them back to
+/// Android's own volume (PlaybackService.hardwareVolume).
 fn tell_volume(shown: Option<Shown>) {
     let v = match shown {
         Some(Shown::Level(p)) => p.min(100) as i32,
