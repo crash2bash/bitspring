@@ -204,15 +204,21 @@ APPLE_DEVELOPMENT_TEAM=ZYVJ4SQ3GZ npx tauri ios build --ci --export-method app-s
 git checkout -- src-tauri/gen/apple/hifi-desktop.xcodeproj   # the build writes the team into it
 ```
 
-Mac (from apps/desktop; unlock the signing keychain first):
+Mac (from apps/desktop). The signing keychain is NOT in the keychain search list: put it there
+only for this build and take it out afterwards. Left in the list while locked, every other
+`codesign` on the Mac (ordinary website builds included) pops up "codesign wants to use the
+bitspring-signing keychain".
 
 ```
-security unlock-keychain -p "$(security find-generic-password -s bitspring-signing-keychain -a bitspring -w)" ~/Library/Keychains/bitspring-signing.keychain-db
+KC=~/Library/Keychains/bitspring-signing.keychain-db
+security unlock-keychain -p "$(security find-generic-password -s bitspring-signing-keychain -a bitspring -w)" $KC
+security list-keychains -d user -s ~/Library/Keychains/login.keychain-db $KC
 npx tauri build --ci --target universal-apple-darwin --bundles app --config src-tauri/tauri.appstore.conf.json \
   --config '{"bundle":{"macOS":{"signingIdentity":"Apple Distribution: Oleksandr Hurov (ZYVJ4SQ3GZ)","files":{"embedded.provisionprofile":"'$HOME'/.appstore/bitspring_mas.provisionprofile"}}}}' \
   -- --no-default-features
 productbuild --component ../../target/universal-apple-darwin/release/bundle/macos/BitSpring.app /Applications \
   --sign "3rd Party Mac Developer Installer: Oleksandr Hurov (ZYVJ4SQ3GZ)" ../../target/BitSpring-mas.pkg
+security list-keychains -d user -s ~/Library/Keychains/login.keychain-db   # take it out again
 ```
 
 Upload either one (`-t ios` with the .ipa from src-tauri/gen/apple/build/arm64, `-t macos` with the .pkg):
