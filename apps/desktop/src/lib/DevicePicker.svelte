@@ -10,6 +10,7 @@
     exclusive = $bindable(),
     dopDevices = $bindable(),
     playing = null,
+    dsdEncoded = false,
     onrefresh,
     onchanneltest,
   }: {
@@ -21,6 +22,8 @@
     /** What the picked output runs at for the loaded track ("96 kHz", "DSD256"), which the
      *  list's own rate (read when the list was) doesn't follow. Null: nothing is loaded. */
     playing?: string | null;
+    /** What plays is PCM encoded to DSD (the processing's DSD output), not a DSD file. */
+    dsdEncoded?: boolean;
     onrefresh: () => void;
     onchanneltest: () => void;
   } = $props();
@@ -154,7 +157,8 @@
             {#if volume.kind === "software"}
               <small>{t("dev.volumeSoftware")}</small>
             {:else if volume.kind === "fixed"}
-              <small>{t("dev.volumeFixed")}</small>
+              <!-- The listener's choice: DSD as it is at full level, or PCM with the volume. -->
+              <small>{dsdEncoded ? t("dev.volumeFixedEncoded", { option: t("enh.dsd"), panel: t("enh.button") }) : t("dev.volumeFixed", { option: t("dev.dop") })}</small>
             {/if}
           </span>
           <span class="num">{volume.level}</span>
