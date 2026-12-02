@@ -185,10 +185,16 @@ impl SignalPath {
             source_bits: track.bits_per_sample,
             source_lossy: track.lossy,
             dsd: track.dsd,
-            level: if self.leveled { track.level() } else { None },
+            level: self.level_of(track),
             bit_perfect: if track.is_dop() { self.bit_perfect } else { self.pcm_clean && bits_ok },
             ..self.clone()
         }
+    }
+
+    /// The level `track` plays at on this path, when this playback applies levels: as it is
+    /// now, for a level that follows the track's measurement and settles after the start.
+    pub fn level_of(&self, track: &Track) -> Option<Level> {
+        if self.leveled { track.level() } else { None }
     }
 }
 
@@ -474,7 +480,7 @@ pub(crate) fn signal_path(
         (Some(p), Some(b)) => (p.float || p.bits >= b) && out.bits() >= b && b <= 24,
         _ => false,
     };
-    SignalPath {
+    let mut path = SignalPath {
         layout: crate::channels::name(&track.layout),
         downmix: plan.route.folds().then(|| Downmix {
             to: crate::channels::name(&plan.route.program_layout),
@@ -498,7 +504,7 @@ pub(crate) fn signal_path(
         lossy: plan.lossy,
         dsd: track.dsd,
         dsd_out: plan.encode,
-        level: if leveled { track.level() } else { None },
+        level: None,
         // DoP gets this far only with the exact rate, a ≥24-bit integer format and exclusive
         // access (the backend checked). Only a DSD track's own bits are bit-perfect: PCM
         // encoded to DSD is a new signal.
@@ -506,7 +512,9 @@ pub(crate) fn signal_path(
         out_bits: out.bits(),
         pcm_clean,
         leveled,
-    }
+    };
+    path.level = path.level_of(track);
+    path
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -515,6 +523,10 @@ pub(crate) fn signal_path(
 
 const NO_SEEK: usize = usize::MAX;
 const NO_BOUNDARY: u64 = u64::MAX;
+/// How fast a track's gain may come up while it plays (a level that settles after the start,
+/// settings changed): slow enough not to be heard as a jump. A gain that falls does so at once
+/// (within a block), since the audio it falls for is about to play.
+const LEVEL_RISE_DB_PER_SEC: f64 = 6.0;
 /// Callback scratch, in frames (CoreAudio's and WASAPI's buffers are far below). A bigger
 /// request is served in pieces of this size.
 pub(crate) const MAX_CALLBACK_FRAMES: usize = 16_384;
@@ -1293,6 +1305,9 @@ fn render_loop(
     // Our own thread: flush-to-zero for its whole life (the FIR's tails, see fpu.rs).
     let _ftz = crate::fpu::FlushDenormals::on();
     const BLOCK: usize = 2048;
+    // A gain falls within one block, from a gain worked out for every frame of that block
+    // (see the glide below).
+    const _: () = assert!(crate::decode::LEVEL_LOOKAHEAD >= BLOCK + crate::dsp::loudness::TP_TAPS);
     let mut cur = slots.cur.load(Ordering::Acquire);
     let mut src = start_frame;
     // Where this stretch of the current track started (a seek, or 0 for a following track).
@@ -1303,6 +1318,11 @@ fn render_loop(
     let mut folded: Vec<f32> = Vec::new();
     // Two tracks mixed, under a crossfade.
     let mut mixed: Vec<f32> = Vec::new();
+    // A block on its way from one gain to another.
+    let mut ramped: Vec<f32> = Vec::new();
+    // The gain the last block of this stretch ended at (None: a new stretch, which starts at
+    // its track's gain).
+    let mut applied: Option<f64> = None;
     let mut sent = 0usize;
     let nap = || std::thread::sleep(Duration::from_millis(2));
     // On Android: ask the system for CPU speed when the work gets heavy (see perf_hint.rs),
@@ -1319,6 +1339,7 @@ fn render_loop(
         if seek != NO_SEEK && slots.seek_track.load(Ordering::Acquire) == cur {
             src = seek.min(track.frames());
             stretch = src;
+            applied = None;
             flushed = false;
             // A jump ends a crossfade: from there on only this track.
             slots.fading.store(std::ptr::null_mut(), Ordering::Release);
@@ -1353,6 +1374,7 @@ fn render_loop(
             // SAFETY: just stored in a slot, so the Playback owns it.
             src = (at.round() as usize).min(unsafe { &*cur }.frames());
             stretch = src;
+            applied = None;
             flushed = false;
             slots.fading.store(std::ptr::null_mut(), Ordering::Release);
             rs.tail_out.store(false, Ordering::Release);
@@ -1405,10 +1427,18 @@ fn render_loop(
         // The start of this track, with the end of the one before under it: blocks that stop
         // where the overlap does.
         let under = Tail::load(&slots).filter(|t| src < t.len);
-        let max = match &under {
+        let mut max = match &under {
             Some(t) => BLOCK.min(t.len - src),
             None => BLOCK.min(end.saturating_sub(src)),
         };
+        if leveled {
+            // Only what the track's live meter has measured, and a block more: the gain read
+            // below (after this, so at least as new) already covers every frame up to here.
+            // Nothing found here yet is "not there yet", never the end: a complete track is
+            // never held back (its measurement ended before `complete` was stored, and
+            // `complete` was read above).
+            max = max.min(track.level_limit().saturating_sub(src));
+        }
         let input = if max == 0 { &[][..] } else { track.slice(src, max) };
         if input.is_empty() {
             if !complete {
@@ -1456,6 +1486,7 @@ fn render_loop(
                     cur = next;
                     src = 0;
                     stretch = 0;
+                    applied = None;
                     continue;
                 }
                 // A very short track is still waiting to be heard: one join at a time.
@@ -1467,15 +1498,46 @@ fn render_loop(
         }
         rs.starved.store(false, Ordering::Relaxed);
         let mut gain = if leveled { track.gain() as f64 } else { 1.0 };
+        // The gain never steps inside a stretch of a track: it glides, a block at a time. A
+        // fall is done within this one block. Why that is safe: this block lies below the
+        // limit read for the last one plus a block (LEVEL_LOOKAHEAD covers a block and the
+        // meter's own delay), so every frame of it had been measured, with the peaks between
+        // its samples, when the gain we leave was worked out; the gain we go to
+        // covers them too; and every gain in between lies between the two. A fall spread over
+        // more blocks would play later frames at a gain worked out without them. A rise is
+        // slower (LEVEL_RISE_DB_PER_SEC): a level that settles after the start comes up
+        // gently rather than jumping.
+        let frames = input.len() / track.channels;
+        let ramp = match applied {
+            Some(from) if from != gain => {
+                let to = if gain < from {
+                    gain
+                } else {
+                    gain.min(from * 10f64.powf(LEVEL_RISE_DB_PER_SEC / 20.0 * frames as f64 / track.sample_rate as f64))
+                };
+                Some((from, to))
+            }
+            _ => None,
+        };
+        applied = Some(ramp.map_or(gain, |(_, to)| to));
+        // The gain at frame `i` of the block: from where the last block ended, reaching the
+        // block's end gain at its last frame.
+        let ramp_at = |i: usize| match ramp {
+            Some((from, to)) => {
+                let t = (i + 1) as f64 / frames as f64;
+                from * (1.0 - t) + to * t
+            }
+            None => gain,
+        };
         let input = match &under {
             // Under a crossfade: the two mixed, each at its own gain, before the chain.
             Some(t) => {
                 t.track.claim(t.from + src);
                 let out_gain = if leveled { t.track.gain() } else { 1.0 };
-                let in_gain = gain as f32;
                 mixed.clear();
                 for (i, frame) in input.chunks_exact(track.channels).enumerate() {
                     let (g_out, g_in) = crossfade_gains(src + i, t.len);
+                    let in_gain = ramp_at(i) as f32;
                     for (c, &s) in frame.iter().enumerate() {
                         mixed.push(s * in_gain * g_in + t.track.sample(t.from + src + i, c) * out_gain * g_out);
                     }
@@ -1483,6 +1545,16 @@ fn render_loop(
                 gain = 1.0;
                 &mixed[..]
             }
+            None if ramp.is_some() => {
+                ramped.clear();
+                for (i, frame) in input.chunks_exact(track.channels).enumerate() {
+                    let g = ramp_at(i);
+                    ramped.extend(frame.iter().map(|&s| (s as f64 * g) as f32));
+                }
+                gain = 1.0;
+                &ramped[..]
+            }
+            // A steady gain: applied by the chain, as it always was.
             None => input,
         };
         src += input.len() / track.channels;
@@ -4427,6 +4499,127 @@ mod tests {
             // With levelling off the path is bit-perfect and shows no gain, whatever the track carries.
             let clean = signal_path(&t, &PlayOptions::default(), &plain, 48_000.0, Some(physical), OutFormat::I24Packed, true, Transport::Usb);
             assert!(clean.bit_perfect && clean.level.is_none());
+            assert_eq!(clean.level_of(&t), None);
+            // The readout follows a level that changes after the start.
+            t.set_level(at(0.25));
+            assert_eq!(path.level_of(&t), at(0.25));
+        }
+
+        /// Pull `frames` stereo frames from the callback, 512 at a time, as a device would;
+        /// returns the left channel.
+        fn pull(p: &Playback, frames: usize) -> Vec<f32> {
+            let rs = p.shared().ring.as_ref().unwrap();
+            let mut out = Vec::new();
+            let mut data = vec![0u8; 512 * 8];
+            while out.len() < frames {
+                while rs.ring.available() < 512 * 2 && !rs.render_done.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                p.shared().render(&mut [OutBuf { data: &mut data, channels: 2, format: OutFormat::F32 }]);
+                out.extend(data.chunks_exact(8).map(|f| f32::from_le_bytes(f[..4].try_into().unwrap())));
+            }
+            out
+        }
+
+        fn largest_step(x: &[f32]) -> f32 {
+            x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+        }
+
+        /// A track measured as it decodes, its gain following what the meter finds (peak
+        /// headroom), played while the decoder is still at it: a quiet second, then one that
+        /// peaks over full scale. Nothing goes out over the ceiling, and the gain never steps.
+        #[test]
+        fn a_track_measured_as_it_plays_never_overshoots_and_never_steps() {
+            use crate::dsp::loudness::{CEILING, Follow, Known};
+            let rate = 48_000usize;
+            // 50 Hz, whole periods: the level jumps at a zero crossing, so the source itself
+            // has no step there.
+            let wave = |i: usize, amp: f64| (amp * (2.0 * std::f64::consts::PI * i as f64 / 960.0).sin()) as f32;
+            let frames = 2 * rate;
+            let src: Vec<f32> = (0..frames).flat_map(|i| [wave(i, if i < rate { 0.3 } else { 1.2 }); 2]).collect();
+            let t = Arc::new(Track::new(rate as u32, 2, Some(24), false, TrackMeta::default(), frames));
+            assert!(t.measure());
+            let settings = LevelSettings { mode: LevelMode::Off, headroom: true };
+            t.follow(Follow { settings, processing: true, known: Known::default() });
+            let opts = PlayOptions { dsp: DspSettings { level: settings, ..Default::default() }, ..Default::default() };
+            let plan = Plan { target: 48_000.0, start_frame: 0, lossy: None, resampled: false, processing: true, dop: false, encode: None, route: stereo_route() };
+            let p = Playback::new(t.clone(), &opts, &plan, 48_000.0).unwrap();
+            // The decoder: 10 ms of audio at a time, the render thread waiting on it.
+            let decoder = {
+                let (t, src) = (t.clone(), src.clone());
+                std::thread::spawn(move || {
+                    for piece in src.chunks(2 * 480) {
+                        t.push(piece);
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    t.finish(None);
+                })
+            };
+            let out = pull(&p, frames);
+            decoder.join().unwrap();
+            let peak = out.iter().fold(0f32, |m, v| m.max(v.abs()));
+            assert!(peak <= CEILING as f32 + 1e-6, "over the ceiling: {peak}");
+            // The loud second plays at the ceiling once the gain is down.
+            assert!((peak - CEILING as f32).abs() < 1e-3, "{peak}");
+            // A 50 Hz sine at the ceiling moves 0.0063 a sample at most.
+            let step = largest_step(&out[..frames]);
+            assert!(step < 0.0065, "a jump of {step}");
+            assert_eq!(p.underruns(), 0);
+        }
+
+        /// A gain that falls is there within one block (the audio it falls for is about to
+        /// play); one that rises comes up at LEVEL_RISE_DB_PER_SEC.
+        #[test]
+        fn a_gain_falls_within_a_block_and_rises_gently() {
+            let rate = 48_000usize;
+            let t = Arc::new(Track::from_samples(rate as u32, 2, Some(24), &vec![0.5; 6 * rate * 2], TrackMeta::default()));
+            t.set_level(at(1.0));
+            let plan = Plan { target: 48_000.0, start_frame: 0, lossy: None, resampled: false, processing: true, dop: false, encode: None, route: stereo_route() };
+            let p = Playback::new(t.clone(), &levelled(), &plan, 48_000.0).unwrap();
+            let mut out = pull(&p, rate / 2);
+            t.set_level(at(0.5));
+            out.extend(pull(&p, rate * 3 / 2));
+            t.set_level(at(1.0));
+            out.extend(pull(&p, rate * 4));
+            let out = &out[..6 * rate];
+            assert!(out.iter().all(|&v| (0.25..=0.5).contains(&v)));
+            assert!(largest_step(out) < 1e-3, "a step of {}", largest_step(out));
+            let from = |at: usize, what: &dyn Fn(f32) -> bool| at + out[at..].iter().position(|&v| what(v)).unwrap();
+            let fall = from(0, &|v| v < 0.5);
+            let fallen = from(fall, &|v| v == 0.25);
+            assert!(fallen - fall < 2048, "fell over {} frames", fallen - fall);
+            let rise = from(fallen, &|v| v > 0.25);
+            let risen = from(rise, &|v| v == 0.5);
+            // 6.02 dB at 6 dB/s, a block at a time.
+            assert!((47_000..=49_200).contains(&(risen - rise)), "rose over {} frames", risen - rise);
+            assert!(out[risen..].iter().all(|&v| v == 0.5));
+        }
+
+        /// A steady gain takes the path it always did: the chain applies it, to the bit.
+        #[test]
+        fn a_steady_gain_plays_exactly_as_before() {
+            use crate::dsp::loudness::{Follow, Known};
+            let samples: Vec<f32> = (0..48_000usize).flat_map(|i| {
+                let v = ((i * 7_919) % 10_007) as f32 / 10_007.0 - 0.5;
+                [v, -v]
+            }).collect();
+            let track = || Arc::new(Track::from_samples(48_000, 2, Some(24), &samples, TrackMeta::default()));
+            // A fixed level: each sample times the gain, as the chain has always done it.
+            let t = track();
+            t.set_level(at(0.7));
+            let out = render_offline(t, &levelled().dsp).unwrap();
+            let g = 0.7f32 as f64;
+            assert!(out.len() >= samples.len());
+            assert!(samples.iter().zip(&out).all(|(&s, &o)| o == (s as f64 * g) as f32));
+            // Measured (here at once: the track is complete) with a gain that never moves:
+            // the samples as they are.
+            let t = track();
+            assert!(t.measure());
+            let settings = LevelSettings { mode: LevelMode::Off, headroom: true };
+            t.follow(Follow { settings, processing: true, known: Known::default() });
+            assert_eq!(t.level(), None);
+            let out = render_offline(t, &DspSettings { level: settings, ..Default::default() }).unwrap();
+            assert_eq!(&out[..samples.len()], &samples[..]);
         }
     }
 

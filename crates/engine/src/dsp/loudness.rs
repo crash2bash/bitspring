@@ -132,6 +132,51 @@ pub fn resolve(settings: &LevelSettings, processing: bool, known: &Known) -> Opt
     Some(Level { gain, basis, limited })
 }
 
+/// What the meter has found of a track so far, while it is still being decoded.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Running {
+    /// Integrated loudness of what was measured, LUFS. None: nothing above the absolute gate.
+    pub lufs: Option<f64>,
+    /// True peak of what was measured, linear.
+    pub peak: f64,
+    /// Nothing more will change `lufs`: the track was measured to its end, or far enough that
+    /// its level holds from here on (see [`crate::Track::follow`]). Only a higher peak can
+    /// still lower the gain.
+    pub settled: bool,
+}
+
+/// How a track's gain follows its own measurement while it is decoded: the settings it plays
+/// under and what was known before (tags, the album's figure).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Follow {
+    pub settings: LevelSettings,
+    /// Other processing runs (see [`resolve`]).
+    pub processing: bool,
+    pub known: Known,
+}
+
+impl Follow {
+    /// The level for what has been measured so far. Once the meter has seen the whole track
+    /// this is exactly what [`resolve`] gives for the finished measurement; before that, every
+    /// gain it gives keeps the peak found so far under the ceiling, so a renderer that plays
+    /// only measured audio never plays an over.
+    pub fn level(&self, own: &Running) -> Option<Level> {
+        // A figure without a peak (a tag): ours so far, rather than assuming full scale.
+        let with_ours = |l: Loudness| Loudness { peak: l.peak.or(Some(own.peak)), ..l };
+        let track = match self.known.track {
+            Some(t) => with_ours(t),
+            None => {
+                let gain_db = own.lufs.map_or(0.0, |l| TARGET_LUFS - l);
+                // A quiet intro must never be boosted on a guess: until the figure holds, the
+                // gain only ever turns a track down.
+                Loudness { gain_db: if own.settled { gain_db } else { gain_db.min(0.0) }, peak: Some(own.peak) }
+            }
+        };
+        let known = Known { track: Some(track), album: self.known.album.map(with_ours) };
+        resolve(&self.settings, self.processing, &known)
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Tags
 // ---------------------------------------------------------------------------------------------
@@ -374,7 +419,7 @@ fn k_weighting(fs: f64) -> [Biquad; 2] {
 }
 
 /// Taps per phase of the true-peak interpolator.
-const TP_TAPS: usize = 32;
+pub(crate) const TP_TAPS: usize = 32;
 
 /// The interpolator for true peak: the values between the samples, `over`− 1 of them per
 /// sample (4× oversampling up to 48 kHz, 2× up to 96 kHz — above that the samples themselves
@@ -631,6 +676,18 @@ impl Meter {
         let bin = (((lufs - HIST_FLOOR) / HIST_STEP) as usize).min(HIST_BINS - 1);
         self.hist[bin] += 1;
         self.sum[bin] += energy;
+    }
+
+    /// True peak of what was pushed so far, linear.
+    pub fn peak(&self) -> f64 {
+        self.peak
+    }
+
+    /// Integrated loudness of what was pushed so far, LUFS, without ending the measurement:
+    /// at the end of a track, the same figure [`finish`](Self::finish) gives. None while
+    /// nothing is above the absolute gate.
+    pub fn so_far(&self) -> Option<f64> {
+        gated(&self.hist.map(|n| n as f64), &self.sum)
     }
 
     pub fn finish(self) -> Measured {
@@ -933,5 +990,103 @@ mod tests {
         // The album's peak, when known, for every track of it.
         let in_album = Known { track: calm.track, album: Some(Loudness { gain_db: -5.0, peak: Some(1.05) }) };
         assert!((resolve(&s, true, &in_album).unwrap().gain * 1.05 - CEILING).abs() < 1e-9);
+    }
+
+    /// The meter read in the middle of a track, and at its end the same as `finish`.
+    #[test]
+    fn the_meter_reads_so_far_without_ending() {
+        let rate = 48_000;
+        let mut m = Meter::new(rate, 2, &crate::channels::default_layout(2));
+        assert_eq!((m.so_far(), m.peak()), (None, 0.0));
+        m.push(&sine(rate, 5.0, 1000.0, 0.1, 2));
+        let early = m.so_far().unwrap();
+        assert!((early - -20.0).abs() < 0.2, "{early:.2}");
+        m.push(&sine(rate, 5.0, 1000.0, 0.5, 2));
+        let (lufs, peak) = (m.so_far(), m.peak());
+        let done = m.finish();
+        assert_eq!(lufs, done.lufs);
+        assert_eq!(peak, done.peak);
+    }
+
+    /// Measure `samples` in pieces, asking `rule` for the level after each one: what each
+    /// piece's level was, and the finished measurement.
+    fn follow(rule: &Follow, rate: u32, samples: &[f32]) -> (Vec<Option<Level>>, Measured) {
+        let mut m = Meter::new(rate, 2, &crate::channels::default_layout(2));
+        let mut levels = Vec::new();
+        for piece in samples.chunks(2 * 4800) {
+            m.push(piece);
+            levels.push(rule.level(&Running { lufs: m.so_far(), peak: m.peak(), settled: false }));
+        }
+        (levels, m.finish())
+    }
+
+    #[test]
+    fn headroom_follows_the_peak_found_so_far() {
+        let rate = 48_000;
+        let settings = LevelSettings { mode: LevelMode::Off, headroom: true };
+        let rule = Follow { settings, processing: true, known: Known::default() };
+        let mut s = sine(rate, 2.0, 1000.0, 0.5, 2);
+        s.extend(sine(rate, 1.0, 1000.0, 1.2, 2));
+        let (levels, done) = follow(&rule, rate, &s);
+        // Under the ceiling: nothing to do.
+        assert!(levels[..20].iter().all(Option::is_none));
+        // Over it: lowered by exactly the overshoot, never back up.
+        let last = levels.last().unwrap().unwrap();
+        assert_eq!(last.basis, Basis::Peak);
+        assert!((last.gain * done.peak - CEILING).abs() < 1e-12);
+        assert!(levels.windows(2).all(|w| w[1].map_or(1.0, |l| l.gain) <= w[0].map_or(1.0, |l| l.gain)));
+        // The same as a track measured whole.
+        let own = Running { lufs: done.lufs, peak: done.peak, settled: true };
+        let whole = Known { track: done.loudness(), album: None };
+        assert_eq!(rule.level(&own), resolve(&settings, true, &whole));
+        // Nothing processing: nothing to make room for.
+        assert_eq!(Follow { processing: false, ..rule }.level(&own), None);
+    }
+
+    #[test]
+    fn a_track_is_not_boosted_before_its_figure_holds() {
+        let rate = 48_000;
+        let settings = LevelSettings { mode: LevelMode::Track, headroom: false };
+        let rule = Follow { settings, processing: false, known: Known::default() };
+        // A quiet track: −30 dBFS, about 15 dB under the target.
+        let (levels, done) = follow(&rule, rate, &sine(rate, 4.0, 1000.0, 0.0316, 2));
+        // Nothing is boosted while the figure may still change.
+        assert!(levels.iter().all(|l| l.is_some_and(|l| l.gain == 1.0 && l.basis == Basis::Track)));
+        // Settled: the boost the whole track's figure asks for.
+        let own = Running { lufs: done.lufs, peak: done.peak, settled: true };
+        let l = rule.level(&own).unwrap();
+        assert_eq!(Some(l), resolve(&settings, false, &Known { track: done.loudness(), album: None }));
+        assert!(l.gain_db() > 10.0);
+        // A loud one is turned down as soon as it is heard to be.
+        let (levels, _) = follow(&rule, rate, &sine(rate, 2.0, 1000.0, 0.5, 2));
+        assert!(levels.last().unwrap().unwrap().gain_db() < -5.0);
+    }
+
+    #[test]
+    fn a_tag_without_a_peak_takes_the_one_found_so_far() {
+        let settings = LevelSettings { mode: LevelMode::Track, headroom: false };
+        // The tag asks for +6 dB and says nothing of the peak.
+        let rule = Follow { settings, processing: false, known: Known { track: Some(Loudness { gain_db: 6.0, peak: None }), album: None } };
+        let quiet = Running { lufs: None, peak: 0.2, settled: false };
+        let l = rule.level(&quiet).unwrap();
+        // Not held to what a full-scale track could take: the peak so far leaves room.
+        assert!((l.gain_db() - 6.0).abs() < 1e-9 && !l.limited);
+        let loud = Running { peak: 0.9, ..quiet };
+        let l = rule.level(&loud).unwrap();
+        assert!(l.limited && (l.gain * 0.9 - CEILING).abs() < 1e-12);
+    }
+
+    #[test]
+    fn album_mode_goes_by_the_album_s_figure() {
+        let settings = LevelSettings { mode: LevelMode::Album, headroom: false };
+        let album = Loudness { gain_db: -4.0, peak: None };
+        let rule = Follow { settings, processing: false, known: Known { track: None, album: Some(album) } };
+        let own = Running { lufs: Some(-30.0), peak: 0.3, settled: false };
+        let l = rule.level(&own).unwrap();
+        assert_eq!(l.basis, Basis::Album);
+        assert!((l.gain_db() + 4.0).abs() < 1e-9);
+        // The album's figure has no peak: this track's own keeps it from clipping.
+        let l = rule.level(&Running { peak: 2.0, ..own }).unwrap();
+        assert!(l.limited && (l.gain * 2.0 - CEILING).abs() < 1e-12);
     }
 }
