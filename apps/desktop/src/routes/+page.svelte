@@ -1039,7 +1039,10 @@
 
 {#if look.value === "glass"}
   <!-- The glass look's backdrop: the playing album's cover, blurred down to its colours. -->
-  <div class="ambient" class:bp={signalState === "bp"} class:dsp={signalState === "dsp"} aria-hidden="true" use:backdrop={backdropCover}></div>
+  <div class="ambient" aria-hidden="true" use:backdrop={backdropCover}>
+    <i class="halo bp" class:on={signalState === "bp"}></i>
+    <i class="halo dsp" class:on={signalState === "dsp"}></i>
+  </div>
 {/if}
 
 <div class="app" class:drag-over={dragOver} class:sig-bp={signalState === "bp"} class:sig-dsp={signalState === "dsp"}>

@@ -11,11 +11,6 @@
    dialogs, notices) is frosted so it reads over anything. The slate surface tokens turn
    translucent, which carries most components along without touching them. */
 
-@property --halo {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: transparent;
-}
 
 :root[data-look="glass"] {
   --slate-900: rgba(14, 20, 26, 0.42);
@@ -76,13 +71,6 @@ html[data-look="glass"] body {
   background: #091015;
   /* its own layer: a repaint above (a meter, a progress bar, a moving pill) leaves it alone */
   will-change: transform;
-  transition: --halo 1.6s ease;
-}
-.ambient.bp {
-  --halo: rgba(201, 164, 92, 0.2);
-}
-.ambient.dsp {
-  --halo: rgba(140, 122, 230, 0.22);
 }
 /* With no cover: cool, neutral light so there is depth (no brass or violet in it, those mean
    something), under a light veil. backdrop.ts paints the same colour and lights into each
@@ -107,14 +95,32 @@ html[data-look="glass"] body {
   object-fit: cover;
   will-change: transform;
 }
-/* the signal's glow, rising from below, and a darkening towards the edges */
+/* a darkening towards the edges, over the cover */
 .ambient::after {
   content: "";
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(75% 60% at 50% 105%, var(--halo), transparent 70%),
-    radial-gradient(120% 90% at 50% 40%, transparent, rgba(5, 9, 12, 0.4));
+  z-index: 1;
+  background: radial-gradient(120% 90% at 50% 40%, transparent, rgba(5, 9, 12, 0.4));
+}
+/* The signal's glow, rising from below: brass untouched, violet processed. One finished layer
+   each, and only its opacity moves (a colour changing inside a gradient would be repainted
+   over the whole screen on every frame). */
+.ambient .halo {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 1.6s ease;
+}
+.ambient .halo.bp {
+  background: radial-gradient(75% 60% at 50% 105%, rgba(201, 164, 92, 0.2), transparent 70%);
+}
+.ambient .halo.dsp {
+  background: radial-gradient(75% 60% at 50% 105%, rgba(140, 122, 230, 0.22), transparent 70%);
+}
+.ambient .halo.on {
+  opacity: 1;
 }
 
 /* ---- focus: a light ring that shows over any cover (brass would vanish over a warm one) ---- */

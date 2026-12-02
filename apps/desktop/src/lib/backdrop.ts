@@ -254,10 +254,12 @@ export const backdrop: Action<HTMLElement, string | null> = (node, cover) => {
     fading = null;
   }
 
-  /** Put `next` (null: nothing) in place of the picture on show. */
-  async function change(next: HTMLImageElement | null) {
+  /**
+   * Put `next` (null: nothing) in place of the picture on show. False when `stale()` came true
+   * before `next` was first drawn: it was never seen and is dropped.
+   */
+  async function change(next: HTMLImageElement | null, stale: () => boolean): Promise<boolean> {
     const old = picture;
-    picture = next;
     if (next) {
       const animate = !still();
       if (animate) {
@@ -266,9 +268,15 @@ export const backdrop: Action<HTMLElement, string | null> = (node, cover) => {
       }
       node.append(next);
       if (animate) {
-        // drawn once, unseen, before it starts to show
+        // Drawn once, unseen, before it starts to show. A window that is covered draws no
+        // frames, so this can take as long as it stays covered: by then the album may be
+        // another one, and that one is the one to fade to.
         await frame();
-        if (!gone && !still()) await fade(next, 0, 1);
+        if (stale() || gone) {
+          next.remove();
+          return false;
+        }
+        if (!still()) await fade(next, 0, 1);
         next.style.opacity = "";
         next.style.willChange = "";
       }
@@ -276,7 +284,9 @@ export const backdrop: Action<HTMLElement, string | null> = (node, cover) => {
       old.style.willChange = "transform, opacity";
       await fade(old, 1, 0);
     }
+    picture = next;
     old?.remove();
+    return true;
   }
 
   async function follow() {
@@ -285,12 +295,12 @@ export const backdrop: Action<HTMLElement, string | null> = (node, cover) => {
     try {
       while (!gone && wanted !== shown) {
         const target = wanted;
+        const superseded = () => wanted !== target;
         const next = target ? await backdropPicture(target, innerWidth, innerHeight) : null;
         if (gone) return;
         // another album since: this picture was never shown, go straight to the latest
-        if (wanted !== target) continue;
-        await change(next);
-        shown = target;
+        if (superseded()) continue;
+        if (await change(next, superseded)) shown = target;
       }
     } finally {
       busy = false;
