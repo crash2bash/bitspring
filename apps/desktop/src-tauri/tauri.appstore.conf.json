@@ -2,6 +2,7 @@
   "identifier": "app.bitspring.player",
   "bundle": {
     "createUpdaterArtifacts": false,
+    "category": "Music",
     "macOS": {
       "entitlements": "AppStore.entitlements",
       "files": {

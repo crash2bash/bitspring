@@ -7,6 +7,12 @@
 	<!-- Required for the Mac App Store. -->
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
+	<!-- Tie the signature to the App Store provisioning profile (team ZYVJ4SQ3GZ, App ID
+	     app.bitspring.player); App Store Connect rejects a sandboxed upload without them. -->
+	<key>com.apple.application-identifier</key>
+	<string>ZYVJ4SQ3GZ.app.bitspring.player</string>
+	<key>com.apple.developer.team-identifier</key>
+	<string>ZYVJ4SQ3GZ</string>
 	<!-- WKWebView, which draws the whole interface, runs its content in helper processes that
 	     can't start in the sandbox without this: the window stays empty. The app itself talks
 	     only to network players on the local network (UPnP: finding them, telling them what

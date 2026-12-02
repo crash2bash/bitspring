@@ -228,8 +228,9 @@ pub fn stable_uid(e: &UsbEntry, attached: &[UsbEntry]) -> String {
 }
 
 /// What is remembered of one DAC model: one entry of the file, `{"rates": …, "dop": …,
-/// "volume": 40}`. Files from before the volume have none (and older versions of the app read
-/// this one, ignoring it).
+/// "volume": 40}`, or `"software_volume": 40` for a DAC with no volume of its own. Files from
+/// before the volumes have neither (and older versions of the app read this one, ignoring
+/// them).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 struct Model {
     #[serde(flatten)]
@@ -237,6 +238,12 @@ struct Model {
     /// The level, in percent, the user last set the DAC's own volume to through the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     volume: Option<u32>,
+    /// The level, in percent, the user last set the app's own volume to for this model, which
+    /// has none of its own on the path we play (see [`super::volume::software_gain`]). Apart
+    /// from `volume`: the two scales are not the same level, and a model keeps whichever it
+    /// was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    software_volume: Option<u32>,
 }
 
 /// What our driver learned of each DAC model, kept in a small JSON file of the app's.
@@ -307,6 +314,25 @@ impl Memory {
             return false;
         }
         m.volume = Some(percent);
+        self.dirty = true;
+        true
+    }
+
+    /// The level the user last set the app's own volume to for the model, in percent.
+    pub fn software_volume(&mut self, model_key: &str) -> Option<u32> {
+        self.load();
+        self.by_model.get(model_key).and_then(|m| m.software_volume)
+    }
+
+    /// Remember `percent` as the app's own volume for the model, as [`Memory::set_volume`]
+    /// does the DAC's own. True if it changed.
+    pub fn set_software_volume(&mut self, model_key: &str, percent: u32) -> bool {
+        self.load();
+        let m = self.by_model.entry(model_key.to_string()).or_default();
+        if m.software_volume == Some(percent) {
+            return false;
+        }
+        m.software_volume = Some(percent);
         self.dirty = true;
         true
     }
@@ -534,6 +560,16 @@ mod tests {
         let mut again = Memory::default();
         again.set_file(file.clone());
         assert_eq!((again.get(&q7), again.volume(&q7)), (Some(caps()), Some(35)));
+
+        // The app's own volume, for a model without one, is kept apart from the DAC's.
+        assert_eq!(again.software_volume(&q7), None);
+        assert!(again.set_software_volume(&q7, 60));
+        assert!(!again.set_software_volume(&q7, 60), "unchanged");
+        again.save();
+        assert!(read().contains(r#""software_volume":60"#));
+        let mut both = Memory::default();
+        both.set_file(file.clone());
+        assert_eq!((both.volume(&q7), both.software_volume(&q7)), (Some(35), Some(60)));
 
         // A model known only for its volume shows no rates.
         again.set_volume("1209:0001", 50);

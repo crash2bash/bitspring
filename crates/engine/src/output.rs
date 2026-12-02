@@ -666,6 +666,17 @@ pub(crate) struct Shared {
     /// fade out: a playback that starts paused, or is still waiting for its first audio,
     /// has made no sound yet.
     sounding: AtomicBool,
+    /// The software volume: the gain asked for, as f32 bits (see [`SoftVolume`]). 1.0 unless
+    /// someone set it: then the callback scales the samples it writes, on either path, after
+    /// everything else (the EQ, the clamp, the fades). Stays 1.0 on a playback that can't be
+    /// scaled (`volume_step` 0).
+    volume: Arc<AtomicU32>,
+    /// Where the gain stands, as f32 bits: it follows `volume` a step a frame. Written by the
+    /// callback only (and by [`Playback::start_at_volume`], before there is one).
+    volume_now: AtomicU32,
+    /// How far the gain moves per device frame (see [`VOLUME_RAMP_SECS`]); 0 = this playback
+    /// has no software volume (DoP: the words are DSD bits, not samples).
+    volume_step: f32,
 }
 
 /// How long a fade takes.
@@ -696,6 +707,57 @@ fn fade_gain(pos: u32, len: u32) -> f32 {
         return 1.0;
     }
     0.5 - 0.5 * (std::f32::consts::PI * pos as f32 / len as f32).cos()
+}
+
+/// How long the software volume takes from silence to full level, or back. A change glides at
+/// that rate rather than jumping, so it makes no click: one step of a volume key (2 %, about
+/// 1.2 dB) is over in a millisecond or two, the slider thrown across its whole range in this.
+const VOLUME_RAMP_SECS: f64 = 0.020;
+
+/// The software volume of a playback (see [`Playback::volume`]): the gain asked for, shared
+/// with whoever sets it while the playback runs. 1.0 is full level, where the callback
+/// multiplies nothing and the samples go out as they are.
+#[derive(Debug, Clone)]
+pub struct SoftVolume(Arc<AtomicU32>);
+
+impl SoftVolume {
+    /// Go to `gain` (0.0 = silence ..= 1.0 = full level; anything else is brought into that
+    /// range), gliding there from where the level stands (see [`VOLUME_RAMP_SECS`]).
+    pub fn set(&self, gain: f32) {
+        // (Not `clamp`: that would let a NaN through.)
+        let gain = if gain >= 0.0 { gain.min(1.0) } else { 0.0 };
+        self.0.store(gain.to_bits(), Ordering::Relaxed);
+    }
+
+    /// The gain asked for.
+    pub fn gain(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+}
+
+/// The software volume over one callback: the gain the callback before left off at, the one
+/// asked for, and how far it may move per frame.
+#[derive(Debug, Clone, Copy)]
+struct Gain {
+    from: f32,
+    to: f32,
+    step: f32,
+}
+
+impl Gain {
+    /// Full level and staying there: nothing is multiplied.
+    #[inline(always)]
+    fn is_unity(self) -> bool {
+        self.from == 1.0 && self.to == 1.0
+    }
+
+    /// The gain of frame `i` of the callback: one more step towards the one asked for with
+    /// every frame, and exactly that one once it is reached.
+    #[inline(always)]
+    fn at(self, i: usize) -> f32 {
+        let moved = self.step * (i + 1) as f32;
+        if self.from < self.to { (self.from + moved).min(self.to) } else { (self.from - moved).max(self.to) }
+    }
 }
 
 /// Hand-off between the render thread (producer) and the callback (consumer).
@@ -893,6 +955,9 @@ impl Playback {
             // picked up in the middle (a seek that reopened the file, new settings) fades in.
             fade: AtomicU32::new(if plan.start_frame == 0 { fade_max } else { 0 }),
             sounding: AtomicBool::new(false),
+            volume: Arc::new(AtomicU32::new(1f32.to_bits())),
+            volume_now: AtomicU32::new(1f32.to_bits()),
+            volume_step: if plan.dop { 0.0 } else { (1.0 / (device_rate * VOLUME_RAMP_SECS).max(1.0)) as f32 },
         });
         Ok(Self { shared, render, tracks: Mutex::new(vec![track]) })
     }
@@ -1122,6 +1187,40 @@ impl Playback {
 
     pub fn set_paused(&self, paused: bool) {
         self.shared.paused.store(paused, Ordering::Relaxed);
+    }
+
+    /// This playback's software volume, for a device with no volume of its own: a gain the
+    /// callback applies to the samples as it writes them, last of all. At full level (where
+    /// every playback starts) nothing is applied and the path is what it is without one;
+    /// below it the samples are scaled, so nothing is bit-perfect any more ([`Self::volume_db`]
+    /// says by how much, for the signal path shown). None for a playback whose wire carries
+    /// DoP (a DSD track, or PCM encoded to DSD): those words are bits, and can't be scaled.
+    ///
+    /// The scaled samples are rounded to the device's format as every processed sample is,
+    /// without dither: the engine has no dither stage. In a 24- or 32-bit format the rounding
+    /// lies far below any DAC's own noise; in 16 bits it is at the level of the format's last
+    /// bit, as it is for the EQ and the resampler there.
+    pub fn volume(&self) -> Option<SoftVolume> {
+        (self.shared.volume_step > 0.0).then(|| SoftVolume(self.shared.volume.clone()))
+    }
+
+    /// Start at `gain` rather than at full level (see [`Self::volume`]), with no glide: for
+    /// before the device pulls its first buffer, so a playback never opens louder than the
+    /// listener left the volume. False when this playback has no software volume.
+    pub fn start_at_volume(&self, gain: f32) -> bool {
+        let Some(v) = self.volume() else { return false };
+        v.set(gain);
+        self.shared.volume_now.store(v.gain().to_bits(), Ordering::Relaxed);
+        true
+    }
+
+    /// How far the software volume turns the samples down, in dB (below 0), while it is under
+    /// full level: the path isn't bit-perfect then, whatever [`SignalPath::bit_perfect`] says
+    /// of the rest of it. None at full level, and where there is no software volume. Silence
+    /// reads as −144 dB (a number, so it survives JSON).
+    pub fn volume_db(&self) -> Option<f64> {
+        let gain = f32::from_bits(self.shared.volume.load(Ordering::Relaxed));
+        (gain < 1.0).then(|| (20.0 * f64::from(gain).log10()).max(-144.0))
     }
 
     /// Turn the fades on or off for what plays now (see [`PlayOptions::fades`]). A playback
@@ -1905,6 +2004,30 @@ impl Shared {
     /// out and waits.
     #[inline]
     pub(crate) fn render(&self, buffers: &mut [OutBuf<'_>]) -> usize {
+        // The software volume for this callback (see `Playback::volume`): from where the last
+        // one left it towards the one asked for. Nearly always full level, which costs two
+        // loads here and multiplies nothing.
+        let gain = Gain {
+            from: f32::from_bits(self.volume_now.load(Ordering::Relaxed)),
+            to: f32::from_bits(self.volume.load(Ordering::Relaxed)),
+            step: self.volume_step,
+        };
+        let done = self.render_at(buffers, gain);
+        if !gain.is_unity() {
+            // The gain moves with the device's clock, music or silence: a level changed during
+            // a pause is there when the music is back.
+            let frames = buffers.iter().find(|b| b.channels > 0).map_or(0, |b| b.data.len() / (b.channels * b.format.bytes()));
+            if frames > 0 {
+                self.volume_now.store(gain.at(frames - 1).to_bits(), Ordering::Relaxed);
+            }
+        }
+        done
+    }
+
+    /// [`Shared::render`] with the software volume `gain`, which the samples written get
+    /// (never the DoP words).
+    #[inline]
+    fn render_at(&self, buffers: &mut [OutBuf<'_>], gain: Gain) -> usize {
         // The EQ's filters decay into denormals on quiet passages, which run many times
         // slower on the CPU and can make the callback miss its deadline.
         let _ftz = crate::fpu::FlushDenormals::on();
@@ -1945,7 +2068,7 @@ impl Shared {
                     let want = (level as usize).min(frames);
                     let n = track.ready_frames().saturating_sub(pos).min(want);
                     let (route, from) = (&st.route, level);
-                    peaks = fill(buffers, 0..n, n, |f, dc| heard_sample(track, tail.as_ref(), route, pos + f, dc) * fade_gain(from - 1 - f as u32, fade_len));
+                    peaks = fill(buffers, 0..n, n, gain, |f, dc| heard_sample(track, tail.as_ref(), route, pos + f, dc) * fade_gain(from - 1 - f as u32, fade_len));
                     st.pos.store(pos + n, Ordering::Relaxed);
                     if tail.is_some_and(|t| pos + n >= t.len) {
                         slots.fading.store(std::ptr::null_mut(), Ordering::Release);
@@ -2045,11 +2168,11 @@ impl Shared {
                         // Picking up after a pause or a jump: fade in.
                         let from = level;
                         level = level.saturating_add(avail as u32).min(fade_len);
-                        fill(buffers, done..to, avail, |f, dc| heard_sample(track, tail.as_ref(), route, pos + f, dc) * fade_gain(from + 1 + f as u32, fade_len))
+                        fill(buffers, done..to, avail, gain, |f, dc| heard_sample(track, tail.as_ref(), route, pos + f, dc) * fade_gain(from + 1 + f as u32, fade_len))
                     } else if tail.is_some() {
-                        fill(buffers, done..to, avail, |f, dc| heard_sample(track, tail.as_ref(), route, pos + f, dc))
+                        fill(buffers, done..to, avail, gain, |f, dc| heard_sample(track, tail.as_ref(), route, pos + f, dc))
                     } else {
-                        fill(buffers, done..to, avail, |f, dc| track_sample(track, route, pos + f, dc))
+                        fill(buffers, done..to, avail, gain, |f, dc| track_sample(track, route, pos + f, dc))
                     };
                     peaks = [peaks[0].max(p[0]), peaks[1].max(p[1])];
                     if avail > 0 {
@@ -2149,7 +2272,7 @@ impl Shared {
                         let g = fade_gain(level - 1 - f as u32, fade_len);
                         frame.iter_mut().for_each(|s| *s *= g);
                     }
-                    peaks = fill(buffers, 0..n, n, |f, dc| source_sample(scratch, ch, route, f, dc));
+                    peaks = fill(buffers, 0..n, n, gain, |f, dc| source_sample(scratch, ch, route, f, dc));
                     got = n;
                     if flush {
                         before_seek = n;
@@ -2198,7 +2321,7 @@ impl Shared {
                         sounding = true;
                     }
                     let to = if n < want { frames } else { got + want };
-                    let p = fill(buffers, got..to, n, |f, dc| source_sample(scratch, ch, route, f, dc));
+                    let p = fill(buffers, got..to, n, gain, |f, dc| source_sample(scratch, ch, route, f, dc));
                     peaks = [peaks[0].max(p[0]), peaks[1].max(p[1])];
                     got += n;
                     if n < want {
@@ -2345,15 +2468,19 @@ impl Shared {
 }
 
 /// Write the device frames in `frames`: the first `avail` of them from `sample(i,
-/// device_channel)` (i counted from the start of the range), silence after. Returns the peak
-/// |sample| written to device channels 0 and 1.
+/// device_channel)` (i counted from the start of the range), silence after. `gain` is the
+/// callback's software volume (`frames` counts from the callback's first frame, as it does):
+/// at full level the samples are written as they are, otherwise each is scaled by its
+/// frame's gain first. Returns the peak |sample| written to device channels 0 and 1.
 #[inline(always)]
 fn fill(
     buffers: &mut [OutBuf<'_>],
     frames: std::ops::Range<usize>,
     avail: usize,
+    gain: Gain,
     sample: impl Fn(usize, usize) -> f32,
 ) -> [f32; 2] {
+    let unity = gain.is_unity();
     let mut peaks = [0f32; 2];
     let mut first_channel = 0; // device channel index of this buffer's first channel
     for buf in buffers.iter_mut() {
@@ -2363,8 +2490,11 @@ fn fill(
         }
         let all = buf.data.chunks_exact_mut(nch * fmt.bytes());
         for (f, frame) in all.skip(frames.start).take(frames.len()).enumerate() {
+            // (One gain per frame: every channel moves together.)
+            let g = if unity { 1.0 } else { gain.at(frames.start + f) };
             for (c, out) in frame.chunks_exact_mut(fmt.bytes()).enumerate() {
                 let s = if f < avail { sample(f, first_channel + c) } else { 0.0 };
+                let s = if unity { s } else { s * g };
                 if let Some(p) = peaks.get_mut(first_channel + c) {
                     *p = p.max(s.abs());
                 }
@@ -4630,6 +4760,46 @@ mod tests {
             let out = render_offline(t, &DspSettings { level: settings, ..Default::default() }).unwrap();
             assert_eq!(&out[..samples.len()], &samples[..]);
         }
+
+        /// The player's own volume (for a DAC with none) comes last, in the callback, after
+        /// the track's gain: the meter and the ceiling never see it. A track gets the same
+        /// headroom at any volume, what goes out is the levelled signal times the volume, and
+        /// at 100 % it is the levelled signal to the bit.
+        #[test]
+        fn the_players_volume_comes_after_the_level_and_does_not_move_it() {
+            use crate::dsp::loudness::{CEILING, Follow, Known};
+            let rate = 48_000usize;
+            // A second of 50 Hz that peaks over full scale.
+            let src: Vec<f32> = (0..rate).flat_map(|i| [(1.2 * (2.0 * std::f64::consts::PI * i as f64 / 960.0).sin()) as f32; 2]).collect();
+            let settings = LevelSettings { mode: LevelMode::Off, headroom: true };
+            let opts = PlayOptions { dsp: DspSettings { level: settings, ..Default::default() }, ..Default::default() };
+            let run = |volume: Option<f32>| {
+                let t = Arc::new(Track::from_samples(rate as u32, 2, Some(24), &src, TrackMeta::default()));
+                assert!(t.measure());
+                t.follow(Follow { settings, processing: true, known: Known::default() });
+                let plan = Plan { target: 48_000.0, start_frame: 0, lossy: None, resampled: false, processing: true, dop: false, encode: None, route: stereo_route() };
+                let p = Playback::new(t.clone(), &opts, &plan, 48_000.0).unwrap();
+                if let Some(v) = volume {
+                    assert!(p.start_at_volume(v));
+                }
+                let out = pull(&p, rate);
+                (out[..rate].to_vec(), t.level(), t.measured())
+            };
+            let (untouched, level, measured) = run(None);
+            let peak = untouched.iter().fold(0f32, |m, v| m.max(v.abs()));
+            assert!((peak - CEILING as f32).abs() < 1e-3, "the level brings the peak to the ceiling: {peak}");
+            assert!(level.is_some_and(|l| l.gain < 1.0));
+
+            let (full, level_full, _) = run(Some(1.0));
+            assert_eq!(level_full, level);
+            assert_eq!(full, untouched, "at 100 % nothing more is multiplied");
+
+            let (half, level_half, measured_half) = run(Some(0.5));
+            assert_eq!(level_half, level, "the same headroom at half volume");
+            assert_eq!(measured_half, measured, "the meter saw the same track");
+            // (Halving is exact in floating point.)
+            assert!(untouched.iter().zip(&half).all(|(&u, &h)| h == u * 0.5), "the levelled signal, times the volume");
+        }
     }
 
     /// Multichannel: 5.1 straight onto a 5.1 device, folded onto a stereo one.
@@ -4777,6 +4947,228 @@ mod tests {
             assert_eq!(&data[3..5], &[1, 0]);
         }
         assert_eq!(markers, [0x05, 0xFA, 0x05, 0xFA, 0x05, 0xFA]);
+    }
+
+    /// The software volume (see `Playback::volume`): nothing at all at full level, a glide to
+    /// any other level, and never on DoP.
+    mod volume {
+        use super::*;
+        use crate::decode::TrackMeta;
+        use crate::dsp::dsd_encode::{DsdRate, ModOrder};
+
+        const FS: u32 = 44_100;
+        /// Frames the gain takes from silence to full level at 44.1 kHz: 20 ms.
+        const RAMP: usize = 882;
+
+        fn playback(track: Arc<Track>, processing: bool) -> Playback {
+            let rate = track.sample_rate as f64;
+            let plan = Plan { target: rate, start_frame: 0, lossy: None, resampled: false, processing, dop: track.is_dop(), encode: None, route: stereo_route() };
+            Playback::new(track, &PlayOptions::default(), &plan, rate).unwrap()
+        }
+
+        /// `frames` integers of `bits` bits: both ends of the range, the values around zero,
+        /// then a spread over all of it.
+        fn ints(bits: u32, frames: usize) -> Vec<i32> {
+            let full = 1i64 << (bits - 1);
+            let mut seed = 0x2545_F491_4F6C_DD1Du64;
+            let mut v = vec![-full as i32, (full - 1) as i32, 0, 1, -1, 2, -2];
+            while v.len() < frames {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                v.push(((seed >> 33) as i64 % (2 * full) - full) as i32);
+            }
+            v
+        }
+
+        /// A stereo track of `bits`-bit samples: `ints` on the left, their negatives (the
+        /// lowest one aside) on the right.
+        fn int_track(bits: u32, ints: &[i32]) -> Arc<Track> {
+            let full = (1i64 << (bits - 1)) as f32;
+            let samples: Vec<f32> = ints.iter().flat_map(|&v| [v as f32 / full, v.max(-(full as i32) + 1) as f32 / -full]).collect();
+            Arc::new(Track::from_samples(FS, 2, Some(bits), &samples, TrackMeta::default()))
+        }
+
+        /// A steady 0.5 on both channels: a change of level shows as its own shape.
+        fn steady(frames: usize) -> Arc<Track> {
+            Arc::new(Track::from_samples(FS, 2, Some(24), &vec![0.5; frames * 2], TrackMeta::default()))
+        }
+
+        /// One callback of `frames` stereo frames into a 32-bit container; the left channel's
+        /// words as a DAC gets them.
+        fn words(p: &Playback, frames: usize) -> Vec<i32> {
+            let mut data = vec![0u8; frames * 8];
+            p.shared().render(&mut [OutBuf { data: &mut data, channels: 2, format: OutFormat::I32 { bits: 32 } }]);
+            data.chunks_exact(8).map(|f| i32::from_le_bytes(f[..4].try_into().unwrap())).collect()
+        }
+
+        /// One callback of `frames` stereo F32 frames; returns the left channel.
+        fn callback(p: &Playback, frames: usize) -> Vec<f32> {
+            let mut data = vec![0u8; frames * 8];
+            p.shared().render(&mut [OutBuf { data: &mut data, channels: 2, format: OutFormat::F32 }]);
+            data.chunks_exact(8).map(|f| {
+                assert_eq!(f[..4], f[4..], "both channels move together");
+                f32::from_le_bytes(f[..4].try_into().unwrap())
+            }).collect()
+        }
+
+        /// `total` frames in callbacks of 97 (so a glide runs over many of them).
+        fn pull(p: &Playback, total: usize) -> Vec<f32> {
+            let mut out = Vec::new();
+            while out.len() < total {
+                out.extend(callback(p, 97.min(total - out.len())));
+            }
+            out
+        }
+
+        /// At full level a 16- or 24-bit source reaches a 32-bit DAC as its own integers,
+        /// shifted to the top of the word: with the volume never touched, set to 100 %, and
+        /// back at 100 % after a spell lower down.
+        #[test]
+        fn full_level_is_bit_exact_in_a_32_bit_container() {
+            for bits in [16u32, 24] {
+                let src = ints(bits, 6_000);
+                let exact: Vec<i32> = src.iter().map(|&v| v << (32 - bits)).collect();
+
+                let untouched = playback(int_track(bits, &src), false);
+                assert_eq!(untouched.volume_db(), None);
+                let out: Vec<i32> = (0..6).flat_map(|_| words(&untouched, 1_000)).collect();
+                assert_eq!(out, exact, "{bits} bits, the volume never touched");
+
+                let full = playback(int_track(bits, &src), false);
+                full.volume().unwrap().set(1.0);
+                assert!(full.start_at_volume(1.0));
+                let out: Vec<i32> = (0..18).flat_map(|_| words(&full, 333)).collect();
+                assert_eq!(out[..], exact[..5_994], "{bits} bits, at 100 %");
+
+                let p = playback(int_track(bits, &src), false);
+                let volume = p.volume().unwrap();
+                volume.set(0.5);
+                assert!((p.volume_db().unwrap() + 6.0206).abs() < 1e-3);
+                let low = words(&p, 1_000);
+                assert_ne!(low[900..], exact[900..1_000], "{bits} bits: turned down, the samples are scaled");
+                volume.set(1.0);
+                assert_eq!(p.volume_db(), None);
+                // Back up over half the ramp, then nothing is multiplied any more.
+                words(&p, 1_000);
+                let out: Vec<i32> = (0..4).flat_map(|_| words(&p, 1_000)).collect();
+                assert_eq!(out[..], exact[2_000..], "{bits} bits, back at 100 %");
+            }
+        }
+
+        /// Turned down, the samples are the source's times the gain, rounded to the DAC's word.
+        #[test]
+        fn below_full_level_the_samples_are_scaled() {
+            let src = ints(24, 2_000);
+            let p = playback(int_track(24, &src), false);
+            assert!(p.start_at_volume(0.25));
+            let out = words(&p, 2_000);
+            for (i, (&got, &v)) in out.iter().zip(&src).enumerate() {
+                // (A 24-bit integer times 2^-2 is exact; the word is it shifted up.)
+                assert_eq!(got, v << 6, "frame {i}");
+            }
+        }
+
+        /// A new level is reached at a steady rate (full scale in 20 ms), from one callback
+        /// into the next, without a jump: down, and back up to exactly the source's samples.
+        #[test]
+        fn a_change_glides() {
+            // The biggest move between two frames of a 0.5 signal.
+            let smooth = 0.5 / RAMP as f32 * 1.01;
+            // 0.75 of full scale, at 1/882 a frame.
+            let glide = (0.75 * RAMP as f32).ceil() as usize;
+            let p = playback(steady(10_000), false);
+            let volume = p.volume().unwrap();
+            assert!(callback(&p, 100).iter().all(|&v| v == 0.5));
+
+            volume.set(0.25);
+            let down = pull(&p, 2_000);
+            assert!(down[0] < 0.5 && down[0] > 0.5 - smooth, "it starts moving at once: {}", down[0]);
+            assert!(down.windows(2).all(|w| w[1] <= w[0] && w[0] - w[1] <= smooth), "no jump on the way down");
+            assert!(down[glide - 2] > 0.125, "not there before {glide} frames");
+            assert!(down[glide..].iter().all(|&v| v == 0.125), "exactly the new level after them");
+            let half = down[glide / 2];
+            assert!((half - 0.3125).abs() < 0.002, "half way after half the time: {half}");
+
+            volume.set(1.0);
+            let up = pull(&p, 2_000);
+            assert!(up.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] <= smooth), "no jump on the way up");
+            assert!(up[glide..].iter().all(|&v| v == 0.5), "the source's own samples again");
+
+            // To silence and from it.
+            volume.set(0.0);
+            let off = pull(&p, 2_000);
+            assert!(off.windows(2).all(|w| w[0] - w[1] <= smooth));
+            assert!(off[RAMP..].iter().all(|&v| v == 0.0));
+            assert_eq!(p.volume_db(), Some(-144.0));
+        }
+
+        /// A playback started at a level plays its first frame at it, on both paths: never a
+        /// moment louder than the listener left the volume.
+        #[test]
+        fn a_playback_starts_at_the_level_it_is_given() {
+            for processing in [false, true] {
+                let p = playback(steady(FS as usize), processing);
+                assert!(p.start_at_volume(0.25));
+                let out = pull(&p, 4_000);
+                assert!(out.iter().all(|&v| v == 0.125), "processing {processing}: {:?}", &out[..4]);
+                // The processed path glides the same way.
+                p.volume().unwrap().set(0.5);
+                let up = pull(&p, 2_000);
+                assert!(up.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] <= 0.5 / RAMP as f32 * 1.01), "processing {processing}");
+                assert!(up[RAMP / 4 + 1..].iter().all(|&v| v == 0.25), "processing {processing}");
+            }
+        }
+
+        /// The level set while paused is the level the music comes back at.
+        #[test]
+        fn a_level_set_during_a_pause_is_there_at_play() {
+            let p = playback(steady(20_000), false);
+            p.set_fades(false);
+            pull(&p, 500);
+            p.set_paused(true);
+            pull(&p, 200);
+            p.volume().unwrap().set(0.5);
+            assert!(pull(&p, 2_000).iter().all(|&v| v == 0.0));
+            p.set_paused(false);
+            assert!(pull(&p, 1_000).iter().all(|&v| v == 0.25));
+        }
+
+        /// DoP has no software volume, and its words go out as they are: a DSD track's own
+        /// bits, and PCM encoded to DSD.
+        #[test]
+        fn dop_has_none_and_is_never_touched() {
+            let dsd = || {
+                let t = Track::new_dop(2_822_400, 2, TrackMeta::default(), 4_000);
+                t.push_dop(&(0..16_000u32).map(|i| (i * 37 % 251) as u8).collect::<Vec<_>>());
+                t.finish(None);
+                Arc::new(t)
+            };
+            let render = |p: &Playback| {
+                let mut data = vec![0u8; 5_000 * 2 * 3];
+                for piece in data.chunks_mut(997 * 6) {
+                    p.shared().render(&mut [OutBuf { data: piece, channels: 2, format: OutFormat::I24Packed }]);
+                }
+                data
+            };
+            let plain = render(&playback(dsd(), false));
+            let p = playback(dsd(), false);
+            assert!(p.volume().is_none());
+            assert!(!p.start_at_volume(0.25));
+            assert_eq!(p.volume_db(), None);
+            // Even with a gain forced in behind the API's back, the words are the track's.
+            p.shared().volume.store(0.25f32.to_bits(), Ordering::Relaxed);
+            p.shared().volume_now.store(0.25f32.to_bits(), Ordering::Relaxed);
+            assert_eq!(render(&p), plain);
+
+            let out = DsdOut { rate: DsdRate::Dsd64, order: ModOrder::Fifth };
+            let opts = PlayOptions { dsp: DspSettings { dsd_out: Some(out), ..Default::default() }, ..Default::default() };
+            let pcm = Arc::new(Track::from_samples(FS, 2, Some(24), &vec![0.25; 8_820], TrackMeta::default()));
+            let rates = [44_100.0, 176_400.0].map(RateRange::exact);
+            let plan = plan(&pcm, &opts, &rates, "DAC", true, &crate::channels::default_layout(2)).unwrap();
+            assert_eq!(plan.encode, Some(out));
+            let encoded = Playback::new(pcm, &opts, &plan, 176_400.0).unwrap();
+            assert!(encoded.volume().is_none());
+            assert!(!encoded.start_at_volume(0.25));
+        }
     }
 
     #[test]

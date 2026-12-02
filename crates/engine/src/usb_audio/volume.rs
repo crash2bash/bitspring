@@ -137,6 +137,22 @@ impl Scale {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Without a control: the same scale as a gain
+// ---------------------------------------------------------------------------------------------
+
+/// The gain `percent` stands for on a DAC with no volume of its own, where the player scales
+/// the samples instead (see `output::Playback::volume`): the same scale as a control's, linear
+/// in dB over [`SPAN_DB`] down from full level. 100 % (and above) is exactly 1.0, where nothing
+/// is scaled; 0 % is silence.
+pub fn software_gain(percent: u32) -> f32 {
+    match percent {
+        0 => 0.0,
+        100.. => 1.0,
+        p => 10f64.powf(-f64::from(SPAN_DB) * (1.0 - f64::from(p) / 100.0) / 20.0) as f32,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // On the device
 // ---------------------------------------------------------------------------------------------
 
@@ -534,6 +550,20 @@ mod tests {
     /// Coarse steps (1 dB, 2 dB): every value set is on the DAC's grid counted from min, never
     /// out of range, never lower for a higher percent, within half a step of the exact level,
     /// and reading it back and setting that again lands on the same value.
+    /// The software scale: nothing at 100 %, silence at 0 %, and 0.6 dB a percent between.
+    #[test]
+    fn the_software_scale() {
+        assert_eq!(software_gain(100), 1.0);
+        assert_eq!(software_gain(250), 1.0);
+        assert_eq!(software_gain(0), 0.0);
+        let db = |p: u32| 20.0 * f64::from(software_gain(p)).log10();
+        for p in 1..100 {
+            assert!((db(p) + 0.6 * f64::from(100 - p)).abs() < 1e-5, "{p} %: {} dB", db(p));
+            assert!(software_gain(p) < software_gain(p + 1));
+        }
+        assert!((db(50) + 30.0).abs() < 1e-5);
+    }
+
     #[test]
     fn coarse_steps() {
         for (min, max, res) in [(-127 * DB, 0, DB), (-60 * DB, 0, 2 * DB), (-127 * DB + 64, 0, DB), (-30 * DB, 6 * DB, 2 * DB)] {

@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.25.3</string>
+	<string>0.25.4</string>
 	<key>CFBundleVersion</key>
-	<string>0.25.3</string>
+	<string>0.25.4</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
@@ -79,5 +79,7 @@
 	<true/>
 	<key>CFBundleDisplayName</key>
 	<string>BitSpring</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>BitSpring looks for network players on your network (Sonos, WiiM, Bluesound, Chromecast and other UPnP/DLNA and Google Cast players) and streams your music to them, and lets a phone on your network control playback when you turn on the phone remote.</string>
 </dict>
 </plist>

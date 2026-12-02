@@ -292,7 +292,7 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
     }
     case "output_volume":
       // Network players, and the USB DAC (its own volume, as on Android with our driver).
-      return ((devices.find((d) => d.uid === args.uid)?.network || args.uid === "q7" ? mockVolume : null) as unknown) as T;
+      return ((devices.find((d) => d.uid === args.uid)?.network || args.uid === "q7" ? { level: mockVolume, kind: "device" } : null) as unknown) as T;
     case "set_output_volume":
       mockVolume = Number(args.volume);
       return undefined as T;
@@ -590,7 +590,7 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
         active: duration > 0, position: Math.min(now(), duration), duration, paused,
         finished: now() >= duration && duration > 0, peakDb: processing ? -3.4 : null, underruns: 0,
         buffering: false, buffered: duration, error: null,
-        queueIndex: mockIndex, nowRev: mockRev, advanceError: null, systemVolume: isIOS ? 0.8 : null,
+        queueIndex: mockIndex, nowRev: mockRev, advanceError: null, volumeDb: null, systemVolume: isIOS ? 0.8 : null,
         load: processing && duration > 0 ? ((filter ? cost : 0.002) + dsdCost) * (1 + 0.08 * Math.sin(performance.now() / 900)) : null,
         filterStep: mockStep,
         dsdStep: mockDsdStep,
