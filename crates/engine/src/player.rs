@@ -100,13 +100,34 @@ pub fn find(uid: &str) -> Result<Option<Output>> {
     Ok(output::output_devices()?.into_iter().find(|d| d.uid == uid).map(Output::Device))
 }
 
-/// The hardware volume, 0…100, of output `uid` while it plays: on Android, the USB DAC's own
-/// volume (its feature unit's: the samples stay untouched) while our USB driver plays on a DAC
-/// that has one (see `android_out::hardware_volume`). None for every other output, and on other
-/// systems. A network player's volume is its own (see `net::Target::volume`).
-pub fn hardware_volume(uid: &str) -> Option<u32> {
+/// The volume of an output, as the app shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputVolume {
+    /// 0…100.
+    pub percent: u32,
+    pub kind: VolumeKind,
+}
+
+/// Whose volume an output's is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolumeKind {
+    /// The device's own: the samples reach it untouched at any level.
+    Device,
+    /// The player's, for a DAC with none of its own: below 100 % the samples are scaled.
+    Software,
+    /// None that can be changed: DSD going out as DoP to such a DAC, at full level (the bits
+    /// can't be scaled).
+    Fixed,
+}
+
+/// The volume of output `uid` while it plays: on Android, while our USB driver plays on a USB
+/// DAC, the DAC's own volume (its feature unit's: the samples stay untouched) where it has
+/// one, else the player's software volume, which scales the samples below 100 % (see
+/// `android_out::output_volume`). None for every other output, and on other systems. A network
+/// player's volume is its own (see `net::Target::volume`).
+pub fn output_volume(uid: &str) -> Option<OutputVolume> {
     #[cfg(target_os = "android")]
-    return crate::android_out::hardware_volume(uid);
+    return crate::android_out::output_volume(uid);
     #[cfg(not(target_os = "android"))]
     {
         let _ = uid;
@@ -122,10 +143,10 @@ pub fn release_outputs_now() {
     crate::android_out::give_back_now();
 }
 
-/// Set the hardware volume of output `uid` (see [`hardware_volume`]). False when it has none.
-pub fn set_hardware_volume(uid: &str, percent: u32) -> bool {
+/// Set the volume of output `uid` (see [`output_volume`]). False when it has none to set.
+pub fn set_output_volume(uid: &str, percent: u32) -> bool {
     #[cfg(target_os = "android")]
-    return crate::android_out::set_hardware_volume(uid, percent);
+    return crate::android_out::set_output_volume(uid, percent);
     #[cfg(not(target_os = "android"))]
     {
         let _ = (uid, percent);
@@ -217,6 +238,16 @@ impl Player {
         match &self.kind {
             Kind::Device(p) => p.crossfading(),
             Kind::Net(_) => false,
+        }
+    }
+    /// How far the player's software volume turns the samples down, in dB, while it is below
+    /// full level: nothing is bit-perfect then (see `output::Playback::volume_db`). None at
+    /// full level and wherever there is no software volume (so far it only exists on Android,
+    /// for a USB DAC with no volume of its own).
+    pub fn volume_db(&self) -> Option<f64> {
+        match &self.kind {
+            Kind::Device(p) => p.volume_db(),
+            Kind::Net(_) => None,
         }
     }
     /// Carry on with `track` in place of the one being heard, at the same position (see

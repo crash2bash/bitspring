@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, deviceLabel, isAndroid, isIOS, khz, transportLabel, type Device } from "./api";
+  import { api, deviceLabel, isAndroid, isIOS, khz, transportLabel, type Device, type OutputVolume } from "./api";
   import { list, t } from "./i18n.svelte";
   import SheetBar from "./SheetBar.svelte";
   import { sheet } from "./sheet";
@@ -10,6 +10,7 @@
     exclusive = $bindable(),
     dopDevices = $bindable(),
     playing = null,
+    dsdEncoded = false,
     onrefresh,
     onchanneltest,
   }: {
@@ -21,6 +22,8 @@
     /** What the picked output runs at for the loaded track ("96 kHz", "DSD256"), which the
      *  list's own rate (read when the list was) doesn't follow. Null: nothing is loaded. */
     playing?: string | null;
+    /** What plays is PCM encoded to DSD (the processing's DSD output), not a DSD file. */
+    dsdEncoded?: boolean;
     onrefresh: () => void;
     onchanneltest: () => void;
   } = $props();
@@ -44,10 +47,11 @@
     return () => clearInterval(timer);
   });
 
-  // The output's own volume, when it has one: a network player's, or (Android) a USB DAC's own
-  // while our driver plays on it. That one is read again every second: the volume keys move it
-  // too, and it comes and goes with playback.
-  let volume = $state<number | null>(null);
+  // The output's volume, when it has one: a network player's, or (Android) that of a USB DAC
+  // while our driver plays on it (the DAC's own, or the player's where the DAC has none). That
+  // one is read again every second: the volume keys move it too, and it comes and goes with
+  // playback.
+  let volume = $state<OutputVolume | null>(null);
   let lastInput = 0;
   // (By value: the list is read anew every few seconds while open, the output stays the same.)
   let currentUid = $derived(current?.uid);
@@ -71,7 +75,8 @@
   });
   let volumeTimer: ReturnType<typeof setTimeout> | undefined;
   function setVolume(v: number) {
-    volume = v;
+    if (!volume || volume.kind === "fixed") return;
+    volume = { ...volume, level: v };
     lastInput = Date.now();
     const uid = current?.uid;
     clearTimeout(volumeTimer);
@@ -148,9 +153,15 @@
         <label class="option volume">
           <span>
             <strong>{t("dev.volume")}</strong>
-            <input type="range" min="0" max="100" step="1" value={volume} oninput={(e) => setVolume(Number(e.currentTarget.value))} aria-label={t("dev.volume")} />
+            <input type="range" min="0" max="100" step="1" value={volume.level} disabled={volume.kind === "fixed"} oninput={(e) => setVolume(Number(e.currentTarget.value))} aria-label={t("dev.volume")} />
+            {#if volume.kind === "software"}
+              <small>{t("dev.volumeSoftware")}</small>
+            {:else if volume.kind === "fixed"}
+              <!-- The listener's choice: DSD as it is at full level, or PCM with the volume. -->
+              <small>{dsdEncoded ? t("dev.volumeFixedEncoded", { option: t("enh.dsd"), panel: t("enh.button") }) : t("dev.volumeFixed", { option: t("dev.dop") })}</small>
+            {/if}
           </span>
-          <span class="num">{volume}</span>
+          <span class="num">{volume.level}</span>
         </label>
       {/if}
       {#if current?.network}
@@ -306,6 +317,13 @@
     width: 100%;
     accent-color: var(--porcelain);
     margin: 6px 0 0;
+  }
+  .volume small {
+    display: block;
+    margin-top: 6px;
+  }
+  .volume input[type="range"]:disabled {
+    opacity: 0.45;
   }
   .volume .num {
     min-width: 2.5ch;

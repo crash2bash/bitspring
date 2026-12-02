@@ -190,6 +190,9 @@ struct Pulse {
     error: bool,
     advance_error: bool,
     crossfading: bool,
+    /// The software volume's cut in thousandths of a dB (see `StatusDto::volume_db`): the
+    /// volume keys move it while the window is at rest too.
+    volume_mdb: Option<i64>,
     filter_step_seq: u64,
     dsd_step_seq: u64,
 }
@@ -211,6 +214,7 @@ fn pulse(state: &AppState) -> Option<Pulse> {
         error: p.is_some_and(|p| p.source_error().is_some() || p.output_error().is_some()),
         advance_error,
         crossfading: p.is_some_and(|p| p.crossfading()),
+        volume_mdb: p.and_then(|p| p.volume_db()).map(|db| (db * 1000.0).round() as i64),
         filter_step_seq: state.filter_step_seq.load(Ordering::Acquire),
         dsd_step_seq: state.dsd_step_seq.load(Ordering::Acquire),
     };
@@ -468,6 +472,11 @@ struct StatusDto {
     dsd_step: Option<dsd_out::DsdStep>,
     /// A crossfade is under way: the end of the track before still sounds under this one.
     crossfading: bool,
+    /// The player's software volume is below 100 % (Android, a USB DAC with no volume of its
+    /// own): the samples are scaled by this many dB (below 0; −144 = silence), so nothing is
+    /// bit-perfect, whatever `signal.bit_perfect` says of the rest of the path. None at 100 %
+    /// and wherever there is no such volume.
+    volume_db: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -729,16 +738,35 @@ fn list_devices(search: Option<bool>) -> CmdResult<Vec<DeviceDto>> {
     Ok(outputs::outputs().map_err(err)?.iter().map(DeviceDto::from).collect())
 }
 
-/// An output's own volume, 0…100: a network player's, or (Android) a USB DAC's own while our
-/// USB driver plays on it. None for other outputs and those without one. Local outputs are
-/// never listed for this: the picker asks every second while it is open.
+#[derive(Serialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VolumeDto {
+    /// 0…100.
+    pub(crate) level: u32,
+    /// "device": the output's own volume. "software": the player's, for a USB DAC with none
+    /// of its own (below 100 the samples are scaled). "fixed": shown, but it can't be moved
+    /// (DSD as DoP to such a DAC plays at full level).
+    kind: &'static str,
+}
+
+/// An output's volume: a network player's, or (Android) that of a USB DAC our USB driver plays
+/// on: the DAC's own where it has one, else the player's software volume. None for other
+/// outputs. Local outputs are never listed for this: the picker asks every second while it is
+/// open.
 #[tauri::command(async)]
-fn output_volume(uid: String) -> Option<u32> {
+fn output_volume(uid: String) -> Option<VolumeDto> {
     if !hifi_engine::net::is_network_uid(&uid) {
-        return outputs::hardware_volume(&uid);
+        return outputs::output_volume(&uid).map(|v| VolumeDto {
+            level: v.percent,
+            kind: match v.kind {
+                outputs::VolumeKind::Device => "device",
+                outputs::VolumeKind::Software => "software",
+                outputs::VolumeKind::Fixed => "fixed",
+            },
+        });
     }
     match outputs::find(&uid).ok()?? {
-        Output::Network(t) if t.has_volume() => t.volume().ok(),
+        Output::Network(t) if t.has_volume() => t.volume().ok().map(|level| VolumeDto { level, kind: "device" }),
         _ => None,
     }
 }
@@ -746,7 +774,7 @@ fn output_volume(uid: String) -> Option<u32> {
 #[tauri::command(async)]
 fn set_output_volume(uid: String, volume: u32) {
     if !hifi_engine::net::is_network_uid(&uid) {
-        outputs::set_hardware_volume(&uid, volume);
+        outputs::set_output_volume(&uid, volume);
     } else if let Ok(Some(Output::Network(t))) = outputs::find(&uid) {
         let _ = t.set_volume(volume);
     }
@@ -1313,6 +1341,7 @@ impl StatusDto {
             filter_step,
             dsd_step,
             crossfading: false,
+            volume_db: None,
         }
     }
 }
@@ -1363,6 +1392,7 @@ fn status(state: State<'_, AppState>) -> StatusDto {
                 filter_step,
                 dsd_step,
                 crossfading: p.crossfading(),
+                volume_db: p.volume_db(),
             }
         }
         None => StatusDto::idle(queue_index, now_rev, advance_error, system_volume, filter_step, dsd_step),
