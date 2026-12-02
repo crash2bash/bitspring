@@ -13,10 +13,14 @@ struct BitSpringApp: App {
 
     init() {
         started = AppStart.start()
-        if case .ready(_, let backend?) = started {
+        if case .ready(let model, let backend) = started {
+            // Files Finder hands the app (Open With, a drop on the Dock icon, `open -a`).
+            AppDelegate.receive { model.handOver($0) }
             // Playback stops and the DAC goes back to the system when the app ends.
-            NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
-                backend.shutdown()
+            if let backend {
+                NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+                    backend.shutdown()
+                }
             }
         }
     }
@@ -34,12 +38,37 @@ struct BitSpringApp: App {
         .defaultSize(width: 1120, height: 740)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified(showsTitle: false))
+        .commands {
+            if case .ready(let model, _) = started { PlayerCommands(model: model) }
+        }
     }
 }
 
-/// One window: closing it quits the app, as the Tauri app does.
+/// One window: closing it quits the app, as the Tauri app does. Files Finder hands over go to
+/// the player (kept until it is there: they may come before the app has finished starting).
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    @MainActor private static var handler: (([URL]) -> Void)?
+    @MainActor private static var waiting: [URL] = []
+
+    @MainActor static func receive(_ handler: @escaping ([URL]) -> Void) {
+        self.handler = handler
+        if !waiting.isEmpty {
+            handler(waiting)
+            waiting = []
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated {
+            if let handler = Self.handler {
+                handler(urls)
+            } else {
+                Self.waiting += urls
+            }
+        }
     }
 }
