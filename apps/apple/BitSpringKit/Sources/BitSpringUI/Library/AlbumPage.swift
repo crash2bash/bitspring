@@ -9,6 +9,9 @@ struct AlbumPage: View {
     let album: Album
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    /// The page's own size: the cover leaves room for the tracks on a short screen (the folded
+    /// Duo, a phone on its side).
+    @State private var size = CGSize(width: 402, height: 800)
 
     var body: some View {
         let library = model.library
@@ -16,7 +19,7 @@ struct AlbumPage: View {
         let parts = discs(tracks)
         let starts = parts.indices.map { i in parts[..<i].reduce(0) { $0 + $1.tracks.count } }
         List {
-            AlbumHead(album: album)
+            AlbumHead(album: album, cover: max(120, min(300, size.width - 32, size.height * 0.4)).rounded(.down))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 12, trailing: 16))
@@ -38,12 +41,14 @@ struct AlbumPage: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 48)
+        .onGeometry({ $0.size }) { size = $0 }
     }
 }
 
 /// The album's head: cover, title and heart, artist, facts, format, and the three keys.
 private struct AlbumHead: View {
     let album: Album
+    let cover: CGFloat
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
@@ -51,11 +56,7 @@ private struct AlbumHead: View {
         let library = model.library
         let favorite = library.marks.isAlbumFavorite(album.id)
         VStack(spacing: 14) {
-            ViewThatFits(in: .horizontal) {
-                AlbumCover(album: album, side: 300, small: false, corner: 20)
-                AlbumCover(album: album, side: 240, small: false, corner: 18)
-                AlbumCover(album: album, side: 200, small: false, corner: 16)
-            }
+            AlbumCover(album: album, side: cover, small: false, corner: cover > 200 ? 20 : 14)
             .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
             .frame(maxWidth: .infinity)
             .padding(.bottom, 4)

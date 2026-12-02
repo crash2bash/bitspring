@@ -7,10 +7,14 @@ core); the two are kept side by side, type for type.
 - `BitSpringKit/`: the Swift package both apps are made of.
   - `BitSpringCore`: the Rust core through its C door (`crates/apple`).
   - `BitSpringModel`: what the screens know, without SwiftUI: the core's types, `PlayerApi`,
-    `PlayerStore` (queue, shuffle, repeat, polling, outputs), `UiSettings`
+    `PlayerStore` (queue, shuffle, repeat, polling, outputs), `LibraryStore` (the library's
+    status, albums and tracks, its lists worked out off the main actor: `LibraryQuery`),
+    `MarksStore` (hearts and stars), `UiSettings`
     (`ui-settings.json`, the web UI's keys), `Strings` (the shared translations), `Readout`
-    (the signal card in words), `FakeBackend` (a stand-in core with demo scenes).
-  - `BitSpringUI`: the shell, the Player, the sheets and Settings, shared by both apps.
+    (the signal card in words), `FakeBackend` and `FakeLibrary` (a stand-in core with demo
+    scenes and a dozen albums; a big made-up library for timing).
+  - `BitSpringUI`: the shell, the Player, the Library, the sheets and Settings, shared by both
+    apps.
 - `project.yml`: the two app targets for [xcodegen](https://github.com/yonaskolb/XcodeGen),
   `BitSpring-iOS` and `BitSpring-macOS`, each a few lines that start the core and show
   `RootView`. The generated `BitSpring.xcodeproj` is not committed.
@@ -54,11 +58,14 @@ where.
 
 | Argument | What it does |
 |---|---|
-| `-demo <scene>` | Starts on the stand-in core, which plays nothing and keeps settings in memory only. Scenes: `bitperfect` (192/24 FLAC to a USB DAC), `processed` (44.1/16 upsampled, with an equalizer), `dsd` (DSD128 as DoP), `lossy` (an MP3), `none` (nothing playing), `error` (the DAC unplugged mid-track), `advance` (the queue couldn't go on to the next track). |
+| `-demo <scene>` | Starts on the stand-in core, which plays nothing and keeps settings in memory only. Scenes: `bitperfect` (192/24 FLAC to a USB DAC), `processed` (44.1/16 upsampled, with an equalizer), `dsd` (DSD128 as DoP), `lossy` (an MP3), `none` (nothing playing), `error` (the DAC unplugged mid-track), `advance` (the queue couldn't go on to the next track), `empty` (nothing playing, an empty library), `scanning` (the library mid-scan). Every scene but `empty` has the same dozen albums in its library. |
 | `-tab <player\|library\|eq\|queue>` | With `-demo`: the tab to start on. |
 | `-face <cover\|signal\|lyrics>` | With `-demo`: the player's face. |
 | `-language <code>` | With `-demo`: the app's own language setting (`ru`, `ar`, ...). |
-| `-sheet <output\|enhancers\|settings>` | A sheet open at the start (with or without `-demo`). |
+| `-libview <albums\|artists\|tracks\|genres>`, `-search <text>` | With `-demo`: the library's section, and a search typed into it. |
+| `-album <title>` | That album's page open in the Library tab, once the library is in (with or without `-demo`). |
+| `-sheet <output\|enhancers\|settings\|folders>` | A sheet open at the start (with or without `-demo`). |
+| `-libraryFolder <path>` | Real core: that folder into the library (the Mac), unless it is there already. |
 | `-open <path>` | Real core: plays this file or folder at the start (repeatable: the queue, in order). On the Mac it needs `-output`. |
 | `-output <name>` | Real core: the output to play on, by its name or uid as the list has it; no such output, nothing is opened. |
 | `-AppleLanguages (ar)` | The system language for the app, as for any app. |
@@ -92,3 +99,13 @@ orientation: one column when tall and narrow, the display beside the keys when w
 (a phone on its side), and the display beside the keys and the queue when wide and tall (the
 unfolded Duo, a Mac window), with the content width capped. One layout changes shape
 (`AnyLayout`), so the face, a scrub in progress and an open sheet survive a resize.
+
+The library the same way (`LibraryLayout`): where the Library tab has room (at least 700 wide and
+500 high: the unfolded Duo, a Mac window) the lists sit on the leading side and the album open
+beside them, the gutter on the window's midline on the iPhone (`Midline`); elsewhere one column,
+the album pushed over the lists. The album open, the pages pushed, the search and the lists'
+settings live in `LibraryStore`, above every layout, so a fold or a resize keeps them; the lists
+stay the same views, so they keep their scroll.
+
+Test music for the library is digital silence: short FLAC files of `anullsrc`, tagged and with
+covers drawn by ffmpeg's test sources, never anyone's real music.
