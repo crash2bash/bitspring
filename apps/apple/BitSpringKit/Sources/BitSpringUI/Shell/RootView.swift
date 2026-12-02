@@ -17,6 +17,8 @@ extension EnvironmentValues {
 public struct RootView: View {
     @Bindable private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
+    /// The window's width, for layouts that must know where its middle is (the Duo's fold).
+    @State private var windowWidth: CGFloat = 0
 
     public init(model: AppModel) {
         self.model = model
@@ -27,6 +29,13 @@ public struct RootView: View {
         let strings = model.strings
         let store = model.store
         Shell()
+            .environment(\.windowWidth, windowWidth)
+            .background {
+                // The whole window, safe areas and all: its width.
+                Color.clear
+                    .ignoresSafeArea()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+            }
             .sheet(item: $model.sheet) { sheet in
                 SheetContent(sheet: sheet)
                     .environment(model)

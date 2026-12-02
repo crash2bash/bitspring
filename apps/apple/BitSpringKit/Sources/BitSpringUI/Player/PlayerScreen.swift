@@ -55,15 +55,24 @@ enum PlayerArrangement: Equatable {
 
 /// The Player tab: what plays, how it reaches the DAC, and the keys.
 struct PlayerScreen: View {
+    @Environment(\.windowWidth) private var windowWidth
+    @Environment(\.layoutDirection) private var direction
+
     var body: some View {
         GeometryReader { geo in
             let arrangement = PlayerArrangement(size: geo.size)
+            let split = arrangement == .wideTall ? midline(geo) : nil
             // One layout that changes shape, so the views in it (the face, a scrub in progress,
             // the queue's scroll) stay the same views when the arrangement changes.
             let layout = switch arrangement {
             case .tall: AnyLayout(VStackLayout(spacing: 14))
             case .wideShort: AnyLayout(HStackLayout(alignment: .center, spacing: 24))
-            case .wideTall: AnyLayout(HStackLayout(alignment: .top, spacing: 40))
+            case .wideTall:
+                if let split {
+                    AnyLayout(MidlineColumns(split: split, gap: 40, inset: 20, widest: [600, 480]))
+                } else {
+                    AnyLayout(HStackLayout(alignment: .top, spacing: 40))
+                }
             }
             layout {
                 DisplayColumn(arrangement: arrangement)
@@ -71,13 +80,69 @@ struct PlayerScreen: View {
                 ControlsColumn(arrangement: arrangement)
                     .frame(maxWidth: arrangement == .wideTall ? 480 : .infinity, maxHeight: arrangement == .tall ? nil : .infinity)
             }
-            .padding(.horizontal, arrangement == .tall ? 16 : 20)
+            .padding(.horizontal, split != nil ? 0 : arrangement == .tall ? 16 : 20)
             .padding(.top, arrangement == .tall ? 4 : 8)
             .padding(.bottom, arrangement == .tall ? 8 : 12)
-            .frame(maxWidth: PlayerArrangement.maxContentWidth)
+            .frame(maxWidth: split != nil ? .infinity : PlayerArrangement.maxContentWidth)
             .frame(width: geo.size.width, height: geo.size.height)
         }
     }
+
+    /// Wide and tall on the iPhone (the unfolded Duo), where the window may fold down its
+    /// middle: the gutter goes on the window's midline, so neither column lies across the fold
+    /// (the system's own rail on the trailing side would otherwise push it off centre). The
+    /// distance from this screen's leading edge to the window's midline, measured in the
+    /// window's coordinates; nil where the midline leaves too little room on either side. (The
+    /// Mac's window has a sidebar and no fold: its columns stay as they are.)
+    private func midline(_ geo: GeometryProxy) -> CGFloat? {
+        #if os(iOS)
+        guard windowWidth > 0 else { return nil }
+        let frame = geo.frame(in: .global)
+        let fromLeft = windowWidth / 2 - frame.minX
+        let fromLeading = direction == .leftToRight ? fromLeft : frame.width - fromLeft
+        let least = MidlineColumns.narrowest + 20 + 20
+        guard fromLeading >= least, frame.width - fromLeading >= least else { return nil }
+        return fromLeading
+        #else
+        return nil
+        #endif
+    }
+}
+
+/// Two columns either side of a gutter centred on `split` (from the leading edge): the first
+/// between the leading inset and the gutter, the second between the gutter and the trailing
+/// inset, each as wide as its side allows up to `widest`, centred on its side, at the top.
+struct MidlineColumns: Layout {
+    let split: CGFloat
+    let gap: CGFloat
+    let inset: CGFloat
+    let widest: [CGFloat]
+
+    /// The narrowest a column may get before the midline is given up.
+    static let narrowest: CGFloat = 280
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sides = [
+            (from: bounds.minX + inset, to: bounds.minX + split - gap / 2),
+            (from: bounds.minX + split + gap / 2, to: bounds.maxX - inset),
+        ]
+        for (i, subview) in subviews.prefix(2).enumerated() {
+            let side = sides[i]
+            let room = max(0, side.to - side.from)
+            let width = min(room, i < widest.count ? widest[i] : room)
+            let x = side.from + (room - width) / 2
+            subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// The width of the window the view is in (0: not measured yet), set by ``RootView``.
+    @Entry var windowWidth: CGFloat = 0
 }
 
 /// The faces (cover, signal, lyrics) and the one picked.
