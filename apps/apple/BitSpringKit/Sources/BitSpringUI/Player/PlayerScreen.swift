@@ -55,7 +55,6 @@ enum PlayerArrangement: Equatable {
 
 /// The Player tab: what plays, how it reaches the DAC, and the keys.
 struct PlayerScreen: View {
-    @Environment(\.windowWidth) private var windowWidth
     @Environment(\.layoutDirection) private var direction
 
     var body: some View {
@@ -89,16 +88,22 @@ struct PlayerScreen: View {
     }
 
     /// Wide and tall on the iPhone (the unfolded Duo), where the window may fold down its
-    /// middle: the gutter goes on the window's midline, so neither column lies across the fold
-    /// (the system's own rail on the trailing side would otherwise push it off centre). The
-    /// distance from this screen's leading edge to the window's midline, measured in the
-    /// window's coordinates; nil where the midline leaves too little room on either side. (The
-    /// Mac's window has a sidebar and no fold: its columns stay as they are.)
+    /// middle: the gutter goes on the window's midline, so neither column lies across the fold.
+    /// The system keeps a rail of its own on the far side there (the status bar and the tabs),
+    /// which reaches this screen as a safe-area inset: centring on the screen's own middle
+    /// would put the gutter half that inset away from the fold. So the window's width is this
+    /// screen's far edge in the window plus the inset beyond it (measuring a view that ignores
+    /// safe areas does not see past that rail). Returns the distance from this screen's leading
+    /// edge to the window's midline; nil where that leaves too little room on either side.
+    /// (The Mac's window has a sidebar and no fold: its columns stay as they are.)
     private func midline(_ geo: GeometryProxy) -> CGFloat? {
         #if os(iOS)
-        guard windowWidth > 0 else { return nil }
+        // `.global` is the window's space, in physical left and right whatever the language.
         let frame = geo.frame(in: .global)
-        let fromLeft = windowWidth / 2 - frame.minX
+        let insets = geo.safeAreaInsets
+        let beyond = direction == .leftToRight ? insets.trailing : insets.leading
+        let window = frame.maxX + beyond
+        let fromLeft = window / 2 - frame.minX
         let fromLeading = direction == .leftToRight ? fromLeft : frame.width - fromLeft
         let least = MidlineColumns.narrowest + 20 + 20
         guard fromLeading >= least, frame.width - fromLeading >= least else { return nil }
@@ -138,11 +143,6 @@ struct MidlineColumns: Layout {
             subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
         }
     }
-}
-
-extension EnvironmentValues {
-    /// The width of the window the view is in (0: not measured yet), set by ``RootView``.
-    @Entry var windowWidth: CGFloat = 0
 }
 
 /// The faces (cover, signal, lyrics) and the one picked.
