@@ -53,6 +53,12 @@ let nativeStrings: [String: String] = [
     "native.libPickAlbum": "Choose an album to see its tracks.",
     "native.libSortTracks": "Sort tracks",
     "native.libSortFilter": "Sort and filter",
+    // Settings: the licences page (the web UI has none) and what it says.
+    "native.licences": "Licences",
+    "native.licenceApp": "BitSpring is open source, under the MIT License.",
+    "native.licenceFonts": "The app's type is Barlow and Barlow Semi Condensed by the Barlow Project Authors, under the SIL Open Font License.",
+    // The Equalizer tab, opened from the headphone hint before the equalizer is built here.
+    "native.eqPickLater": "Correction profiles for {model} will be offered here once the equalizer is in this app.",
 ]
 
 /// A UI language with its dictionary: what the screens translate with.

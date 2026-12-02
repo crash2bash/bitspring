@@ -122,6 +122,52 @@ public struct PlayerApi: Sendable {
         try await backend.call("set_output_volume", SetVolume(uid: uid, volume: volume))
     }
 
+    /// A low tone on the left, then a high one on the right, on output `deviceUid`, at a rate
+    /// it runs at already, past every processing: answers the test's signal path.
+    public func channelTest(_ deviceUid: String) async throws -> Signal {
+        try await backend.call("channel_test", ["deviceUid": deviceUid])
+    }
+
+    // MARK: Volume levelling
+
+    public func loudnessStatus() async throws -> LoudnessStatus { try await backend.call("loudness_status") }
+
+    /// Measure every library track not measured yet, in the background (`start`), or stop.
+    public func loudnessAnalyze(_ start: Bool) async throws { try await backend.call("loudness_analyze", ["start": start]) }
+
+    /// Write what was measured into the library files' tags (ReplayGain), or stop doing so.
+    public func loudnessWriteTags(_ start: Bool) async throws { try await backend.call("loudness_write_tags", ["start": start]) }
+
+    // MARK: The equalizer, as far as the processing sheet needs it
+
+    public func eqState() async throws -> EqState { try await backend.call("eq_state") }
+
+    /// Take over an earlier version's one EQ for every output (done once; later calls do
+    /// nothing): it becomes the EQ of output `deviceUid`. Answers the state after it.
+    public func eqAdopt(_ deviceUid: String) async throws -> EqState {
+        let changed: EqChanged = try await backend.call("eq_adopt", ["deviceUid": deviceUid])
+        return changed.state
+    }
+
+    /// The headphones a Bluetooth output looks like, as the correction profiles name them; nil
+    /// when its name says nothing (or it isn't Bluetooth).
+    public func eqSuggest(name: String, transport: String) async throws -> String? {
+        try await backend.call("eq_suggest", ["name": name, "transport": transport])
+    }
+
+    // MARK: Settings
+
+    public func remoteStatus() async throws -> RemoteStatus { try await backend.call("remote_status") }
+    public func remoteEnable(_ enabled: Bool) async throws -> RemoteStatus { try await backend.call("remote_enable", ["enabled": enabled]) }
+    /// A new token: the old address stops working.
+    public func remoteNewAddress() async throws -> RemoteStatus { try await backend.call("remote_new_address") }
+
+    /// The crash reports of earlier runs, kept on this device; nil: none.
+    public func crashReport() async throws -> String? { try await backend.call("crash_report") }
+    public func crashDismiss() async throws { try await backend.call("crash_dismiss") }
+
+    public func updateCheck() async throws -> UpdateCheck { try await backend.call("update_check") }
+
     public func marks() async throws -> Marks { try await backend.call("marks") }
 
     private struct MarkFavorite: Encodable {

@@ -40,6 +40,9 @@ public final class PlayerStore {
     public private(set) var error: UiError?
     /// A track is being started (the play key waits).
     public private(set) var loading = false
+    /// The channel test plays (the output sheet's "Check left and right channels"): `now` is the
+    /// test, not a track; the keys that move through the queue wait for it to end.
+    public private(set) var testing = false
 
     // MARK: The queue
 
@@ -94,7 +97,7 @@ public final class PlayerStore {
     public var playing: Bool { status.active && !status.paused }
 
     /// The playing track can carry the listener's heart (a file, not a streaming track).
-    public var canMark: Bool { markable(now?.path) }
+    public var canMark: Bool { !testing && markable(now?.path) }
     public var isFavorite: Bool { canMark && marks.isFavorite(now!.path) }
 
     /// The track's length as the screens show it: the core's while it plays, else the track's own.
@@ -124,10 +127,47 @@ public final class PlayerStore {
 
     /// The impulse response loaded for the picked output.
     public private(set) var ir: IrInfo?
+
+    /// The picked output's name, as the list has it or as it was last seen (nil: not known
+    /// yet, or an output of an earlier version that never said its name: `enh.earlierOutput`).
+    public var dspDeviceName: String? {
+        if let d = devices.first(where: { $0.uid == selected }) { return d.name }
+        guard let e = dspByDevice[selectedKey] else { return nil }
+        return storedOutputName(key: selectedKey, name: e.name)
+    }
+
+    /// The other outputs with settings of their own, to copy from; `earlier` names one that
+    /// never said its name.
+    public func dspOthers(earlier: String) -> [DspSource] {
+        otherOutputs(dspByDevice, selectedKey: selectedKey, earlier: earlier)
+    }
+
+    // MARK: The equalizer's state, for the processing sheet and the headphone hint
+
+    /// The EQ state (presets, bindings), once read; nil until then or when it can't be read.
+    public private(set) var eqState: EqState?
+    /// The start-up adoption of an earlier version's EQ has run (the hint waits for it).
+    public private(set) var eqAdopted = false
+
+    /// The EQ preset that plays on the picked output (nil: EQ off there).
+    public var eqName: String? { eqState?.presetName(on: selectedKey) }
+
+    /// The output picked at launch, as saved: an earlier version's EQ belongs to it.
+    @ObservationIgnored private let launchDevice: String
+
+    /// The settings keys of the outputs the headphone hint is not to be offered for again.
+    public private(set) var eqHintDismissed: [String]
+    /// The core's answer for an output: the model to look the profiles up by, if any.
+    private var eqHintAnswer: (key: String, model: String?)?
+    @ObservationIgnored private var eqHintAsked = 0
     /// The filter (and the DSD output) an automatic step left on, until the listener picks one.
     public private(set) var filterStepped: FilterStepped?
     public private(set) var dsdStepped: DsdStepped?
 
+    /// Bumped when `set_dsp` answers a new signal path: a `now_playing` asked before it is older.
+    @ObservationIgnored private var signalSeq = 0
+    /// What plays is to be read again at the next poll, whatever the core's nowRev says.
+    @ObservationIgnored private var nowStale = false
     /// The settings of the picked output have been sent to the core since start-up.
     @ObservationIgnored private var dspPushed = false
     /// The core's last automatic steps taken over (their seq).
@@ -160,6 +200,10 @@ public final class PlayerStore {
         lastDop = dopDevices.contains(device)
         lastDopDevice = device
         dspByDevice = settings.decoded("dspByDevice", as: [String: DspEntry].self) ?? [:]
+        launchDevice = device
+        fades = settings.bool("fades", true)
+        crossfade = settings.double("crossfade", 0)
+        eqHintDismissed = settings.stringList("eqHintDismissed")
         // An update from a version with one set of settings for every output (`dsp`): they
         // belong to the output that was picked when they were made, connected now or not (a DAC
         // unplugged at the first start after the update must not lose them to the speakers
@@ -222,6 +266,8 @@ public final class PlayerStore {
             async let marks: Void = marks.load()
             // The devices first, so the picked output and whose settings to send are known.
             await refreshDevices()
+            // The EQ of an earlier version needs the device list too; nothing here waits for it.
+            Task { await loadEq() }
             if let s = try? await api.status() {
                 adoptFilterStep(s.filterStep)
                 adoptDsdStep(s.dsdStep)
@@ -314,7 +360,7 @@ public final class PlayerStore {
     }
 
     private var pollEvery: Duration {
-        loading || (status.active && (!status.paused || status.buffering)) ? Self.pollPlaying : Self.pollIdle
+        loading || testing || (status.active && (!status.paused || status.buffering)) ? Self.pollPlaying : Self.pollIdle
     }
 
     /// The state now (one at a time: asked for while one runs, another follows it at once).
@@ -336,6 +382,13 @@ public final class PlayerStore {
                     await refreshDevices()
                 }
                 lastOutputError = outputError
+                // The channel test is over: back to the queue's track, from its start.
+                if status.finished && testing {
+                    testing = false
+                    try? await api.stop()
+                    showNow(nil)
+                    if q.index >= 0 { await playIndexNow(q.index) }
+                }
             }
             polling = false
             if pollAgain {
@@ -365,12 +418,17 @@ public final class PlayerStore {
         statusAt = .now
         adoptFilterStep(s.filterStep)
         adoptDsdStep(s.dsdStep)
-        guard s.nowRev != knownRev, !loading else { return }
+        guard s.nowRev != knownRev || nowStale, !loading else { return }
         knownRev = s.nowRev
-        let n = try await api.nowPlaying()
+        nowStale = false
+        let seq = signalSeq
+        var n = try await api.nowPlaying()
+        // New processing answered while this was on its way: its signal is the newer one.
+        if seq != signalSeq, let cur = now, n?.path == cur.path { n?.signal = cur.signal }
         // The queue stopped at a track it couldn't open: nothing is loaded (the core still
-        // names the track before it), the player shows that track and why.
-        showNow(s.advanceError != nil && !s.active ? nil : n)
+        // names the track before it), the player shows that track and why. (The channel test
+        // is no track: it stays on show until it ends.)
+        if !testing { showNow(s.advanceError != nil && !s.active ? nil : n) }
         if let i = s.queueIndex { setIndex(i) }
         if let advance = s.advanceError { error = UiError(key: "err.play", name: advance.name, cause: advance.error) }
     }
@@ -395,6 +453,7 @@ public final class PlayerStore {
         guard q.paths.indices.contains(i), !selected.isEmpty else { return }
         let path = q.paths[i]
         loading = true
+        testing = false
         do {
             try await api.setQueue(q.paths, index: i, rev: knownRev)
             let n = try await api.playFile(path, deviceUid: selected, exclusive: exclusive, startAt: startAt, dop: dop, index: i, paused: paused)
@@ -831,11 +890,20 @@ public final class PlayerStore {
             if dspByDevice[key] != nil || next != .defaults { storeDsp(key, next) }
             // The impulse response shown is the picked output's (it may have changed meanwhile).
             if selectedKey == key { ir = res.convolution }
-            if let signal = res.signal, var n = now {
-                n.signal = signal
-                now = n
+            if let signal = res.signal, !testing {
+                signalSeq += 1
+                if var n = now {
+                    n.signal = signal
+                    now = n
+                } else {
+                    // The track isn't on show yet (the first poll is on its way): read it again.
+                    nowStale = true
+                }
             }
             if error?.key == "err.dsp" { error = nil }
+            // The track restarted with the new chain: its level and load at once, not at the
+            // next turn of the poll.
+            if res.signal != nil { pollNow() }
         } catch {
             self.error = UiError(key: "err.dsp", cause: engineError(error))
             // An unreadable impulse response shouldn't take the rest of the settings down with it.
@@ -883,7 +951,7 @@ public final class PlayerStore {
     /// The track restarted with a step's settings: show its new signal path.
     private func followSignal() {
         Task {
-            guard let n = (try? await api.nowPlaying()) ?? nil, var cur = now, n.path == cur.path else { return }
+            guard let n = (try? await api.nowPlaying()) ?? nil, var cur = now, !testing, n.path == cur.path else { return }
             cur.signal = n.signal
             now = cur
         }
@@ -891,10 +959,125 @@ public final class PlayerStore {
 
     // MARK: Playback settings
 
-    /// Pause, seek and stop fade over a few milliseconds instead of clicking.
+    /// Pause, seek and stop fade over a few milliseconds instead of clicking (`fades`).
+    public private(set) var fades: Bool
+    /// Tracks of different albums cross into each other over this many seconds; 0 = off
+    /// (`crossfade`).
+    public private(set) var crossfade: Double
+
     public func setFades(_ on: Bool) {
+        fades = on
         settings.put("fades", on)
         quietly { try await $0.setFades(on) }
+    }
+
+    public func setCrossfade(_ secs: Double) {
+        crossfade = secs
+        settings.put("crossfade", secs)
+        quietly { try await $0.setCrossfade(secs) }
+    }
+
+    // MARK: Processing, from the sheet
+
+    /// Copy another output's processing (not its EQ) to the picked one.
+    @discardableResult
+    public func copyDsp(from key: String) -> Task<Void, Never> {
+        guard let from = dspByDevice[key] else { return Task {} }
+        return Task { await applyDsp(from.settings) }
+    }
+
+    /// The channel test on the picked output: `title` and `subtitle` name it on the player
+    /// while it plays (3 seconds); then the queue's track plays again from its start.
+    @discardableResult
+    public func channelTest(title: String, subtitle: String) -> Task<Void, Never> {
+        Task {
+            guard !selected.isEmpty else { return }
+            do {
+                let signal = try await api.channelTest(selected)
+                testing = true
+                error = nil
+                now = NowPlaying(
+                    path: "", title: title, artist: subtitle, album: nil, year: nil, cover: nil,
+                    channels: 2, duration: 3, deviceName: deviceName, signal: signal, rev: knownRev
+                )
+            } catch {
+                self.error = UiError(key: "err.test", cause: engineError(error))
+            }
+            pollNow()
+        }
+    }
+
+    /// The app couldn't hand the core what was picked for processing (a picked impulse
+    /// response it couldn't copy): said as a refusal of the core's is.
+    public func failedToApply(_ message: String) {
+        error = UiError(key: "err.dsp", cause: EngineError(code: "other", message: message))
+    }
+
+    // MARK: Volume levelling
+
+    /// How much of the library has its loudness measured; nil when the core doesn't say.
+    public func loudnessStatus() async -> LoudnessStatus? {
+        try? await api.loudnessStatus()
+    }
+
+    /// Measure the library (or stop): answers how it stands then.
+    public func loudnessAnalyze(_ start: Bool) async -> LoudnessStatus? {
+        try? await api.loudnessAnalyze(start)
+        return await loudnessStatus()
+    }
+
+    /// Write the measured loudness into the files' tags (or stop): answers how it stands then.
+    public func loudnessWriteTags(_ start: Bool) async -> LoudnessStatus? {
+        try? await api.loudnessWriteTags(start)
+        return await loudnessStatus()
+    }
+
+    // MARK: The equalizer's state
+
+    /// An earlier version's EQ goes to the output picked at launch (on Android the saved uid says
+    /// nothing after a replug: there to the output picked now), then the state is read.
+    private func loadEq() async {
+        let uid = !launchDevice.isEmpty && !launchDevice.hasPrefix("android:") ? launchDevice : selected
+        if !uid.isEmpty, let adopted = try? await api.eqAdopt(uid) { eqState = adopted }
+        if let read = try? await api.eqState() { eqState = read }
+        eqAdopted = true
+    }
+
+    /// The EQ state read again (the equalizer changed it).
+    public func refreshEq() async {
+        if let read = try? await api.eqState() { eqState = read }
+    }
+
+    /// The picked output, when headphone profiles may be offered for it: in the list, on
+    /// Bluetooth, its EQ never set up there (no binding, nothing it last played) and not
+    /// declined. Only once the EQ state is in and adopted.
+    public var eqHintFor: Device? {
+        guard eqAdopted, let eq = eqState, let d = devices.first(where: { $0.uid == selected }), d.transport == "Bluetooth" else { return nil }
+        if eq.devices[d.key] != nil || eq.last[d.key] != nil || eqHintDismissed.contains(d.key) { return nil }
+        return d
+    }
+
+    /// What the notice offers: the model, while every condition holds, for the output asked about.
+    public var eqHint: String? {
+        guard let d = eqHintFor, let answer = eqHintAnswer, answer.key == d.key else { return nil }
+        return answer.model
+    }
+
+    /// Ask the core which headphones the picked output is (whenever ``eqHintFor`` changes). A
+    /// later question makes the earlier answer stale, whenever it comes.
+    public func askEqHint() async {
+        eqHintAsked += 1
+        let seq = eqHintAsked
+        guard let d = eqHintFor else { return }
+        let model = (try? await api.eqSuggest(name: d.name, transport: d.transport)) ?? nil
+        if seq == eqHintAsked { eqHintAnswer = (d.key, model) }
+    }
+
+    /// Not to offer headphone profiles for the output with settings key `key` again.
+    public func dismissEqHint(_ key: String) {
+        guard !eqHintDismissed.contains(key) else { return }
+        eqHintDismissed.append(key)
+        settings.put("eqHintDismissed", eqHintDismissed)
     }
 
     // MARK: The phone remote and the local API

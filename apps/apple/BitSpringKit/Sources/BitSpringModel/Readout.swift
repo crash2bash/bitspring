@@ -51,7 +51,8 @@ public struct Readout: Sendable, Hashable {
     public var rates: String?
 
     /// `playerError`: the player's own error (a track that didn't start), shown before the core's.
-    public init(now: NowPlaying?, status: Status, deviceName: String, playerError: String? = nil, strings s: Strings, platform: Platform = .current) {
+    /// `testing`: what plays is the channel test, not a track.
+    public init(now: NowPlaying?, status: Status, deviceName: String, playerError: String? = nil, testing: Bool = false, strings s: Strings, platform: Platform = .current) {
         let signal = now?.signal
         let format = now.flatMap { Format.formatOf($0.path) }
         let layout = signal.flatMap { $0.layout == "Stereo" ? nil : s.layoutName($0.layout) }
@@ -131,6 +132,8 @@ public struct Readout: Sendable, Hashable {
             (tone, lamp) = (.alarm, s.t("lamp.error"))
         } else if signal == nil {
             (tone, lamp) = (.off, s.t("lamp.noSignal"))
+        } else if testing {
+            (tone, lamp) = (.ok, s.t("test.title"))
         } else if clipping {
             (tone, lamp) = (.alarm, s.t("lamp.clipping"))
         } else if status.crossfading {
@@ -170,6 +173,8 @@ public struct Readout: Sendable, Hashable {
             verdict = error
         } else if signal == nil {
             verdict = s.t("verdict.empty")
+        } else if testing {
+            verdict = s.t("verdict.test")
         } else if status.crossfading {
             verdict = s.sentences(s.t("verdict.crossfade"), exact ? s.t("verdict.crossfadeAfter") : steady())
         } else {
@@ -177,7 +182,9 @@ public struct Readout: Sendable, Hashable {
         }
 
         if let signal {
-            if let dsdRate = signal.dsdRate {
+            if testing {
+                source = s.t("source.test")
+            } else if let dsdRate = signal.dsdRate {
                 let mhz = "\(s.num(Double(dsdRate) / 1e6, maxFraction: 2)) \(s.t("unit.mhz"))"
                 source = s.t("source.file", ["details": s.list(Format.dsdName(dsdRate), mhz, format, layout)])
             } else {
@@ -196,7 +203,7 @@ public struct Readout: Sendable, Hashable {
             let from = signal.dsdRate.map(Format.dsdName) ?? "\(s.khz(signal.sourceRate))/\(signal.sourceBits.map(String.init) ?? "?")"
             let to = dsdShown.map { "\($0) DoP" } ?? "\(s.khz(signal.deviceRate))/\(signal.dacBits.map(String.init) ?? "?")"
             let same = to == from || to == "\(from) DoP"
-            rates = [format, same ? to : "\(from) → \(to)"].compactMap { $0 }.joined(separator: " ")
+            rates = testing ? nil : [format, same ? to : "\(from) → \(to)"].compactMap { $0 }.joined(separator: " ")
         } else {
             source = s.t("source.waiting")
             chain = nil

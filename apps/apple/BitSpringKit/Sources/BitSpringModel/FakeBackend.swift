@@ -25,6 +25,49 @@ public enum DemoScene: String, CaseIterable, Sendable {
     case libraryEmpty = "empty"
     /// The library mid-scan: half of its albums found so far, the scan's progress showing.
     case scanning
+    /// The 44.1 kHz FLAC upsampled to 352.8 kHz through the long linear-phase filter (1M taps
+    /// on the Mac; a phone plays the 64k one), the processor's load showing.
+    case upsampled
+    /// PCM to DSD128 (DSD64 on the iPhone), stepped down to the 5th-order modulator by the core.
+    case dsdOut = "dsdout"
+    /// Volume levelling by album, the library's loudness mid-measurement.
+    case levelling
+    /// An impulse response loaded for convolution, crossfeed on.
+    case convolution
+    /// A crash report of an earlier run waiting to be read.
+    case crash
+    /// The phone remote on, with its address and code (the Mac's: a phone has none).
+    case remote
+    /// Bluetooth headphones picked that the correction profiles know: the headphone hint.
+    case headphones
+
+    /// The UI settings the scene starts with (the processing kept for the Q7), as the web UI
+    /// keeps them: what the screens then send to the stand-in, as to the core.
+    public func uiSettings(platform: Platform = .current) -> [String: JSONValue] {
+        var dsp = DspSettings()
+        switch self {
+        case .upsampled:
+            dsp.upsampleKhz = 384
+            dsp.upsampleFilter = "linear"
+            dsp.upsampleTaps = 1_048_576
+        case .dsdOut:
+            // The 7th order as chosen: the core's step to the 5th is taken over at the start.
+            dsp.dsdOut = 128
+            dsp.dsdOrder = 7
+        case .levelling:
+            dsp.level = "album"
+        case .convolution:
+            dsp.convolution = FakeBackend.irPath(platform)
+            dsp.crossfeed = "medium"
+        default:
+            return [:]
+        }
+        let entry = DspEntry(name: "FiiO Q7", settings: dsp)
+        guard let data = try? JSONEncoder().encode(["usb:fiio-q7": entry]),
+              let json = try? JSONDecoder().decode(JSONValue.self, from: data)
+        else { return [:] }
+        return ["dspByDevice": json]
+    }
 }
 
 /// A stand-in for the Rust core: one album on a FiiO Q7, with a clock that runs and meters that
@@ -73,6 +116,17 @@ public final class FakeBackend: Backend {
         var shelf: Shelf
         /// Library commands answered, for tests (`library_albums` fetches).
         var albumFetches = 0
+        /// Each output's processing as sent (by uid): what a track started there plays with.
+        var dsp: [String: DspSettings] = [:]
+        /// `set_fades` and `set_crossfade` as sent, in order, for tests.
+        var fadesSent: [Bool] = []
+        var crossfadeSent: [Double] = []
+        var loudness = LoudnessStatus()
+        var remote = RemoteStatus(enabled: false)
+        var crash: String?
+        var eq = EqState(perDevice: true)
+        /// The channel tests started, for tests.
+        var channelTests = 0
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -81,6 +135,7 @@ public final class FakeBackend: Backend {
     public let libraryRoot: String
     private let devices: [Device]
     private let tracks: [Track]
+    private let platform: Platform
 
     /// The queue the demo starts with: the whole album.
     public let sampleQueue: [String]
@@ -92,6 +147,7 @@ public final class FakeBackend: Backend {
     /// when left out.
     public init(scene: DemoScene = .bitPerfect, platform: Platform = .current, library: FakeLibrary? = nil) {
         self.scene = scene
+        self.platform = platform
         let q7 = Device(
             uid: "usb:fiio-q7", key: "usb:fiio-q7", name: "FiiO Q7", transport: "Usb", channels: 2,
             rates: [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000],
@@ -100,7 +156,10 @@ public final class FakeBackend: Backend {
         let builtIn = platform == .mac
             ? Device(uid: "builtin:speakers", key: "builtin:speakers", name: "MacBook Pro Speakers", transport: "BuiltIn", channels: 2, rates: [44100, 48000, 88200, 96000], nominalRate: 48000, isDefault: false, bitPerfectCapable: true)
             : Device(uid: "builtin:speaker", key: "builtin:speaker", name: "Speaker", transport: "BuiltIn", channels: 2, rates: [48000], nominalRate: 48000, isDefault: false, bitPerfectCapable: false)
-        devices = [q7, builtIn]
+        // Headphones the correction profiles know, picked (the hint's scene).
+        let airPods = Device(uid: "bt:airpods-pro", key: "bt:airpods-pro", name: "AirPods Pro", transport: "Bluetooth", channels: 2, rates: [48000], nominalRate: 48000, isDefault: true, bitPerfectCapable: false)
+        let outputs = scene == .headphones ? [airPods, Device(uid: q7.uid, key: q7.key, name: q7.name, transport: q7.transport, channels: 2, rates: q7.rates, nominalRate: q7.nominalRate, isDefault: false, bitPerfectCapable: true, maxDop: 256), builtIn] : [q7, builtIn]
+        devices = outputs
 
         var direct = Signal(sourceRate: 192000, sourceBits: 24, deviceRate: 192000, dacBits: 32, transport: "Usb", bitPerfect: true)
         direct.integerMode = true
@@ -158,8 +217,8 @@ public final class FakeBackend: Backend {
         var s = State(queue: paths, shelf: shelf)
         let start: Int
         switch scene {
-        case .bitPerfect, .error, .scanning: start = 0
-        case .processed: start = 1
+        case .bitPerfect, .error, .scanning, .crash, .remote, .headphones: start = 0
+        case .processed, .upsampled, .dsdOut, .levelling, .convolution: start = 1
         case .lossy, .advance: start = 2
         case .dsd: start = 4
         case .none, .libraryEmpty: start = 0
@@ -183,7 +242,30 @@ public final class FakeBackend: Backend {
         startIndex = idle ? -1 : start
         if idle { s.queue = [] }
         if !idle && scene != .advance {
-            s.now = Self.nowPlaying(tracks[start], device: q7, rev: s.rev)
+            s.now = Self.nowPlaying(tracks[start], device: outputs[0], rev: s.rev)
+        }
+        // The upsampled and DSD scenes play the album's 44.1 kHz FLAC as it is, before the screens
+        // send its processing (the Adagio's own upsampling and EQ are the `processed` scene's).
+        if [.upsampled, .dsdOut, .levelling, .convolution].contains(scene), var now = s.now {
+            now.signal = tracks[0].signal
+            now.signal.sourceRate = 44100
+            now.signal.sourceBits = 16
+            now.signal.deviceRate = 44100
+            s.now = now
+        }
+        if scene == .dsdOut {
+            // The processor couldn't keep up at the 7th order: the core took the 5th.
+            s.dsdStep = DsdStep(seq: 1, dsdOut: 128, order: 5, deviceKey: q7.key)
+        }
+        if scene == .levelling {
+            let total = s.shelf.library.tracks.count
+            s.loudness = LoudnessStatus(analysed: total * 2 / 5, tracks: total, running: [total * 2 / 5, total])
+        }
+        if scene == .remote {
+            s.remote = Self.remoteOn(token: Self.demoToken)
+        }
+        if scene == .crash {
+            s.crash = Self.demoCrash(platform)
         }
         state = OSAllocatedUnfairLock(initialState: s)
     }
@@ -193,6 +275,12 @@ public final class FakeBackend: Backend {
 
     /// Every `set_dsp` so far, in order: the output's uid and the settings, for tests.
     public var dspSent: [(uid: String, settings: DspSettings)] { state.withLock { $0.dspSent } }
+
+    /// `set_fades` and `set_crossfade` as sent, in order, for tests.
+    public var fadesSent: [Bool] { state.withLock { $0.fadesSent } }
+    public var crossfadeSent: [Double] { state.withLock { $0.crossfadeSent } }
+    /// The channel tests started, for tests.
+    public var channelTests: Int { state.withLock { $0.channelTests } }
 
     /// The core stepping down by itself (the processor couldn't keep up), for tests.
     public func stepDown(filter: FilterStep? = nil, dsd: DsdStep? = nil) {
@@ -305,6 +393,7 @@ public final class FakeBackend: Backend {
         let id = s.shelf.all.tracks.first { $0.path == t.path }?.albumId
         let cover = id.map { s.shelf.all.coverFile($0).map { URL(filePath: $0).absoluteString } } ?? Self.coverDataURL
         s.now = Self.nowPlaying(t, device: devices[0], rev: s.rev, cover: tracks.contains { $0.path == t.path } ? Self.coverDataURL : cover)
+        if let dsp = s.dsp[devices[0].uid] { s.now!.signal = processed(t.signal, dsp) }
         s.paused = paused
         s.error = nil
         s.advanceError = nil
@@ -330,7 +419,8 @@ public final class FakeBackend: Backend {
         st.position = min(position(s), s.now?.duration ?? 0)
         st.duration = s.now?.duration ?? 0
         st.paused = s.paused
-        st.finished = s.now != nil && s.paused && position(s) >= (s.now?.duration ?? 0)
+        // (The channel test, out of the queue, is finished when it ends.)
+        st.finished = s.now != nil && (s.paused || s.index == nil) && position(s) >= (s.now?.duration ?? 0)
         st.peakDb = s.now != nil && !s.paused ? -6 : nil
         st.queueIndex = s.index
         st.nowRev = s.rev
@@ -338,6 +428,13 @@ public final class FakeBackend: Backend {
         st.advanceError = s.advanceError
         st.filterStep = s.filterStep
         st.dsdStep = s.dsdStep
+        // A long filter or DSD output costs a share of one core.
+        if let sig = s.now?.signal, sig.upsampleFilter != nil || sig.dsdOut != nil {
+            st.load = sig.dsdOut != nil ? 0.46 : platform == .mac ? 0.31 : 0.083
+        }
+        if let sig = s.now?.signal, let db = sig.levelDb, let basis = sig.levelBasis {
+            st.level = Level(db: db, basis: basis, limited: false)
+        }
         return st
     }
 
@@ -442,10 +539,85 @@ public final class FakeBackend: Backend {
             s.marks.rev += 1
             return try json.encode(s.marks.rev)
         case "set_dsp":
-            let json = try JSONEncoder().encode(args)
-            let settings = try JSONDecoder().decode(DspSettings.self, from: json)
-            if case .string(let uid) = args["deviceUid"] { s.dspSent.append((uid, settings)) }
-            return Data(#"{"signal":null,"convolution":null}"#.utf8)
+            let settings = try JSONDecoder().decode(DspSettings.self, from: try JSONEncoder().encode(args))
+            guard case .string(let uid) = args["deviceUid"] else { throw CoreError.other("set_dsp: arguments") }
+            // An impulse response that can't be read: the core's refusal, nothing kept.
+            if let ir = settings.convolution, ir.lowercased().contains("broken") {
+                throw CoreError(json: Data(#"{"code":"irUnreadable","detail":"not a WAV, FLAC or AIFF file"}"#.utf8))
+            }
+            s.dspSent.append((uid, settings))
+            s.dsp[uid] = settings
+            // A track playing on that output continues with the new chain.
+            var answer = DspResult(signal: nil, convolution: nil)
+            if uid == devices[0].uid, var now = s.now, s.index != nil {
+                let base = track(now.path, s).signal
+                now.signal = processed(Self.sceneBase(base, scene: scene, path: now.path, tracks: tracks), settings)
+                s.now = now
+                answer.signal = now.signal
+                s.filterStep = nil
+                s.dsdStep = nil
+            }
+            answer.convolution = settings.convolution.map { IrInfo(name: URL(filePath: $0).lastPathComponent, channels: 2, rate: 48000, seconds: 0.5) }
+            return try json.encode(answer)
+        case "set_fades":
+            if case .bool(let on) = args["on"] { s.fadesSent.append(on) }
+            return Data("null".utf8)
+        case "set_crossfade":
+            if case .number(let secs) = args["secs"] { s.crossfadeSent.append(secs) }
+            return Data("null".utf8)
+        case "channel_test":
+            // A test tone at a rate the output runs at, past every processing.
+            s.channelTests += 1
+            var signal = tracks[0].signal
+            signal.sourceRate = Int(devices[0].nominalRate)
+            signal.sourceBits = 24
+            signal.deviceRate = devices[0].nominalRate
+            // Three seconds of it, out of the queue; then it is finished.
+            s.index = nil
+            s.rev += 1
+            s.now = NowPlaying(path: "", title: "Test", artist: nil, album: nil, year: nil, cover: nil, channels: 2, duration: 3, deviceName: devices[0].name, signal: signal, rev: s.rev)
+            s.paused = false
+            setPosition(0, &s)
+            return try json.encode(signal)
+        case "loudness_status":
+            return try json.encode(s.loudness)
+        case "loudness_analyze":
+            if case .bool(let start) = args["start"] {
+                let total = s.shelf.library.tracks.count
+                s.loudness.tracks = total
+                s.loudness.running = start && s.loudness.analysed < total ? [s.loudness.analysed, total] : nil
+            }
+            return Data("null".utf8)
+        case "loudness_write_tags":
+            if case .bool(let start) = args["start"], start {
+                s.loudness.tagged = [s.loudness.untagged, 0]
+                s.loudness.untagged = 0
+            }
+            return Data("null".utf8)
+        case "eq_state":
+            return try json.encode(s.eq)
+        case "eq_adopt":
+            return try json.encode(["state": s.eq])
+        case "eq_suggest":
+            guard case .string(let name) = args["name"], case .string(let transport) = args["transport"] else { throw CoreError.other("eq_suggest: arguments") }
+            return try json.encode(transport == "Bluetooth" && name.contains("AirPods Pro") ? "AirPods Pro" : nil)
+        case "remote_status":
+            return try json.encode(s.remote)
+        case "remote_enable":
+            guard case .bool(let on) = args["enabled"] else { throw CoreError.other("remote_enable: arguments") }
+            s.remote = on ? Self.remoteOn(token: Self.demoToken) : RemoteStatus(enabled: false)
+            return try json.encode(s.remote)
+        case "remote_new_address":
+            s.remote = s.remote.enabled ? Self.remoteOn(token: String(Self.demoToken.reversed())) : s.remote
+            return try json.encode(s.remote)
+        case "crash_report":
+            return try json.encode(s.crash)
+        case "crash_dismiss":
+            s.crash = nil
+            return Data("null".utf8)
+        case "update_check":
+            // As every App Store build: no updater.
+            return try json.encode(UpdateCheck(enabled: false, current: "0.26.1", update: nil))
         case "expand_paths":
             guard case .array(let items) = args["paths"] else { throw CoreError.other("expand_paths: arguments") }
             let paths = items.compactMap { if case .string(let p) = $0 { p } else { nil } }
@@ -454,7 +626,7 @@ public final class FakeBackend: Backend {
             // (Kept where they are: the stand-in has no music folder.)
             return try json.encode(args["paths"] ?? .array([]))
         // Taken and forgotten: the stand-in has no output volume.
-        case "set_fades", "set_crossfade", "output_volume", "set_output_volume":
+        case "output_volume", "set_output_volume":
             return Data("null".utf8)
         case "library_status":
             return try json.encode(s.shelf.status)
@@ -520,6 +692,93 @@ public final class FakeBackend: Backend {
             if !children.contains(child) { children.append(child) }
         }
         return children.sorted().map(entry)
+    }
+
+    /// The signal `base` takes with `dsp` on the Q7, as the core would play it: upsampled to the
+    /// highest rate of the source's family up to the one asked for, PCM to DSD, crossfeed,
+    /// convolution, levelling, the lossy corrections. Bit-perfect only while none of them runs.
+    private func processed(_ base: Signal, _ dsp: DspSettings) -> Signal {
+        var sig = base
+        let pcm = base.dsdRate == nil
+        let phone = platform == .iPhone
+        func filter() {
+            sig.upsampleFilter = dsp.upsampleFilter
+            sig.upsampleTaps = dsp.upsampleFilter == "linear" || dsp.upsampleFilter == "minimum" ? (phone ? 65536 : dsp.upsampleTaps) : nil
+        }
+        if pcm, let khz = dsp.upsampleKhz, dsp.dsdOut == nil {
+            let family = base.sourceRate % 44100 == 0 ? 44100 : 48000
+            if let best = devices[0].rates.filter({ Int($0) % family == 0 && $0 <= khz * 1000 }).max(), best > Double(base.sourceRate) {
+                sig.deviceRate = best
+                sig.resampled = true
+                filter()
+            }
+        }
+        if pcm, let out = dsp.dsdOut {
+            let rate = phone ? 64 : out
+            sig.dsdOut = rate
+            sig.dsdOutOrder = dsp.dsdOrder
+            sig.deviceRate = 44100 * Double(rate) / 16
+            sig.dacBits = 24
+            sig.resampled = true
+            filter()
+        }
+        sig.crossfeed = dsp.crossfeed
+        sig.convolution = dsp.convolution.map { URL(filePath: $0).lastPathComponent }
+        if let level = dsp.level {
+            sig.levelDb = level == "album" ? -4.1 : -5.3
+            sig.levelBasis = level
+        } else {
+            sig.levelDb = nil
+            sig.levelBasis = nil
+        }
+        if base.sourceLossy {
+            sig.headroomDb = dsp.headroom ? -0.6 : nil
+            sig.headroomMeasured = dsp.headroom
+            sig.restoreFromHz = dsp.restoreHighs ? 16000 : nil
+        }
+        let reshaped = sig.resampled || sig.dsdOut != nil || sig.crossfeed != nil || sig.convolution != nil || sig.levelDb != nil || sig.eq != nil
+        sig.bitPerfect = base.bitPerfect && !reshaped
+        return sig
+    }
+
+    /// The signal a scene's track starts from: the processing scenes play the 44.1 kHz Adagio
+    /// untouched until their settings arrive.
+    private static func sceneBase(_ base: Signal, scene: DemoScene, path: String, tracks: [Track]) -> Signal {
+        guard [.upsampled, .dsdOut, .levelling, .convolution].contains(scene), path == tracks[1].path else { return base }
+        var sig = tracks[0].signal
+        sig.sourceRate = 44100
+        sig.sourceBits = 16
+        sig.deviceRate = 44100
+        return sig
+    }
+
+    /// Where the demo's impulse response is.
+    static func irPath(_ platform: Platform) -> String {
+        platform == .mac ? "/Users/listener/REW/Room correction 48k.wav" : "/var/mobile/Library/Application Support/Impulse responses/Room correction 48k.wav"
+    }
+
+    static let demoToken = "3f9c2a7be41d08c65a1f7e2d9b0c4a83"
+
+    /// The remote on, at an address on a home network.
+    static func remoteOn(token: String) -> RemoteStatus {
+        let url = "http://192.168.1.20:48173/?t=\(token)"
+        return RemoteStatus(enabled: true, url: url, qr: QrCode.svg(for: url))
+    }
+
+    /// A report as crash.rs writes one: the version, the system, the error and where.
+    static func demoCrash(_ platform: Platform) -> String {
+        let system = platform == .mac ? "macOS 26.2, aarch64" : "iOS 26.2, aarch64"
+        return """
+        BitSpring 0.26.1 — error report
+        Time: 2026-12-02 21:14 UTC
+        System: \(system)
+        Thread: queue
+        Error: attempt to subtract with overflow
+        Where: engine/src/playback.rs:1184
+        Backtrace:
+          hifi_engine::playback::Playback::queue_next
+          hifi_engine::playback::Playback::run
+        """
     }
 
     /// `expand_paths` as the core does it: folders walked in path order (hidden ones left out),
