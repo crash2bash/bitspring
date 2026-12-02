@@ -13,6 +13,9 @@ struct BitSpringApp: App {
 
     init() {
         started = AppStart.start()
+        #if DEBUG
+        if let prefix = UserDefaults.standard.string(forKey: "snapshot") { WindowSnapshot.start(to: prefix) }
+        #endif
         if case .ready(let model, let backend) = started {
             // Files Finder hands the app (Open With, a drop on the Dock icon, `open -a`).
             AppDelegate.receive { model.handOver($0) }
