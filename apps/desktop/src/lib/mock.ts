@@ -291,7 +291,8 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
       return { enabled: mockRemote, url: mockRemote ? url : null, qr: mockRemote ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 21 21"><rect width="21" height="21" fill="#fff"/><path d="M1 1h7v7H1zM13 1h7v7h-7zM1 13h7v7H1z" fill="#000"/></svg>' : null, error: null } as T;
     }
     case "output_volume":
-      return (mockVolume as unknown) as T;
+      // Network players, and the USB DAC (its own volume, as on Android with our driver).
+      return ((devices.find((d) => d.uid === args.uid)?.network || args.uid === "q7" ? mockVolume : null) as unknown) as T;
     case "set_output_volume":
       mockVolume = Number(args.volume);
       return undefined as T;

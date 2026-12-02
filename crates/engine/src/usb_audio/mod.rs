@@ -16,6 +16,9 @@
 //!   the DAC's feedback, so the long-run rate is exactly right.
 //! - [`pack`]: choosing the stream format for a track, and the engine sample format that
 //!   writes it on the wire.
+//! - [`volume`]: the DAC's own volume (a feature unit's), which leaves the samples untouched:
+//!   which control, and the percent scale over its range. Its handle on a DAC builds with
+//!   [`stream`].
 //!
 //! On Linux and Android two more parts do the I/O (the tests build them everywhere, against a
 //! fake device):
@@ -37,6 +40,7 @@ pub mod pacing;
 pub mod requests;
 #[cfg(any(target_os = "android", target_os = "linux", test))]
 pub mod stream;
+pub mod volume;
 #[cfg(any(target_os = "android", target_os = "linux", test))]
 pub mod usbfs;
 
@@ -49,11 +53,13 @@ pub use descriptors::{
     Access, AltRates, AudioFunction, ClockKind, ClockNode, ClockSource, DataEndpoint, FeatureControls, FeatureUnit,
     FeedbackEndpoint, FormatKind, StreamAlt, SyncType, UacVersion, UsbAudioDevice, parse,
 };
-pub use pack::{Want, choose_alt};
+pub use pack::{Feedback, Want, choose_alt};
 pub use pacing::{FeedbackDecoder, Pacer, nominal_q16};
 pub use requests::{ControlRequest, Data, FreqRange, VolumeRange};
 #[cfg(any(target_os = "android", target_os = "linux", test))]
-pub use stream::{Feedback, OnError, Render, StreamInfo, StreamStats, Transport, UsbDac, UsbStream};
+pub use stream::{Fill, OnError, Render, StreamInfo, StreamStats, Transport, UsbDac, UsbStream};
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+pub use volume::Volume;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub use usbfs::Usbfs;
 
@@ -115,6 +121,14 @@ pub enum UsbAudioError {
     Stalled,
     /// A stream is already playing on this device.
     AlreadyStreaming,
+    /// The stream was killed under us while the device stayed there: the host controller
+    /// flushed its transfers (the phone went to sleep, or the port was reset). The DAC has to
+    /// be opened again before it plays: the kernel may have bound its own driver again and the
+    /// DAC may have lost its rate.
+    Interrupted,
+    /// Every stereo PCM alt setting is asynchronous without a feedback endpoint (implicit
+    /// feedback), which this driver doesn't run yet.
+    ImplicitFeedback,
     /// An operation on the device failed with this (Linux) errno.
     Io { op: &'static str, errno: i32 },
 }
@@ -143,6 +157,8 @@ impl fmt::Display for UsbAudioError {
             RateNotAccepted { rate, got: None } => write!(f, "the DAC's clock didn't lock at {rate} Hz"),
             Stalled => write!(f, "the USB DAC stopped taking audio"),
             AlreadyStreaming => write!(f, "the USB DAC is already playing"),
+            Interrupted => write!(f, "the USB connection to the DAC was interrupted"),
+            ImplicitFeedback => write!(f, "the DAC needs implicit feedback, which this driver doesn't do yet"),
             Io { op, errno } => write!(f, "{op}: {}", errno_text(*errno)),
         }
     }

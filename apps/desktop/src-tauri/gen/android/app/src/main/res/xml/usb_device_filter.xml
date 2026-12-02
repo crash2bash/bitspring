@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The USB devices MainActivity's USB_DEVICE_ATTACHED filter takes (AndroidManifest.xml): those
+     with an audio streaming interface (class 1 = audio, subclass 2 = streaming). Android matches
+     class and subclass against the device's interfaces too, not only its device descriptor,
+     which for USB audio is usually 0 ("see the interfaces"). -->
+<resources>
+    <usb-device class="1" subclass="2" />
+</resources>

@@ -101,6 +101,9 @@ type Ptr = *mut c_void;
 pub const USBDEVFS_CONTROL: u32 = control_code::<Ptr>();
 /// `_IOR('U', 4, struct usbdevfs_setinterface)`
 pub const USBDEVFS_SETINTERFACE: u32 = ioc(IOC_READ, 4, size_of::<SetInterface>());
+/// `_IOW('U', 8, struct usbdevfs_getdriver)`: the name of the driver bound to an interface
+/// (ENODATA when none is).
+pub const USBDEVFS_GETDRIVER: u32 = ioc(IOC_WRITE, 8, size_of::<GetDriver>());
 /// `_IOR('U', 10, struct usbdevfs_urb)`
 pub const USBDEVFS_SUBMITURB: u32 = submiturb_code::<Ptr>();
 /// `_IO('U', 11)`: the argument is the URB's address itself.
@@ -168,6 +171,15 @@ pub type CtrlTransfer = CtrlTransferOf<Ptr>;
 pub struct SetInterface {
     pub interface: u32,
     pub alt_setting: u32,
+}
+
+/// `struct usbdevfs_getdriver`: the driver name is `USBDEVFS_MAXDRIVERNAME + 1` = 256 bytes,
+/// NUL-terminated; 260 bytes in all.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct GetDriver {
+    pub interface: u32,
+    pub driver: [u8; 256],
 }
 
 /// `struct usbdevfs_ioctl`: 16 bytes on 64-bit, 12 on 32-bit.
@@ -557,6 +569,20 @@ mod sys {
             self.driver_ioctl(interface, USBDEVFS_CONNECT).map(|_| ()).map_err(|e| io_error("reattaching the kernel driver", e))
         }
 
+        /// `USBDEVFS_GETDRIVER`. usbfs answers ENODATA both for an interface without a driver
+        /// and for one that doesn't exist; a program's claim reads as "usbfs".
+        fn kernel_driver(&self, interface: u8) -> Result<Option<String>, UsbAudioError> {
+            let mut g = GetDriver { interface: u32::from(interface), driver: [0; 256] };
+            match self.ioctl(USBDEVFS_GETDRIVER, &mut g) {
+                Ok(_) => {
+                    let end = g.driver.iter().position(|&b| b == 0).unwrap_or(g.driver.len());
+                    Ok(Some(String::from_utf8_lossy(&g.driver[..end]).into_owned()))
+                }
+                Err(errno::ENODATA) => Ok(None),
+                Err(e) => Err(io_error("asking for an interface's driver", e)),
+            }
+        }
+
         fn set_interface(&self, interface: u8, alt_setting: u8) -> Result<(), UsbAudioError> {
             let mut s = SetInterface { interface: u32::from(interface), alt_setting: u32::from(alt_setting) };
             self.ioctl(USBDEVFS_SETINTERFACE, &mut s).map(|_| ()).map_err(|e| io_error("selecting an alt setting", e))
@@ -646,6 +672,7 @@ mod tests {
         assert_eq!(size_of::<IoctlOf<Ptr32>>(), 12);
         assert_eq!(size_of::<SetInterface>(), 8);
         assert_eq!(size_of::<DisconnectClaim>(), 264);
+        assert_eq!(size_of::<GetDriver>(), 260);
         // The host's own pointers give one of the two.
         assert_eq!(size_of::<Urb>(), if cfg!(target_pointer_width = "64") { 56 } else { 44 });
     }
@@ -665,6 +692,7 @@ mod tests {
         assert_eq!(ioctl_code::<Ptr32>(), 0xC00C_5512);
         // Pointer-free ones are the same on both.
         assert_eq!(USBDEVFS_SETINTERFACE, 0x8008_5504);
+        assert_eq!(USBDEVFS_GETDRIVER, 0x4104_5508);
         assert_eq!(USBDEVFS_DISCARDURB, 0x550B);
         assert_eq!(USBDEVFS_CLAIMINTERFACE, 0x8004_550F);
         assert_eq!(USBDEVFS_RELEASEINTERFACE, 0x8004_5510);
