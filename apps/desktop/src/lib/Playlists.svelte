@@ -1,13 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
-    api, errorText, inTauri, isAndroid, isIOS, longDuration, serviceOf, SERVICE_NAME,
+    api, clock, coverUrl, errorText, inTauri, isAndroid, isIOS, longDuration, serviceOf, SERVICE_NAME,
     type Imported, type LibTrack, type PlaylistDetail, type PlaylistEntry, type PlaylistSummary, type Service, type SmartRules, type StreamingStatus,
   } from "./api";
   import { remember } from "./labels.svelte";
   import { list, sentences, t, tn } from "./i18n.svelte";
   import TrackTable from "./TrackTable.svelte";
   import SmartEditor from "./SmartEditor.svelte";
+  import { phoneLayout } from "./sheet";
 
   let {
     tracks,
@@ -45,6 +46,13 @@
   let smartEdit = $state<{ id: string | null; name: string; rules: SmartRules | null } | null>(null);
 
   const phone = isIOS || isAndroid;
+  /** A phone-sized window: the entries as a list that says whose and from which album each one
+   *  is (the table had room only for the title there), with moving and removing behind "Edit". */
+  let narrow = $state(phoneLayout?.matches ?? false);
+  /** The phone list's edit mode: each entry gets its remove and move buttons. */
+  let editing = $state(false);
+  /** The entry just removed, until it is put back or another change is made. */
+  let undo = $state<{ id: string; at: number; entry: PlaylistEntry; title: string } | null>(null);
   const byPath = $derived(new Map(tracks.map((t) => [t.path, t])));
 
   async function refresh(keep = selected) {
@@ -55,12 +63,17 @@
 
   onMount(() => {
     refresh();
+    const follow = () => (narrow = phoneLayout?.matches ?? false);
+    phoneLayout?.addEventListener("change", follow);
+    return () => phoneLayout?.removeEventListener("change", follow);
   });
 
   async function select(id: string) {
     selected = id;
     renaming = false;
     exportOpen = false;
+    editing = false;
+    undo = null;
     detail = await api.playlist(id);
   }
 
@@ -122,7 +135,25 @@
 
   async function removeEntry(i: number) {
     if (!detail) return;
-    await save(detail.entries.map(strip).filter((_, k) => k !== i));
+    const list = detail.entries.map(strip);
+    const [gone] = list.splice(i, 1);
+    undo = { id: detail.id, at: i, entry: gone, title: gone.title };
+    await save(list);
+  }
+
+  /** Puts the entry just removed back where it was. */
+  async function putBack() {
+    const u = undo;
+    undo = null;
+    if (!u || !detail || detail.id !== u.id) return;
+    const list = detail.entries.map(strip);
+    list.splice(Math.min(u.at, list.length), 0, u.entry);
+    await save(list);
+  }
+
+  /** Whose the entry is and from which album, as far as known. */
+  function byline(r: Row): string {
+    return [r.artist, r.album].filter(Boolean).join(" — ");
   }
 
   async function create() {
@@ -337,11 +368,51 @@
           {#if detail.smart}
             <button class="ghost" onclick={() => (smartEdit = { id: detail!.id, name: detail!.name, rules: detail!.smart })}>{t("sp.edit")}</button>
           {/if}
+          {#if narrow && !detail.smart && detail.entries.length}
+            <button class="ghost" class:on={editing} aria-pressed={editing} onclick={() => (editing = !editing)}>{editing ? t("pl.editDone") : t("pl.edit")}</button>
+          {/if}
           <button class="link danger" onclick={remove}>{confirmDelete ? t("pl.deleteConfirm") : t("pl.delete")}</button>
         </div>
       </header>
 
-      {#if detail.entries.length}
+      {#if undo && undo.id === detail.id}
+        <p class="note undo" role="status">{t("pl.removed", { title: undo.title })} <button class="link" onclick={putBack}>{t("pl.undo")}</button></p>
+      {/if}
+
+      {#if detail.entries.length && narrow}
+        <ol class="plist" class:editing aria-label={detail.name}>
+          {#each rows as r (r.entry)}
+            <li class:current={r.path === currentPath} class:off={!r.available}>
+              {#if editing}
+                <button class="rm" onclick={() => removeEntry(r.entry)} aria-label={t("pl.removeEntry", { title: r.title })} title={t("pl.removeEntry", { title: r.title })}>
+                  <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="10" fill="currentColor" /><path d="M6.5 11h9" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" /></svg>
+                </button>
+              {/if}
+              <button class="pick" disabled={editing || !r.available} onclick={() => play(r.entry)} aria-label={r.path === currentPath ? `${t("common.playing")}: ${r.title}` : t("track.play", { title: r.title })}>
+                <span class="art" aria-hidden="true">
+                  {#if r.hasCover && r.albumId}<img src={coverUrl(r.albumId, true)} alt="" loading="lazy" decoding="async" />{:else}<svg width="16" height="16" viewBox="0 0 16 16"><path d="M6 12.5V3.5l7-1.5v9" fill="none" stroke="currentColor" stroke-width="1.3" /><circle cx="4.5" cy="12.5" r="1.8" fill="currentColor" /><circle cx="11.5" cy="11" r="1.8" fill="currentColor" /></svg>{/if}
+                  {#if r.path === currentPath}<span class="now"><svg width="12" height="12" viewBox="0 0 10 10"><path d="M2 1v8l7-4z" fill="currentColor" /></svg></span>{/if}
+                </span>
+                <span class="words">
+                  <span class="ttl">{r.title}</span>
+                  {#if byline(r)}<span class="by">{byline(r)}</span>{/if}
+                </span>
+                {#if !editing && r.duration > 0}<span class="len num">{clock(r.duration)}</span>{/if}
+              </button>
+              {#if editing}
+                <span class="order">
+                  <button onclick={() => move(r.entry, -1)} disabled={r.entry === 0 || !!query} aria-label={t("pl.up")} title={t("pl.up")}>
+                    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 9l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                  </button>
+                  <button onclick={() => move(r.entry, 1)} disabled={r.entry === detail!.entries.length - 1 || !!query} aria-label={t("pl.down")} title={t("pl.down")}>
+                    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                  </button>
+                </span>
+              {/if}
+            </li>
+          {/each}
+        </ol>
+      {:else if detail.entries.length}
         <TrackTable
           tracks={rows}
           {currentPath}
@@ -657,6 +728,135 @@
   }
   .empty p:not(.empty-title) {
     color: var(--mist);
+  }
+
+  .ghost.on {
+    background: var(--porcelain);
+    border-color: var(--porcelain);
+    color: var(--ink);
+  }
+  .undo {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .undo .link {
+    color: var(--porcelain);
+    font-weight: 600;
+  }
+
+  /* --- the phone list: cover, title, whose and which album; edit mode for the order --- */
+  .plist {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .plist li {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid rgba(43, 65, 76, 0.5);
+  }
+  .pick {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-block: 9px;
+    text-align: start;
+  }
+  .pick:disabled {
+    cursor: default;
+  }
+  .art {
+    position: relative;
+    flex: none;
+    width: 46px;
+    height: 46px;
+    border-radius: var(--r-sm);
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    background: var(--slate-700);
+    color: var(--mist-dim);
+  }
+  .art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  /* the entry that plays: its cover darkened under the play mark, its title in the signal's colour */
+  .now {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: rgba(18, 29, 35, 0.6);
+    color: var(--live);
+  }
+  .words {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ttl,
+  .by {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ttl {
+    font-size: var(--t-md);
+    font-weight: 500;
+    color: var(--porcelain);
+  }
+  .by {
+    font-size: var(--t-sm);
+    color: var(--mist);
+  }
+  .len {
+    flex: none;
+    font-size: var(--t-sm);
+    color: var(--mist);
+  }
+  .current .ttl {
+    color: var(--live);
+  }
+  .off .ttl,
+  .off .by,
+  .off .len {
+    color: var(--mist-dim);
+  }
+  .rm {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin-inline-start: -10px;
+    color: var(--alarm);
+  }
+  .order {
+    flex: none;
+    display: flex;
+  }
+  .order button {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 44px;
+    color: var(--mist);
+  }
+  .order button:disabled {
+    opacity: 0.3;
+  }
+  .plist button:focus-visible {
+    outline: 2px solid var(--porcelain);
+    outline-offset: -2px;
+    border-radius: var(--r-md);
   }
 
   @media (max-width: 700px), (max-height: 500px) {
