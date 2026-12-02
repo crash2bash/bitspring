@@ -257,7 +257,9 @@
     if (inSettings) return backCloses(() => (screen = behindSettings));
   });
   /** Pause, seek and stop fade over a few milliseconds instead of clicking. */
-  let fades = $state<boolean>(load("fades", true));
+  // Off unless the user turns them on (0.26.2; they were on by default before, and only a
+  // choice made in Settings was ever saved, so whoever chose keeps it).
+  let fades = $state<boolean>(load("fades", false));
   function setFades(on: boolean) {
     fades = on;
     save("fades", on);
@@ -905,7 +907,7 @@
       dspPushed = true;
     })();
     refreshStreaming();
-    if (!untrack(() => fades)) api.setFades(false).catch(() => {});
+    if (untrack(() => fades)) api.setFades(true).catch(() => {});
     if (untrack(() => crossfade) > 0) api.setCrossfade(untrack(() => crossfade)).catch(() => {});
     loadRemote();
     loadMarks();
@@ -2553,6 +2555,10 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      /* room inside the clip for the tails of g, y, p, у, д (WebKit on the iPhone cut them off
+         at a line height of 1.05), taken back outside so nothing moves */
+      padding-block: 0.12em;
+      margin-block: -0.12em;
     }
     .np-title .sub {
       margin: 2px 0 0;
