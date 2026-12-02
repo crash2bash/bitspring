@@ -95,6 +95,39 @@ func firstEvent(named name: String, in stream: AsyncStream<CoreEvent>, within se
         #expect(cover == nil)
     }
 
+    /// What Settings and the processing sheet read of the core, as api.ts has it. (The remote
+    /// opens a port on this Mac for a moment, and closes it; nothing plays.)
+    @Test func settingsAnswers() async throws {
+        let core = await Core.backend
+        struct Remote: Decodable { let enabled: Bool; let url: String?; let qr: String?; let error: String? }
+        struct Update: Decodable { let enabled: Bool; let current: String }
+        struct Loudness: Decodable { let analysed: Int; let tracks: Int; let running: [Int]?; let untagged: Int }
+        // The native build has no updater: nothing about updates shows.
+        let update: Update = try await core.call("update_check")
+        #expect(!update.enabled && update.current == "9.8.7")
+        let crash: String? = try await core.call("crash_report")
+        #expect(crash == nil)
+        let loudness: Loudness = try await core.call("loudness_status")
+        #expect(loudness.tracks == 0 && loudness.running == nil)
+        let off: Remote = try await core.call("remote_status")
+        #expect(!off.enabled && off.url == nil)
+        let on: Remote = try await core.call("remote_enable", ["enabled": true])
+        #expect(on.enabled && on.error == nil)
+        #expect(on.url?.hasPrefix("http://") == true)
+        // The code as the qrcode crate writes it: what the app's QrCode reads.
+        #expect(on.qr?.contains(#"viewBox="0 0 "#) == true)
+        #expect(on.qr?.contains(##"<path fill="#000" d="M"##) == true)
+        let renewed: Remote = try await core.call("remote_new_address")
+        #expect(renewed.url != on.url)
+        let closed: Remote = try await core.call("remote_enable", ["enabled": false])
+        #expect(!closed.enabled && closed.url == nil)
+        // A Bluetooth name the profiles know; a USB DAC is no headphones.
+        let hint: String? = try await core.call("eq_suggest", ["name": "WH-1000XM4", "transport": "Bluetooth"])
+        #expect(hint != nil)
+        let none: String? = try await core.call("eq_suggest", ["name": "FiiO Q7", "transport": "Usb"])
+        #expect(none == nil)
+    }
+
     struct CoverPath: Encodable {
         let id: String
         let small: Bool
