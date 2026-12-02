@@ -367,7 +367,10 @@ public final class PlayerStore {
         adoptDsdStep(s.dsdStep)
         guard s.nowRev != knownRev, !loading else { return }
         knownRev = s.nowRev
-        showNow(try await api.nowPlaying())
+        let n = try await api.nowPlaying()
+        // The queue stopped at a track it couldn't open: nothing is loaded (the core still
+        // names the track before it), the player shows that track and why.
+        showNow(s.advanceError != nil && !s.active ? nil : n)
         if let i = s.queueIndex { setIndex(i) }
         if let advance = s.advanceError { error = UiError(key: "err.play", name: advance.name, cause: advance.error) }
     }
@@ -376,7 +379,9 @@ public final class PlayerStore {
         let had = now != nil
         now = next
         // The track's own title from its tags, for its queue row from now on.
-        if let next, !next.title.isEmpty, labels[next.path] != next.title {
+        // (A file without a title in its tags is named after its file by the core: left to the
+        // queue's own way of naming it.)
+        if let next, !next.title.isEmpty, next.title != Format.fileName(next.path), labels[next.path] != next.title {
             labels[next.path] = next.title
         }
         // Nothing loaded any more: the picker goes back to the list's rate, so read the list
@@ -699,6 +704,16 @@ public final class PlayerStore {
         let rest = dopDevices.filter { $0 != key }
         dopDevices = on ? rest + [key] : rest
         dopChanged()
+    }
+
+    /// Play on the output named `name` (or with that uid) from now on, its processing sent;
+    /// false when there is no such output (nothing changes then). For launch arguments.
+    public func useOutput(named name: String) async -> Bool {
+        if devices.isEmpty { await refreshDevices() }
+        guard let d = devices.first(where: { $0.name == name || $0.uid == name }) else { return false }
+        selectOutput(d.uid)
+        await applyDsp(dspOf(d.key), uid: d.uid)
+        return true
     }
 
     /// The output's own volume, when it has one (a network player); nil: none.
