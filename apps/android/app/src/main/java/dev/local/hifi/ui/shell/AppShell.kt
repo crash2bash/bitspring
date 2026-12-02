@@ -1,0 +1,172 @@
+package dev.local.hifi.ui.shell
+
+import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import dev.local.hifi.core.PlayerState
+import dev.local.hifi.core.UiSettings
+import dev.local.hifi.i18n.Dictionaries
+import dev.local.hifi.i18n.LocalStrings
+import dev.local.hifi.i18n.Strings
+import dev.local.hifi.i18n.resolveLocale
+import dev.local.hifi.ui.player.PlayerScreen
+import dev.local.hifi.ui.screens.EqualizerScreen
+import dev.local.hifi.ui.screens.LibraryScreen
+import dev.local.hifi.ui.screens.QueueScreen
+import dev.local.hifi.ui.screens.StreamingScreen
+import dev.local.hifi.ui.settings.SettingsScreen
+import dev.local.hifi.ui.theme.BitSpringTheme
+import dev.local.hifi.ui.theme.LocalGlassBlur
+import dev.local.hifi.ui.theme.LocalHazeState
+import dev.local.hifi.ui.theme.LocalTokens
+import dev.local.hifi.ui.theme.Look
+
+/** Where the app is: the open tab, the settings over it, a sheet. */
+class ShellState(private val settings: UiSettings) {
+    var tab by mutableStateOf(Tab.of(settings.string("screen", Tab.Player.id))?.takeIf { it != Tab.Streaming } ?: Tab.Player)
+        private set
+    var settingsOpen by mutableStateOf(false)
+    var sheet by mutableStateOf<Sheet?>(null)
+    val events = TabEvents()
+
+    fun open(next: Tab) {
+        if (next == tab) events.reselect(next)
+        else {
+            tab = next
+            settings.putString("screen", next.id)
+        }
+    }
+}
+
+/**
+ * The app around the screens: the look and the language, the backdrop in the glass look,
+ * the header, the open tab, the mini player and the tabs, the settings and the sheets.
+ */
+@Composable
+fun AppShell(player: PlayerState, settings: UiSettings, shell: ShellState, dictionaries: Dictionaries, streaming: Boolean = false) {
+    val configuration = LocalConfiguration.current
+    val systemTags = remember(configuration) {
+        val list = configuration.locales
+        (0 until list.size()).map { list[it].toLanguageTag() }
+    }
+    val locale = resolveLocale(settings.string("language", "auto"), systemTags)
+    val strings = remember(locale, dictionaries) { Strings(locale, dictionaries) }
+    val look = Look.of(settings.string("look", Look.Material.id))
+
+    CompositionLocalProvider(
+        LocalStrings provides strings,
+        LocalLayoutDirection provides if (locale.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+    ) {
+        BitSpringTheme(look, player.signal) {
+            val tokens = LocalTokens.current
+            val haze = rememberHazeState(blurEnabled = LocalGlassBlur.current)
+            Box(Modifier.fillMaxSize().background(tokens.colors.background)) {
+                if (look == Look.Glass) {
+                    Backdrop(player.now?.cover, player.signal, Modifier.hazeSource(haze))
+                }
+                CompositionLocalProvider(LocalHazeState provides if (look == Look.Glass) haze else null, LocalTabEvents provides shell.events) {
+                    Crossfade(shell.settingsOpen, animationSpec = tween(180), label = "settings") { open ->
+                        if (open) SettingsScreen(settings, systemTags, onClose = { shell.settingsOpen = false })
+                        else Main(player, settings, shell, streaming)
+                    }
+                    shell.sheet?.let { sheet ->
+                        AppSheet(onDismiss = { shell.sheet = null }) {
+                            when (sheet) {
+                                Sheet.Output -> OutputSheetContent(player.devices, player.device) {
+                                    player.pickDevice(it.uid)
+                                    shell.sheet = null
+                                }
+                                Sheet.Enhancers -> EnhancersSheetContent(player.deviceName)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Main(player: PlayerState, settings: UiSettings, shell: ShellState, streaming: Boolean) {
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val tabs = Tab.entries.filter { it != Tab.Streaming || streaming }
+    // Back from another tab goes to the player first, then leaves the app.
+    BackHandler(enabled = shell.tab != Tab.Player) { shell.open(Tab.Player) }
+
+    val header = @Composable {
+        Header(
+            deviceName = player.deviceName,
+            onDevice = { shell.sheet = Sheet.Output },
+            onEnhancers = { shell.sheet = Sheet.Enhancers },
+            onSettings = { shell.settingsOpen = true },
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+    }
+    val content = @Composable { m: Modifier ->
+        Box(m) {
+            when (shell.tab) {
+                Tab.Player -> PlayerScreen(player, settings, landscape)
+                Tab.Library -> LibraryScreen()
+                Tab.Streaming -> StreamingScreen()
+                Tab.Equalizer -> EqualizerScreen()
+                Tab.Queue -> QueueScreen(player)
+            }
+        }
+    }
+    val mini = @Composable {
+        AnimatedVisibility(shell.tab != Tab.Player && player.now != null, enter = fadeIn(), exit = fadeOut()) {
+            MiniPlayer(player, onOpen = { shell.open(Tab.Player) }, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
+        }
+    }
+
+    if (landscape) {
+        Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))) {
+            NavBar(tabs, shell.tab, player.queue.size, shell::open, rail = true)
+            Column(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.navigationBars).only(WindowInsetsSides.Vertical))) {
+                header()
+                content(Modifier.weight(1f).fillMaxWidth())
+                mini()
+            }
+        }
+    } else {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+            header()
+            content(Modifier.weight(1f).fillMaxWidth())
+            mini()
+            NavBar(tabs, shell.tab, player.queue.size, shell::open, rail = false)
+        }
+    }
+}

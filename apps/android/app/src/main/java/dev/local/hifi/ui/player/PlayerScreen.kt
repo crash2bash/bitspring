@@ -1,0 +1,175 @@
+package dev.local.hifi.ui.player
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.local.hifi.R
+import dev.local.hifi.core.PlayerState
+import dev.local.hifi.core.UiSettings
+import dev.local.hifi.core.readout
+import dev.local.hifi.i18n.LocalStrings
+import dev.local.hifi.ui.components.Ic
+import dev.local.hifi.ui.components.Segment
+import dev.local.hifi.ui.components.SegmentedRow
+import dev.local.hifi.ui.theme.LocalTokens
+import dev.local.hifi.ui.theme.Look
+import dev.local.hifi.ui.theme.Type
+import dev.local.hifi.ui.theme.glass
+
+/** What the player shows above the title. */
+enum class Face(val id: String) { Cover("cover"), Signal("signal"), Lyrics("lyrics") }
+
+/**
+ * The face as the desktop keeps it: `npFace` (cover or signal) and the `lyrics` switch, which
+ * takes the stage while a track plays.
+ */
+fun UiSettings.face(hasTrack: Boolean): Face = when {
+    bool("lyrics", false) && hasTrack -> Face.Lyrics
+    string("npFace", "cover") == "signal" -> Face.Signal
+    else -> Face.Cover
+}
+
+fun UiSettings.pickFace(f: Face) {
+    if (f == Face.Lyrics) {
+        putBool("lyrics", true)
+        return
+    }
+    putBool("lyrics", false)
+    putString("npFace", f.id)
+}
+
+/** The Player tab: what plays, how it reaches the DAC, and the keys. */
+@Composable
+fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, modifier: Modifier = Modifier) {
+    val s = LocalStrings.current
+    val now = player.now
+    val face = settings.face(now != null)
+    val readout = remember(now, player.status, player.deviceName, s) { s.readout(now, player.status, player.deviceName) }
+
+    val faces = @Composable { m: Modifier ->
+        SegmentedRow(
+            segments = listOf(
+                Segment(Face.Cover, s.t("np.face.cover")),
+                Segment(Face.Signal, s.t("np.face.signal")),
+                Segment(Face.Lyrics, s.t("np.face.lyrics"), enabled = now != null),
+            ),
+            selected = face,
+            onSelect = settings::pickFace,
+            modifier = m,
+        )
+    }
+    val faceContent = @Composable { m: Modifier ->
+        AnimatedContent(face, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, modifier = m, label = "face") { f ->
+            when (f) {
+                Face.Signal -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    SignalCard(readout, player.playing, player::meter)
+                }
+                Face.Cover -> CoverFace(now, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize())
+                Face.Lyrics -> LyricsFace()
+            }
+        }
+    }
+    val controls = @Composable {
+        TitleRow(player)
+        Spacer(Modifier.height(14.dp))
+        SeekBar(
+            position = player::positionAt,
+            duration = player.status.duration.takeIf { player.status.active } ?: (now?.duration ?: 0.0),
+            playing = player.playing,
+            enabled = now != null,
+            onSeek = player::seek,
+        )
+        Transport(
+            playing = player.playing,
+            canPlay = now != null || player.queue.isNotEmpty(),
+            canPrev = now != null,
+            canNext = player.canNext,
+            shuffle = player.shuffle,
+            repeat = player.repeat,
+            onShuffle = player::toggleShuffle,
+            onPrev = player::prev,
+            onPlayPause = player::togglePause,
+            onNext = player::next,
+            onRepeat = player::cycleRepeat,
+            modifier = Modifier.padding(top = 14.dp, bottom = 18.dp),
+        )
+    }
+
+    if (landscape) {
+        Row(modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                faces(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp))
+                faceContent(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp))
+            }
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) { controls() }
+        }
+    } else {
+        val glass = LocalTokens.current.look == Look.Glass
+        Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            faces(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp).padding(horizontal = if (glass) 44.dp else 0.dp))
+            faceContent(Modifier.weight(1f).fillMaxWidth().padding(bottom = 16.dp))
+            controls()
+        }
+    }
+}
+
+/** Cover thumbnail, title, "artist · album" and the heart; with nothing playing, what to do. */
+@Composable
+private fun TitleRow(player: PlayerState) {
+    val s = LocalStrings.current
+    val t = LocalTokens.current
+    val c = t.colors
+    val now = player.now
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        CoverArt(now, Modifier.size(48.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            if (now != null) {
+                Text(now.title, style = Type.title, color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val sub = listOfNotNull(now.artist, now.album).joinToString(" · ")
+                if (sub.isNotEmpty()) Text(sub, style = Type.body, color = c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            } else {
+                Text(s.t("np.idle"), style = Type.title, color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(s.sentences(s.t("np.hintAndroid"), s.t("np.promise")), style = Type.body, color = c.mist, maxLines = 2, modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+        if (now != null) {
+            val fav = player.isFavorite
+            val size = if (t.look == Look.Glass) 46.dp else 48.dp
+            val surface = if (t.look == Look.Glass) Modifier.glass(CircleShape, blur = false) else Modifier.clip(CircleShape).background(c.raised)
+            Box(
+                Modifier.size(size).then(surface).clip(CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = s.t(if (fav) "fav.remove" else "fav.add"), onClick = player::toggleFavorite),
+                contentAlignment = Alignment.Center,
+            ) {
+                Ic(if (fav) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, c.on, label = s.t(if (fav) "fav.remove" else "fav.add"))
+            }
+        }
+    }
+}

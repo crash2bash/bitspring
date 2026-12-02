@@ -1,0 +1,134 @@
+package dev.local.hifi.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.local.hifi.R
+import dev.local.hifi.core.PlayerState
+import dev.local.hifi.core.filePath
+import dev.local.hifi.i18n.LocalStrings
+import dev.local.hifi.ui.components.Ic
+import dev.local.hifi.ui.shell.LocalTabEvents
+import dev.local.hifi.ui.shell.OnTabReselected
+import dev.local.hifi.ui.shell.Tab
+import dev.local.hifi.ui.theme.LocalLive
+import dev.local.hifi.ui.theme.LocalTokens
+import dev.local.hifi.ui.theme.Type
+
+// The tabs other than the player, until their own tasks fill them: each has its real title and
+// says what will be there. A second tap on the open tab brings it back to its top.
+
+@Composable
+private fun EmptyTab(tab: Tab, title: String, icon: Int, lines: List<String>, modifier: Modifier) {
+    val c = LocalTokens.current.colors
+    val scroll = rememberScrollState()
+    OnTabReselected(tab, LocalTabEvents.current) { scroll.animateScrollTo(0) }
+    Column(modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp)) {
+        Text(title, style = Type.heading, color = c.on, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
+        Column(Modifier.fillMaxWidth().padding(top = 48.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Ic(icon, c.mistDim, size = 40.dp)
+            lines.forEachIndexed { i, line ->
+                Text(
+                    line,
+                    style = if (i == 0) Type.section else Type.body,
+                    color = if (i == 0) c.on else c.mist,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = if (i == 0) 16.dp else 6.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun LibraryScreen(modifier: Modifier = Modifier) {
+    val s = LocalStrings.current
+    EmptyTab(Tab.Library, s.t("lib.label"), R.drawable.ic_grid_view, listOf(s.t("lib.empty"), s.t("np.hintAndroid")), modifier)
+}
+
+@Composable
+fun EqualizerScreen(modifier: Modifier = Modifier) {
+    val s = LocalStrings.current
+    EmptyTab(Tab.Equalizer, s.t("eq.title"), R.drawable.ic_instant_mix, listOf(s.t("enh.eq"), s.t("enh.eqHelp")), modifier)
+}
+
+@Composable
+fun StreamingScreen(modifier: Modifier = Modifier) {
+    val s = LocalStrings.current
+    EmptyTab(Tab.Streaming, s.t("nav.streaming"), R.drawable.ic_cloud, listOf(s.t("nav.streaming")), modifier)
+}
+
+/** The queue: each track by name, the one playing in the signal's colour. A tap plays it. */
+@Composable
+fun QueueScreen(player: PlayerState, modifier: Modifier = Modifier) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    val live = LocalLive.current
+    val list = rememberLazyListState()
+    OnTabReselected(Tab.Queue, LocalTabEvents.current) { list.animateScrollToItem(0) }
+    if (player.queue.isEmpty()) {
+        EmptyTab(Tab.Queue, s.t("tab.queue"), R.drawable.ic_queue_music, listOf(s.t("queue.emptyAndroid")), modifier)
+        return
+    }
+    LazyColumn(modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+        item {
+            Text(s.t("tab.queue"), style = Type.heading, color = c.on, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
+        }
+        itemsIndexed(player.queue) { i, path ->
+            val current = i == player.index
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp))
+                    .then(if (current) Modifier.background(c.raised) else Modifier)
+                    .clickable(role = Role.Button) { player.playIndex(i) }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Start,
+            ) {
+                Text(
+                    s.num(i + 1),
+                    style = Type.figures,
+                    color = if (current) live.text else c.mist,
+                    modifier = Modifier.width(28.dp),
+                )
+                Text(
+                    trackName(path),
+                    style = Type.bodyLarge,
+                    color = if (current) live.text else c.on,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (current) Ic(if (player.playing) R.drawable.ic_graphic_eq else R.drawable.ic_pause_fill, live.text, size = 20.dp)
+            }
+        }
+    }
+}
+
+/** A file's name without its folder, extension and leading track number ("01 So What" → "So What"). */
+private fun trackName(p: String): String {
+    val name = filePath(p).substringAfterLast('/').substringBeforeLast('.')
+    return name.replace(Regex("^\\d{1,3}(?:[\\s._-]+|$)"), "").ifEmpty { name }
+}
