@@ -187,6 +187,10 @@ class MainActivity : ComponentActivity() {
      * (true|false: the Folders sheet), pick (an album, as for `album`: the playlist picker opens with
      * its first track, or with all of it for `--es pickAll true`), toast (a line to show), goto
      * (album|artist: the playing track's, as the player's links do).
+     * Playlists (with libView playlists): playlist (a playlist's id or part of its name: its page
+     * opens; "-" back to the list), plEdit (true|false: the page's edit mode), paste (text, its lines
+     * apart by " | ": the paste form, filled) with pasteName, smart (new, or a playlist as for `playlist`: the smart playlist editor), and
+     * lyricsOnline (true|false: Settings' "Find lyrics online").
      */
     private fun applyDebugExtras(intent: Intent?) {
         if (!debugExtras || intent == null) return
@@ -267,6 +271,36 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 val now = withTimeoutOrNull(10_000) { snapshotFlow { player.now }.filterNotNull().first() }
                 now?.let { model.shell.goToLibrary(if (k == "artist") dev.local.hifi.core.LibraryGoto.Kind.Artist else dev.local.hifi.core.LibraryGoto.Kind.Album, it) }
+            }
+        }
+        val playlists = model.shell.playlists
+        x.getString("lyricsOnline")?.let { model.settings.putBool("lyricsOnline", it == "true") }
+        x.getString("paste")?.let { text ->
+            playlists.pasting = true
+            // (" | " between lines: a shell can't pass a line break.)
+            playlists.pasteText = text.replace(" | ", "\n")
+        }
+        x.getString("pasteName")?.let { playlists.pasteName = it }
+        fun withPlaylist(query: String, use: (dev.local.hifi.core.PlaylistSummary) -> Unit) = lifecycleScope.launch {
+            val p = withTimeoutOrNull(10_000) {
+                snapshotFlow { playlists.lists?.let { l -> l.find { it.id == query } ?: l.find { it.name.contains(query, ignoreCase = true) } } }.filterNotNull().first()
+            }
+            p?.let(use)
+        }
+        x.getString("playlist")?.let { q ->
+            if (q.isEmpty() || q == "-") playlists.leavePage()
+            else withPlaylist(q) { p ->
+                playlists.openPage(p.id)
+                x.getString("plEdit")?.let { e -> playlists.editing = e == "true" }
+            }
+        }
+        x.getString("smart")?.let { q ->
+            if (q == "new") playlists.smartEdit = dev.local.hifi.ui.library.SmartEdit(null, "Smart playlist", null)
+            else withPlaylist(q) { p ->
+                lifecycleScope.launch {
+                    val d = runCatching { model.core.api.playlist(p.id) }.getOrNull() ?: return@launch
+                    playlists.smartEdit = dev.local.hifi.ui.library.SmartEdit(d.id, d.name, d.smart)
+                }
             }
         }
         x.getString("playAlbum")?.let { q ->

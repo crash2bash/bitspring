@@ -14,7 +14,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val core: AppCore = (app as App).let { if (useFake) it.fakeCore else it.core }
     val player get() = core.player
     val settings get() = core.settings
-    val shell = ShellState(core.settings)
+    val shell = ShellState(core.settings, core.api, core.scope, core.labels)
     val dictionaries = Dictionaries(app.assets)
 
     /** The stand-in engine, when this runs on it. */

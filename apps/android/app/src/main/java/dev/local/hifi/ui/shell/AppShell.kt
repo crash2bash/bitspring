@@ -36,7 +36,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import dev.local.hifi.core.Labels
+import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.PlayerState
+import dev.local.hifi.ui.library.PlaylistsState
+import kotlinx.coroutines.CoroutineScope
 import dev.local.hifi.core.UiSettings
 import dev.local.hifi.i18n.Dictionaries
 import dev.local.hifi.i18n.LocalStrings
@@ -50,6 +54,7 @@ import dev.local.hifi.ui.components.ToastHost
 import dev.local.hifi.ui.components.Toasts
 import dev.local.hifi.ui.library.LibraryNav
 import dev.local.hifi.ui.library.PlaylistPickerSheet
+import dev.local.hifi.ui.library.SmartEditorSheet
 import dev.local.hifi.ui.library.PlaylistPickerState
 import androidx.compose.ui.Alignment
 import dev.local.hifi.ui.library.LibraryScreen
@@ -66,7 +71,7 @@ import dev.local.hifi.ui.theme.LocalTokens
 import dev.local.hifi.ui.theme.Look
 
 /** Where the app is: the open tab, the settings over it, a sheet. */
-class ShellState(private val settings: UiSettings) {
+class ShellState(private val settings: UiSettings, api: PlayerApi, scope: CoroutineScope, labels: Labels) {
     var tab by mutableStateOf(Tab.of(settings.string("screen", Tab.Player.id))?.takeIf { it != Tab.Streaming } ?: Tab.Player)
         private set
     var settingsOpen by mutableStateOf(false)
@@ -74,6 +79,7 @@ class ShellState(private val settings: UiSettings) {
     val events = TabEvents()
     val library = LibraryNav(settings)
     val picker = PlaylistPickerState()
+    val playlists = PlaylistsState(api, scope, labels)
     val toasts = Toasts()
 
     fun open(next: Tab) {
@@ -129,6 +135,7 @@ fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, s
                         else Main(player, library, settings, shell, streaming)
                     }
                     PlaylistPickerSheet(shell.picker, library.api, shell.toasts)
+                    SmartEditorSheet(shell.playlists, player.marks)
                     shell.sheet?.let { sheet ->
                         AppSheet(onDismiss = { shell.sheet = null }) {
                             when (sheet) {
@@ -164,7 +171,7 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
         Box(m) {
             when (shell.tab) {
                 Tab.Player -> PlayerScreen(player, settings, landscape, onGoto = goTo)
-                Tab.Library -> LibraryScreen(library, player, shell.library, shell.picker)
+                Tab.Library -> LibraryScreen(library, player, shell.library, shell.picker, shell.playlists, shell.toasts)
                 Tab.Streaming -> StreamingScreen()
                 Tab.Equalizer -> EqualizerScreen()
                 Tab.Queue -> QueueScreen(player, shell.picker)

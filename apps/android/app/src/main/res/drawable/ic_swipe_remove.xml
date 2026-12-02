@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The web app's swipe "remove" icon (swipe.css): a bin, for taking an entry out of a playlist. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp"
+    android:height="22dp"
+    android:viewportWidth="22"
+    android:viewportHeight="22">
+    <path
+        android:pathData="M4,6.5h14M8.5,6.5V4.8c0,-0.7 0.6,-1.3 1.3,-1.3h2.4c0.7,0 1.3,0.6 1.3,1.3v1.7M6,6.5l0.8,11.2c0.1,0.8 0.7,1.3 1.5,1.3h5.4c0.8,0 1.4,-0.5 1.5,-1.3L16,6.5M9.5,10v5.5M12.5,10v5.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

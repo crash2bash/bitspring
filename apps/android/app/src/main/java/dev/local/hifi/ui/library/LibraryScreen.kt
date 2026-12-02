@@ -59,6 +59,7 @@ import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.i18n.Strings
 import dev.local.hifi.ui.components.ChipText
 import dev.local.hifi.ui.components.Ic
+import dev.local.hifi.ui.components.Toasts
 import dev.local.hifi.ui.components.ToolChip
 import dev.local.hifi.ui.components.closesSwipes
 import dev.local.hifi.ui.shell.AppSheet
@@ -74,26 +75,38 @@ import dev.local.hifi.ui.theme.Type
  * library, what to do.
  */
 @Composable
-fun LibraryScreen(library: LibraryState, player: PlayerState, nav: LibraryNav, picker: PlaylistPickerState, modifier: Modifier = Modifier) {
+fun LibraryScreen(
+    library: LibraryState,
+    player: PlayerState,
+    nav: LibraryNav,
+    picker: PlaylistPickerState,
+    playlists: PlaylistsState,
+    toasts: Toasts,
+    modifier: Modifier = Modifier,
+) {
     val s = LocalStrings.current
     val status = library.status
     KeepLibraryLists(library, player.marks, nav)
     ApplyGoto(library, nav, player.marks)
     val open = nav.album?.let { id -> library.albums.find { it.id == id } }
+    // A playlist's page, in the Playlists section.
+    val playlistOpen = nav.view == LibView.Playlists && open == null && playlists.open != null
     BackHandler(enabled = open != null) { nav.leaveAlbum() }
+    BackHandler(enabled = playlistOpen) { playlists.leavePage() }
     OnTabReselected(Tab.Library, LocalTabEvents.current) {
         when {
             nav.album != null -> nav.leaveAlbum()
+            playlistOpen -> playlists.leavePage()
             nav.view == LibView.Tracks -> nav.tracksList.animateScrollToItem(0)
             else -> nav.grid.animateScrollToItem(0)
         }
     }
     // A picker or sheet opening closes a row left open.
-    LaunchedEffect(picker.request, nav.foldersOpen) { nav.swipes.closeAll() }
+    LaunchedEffect(picker.request, nav.foldersOpen, playlists.editing) { nav.swipes.closeAll() }
 
     Column(modifier.fillMaxSize().closesSwipes(nav.swipes)) {
-        // An open album has its own Back; the sections, search and filters belong to the lists.
-        if (open == null) LibraryToolbar(nav, library, player)
+        // An open album or playlist has its own Back; the sections, search and filters belong to the lists.
+        if (open == null && !playlistOpen) LibraryToolbar(nav, library, player)
         val page = when {
             nav.view == LibView.Playlists && open == null -> Page.Playlists
             status != null && status.tracks == 0 && status.scanning == null -> Page.Empty
@@ -103,7 +116,7 @@ fun LibraryScreen(library: LibraryState, player: PlayerState, nav: LibraryNav, p
         }
         Crossfade(page to open?.id, animationSpec = tween(180), modifier = Modifier.weight(1f).fillMaxWidth(), label = "library") { (p, id) ->
             when (p) {
-                Page.Playlists -> PlaylistsPlaceholder()
+                Page.Playlists -> PlaylistsSection(playlists, library, player, nav, toasts)
                 Page.Empty -> EmptyLibrary(library)
                 // (By the id it was drawn for: the page fading out stays drawn.)
                 Page.Album -> library.albums.find { it.id == id }?.let { AlbumPage(it, library, player, nav, picker) }
@@ -325,15 +338,6 @@ private fun SortHeader(nav: LibraryNav, modifier: Modifier = Modifier) {
         ) {
             Ic(if (favOn) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, if (favOn) c.on else c.mist, size = 14.dp, label = s.t("col.fav"))
         }
-    }
-}
-
-/** The Playlists section: its own task fills it. */
-@Composable
-private fun PlaylistsPlaceholder() {
-    val c = LocalTokens.current.colors
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Ic(R.drawable.ic_queue_music, c.mistDim, size = 40.dp)
     }
 }
 

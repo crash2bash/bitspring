@@ -35,16 +35,17 @@ import kotlinx.coroutines.delay
 
 /** The app's short lines of what was just done ("Added to “Road trip”"), one at a time (picker.svelte.ts's `say`). */
 class Toasts {
-    /** What shows now; [n] tells a line said twice apart, so its time starts again. */
-    data class Said(val text: String, val n: Int)
+    /** What shows now; [n] tells a line said twice apart, so its time starts again. [lines]:
+     *  how many lines it may take (a file's path, where it was saved, wraps). */
+    data class Said(val text: String, val n: Int, val lines: Int = 1)
 
     var said by mutableStateOf<Said?>(null)
         private set
     private var count = 0
 
-    /** Shows [text] for a few seconds. */
-    fun say(text: String) {
-        said = Said(text, ++count)
+    /** Shows [text] for a few seconds; a longer one ([lines] > 1) for longer, to be read. */
+    fun say(text: String, lines: Int = 1) {
+        said = Said(text, ++count, lines)
     }
 
     internal fun done(s: Said) {
@@ -53,6 +54,7 @@ class Toasts {
 
     companion object {
         const val SHOWN_MS = 2600L
+        const val SHOWN_LONG_MS = 5000L
     }
 }
 
@@ -65,7 +67,7 @@ fun ToastHost(toasts: Toasts, modifier: Modifier = Modifier) {
     if (said != null) last[0] = said
     LaunchedEffect(said) {
         if (said != null) {
-            delay(Toasts.SHOWN_MS)
+            delay(if (said.lines > 1) Toasts.SHOWN_LONG_MS else Toasts.SHOWN_MS)
             toasts.done(said)
         }
     }
@@ -80,7 +82,7 @@ fun ToastHost(toasts: Toasts, modifier: Modifier = Modifier) {
             last[0]?.text.orEmpty(),
             style = Type.small.copy(fontWeight = FontWeight.SemiBold),
             color = Palette.Ink,
-            maxLines = 1,
+            maxLines = last[0]?.lines ?: 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp)
                 .dropShadow(shape, Shadow(radius = 30.dp, color = Color(0x80050C0F), offset = DpOffset(0.dp, 10.dp)))

@@ -29,6 +29,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.remember
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -113,6 +116,8 @@ fun FieldBox(
     onAction: () -> Unit = {},
     focus: FocusRequester? = null,
     height: Dp = 44.dp,
+    keyboardType: KeyboardType = KeyboardType.Unspecified,
+    onFocusLost: (() -> Unit)? = null,
 ) {
     val t = LocalTokens.current
     val c = t.colors
@@ -131,9 +136,10 @@ fun FieldBox(
                 singleLine = true,
                 textStyle = Type.bodyLarge.copy(color = c.on),
                 cursorBrush = SolidColor(c.on),
-                keyboardOptions = KeyboardOptions(imeAction = imeAction),
+                keyboardOptions = KeyboardOptions(imeAction = imeAction, keyboardType = keyboardType),
                 keyboardActions = KeyboardActions(onAny = { onAction() }),
-                modifier = Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier),
+                modifier = Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+                    .then(if (onFocusLost != null) Modifier.leavesFocus(onFocusLost) else Modifier),
             )
         }
         if (value.isNotEmpty() && clearLabel != null) {
@@ -157,4 +163,39 @@ fun QuietLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
             .alpha(if (enabled) 1f else 0.45f)
             .padding(horizontal = 4.dp, vertical = 10.dp),
     )
+}
+
+/** Calls [onLeave] when the field, having had the focus, loses it (the web's `onblur`). */
+@Composable
+private fun Modifier.leavesFocus(onLeave: () -> Unit): Modifier {
+    val had = remember { booleanArrayOf(false) }
+    return onFocusChanged {
+        if (it.isFocused) had[0] = true
+        else if (had[0]) {
+            had[0] = false
+            onLeave()
+        }
+    }
+}
+
+/**
+ * Text of several lines (a pasted track list): the field's surface as a rounded box at least
+ * [minHeight] tall, growing with what is in it.
+ */
+@Composable
+fun TextArea(value: String, onValueChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier, minHeight: Dp = 160.dp) {
+    val t = LocalTokens.current
+    val c = t.colors
+    val shape = RoundedCornerShape(18.dp)
+    val surface = if (t.look == Look.Glass) Modifier.glass(shape, lift = false, blur = false) else Modifier.clip(shape).background(c.control)
+    Box(modifier.fillMaxWidth().heightIn(min = minHeight).then(surface).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        if (value.isEmpty()) Text(placeholder, style = Type.bodyLarge, color = c.mistDim)
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            textStyle = Type.bodyLarge.copy(color = c.on),
+            cursorBrush = SolidColor(c.on),
+            modifier = Modifier.fillMaxWidth().heightIn(min = minHeight - 24.dp),
+        )
+    }
 }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The playlist's edit mode: the round "take out" key before an entry (Playlists.svelte's .rm);
+     the dash is cut out, so the row's ground shows through it in either look. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp"
+    android:height="22dp"
+    android:viewportWidth="22"
+    android:viewportHeight="22">
+    <path
+        android:fillType="evenOdd"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M11,1a10,10 0,1 1,0 20a10,10 0,1 1,0 -20zM7.5,10a1,1 0,0 0,0 2h7a1,1 0,0 0,0 -2z" />
+</vector>
