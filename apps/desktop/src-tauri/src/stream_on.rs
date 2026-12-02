@@ -81,11 +81,11 @@ pub fn streaming_logout(app: AppHandle, service: String) -> Res<()> {
 // --- sign-in -----------------------------------------------------------------------------------
 
 /// The sign-in in progress on Android, where it runs in the main web view.
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", not(native_shell)))]
 pub(crate) static MAIN_LOGIN: std::sync::Mutex<Option<(String, mpsc::Sender<Option<String>>, tauri::Url)>> = std::sync::Mutex::new(None);
 
 /// Android: the main web view's navigation hook. True = let it navigate.
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", not(native_shell)))]
 pub fn main_navigation(url: &tauri::Url) -> bool {
     let mut g = MAIN_LOGIN.lock().unwrap();
     let hit = g.as_ref().is_some_and(|(redirect, ..)| url.as_str().starts_with(redirect.as_str()));
@@ -111,7 +111,7 @@ fn wait_for_redirect(
     rx: mpsc::Receiver<Option<String>>,
 ) -> Res<Option<String>> {
     let url: tauri::Url = url.parse().map_err(UserError::other)?;
-    #[cfg(desktop)]
+    #[cfg(all(desktop, not(native_shell)))]
     {
         use tauri::{WebviewUrl, WebviewWindowBuilder, WindowEvent};
         if let Some(old) = app.get_webview_window("streaming-login") {
@@ -150,7 +150,7 @@ fn wait_for_redirect(
         let _ = win.destroy();
         Ok(got)
     }
-    #[cfg(target_os = "android")]
+    #[cfg(all(target_os = "android", not(native_shell)))]
     {
         let _ = title;
         let main = app.get_webview_window("main").ok_or_else(|| UserError::other("no main window"))?;
@@ -158,6 +158,13 @@ fn wait_for_redirect(
         *MAIN_LOGIN.lock().unwrap() = Some((redirect.to_string(), tx, back));
         main.navigate(url).map_err(UserError::other)?;
         Ok(rx.recv_timeout(Duration::from_secs(15 * 60)).ok().flatten())
+    }
+    // A native UI shows the page in a web view of its own when told to, and hands back where
+    // it was sent (`streaming_login_result`, see native.rs).
+    #[cfg(native_shell)]
+    {
+        let _ = title;
+        Ok(crate::native::sign_in_page(app, url.as_str(), redirect, tx, rx))
     }
 }
 

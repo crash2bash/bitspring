@@ -5,7 +5,8 @@ members = [
     "crates/streaming",
     "crates/cli",
     "apps/desktop/src-tauri",
-    # A stand-in for Tauri, to build the command layer without it (see crates/tauri-shim).
+    # The command layer again, without Tauri, for the native phone apps (see crates/tauri-shim).
+    "crates/app-native",
     "crates/tauri-shim",
     "crates/tauri-shim-macros",
 ]
