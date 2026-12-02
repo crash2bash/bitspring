@@ -1323,6 +1323,8 @@ fn render_loop(
     // The gain the last block of this stretch ended at (None: a new stretch, which starts at
     // its track's gain).
     let mut applied: Option<f64> = None;
+    // The limit the current track's live meter gave the last block (see `Track::level_limit`).
+    let mut last_limit = usize::MAX;
     let mut sent = 0usize;
     let nap = || std::thread::sleep(Duration::from_millis(2));
     // On Android: ask the system for CPU speed when the work gets heavy (see perf_hint.rs),
@@ -1437,7 +1439,14 @@ fn render_loop(
             // Nothing found here yet is "not there yet", never the end: a complete track is
             // never held back (its measurement ended before `complete` was stored, and
             // `complete` was read above).
-            max = max.min(track.level_limit().saturating_sub(src));
+            let limit = track.level_limit();
+            if limit < last_limit {
+                // A meter attached while the track plays: the gain so far was not worked out
+                // by it, so nothing glides from that gain (see the glide below).
+                applied = None;
+            }
+            last_limit = limit;
+            max = max.min(limit.saturating_sub(src));
         }
         let input = if max == 0 { &[][..] } else { track.slice(src, max) };
         if input.is_empty() {

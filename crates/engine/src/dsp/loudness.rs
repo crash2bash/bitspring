@@ -161,8 +161,10 @@ impl Follow {
     /// gain it gives keeps the peak found so far under the ceiling, so a renderer that plays
     /// only measured audio never plays an over.
     pub fn level(&self, own: &Running) -> Option<Level> {
-        // A figure without a peak (a tag): ours so far, rather than assuming full scale.
-        let with_ours = |l: Loudness| Loudness { peak: l.peak.or(Some(own.peak)), ..l };
+        // A figure from a tag: with our peak so far where it has none (rather than assuming
+        // full scale) or a lower one (a tag's peak is the highest sample, ours what lies
+        // between the samples too).
+        let with_ours = |l: Loudness| Loudness { peak: Some(l.peak.map_or(own.peak, |p| p.max(own.peak))), ..l };
         let track = match self.known.track {
             Some(t) => with_ours(t),
             None => {
@@ -1074,6 +1076,20 @@ mod tests {
         let loud = Running { peak: 0.9, ..quiet };
         let l = rule.level(&loud).unwrap();
         assert!(l.limited && (l.gain * 0.9 - CEILING).abs() < 1e-12);
+    }
+
+    /// A tag's peak is the highest sample; what the meter finds between the samples can be
+    /// higher, and then that is what the gain has to fit — for the album's figure too.
+    #[test]
+    fn a_tag_s_peak_gives_way_to_a_higher_one_found() {
+        let tagged = Loudness { gain_db: 0.0, peak: Some(0.5) };
+        let found = Running { lufs: None, peak: 1.2, settled: false };
+        let by_track = Follow { settings: LevelSettings { mode: LevelMode::Track, headroom: false }, processing: false, known: Known { track: Some(tagged), album: None } };
+        assert!((by_track.level(&found).unwrap().gain * 1.2 - CEILING).abs() < 1e-12);
+        // Headroom alone goes by the album's peak: a tag's, until ours is higher.
+        let headroom = Follow { settings: LevelSettings { mode: LevelMode::Off, headroom: true }, processing: true, known: Known { track: None, album: Some(tagged) } };
+        assert_eq!(headroom.level(&Running { peak: 0.3, ..found }), None);
+        assert!((headroom.level(&found).unwrap().gain * 1.2 - CEILING).abs() < 1e-12);
     }
 
     #[test]

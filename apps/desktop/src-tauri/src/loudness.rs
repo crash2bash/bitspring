@@ -285,9 +285,13 @@ impl Loudness {
                 paths.iter().filter(|p| *p == path || !self.failed(p)).map(|p| if p == path { own.cloned() } else { self.cached(p) }).collect();
             loudness::album(all?.iter())
         };
-        // A tag that gives a gain without a peak: ours, if we have it.
+        // A tag that gives a gain without a peak, or with a lower one than we measured (a
+        // tag's peak is the highest sample, ours what lies between the samples too): ours.
         let with_peak = |mut l: loudness::Loudness| {
-            l.peak = l.peak.or(measured_peak);
+            l.peak = match (l.peak, measured_peak) {
+                (Some(tag), Some(ours)) => Some(tag.max(ours)),
+                (tag, ours) => tag.or(ours),
+            };
             l
         };
         // Measured and found silent (or shorter than one gating block): known, with nothing
@@ -342,13 +346,19 @@ impl Loudness {
         if album_missing {
             // The rest of the album, so its tracks agree from the next one on. (Not this
             // track when its own meter will have it in a moment: no second decode beside the
-            // one that plays. One too long to be in memory whole would be measured only
-            // towards its end, so the background takes it as well.)
+            // one that plays. One too long to be in memory whole gets its figure only once
+            // most of it has played, and never if it is skipped, so the background takes it
+            // as well.)
             let mut rest = lib.album_of(path);
             if following && track.loads_whole() {
                 rest.retain(|p| p != path);
             }
             self.want(rest);
+        }
+        if following && is_file && !track.measures_whole() {
+            // Opened in the middle (playback resumed there): its own meter never sees all of
+            // it, so the background measures it for the next time.
+            self.want(vec![path.to_string()]);
         }
         if following {
             track.follow(Follow { settings: dsp.level, processing: dsp.reshapes(), known });
@@ -719,7 +729,7 @@ mod tests {
 
     /// A file opened in the middle (playback resumed there) can't give the whole track's
     /// figures: its gain goes by what is decoded from there on — the part that plays — and
-    /// nothing is remembered from it.
+    /// the background analysis measures the file for the next time.
     #[test]
     fn a_track_opened_in_the_middle_goes_by_the_part_that_plays() {
         let d = tmpdir("middle");
@@ -733,7 +743,8 @@ mod tests {
         assert_eq!(level.basis, Basis::Track);
         // (A steady tone: any part of it is as loud as all of it.)
         assert!((level.gain_db() + 11.98).abs() < 0.15, "{:.2} dB", level.gain_db());
-        assert!(t.measured().is_none() && l.cached(&path).is_none());
+        assert!(t.measured().is_none(), "no figure of the whole track from a part of it");
+        until("the background analysis never got to it", || l.cached(&path).is_some());
         let _ = std::fs::remove_dir_all(&d);
     }
 
