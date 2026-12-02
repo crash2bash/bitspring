@@ -237,8 +237,10 @@ function renderPlayer() {
   }
   const sub = [now.artist, now.album].filter(Boolean).join(" — ");
   const sig = now.signal || {};
-  const lampClass = sig.bitPerfect ? "ok" : "dsp";
-  const lampText = sig.bitPerfect ? t("signal.bitPerfect") : t("signal.processing");
+  // (Not bit-perfect while the player's own volume, below 100, scales the samples.)
+  const exact = sig.bitPerfect && (state.status || {}).volumeDb == null;
+  const lampClass = exact ? "ok" : "dsp";
+  const lampText = exact ? t("signal.bitPerfect") : t("signal.processing");
   progress = el("input", { type: "range", min: 0, max: Math.max(1, now.duration || state.status.duration || 1), step: "0.1", value: position(), "aria-label": t("remote.position") });
   progress.addEventListener("input", () => { seeking = true; timeNow.textContent = clock(progress.value); });
   progress.addEventListener("change", () => { seeking = false; send({ kind: "seek", secs: Number(progress.value) }); });
