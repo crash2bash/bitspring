@@ -31,6 +31,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.local.hifi.R
 import dev.local.hifi.core.PlayerState
+import dev.local.hifi.core.PlaylistEntry
+import dev.local.hifi.ui.library.PlaylistPickerState
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.ui.components.Ic
 import dev.local.hifi.ui.shell.LocalTabEvents
@@ -80,7 +82,7 @@ fun StreamingScreen(modifier: Modifier = Modifier) {
 /** The queue: each track by name, the one playing in the signal's colour. A tap plays it; the
  *  cross takes it out; "Clear" empties the queue and stops. */
 @Composable
-fun QueueScreen(player: PlayerState, modifier: Modifier = Modifier) {
+fun QueueScreen(player: PlayerState, picker: PlaylistPickerState, modifier: Modifier = Modifier) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     val live = LocalLive.current
@@ -94,6 +96,16 @@ fun QueueScreen(player: PlayerState, modifier: Modifier = Modifier) {
         item(key = "head") {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(s.t("tab.queue"), style = Type.heading, color = c.on, modifier = Modifier.weight(1f))
+                // Save the queue to a playlist (the tags come from the library on the engine's side).
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) {
+                        val entries = player.queue.map { p -> PlaylistEntry(uri = p, title = player.labels.labelOf(p), artist = player.labels[p]?.artist) }
+                        picker.open(entries, s.t("tab.queue"), s.tn("lib.nTracks", entries.size))
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Ic(R.drawable.ic_swipe_playlist, c.on, size = 22.dp, label = s.t("pl.saveQueue"))
+                }
                 Text(
                     s.t("queue.clear"),
                     style = Type.label,

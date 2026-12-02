@@ -75,7 +75,8 @@ fun CoverArt(now: NowPlaying?, modifier: Modifier = Modifier, corner: Dp = 12.dp
  * line (the lamp and the rates) that opens the Signal face.
  */
 @Composable
-fun CoverFace(now: NowPlaying?, readout: Readout, onOpenSignal: () -> Unit, modifier: Modifier = Modifier) {
+fun CoverFace(now: NowPlaying?, readout: Readout, onOpenSignal: () -> Unit, modifier: Modifier = Modifier, onOpenAlbum: () -> Unit = {}) {
+    val s = LocalStrings.current
     val glass = LocalTokens.current.look == Look.Glass
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -84,7 +85,10 @@ fun CoverFace(now: NowPlaying?, readout: Readout, onOpenSignal: () -> Unit, modi
             CoverArt(
                 now,
                 Modifier.size(side)
-                    .shadow(16.dp, RoundedCornerShape(corner), clip = false, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.6f)),
+                    .shadow(16.dp, RoundedCornerShape(corner), clip = false, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.6f))
+                    // The cover opens its album in the library.
+                    .clip(RoundedCornerShape(corner))
+                    .clickable(enabled = now != null, role = Role.Button, onClickLabel = s.t("np.openAlbum"), onClick = onOpenAlbum),
                 corner = corner,
             )
         }

@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import dev.local.hifi.core.entry
 import dev.local.hifi.ui.player.Face
 import dev.local.hifi.ui.player.pickFace
 import dev.local.hifi.ui.shell.AppShell
@@ -180,6 +181,12 @@ class MainActivity : ComponentActivity() {
      * from track number `--ei track n`, 0-based), play (a file's path: the queue is that file),
      * output (an output's uid or part of its name), exclusive (true|false: "Bit-perfect for USB DACs"),
      * usbAccess (denied|granted|real: what the screens take Android's answer about a USB DAC to be).
+     * The library: libView (albums|artists|tracks|genres|playlists), libQuery (the search), libArtist /
+     * libGenre (the index's chip, "" for all), albumSort (artist|title|year|added), trackSort (number|
+     * title|artist|…|fav) with trackAsc (true|false), hiResOnly / favOnly (true|false), folders
+     * (true|false: the Folders sheet), pick (an album, as for `album`: the playlist picker opens with
+     * its first track, or with all of it for `--es pickAll true`), toast (a line to show), goto
+     * (album|artist: the playing track's, as the player's links do).
      */
     private fun applyDebugExtras(intent: Intent?) {
         if (!debugExtras || intent == null) return
@@ -237,6 +244,31 @@ class MainActivity : ComponentActivity() {
             album?.let(use)
         }
         x.getString("album")?.let { q -> withAlbum(q) { model.shell.library.album = it.id } }
+        val nav = model.shell.library
+        x.getString("libView")?.let { nav.view = dev.local.hifi.core.LibView.of(it); nav.leaveAlbum() }
+        x.getString("libQuery")?.let { nav.query = it }
+        x.getString("libArtist")?.let { nav.artist = it.ifEmpty { null } }
+        x.getString("libGenre")?.let { nav.genre = it.ifEmpty { null } }
+        x.getString("albumSort")?.let { nav.albumSort = dev.local.hifi.core.AlbumSort.of(it) }
+        x.getString("trackSort")?.let { nav.trackSort = dev.local.hifi.core.TrackSort.of(it) }
+        x.getString("trackAsc")?.let { nav.trackAsc = it == "true" }
+        x.getString("hiResOnly")?.let { nav.hiResOnly = it == "true" }
+        x.getString("favOnly")?.let { nav.favOnly = it == "true" }
+        x.getString("folders")?.let { nav.foldersOpen = it == "true" }
+        x.getString("toast")?.let { model.shell.toasts.say(it) }
+        x.getString("pick")?.let { q ->
+            withAlbum(q) { a ->
+                val tracks = library.tracksOf(a)
+                if (x.getString("pickAll") == "true") model.shell.picker.open(tracks.map { it.entry() }, a.title, a.artist)
+                else tracks.firstOrNull()?.let { tr -> model.shell.picker.open(listOf(tr.entry()), tr.title, tr.artist) }
+            }
+        }
+        x.getString("goto")?.let { k ->
+            lifecycleScope.launch {
+                val now = withTimeoutOrNull(10_000) { snapshotFlow { player.now }.filterNotNull().first() }
+                now?.let { model.shell.goToLibrary(if (k == "artist") dev.local.hifi.core.LibraryGoto.Kind.Artist else dev.local.hifi.core.LibraryGoto.Kind.Album, it) }
+            }
+        }
         x.getString("playAlbum")?.let { q ->
             withAlbum(q) { a -> player.playPaths(library.tracksOf(a).map { it.path }, x.getInt("track", 0)) }
         }

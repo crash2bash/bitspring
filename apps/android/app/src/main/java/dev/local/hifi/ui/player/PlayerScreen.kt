@@ -26,12 +26,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.local.hifi.R
+import dev.local.hifi.core.LibraryGoto
 import dev.local.hifi.core.PlayerState
+import dev.local.hifi.core.artistLabel
 import dev.local.hifi.core.UiSettings
 import dev.local.hifi.core.errorLine
 import dev.local.hifi.core.readout
@@ -68,7 +71,7 @@ fun UiSettings.pickFace(f: Face) {
 
 /** The Player tab: what plays, how it reaches the DAC, and the keys. */
 @Composable
-fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, modifier: Modifier = Modifier) {
+fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, modifier: Modifier = Modifier, onGoto: (LibraryGoto.Kind) -> Unit = {}) {
     val s = LocalStrings.current
     val now = player.now
     val face = settings.face(now != null)
@@ -93,13 +96,13 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
                 Face.Signal -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     SignalCard(readout, player.playing, player::meter, notice = player.usbNoAccess?.let { name -> { UsbNoAccessNotice(name, player::askUsbAgain) } })
                 }
-                Face.Cover -> CoverFace(now, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize())
+                Face.Cover -> CoverFace(now, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize(), onOpenAlbum = { onGoto(LibraryGoto.Kind.Album) })
                 Face.Lyrics -> LyricsFace()
             }
         }
     }
     val controls = @Composable {
-        TitleRow(player)
+        TitleRow(player, onGoto)
         Spacer(Modifier.height(14.dp))
         SeekBar(
             position = player::positionAt,
@@ -144,18 +147,35 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
 
 /** Cover thumbnail, title, "artist · album" and the heart; with nothing playing, what to do. */
 @Composable
-private fun TitleRow(player: PlayerState) {
+private fun TitleRow(player: PlayerState, onGoto: (LibraryGoto.Kind) -> Unit) {
     val s = LocalStrings.current
     val t = LocalTokens.current
     val c = t.colors
     val now = player.now
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        CoverArt(now, Modifier.size(48.dp))
+        // The cover and the album's name open the album in the library, the artist's the artist.
+        CoverArt(
+            now,
+            Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
+                .clickable(enabled = now != null, role = Role.Button, onClickLabel = s.t("np.openAlbum")) { onGoto(LibraryGoto.Kind.Album) },
+        )
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             if (now != null) {
                 Text(now.title, style = Type.title, color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val sub = listOfNotNull(now.artist, now.album).joinToString(" · ")
-                if (sub.isNotEmpty()) Text(sub, style = Type.body, color = c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                if (now.artist != null || now.album != null) {
+                    val link = { kind: LibraryGoto.Kind, label: String ->
+                        Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClickLabel = label) { onGoto(kind) }
+                    }
+                    Row(Modifier.padding(top = 2.dp)) {
+                        now.artist?.let {
+                            Text(s.artistLabel(it), style = Type.body, color = c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).then(link(LibraryGoto.Kind.Artist, s.t("np.openArtist"))))
+                        }
+                        if (now.artist != null && now.album != null) Text(" · ", style = Type.body, color = c.mist, maxLines = 1)
+                        now.album?.let {
+                            Text(it, style = Type.body, color = c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).then(link(LibraryGoto.Kind.Album, s.t("np.openAlbum"))))
+                        }
+                    }
+                }
             } else {
                 Text(s.t("np.idle"), style = Type.title, color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(s.sentences(s.t("np.hintAndroid"), s.t("np.promise")), style = Type.body, color = c.mist, maxLines = 2, modifier = Modifier.padding(top = 2.dp))

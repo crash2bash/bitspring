@@ -3,181 +3,339 @@ package dev.local.hifi.ui.library
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import dev.local.hifi.R
-import dev.local.hifi.core.Album
-import dev.local.hifi.core.LibraryState
 import dev.local.hifi.core.MarksStore
+import dev.local.hifi.core.AlbumGroup
+import dev.local.hifi.core.GotoResult
+import dev.local.hifi.core.IcuOrder
+import dev.local.hifi.core.LibView
+import dev.local.hifi.core.LibraryState
+import dev.local.hifi.core.NO_GENRE
 import dev.local.hifi.core.PlayerState
+import dev.local.hifi.core.TrackSort
 import dev.local.hifi.core.artistLabel
 import dev.local.hifi.core.errorText
-import dev.local.hifi.core.resolution
+import dev.local.hifi.core.favTracksIn
+import dev.local.hifi.core.nextTrackSort
+import dev.local.hifi.core.resolveGoto
+import dev.local.hifi.core.searchTerm
 import dev.local.hifi.i18n.LocalStrings
+import dev.local.hifi.i18n.Strings
+import dev.local.hifi.ui.components.ChipText
 import dev.local.hifi.ui.components.Ic
+import dev.local.hifi.ui.components.ToolChip
+import dev.local.hifi.ui.components.closesSwipes
+import dev.local.hifi.ui.shell.AppSheet
 import dev.local.hifi.ui.shell.LocalTabEvents
 import dev.local.hifi.ui.shell.OnTabReselected
 import dev.local.hifi.ui.shell.Tab
-import dev.local.hifi.ui.theme.BarlowSemiCondensed
-import dev.local.hifi.ui.theme.LocalLive
 import dev.local.hifi.ui.theme.LocalTokens
-import dev.local.hifi.ui.theme.Look
-import dev.local.hifi.ui.theme.Palette
 import dev.local.hifi.ui.theme.Type
 
-/** Where the library tab is: the album open (its id), if any. Kept by the shell so a second tap
- *  on the tab, Back and the debug extras can reach it. */
-class LibraryNav {
-    var album by mutableStateOf<String?>(null)
+/**
+ * The library tab (Library.svelte on a phone): the toolbar over the albums grid, the artists or
+ * genres with their index, the track list, an album's page, and the Folders sheet; on an empty
+ * library, what to do.
+ */
+@Composable
+fun LibraryScreen(library: LibraryState, player: PlayerState, nav: LibraryNav, picker: PlaylistPickerState, modifier: Modifier = Modifier) {
+    val s = LocalStrings.current
+    val status = library.status
+    KeepLibraryLists(library, player.marks, nav)
+    ApplyGoto(library, nav, player.marks)
+    val open = nav.album?.let { id -> library.albums.find { it.id == id } }
+    BackHandler(enabled = open != null) { nav.leaveAlbum() }
+    OnTabReselected(Tab.Library, LocalTabEvents.current) {
+        when {
+            nav.album != null -> nav.leaveAlbum()
+            nav.view == LibView.Tracks -> nav.tracksList.animateScrollToItem(0)
+            else -> nav.grid.animateScrollToItem(0)
+        }
+    }
+    // A picker or sheet opening closes a row left open.
+    LaunchedEffect(picker.request, nav.foldersOpen) { nav.swipes.closeAll() }
+
+    Column(modifier.fillMaxSize().closesSwipes(nav.swipes)) {
+        // An open album has its own Back; the sections, search and filters belong to the lists.
+        if (open == null) LibraryToolbar(nav, library, player)
+        val page = when {
+            nav.view == LibView.Playlists && open == null -> Page.Playlists
+            status != null && status.tracks == 0 && status.scanning == null -> Page.Empty
+            open != null -> Page.Album
+            nav.view == LibView.Tracks -> Page.Tracks
+            else -> Page.Browse
+        }
+        Crossfade(page to open?.id, animationSpec = tween(180), modifier = Modifier.weight(1f).fillMaxWidth(), label = "library") { (p, id) ->
+            when (p) {
+                Page.Playlists -> PlaylistsPlaceholder()
+                Page.Empty -> EmptyLibrary(library)
+                // (By the id it was drawn for: the page fading out stays drawn.)
+                Page.Album -> library.albums.find { it.id == id }?.let { AlbumPage(it, library, player, nav, picker) }
+                Page.Tracks -> TracksList(nav, player, picker)
+                Page.Browse -> Browse(nav, library, player)
+            }
+        }
+    }
+    if (nav.foldersOpen && status != null) {
+        AppSheet(onDismiss = { nav.foldersOpen = false }) { FoldersSheet(library) }
+    }
+}
+
+private enum class Page { Playlists, Empty, Album, Tracks, Browse }
+
+/** What to say when a list is empty: the search found nothing, nothing carries a heart yet, or nothing at all. */
+private fun nothingText(s: Strings, nav: LibraryNav): String = when {
+    searchTerm(nav.query).isNotEmpty() -> s.t("lib.nothingFor", "q" to nav.query.trim())
+    nav.favOnly -> s.t(if (nav.view == LibView.Tracks) "fav.noTracks" else "fav.noAlbums")
+    else -> s.t("lib.nothing")
 }
 
 /**
- * The library tab, first version: the albums in a grid of two, an album's page, the scan's
- * progress, and on an empty library what to do (Library.svelte on a phone). The other views
- * (artists, tracks, genres, playlists), search and filters come next, in the header row.
+ * "Go to the album / artist" from the player: applied once the library has loaded (it may have
+ * only just been opened). Filters that would hide the album are switched off.
  */
 @Composable
-fun LibraryScreen(library: LibraryState, player: PlayerState, nav: LibraryNav, modifier: Modifier = Modifier) {
-    val status = library.status
-    val open = nav.album?.let { id -> library.albums.find { it.id == id } }
-    BackHandler(enabled = open != null) { nav.album = null }
-    val grid = rememberLazyGridState()
-    OnTabReselected(Tab.Library, LocalTabEvents.current) {
-        if (nav.album != null) nav.album = null else grid.animateScrollToItem(0)
-    }
-    // Which album plays, for its tile's "Playing".
-    val playingAlbum = player.now?.let { library.albumOfPath[it.path] }
-    Crossfade(open, animationSpec = tween(180), modifier = modifier, label = "album") { album ->
-        when {
-            status != null && status.tracks == 0 && status.scanning == null -> EmptyLibrary(library)
-            album != null -> AlbumPage(album, library, player, onBack = { nav.album = null })
-            else -> AlbumGrid(library, player.marks, playingAlbum, grid) { nav.album = it.id }
+private fun ApplyGoto(library: LibraryState, nav: LibraryNav, marks: MarksStore) {
+    val s = LocalStrings.current
+    LaunchedEffect(nav, library) {
+        snapshotFlow { Triple(nav.goto, library.status, library.tracks) }.collect { (g, status, tracks) ->
+            if (g == null || g.n == nav.gotoApplied || status == null || (status.folders.isNotEmpty() && tracks.isEmpty())) return@collect
+            nav.gotoApplied = g.n
+            val order = IcuOrder(s.locale.tag)
+            val same = { a: String?, b: String? -> a != null && b != null && order.compare(a, b) == 0 }
+            val (album, result) = resolveGoto(g, library.albums, tracks, same)
+            nav.query = ""
+            if (album != null) {
+                if (!album.hiRes) nav.hiResOnly = false
+                val favAlbum = marks.album(album.id) || library.tracksOf(album).any { marks.fav(it.path) }
+                if (!favAlbum) nav.favOnly = false
+            }
+            when (result) {
+                is GotoResult.OpenAlbum -> nav.openAlbum(result.album)
+                is GotoResult.ShowArtist -> {
+                    nav.leaveAlbum()
+                    nav.view = LibView.Artists
+                    nav.artist = result.name
+                }
+                is GotoResult.Search -> {
+                    nav.leaveAlbum()
+                    nav.view = LibView.Albums
+                    nav.query = result.query
+                }
+                GotoResult.Nothing -> Unit
+            }
+            nav.grid.scrollToItem(0)
         }
     }
 }
 
+/** The albums (all, or an artist's or a genre's with the index of them above). */
 @Composable
-private fun AlbumGrid(library: LibraryState, marks: MarksStore, playingAlbum: String?, state: LazyGridState, onOpen: (Album) -> Unit) {
+private fun Browse(nav: LibraryNav, library: LibraryState, player: PlayerState) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
-    val status = library.status
+    val marks = player.marks
+    val view = nav.view
+    val shelf = nav.shelf
+    // Which album plays, for its tile's "Playing".
+    val playingAlbum = player.now?.let { library.albumOfPath[it.path] }
+    val favTracks by remember(marks, library) { derivedStateOf { favTracksIn(marks.tracks.filterValues { it.fav }.keys, library.albumOfPath) } }
+    // Another section, artist, search, filter or order: the grid starts at its top (coming back
+    // to the tab, or from an album, it stays where it was). Asked once the new list is there, and
+    // as a request for the next layout: the grid would otherwise keep the album at its top in
+    // sight wherever the new order puts it.
+    val shelfKey = listOf(view, nav.artist, nav.genre, nav.albumInputs)
+    LaunchedEffect(shelfKey) {
+        if (nav.lastShelfKey != null && nav.lastShelfKey != shelfKey) nav.grid.requestScrollToItem(0)
+        nav.lastShelfKey = shelfKey
+    }
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
-        state = state,
+        state = nav.grid,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }, key = "head", contentType = "head") {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.Bottom) {
-                Text(s.t("lib.albums"), style = Type.heading, color = c.on, modifier = Modifier.weight(1f))
-                val scanning = status?.scanning
-                val line = when {
-                    scanning != null && scanning.size == 2 -> s.t("lib.scanning", "done" to s.num(scanning[0]), "total" to s.num(scanning[1]))
-                    status != null -> s.tn("lib.nAlbums", library.albums.size)
-                    else -> null
-                }
-                if (line != null) Text(line, style = Type.small, color = c.mist, modifier = Modifier.padding(bottom = 4.dp))
+        if (view == LibView.Artists || view == LibView.Genres) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "index", contentType = "index") {
+                GroupIndex(nav, if (view == LibView.Artists) nav.artistGroups else nav.genreGroups, view)
             }
         }
-        items(library.albums, key = { it.id }, contentType = { "album" }) { a ->
-            AlbumTile(a, playing = a.id == playingAlbum, favorite = marks.album(a.id), favTracks = library.tracksOf(a).count { marks.fav(it.path) }, onOpen = onOpen)
+        if (shelf.isEmpty()) {
+            // (Nothing said before the first lists are worked out.)
+            if (nav.albumsReady) item(span = { GridItemSpan(maxLineSpan) }, key = "none", contentType = "none") {
+                Text(nothingText(s, nav), style = Type.body, color = c.mist, modifier = Modifier.padding(vertical = 16.dp))
+            }
+        } else {
+            items(shelf, key = { it.id }, contentType = { "album" }) { a ->
+                AlbumTile(a, playing = a.id == playingAlbum, favorite = marks.album(a.id), favTracks = favTracks[a.id] ?: 0, onOpen = nav::openAlbum)
+            }
         }
     }
 }
 
-/** An album in the grid (AlbumTile.svelte): cover, "Playing", title, artist, year and format, hearts. */
+/** Artists or genres as a row of chips that scrolls sideways: "All" first, unnamed last. */
 @Composable
-private fun AlbumTile(album: Album, playing: Boolean, favorite: Boolean, favTracks: Int, onOpen: (Album) -> Unit) {
+private fun GroupIndex(nav: LibraryNav, groups: List<AlbumGroup>, view: LibView) {
+    val s = LocalStrings.current
+    val artists = view == LibView.Artists
+    val picked = if (artists) nav.artist else nav.genre
+    fun pick(name: String?) {
+        if (artists) nav.artist = name else nav.genre = name
+    }
+    // The chosen one in sight (chosen from elsewhere: the player's "go to artist").
+    LaunchedEffect(picked, groups) {
+        val at = groups.indexOfFirst { it.name == picked }.takeIf { it >= 0 }?.plus(1) ?: return@LaunchedEffect
+        val info = nav.chips.layoutInfo
+        if (info.visibleItemsInfo.none { it.index == at && it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset }) nav.chips.animateScrollToItem(at)
+    }
+    LazyRow(state = nav.chips, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        item(key = "\u0000all") {
+            GroupChip(s.t(if (artists) "lib.allArtists" else "lib.allGenres"), nav.albumsShown.size, picked == null) { pick(null) }
+        }
+        items(groups.size, key = { groups[it].name }) { i ->
+            val g = groups[i]
+            GroupChip(groupLabel(s, g.name), g.albums.size, picked == g.name) { pick(g.name) }
+        }
+    }
+}
+
+/** A group name as shown: the untagged artist and "no genre" in the UI language. */
+private fun groupLabel(s: Strings, name: String) = if (name == NO_GENRE) s.t("lib.noGenre") else s.artistLabel(name)
+
+@Composable
+private fun GroupChip(label: String, count: Int, on: Boolean, onClick: () -> Unit) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    ToolChip(onClick = onClick, on = on, role = Role.Tab) {
+        ChipText(label, on)
+        Text(s.num(count), style = Type.figures, color = c.mistDim)
+    }
+}
+
+/** Every track (or what the search and filters leave), sortable by number, title, time and heart. */
+@Composable
+private fun TracksList(nav: LibraryNav, player: PlayerState, picker: PlaylistPickerState) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    val tracks = nav.tracksShown
+    val current = player.now?.path
+    val playing = player.playing
+    val marks = player.marks
+    LaunchedEffect(nav) { snapshotFlow { nav.tracksList.isScrollInProgress }.collect { if (it) nav.swipes.closeAll() } }
+    // Another search, filter or order: the list starts at its top (as the grid does).
+    val listKey = nav.trackInputs
+    LaunchedEffect(listKey) {
+        if (nav.lastTracksKey != null && nav.lastTracksKey != listKey) nav.tracksList.requestScrollToItem(0)
+        nav.lastTracksKey = listKey
+    }
+    if (tracks.isEmpty()) {
+        if (nav.tracksReady) Text(nothingText(s, nav), style = Type.body, color = c.mist, modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp))
+        return
+    }
+    // The column heads stay over the list (the web's sticky ones), outside it: the rows scroll
+    // under nothing, so no ground is painted behind the heads (it showed as a band over the glass).
+    Column(Modifier.fillMaxSize()) {
+        SortHeader(nav, Modifier.padding(horizontal = 8.dp))
+        TrackRows(nav, tracks, current, playing, marks, player, picker)
+    }
+}
+
+@Composable
+private fun TrackRows(nav: LibraryNav, tracks: List<dev.local.hifi.core.LibTrack>, current: String?, playing: Boolean, marks: MarksStore, player: PlayerState, picker: PlaylistPickerState) {
+    LazyColumn(Modifier.fillMaxSize(), state = nav.tracksList, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 16.dp)) {
+        itemsIndexed(tracks, key = { _, tr -> tr.path }, contentType = { _, _ -> "track" }) { i, tr ->
+            TrackLine(tr, tr.path == current, playing, marks, picker, nav.swipes, onPlay = { player.playPaths(nav.tracksShown.map { it.path }, i) })
+        }
+    }
+}
+
+/** The list's column heads, as TrackTable's on a phone: a tap sorts by that column, again turns it round. */
+@Composable
+private fun SortHeader(nav: LibraryNav, modifier: Modifier = Modifier) {
     val s = LocalStrings.current
     val t = LocalTokens.current
     val c = t.colors
-    val shape = RoundedCornerShape(if (t.look == Look.Glass) 20.dp else 16.dp)
-    Column(
-        // (Not clipped to the cover's rounded shape: its corner would cut the last line's first letter.)
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = { onOpen(album) }),
-    ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(c.raised), contentAlignment = Alignment.Center) {
-            Text(album.title.take(1), fontFamily = BarlowSemiCondensed, fontSize = 48.sp, color = c.mistDim)
-            if (album.hasCover) {
-                // The grid's small copy: a phone's tile is ~500 px; a full cover can be 4000.
-                AsyncImage(model = AlbumCover(album.id, small = true), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            }
-            if (playing) {
-                Text(
-                    s.t("common.playing"),
-                    style = Type.caption,
-                    color = LocalLive.current.text,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
-                        .clip(RoundedCornerShape(8.dp)).background(Color(0xD90E181C)).padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
-        }
-        Text(album.title, style = Type.label, color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-        Text(s.artistLabel(album.artist), style = Type.small, color = c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            album.year?.let { Text(it, style = Type.figures, color = c.mistDim, modifier = Modifier.padding(end = 8.dp)) }
-            Text(
-                formatBadge(s, album),
-                style = Type.figures,
-                color = when {
-                    album.hiRes -> Palette.Porcelain
-                    album.format in LOSSY -> c.mistDim
-                    else -> c.mist
-                },
-                modifier = Modifier.weight(1f),
-            )
-            // A filled heart: the album itself is a favourite. A number: that many of its tracks are.
-            val fav = favorite
-            if (fav || favTracks > 0) {
-                if (favTracks > 0) Text(s.num(favTracks), style = Type.figures, color = if (fav) c.on else c.mist, modifier = Modifier.padding(end = 3.dp))
-                Ic(if (fav) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, if (fav) c.on else c.mist, size = 13.dp)
-            }
+    val key = nav.trackSort
+    val asc = nav.trackAsc
+    fun sortBy(k: TrackSort) {
+        val (next, up) = nextTrackSort(key, asc, k)
+        nav.trackSort = next
+        nav.trackAsc = up
+    }
+
+    @Composable
+    fun Head(k: TrackSort, label: String, modifier: Modifier, align: TextAlign = TextAlign.Start) {
+        val on = key == k
+        Text(
+            label + if (on) (if (asc) " ▲" else " ▼") else "",
+            style = if (on) Type.small.copy(fontWeight = FontWeight.SemiBold) else Type.small,
+            color = if (on) c.on else c.mist,
+            textAlign = align,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { sortBy(k) }.padding(vertical = 10.dp),
+        )
+    }
+    Row(modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Head(TrackSort.Number, s.t("col.number"), Modifier.width(30.dp), TextAlign.End)
+        Head(TrackSort.Title, s.t("col.title"), Modifier.weight(1f).padding(start = 12.dp))
+        Head(TrackSort.Duration, s.t("col.duration"), Modifier.padding(start = 8.dp).width(40.dp), TextAlign.End)
+        val favOn = key == TrackSort.Fav
+        Box(
+            Modifier.width(44.dp).height(40.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = s.t("col.fav")) { sortBy(TrackSort.Fav) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Ic(if (favOn) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, if (favOn) c.on else c.mist, size = 14.dp, label = s.t("col.fav"))
         }
     }
 }
 
-private val LOSSY = setOf("MP3", "AAC", "Vorbis", "Opus")
-
-/** "24/96" for hi-res (or any album whose bits are known), else the format's name. */
-private fun formatBadge(s: dev.local.hifi.i18n.Strings, a: Album): String =
-    if ((a.hiRes || a.maxBits != null) && a.maxRate > 0) s.resolution(a.maxBits, a.maxRate) else a.format
+/** The Playlists section: its own task fills it. */
+@Composable
+private fun PlaylistsPlaceholder() {
+    val c = LocalTokens.current.colors
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Ic(R.drawable.ic_queue_music, c.mistDim, size = 40.dp)
+    }
+}
 
 /** Nothing found: where the music has to be, "Rescan" and "Add folder" (Android's own words). */
 @Composable
@@ -185,7 +343,6 @@ private fun EmptyLibrary(library: LibraryState) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-        Text(s.t("lib.albums"), style = Type.heading, color = c.on, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
         Column(Modifier.fillMaxWidth().padding(top = 32.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Ic(R.drawable.ic_grid_view, c.mistDim, size = 40.dp)
             Text(s.t("lib.empty"), style = Type.section, color = c.on, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))

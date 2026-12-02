@@ -35,7 +35,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.local.hifi.R
+import dev.local.hifi.core.LibraryGoto
 import dev.local.hifi.core.PlayerState
+import dev.local.hifi.core.artistLabel
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.ui.components.Ic
 import dev.local.hifi.ui.player.CoverArt
@@ -51,7 +53,7 @@ import kotlinx.coroutines.delay
  * player), the three keys, and a thin line of how far the track has got, in the signal's colour.
  */
 @Composable
-fun MiniPlayer(player: PlayerState, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+fun MiniPlayer(player: PlayerState, onOpen: () -> Unit, onGoto: (LibraryGoto.Kind) -> Unit, modifier: Modifier = Modifier) {
     val now = player.now ?: return
     val t = LocalTokens.current
     val c = t.colors
@@ -77,10 +79,27 @@ fun MiniPlayer(player: PlayerState, onOpen: () -> Unit, modifier: Modifier = Mod
                 .padding(start = 10.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CoverArt(now, Modifier.size(44.dp), corner = 10.dp)
+            // The cover opens the album in the library, the artist the artist; the rest the player.
+            CoverArt(
+                now,
+                Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).clickable(
+                    role = Role.Button,
+                    onClickLabel = now.album?.let { s.t("mini.openAlbumNamed", "album" to it) } ?: s.t("mini.openAlbum"),
+                ) { onGoto(LibraryGoto.Kind.Album) },
+                corner = 10.dp,
+            )
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(now.title, style = Type.label, color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                now.artist?.let { Text(it, style = Type.caption, color = c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                now.artist?.let {
+                    Text(
+                        s.artistLabel(it),
+                        style = Type.caption,
+                        color = c.mist,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable(role = Role.Button, onClickLabel = s.t("mini.openArtist")) { onGoto(LibraryGoto.Kind.Artist) },
+                    )
+                }
             }
             // The keys keep their tape direction in right-to-left languages.
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {

@@ -44,7 +44,14 @@ import dev.local.hifi.i18n.Strings
 import dev.local.hifi.i18n.resolveLocale
 import dev.local.hifi.ui.player.PlayerScreen
 import dev.local.hifi.ui.screens.EqualizerScreen
+import dev.local.hifi.core.LibraryGoto
+import dev.local.hifi.core.NowPlaying
+import dev.local.hifi.ui.components.ToastHost
+import dev.local.hifi.ui.components.Toasts
 import dev.local.hifi.ui.library.LibraryNav
+import dev.local.hifi.ui.library.PlaylistPickerSheet
+import dev.local.hifi.ui.library.PlaylistPickerState
+import androidx.compose.ui.Alignment
 import dev.local.hifi.ui.library.LibraryScreen
 import dev.local.hifi.ui.library.LocalNowCover
 import dev.local.hifi.ui.library.nowCoverModel
@@ -65,14 +72,27 @@ class ShellState(private val settings: UiSettings) {
     var settingsOpen by mutableStateOf(false)
     var sheet by mutableStateOf<Sheet?>(null)
     val events = TabEvents()
-    val library = LibraryNav()
+    val library = LibraryNav(settings)
+    val picker = PlaylistPickerState()
+    val toasts = Toasts()
 
     fun open(next: Tab) {
         if (next == tab) events.reselect(next)
-        else {
-            tab = next
-            settings.putString("screen", next.id)
-        }
+        else show(next)
+    }
+
+    /** To [next] without the second-tap meaning (which would back out of an album). */
+    private fun show(next: Tab) {
+        if (next == tab) return
+        tab = next
+        settings.putString("screen", next.id)
+    }
+
+    /** The playing track's album or artist in the library (the player's cover and names, the mini player's). */
+    fun goToLibrary(kind: LibraryGoto.Kind, now: NowPlaying) {
+        library.requestGoto(kind, now.path, now.artist, now.album)
+        settingsOpen = false
+        show(Tab.Library)
     }
 }
 
@@ -108,6 +128,7 @@ fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, s
                         if (open) SettingsScreen(settings, player, systemTags, onClose = { shell.settingsOpen = false })
                         else Main(player, library, settings, shell, streaming)
                     }
+                    PlaylistPickerSheet(shell.picker, library.api, shell.toasts)
                     shell.sheet?.let { sheet ->
                         AppSheet(onDismiss = { shell.sheet = null }) {
                             when (sheet) {
@@ -138,20 +159,23 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
             modifier = Modifier.padding(horizontal = 16.dp),
         )
     }
+    val goTo = { kind: LibraryGoto.Kind -> player.now?.let { shell.goToLibrary(kind, it) } ?: Unit }
     val content = @Composable { m: Modifier ->
         Box(m) {
             when (shell.tab) {
-                Tab.Player -> PlayerScreen(player, settings, landscape)
-                Tab.Library -> LibraryScreen(library, player, shell.library)
+                Tab.Player -> PlayerScreen(player, settings, landscape, onGoto = goTo)
+                Tab.Library -> LibraryScreen(library, player, shell.library, shell.picker)
                 Tab.Streaming -> StreamingScreen()
                 Tab.Equalizer -> EqualizerScreen()
-                Tab.Queue -> QueueScreen(player)
+                Tab.Queue -> QueueScreen(player, shell.picker)
             }
+            // What a swipe or the playlist picker just did: a short line above the player bar.
+            ToastHost(shell.toasts, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
         }
     }
     val mini = @Composable {
         AnimatedVisibility(shell.tab != Tab.Player && player.now != null, enter = fadeIn(), exit = fadeOut()) {
-            MiniPlayer(player, onOpen = { shell.open(Tab.Player) }, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
+            MiniPlayer(player, onOpen = { shell.open(Tab.Player) }, onGoto = goTo, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
         }
     }
 
