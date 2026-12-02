@@ -1,0 +1,17 @@
+[package]
+name = "bitspring-tauri-shim-macros"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "The #[command] attribute and generate_handler! of bitspring-tauri-shim"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { version = "2", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"
+# Tauri's own macros turn argument names into JSON keys with heck: the same crate gives the
+# same keys.
+heck = "0.5"

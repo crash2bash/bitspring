@@ -1,6 +1,14 @@
 [workspace]
 resolver = "3"
-members = ["crates/engine", "crates/streaming", "crates/cli", "apps/desktop/src-tauri"]
+members = [
+    "crates/engine",
+    "crates/streaming",
+    "crates/cli",
+    "apps/desktop/src-tauri",
+    # A stand-in for Tauri, to build the command layer without it (see crates/tauri-shim).
+    "crates/tauri-shim",
+    "crates/tauri-shim-macros",
+]
 
 [workspace.package]
 edition = "2024"
