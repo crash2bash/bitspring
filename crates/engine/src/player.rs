@@ -100,6 +100,39 @@ pub fn find(uid: &str) -> Result<Option<Output>> {
     Ok(output::output_devices()?.into_iter().find(|d| d.uid == uid).map(Output::Device))
 }
 
+/// The hardware volume, 0…100, of output `uid` while it plays: on Android, the USB DAC's own
+/// volume (its feature unit's: the samples stay untouched) while our USB driver plays on a DAC
+/// that has one (see `android_out::hardware_volume`). None for every other output, and on other
+/// systems. A network player's volume is its own (see `net::Target::volume`).
+pub fn hardware_volume(uid: &str) -> Option<u32> {
+    #[cfg(target_os = "android")]
+    return crate::android_out::hardware_volume(uid);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = uid;
+        None
+    }
+}
+
+/// The app is about to end, its player already dropped: let go at once of whatever an output
+/// keeps for a few seconds after a playback for the next one. On Android that is the USB DAC our
+/// own driver holds (see `android_out::give_back_now`); nothing elsewhere.
+pub fn release_outputs_now() {
+    #[cfg(target_os = "android")]
+    crate::android_out::give_back_now();
+}
+
+/// Set the hardware volume of output `uid` (see [`hardware_volume`]). False when it has none.
+pub fn set_hardware_volume(uid: &str, percent: u32) -> bool {
+    #[cfg(target_os = "android")]
+    return crate::android_out::set_hardware_volume(uid, percent);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (uid, percent);
+        false
+    }
+}
+
 /// Start looking for network players in the background. (Not at launch: the first search
 /// makes macOS ask for local network access, which should come when the user looks for
 /// network players.)
@@ -258,6 +291,26 @@ impl Player {
     }
     pub fn output_error(&self) -> Option<UserError> {
         each!(self, p => p.output_error())
+    }
+    /// A long pause: give the output back to the system, keeping the playback (track,
+    /// position, paused) so Play can start it anew where it stands. Only Android's own USB
+    /// driver does (see `android_out::Player::release_output`), which otherwise holds the DAC
+    /// away from every other app; anywhere else nothing happens and this is false.
+    pub fn release_output(&mut self) -> bool {
+        match &mut self.kind {
+            #[cfg(target_os = "android")]
+            Kind::Device(p) => p.release_output(),
+            _ => false,
+        }
+    }
+    /// The output was given back during a pause ([`Player::release_output`]): this player plays
+    /// no more, and Play starts the track anew.
+    pub fn output_released(&self) -> bool {
+        match &self.kind {
+            #[cfg(target_os = "android")]
+            Kind::Device(p) => p.output_released(),
+            _ => false,
+        }
     }
     pub fn update_eq(&self, eq: &EqPreset, bypass: bool) -> bool {
         each!(self, p => p.update_eq(eq, bypass))
