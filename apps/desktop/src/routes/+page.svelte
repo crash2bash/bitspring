@@ -1204,7 +1204,7 @@
       {:else}
         <div class="np-names">
           <h1 class="idle">{t("np.idle")}</h1>
-          <p class="sub">{sentences([t(isAndroid ? "np.hintAndroid" : isIOS ? "np.hintIos" : "np.hint"), t("np.promise")])}</p>
+          <p class="sub">{sentences([t(isAndroid ? "np.hintAndroid" : isIOS ? "np.hintIos" : "np.hint"), !isIOS && t("np.promise")])}</p>
           {#if !isAndroid}<button class="primary" onclick={pickFiles}>{t("common.addFiles")}</button>{/if}
         </div>
       {/if}
@@ -1255,7 +1255,7 @@
           {/if}
         {:else}
           <h1 class="idle">{t("np.idle")}</h1>
-          <p class="album">{sentences([t(isAndroid ? "np.hintAndroid" : isIOS ? "np.hintIos" : "np.hint"), t("np.promise")])}</p>
+          <p class="album">{sentences([t(isAndroid ? "np.hintAndroid" : isIOS ? "np.hintIos" : "np.hint"), !isIOS && t("np.promise")])}</p>
           {#if !isAndroid}<button class="primary" onclick={pickFiles}>{t("common.addFiles")}</button>{/if}
         {/if}
       </div>
