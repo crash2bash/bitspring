@@ -170,3 +170,19 @@ func makeStore(_ scene: DemoScene = .bitPerfect, settings: UiSettings = UiSettin
         await watcher.value
     }
 }
+
+@MainActor
+@Suite struct PlayerStoreStartTests {
+    /// The first start picks the system's default output without restarting what the core
+    /// already plays (here: a track whose output failed, which must keep saying so).
+    @Test func firstOutputPickLeavesPlaybackAlone() async {
+        let settings = UiSettings(values: [:])
+        let (store, _) = await makeStore(.error, settings: settings)
+        try? await Task.sleep(for: .milliseconds(100))
+        await store.refresh()
+        #expect(settings.string("device", "") == "usb:fiio-q7")
+        #expect(store.status.error?.code == "deviceUnplugged")
+        let r = Readout(now: store.now, status: store.status, deviceName: store.deviceName, strings: english)
+        #expect(r.tone == .alarm)
+    }
+}

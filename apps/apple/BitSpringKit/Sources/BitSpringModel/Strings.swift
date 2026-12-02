@@ -49,8 +49,6 @@ public final class Dictionaries: Sendable {
 let nativeStrings: [String: String] = [
     // The Library tab before it is built: what it will hold.
     "native.libraryLater": "Your albums, artists, genres and tracks will be here, from the music folders you choose.",
-    "native.website": "Website",
-    "native.version": "Version",
 ]
 
 /// A UI language with its dictionary: what the screens translate with.

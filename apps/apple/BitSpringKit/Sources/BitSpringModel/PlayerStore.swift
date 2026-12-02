@@ -514,7 +514,18 @@ public final class PlayerStore {
             dopChanged()
             // A network player answers a few seconds after start-up: don't give up on it.
             if !devices.contains(where: { $0.uid == selected }) && !Self.isNetworkUid(selected) {
-                selectOutput((devices.first { $0.isDefault } ?? devices.first)?.uid ?? "")
+                let fallback = (devices.first { $0.isDefault } ?? devices.first)?.uid ?? ""
+                if selected.isEmpty {
+                    // Nothing picked yet (a first start): the default is taken as it is. What the
+                    // core already plays goes on where it is, unrestarted.
+                    selected = fallback
+                    lastSelected = fallback
+                    lastOutput = "\(fallback)|\(exclusive)"
+                    settings.put("device", fallback)
+                    dopChanged()
+                } else {
+                    selectOutput(fallback)
+                }
             }
         } catch {
             self.error = UiError(key: "err.devices", cause: engineError(error))
