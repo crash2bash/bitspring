@@ -1,5 +1,7 @@
 package dev.local.hifi.core
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -24,14 +26,16 @@ data class Marks(val rev: Long = 0, val tracks: Map<String, Mark> = emptyMap(), 
 class PlayerApi(private val backend: Backend) {
     val events get() = backend.events
 
-    private suspend inline fun <reified T> call(command: String, noinline args: JsonObjectBuilder.() -> Unit = {}): T {
-        val answer = backend.invoke(command, buildJsonObject(args).toString())
-        return json.decodeFromString(answer)
-    }
+    // Off the main thread: the engine's commands block (a DAC switching rates takes seconds)
+    // and a library answer is megabytes of JSON to decode.
+    private suspend inline fun <reified T> call(command: String, noinline args: JsonObjectBuilder.() -> Unit = {}): T =
+        withContext(Dispatchers.IO) {
+            json.decodeFromString(backend.invoke(command, buildJsonObject(args).toString()))
+        }
 
     /** A command that answers nothing (`null`). */
     private suspend fun run(command: String, args: JsonObjectBuilder.() -> Unit = {}) {
-        backend.invoke(command, buildJsonObject(args).toString())
+        withContext(Dispatchers.IO) { backend.invoke(command, buildJsonObject(args).toString()) }
     }
 
     suspend fun status(): Status = call("status")

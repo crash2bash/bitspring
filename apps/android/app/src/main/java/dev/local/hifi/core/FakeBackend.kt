@@ -8,6 +8,9 @@ import android.graphics.Shader
 import android.os.SystemClock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -168,7 +171,12 @@ class FakeBackend(coverDir: File) : Backend {
         }
     }
 
-    override suspend fun invoke(command: String, argsJson: String): String {
+    /** One command at a time, as the state here is plain fields. */
+    private val lock = Mutex()
+
+    override suspend fun invoke(command: String, argsJson: String): String = lock.withLock { answer(command, argsJson) }
+
+    private fun answer(command: String, argsJson: String): String {
         val args = json.parseToJsonElement(argsJson).jsonObject
         return when (command) {
             "status" -> json.encodeToString(status())
@@ -230,7 +238,9 @@ class FakeBackend(coverDir: File) : Backend {
      * Puts the stand-in in a known state, for looking at the screens (the debug build's
      * `--es signal …`): "bitperfect", "processed", "lossy" or "none".
      */
-    fun demo(signal: String) {
+    fun demo(signal: String) = runBlocking { lock.withLock { demoNow(signal) } }
+
+    private fun demoNow(signal: String) {
         queue = sampleQueue
         when (signal) {
             "processed" -> start(1, 95.0, paused = false)

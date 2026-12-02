@@ -8,7 +8,11 @@ import kotlinx.coroutines.flow.Flow
  * answer as JSON. Screens never see this; they go through [PlayerApi].
  */
 interface Backend {
-    /** Runs [command] with [argsJson] (a JSON object). Throws [BackendError] when it rejects. */
+    /**
+     * Runs [command] with [argsJson] (a JSON object). Throws [BackendError] when it rejects.
+     * Called off the main thread ([PlayerApi] moves to the IO dispatcher), from several
+     * coroutines at once.
+     */
     suspend fun invoke(command: String, argsJson: String = "{}"): String
 
     /** What the engine announces by itself (a new track, a device plugged in, …). */
