@@ -21,7 +21,7 @@ pub struct Shared {
     at: Option<Instant>,
     /// Everything fetched, by URI, and the URIs read to the end.
     pub received: HashMap<String, Vec<u8>>,
-    fetched: Vec<String>,
+    pub fetched: Vec<String>,
     fetching: Vec<String>,
     /// The URIs played, in order.
     pub played: Vec<String>,
