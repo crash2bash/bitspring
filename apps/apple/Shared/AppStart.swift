@@ -13,6 +13,12 @@ import Foundation
 /// - `-tab <player|library|eq|queue>`, `-face <cover|signal|lyrics>`, `-language <code>` (a
 ///   code of UiLocale.all).
 /// - `-sheet <output|enhancers|settings>`: a sheet open at the start (also on the real core).
+/// On the real core, for automated checks:
+/// - `-open <path>` (repeatable): plays those files (or folders) at the start, the queue made
+///   of them.
+/// - `-output <name>`: the output to play on, by its name (or uid) as the list has it. On the
+///   Mac `-open` needs it: with no such output, nothing plays (whatever output happens to be
+///   picked may be someone's DAC).
 /// `-AppleLanguages (ar)` sets the system language for the app, as for any app.
 @MainActor
 enum AppStart {
@@ -32,6 +38,12 @@ enum AppStart {
     enum Started {
         case ready(AppModel, RustBackend?)
         case failed(String)
+    }
+
+    /// Every value given after `name` on the command line (`-open a -open b`: a, b).
+    static func arguments(named name: String) -> [String] {
+        let all = CommandLine.arguments
+        return all.indices.dropLast().filter { all[$0] == name }.map { all[$0 + 1] }
     }
 
     static func start() -> Started {
@@ -58,7 +70,25 @@ enum AppStart {
             let model = AppModel(backend: backend, settings: settings, dictionaries: Dictionaries.locate(), version: version)
             // (A sheet to open at the start is not saved anywhere: harmless on the real core too.)
             if let sheet = defaults.string(forKey: "sheet") { model.sheet = AppSheet(rawValue: sheet) }
-            model.start()
+            let loaded = model.start()
+            let opens = arguments(named: "-open")
+            let output = defaults.string(forKey: "output")
+            if !opens.isEmpty || output != nil {
+                Task {
+                    await loaded.value
+                    if let output, !(await model.store.useOutput(named: output)) {
+                        NSLog("BitSpring: -output %@: no such output; nothing opened", output)
+                        return
+                    }
+                    #if os(macOS)
+                    guard output != nil else {
+                        NSLog("BitSpring: -open needs -output on the Mac; nothing opened")
+                        return
+                    }
+                    #endif
+                    if !opens.isEmpty { model.store.openPaths(opens) }
+                }
+            }
             return .ready(model, backend)
         } catch {
             return .failed(String(describing: error))
