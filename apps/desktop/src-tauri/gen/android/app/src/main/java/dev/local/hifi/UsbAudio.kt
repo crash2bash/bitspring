@@ -175,8 +175,9 @@ object UsbAudio {
     PlaybackService.usbStreaming(ctx, on)
   }
 
-  /** Rust: the DAC's own volume while our driver plays on it, in percent, or -1 for none (the
-   *  volume keys, see [PlaybackService.hardwareVolume]). */
+  /** Rust: the volume of what our driver plays (the DAC's own, or the player's), in percent,
+   *  -2 when it can't be changed, or -1 for none (the volume keys, see
+   *  [PlaybackService.hardwareVolume]). */
   @JvmStatic
   fun hardwareVolume(ctx: Context, percent: Int) {
     PlaybackService.hardwareVolume(ctx, percent)

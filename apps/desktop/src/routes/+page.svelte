@@ -79,7 +79,7 @@
   let repeat = $state<Repeat>(load("repeat", "off"));
   let canNext = $derived(index < queue.length - 1 || (repeat === "all" && queue.length > 0));
   let now = $state<NowPlaying | null>(null);
-  let status = $state<Status>({ active: false, position: 0, duration: 0, paused: false, finished: false, peakDb: null, underruns: 0, buffering: false, buffered: 0, error: null, queueIndex: null, nowRev: 0, advanceError: null, systemVolume: null, load: null, filterStep: null, dsdStep: null, crossfading: false });
+  let status = $state<Status>({ active: false, position: 0, duration: 0, paused: false, finished: false, peakDb: null, underruns: 0, buffering: false, buffered: 0, error: null, queueIndex: null, nowRev: 0, advanceError: null, systemVolume: null, load: null, filterStep: null, dsdStep: null, crossfading: false, volumeDb: null });
   /** The backend's nowRev we are showing; when it moves, the queue went on by itself. */
   let knownRev = 0;
   let lastOutputError: string | null = null;
@@ -353,7 +353,9 @@
   });
 
   /** The glass backdrop glows with the signal's colour: brass untouched, violet processed. */
-  let signalState = $derived(!now || testing ? null : now.signal.bitPerfect ? "bp" : "dsp");
+  // (A software volume below 100 scales the samples: not bit-perfect while it lasts.)
+  let exact = $derived(!!now?.signal.bitPerfect && status.volumeDb === null);
+  let signalState = $derived(!now || testing ? null : exact ? "bp" : "dsp");
   /** What the output runs at for the loaded track, as the display has it (the device list's own
    *  rate is as old as the list, and upsampling or another track has changed it since). */
   let liveRate = $derived.by(() => {
@@ -1350,8 +1352,8 @@
           {#if now.artist}<button class="mini-artist" onclick={() => goToLibrary("artist")} title={t("mini.openArtist")}>{artistLabel(now.artist)}</button>{/if}
         </span>
       </div>
-      <span class="mini-sig" class:ok={now.signal.bitPerfect}>
-        <i aria-hidden="true"></i>{t(now.signal.bitPerfect ? "signal.bitPerfect" : "signal.processing")}{t("list.sep")}{#if now.signal.dop && now.signal.dsdRate}{dsdName(now.signal.dsdRate)} DoP{:else if now.signal.dsdOut}DSD{now.signal.dsdOut} DoP{:else}{khz(now.signal.deviceRate)} {t("unit.khz")}{/if}
+      <span class="mini-sig" class:ok={exact}>
+        <i aria-hidden="true"></i>{t(exact ? "signal.bitPerfect" : "signal.processing")}{t("list.sep")}{#if now.signal.dop && now.signal.dsdRate}{dsdName(now.signal.dsdRate)} DoP{:else if now.signal.dsdOut}DSD{now.signal.dsdOut} DoP{:else}{khz(now.signal.deviceRate)} {t("unit.khz")}{/if}
       </span>
       <div class="mini-keys" dir="ltr">
         <button onclick={prev} aria-label={t("common.prev")} title={hint(t("common.prev"), `${modKey}←`)} disabled={testing}>

@@ -66,8 +66,14 @@
     // The last thing done: everything above works on PCM, which is then encoded to DSD.
     if (signal.dsdOut)
       steps.push(t(signal.dsdOutOrder === 5 ? "step.pcmToDsd5" : "step.pcmToDsd7", { dsd: `DSD${signal.dsdOut}`, rate: khz(signal.deviceRate) }));
+    // The player's own volume, for a DAC with none: the last thing done to the samples.
+    if (status.volumeDb !== null) steps.push(t("step.volume", { db: status.volumeDb <= -120 ? "−∞" : num(status.volumeDb) }));
     return steps;
   });
+
+  /** The DAC gets the file's own samples: the path is bit-perfect, and no software volume
+   *  scales them now. */
+  let exact = $derived(!!signal?.bitPerfect && status.volumeDb === null);
 
   let links = $derived.by(() => {
     if (!signal) return null;
@@ -92,7 +98,7 @@
     if (clipping) return { tone: "alarm", text: t("lamp.clipping") };
     // For the seconds two tracks overlap, nothing is bit-perfect: the lamp says so.
     if (status.crossfading) return { tone: "dsp", text: t("lamp.crossfade") };
-    if (signal.bitPerfect) return { tone: "ok", text: t("signal.bitPerfect") };
+    if (exact) return { tone: "ok", text: t("signal.bitPerfect") };
     if (processing.length) return { tone: "dsp", text: t("signal.processing") };
     if (signal.sourceLossy && signal.exclusive) return { tone: "ok", text: t("lamp.unchanged") };
     return { tone: "dsp", text: t("lamp.altered") };
@@ -103,7 +109,7 @@
     if (!signal || !links) return t("verdict.empty");
     if (testing) return t("verdict.test");
     if (status.crossfading)
-      return sentences([t("verdict.crossfade"), signal.bitPerfect ? t("verdict.crossfadeAfter") : steady()]);
+      return sentences([t("verdict.crossfade"), exact ? t("verdict.crossfadeAfter") : steady()]);
     return steady();
   });
 
@@ -111,13 +117,13 @@
   function steady(): string {
     if (!signal || !links) return t("verdict.empty");
     // Only a DSD file can go bit-perfect as DoP; PCM encoded to DSD is processing.
-    if (signal.bitPerfect && signal.dop) return t("verdict.dop");
+    if (exact && signal.dop) return t("verdict.dop");
     // DSD output was chosen and PCM plays: said after whatever else is said, bit-perfect or not.
     const noDsdOut = signal.dsdOutNote && t("verdict.noDsdOut", { reason: dsdOutNoteText(signal.dsdOutNote) });
     // iOS may scale the samples by the system volume (unless the DAC takes the volume itself).
-    if (signal.bitPerfect && status.systemVolume !== null && status.systemVolume < 0.999)
+    if (exact && status.systemVolume !== null && status.systemVolume < 0.999)
       return sentences([t("verdict.iosVolume"), noDsdOut]);
-    if (signal.bitPerfect) return sentences([t(signal.transport === "Network" ? "verdict.network" : "verdict.bitPerfect"), noDsdOut]);
+    if (exact) return sentences([t(signal.transport === "Network" ? "verdict.network" : "verdict.bitPerfect"), noDsdOut]);
     const reasons = list([links.decode, links.toDac, links.out]);
     if (!reasons && signal.sourceLossy) return sentences([t("verdict.lossy"), noDsdOut]);
     return sentences([
