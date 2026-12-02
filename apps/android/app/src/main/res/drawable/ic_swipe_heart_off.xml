@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The web app's swipe "heart-off" icon (swipe.css): an outlined heart, struck through. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp"
+    android:height="22dp"
+    android:viewportWidth="22"
+    android:viewportHeight="22">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M10.46,18.72L4.06,12.12L4,12.05A4.75,4.75 0,0 1,11 5.69A4.75,4.75 0,0 1,18 12.05L17.94,12.12L11.54,18.72A0.75,0.75 0,0 1,10.46 18.72ZM11,17.12L5.17,11.11A3.25,3.25 0,0 1,10.4 7.25A0.75,0.75 0,0 0,11.6 7.25A3.25,3.25 0,0 1,16.83 11.11Z" />
+    <path
+        android:pathData="M3.5,3.5l15,15"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round" />
+</vector>
