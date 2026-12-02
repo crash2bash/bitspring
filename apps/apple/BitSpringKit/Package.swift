@@ -1,7 +1,12 @@
 // swift-tools-version: 6.0
-// BitSpringKit: what the SwiftUI apps (Mac and iPhone) share. For now only BitSpringCore, the
-// Swift side of the Rust core: crates/apple builds the core as BitSpringCore.xcframework
-// (crates/apple/build.sh) into Frameworks/, where SwiftPM wants a binary target to be.
+// BitSpringKit: what the SwiftUI apps (Mac and iPhone) share.
+//
+// - BitSpringCore: the Swift side of the Rust core. crates/apple builds the core as
+//   BitSpringCore.xcframework (crates/apple/build.sh) into Frameworks/, where SwiftPM wants a
+//   binary target to be.
+// - BitSpringModel: what the screens know, without SwiftUI: the core's types, the typed calls,
+//   the player's queue and modes, the UI settings, the translations and the signal readout in
+//   words, and a stand-in core for previews, screenshots and tests.
 
 import PackageDescription
 
@@ -10,6 +15,7 @@ let package = Package(
     platforms: [.macOS(.v14), .iOS(.v17)],
     products: [
         .library(name: "BitSpringCore", targets: ["BitSpringCore"]),
+        .library(name: "BitSpringModel", targets: ["BitSpringModel"]),
     ],
     targets: [
         // The C door (crates/apple/include/bitspring.h), as the module BitSpringFFI.
@@ -33,7 +39,9 @@ let package = Package(
                 .linkedLibrary("iconv"),
             ]
         ),
+        .target(name: "BitSpringModel", dependencies: ["BitSpringCore"]),
         .testTarget(name: "BitSpringCoreTests", dependencies: ["BitSpringCore"]),
+        .testTarget(name: "BitSpringModelTests", dependencies: ["BitSpringModel"]),
     ],
     swiftLanguageModes: [.v6]
 )

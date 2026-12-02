@@ -1,0 +1,172 @@
+// The player's store on the stand-in core: the keys do what the web UI's and Android's do, and
+// the settings they change are kept under the web UI's names.
+
+import BitSpringCore
+import Foundation
+import Testing
+
+@testable import BitSpringModel
+
+@MainActor
+func makeStore(_ scene: DemoScene = .bitPerfect, settings: UiSettings = UiSettings(values: [:])) async -> (PlayerStore, FakeBackend) {
+    let backend = FakeBackend(scene: scene, platform: .iPhone)
+    let store = PlayerStore(api: PlayerApi(backend: backend), settings: settings)
+    store.adoptQueue(backend.sampleQueue, at: backend.startIndex)
+    await store.load().value
+    return (store, backend)
+}
+
+@MainActor
+@Suite struct PlayerStoreTests {
+    @Test func loadsWhatPlays() async {
+        let (store, _) = await makeStore()
+        #expect(store.now?.title == "I. Allegro")
+        #expect(store.index == 0)
+        #expect(store.queue.count == 5)
+        #expect(store.playing)
+        #expect(store.devices.map(\.name) == ["FiiO Q7", "Speaker"])
+        // Nothing picked before: the system's default.
+        #expect(store.selected == "usb:fiio-q7")
+        #expect(store.deviceName == "FiiO Q7")
+        #expect(store.signal == .bitPerfect)
+        #expect(store.position() >= 74)
+        #expect(store.label(of: store.queue[1]) == "II. Adagio")
+    }
+
+    @Test func playAndPause() async {
+        let (store, _) = await makeStore()
+        await store.togglePause().value
+        #expect(store.status.paused)
+        #expect(!store.playing)
+        let at = store.position()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(store.position() == at)
+        await store.togglePause().value
+        #expect(store.playing)
+    }
+
+    @Test func nextAndPrevious() async {
+        let (store, _) = await makeStore()
+        await store.next().value
+        #expect(store.index == 1)
+        #expect(store.now?.title == "II. Adagio")
+        #expect(store.signal == .processed)
+        // At the start of a track, previous is the track before.
+        await store.previous().value
+        #expect(store.index == 0)
+        // Past its first 3 seconds, previous goes back to the start of the track.
+        await store.seek(60).value
+        await store.previous().value
+        #expect(store.index == 0)
+        #expect(store.position() < 1)
+        // The last track: next does nothing unless the queue repeats.
+        await store.playIndex(4).value
+        #expect(!store.canNext)
+        await store.next().value
+        #expect(store.index == 4)
+        store.cycleRepeat()
+        #expect(store.canNext)
+        await store.next().value
+        #expect(store.index == 0)
+    }
+
+    @Test func shuffleKeepsThePlayingTrackAndComesBack() async {
+        let settings = UiSettings(values: [:])
+        let (store, _) = await makeStore(settings: settings)
+        await store.next().value
+        let before = store.queue
+        let playing = store.queue[store.index]
+        await store.toggleShuffle().value
+        #expect(store.shuffle)
+        #expect(settings.bool("shuffle", false))
+        #expect(store.index == 0)
+        #expect(store.queue[0] == playing)
+        #expect(Set(store.queue) == Set(before))
+        await store.toggleShuffle().value
+        #expect(!store.shuffle)
+        #expect(store.queue == before)
+        #expect(store.queue[store.index] == playing)
+    }
+
+    @Test func repeatCyclesAndIsKept() async {
+        let settings = UiSettings(values: ["repeat": .string("one")])
+        let (store, _) = await makeStore(settings: settings)
+        #expect(store.repeatMode == "one")
+        store.cycleRepeat()
+        #expect(store.repeatMode == "off")
+        store.cycleRepeat()
+        #expect(store.repeatMode == "all")
+        #expect(settings.string("repeat", "") == "all")
+    }
+
+    @Test func favourite() async {
+        let (store, _) = await makeStore()
+        #expect(store.canMark)
+        #expect(!store.isFavorite)
+        await store.toggleFavorite().value
+        #expect(store.isFavorite)
+        await store.marks.load()
+        #expect(store.isFavorite)
+        await store.toggleFavorite().value
+        #expect(!store.isFavorite)
+    }
+
+    @Test func queueEdits() async {
+        let (store, _) = await makeStore()
+        await store.playIndex(2).value
+        let playing = store.queue[2]
+        // Dragging an entry from before the playing one to the end: the playing one stays playing.
+        store.move(from: [0], to: 5)
+        #expect(store.queue[store.index] == playing)
+        #expect(store.index == 1)
+        // Taking out an entry after it changes nothing; taking out the playing one stops.
+        store.remove(at: 3)
+        #expect(store.queue.count == 4)
+        #expect(store.now != nil)
+        store.remove(at: store.index)
+        #expect(store.now == nil)
+        #expect(store.index == -1)
+    }
+
+    @Test func nothingPlayingStartsTheQueueOnPlay() async {
+        let (store, backend) = await makeStore(.none)
+        #expect(store.now == nil)
+        #expect(store.signal == .none)
+        #expect(!store.canMark)
+        store.adoptQueue(FakeBackend(scene: .bitPerfect).sampleQueue, at: -1)
+        await store.togglePause().value
+        #expect(store.now?.title == "I. Allegro")
+        _ = backend
+    }
+
+    @Test func queueAdvanceError() async {
+        let (store, _) = await makeStore(.advance)
+        #expect(store.now == nil)
+        #expect(store.index == 2)
+        #expect(store.error == UiError(key: "err.play", name: "III. Scherzo", cause: EngineError(code: "formatRefused")))
+        let line = english.errorLine(store.error!)
+        #expect(line == "Couldn't play “III. Scherzo”: the device doesn't accept this format")
+        let r = Readout(now: store.now, status: store.status, deviceName: store.deviceName, playerError: line, strings: english)
+        #expect(r.tone == .alarm)
+        #expect(r.verdict == line)
+    }
+
+    @Test func pickingAnOutputContinuesThere() async {
+        let settings = UiSettings(values: [:])
+        let (store, _) = await makeStore(settings: settings)
+        store.pickDevice("builtin:speaker")
+        #expect(settings.string("device", "") == "builtin:speaker")
+        #expect(store.device?.name == "Speaker")
+        store.pickExclusive(false)
+        #expect(settings.bool("exclusive", true) == false)
+    }
+
+    @Test func pollingFollowsTheCore() async {
+        let (store, _) = await makeStore()
+        let watcher = Task { await store.whileVisible() }
+        try? await Task.sleep(for: .milliseconds(600))
+        #expect(store.status.active)
+        watcher.cancel()
+        await watcher.value
+    }
+}
