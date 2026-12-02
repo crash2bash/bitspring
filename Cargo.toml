@@ -9,6 +9,8 @@ members = [
     "crates/app-native",
     "crates/tauri-shim",
     "crates/tauri-shim-macros",
+    # libbitspring.so: the JNI glue the Android app loads (empty on other targets).
+    "crates/android",
 ]
 
 [workspace.package]
