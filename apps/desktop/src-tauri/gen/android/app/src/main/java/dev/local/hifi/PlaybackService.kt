@@ -58,8 +58,8 @@ class PlaybackService : Service() {
     /** [hardwareVolume]: no volume of ours (Android's own has the keys). */
     private const val VOLUME_NONE = -1
     /** [hardwareVolume]: full level that can't be changed (DSD as DoP to a DAC with no volume
-     *  of its own: the bits can't be scaled). The keys do nothing, and the panel shows why:
-     *  Android's own volume wouldn't reach the DAC either. */
+     *  of its own: the bits can't be scaled). The session keeps the keys and stays at full:
+     *  Android's own volume, which would get them otherwise, doesn't reach the DAC either. */
     private const val VOLUME_FIXED = -2
     /** A DAC's volume going away waits this long before the keys go back to Android's own
      *  volume: between two tracks it goes and comes straight back. */
@@ -80,8 +80,6 @@ class PlaybackService : Service() {
     private var hardwareVolume = VOLUME_NONE
     /** The session's remote volume while it has one. */
     private var volumeProvider: VolumeProvider? = null
-    /** [volumeProvider] is the fixed one. */
-    private var volumeFixed = false
     private val toLocal = Runnable { session?.let { local(it) } }
 
     /** Rust calls in from its own threads; MediaSession and notifications live on the main one. */
@@ -124,27 +122,27 @@ class PlaybackService : Service() {
 
     /** The keys and the volume panel drive the volume of what our driver plays: a remote volume
      *  on the session (works with the screen off and the app in the background too). When it
-     *  can't be changed, a fixed one at full level. */
+     *  can't be changed it stays at full level whatever is pressed. (Not a
+     *  VOLUME_CONTROL_FIXED provider: with one, Android 17 hands the keys to its own media
+     *  volume, which moves, unheard, for the phone's speaker later.) */
     private fun remote(s: MediaSession) {
-      val fixed = hardwareVolume == VOLUME_FIXED
-      val step = if (fixed) VOLUME_STEPS else (hardwareVolume + 1) / 2
+      val step = if (hardwareVolume == VOLUME_FIXED) VOLUME_STEPS else (hardwareVolume + 1) / 2
       volumeProvider?.let {
-        if (fixed == volumeFixed) {
-          it.currentVolume = step
-          return
-        }
+        it.currentVolume = step
+        return
       }
-      val provider = if (fixed) {
-        object : VolumeProvider(VOLUME_CONTROL_FIXED, VOLUME_STEPS, step) {}
-      } else object : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, VOLUME_STEPS, step) {
+      val provider = object : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, VOLUME_STEPS, step) {
         override fun onSetVolumeTo(volume: Int) = set(volume)
         override fun onAdjustVolume(direction: Int) {
           // (Raise and lower only; a remote session gets no mute from Android.)
           if (direction == 1 || direction == -1) set(currentVolume + direction)
         }
         private fun set(v: Int) {
-          // (A press that lands after this provider was replaced sets nothing.)
-          if (volumeProvider !== this) return
+          if (hardwareVolume == VOLUME_FIXED) {
+            // (Said again, so a panel dragged down goes back to full.)
+            currentVolume = VOLUME_STEPS
+            return
+          }
           val c = v.coerceIn(0, VOLUME_STEPS)
           currentVolume = c
           hardwareVolume = c * 2
@@ -152,7 +150,6 @@ class PlaybackService : Service() {
         }
       }
       volumeProvider = provider
-      volumeFixed = fixed
       s.setPlaybackToRemote(provider)
     }
 
@@ -160,7 +157,6 @@ class PlaybackService : Service() {
     private fun local(s: MediaSession) {
       if (volumeProvider == null) return
       volumeProvider = null
-      volumeFixed = false
       s.setPlaybackToLocal(AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -240,7 +236,6 @@ class PlaybackService : Service() {
       session?.release()
       session = null
       volumeProvider = null
-      volumeFixed = false
       metadata = null
     }
 
