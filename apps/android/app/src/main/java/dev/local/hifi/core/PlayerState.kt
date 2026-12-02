@@ -15,6 +15,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * An error the player shows (in the signal readout, where the web UI shows `error`): which
@@ -193,6 +195,14 @@ class PlayerState(
     fun load() {
         scope.launch {
             refreshDevices()
+            // The EQ of an earlier version needs the device list too; nothing here waits for it.
+            scope.launch {
+                try {
+                    loadEq(adoptEq())
+                } finally {
+                    eqAdopted = true
+                }
+            }
             runCatching { api.status() }.getOrNull()?.let {
                 adoptFilterStep(it.filterStep)
                 adoptDsdStep(it.dsdStep)
@@ -204,8 +214,6 @@ class PlayerState(
         quietly { api.setFades(fadesOn) }
         if (crossfadeSecs > 0) quietly { api.setCrossfade(crossfadeSecs) }
         scope.launch { marks.load() }
-        // The header's summary names the EQ playing here.
-        scope.launch { loadEq() }
         scope.launch {
             // One at a time and the latest only, as an effect re-runs: the queue as it stands
             // when the call goes out (`set_queue` on every change of the queue or the entry playing).
@@ -753,15 +761,71 @@ class PlayerState(
         scope.launch { applyDsp(next) }
     }
 
-    /** The EQ's state, for the summaries (the preset playing on an output); null until read. */
+    // ---- the equalizer -------------------------------------------------------------------------
+
+    /** The EQ's state: the presets, each output's binding, compare. Null until read. The
+     *  Equalizer tab changes it ([eqChanged]); the header and the processing sheet summarise it. */
     var eqState by mutableStateOf<EqState?>(null)
+        private set
+
+    /** The start-up adoption of an earlier version's EQ has run (the headphone hint waits for it,
+     *  so an earlier version's state isn't taken for an output that never had an EQ). */
+    var eqAdopted by mutableStateOf(false)
         private set
 
     /** The EQ preset that plays on the picked output (null: EQ off there). */
     val eqName: String? get() = eqNameOf(eqState, selectedKey)
 
+    /** The output that was picked when the app was last left, as saved. */
+    private val launchDevice = selected
+
+    /** Read the EQ's state again (the processing sheet does as it opens). */
     suspend fun loadEq() {
         eqState = runCatching { api.eqState() }.getOrNull() ?: eqState
+    }
+
+    /**
+     * Earlier versions had one EQ for every output: it becomes the EQ of the output that was
+     * picked when it was set up, as +page.svelte's `adoptEq` does it. On Android the saved uid
+     * says nothing after a replug: there it goes to the output picked now. The backend does this
+     * once; every later start it does nothing. Answers the output it went to (null: none at all).
+     */
+    private suspend fun adoptEq(): String? {
+        val uid = launchDevice.takeIf { it.isNotEmpty() && !it.startsWith("android:") } ?: selected
+        if (uid.isEmpty()) return null
+        runCatching { api.eqAdopt(uid) }.getOrNull()?.let { eqState = it.state }
+        return uid
+    }
+
+    /** The EQ state after the adoption. The versions before those kept one AutoEQ file (`eqPath`
+     *  in the stored `dsp`): it becomes the first preset, playing on the same output, once. */
+    private suspend fun loadEq(owner: String?) {
+        val legacy = settings["dsp"] as? JsonObject
+        val path = (legacy?.get("eqPath") as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (legacy != null && path != null) {
+            runCatching {
+                if (api.eqState().presets.isEmpty()) runCatching { api.eqImportFile(path, owner) }
+                settings["dsp"] = JsonObject(legacy - "eqPath")
+            }
+        }
+        loadEq()
+    }
+
+    /** What an EQ command answered: the new state, and the signal path when playback restarted. */
+    fun eqChanged(res: EqChanged) {
+        val before = eqState
+        eqState = res.state
+        // Debug builds: what the engine plays now, in its own words (`adb logcat -s BitSpring`),
+        // when that changed (not at every move of a dragged band).
+        if (dev.local.hifi.BuildConfig.DEBUG) {
+            val b = res.state.devices[selectedKey]
+            val same = before != null && before.devices[selectedKey] == b && before.bypass == res.state.bypass && before.effectiveId == res.state.effectiveId
+            if (!same || res.signal != null) {
+                android.util.Log.i("BitSpring", "eq ${b?.mode ?: "unbound"} ${b?.id.orEmpty()} bypass=${res.state.bypass} effective=${res.state.effectiveId} on=${res.state.playingOn} → ${res.signal}")
+            }
+        }
+        val n = now
+        if (res.signal != null && n != null && !testing) now = n.copy(signal = res.signal)
     }
 
     /** How much of the library has its loudness measured, for volume levelling. */
