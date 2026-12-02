@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.25.4",
+    "name": "BitSpring 0.25.4",
+    "date": "2026-12-02T09:51:09Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.25.4",
+    "notes": "- **Android: the volume keys work with any USB DAC.** A DAC that offers no volume over USB (one with its own knob, like the FiiO Q7; a dongle whose buttons only send volume keys; a plain line out) had nothing on the phone's volume keys while BitSpring's own USB driver played on it. Now BitSpring's own volume takes them: the keys, Android's volume panel (with the screen off too) and a slider in the output picker.\n- **Bit-perfect at 100.** At 100 nothing is changed. Below 100 BitSpring scales the samples, and the Signal view says so, with the level in dB; the web remote and the local API follow. The level changes without clicks, is remembered for each DAC, and is in place before a track's first sample.\n- Android: a DAC with a volume of its own over USB keeps using that one, as in 0.25.3: its samples are never touched.\n- Android: DSD can't be made quieter this way and plays at full level (a DSD file sent as DoP, and DSD output). The output picker shows that and says how to get the volume instead: with \"DSD over DoP\" off, DSD is converted to PCM."
+  },
+  {
     "version": "0.25.3",
     "name": "BitSpring 0.25.3",
     "date": "2026-12-02T06:54:40Z",
