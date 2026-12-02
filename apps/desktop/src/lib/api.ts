@@ -314,6 +314,19 @@ export interface Status {
   dsdStep: DsdStep | null;
   /** A crossfade is under way: the end of the track before still sounds under this one. */
   crossfading: boolean;
+  /** The player's software volume is below 100 (Android, a USB DAC with no volume of its own):
+   *  the samples are scaled by this many dB (below 0; −144 = silence), so nothing is
+   *  bit-perfect whatever `signal.bitPerfect` says of the rest of the path. Null at 100 and
+   *  wherever there is no such volume. */
+  volumeDb: number | null;
+}
+
+/** An output's volume. `kind`: "device" = the output's own; "software" = the player's, for a
+ *  USB DAC with none of its own (below 100 the samples are scaled); "fixed" = it can't be
+ *  moved (DSD as DoP to such a DAC plays at full level). */
+export interface OutputVolume {
+  level: number;
+  kind: "device" | "software" | "fixed";
 }
 
 /** An automatic step down of the upsampling filter. `seq` grows with each; `filter: null` = the standard one now. */
@@ -717,7 +730,7 @@ export const api = {
   /** `search`: also look for network players (asks macOS for local network access once). */
   listDevices: (search = false) => call<Device[]>("list_devices", { search }),
   /** The network player's own volume (0…100), or null. */
-  outputVolume: (uid: string) => call<number | null>("output_volume", { uid }),
+  outputVolume: (uid: string) => call<OutputVolume | null>("output_volume", { uid }),
   setOutputVolume: (uid: string, volume: number) => call<void>("set_output_volume", { uid, volume }),
   systemLocales: () => call<string[]>("system_locales"),
   setMenuLabels: (labels: Record<string, string>) => call<void>("set_menu_labels", { labels }),

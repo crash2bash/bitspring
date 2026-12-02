@@ -61,7 +61,7 @@ pub fn handle(app: &AppHandle, conn: &mut TcpStream, req: &http::Request, path: 
                 refuse(conn, "404 Not Found", "no cover")?;
             }
         }
-        ("GET", "volume") => json_response(conn, "200 OK", &json!({ "volume": output_uid(app).and_then(crate::output_volume) }))?,
+        ("GET", "volume") => json_response(conn, "200 OK", &json!({ "volume": output_uid(app).and_then(crate::output_volume).map(|v| v.level) }))?,
         ("POST", "volume") => match body()["volume"].as_f64().filter(|v| v.is_finite()) {
             None => refuse(conn, "400 Bad Request", "volume: a number from 0 to 100")?,
             Some(v) => match output_uid(app) {
@@ -235,7 +235,8 @@ pub(crate) fn state(app: &AppHandle) -> Value {
             "sourceBits": s.source_bits,
             "outputRate": s.device_rate,
             "outputBits": s.dac_bits,
-            "bitPerfect": s.bit_perfect,
+            // (Not while the player's own volume scales the samples: see `StatusDto::volume_db`.)
+            "bitPerfect": s.bit_perfect && status.volume_db.is_none(),
             "lossy": s.source_lossy,
         })
     });

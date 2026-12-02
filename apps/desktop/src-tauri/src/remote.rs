@@ -258,7 +258,7 @@ fn handle(app: &AppHandle, token: &str, conn: &mut TcpStream, stop: &AtomicBool)
         }
         ("GET", "/api/volume") => {
             let uid = state.current.lock().unwrap().as_ref().map(|c| c.device_uid.clone());
-            let v = uid.and_then(crate::output_volume);
+            let v = uid.and_then(crate::output_volume).map(|v| v.level);
             json_ok(conn, &json!({"volume": v}))?;
         }
         ("POST", "/api/volume") => {

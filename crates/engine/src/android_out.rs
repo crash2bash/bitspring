@@ -12,7 +12,8 @@
 //!   ([`give_back_orphans`]). Whatever keeps our driver from opening the DAC
 //!   falls back to the paths below, so no phone plays worse than before it. Android's volume
 //!   keys don't reach a DAC we hold: a DAC with a volume of its own (a feature unit) gets them
-//!   instead, through the media session (see [`hardware_volume`]).
+//!   instead, through the media session; one without gets the player's software volume, which
+//!   scales the samples below 100 % and leaves them alone at 100 % (see [`output_volume`]).
 //! - **Bit-perfect mixer** (Android 14+, USB DACs): Android can hand a USB device to one app
 //!   unmixed — `AudioManager.setPreferredMixerAttributes` with a *bit-perfect* mixer. We pick
 //!   one at the track's rate in the DAC's own integer format, open an AAudio stream in exactly
@@ -24,7 +25,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 use std::os::fd::{FromRawFd, OwnedFd};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -39,10 +40,12 @@ use ndk::audio::{
 
 use crate::UserError;
 use crate::decode::Track;
-use crate::output::{self, OutBuf, OutFormat, PlayOptions, Playback, SignalPath, StreamFormat, Transport};
+use crate::output::{self, OutBuf, OutFormat, PlayOptions, Playback, SignalPath, SoftVolume, StreamFormat, Transport};
+use crate::player::{OutputVolume, VolumeKind};
 use crate::rate::RateRange;
 use crate::usb_audio::listing::{self, Caps, Known, Memory, UsbEntry, direct_id};
 use crate::usb_audio::requests::{rate_ranges, volume_to_db};
+use crate::usb_audio::volume::software_gain;
 use crate::usb_audio::{Fill, OnError, Render, StreamInfo, UsbAudioError, UsbDac, UsbStream, Usbfs, Volume, Want};
 
 // android.media constants (AudioDeviceInfo.TYPE_*, AudioFormat.ENCODING_*, …).
@@ -355,18 +358,32 @@ fn usb_streaming(on: bool) {
     }
 }
 
-/// Tell Kotlin the DAC's own volume now, in percent, or that there is none (None): the media
-/// session then has the volume keys and the system's volume panel drive it, or gives them back
-/// to Android's own volume (PlaybackService.hardwareVolume).
-fn tell_volume(percent: Option<u32>) {
-    let v = percent.map_or(-1, |p| p.min(100) as i32);
+/// What the media session shows as the volume of a playback on our driver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    /// A level the keys and the panel can move, in percent.
+    Level(u32),
+    /// Full level, and nothing can move it (see [`LiveVolume::Fixed`]).
+    Fixed,
+}
+
+/// Tell Kotlin the volume of what our driver plays now (the DAC's own, or the player's), or
+/// that there is none (None): the media session then has the volume keys and the system's
+/// volume panel drive it, or shows it fixed, or gives them back to Android's own volume
+/// (PlaybackService.hardwareVolume).
+fn tell_volume(shown: Option<Shown>) {
+    let v = match shown {
+        Some(Shown::Level(p)) => p.min(100) as i32,
+        Some(Shown::Fixed) => -2,
+        None => -1,
+    };
     let r = with_env(|env, ctx| {
         let class = usb_class(env, ctx)?;
         env.call_static_method(&class, "hardwareVolume", "(Landroid/content/Context;I)V", &[JValue::Object(ctx), JValue::Int(v)])?;
         Ok(())
     });
     if let Err(e) = r {
-        log::warn!("USB direct: telling the app the DAC's volume: {e:#}");
+        log::warn!("USB direct: telling the app the volume: {e:#}");
     }
 }
 
@@ -394,24 +411,42 @@ struct Held {
     parked: u64,
 }
 
-/// A playback on our driver, for telling it the DAC was unplugged, and for the DAC's own volume.
+/// A playback on our driver, for telling it the DAC was unplugged, and for its volume.
 struct Live {
     usb_id: i32,
     /// The output's uid, which the app's volume commands name it by.
     uid: String,
     failure: Arc<Mutex<Option<UserError>>>,
     unplugged: Arc<AtomicBool>,
-    /// The DAC's own volume on this playback's path, if it has one. Taken away when the DAC
-    /// stops being this playback's (unplugged, given back during a pause, the player dropped).
+    /// This playback's volume. Taken away when the DAC stops being this playback's
+    /// (unplugged, given back during a pause, the player dropped).
     volume: Option<LiveVolume>,
 }
 
-/// The DAC's own volume on a playback of our driver.
-struct LiveVolume {
-    /// It never keeps the DAC from Android (see [`Volume`]).
-    handle: Volume<Usbfs>,
-    /// The DAC model ([`UsbEntry::model_key`]) the level the user sets is remembered under.
-    model: String,
+/// The volume of a playback on our driver: what the volume keys, the system's volume panel and
+/// the app's slider move. The DAC's own wherever it has one; never both.
+#[derive(Clone)]
+enum LiveVolume {
+    /// The DAC's own volume on this playback's path (a feature unit): the samples are never
+    /// touched.
+    Dac {
+        /// It never keeps the DAC from Android (see [`Volume`]).
+        handle: Volume<Usbfs>,
+        /// The DAC model ([`UsbEntry::model_key`]) the level the user sets is remembered under.
+        model: String,
+    },
+    /// The DAC has none there (its own knob, buttons that only send volume keys to the phone,
+    /// or a plain line out): the player scales the samples (see [`Playback::volume`]). At
+    /// 100 % it scales nothing.
+    Software {
+        gain: SoftVolume,
+        /// The level in percent (see [`software_gain`]), shared by every copy of this.
+        percent: Arc<AtomicU32>,
+        model: String,
+    },
+    /// The same DAC playing DoP: DSD bits can't be scaled, so they go out at full level and
+    /// the controls show that, without moving.
+    Fixed,
 }
 
 #[derive(Default)]
@@ -442,20 +477,15 @@ impl UsbState {
         self.held.iter().map(|h| h.usb_id).chain(self.live.iter().map(|l| l.usb_id)).collect()
     }
 
-    /// A playback on our driver has the DAC's own volume.
+    /// A playback on our driver has a volume.
     fn has_volume(&self) -> bool {
         self.live.iter().any(|l| l.volume.is_some())
     }
 
-    /// The DAC's own volume of the newest playback on our driver that has one (on output
-    /// `uid`, if given), and the model it is remembered under.
-    fn volume_of(&self, uid: Option<&str>) -> Option<(Volume<Usbfs>, String)> {
-        self.live
-            .iter()
-            .rev()
-            .filter(|l| uid.is_none_or(|u| l.uid == u))
-            .find_map(|l| l.volume.as_ref())
-            .map(|v| (v.handle.clone(), v.model.clone()))
+    /// The volume of the newest playback on our driver that has one (on output `uid`, if
+    /// given).
+    fn volume_of(&self, uid: Option<&str>) -> Option<LiveVolume> {
+        self.live.iter().rev().filter(|l| uid.is_none_or(|u| l.uid == u)).find_map(|l| l.volume.clone())
     }
 }
 
@@ -1159,6 +1189,14 @@ fn play_direct(
 
     let channels = 2usize;
     let playback = Playback::new(track.clone(), &opts_eff, &plan, rate as f64).map_err(tell)?;
+    // The player's own volume as the listener left it for this DAC model, in place before the
+    // first sample goes out: never a moment louder than that. (Only a DAC found without a
+    // volume of its own was ever given one; any other starts at full level, untouched.)
+    let model = usb.model_key();
+    let software = usb_state().memory.software_volume(&model).map(|p| p.min(100));
+    if let Some(p) = software {
+        playback.start_at_volume(software_gain(p));
+    }
     let io = Box::new(IoContext { playback, format, channels });
     let io_addr = &*io as *const IoContext as usize;
     let failure = Arc::new(Mutex::new(None));
@@ -1213,23 +1251,20 @@ fn play_direct(
         non_mixable: true,
     };
     let path = output::signal_path(track, &opts_eff, &plan, rate as f64, Some(physical), format, true, Transport::Usb);
-    let volume = dac_volume(dac, &si, name, &usb.model_key());
+    let (volume, shown) = live_volume(dac, &si, name, &model, &io.playback, software);
     let slot = Arc::new(StreamSlot { stream: Mutex::new(Some(stream)), stopped: Condvar::new() });
     watch_stats(slot.clone());
     // (Matched by the one in UsbOut::stop, which the player's drop always runs.)
     usb_streaming(true);
     let unplugged = Arc::new(AtomicBool::new(false));
-    let level = volume.as_ref().map(|v| v.1);
     usb_state().live.push(Live {
         usb_id,
         uid: uid.to_string(),
         failure: failure.clone(),
         unplugged: unplugged.clone(),
-        volume: volume.map(|v| v.0),
+        volume: Some(volume),
     });
-    if level.is_some() {
-        tell_volume(level);
-    }
+    tell_volume(Some(shown));
     Ok(Player {
         device: device.clone(),
         out: Out::Usb(UsbOut { usb_id, dac: None, stream: slot }),
@@ -1241,16 +1276,55 @@ fn play_direct(
     })
 }
 
+/// The volume of the stream just started, and what the media session is to show for it: the
+/// DAC's own where it has one on this path; else the player's (`software`: the level the
+/// listener last left it at for this DAC model, which `playback` was started at; None = never
+/// set, so full level and nothing scaled); else, for DoP, none that can move.
+fn live_volume(
+    dac: &UsbDac<Usbfs>,
+    si: &StreamInfo,
+    name: &str,
+    model: &str,
+    playback: &Playback,
+    software: Option<u32>,
+) -> (LiveVolume, Shown) {
+    let gain = playback.volume();
+    if let Some((volume, level)) = dac_volume(dac, si, name, model) {
+        // The DAC's own always wins, and the two never run together: whatever level the
+        // player's was started at (a DAC that had none when it was last here), it lets go.
+        if let Some(g) = gain.as_ref().filter(|_| software.is_some_and(|p| p < 100)) {
+            g.set(1.0);
+            log::info!("USB direct: {name} has a volume of its own now: the player's goes back to 100 %");
+        }
+        return (volume, Shown::Level(level));
+    }
+    match gain {
+        Some(gain) => {
+            let percent = software.unwrap_or(100);
+            if percent < 100 {
+                let db = 20.0 * f64::from(gain.gain().max(1e-9)).log10();
+                log::info!("USB direct: the player's volume at {percent} % ({db:.1} dB), as last set for {name}: the samples are scaled");
+            } else {
+                log::info!("USB direct: the player's volume at 100 %: nothing is scaled");
+            }
+            (LiveVolume::Software { gain, percent: Arc::new(AtomicU32::new(percent)), model: model.to_string() }, Shown::Level(percent))
+        }
+        None => {
+            log::info!("USB direct: DSD bits can't be scaled: this plays at full level, with no volume from the player");
+            (LiveVolume::Fixed, Shown::Fixed)
+        }
+    }
+}
+
 /// The DAC's own volume on the path of the stream just started (see
 /// [`crate::usb_audio::volume`]), with its level in percent. If the user has set a level for
 /// this DAC model through the app before, the DAC is set to it; otherwise its level is left as
-/// it is. None when the DAC has no volume of its own there (the samples are never touched
-/// either way).
+/// it is. None when the DAC has no volume of its own there.
 fn dac_volume(dac: &UsbDac<Usbfs>, si: &StreamInfo, name: &str, model: &str) -> Option<(LiveVolume, u32)> {
     let handle = match dac.volume(si.interface, si.alt_setting) {
         Ok(Some(h)) => h,
         Ok(None) => {
-            log::info!("USB direct: {name} has no volume of its own on this path: its level stays as it is");
+            log::info!("USB direct: {name} has no volume of its own on this path");
             return None;
         }
         Err(e) => {
@@ -1282,7 +1356,7 @@ fn dac_volume(dac: &UsbDac<Usbfs>, si: &StreamInfo, name: &str, model: &str) -> 
         "USB direct: {name}'s own volume at {level} % ({db}){}",
         if remembered.is_some() { ", as last set for it" } else { ", as found" }
     );
-    Some((LiveVolume { handle, model: model.to_string() }, level))
+    Some((LiveVolume::Dac { handle, model: model.to_string() }, level))
 }
 
 /// Write the remembered volume levels out a moment after the last change (a held volume key
@@ -1303,34 +1377,62 @@ fn save_volume_soon() {
     }
 }
 
-/// Set the DAC's own volume of the newest playback on our driver that has one (on output `uid`,
-/// if given) to `percent`, and remember it for the DAC model. The handle set, or None when
-/// there is none or the DAC refused.
-fn set_volume(uid: Option<&str>, percent: u32) -> Option<Volume<Usbfs>> {
+/// Set the volume of the newest playback on our driver that has one (on output `uid`, if
+/// given) to `percent`, and remember it for the DAC model: the DAC's own, or the player's.
+/// The volume set, or None when there is none to set (also DoP's fixed one) or the DAC refused.
+fn set_volume(uid: Option<&str>, percent: u32) -> Option<LiveVolume> {
     let percent = percent.min(100);
-    let (handle, model) = usb_state().volume_of(uid)?;
-    if let Err(e) = handle.set(percent) {
-        log::warn!("USB direct: setting the DAC's own volume to {percent} %: {e}");
-        return None;
+    let volume = usb_state().volume_of(uid)?;
+    match &volume {
+        LiveVolume::Dac { handle, model } => {
+            if let Err(e) = handle.set(percent) {
+                log::warn!("USB direct: setting the DAC's own volume to {percent} %: {e}");
+                return None;
+            }
+            if usb_state().memory.set_volume(model, percent) {
+                save_volume_soon();
+            }
+        }
+        LiveVolume::Software { gain, percent: level, model } => {
+            gain.set(software_gain(percent));
+            level.store(percent, Ordering::Release);
+            if usb_state().memory.set_software_volume(model, percent) {
+                let db = if percent == 0 { "silence".to_string() } else { format!("{:.1} dB", 20.0 * f64::from(gain.gain()).log10()) };
+                log::info!("USB direct: the player's volume at {percent} % ({db})");
+                save_volume_soon();
+            }
+        }
+        LiveVolume::Fixed => return None,
     }
-    if usb_state().memory.set_volume(&model, percent) {
-        save_volume_soon();
-    }
-    Some(handle)
+    Some(volume)
 }
 
-/// The DAC's own volume, 0…100, of output `uid` while our driver plays on it. None for any
-/// other output, and for a DAC without a volume of its own.
-pub fn hardware_volume(uid: &str) -> Option<u32> {
-    let (handle, _) = usb_state().volume_of(Some(uid))?;
-    handle.get().inspect_err(|e| log::debug!("USB direct: reading the DAC's own volume: {e}")).ok()
+/// The level a volume stands at now, as the app and the media session show it.
+fn level_of(volume: &LiveVolume) -> Option<OutputVolume> {
+    Some(match volume {
+        LiveVolume::Dac { handle, .. } => OutputVolume {
+            percent: handle.get().inspect_err(|e| log::debug!("USB direct: reading the DAC's own volume: {e}")).ok()?,
+            kind: VolumeKind::Device,
+        },
+        LiveVolume::Software { percent, .. } => OutputVolume { percent: percent.load(Ordering::Acquire), kind: VolumeKind::Software },
+        LiveVolume::Fixed => OutputVolume { percent: 100, kind: VolumeKind::Fixed },
+    })
 }
 
-/// Set the DAC's own volume of output `uid` (see [`hardware_volume`]) from the app; the media
-/// session follows. False when there is none.
-pub fn set_hardware_volume(uid: &str, percent: u32) -> bool {
-    let Some(handle) = set_volume(Some(uid), percent) else { return false };
-    tell_volume(Some(handle.get().unwrap_or(percent.min(100))));
+/// The volume of output `uid` while our driver plays on it: the DAC's own where it has one
+/// (the samples stay untouched), else the player's software volume (which scales them below
+/// 100 %), else, for DoP on such a DAC, full level that can't be changed. None for any other
+/// output.
+pub fn output_volume(uid: &str) -> Option<OutputVolume> {
+    let volume = usb_state().volume_of(Some(uid))?;
+    level_of(&volume)
+}
+
+/// Set the volume of output `uid` (see [`output_volume`]) from the app; the media session
+/// follows. False when there is none to set.
+pub fn set_output_volume(uid: &str, percent: u32) -> bool {
+    let Some(volume) = set_volume(Some(uid), percent) else { return false };
+    tell_volume(Some(Shown::Level(level_of(&volume).map_or(percent.min(100), |v| v.percent))));
     true
 }
 
@@ -1339,8 +1441,8 @@ pub fn set_hardware_volume(uid: &str, percent: u32) -> bool {
 /// off Android's main thread (each is a control transfer to the DAC).
 static SYSTEM_VOLUME: Mutex<(Option<u32>, bool)> = Mutex::new((None, false));
 
-/// PlaybackService: the volume keys or the system's volume panel set the DAC's own volume to
-/// `percent`. (Not told back: the session already shows it.)
+/// PlaybackService: the volume keys or the system's volume panel set the volume (the DAC's own,
+/// or the player's) to `percent`. (Not told back: the session already shows it.)
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeSetVolume(_env: JNIEnv, _class: JClass, percent: jint) {
     let mut g = SYSTEM_VOLUME.lock().unwrap_or_else(|p| p.into_inner());
