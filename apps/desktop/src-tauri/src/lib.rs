@@ -2061,6 +2061,9 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
                 drop(app.state::<AppState>().player.lock().unwrap().take());
+                // (Android: the DAC our own driver keeps for the next playback goes back to
+                // the system now; its release timer dies with the process.)
+                outputs::release_outputs_now();
             }
         });
 }
