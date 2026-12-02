@@ -9,11 +9,14 @@ import Foundation
 ///
 /// Launch arguments (read from the argument domain, as any `-key value` is):
 /// - `-demo <scene>`: bitperfect, processed, dsd, lossy, none, error, advance, empty (an empty
-///   library), scanning (the library mid-scan).
+///   library), scanning (the library mid-scan), upsampled, dsdout, levelling, convolution, crash,
+///   remote, headphones (processing at work, the notices, the remote: see `DemoScene`).
 /// With `-demo` only, the screen to start on (nothing is saved):
 /// - `-tab <player|library|eq|queue>`, `-face <cover|signal|lyrics>`, `-language <code>` (a
 ///   code of UiLocale.all), `-libview <albums|artists|tracks|genres>`, `-search <text>`.
-/// - `-sheet <output|enhancers|settings>`: a sheet open at the start (also on the real core).
+/// - `-sheet <output|enhancers|settings>`: a sheet open at the start (also on the real core);
+///   `-scrollTo <part>` opens it full height at that part (Enhancers: upsampling, dsd, eq,
+///   crossfeed, level, lossy; Settings: playback, network, about).
 /// - `-album <title>`: that album's page open (also on the real core, once the library is in).
 /// On the real core, for automated checks:
 /// - `-open <path>` (repeatable): plays those files (or folders) at the start, the queue made
@@ -72,6 +75,7 @@ enum AppStart {
             if let view = defaults.string(forKey: "libview") { settings["lib.view"] = .string(view) }
             let model = AppModel.demo(scene, settings: settings, version: version)
             if let sheet = defaults.string(forKey: "sheet") { model.sheet = AppSheet(rawValue: sheet) }
+            model.sheetScroll = defaults.string(forKey: "scrollTo")
             if let search = defaults.string(forKey: "search") { model.library.query = search }
             openAlbum(model)
             model.start()
@@ -83,8 +87,13 @@ enum AppStart {
             let backend = try RustBackend.start(folders: folders, version: version)
             let settings = UiSettings(file: folders.data.appending(path: UiSettings.fileName))
             let model = AppModel(backend: backend, settings: settings, dictionaries: Dictionaries.locate(), version: version)
+            #if os(iOS)
+            // A picked impulse response is the picker's copy, gone soon: kept in the core's folder.
+            model.irFolder = folders.data.appending(path: "impulse-responses", directoryHint: .isDirectory)
+            #endif
             // (A sheet to open at the start is not saved anywhere: harmless on the real core too.)
             if let sheet = defaults.string(forKey: "sheet") { model.sheet = AppSheet(rawValue: sheet) }
+            model.sheetScroll = defaults.string(forKey: "scrollTo")
             let loaded = model.start()
             openAlbum(model)
             if let folder = defaults.string(forKey: "libraryFolder") {

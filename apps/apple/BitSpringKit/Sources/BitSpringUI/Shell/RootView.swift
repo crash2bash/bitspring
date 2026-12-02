@@ -53,6 +53,8 @@ public struct RootView: View {
             // The library's order of names and its untagged artist follow the UI language.
             .task(id: strings.locale.code) { model.library.setLanguage(strings) }
             .task(id: store.now?.cover) { await model.showCover(store.now?.cover) }
+            // The headphone hint: asked of the core whenever the output it could be for changes.
+            .task(id: store.eqHintFor?.key) { await store.askEqHint() }
             .modifier(FileOpening(model: model))
             #if os(macOS)
             .modifier(PlayerKeys(store: store))
@@ -137,11 +139,15 @@ struct TabChrome: ViewModifier {
         content
             .toolbar { HeaderItems() }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if tab != .player, !MiniPlayerAccessory.inTabBar, model.store.now != nil {
-                    MiniPlayer(placement: .inset)
+                VStack(spacing: 8) {
+                    Notices()
                         .padding(.horizontal, 12)
-                        .padding(.bottom, 8)
+                    if tab != .player, !MiniPlayerAccessory.inTabBar, model.store.now != nil {
+                        MiniPlayer(placement: .inset)
+                            .padding(.horizontal, 12)
+                    }
                 }
+                .padding(.bottom, 8)
             }
             .background { Backdrop(picture: model.ambient, signal: model.store.signal) }
     }

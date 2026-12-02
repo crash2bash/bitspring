@@ -194,7 +194,7 @@ extension AppModel {
         let s = strings
         return Readout(
             now: store.now, status: store.status, deviceName: store.deviceName,
-            playerError: store.error.map(s.errorLine), strings: s, platform: platform
+            playerError: store.error.map(s.errorLine), testing: store.testing, strings: s, platform: platform
         )
     }
 }

@@ -46,6 +46,8 @@ public final class AppModel {
     public let settings: UiSettings
     public let store: PlayerStore
     public let library: LibraryStore
+    /// The phone remote, a crash report waiting, updates, the online lyrics switch.
+    public let settingsStore: SettingsStore
     /// The library's artwork, decoded at the sizes shown.
     public let covers: CoverCache
     public let dictionaries: Dictionaries
@@ -63,6 +65,18 @@ public final class AppModel {
     }
 
     public var sheet: AppSheet?
+    /// The part of the sheet to start at (a launch argument, for screenshots): the sheet opens
+    /// full height, scrolled to it.
+    public var sheetScroll: String?
+
+    /// Where a picked impulse response is copied to and kept (the iPhone, whose picked files
+    /// last only as long as the picker's copy): the core's own folder. Nil: used where it is
+    /// (the Mac, the stand-in).
+    public var irFolder: URL?
+
+    /// The headphones the hint was taken up for ("Choose"): the Equalizer tab says what it
+    /// will offer them.
+    var eqPick: String?
 
     /// The iPhone's document picker is up ("Add files"), for the queue or the library.
     public var importing = false
@@ -86,6 +100,7 @@ public final class AppModel {
         self.store = store
         let locale = UiLocale.resolve(settings.string("language", UiLocale.auto), systemTags: systemTags)
         library = LibraryStore(api: api, settings: settings, player: store, strings: Strings(locale: locale, dictionaries: dictionaries))
+        settingsStore = SettingsStore(api: api, settings: settings, platform: platform)
         covers = CoverCache(api: api)
         self.dictionaries = dictionaries
         self.platform = platform
@@ -102,7 +117,8 @@ public final class AppModel {
     public static func demo(_ scene: DemoScene, settings: [String: JSONValue] = [:], version: String = "0.0.0", platform: Platform = .current) -> AppModel {
         AppModel(
             backend: FakeBackend(scene: scene, platform: platform),
-            settings: UiSettings(values: settings),
+            // The scene's processing, under what the caller gave.
+            settings: UiSettings(values: settings.merging(scene.uiSettings(platform: platform)) { given, _ in given }),
             dictionaries: Dictionaries.locate(),
             version: version,
             demo: scene,
@@ -129,12 +145,13 @@ public final class AppModel {
     @discardableResult
     public func start() -> Task<Void, Never> {
         library.load()
+        settingsStore.load()
         return store.load()
     }
 
     /// Show the playing track's album or artist in the library (the web UI's `goToLibrary`).
     public func goToLibrary(_ kind: LibraryGoto.Kind) {
-        guard let now = store.now else { return }
+        guard let now = store.now, !store.testing else { return }
         library.show(LibraryGoto(kind: kind, path: now.path, artist: now.artist, album: now.album))
         tab = .library
     }

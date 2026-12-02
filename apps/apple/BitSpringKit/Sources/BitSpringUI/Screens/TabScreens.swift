@@ -5,10 +5,13 @@ import SwiftUI
 // its own stage builds it: it says what will be there, nothing fake.
 
 struct EqualizerScreen: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
     var body: some View {
-        EmptyState(symbol: AppTab.eq.symbol, title: s.t("enh.eq"), text: s.t("enh.eqHelp"))
+        // Opened from the headphone hint: what it will offer them, once it is here.
+        let text = model.eqPick.map { s.sentences(s.t("enh.eqHelp"), s.t("native.eqPickLater", ["model": $0])) } ?? s.t("enh.eqHelp")
+        EmptyState(symbol: AppTab.eq.symbol, title: s.t("enh.eq"), text: text)
     }
 }
 

@@ -32,26 +32,37 @@ struct HeaderItems: ToolbarContent {
             // the processing goes to the overflow menu first.
             enhancers.visibilityPriority(.low)
             ToolbarSpacer(.fixed, placement: Self.placement)
+            remote
             output.visibilityPriority(.high)
             ToolbarSpacer(.fixed, placement: Self.placement)
             settings
         } else if #available(iOS 26, macOS 26, *) {
             enhancers
             ToolbarSpacer(.fixed, placement: Self.placement)
+            remote
             output
             ToolbarSpacer(.fixed, placement: Self.placement)
             settings
         } else {
             enhancers
+            remote
             output
             settings
         }
     }
 
+    /// "Enhancers", in violet while something processes the signal (as the web UI's trigger);
+    /// VoiceOver hears what is on.
     private var enhancers: some ToolbarContent {
         ToolbarItem(placement: Self.placement) {
-            Button(s.t("enh.button")) { model.sheet = .enhancers }
-                .font(BrandType.labelLarge)
+            let store = model.store
+            let on = !activeProcessing(store.dsp, eqName: store.eqName).isEmpty
+            Button { model.sheet = .enhancers } label: {
+                Text(s.t("enh.button"))
+                    .font(BrandType.labelLarge)
+                    .foregroundStyle(on ? LiveColors(.processed).text : Palette.on)
+            }
+            .accessibilityValue(s.enhancerList(triggerStateKeys(store.dsp, eqName: store.eqName)))
         }
     }
 
@@ -62,6 +73,16 @@ struct HeaderItems: ToolbarContent {
             }
             .accessibilityLabel(s.t("dev.dialog"))
             .accessibilityValue(model.store.deviceName.isEmpty ? s.t("dev.choose") : s.deviceLabel(model.store.deviceName))
+        }
+    }
+
+    /// The phone remote's code at hand while it is on (the Mac's), and a standing sign that the
+    /// player can be controlled from the network.
+    private var remote: some ToolbarContent {
+        ToolbarItem(placement: Self.placement) {
+            if let address = model.settingsStore.remoteAddress {
+                RemoteButton(url: address.url, qr: address.qr)
+            }
         }
     }
 
@@ -91,6 +112,32 @@ private struct OutputLabel: View {
                 .fixedSize(horizontal: true, vertical: false)
             Image(systemName: "chevron.down")
                 .font(.caption.weight(.semibold))
+        }
+    }
+}
+
+/// The phone in the header while the remote is on: its code and address in a popover.
+private struct RemoteButton: View {
+    let url: String
+    let qr: QrCode?
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+    @State private var open = false
+
+    var body: some View {
+        Button { open = true } label: {
+            Label(s.t("remote.setting"), systemImage: "iphone")
+        }
+        .help(s.t("remote.setting"))
+        .popover(isPresented: $open) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(s.t("remote.setting")).font(BrandType.section).foregroundStyle(Palette.on)
+                RemotePairing(url: url, qr: qr)
+            }
+            .padding(20)
+            .frame(width: 300)
+            .environment(model)
+            .presentationCompactAdaptation(.popover)
         }
     }
 }

@@ -164,18 +164,19 @@ struct Transport: View {
         let store = model.store
         GlassGroup(spacing: 12) {
             HStack(spacing: 0) {
-                RoundKey(symbol: "shuffle", label: s.t("common.shuffle"), size: 48, on: store.shuffle) { store.toggleShuffle() }
+                // (While the channel test plays, the keys that move through the queue wait.)
+                RoundKey(symbol: "shuffle", label: s.t("common.shuffle"), size: 48, on: store.shuffle, enabled: !store.testing) { store.toggleShuffle() }
                 Spacer(minLength: 4)
-                RoundKey(symbol: "backward.end.fill", label: s.t("common.prev"), size: 60, enabled: store.now != nil) { store.previous() }
+                RoundKey(symbol: "backward.end.fill", label: s.t("common.prev"), size: 60, enabled: store.now != nil && !store.testing) { store.previous() }
                 Spacer(minLength: 4)
                 PlayKey(playing: store.playing, enabled: store.now != nil || !store.queue.isEmpty, live: live.live) { store.togglePause() }
                     .accessibilityLabel(s.t(store.playing ? "common.pause" : "common.play"))
                 Spacer(minLength: 4)
-                RoundKey(symbol: "forward.end.fill", label: s.t("common.next"), size: 60, enabled: store.canNext) { store.next() }
+                RoundKey(symbol: "forward.end.fill", label: s.t("common.next"), size: 60, enabled: store.canNext && !store.testing) { store.next() }
                 Spacer(minLength: 4)
                 RoundKey(
                     symbol: store.repeatMode == "one" ? "repeat.1" : "repeat",
-                    label: s.t("repeat.\(store.repeatMode)"), size: 48, on: store.repeatMode != "off"
+                    label: s.t("repeat.\(store.repeatMode)"), size: 48, on: store.repeatMode != "off", enabled: !store.testing
                 ) { store.cycleRepeat() }
             }
         }

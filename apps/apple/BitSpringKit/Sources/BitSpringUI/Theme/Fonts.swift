@@ -27,6 +27,13 @@ public enum BrandFonts {
     public static func register() {
         _ = registered
     }
+
+    /// The licence that comes with a font family (`Barlow-OFL`, `BarlowSemiCondensed-OFL`), as
+    /// its text file has it.
+    static func licence(_ file: String) -> String? {
+        guard let url = Bundle.module.url(forResource: file, withExtension: "txt", subdirectory: "Fonts") else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
 }
 
 /// The app's type: one scale (Android's Type.kt), each style growing with Dynamic Type from the

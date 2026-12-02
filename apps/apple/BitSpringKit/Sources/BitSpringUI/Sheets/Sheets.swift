@@ -4,9 +4,14 @@ import SwiftUI
 /// A sheet's frame: its title, a close button, and a solid ground (a sheet covering most of the
 /// screen reads better solid than blurred, as Android found). Half height first on the iPhone,
 /// a fixed size on the Mac. `path`: the pages pushed inside it (a sheet that walks into folders).
+/// `wide`: a sheet whose content can use two columns asks for a page's size where the system
+/// gives sheets more than a phone's width (a regular-width window), and for a wider window on
+/// the Mac.
 struct SheetFrame<Content: View>: View {
     let title: String
     var path: Binding<[String]> = .constant([])
+    var wide = false
+    @State private var detent = PresentationDetent.medium
     @ViewBuilder let content: Content
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
@@ -31,10 +36,29 @@ struct SheetFrame<Content: View>: View {
         }
         .background(Palette.sheet)
         .presentationBackground(Palette.sheet)
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $detent)
+        .task {
+            guard model.sheetScroll != nil else { return }
+            try? await Task.sleep(for: .milliseconds(200))
+            detent = .large
+        }
+        .modifier(PageSizing(on: wide))
         #if os(macOS)
-        .frame(minWidth: 460, idealWidth: 520, minHeight: 420, idealHeight: 520)
+        .frame(minWidth: 460, idealWidth: wide ? 860 : 520, minHeight: 420, idealHeight: wide ? 680 : 520)
         #endif
+    }
+}
+
+/// A page's size for a sheet (iOS 18, macOS 15), where the system makes sheets larger than a form.
+private struct PageSizing: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on, #available(iOS 18, macOS 15, *) {
+            content.presentationSizing(.page)
+        } else {
+            content
+        }
     }
 }
 
@@ -96,6 +120,19 @@ struct OutputSheet: View {
                         .toggleStyle(.switch)
                         .tint(Palette.porcelain)
                     }
+                }
+                // Left and right, in that order: a tone in each ear, past every processing.
+                Section {
+                    Button {
+                        model.sheet = nil
+                        store.channelTest(title: s.t("test.title"), subtitle: s.t("test.subtitle"))
+                    } label: {
+                        option(s.t("dev.test"), s.t("dev.testHelp"))
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(current == nil)
                 }
             }
             // Read again while open (a DAC plugged in or out shows up). On the Mac, network
@@ -204,133 +241,5 @@ private struct DeviceRow: View {
         let upTo = device.rates.max().map { s.t("dev.upTo", ["rate": s.khz($0)]) }
         let kind: [String?] = device.network ? [device.model, device.protocol, upTo] : [s.transportLabel(device.transport), upTo]
         return s.list(kind + [device.bitPerfectCapable ? nil : s.t("dev.noBitPerfect")])
-    }
-}
-
-/// The sound processing of the output picked. Its controls come with a later stage; for now it
-/// says how it works.
-struct EnhancersSheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.strings) private var s
-
-    var body: some View {
-        let name = model.store.deviceName
-        SheetFrame(title: s.t("enh.dialog")) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if !name.isEmpty {
-                        Text(s.t("enh.forDevice", ["device": s.deviceLabel(name)]))
-                            .font(BrandType.label)
-                            .foregroundStyle(Palette.mist)
-                    }
-                    Text(s.t("enh.perDevice"))
-                        .font(BrandType.bodyLarge)
-                        .foregroundStyle(Palette.on)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
-            }
-        }
-    }
-}
-
-/// Settings: the language (the system's, or one of the 24 by its own name), the library's star
-/// ratings, the version, the website.
-struct SettingsSheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.strings) private var s
-
-    var body: some View {
-        let pref = model.settings.string("language", UiLocale.auto)
-        let system = UiLocale.pick(model.systemTags)
-        let current = pref == UiLocale.auto ? s.t("settings.system", ["name": system.name]) : (UiLocale.all.first { $0.code == pref }?.name ?? pref)
-        SheetFrame(title: s.t("settings.label")) {
-            Form {
-                Section {
-                    NavigationLink {
-                        LanguageList()
-                    } label: {
-                        LabeledContent {
-                            Text(current).font(BrandType.bodyLarge).foregroundStyle(Palette.mist)
-                        } label: {
-                            Text(s.t("settings.language")).font(BrandType.bodyLarge).foregroundStyle(Palette.on)
-                        }
-                    }
-                } header: {
-                    Text(s.t("settings.appearance")).font(BrandType.section).foregroundStyle(Palette.mist).textCase(nil)
-                }
-                Section {
-                    // The stars in the library's track lists and in their menus (`ratings`).
-                    Toggle(isOn: Binding(get: { model.library.ratingsShown }, set: { model.library.ratingsShown = $0 })) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(s.t("settings.ratings")).font(BrandType.bodyLarge).foregroundStyle(Palette.on)
-                            Text(s.t("settings.ratingsHelp")).font(BrandType.body).foregroundStyle(Palette.mist)
-                        }
-                    }
-                    .toggleStyle(.switch)
-                    .tint(Palette.porcelain)
-                } header: {
-                    Text(s.t("lib.label")).font(BrandType.section).foregroundStyle(Palette.mist).textCase(nil)
-                }
-                Section {
-                    LabeledContent {
-                        Text(model.version).font(BrandType.bodyLarge).foregroundStyle(Palette.mist)
-                    } label: {
-                        Text("BitSpring").font(BrandType.bodyLarge).foregroundStyle(Palette.on)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(s.t("upd.version", ["version": model.version]))
-                    Link(destination: URL(string: "https://bitspring.app")!) {
-                        HStack {
-                            Text("bitspring.app").font(BrandType.bodyLarge)
-                            Spacer()
-                            Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold))
-                        }
-                        .foregroundStyle(Palette.on)
-                    }
-                } header: {
-                    Text(s.t("settings.about")).font(BrandType.section).foregroundStyle(Palette.mist).textCase(nil)
-                }
-            }
-            .formStyle(.grouped)
-        }
-    }
-}
-
-/// The languages, each in its own words and its own direction; "System" follows the system's
-/// language for the app.
-private struct LanguageList: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.strings) private var s
-
-    var body: some View {
-        let pref = model.settings.string("language", UiLocale.auto)
-        let system = UiLocale.pick(model.systemTags)
-        let rows: [(code: String, name: String, rtl: Bool)] =
-            [(UiLocale.auto, s.t("settings.system", ["name": system.name]), s.locale.rtl)]
-            + UiLocale.all.map { ($0.code, $0.name, $0.rtl) }
-        List {
-            ForEach(rows, id: \.code) { row in
-                Button { model.settings.put("language", row.code) } label: {
-                    HStack {
-                        Text(row.name)
-                            .font(BrandType.bodyLarge)
-                            .foregroundStyle(Palette.on)
-                            // Each name in its own direction: العربية reads right to left in an English list.
-                            .environment(\.layoutDirection, row.rtl ? .rightToLeft : .leftToRight)
-                        Spacer()
-                        if row.code == pref {
-                            Image(systemName: "checkmark").foregroundStyle(Palette.on)
-                        }
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(row.code == pref ? .isSelected : [])
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .navigationTitle(s.t("settings.language"))
     }
 }
