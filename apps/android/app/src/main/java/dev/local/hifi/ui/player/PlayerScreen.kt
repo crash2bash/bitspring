@@ -97,7 +97,7 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
                     SignalCard(readout, player.playing, player::meter, notice = player.usbNoAccess?.let { name -> { UsbNoAccessNotice(name, player::askUsbAgain) } })
                 }
                 Face.Cover -> CoverFace(now, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize(), onOpenAlbum = { onGoto(LibraryGoto.Kind.Album) })
-                Face.Lyrics -> LyricsFace()
+                Face.Lyrics -> LyricsFace(player, settings, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize())
             }
         }
     }

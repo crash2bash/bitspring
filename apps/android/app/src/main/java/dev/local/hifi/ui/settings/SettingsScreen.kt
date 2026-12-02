@@ -65,6 +65,7 @@ import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.i18n.UiLocale
 import dev.local.hifi.i18n.pickLocale
 import dev.local.hifi.ui.components.Dot
+import dev.local.hifi.ui.player.lyricsOnline
 import dev.local.hifi.ui.components.Ic
 import dev.local.hifi.ui.components.Segment
 import dev.local.hifi.ui.components.SegmentedRow
@@ -156,8 +157,7 @@ private fun MainPage(settings: UiSettings, player: PlayerState, systemTags: List
                 SwitchRow(s.t("settings.ratings"), s.t("settings.ratingsHelp"), null, player.marks.ratings) { player.marks.ratings = it }
             }
             Group(s.t("settings.network")) {
-                var lyrics by rememberSaveable { mutableStateOf(false) }
-                SwitchRow(s.t("lyrics.setting"), s.t("lyrics.settingHelp"), null, lyrics) { lyrics = it }
+                SwitchRow(s.t("lyrics.setting"), s.t("lyrics.settingHelp"), null, settings.lyricsOnline) { settings.lyricsOnline = it }
             }
             Group(s.t("settings.about")) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {

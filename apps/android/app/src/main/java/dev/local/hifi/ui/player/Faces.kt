@@ -127,18 +127,3 @@ fun SignalStrip(readout: Readout, onOpen: () -> Unit, modifier: Modifier = Modif
         Ic(R.drawable.ic_keyboard_arrow_down, t.colors.mist, Modifier.padding(start = 8.dp).rotate(180f), size = 20.dp)
     }
 }
-
-/**
- * The Lyrics face. The words come with the engine's `lyrics` command once it is connected;
- * until a track has some, it says so and how to add them.
- */
-@Composable
-fun LyricsFace(modifier: Modifier = Modifier) {
-    val c = LocalTokens.current.colors
-    val s = LocalStrings.current
-    Column(modifier.fillMaxSize().padding(horizontal = 24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Ic(R.drawable.ic_lyrics, c.mistDim, size = 36.dp)
-        Text(s.t("lyrics.none"), style = Type.section, color = c.on, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
-        Text(s.t("lyrics.noneHelp"), style = Type.body, color = c.mist, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
-    }
-}
