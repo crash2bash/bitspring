@@ -2991,6 +2991,22 @@ mod tests {
             v
         }
 
+        /// `out` against [`crossed`]'s `want`: sample for sample outside `mixed` (those parts
+        /// are bit-perfect), within a millionth of the value inside it. The crossfade gains are a
+        /// sine and a cosine, and on Apple platforms the optimiser may turn the pair into one
+        /// `__sincosf_stret` call in one place and leave two `sinf`/`cosf` calls in another;
+        /// the two disagree by an ulp on about one input in a hundred, so the mix here and in
+        /// the playback code can differ in the last bit. A gain one frame off is still caught:
+        /// that moves the mix by at least 3e-4 of the value.
+        fn assert_crossed(out: &[f32], want: &[f32], mixed: std::ops::Range<usize>) {
+            assert_eq!(out.len(), want.len());
+            assert_eq!(&out[..mixed.start], &want[..mixed.start]);
+            for i in mixed.clone() {
+                assert!((out[i] - want[i]).abs() <= 1e-6 * want[i].abs(), "frame {i}: {} vs {}", out[i], want[i]);
+            }
+            assert_eq!(&out[mixed.end..], &want[mixed.end..]);
+        }
+
         #[test]
         fn crossfade_gains_keep_the_power_and_end_where_they_should() {
             for n in [1usize, 2, 441, 44_100] {
@@ -3021,8 +3037,7 @@ mod tests {
                 }
             }
             let want = crossed(&a, &b, 2_000);
-            assert_eq!(&out[..8_000], &want[..8_000]);
-            assert_eq!(&out[8_000..16_000], &want[8_000..16_000]);
+            assert_crossed(&out[..16_000], &want, 8_000..10_000);
             assert_ne!(out[9_000], b.sample(1_000, 0), "the two are mixed");
             assert!(out[16_000..].iter().all(|&v| v == 0.0));
             assert!(p.is_finished());
@@ -3052,7 +3067,7 @@ mod tests {
                 }
             }
             let want = crossed(&a, &b, 4_800);
-            assert_eq!(&out[..85_200], &want[..]);
+            assert_crossed(&out[..85_200], &want, 55_200..60_000);
             assert!(out[85_200..].iter().all(|&v| v == 0.0));
             assert!(p.is_finished());
             assert!(!p.crossfading());
@@ -3069,7 +3084,7 @@ mod tests {
                 out.extend(callback(&p, 512));
             }
             let want = crossed(&a, &b, 500);
-            assert_eq!(&out[..want.len()], &want[..]);
+            assert_crossed(&out[..want.len()], &want, 2_500..3_000);
         }
 
         #[test]
@@ -3085,7 +3100,7 @@ mod tests {
                 out.extend(callback(&p, 500));
             }
             let want = crossed(&a, &b, 1_000);
-            assert_eq!(&out[..want.len()], &want[..]);
+            assert_crossed(&out[..want.len()], &want, 9_000..10_000);
         }
 
         #[test]
