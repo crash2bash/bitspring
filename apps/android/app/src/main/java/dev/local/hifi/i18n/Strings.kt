@@ -38,7 +38,9 @@ class Strings(val locale: UiLocale, dictionaries: Dictionaries) {
     private val numberLocale = ULocale.forLanguageTag(locale.numbers)
     private val listSep = (lookup("list.sep") as? JsonPrimitive)?.contentOrNull ?: ", "
 
-    private fun lookup(key: String): JsonElement? = dict[key] ?: english[key] ?: NATIVE_STRINGS[key]?.let { JsonPrimitive(it) }
+    private fun lookup(key: String): JsonElement? = dict[key] ?: native(locale.code, key) ?: english[key] ?: native("en", key)
+
+    private fun native(code: String, key: String): JsonElement? = NATIVE_STRINGS[code]?.get(key)?.let(::JsonPrimitive)
 
     /** Translate [key], filling {placeholders}. Numbers in [params] go in as given: format them with [num]. */
     fun t(key: String, vararg params: Pair<String, Any?>): String = when (val v = lookup(key)) {

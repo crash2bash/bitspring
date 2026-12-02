@@ -40,6 +40,8 @@ class PlayerState(
     private val scope: CoroutineScope,
     val marks: MarksStore,
     val labels: Labels,
+    /** Whether the app may open output uid's USB DAC (null: no USB DAC), as Android says. */
+    private val usbAccess: (String) -> Boolean? = { null },
 ) {
     var status by mutableStateOf(Status())
         private set
@@ -100,6 +102,30 @@ class PlayerState(
 
     /** The name to show for the output: the one playing, else the one picked. */
     val deviceName: String by derivedStateOf { now?.deviceName ?: device?.name.orEmpty() }
+
+    /**
+     * The picked output's name when it is a USB DAC, "Bit-perfect for USB DACs" is on, Android
+     * hasn't given the app access to the DAC (refused, or never answered), and what plays goes
+     * through Android's mixer: the screens say so, with a way to ask again ([askUsbAgain]).
+     */
+    var usbNoAccess by mutableStateOf<String?>(null)
+        private set
+
+    private fun checkUsbAccess() {
+        val d = devices.find { it.uid == selected }
+        val throughAndroid = now?.signal?.exclusive != true
+        usbNoAccess = d?.takeIf { it.transport == "Usb" && exclusive && throughAndroid && usbAccess(it.uid) == false }?.name
+    }
+
+    /** Ask Android for the DAC again: the engine forgets the refusal, and what plays starts
+     *  again where it was (as it was, paused or not), which brings up Android's question. With
+     *  nothing playing, the next track asks. */
+    fun askUsbAgain() {
+        scope.launch {
+            runCatching { api.usbAskAgain(selected) }
+            if (status.active && q.index >= 0) playIndexNow(q.index, status.position, status.paused)
+        }
+    }
 
     // ---- processing, per output ----------------------------------------------------------------
 
@@ -281,6 +307,7 @@ class PlayerState(
         val s = api.status()
         status = s
         statusAt = SystemClock.uptimeMillis()
+        checkUsbAccess()
         adoptFilterStep(s.filterStep)
         adoptDsdStep(s.dsdStep)
         if (s.nowRev == knownRev || loading) return
@@ -471,6 +498,7 @@ class PlayerState(
             devices = api.listDevices(search)
             // (The picked output's settings key may only be known now: DoP goes by it.)
             dopChanged()
+            checkUsbAccess()
             // A network player answers a few seconds after start-up: don't give up on it.
             if (devices.none { it.uid == selected } && !isNetworkUid(selected)) {
                 selectOutput((devices.find { it.isDefault } ?: devices.firstOrNull())?.uid ?: "")
@@ -506,6 +534,7 @@ class PlayerState(
         if (on == exclusive) return
         exclusive = on
         outputChanged()
+        checkUsbAccess()
     }
 
     /** DoP for the picked output, by its settings key (on Android the uid changes each time the
@@ -522,6 +551,7 @@ class PlayerState(
         selected = uid
         outputChanged()
         dopChanged()
+        checkUsbAccess()
     }
 
     private var lastOutput = "$selected|$exclusive"

@@ -38,6 +38,7 @@ import dev.local.hifi.core.OutputVolume
 import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.khz
 import dev.local.hifi.ui.settings.SwitchRow
+import dev.local.hifi.ui.player.UsbNoAccessNotice
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import dev.local.hifi.core.deviceLabel
@@ -107,6 +108,7 @@ fun OutputSheetContent(player: PlayerState, onPicked: () -> Unit) {
         Text(s.t("dev.networkHelp"), style = Type.small, color = c.mist, modifier = Modifier.padding(top = 12.dp))
     } else {
         SwitchRow(s.t("dev.androidExclusive"), s.t("dev.androidExclusiveHelp"), null, player.exclusive, padded = false, onChange = player::pickExclusive)
+        player.usbNoAccess?.let { UsbNoAccessNotice(it, player::askUsbAgain, Modifier.padding(top = 4.dp)) }
     }
 }
 

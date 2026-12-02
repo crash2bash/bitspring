@@ -91,7 +91,7 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
         AnimatedContent(face, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, modifier = m, label = "face") { f ->
             when (f) {
                 Face.Signal -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    SignalCard(readout, player.playing, player::meter)
+                    SignalCard(readout, player.playing, player::meter, notice = player.usbNoAccess?.let { name -> { UsbNoAccessNotice(name, player::askUsbAgain) } })
                 }
                 Face.Cover -> CoverFace(now, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize())
                 Face.Lyrics -> LyricsFace()

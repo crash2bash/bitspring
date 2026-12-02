@@ -51,6 +51,10 @@ class PlayerApi(private val backend: Backend) {
         put("uid", uid)
         put("volume", volume)
     }
+    /** Android: forget that our USB driver was refused output [uid]'s DAC: the next playback
+     *  there asks for access again (native only). */
+    suspend fun usbAskAgain(uid: String?): Unit = run("usb_ask_again") { put("uid", uid) }
+
     suspend fun systemLocales(): List<String> = call("system_locales")
 
     /** The loudest peak per channel (dBFS) since the last call. */

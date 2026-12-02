@@ -51,7 +51,7 @@ import dev.local.hifi.ui.theme.toneDot
  * instrument screen.
  */
 @Composable
-fun SignalCard(readout: Readout, playing: Boolean, meter: suspend () -> List<Double>, modifier: Modifier = Modifier) {
+fun SignalCard(readout: Readout, playing: Boolean, meter: suspend () -> List<Double>, modifier: Modifier = Modifier, notice: (@Composable () -> Unit)? = null) {
     val tokens = LocalTokens.current
     val glass = tokens.look == Look.Glass
     val shape = RoundedCornerShape(tokens.shapes.card)
@@ -69,6 +69,7 @@ fun SignalCard(readout: Readout, playing: Boolean, meter: suspend () -> List<Dou
             }
             if (readout.chain != null) Chain(readout.chain, readout.links, Modifier.padding(horizontal = 6.dp).padding(bottom = 10.dp))
             Verdict(readout, Modifier.padding(horizontal = 6.dp))
+            notice?.let { Box(Modifier.padding(horizontal = 6.dp).padding(top = 12.dp)) { it() } }
         } else {
             Spacer(Modifier.height(16.dp))
             Numbers(readout)
@@ -83,6 +84,7 @@ fun SignalCard(readout: Readout, playing: Boolean, meter: suspend () -> List<Dou
                 Spacer(Modifier.height(6.dp))
             }
             Verdict(readout)
+            notice?.let { Box(Modifier.padding(top = 12.dp)) { it() } }
         }
     }
 }

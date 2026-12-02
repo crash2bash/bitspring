@@ -22,7 +22,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawBehind
@@ -189,7 +190,13 @@ private fun Key(
     content: @Composable () -> Unit,
 ) {
     Box(
-        Modifier.alpha(if (enabled) 1f else 0.38f)
+        // Dimmed per drawing, not through a layer of the key's own size: a layer cut the glass
+        // keys' glow and shadow (drawn past the key) off at its square edge, a dark square
+        // around the disabled play key with nothing to play.
+        Modifier.graphicsLayer {
+            alpha = if (enabled) 1f else 0.38f
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+        }
             .size(width, height)
             .then(surface)
             .clip(shape)

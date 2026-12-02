@@ -178,7 +178,8 @@ class MainActivity : ComponentActivity() {
      * orientation (landscape|portrait|auto: the app's own request, the phone's rotation setting is left alone),
      * album (an album's id, or part of its title or artist: its page opens), playAlbum (the same: it plays,
      * from track number `--ei track n`, 0-based), play (a file's path: the queue is that file),
-     * output (an output's uid or part of its name), exclusive (true|false: "Bit-perfect for USB DACs").
+     * output (an output's uid or part of its name), exclusive (true|false: "Bit-perfect for USB DACs"),
+     * usbAccess (denied|granted|real: what the screens take Android's answer about a USB DAC to be).
      */
     private fun applyDebugExtras(intent: Intent?) {
         if (!debugExtras || intent == null) return
@@ -208,6 +209,13 @@ class MainActivity : ComponentActivity() {
         }
         // The output, by uid or part of its name, and the "Bit-perfect for USB DACs" switch.
         x.getString("exclusive")?.let { player.pickExclusive(it == "true") }
+        x.getString("usbAccess")?.let {
+            model.core.usbAccessOverride = when (it) {
+                "denied" -> false
+                "granted" -> true
+                else -> null
+            }
+        }
         x.getString("output")?.let { q ->
             lifecycleScope.launch {
                 val d = withTimeoutOrNull(10_000) {

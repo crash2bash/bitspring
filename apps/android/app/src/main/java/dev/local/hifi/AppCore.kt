@@ -29,8 +29,12 @@ class AppCore(app: App, val backend: Backend) {
     val api = PlayerApi(backend)
     val labels = Labels()
     val marks = MarksStore(api, scope, settings)
-    val player = PlayerState(api, settings, scope, marks, labels)
+    val player = PlayerState(api, settings, scope, marks, labels) { uid -> usbAccessOverride ?: UsbAccess.granted(app, uid) }
     val library = LibraryState(api, scope, labels)
+
+    /** Debug builds (`--es usbAccess denied|granted|real`): what the screens take Android's answer
+     *  about a USB DAC to be, to show the refused state without refusing anything. */
+    var usbAccessOverride: Boolean? = null
 
     init {
         if (backend is FakeBackend) player.adoptQueue(backend.sampleQueue, 0)
