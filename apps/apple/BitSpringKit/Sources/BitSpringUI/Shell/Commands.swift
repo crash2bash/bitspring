@@ -41,79 +41,29 @@ public struct PlayerCommands: Commands {
     }
 }
 
-/// The standard menus' items (the app menu, Edit, View, Window) in the UI's language, from the
-/// shared translations' `menu.*` keys, as the Tauri app's menu has them (`set_menu_labels`).
-/// The system words them in the system's language for the app; the UI's own language may be
-/// another one (Settings › Language). Items are found by what they do, not by their words.
+/// The standard menus (the app menu, File, Edit, View, Window, Help) are the system's, worded in
+/// the language the system picked for the app (CFBundleLocalizations lists the UI's 24), which
+/// is the UI's own unless another one was chosen in Settings › Language. For that case the
+/// choice becomes the app's own system language (`AppleLanguages` in its defaults, as System
+/// Settings › Language & Region › Applications sets it), which the system uses from the next
+/// launch on; the Playback menu and Add files follow the UI's language at once. (Relabelling the
+/// standard items with the `menu.*` keys, as the Tauri app does, doesn't hold: SwiftUI puts its
+/// own words back whenever it updates the menus.)
 @MainActor
-final class MenuRelabel {
-    static let shared = MenuRelabel()
-    private var strings: Strings?
-    private var observer: (any NSObjectProtocol)?
+enum MenuLanguage {
+    /// Whether `AppleLanguages` in the app's defaults was written here (and not by the user in
+    /// System Settings, whose choice is left alone).
+    private static let written = "bitspring.appleLanguagesWritten"
 
-    /// Relabel now, and again whenever the system rebuilds the menu bar.
-    func apply(_ strings: Strings) {
-        self.strings = strings
-        if observer == nil {
-            observer = NotificationCenter.default.addObserver(forName: NSMenu.didAddItemNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { MenuRelabel.shared.scheduleRelabel() }
-            }
-        }
-        scheduleRelabel()
-    }
-
-    private var scheduled = false
-
-    private func scheduleRelabel() {
-        guard !scheduled else { return }
-        scheduled = true
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-                self.scheduled = false
-                self.relabel()
-            }
-        }
-    }
-
-    private func relabel() {
-        guard let s = strings, let bar = NSApp.mainMenu else { return }
-        let app = "BitSpring"
-        let items: [String: String] = [
-            "orderFrontStandardAboutPanel:": s.t("menu.about", ["app": app]),
-            "hide:": s.t("menu.hide", ["app": app]),
-            "hideOtherApplications:": s.t("menu.hideOthers"),
-            "unhideAllApplications:": s.t("menu.showAll"),
-            "terminate:": s.t("menu.quit", ["app": app]),
-            "undo:": s.t("menu.undo"),
-            "redo:": s.t("menu.redo"),
-            "cut:": s.t("menu.cut"),
-            "copy:": s.t("menu.copy"),
-            "paste:": s.t("menu.paste"),
-            "selectAll:": s.t("menu.selectAll"),
-            "toggleFullScreen:": s.t("menu.fullscreen"),
-            "performMiniaturize:": s.t("menu.minimize"),
-            "performZoom:": s.t("menu.zoom"),
-            "performClose:": s.t("menu.close"),
-        ]
-        for top in bar.items {
-            guard let menu = top.submenu else { continue }
-            var actions: Set<String> = []
-            for item in menu.items {
-                guard let action = item.action else { continue }
-                let name = NSStringFromSelector(action)
-                actions.insert(name)
-                if let label = items[name], item.title != label { item.title = label }
-            }
-            // The menus themselves, known by what is in them.
-            let title: String? =
-                if menu == NSApp.windowsMenu || actions.contains("performMiniaturize:") { s.t("menu.window") }
-                else if actions.contains("copy:") || actions.contains("paste:") { s.t("menu.edit") }
-                else if actions.contains("toggleFullScreen:") || actions.contains("toggleSidebar:") { s.t("menu.view") }
-                else { nil }
-            if let title, menu.title != title {
-                menu.title = title
-                top.title = title
-            }
+    static func follow(_ preference: String) {
+        let defaults = UserDefaults.standard
+        if preference == UiLocale.auto {
+            guard defaults.bool(forKey: written) else { return }
+            defaults.removeObject(forKey: "AppleLanguages")
+            defaults.removeObject(forKey: written)
+        } else if let locale = UiLocale.all.first(where: { $0.code == preference }) {
+            defaults.set([locale.tag], forKey: "AppleLanguages")
+            defaults.set(true, forKey: written)
         }
     }
 }

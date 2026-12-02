@@ -60,7 +60,10 @@ public struct RootView: View {
             .modifier(FileOpening(model: model))
             #if os(macOS)
             .modifier(PlayerKeys(store: store))
-            .task(id: strings.locale.code) { MenuRelabel.shared.apply(strings) }
+            .task(id: model.settings.string("language", UiLocale.auto)) {
+                // (Not in the stand-in's demo: its language is for the screens only.)
+                if model.demo == nil { MenuLanguage.follow(model.settings.string("language", UiLocale.auto)) }
+            }
             #endif
     }
 }
