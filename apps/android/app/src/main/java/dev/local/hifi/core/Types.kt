@@ -1,0 +1,162 @@
+package dev.local.hifi.core
+
+import kotlinx.serialization.Serializable
+
+// The backend's data, as the commands answer it. Field names are those of
+// apps/desktop/src/lib/api.ts (the Rust side serialises camelCase), so one JSON reads in both.
+
+@Serializable
+data class Device(
+    val uid: String,
+    /** What the output's processing settings are remembered under (see api.ts). */
+    val key: String,
+    val name: String,
+    val transport: String,
+    val channels: Int,
+    val rates: List<Int>,
+    val nominalRate: Int,
+    val isDefault: Boolean,
+    val bitPerfectCapable: Boolean,
+    val maxDop: Int? = null,
+    val network: Boolean = false,
+    val model: String? = null,
+    val protocol: String? = null,
+)
+
+/** Why DoP was asked for and a DSD file plays as PCM; `kind` picks which fields are set. */
+@Serializable
+data class DsdNote(
+    val kind: String,
+    val device: String? = null,
+    val khz: Double? = null,
+    val dsd: String? = null,
+    val channels: Int? = null,
+)
+
+/** Why DSD output was asked for and PCM plays. */
+@Serializable
+data class DsdOutNote(
+    val kind: String,
+    val device: String? = null,
+    val dsd: String? = null,
+    val khz: Double? = null,
+)
+
+@Serializable
+data class Downmix(val to: String, val gainDb: Double)
+
+@Serializable
+data class Signal(
+    val sourceRate: Int,
+    val sourceBits: Int? = null,
+    val deviceRate: Int,
+    val dacBits: Int? = null,
+    val dacFloat: Boolean = false,
+    val integerMode: Boolean = false,
+    val exclusive: Boolean = false,
+    val transport: String,
+    val resampled: Boolean = false,
+    val eq: String? = null,
+    val eqLinear: Boolean = false,
+    val convolution: String? = null,
+    /** "light" | "medium" | "strong" */
+    val crossfeed: String? = null,
+    val sourceLossy: Boolean = false,
+    val headroomDb: Double? = null,
+    val headroomMeasured: Boolean = false,
+    val restoreFromHz: Int? = null,
+    val levelDb: Double? = null,
+    /** "track" | "album" | "peak" | "unknown" */
+    val levelBasis: String? = null,
+    val levelLimited: Boolean = false,
+    val dsdRate: Int? = null,
+    val dop: Boolean = false,
+    val dsdNote: DsdNote? = null,
+    val layout: String = "Stereo",
+    val downmix: Downmix? = null,
+    /** "linear" | "minimum" | "apodizing" */
+    val upsampleFilter: String? = null,
+    val upsampleTaps: Int? = null,
+    val dsdOut: Int? = null,
+    val dsdOutOrder: Int? = null,
+    val dsdOutNote: DsdOutNote? = null,
+    val bitPerfect: Boolean,
+)
+
+@Serializable
+data class NowPlaying(
+    val path: String,
+    val title: String,
+    val artist: String? = null,
+    val album: String? = null,
+    val year: String? = null,
+    val cover: String? = null,
+    val channels: Int,
+    val duration: Double,
+    val deviceName: String,
+    val signal: Signal,
+    /** The status nowRev this track started as. */
+    val rev: Long,
+)
+
+/**
+ * An engine error as a code with parameters (hifi_engine::UserError). Every variant's fields
+ * are optional here; `code` says which apply.
+ */
+@Serializable
+data class EngineError(
+    val code: String,
+    val detail: String? = null,
+    val message: String? = null,
+    val service: String? = null,
+    val device: String? = null,
+    val name: String? = null,
+    val dsd: String? = null,
+    val khz: Double? = null,
+    val current: Double? = null,
+    val from: Double? = null,
+    val to: Double? = null,
+    val channels: Int? = null,
+    val seconds: Double? = null,
+)
+
+@Serializable
+data class AdvanceError(val name: String, val error: EngineError)
+
+@Serializable
+data class FilterStep(val seq: Long, val filter: String? = null, val taps: Int? = null, val deviceKey: String)
+
+@Serializable
+data class DsdStep(val seq: Long, val dsdOut: Int? = null, val order: Int? = null, val deviceKey: String)
+
+@Serializable
+data class Level(
+    val db: Double,
+    /** "track" | "album" | "peak" | "unknown" */
+    val basis: String,
+    val limited: Boolean,
+)
+
+@Serializable
+data class Status(
+    val active: Boolean = false,
+    val position: Double = 0.0,
+    val duration: Double = 0.0,
+    val paused: Boolean = false,
+    val finished: Boolean = false,
+    val peakDb: Double? = null,
+    val underruns: Long = 0,
+    val buffering: Boolean = false,
+    val buffered: Double = 0.0,
+    val error: EngineError? = null,
+    val queueIndex: Int? = null,
+    val nowRev: Long = 0,
+    val advanceError: AdvanceError? = null,
+    val systemVolume: Double? = null,
+    val load: Double? = null,
+    val filterStep: FilterStep? = null,
+    val dsdStep: DsdStep? = null,
+    val crossfading: Boolean = false,
+    val volumeDb: Double? = null,
+    val level: Level? = null,
+)

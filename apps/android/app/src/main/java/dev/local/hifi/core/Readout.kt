@@ -1,0 +1,173 @@
+package dev.local.hifi.core
+
+import dev.local.hifi.i18n.Strings
+
+/** What the signal lamp says: the file reaches the DAC untouched, it is processed, it failed, or nothing plays. */
+enum class Tone { Ok, Dsp, Alarm, Off }
+
+/** One link of the File → Engine → DAC → Headphones chain: a reason when it alters the signal. */
+data class ChainLink(val altered: String?)
+
+/**
+ * The signal readout in words, worked out from what plays the way Display.svelte does it: the
+ * lamp, the big numbers, the "File: …" line, the chain and the verdict sentence.
+ */
+data class Readout(
+    val tone: Tone,
+    val lamp: String,
+    /** "FiiO Q7, USB" */
+    val where: String?,
+    /** The big numbers: rate and bits, or a DSD name with "DoP". Null: nothing plays ("– –"). */
+    val rate: String?,
+    val bits: String?,
+    val dsd: String?,
+    val source: String,
+    val chain: List<Pair<String, String>>?,
+    val links: List<ChainLink>,
+    val verdict: String,
+    /** "FLAC 192/24": the one-line form, for the strip under a cover. */
+    val rates: String?,
+)
+
+/** What reaches the DAC, in the two colours that mean it: what `live` and the glass halo go by. */
+enum class SignalState { None, BitPerfect, Processed }
+
+/** As the web page's `signalState`: bit-perfect when the DAC gets the file's own samples. */
+fun signalState(now: NowPlaying?, status: Status): SignalState = when {
+    now == null -> SignalState.None
+    now.signal.bitPerfect && status.volumeDb == null -> SignalState.BitPerfect
+    else -> SignalState.Processed
+}
+
+fun Strings.readout(now: NowPlaying?, status: Status, deviceName: String): Readout {
+    val signal = now?.signal
+    val format = now?.let { formatOf(it.path) }
+    val layout = signal?.layout?.takeIf { it != "Stereo" }?.let { layoutName(it) }
+
+    val trackLevel: Level? = when {
+        signal == null -> null
+        status.active && now.rev == status.nowRev && status.level != null -> status.level
+        signal.levelBasis != null && signal.levelDb != null -> Level(signal.levelDb, signal.levelBasis, signal.levelLimited)
+        else -> null
+    }
+
+    val processing = buildList {
+        if (signal == null) return@buildList
+        if (signal.dsdRate != null && !signal.dop) add(t("step.dsdToPcm", "dsd" to dsdName(signal.dsdRate), "rate" to khz(signal.sourceRate)))
+        signal.downmix?.let { add(t("step.downmix", "from" to layoutName(signal.layout), "to" to layoutName(it.to), "db" to num(it.gainDb))) }
+        if (signal.resampled) {
+            val rates = arrayOf("from" to khz(signal.sourceRate), "to" to khz(signal.deviceRate))
+            when (val f = signal.upsampleFilter) {
+                "apodizing" -> add(t("step.resampleApodizing", *rates))
+                null -> add(t("step.resample", *rates))
+                else -> add(t(if (f == "linear") "step.resampleLinear" else "step.resampleMinimum", *rates, "length" to t("enh.len.${signal.upsampleTaps}")))
+            }
+        }
+        signal.eq?.let { add(t(if (signal.eqLinear) "step.eqLinear" else "step.eq", "name" to it)) }
+        signal.convolution?.let { add(t("step.convolution", "name" to it)) }
+        signal.crossfeed?.let { add(t("step.crossfeed.$it")) }
+        signal.headroomDb?.let { add(t(if (signal.headroomMeasured) "step.headroom" else "step.headroomPending", "db" to num(it))) }
+        signal.restoreFromHz?.let { add(t("step.restore", "rate" to khz(it))) }
+        trackLevel?.let {
+            // A gain shows its sign: +2.1 dB lifts a quiet track, −6.3 dB tames a loud one.
+            val db = (if (it.db > 0.05) "+" else "") + num(it.db)
+            val limited = if (it.limited && it.basis != "peak") "Limited" else ""
+            add(t("step.level.${it.basis}${if (it.basis == "unknown") "" else limited}", "db" to db))
+        }
+        signal.dsdOut?.let {
+            add(t(if (signal.dsdOutOrder == 5) "step.pcmToDsd5" else "step.pcmToDsd7", "dsd" to "DSD$it", "rate" to khz(signal.deviceRate)))
+        }
+        status.volumeDb?.let { add(t("step.volume", "db" to if (it <= -120) "−∞" else num(it))) }
+    }
+
+    val exact = signal?.bitPerfect == true && status.volumeDb == null
+    val decode = if (signal?.sourceBits != null && signal.sourceBits > 24) t("step.truncate") else null
+    val toDac = signal?.let { list(*processing.toTypedArray(), if (!it.exclusive) osMixer() else null).ifEmpty { null } }
+    val out = when (signal?.transport) {
+        "Bluetooth" -> t("step.bluetooth")
+        "AirPlay" -> t("step.airplay")
+        else -> null
+    }
+    val clipping = status.peakDb != null && status.peakDb > -0.1
+    val dsdShown = when {
+        signal?.dop == true && signal.dsdRate != null -> dsdName(signal.dsdRate)
+        signal?.dsdOut != null -> "DSD${signal.dsdOut}"
+        else -> null
+    }
+    val error = status.error?.let { errorText(it) }
+
+    val (tone, lamp) = when {
+        error != null -> Tone.Alarm to t("lamp.error")
+        signal == null -> Tone.Off to t("lamp.noSignal")
+        clipping -> Tone.Alarm to t("lamp.clipping")
+        status.crossfading -> Tone.Dsp to t("lamp.crossfade")
+        exact -> Tone.Ok to t("signal.bitPerfect")
+        processing.isNotEmpty() -> Tone.Dsp to t("signal.processing")
+        signal.sourceLossy && signal.exclusive -> Tone.Ok to t("lamp.unchanged")
+        else -> Tone.Dsp to t("lamp.altered")
+    }
+
+    fun steady(): String {
+        if (signal == null) return t("verdict.empty")
+        if (exact && signal.dop) return t("verdict.dop")
+        val noDsdOut = signal.dsdOutNote?.let { t("verdict.noDsdOut", "reason" to dsdOutNoteText(it)) }
+        if (exact) return sentences(t(if (signal.transport == "Network") "verdict.network" else "verdict.bitPerfect"), noDsdOut)
+        val reasons = list(decode, toDac, out)
+        if (reasons.isEmpty() && signal.sourceLossy) return sentences(t("verdict.lossy"), noDsdOut)
+        return sentences(
+            t(if (processing.isNotEmpty()) "verdict.processed" else "verdict.changed", "reasons" to reasons),
+            if (clipping) t("verdict.clip") else null,
+            signal.dsdNote?.let { t("verdict.noDop", "reason" to dsdNoteText(it)) },
+            noDsdOut,
+        )
+    }
+
+    val verdict = when {
+        error != null -> error
+        signal == null -> t("verdict.empty")
+        status.crossfading -> sentences(t("verdict.crossfade"), if (exact) t("verdict.crossfadeAfter") else steady())
+        else -> steady()
+    }
+
+    val source = when {
+        signal == null -> t("source.waiting")
+        signal.dsdRate != null -> t(
+            "source.file",
+            "details" to list(dsdName(signal.dsdRate), "${num(signal.dsdRate / 1e6, 2)} ${t("unit.mhz")}", format, layout),
+        )
+        else -> t(
+            "source.file",
+            "details" to list("${khz(signal.sourceRate)} ${t("unit.khz")}", t("source.bits", "bits" to (signal.sourceBits ?: "?")), format, layout),
+        )
+    }
+
+    val chain = signal?.let {
+        listOf(
+            t("chain.file") to (format ?: t("chain.test")),
+            t("chain.engine") to t(if (processing.isNotEmpty()) "chain.processing" else "chain.unchanged"),
+            deviceLabel(deviceName) to t(if (it.integerMode) "chain.integer" else if (it.dacFloat) "chain.float" else "chain.hal"),
+            t("chain.headphones") to t(if (out != null) "chain.lossy" else "chain.lossless"),
+        )
+    }
+
+    val rates = signal?.let {
+        val from = it.dsdRate?.let(::dsdName) ?: "${khz(it.sourceRate)}/${it.sourceBits ?: "?"}"
+        val to = dsdShown?.let { d -> "$d DoP" } ?: "${khz(it.deviceRate)}/${it.dacBits}"
+        val same = to == from || to == "$from DoP"
+        listOfNotNull(format, if (same) to else "$from → $to").joinToString(" ")
+    }
+
+    return Readout(
+        tone = tone,
+        lamp = lamp,
+        where = signal?.let { list(deviceLabel(deviceName), transportLabel(it.transport)) },
+        rate = signal?.takeIf { dsdShown == null }?.let { khz(it.deviceRate) },
+        bits = signal?.takeIf { dsdShown == null }?.dacBits?.toString(),
+        dsd = dsdShown,
+        source = source,
+        chain = chain,
+        links = listOf(ChainLink(decode), ChainLink(toDac), ChainLink(out)),
+        verdict = verdict,
+        rates = rates,
+    )
+}
