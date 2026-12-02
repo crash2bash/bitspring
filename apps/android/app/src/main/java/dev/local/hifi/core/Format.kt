@@ -9,6 +9,8 @@ import kotlin.math.roundToInt
 
 fun Strings.khz(hz: Int): String = num(hz / 1000.0)
 
+fun Strings.khz(hz: Double): String = num(hz / 1000.0)
+
 /** "4:11" */
 fun clock(secs: Double): String {
     val s = max(0, floor(secs).toInt())

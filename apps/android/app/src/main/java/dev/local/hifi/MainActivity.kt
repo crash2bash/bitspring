@@ -1,11 +1,16 @@
 package dev.local.hifi
 
+import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -23,8 +28,54 @@ import dev.local.hifi.ui.shell.Sheet
 import dev.local.hifi.ui.shell.Tab
 import dev.local.hifi.ui.theme.LocalGlassBlur
 import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** Rust (android_media.rs): storage access was just granted — scan the Music folder. */
+        @JvmStatic external fun nativeStorageGranted()
+
+        /** Rust: the folder picker closed. `uri`: the chosen folder's tree URI, null for none. */
+        @JvmStatic external fun nativeFolderPicked(uri: String?)
+
+        private const val REQUEST_STORAGE = 1
+        private const val REQUEST_FOLDER = 2
+        private var current: WeakReference<MainActivity>? = null
+
+        /**
+         * Rust (android_media.rs): show the system's folder picker, opened at `start` (a folder's
+         * path) when there is one; the answer comes through [nativeFolderPicked]. False when there
+         * is no screen to show it on.
+         *
+         * The choice is turned into a path, and audio files are read as files under the audio
+         * permission. The picker's grant is kept too: it is the only way to the CUE sheets Android
+         * hides from an app (see [HiddenSheets]).
+         */
+        @JvmStatic
+        fun pickFolder(start: String?): Boolean {
+            val activity = current?.get() ?: return false
+            activity.runOnUiThread {
+                try {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    start?.let { HiddenSheets.documentUri(it) }?.let { intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, it) }
+                    @Suppress("DEPRECATION")
+                    activity.startActivityForResult(intent, REQUEST_FOLDER)
+                } catch (_: ActivityNotFoundException) {
+                    // A device without the system's file picker (some TVs).
+                    folderPicked(null)
+                }
+            }
+            return true
+        }
+
+        private fun folderPicked(uri: String?) {
+            try {
+                nativeFolderPicked(uri)
+            } catch (_: UnsatisfiedLinkError) {
+            }
+        }
+    }
+
     private val model: AppViewModel by viewModels()
 
     /** The debug build's switch for the glass look's no-blur fallback (as on Android 9 to 11). */
@@ -34,6 +85,13 @@ class MainActivity : ComponentActivity() {
         // The app is dark in both looks: light status and navigation bar icons on every system.
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
+        // Before the model is made: which engine a debug build's screens run on.
+        if (debugExtras) AppViewModel.useFake = intent?.getStringExtra("backend") == "fake"
+        current = WeakReference(this)
+        // With nothing left to go back to, the app goes to the background like any music player,
+        // and the music plays on (the screens' own Back handlers come first: a sheet, an album,
+        // another tab).
+        onBackPressedDispatcher.addCallback(this) { moveTaskToBack(true) }
         if (savedInstanceState == null) applyDebugExtras(intent)
         lifecycleScope.launch {
             // Ask the engine how it stands only while the app can be seen.
@@ -44,6 +102,12 @@ class MainActivity : ComponentActivity() {
                 AppShell(model.player, model.settings, model.shell, model.dictionaries)
             }
         }
+        requestAccess()
+    }
+
+    override fun onDestroy() {
+        if (current?.get() === this) current = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -51,26 +115,73 @@ class MainActivity : ComponentActivity() {
         applyDebugExtras(intent)
     }
 
+    /** The shared Music folder (and folder.jpg covers) needs the media permissions; the media
+     *  notification needs the notification one on Android 13+. */
+    private fun requestAccess() {
+        val wanted = if (Build.VERSION.SDK_INT >= 33) {
+            arrayOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), REQUEST_STORAGE)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_FOLDER) return
+        val uri = if (resultCode == RESULT_OK) data?.data else null
+        if (uri != null) {
+            // Kept across restarts (HiddenSheets reads the folder's CUE sheets through it).
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+            }
+        }
+        folderPicked(uri?.toString())
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_STORAGE) return
+        val storage = setOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_EXTERNAL_STORAGE)
+        val granted = permissions.indices.any { permissions[it] in storage && grantResults[it] == PackageManager.PERMISSION_GRANTED }
+        if (granted) {
+            try {
+                nativeStorageGranted()
+            } catch (_: UnsatisfiedLinkError) {
+            }
+        }
+    }
+
+    private val debugExtras get() = BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "benchmark"
+
     /**
      * Debug and benchmark builds only: put the app in a given state from the command line, so the screens can be
      * looked at without touching the phone. For example
      * `adb shell am start -n dev.local.hifi.native/dev.local.hifi.MainActivity --es look glass --es face signal`.
-     * Extras: look (material|glass), language (auto|en|ru|ar|…), tab (player|library|eq|queue),
-     * face (cover|signal|lyrics), signal (bitperfect|processed|lossy|none|empty), settings (true|false),
+     * Extras: backend (fake: the stand-in engine, at a cold start only), look (material|glass),
+     * language (auto|en|ru|ar|…), tab (player|library|eq|queue), face (cover|signal|lyrics),
+     * signal (bitperfect|processed|lossy|none|empty: the stand-in only), settings (true|false),
      * sheet (output|enhancers|none), blur (true|false), seek (seconds), paused (true|false),
      * orientation (landscape|portrait|auto: the app's own request, the phone's rotation setting is left alone).
      */
     private fun applyDebugExtras(intent: Intent?) {
-        if (!(BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "benchmark") || intent == null) return
+        if (!debugExtras || intent == null) return
         val x = intent.extras ?: return
         val settings = model.settings
+        val player = model.player
         x.getString("look")?.let { settings.putString("look", it) }
         x.getString("language")?.let { settings.putString("language", it) }
         x.getString("face")?.let { f -> Face.entries.find { it.id == f }?.let(settings::pickFace) }
-        x.getString("signal")?.let { s ->
-            model.fake.demo(s)
-            if (s == "empty") model.player.adoptQueue(emptyList(), -1)
-            else model.player.adoptQueue(model.fake.sampleQueue, if (s == "processed") 1 else if (s == "lossy") 2 else 0)
+        model.fake?.let { fake ->
+            x.getString("signal")?.let { s ->
+                fake.demo(s)
+                if (s == "empty") player.adoptQueue(emptyList(), -1)
+                else player.adoptQueue(fake.sampleQueue, if (s == "processed") 1 else if (s == "lossy") 2 else 0)
+            }
         }
         x.getString("tab")?.let { Tab.of(it)?.let(model.shell::open) }
         if (x.containsKey("settings")) model.shell.settingsOpen = x.getString("settings") == "true"
@@ -83,13 +194,13 @@ class MainActivity : ComponentActivity() {
                 else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
         }
-        x.getString("seek")?.toDoubleOrNull()?.let(model.player::seek)
+        x.getString("seek")?.toDoubleOrNull()?.let(player::seek)
         x.getString("paused")?.let { p ->
             lifecycleScope.launch {
-                model.player.refresh()
-                if (model.player.playing == (p == "true")) model.player.togglePause()
+                player.refresh()
+                if (player.playing == (p == "true")) player.togglePause()
             }
         }
-        lifecycleScope.launch { model.player.refresh() }
+        lifecycleScope.launch { player.refresh() }
     }
 }

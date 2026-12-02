@@ -2,29 +2,26 @@ package dev.local.hifi
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import dev.local.hifi.core.FakeBackend
-import dev.local.hifi.core.PlayerApi
-import dev.local.hifi.core.PlayerState
-import dev.local.hifi.core.UiSettings
 import dev.local.hifi.i18n.Dictionaries
 import dev.local.hifi.ui.shell.ShellState
-import java.io.File
 
 /**
- * The app's one composition root: the backend, the settings and the state every screen reads.
- * This is the only place that knows the backend is the stand-in; the Rust core takes its place
- * here.
+ * The screens' composition root: the process's [AppCore] (on the real engine, or the stand-in
+ * a debug build was started on) and what belongs to the screens alone.
  */
 class AppViewModel(app: Application) : AndroidViewModel(app) {
-    val fake = FakeBackend(File(app.cacheDir, "covers"))
-    val settings = UiSettings(File(app.filesDir, UiSettings.FILE_NAME))
-    val player = PlayerState(PlayerApi(fake), settings, viewModelScope)
-    val shell = ShellState(settings)
+    val core: AppCore = (app as App).let { if (useFake) it.fakeCore else it.core }
+    val player get() = core.player
+    val settings get() = core.settings
+    val shell = ShellState(core.settings)
     val dictionaries = Dictionaries(app.assets)
 
-    init {
-        player.adoptQueue(fake.sampleQueue, 0)
-        player.load()
+    /** The stand-in engine, when this runs on it. */
+    val fake: FakeBackend? get() = core.backend as? FakeBackend
+
+    companion object {
+        /** Debug builds: run the screens on the stand-in (set by MainActivity before the model is made). */
+        var useFake = false
     }
 }

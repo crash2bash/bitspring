@@ -13,8 +13,9 @@ data class Device(
     val name: String,
     val transport: String,
     val channels: Int,
-    val rates: List<Int>,
-    val nominalRate: Int,
+    // (f64 on the Rust side: "48000.0")
+    val rates: List<Double>,
+    val nominalRate: Double,
     val isDefault: Boolean,
     val bitPerfectCapable: Boolean,
     val maxDop: Int? = null,
@@ -49,7 +50,8 @@ data class Downmix(val to: String, val gainDb: Double)
 data class Signal(
     val sourceRate: Int,
     val sourceBits: Int? = null,
-    val deviceRate: Int,
+    /** f64 on the Rust side ("96000.0"). */
+    val deviceRate: Double,
     val dacBits: Int? = null,
     val dacFloat: Boolean = false,
     val integerMode: Boolean = false,
@@ -64,7 +66,7 @@ data class Signal(
     val sourceLossy: Boolean = false,
     val headroomDb: Double? = null,
     val headroomMeasured: Boolean = false,
-    val restoreFromHz: Int? = null,
+    val restoreFromHz: Double? = null,
     val levelDb: Double? = null,
     /** "track" | "album" | "peak" | "unknown" */
     val levelBasis: String? = null,

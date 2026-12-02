@@ -1,5 +1,84 @@
 package dev.local.hifi
 
 import android.app.Application
+import android.os.Build
+import android.os.Environment
+import android.util.Log
+import dev.local.hifi.core.CoreException
+import dev.local.hifi.core.FakeBackend
+import dev.local.hifi.core.Native
+import dev.local.hifi.core.RustBackend
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 
-class App : Application()
+/**
+ * The process: the error report it keeps (as the Tauri app's App.kt), the Rust core it starts,
+ * and the [AppCore] every screen, the notification's keys and the phone remote share.
+ */
+class App : Application() {
+    /** The app on the real engine. */
+    lateinit var core: AppCore
+        private set
+
+    /** Why the engine didn't start (the error JSON), shown instead of the music. */
+    var coreError: String? = null
+        private set
+
+    /** Debug builds: the app on the stand-in engine (`--es backend fake`), made when first asked for. */
+    val fakeCore: AppCore by lazy { AppCore(this, FakeBackend(File(cacheDir, "covers"))) }
+
+    override fun onCreate() {
+        super.onCreate()
+        noteCrashes()
+        // Before anything else of the app can run: loading Native loads libbitspring.so, which
+        // also holds the native methods of MainActivity, PlaybackService and UsbAudio, and the
+        // service, the USB receiver or the notification's keys may be what started the process.
+        val backend = RustBackend()
+        try {
+            Native.start(
+                this,
+                // The folders Tauri gave the old app (crates/android/README.md), so a user's
+                // library, playlists and settings are found again.
+                dataDir.absolutePath,
+                cacheDir.absolutePath,
+                dataDir.absolutePath,
+                getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)?.absolutePath,
+                getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.absolutePath,
+                BuildConfig.VERSION_NAME,
+            )
+            Log.i(TAG, "core started (${BuildConfig.VERSION_NAME})")
+        } catch (e: CoreException) {
+            coreError = e.json
+            Log.e(TAG, "the core did not start: ${e.json}")
+        }
+        core = AppCore(this, backend)
+    }
+
+    /** Keeps a note of what brought the app down, for the user to read and pass on if they
+     *  choose (src-tauri/src/crash.rs: the app itself sends it nowhere). Set up before anything
+     *  else of the app runs, so a crash right at launch is noted too. */
+    private fun noteCrashes() {
+        // The folder Rust knows as the app's data folder.
+        val dir = dataDir
+        val system = "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}"
+        // For reports the Rust side writes: it can't ask Android for these itself.
+        runCatching { File(dir, "system.txt").writeText(system) }
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                val trace = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString().take(6000)
+                val file = File(dir, "crash.txt")
+                // A crash loop mustn't fill the storage.
+                if (file.length() > 64 * 1024) file.delete()
+                // Paths (a file that couldn't be opened) are taken out when the report is shown.
+                file.appendText("BitSpring ${BuildConfig.VERSION_NAME} — error report\nSystem: $system\nThread: ${thread.name}\nError (Android):\n$trace\n----\n")
+            }
+            before?.uncaughtException(thread, error)
+        }
+    }
+
+    companion object {
+        const val TAG = "BitSpring"
+    }
+}

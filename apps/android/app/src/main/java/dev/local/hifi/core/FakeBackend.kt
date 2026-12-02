@@ -47,8 +47,8 @@ class FakeBackend(coverDir: File) : Backend {
         name = "FiiO Q7",
         transport = "Usb",
         channels = 2,
-        rates = listOf(44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000),
-        nominalRate = 192000,
+        rates = listOf(44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0, 352800.0, 384000.0, 705600.0, 768000.0),
+        nominalRate = 192000.0,
         // A USB DAC plugged in becomes Android's default output.
         isDefault = true,
         bitPerfectCapable = true,
@@ -60,8 +60,8 @@ class FakeBackend(coverDir: File) : Backend {
         name = "Speaker",
         transport = "BuiltIn",
         channels = 2,
-        rates = listOf(48000),
-        nominalRate = 48000,
+        rates = listOf(48000.0),
+        nominalRate = 48000.0,
         isDefault = false,
         bitPerfectCapable = false,
     )
@@ -69,7 +69,7 @@ class FakeBackend(coverDir: File) : Backend {
     private data class Track(val path: String, val title: String, val duration: Double, val signal: Signal)
 
     private val direct = Signal(
-        sourceRate = 192000, sourceBits = 24, deviceRate = 192000, dacBits = 32, integerMode = true,
+        sourceRate = 192000, sourceBits = 24, deviceRate = 192000.0, dacBits = 32, integerMode = true,
         exclusive = true, transport = "Usb", bitPerfect = true,
     )
     private val tracks = listOf(
@@ -80,9 +80,9 @@ class FakeBackend(coverDir: File) : Backend {
         ),
         Track(
             "/storage/emulated/0/Music/Halvorsen Quartet/Strings in Winter/03 III. Scherzo.mp3", "III. Scherzo", 296.0,
-            direct.copy(sourceRate = 44100, sourceBits = null, deviceRate = 44100, sourceLossy = true, bitPerfect = false),
+            direct.copy(sourceRate = 44100, sourceBits = null, deviceRate = 44100.0, sourceLossy = true, bitPerfect = false),
         ),
-        Track("/storage/emulated/0/Music/Halvorsen Quartet/Strings in Winter/04 IV. Finale.flac", "IV. Finale", 342.0, direct.copy(sourceRate = 96000, deviceRate = 96000)),
+        Track("/storage/emulated/0/Music/Halvorsen Quartet/Strings in Winter/04 IV. Finale.flac", "IV. Finale", 342.0, direct.copy(sourceRate = 96000, deviceRate = 96000.0)),
     )
 
     /** The queue the demo starts with: the whole album. */
