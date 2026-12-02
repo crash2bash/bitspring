@@ -314,6 +314,16 @@ export interface Status {
   dsdStep: DsdStep | null;
   /** A crossfade is under way: the end of the track before still sounds under this one. */
   crossfading: boolean;
+  /** The gain the track heard now plays at, when one applies. A track nobody measured before
+   *  is measured as it loads, so this can settle a moment after the start. */
+  level: Level | null;
+}
+
+/** A track's gain (volume levelling or peak headroom): what `Signal`'s level fields say, as it stands now. */
+export interface Level {
+  db: number;
+  basis: "track" | "album" | "peak" | "unknown";
+  limited: boolean;
 }
 
 /** An automatic step down of the upsampling filter. `seq` grows with each; `filter: null` = the standard one now. */
