@@ -57,6 +57,8 @@ export const swipe: Action<HTMLElement, SwipeOptions> = (node, initial) => {
   let full = false;
   let strip: HTMLButtonElement | null = null;
   let label: HTMLElement | null = null;
+  /** The side the gap is on (kept while the row settles back to 0, so it closes where it opened). */
+  let at: 1 | -1 = 1;
   const me = { close: () => settle(0) };
 
   node.classList.add("swipe-row");
@@ -71,7 +73,10 @@ export const swipe: Action<HTMLElement, SwipeOptions> = (node, initial) => {
       strip = document.createElement("button");
       strip.className = "swipe-strip";
       strip.type = "button";
-      strip.append(document.createElement("i"), (label = document.createElement("span")));
+      const cap = document.createElement("span");
+      cap.className = "cap";
+      cap.append(document.createElement("i"), (label = document.createElement("span")));
+      strip.append(cap);
       strip.addEventListener("click", (e) => {
         e.stopPropagation();
         const act = side(dx);
@@ -80,12 +85,15 @@ export const swipe: Action<HTMLElement, SwipeOptions> = (node, initial) => {
       });
       document.body.append(strip);
     }
+    if (dx !== 0) at = dx > 0 ? 1 : -1;
     const r = node.getBoundingClientRect();
     const w = Math.abs(dx);
     strip.style.top = `${r.top}px`;
     strip.style.height = `${r.height}px`;
-    strip.style.left = `${dx >= 0 ? r.left : r.right - w}px`;
+    strip.style.left = `${at > 0 ? r.left : r.right - w}px`;
     strip.style.width = `${w}px`;
+    strip.style.setProperty("--swipe-show", `${Math.min(1, Math.max(0, (w - 24) / 40))}`);
+    strip.classList.toggle("low", r.height < 50);
     if (s) {
       strip.dataset.side = dx > 0 ? "right" : "left";
       strip.dataset.icon = s.icon;

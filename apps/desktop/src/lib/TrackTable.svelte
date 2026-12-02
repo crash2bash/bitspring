@@ -522,6 +522,10 @@
     .number {
       width: 30px;
     }
+    /* a row a finger can take hold of to swipe (it was 42px) */
+    .swipes td {
+      padding-block: 17px;
+    }
     /* swiped instead: right for the heart, left for a playlist */
     .swipes .fav,
     .swipes .rating,
