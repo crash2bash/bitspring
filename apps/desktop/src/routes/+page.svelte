@@ -25,6 +25,8 @@
   import { loadRemote } from "$lib/remote.svelte";
   import { abx } from "$lib/abx.svelte";
   import AbxDialog from "$lib/AbxDialog.svelte";
+  import PlaylistPicker from "$lib/PlaylistPicker.svelte";
+  import { picker, say } from "$lib/picker.svelte";
   import { startUpdateChecks, updateNoticeShown } from "$lib/updates.svelte";
   import { look } from "$lib/look.svelte";
   import { backdrop } from "$lib/backdrop";
@@ -1351,6 +1353,13 @@
     <AbxDialog request={abx.request} device={selected} {exclusive} onclose={endAbx} />
   {/if}
   <CrashNotice bind:showing={crashShowing} />
+  {#if picker.entry}
+    <!-- a picker per track: what it knows of the playlists is that track's -->
+    {#key picker.entry}
+      <PlaylistPicker entry={picker.entry} onclose={() => (picker.entry = null)} ondone={say} />
+    {/key}
+  {/if}
+  {#if picker.said}<p class="said" role="status">{picker.said}</p>{/if}
   <!-- One offer at a time, after the notices that matter more: so none covers another. -->
   {#if eqHint && !crashShowing && !updateNoticeShown()}
     {@const model = eqHint}
@@ -2678,6 +2687,43 @@
     .tabbar :global(.ti *),
     .tabbar :global(.tl) {
       animation: none !important;
+    }
+  }
+  /* what a swipe or the playlist picker just did: a short line above the player bar */
+  .said {
+    position: fixed;
+    left: 50%;
+    bottom: calc(var(--safe-bottom, env(safe-area-inset-bottom)) + 170px);
+    transform: translateX(-50%);
+    z-index: 90;
+    max-width: calc(100vw - 32px);
+    margin: 0;
+    padding: 10px 16px;
+    border-radius: var(--r-lg);
+    background: var(--porcelain);
+    color: var(--ink);
+    font-size: var(--t-sm);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    box-shadow: 0 10px 30px rgba(5, 12, 15, 0.5);
+    animation: said-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  @media (min-width: 701px) and (min-height: 501px) {
+    .said {
+      bottom: 110px;
+    }
+  }
+  @keyframes said-in {
+    from {
+      opacity: 0;
+      transform: translate(-50%, 8px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .said {
+      animation: none;
     }
   }
 </style>

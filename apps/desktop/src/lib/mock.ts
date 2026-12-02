@@ -741,7 +741,15 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
     }
     case "playlist_add": {
       const p = mockLists.find((l) => l.id === args.id)!;
-      p.entries.push(...(args.entries as MockEntry[]));
+      const seen = new Set(p.entries.map((e) => e.uri).filter(Boolean));
+      for (const e of args.entries as MockEntry[]) if (!e.uri || !seen.has(e.uri)) (p.entries.push(e), e.uri && seen.add(e.uri));
+      return mockSummary(p) as T;
+    }
+    case "playlists_with":
+      return mockLists.filter((l) => !l.smart && l.entries.some((e) => e.uri === args.uri)).map((l) => l.id) as T;
+    case "playlist_remove_uri": {
+      const p = mockLists.find((l) => l.id === args.id)!;
+      p.entries = p.entries.filter((e) => e.uri !== args.uri);
       return mockSummary(p) as T;
     }
     case "playlist_delete":

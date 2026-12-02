@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import {
-    api, entryFromStream, errorText, longDuration, resolution, SERVICE_NAME, streamAlbumToLib, streamToLib,
+    api, entryFromStream, entryFromTrack, errorText, longDuration, resolution, SERVICE_NAME, streamAlbumToLib, streamToLib,
     type SAlbum, type Service, type SPlaylist, type STrack, type StreamQuality, type StreamingStatus,
   } from "./api";
   import { remember } from "./labels.svelte";
   import { list, sentences, t, tn } from "./i18n.svelte";
   import AddToPlaylist from "./AddToPlaylist.svelte";
+  import { playlistSwipe } from "./picker.svelte";
   import AlbumTile from "./AlbumTile.svelte";
   import { liquidPill } from "./liquid";
   import TrackTable from "./TrackTable.svelte";
@@ -274,7 +275,7 @@
             </div>
           </div>
         </div>
-        <TrackTable tracks={open.tracks.map(streamToLib)} {currentPath} sortable={false} columns={["number", "title", "duration", "format"]} onplay={(_, i) => play(open!.tracks, i)}>
+        <TrackTable tracks={open.tracks.map(streamToLib)} {currentPath} sortable={false} columns={["number", "title", "duration", "format"]} onplay={(_, i) => play(open!.tracks, i)} swipeLeft={(tr) => playlistSwipe(() => { const st = open!.tracks.find((x) => x.uri === tr.path); return st ? entryFromStream(st) : entryFromTrack(tr); })}>
           {#snippet actions(_, i)}<AddToPlaylist compact entries={() => [entryFromStream(open!.tracks[i])]} />{/snippet}
         </TrackTable>
       </div>
@@ -299,7 +300,7 @@
             </div>
           </div>
         </div>
-        <TrackTable tracks={open.tracks.map(streamToLib)} {currentPath} sortable={false} columns={["number", "title", "artist", "album", "duration"]} onplay={(_, i) => play(open!.tracks, i)}>
+        <TrackTable tracks={open.tracks.map(streamToLib)} {currentPath} sortable={false} columns={["number", "title", "artist", "album", "duration"]} onplay={(_, i) => play(open!.tracks, i)} swipeLeft={(tr) => playlistSwipe(() => { const st = open!.tracks.find((x) => x.uri === tr.path); return st ? entryFromStream(st) : entryFromTrack(tr); })}>
           {#snippet actions(_, i)}<AddToPlaylist compact entries={() => [entryFromStream(open!.tracks[i])]} />{/snippet}
         </TrackTable>
       </div>
@@ -315,7 +316,7 @@
         {/if}
         {#if results.tracks.length}
           <h3>{t("lib.tracks")}</h3>
-          <TrackTable tracks={results.tracks.map(streamToLib)} {currentPath} sortable={false} columns={["title", "artist", "album", "duration", "format"]} onplay={(_, i) => play(results!.tracks, i)}>
+          <TrackTable tracks={results.tracks.map(streamToLib)} {currentPath} sortable={false} columns={["title", "artist", "album", "duration", "format"]} onplay={(_, i) => play(results!.tracks, i)} swipeLeft={(tr) => playlistSwipe(() => { const st = results!.tracks.find((x) => x.uri === tr.path); return st ? entryFromStream(st) : entryFromTrack(tr); })}>
             {#snippet actions(_, i)}<AddToPlaylist compact entries={() => [entryFromStream(results!.tracks[i])]} />{/snippet}
           </TrackTable>
         {/if}

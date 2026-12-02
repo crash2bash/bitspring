@@ -1,0 +1,115 @@
+/* A track row swiped sideways (swipe.ts), as iOS lists do it: the cells move with the finger and
+   the button laid over the gap they leave is the action. A short swipe leaves it open to tap; a
+   long one stretches it over the gap and acts on letting go, its icon riding the cells' edge.
+   Colours from the app's own rule (theme.css: brass and violet mean the signal only): the heart
+   porcelain, a playlist slate, taking out red. */
+
+.swipe-row {
+  touch-action: pan-y;
+}
+.swipe-row.swipe-active > * {
+  transform: translateX(var(--swipe-dx, 0));
+}
+.swipe-row.swipe-settling > * {
+  transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.swipe-strip {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font: inherit;
+  /* the button's content sits at the outer edge, as wide as an open button */
+  justify-content: flex-start;
+  background: var(--slate-500);
+  color: var(--porcelain);
+}
+.swipe-strip[data-side="left"] {
+  justify-content: flex-end;
+}
+/* a long swipe: the content rides the cells' edge */
+.swipe-strip.full[data-side="right"] {
+  justify-content: flex-end;
+}
+.swipe-strip.full[data-side="left"] {
+  justify-content: flex-start;
+}
+.swipe-strip.settling {
+  transition: width 220ms cubic-bezier(0.2, 0.8, 0.2, 1), left 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.swipe-strip[data-tone="on"] {
+  background: var(--porcelain);
+  color: var(--ink);
+}
+.swipe-strip[data-tone="danger"] {
+  background: var(--alarm);
+  color: var(--ink);
+}
+
+/* icon over a short label, centred in an open button's width */
+.swipe-strip i,
+.swipe-strip span {
+  flex: none;
+  width: 92px;
+}
+.swipe-strip i {
+  position: absolute;
+  top: calc(50% - 17px);
+  height: 22px;
+  background: currentColor;
+  -webkit-mask: var(--swipe-icon) center / 22px 22px no-repeat;
+  mask: var(--swipe-icon) center / 22px 22px no-repeat;
+  transition: transform 150ms;
+}
+.swipe-strip span {
+  padding: 22px 6px 0;
+  box-sizing: border-box;
+  text-align: center;
+  font-size: var(--t-xs);
+  font-weight: 600;
+  line-height: 1.2;
+  /* one short word or two, as iOS buttons say it ("Favourite", "Playlist") */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* the icon follows its label's place: at the outer edge, or the cells' edge on a long swipe */
+.swipe-strip[data-side="right"] i,
+.swipe-strip.full[data-side="left"] i {
+  left: 0;
+}
+.swipe-strip[data-side="left"] i,
+.swipe-strip.full[data-side="right"] i {
+  left: auto;
+  right: 0;
+}
+.swipe-strip.full i {
+  transform: scale(1.15);
+}
+
+.swipe-strip[data-icon="heart"] {
+  --swipe-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2z' fill='black'/%3E%3C/svg%3E");
+}
+.swipe-strip[data-icon="heart-off"] {
+  --swipe-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2z' fill='none' stroke='black' stroke-width='1.8'/%3E%3Cpath d='M4 4l16 16' stroke='black' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+.swipe-strip[data-icon="playlist"] {
+  --swipe-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 6h12M3 11h12M3 16h7M17 13v8M13 17h8' stroke='black' stroke-width='2' stroke-linecap='round' fill='none'/%3E%3C/svg%3E");
+}
+.swipe-strip[data-icon="remove"] {
+  --swipe-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 6h12M3 11h12M3 16h7M14 17h7' stroke='black' stroke-width='2' stroke-linecap='round' fill='none'/%3E%3C/svg%3E");
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swipe-row.swipe-settling > *,
+  .swipe-strip.settling,
+  .swipe-strip i {
+    transition: none;
+  }
+}

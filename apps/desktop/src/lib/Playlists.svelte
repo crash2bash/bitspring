@@ -9,6 +9,8 @@
   import TrackTable from "./TrackTable.svelte";
   import SmartEditor from "./SmartEditor.svelte";
   import { phoneLayout } from "./sheet";
+  import { swipe, type SwipeOptions } from "./swipe";
+  import { markable, marks, setFavorite } from "./marks.svelte";
 
   let {
     tracks,
@@ -149,6 +151,16 @@
     const list = detail.entries.map(strip);
     list.splice(Math.min(u.at, list.length), 0, u.entry);
     await save(list);
+  }
+
+  /** A phone row's swipes: left takes the entry out (Undo puts it back), right is the heart. */
+  function swipesOf(r: Row): SwipeOptions {
+    if (editing) return {};
+    const on = marks.fav(r.path);
+    return {
+      left: detail?.smart ? null : { label: t("pl.removeShort"), icon: "remove", tone: "danger", run: () => removeEntry(r.entry) },
+      right: markable(r.path) ? { label: t(on ? "swipe.unfav" : "swipe.fav"), icon: on ? "heart-off" : "heart", tone: "on", run: () => setFavorite(r.path, !on) } : null,
+    };
   }
 
   /** Whose the entry is and from which album, as far as known. */
@@ -382,7 +394,7 @@
       {#if detail.entries.length && narrow}
         <ol class="plist" class:editing aria-label={detail.name}>
           {#each rows as r (r.entry)}
-            <li class:current={r.path === currentPath} class:off={!r.available}>
+            <li use:swipe={swipesOf(r)} class:current={r.path === currentPath} class:off={!r.available}>
               {#if editing}
                 <button class="rm" onclick={() => removeEntry(r.entry)} aria-label={t("pl.removeEntry", { title: r.title })} title={t("pl.removeEntry", { title: r.title })}>
                   <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="10" fill="currentColor" /><path d="M6.5 11h9" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" /></svg>

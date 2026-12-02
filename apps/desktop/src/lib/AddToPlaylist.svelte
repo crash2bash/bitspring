@@ -24,6 +24,10 @@
   let pos = $state({ top: 0, left: 0 });
   let button: HTMLButtonElement;
   let panel = $state<HTMLElement>();
+  /** Playlists that hold the one track being added already (a track is in a playlist once). */
+  let having = $state<Set<string>>(new Set());
+  /** The one track's file or stream id, when one track is added. */
+  let single = $state<string | null>(null);
 
   async function toggle(e: MouseEvent) {
     e.stopPropagation();
@@ -37,7 +41,11 @@
     naming = false;
     failed = null;
     // A smart playlist picks its own tracks.
-    lists = (await api.playlists()).filter((l) => !l.smart);
+    const adding = entries();
+    single = adding.length === 1 ? (adding[0].uri ?? null) : null;
+    const [all, with_] = await Promise.all([api.playlists(), single ? api.playlistsWith(single) : Promise.resolve([] as string[])]);
+    lists = all.filter((l) => !l.smart);
+    having = new Set(with_);
   }
 
   function close() {
@@ -52,10 +60,16 @@
 
   async function addTo(p: PlaylistSummary) {
     try {
-      const e = entries();
-      await api.playlistAdd(p.id, e);
+      if (single && having.has(p.id)) {
+        await api.playlistRemoveUri(p.id, single);
+        close();
+        flash(t("pl.removedFrom", { name: p.name }));
+        return;
+      }
+      const s = await api.playlistAdd(p.id, entries());
       close();
-      flash(t("pl.added", { name: p.name }));
+      // Everything was there already (an album added twice): nothing new went in.
+      flash(s.count === p.count ? t("pl.alreadyIn", { name: p.name }) : t("pl.added", { name: p.name }));
     } catch (err) {
       failed = errorText(err);
     }
@@ -113,7 +127,8 @@
       {#if lists.length}
         <ul>
           {#each lists as p (p.id)}
-            <li><button onclick={() => addTo(p)}><span>{p.name}</span><span class="n num">{p.count}</span></button></li>
+            {@const here = !!single && having.has(p.id)}
+            <li><button class:here onclick={() => addTo(p)} aria-label={here ? t("pl.removeFrom", { name: p.name }) : undefined}><span>{#if here}<span class="tick" aria-hidden="true">✓</span>{/if}{p.name}</span><span class="n" class:num={!here}>{here ? t("pl.removeShort") : p.count}</span></button></li>
           {/each}
         </ul>
       {/if}
@@ -241,5 +256,12 @@
     margin: 6px;
     color: var(--alarm);
     font-size: var(--t-xs);
+  }
+  .tick {
+    margin-inline-end: 6px;
+    color: var(--porcelain);
+  }
+  .here .n {
+    color: var(--alarm);
   }
 </style>
