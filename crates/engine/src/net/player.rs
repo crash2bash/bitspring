@@ -853,13 +853,14 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(6), "never finished");
             std::thread::sleep(Duration::from_millis(20));
         }
-        // The player's clock says "finished" one second after the seek; the pretend renderer
-        // fetches the new stream on a thread of its own, which on a busy machine may not have
-        // got it all by then. Wait for it rather than read what isn't there yet.
+        // The player's clock says "finished" one second after the seek, whatever the renderer
+        // has done by then: on a busy machine the new stream may not have been announced to it
+        // yet, or not fetched to its end (the pretend renderer fetches on a thread of its own).
+        // Wait for both rather than read what isn't there yet.
         let start = Instant::now();
         let g = loop {
             let g = fake.shared.lock().unwrap();
-            if g.fetched.contains(&g.uri) {
+            if g.actions.iter().filter(|a| *a == "SetAVTransportURI").count() >= 2 && g.fetched.contains(&g.uri) {
                 break g;
             }
             drop(g);
