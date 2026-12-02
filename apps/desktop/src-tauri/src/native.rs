@@ -15,7 +15,7 @@
 //!   `library`, `marks`, `remote`, and here also `streaming-login` (below).
 //! - [`shutdown`] when the process ends: lets go of the DAC.
 //!
-//! Two commands exist only here, for what the web view did itself:
+//! Three commands exist only here, for what the web view did itself or the native UI alone offers:
 //! - `cover_path { id, small }`: the file the `cover://localhost/<id>[/small]` address serves
 //!   in the Tauri app (the grid's small copy made if it isn't yet), or null.
 //! - `streaming_login_result { url }`: a streaming sign-in shows the service's page in a web
@@ -24,6 +24,9 @@
 //!   `url: null` when the user closed the page. `streaming_login` (still waiting on its own
 //!   thread) then finishes and answers; close the page when it does, whichever way it ended
 //!   (Qobuz's redirect may reach us without the page, and a sign-in gives up after 15 minutes).
+//! - `usb_ask_again { uid }` (Android): forget that our USB driver was refused output `uid` (every
+//!   USB DAC for null), so the next playback there asks for access again instead of playing
+//!   through Android until the DAC is replugged. The UI then restarts what plays, if anything.
 
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
@@ -58,7 +61,7 @@ static CORE: OnceLock<AppHandle> = OnceLock::new();
 /// The command list (lib.rs) and the commands only a native UI has, for macro `$m`.
 macro_rules! native_commands {
     ($($m:tt)*) => {
-        crate::with_commands!([$($m)*] cover_path, streaming_login_result)
+        crate::with_commands!([$($m)*] cover_path, streaming_login_result, usb_ask_again)
     };
 }
 
@@ -154,4 +157,13 @@ fn streaming_login_result(url: Option<String>) {
     if let Some((_, tx)) = LOGIN.lock().unwrap().take() {
         let _ = tx.send(url);
     }
+}
+
+/// Android: our USB driver may ask for output `uid`'s DAC again (all of them for None).
+#[tauri::command]
+fn usb_ask_again(uid: Option<String>) {
+    #[cfg(target_os = "android")]
+    hifi_engine::android_out::forget_refusal(uid.as_deref());
+    #[cfg(not(target_os = "android"))]
+    let _ = uid;
 }
