@@ -21,17 +21,33 @@ public enum DemoScene: String, CaseIterable, Sendable {
     case error
     /// The queue couldn't go on to the next track: the DAC refused its format.
     case advance
+    /// Nothing playing and nothing in the library: what the Library says to do first.
+    case libraryEmpty = "empty"
+    /// The library mid-scan: half of its albums found so far, the scan's progress showing.
+    case scanning
 }
 
 /// A stand-in for the Rust core: one album on a FiiO Q7, with a clock that runs and meters that
-/// move, in one of the ``DemoScene``s. It answers the commands the player screens use, as the
-/// core does (api.ts's shapes), and plays nothing. Android's FakeBackend.kt is its twin.
+/// move, and a library of a dozen albums around it, in one of the ``DemoScene``s. It answers the
+/// commands the player and library screens use, as the core does (api.ts's shapes), and plays
+/// nothing. Android's FakeBackend.kt is its twin.
 public final class FakeBackend: Backend {
     private struct Track {
         let path: String
         let title: String
         let duration: Double
         let signal: Signal
+        var artist = "Halvorsen Quartet"
+        var album = "Strings in Winter"
+        var year: String? = "2019"
+    }
+
+    /// The library's folders and files as the stand-in keeps them: every file it knows
+    /// (`all`), and what the folders and skipped folders leave of them.
+    private struct Shelf {
+        var all: FakeLibrary
+        var status: LibraryStatus
+        var library = FakeLibrary.empty
     }
 
     private struct State {
@@ -54,9 +70,15 @@ public final class FakeBackend: Backend {
         /// What the screens asked for, for tests: `play_file` calls, `set_dsp` calls in order.
         var playFiles = 0
         var dspSent: [(uid: String, settings: DspSettings)] = []
+        var shelf: Shelf
+        /// Library commands answered, for tests (`library_albums` fetches).
+        var albumFetches = 0
     }
 
     private let state: OSAllocatedUnfairLock<State>
+    private let hub = EventHub()
+    /// Where the demo library's files are.
+    public let libraryRoot: String
     private let devices: [Device]
     private let tracks: [Track]
 
@@ -66,7 +88,9 @@ public final class FakeBackend: Backend {
     public let startIndex: Int
     public let scene: DemoScene
 
-    public init(scene: DemoScene = .bitPerfect, platform: Platform = .current) {
+    /// `library`: the library to stand in with (a big one for timing); the demo's dozen albums
+    /// when left out.
+    public init(scene: DemoScene = .bitPerfect, platform: Platform = .current, library: FakeLibrary? = nil) {
         self.scene = scene
         let q7 = Device(
             uid: "usb:fiio-q7", key: "usb:fiio-q7", name: "FiiO Q7", transport: "Usb", channels: 2,
@@ -106,7 +130,9 @@ public final class FakeBackend: Backend {
         dsd.dsdRate = 5_644_800
         dsd.dop = true
 
-        let folder = platform == .mac ? "/Users/listener/Music/Halvorsen Quartet/Strings in Winter" : "/var/mobile/Documents/Halvorsen Quartet/Strings in Winter"
+        let root = platform == .mac ? "/Users/listener/Music" : "/var/mobile/Documents"
+        libraryRoot = root
+        let folder = "\(root)/Halvorsen Quartet/Strings in Winter"
         tracks = [
             Track(path: "\(folder)/01 I. Allegro.flac", title: "I. Allegro", duration: 251, signal: direct),
             Track(path: "\(folder)/02 II. Adagio.flac", title: "II. Adagio", duration: 438, signal: processed),
@@ -116,16 +142,30 @@ public final class FakeBackend: Backend {
         ]
         let paths = tracks.map(\.path)
 
-        var s = State(queue: paths)
+        // The library: the player's album among a dozen; none at all in the empty scene; half of
+        // it found so far mid-scan. A phone's library is its app folder, always there; a Mac's
+        // starts with none chosen.
+        let all = library ?? FakeLibrary.demo(root: root, playerPaths: paths)
+        var status = LibraryStatus(folders: [all.root], fixed: platform == .iPhone ? [all.root] : [], revision: 1)
+        if scene == .libraryEmpty && platform == .mac { status.folders = [] }
+        if scene == .scanning { status.scanning = [57, 140] }
+        var shelf = Shelf(all: scene == .libraryEmpty ? .empty : all, status: status)
+        if scene == .scanning {
+            shelf.all = FakeLibrary(albums: Array(all.albums.prefix(7)), tracks: all.tracks, covers: all.covers, root: all.root)
+        }
+        Self.reshelve(&shelf)
+
+        var s = State(queue: paths, shelf: shelf)
         let start: Int
         switch scene {
-        case .bitPerfect, .error: start = 0
+        case .bitPerfect, .error, .scanning: start = 0
         case .processed: start = 1
         case .lossy, .advance: start = 2
         case .dsd: start = 4
-        case .none: start = 0
+        case .none, .libraryEmpty: start = 0
         }
-        if scene != .none {
+        let idle = scene == .none || scene == .libraryEmpty
+        if !idle {
             s.index = start
             s.position = [0: 74.0, 1: 95.0, 2: 40.0, 4: 31.0][start] ?? 0
         }
@@ -139,10 +179,10 @@ public final class FakeBackend: Backend {
             s.rev = 2
             s.advanceError = AdvanceError(name: "III. Scherzo", error: EngineError(code: "formatRefused"))
         }
-        sampleQueue = scene == .none ? [] : paths
-        startIndex = scene == .none ? -1 : start
-        if scene == .none { s.queue = [] }
-        if scene != .none && scene != .advance {
+        sampleQueue = idle ? [] : paths
+        startIndex = idle ? -1 : start
+        if idle { s.queue = [] }
+        if !idle && scene != .advance {
             s.now = Self.nowPlaying(tracks[start], device: q7, rev: s.rev)
         }
         state = OSAllocatedUnfairLock(initialState: s)
@@ -162,9 +202,54 @@ public final class FakeBackend: Backend {
         }
     }
 
-    public var events: AsyncStream<CoreEvent> {
-        // The stand-in announces nothing by itself: the screens poll it.
-        AsyncStream { _ in }
+    /// Every file the stand-in's library knows (whatever its folders leave of them), for tests.
+    public var library: FakeLibrary { state.withLock { $0.shelf.all } }
+
+    /// How many times the screens fetched the library's albums, for tests.
+    public var albumFetches: Int { state.withLock { $0.albumFetches } }
+
+    /// What the core announces: here only what a test or the stand-in itself says (`library`
+    /// after a change of its folders); the player screens poll it.
+    public var events: AsyncStream<CoreEvent> { hub.subscribe() }
+
+    /// Announce `name` to every subscriber, as the core does (`library`, `marks`).
+    public func announce(_ name: String) {
+        hub.send(CoreEvent(name: name, payloadJSON: "null"))
+    }
+
+    /// The library from now on (a scan found new files, or lost some), its revision moved;
+    /// `scanning`: a scan's progress, or none. Announced as the core does.
+    public func setLibrary(_ library: FakeLibrary, scanning: [Int]? = nil) {
+        state.withLock {
+            $0.shelf.all = library
+            $0.shelf.status.scanning = scanning
+            $0.shelf.status.revision += 1
+            Self.reshelve(&$0.shelf)
+        }
+        announce("library")
+    }
+
+    /// What the folders and skipped folders leave of every file the stand-in knows, as albums
+    /// grouped anew; the counts of the status follow.
+    private static func reshelve(_ shelf: inout Shelf) {
+        let status = shelf.status
+        let kept = shelf.all.tracks.indices.filter { i in
+            let p = shelf.all.tracks[i].path
+            return status.folders.contains { FolderPlace.isInside(p, $0) } && !status.skipped.contains { FolderPlace.isInside(p, $0) }
+        }
+        var newIndex: [Int: Int] = [:]
+        for (n, i) in kept.enumerated() { newIndex[i] = n }
+        let albums = shelf.all.albums.compactMap { a -> Album? in
+            let tracks = a.tracks.compactMap { newIndex[$0] }
+            guard !tracks.isEmpty else { return nil }
+            var b = a
+            b.tracks = tracks
+            b.trackCount = tracks.count
+            return b
+        }
+        shelf.library = FakeLibrary(albums: albums, tracks: kept.map { shelf.all.tracks[$0] }, covers: shelf.all.covers, root: shelf.all.root)
+        shelf.status.albums = albums.count
+        shelf.status.tracks = kept.count
     }
 
     public func invoke(_ command: String, argsJSON: String) async throws -> Data {
@@ -172,10 +257,10 @@ public final class FakeBackend: Backend {
         return try state.withLock { try answer(command, args, &$0) }
     }
 
-    private static func nowPlaying(_ t: Track, device: Device, rev: Int64) -> NowPlaying {
+    private static func nowPlaying(_ t: Track, device: Device, rev: Int64, cover: String? = coverDataURL) -> NowPlaying {
         NowPlaying(
-            path: t.path, title: t.title, artist: "Halvorsen Quartet", album: "Strings in Winter", year: "2019",
-            cover: coverDataURL, channels: 2, duration: t.duration, deviceName: device.name, signal: t.signal, rev: rev
+            path: t.path, title: t.title, artist: t.artist, album: t.album, year: t.year,
+            cover: cover, channels: 2, duration: t.duration, deviceName: device.name, signal: t.signal, rev: rev
         )
     }
 
@@ -190,19 +275,36 @@ public final class FakeBackend: Backend {
         s.since = .now
     }
 
-    /// The track at `path`: one of the album's, else a file of 4 seconds (a file opened in a
-    /// test), named after itself.
-    private func track(_ path: String) -> Track {
+    /// The track at `path`: one of the album's, else one of the library's (its own format,
+    /// untouched), else a file of 4 seconds (a file opened in a test), named after itself.
+    private func track(_ path: String, _ s: State) -> Track {
         if let t = tracks.first(where: { $0.path == path }) { return t }
+        if let l = s.shelf.all.tracks.first(where: { $0.path == path }) {
+            var signal = tracks[0].signal
+            signal.sourceRate = l.sampleRate
+            signal.sourceBits = l.bits
+            signal.deviceRate = Double(l.bits == 1 ? 352_800 : l.sampleRate)
+            signal.sourceLossy = !l.lossless
+            signal.bitPerfect = l.lossless
+            if l.bits == 1 {
+                signal.dsdRate = l.sampleRate
+                signal.dop = true
+                signal.dacBits = 24
+            }
+            return Track(path: path, title: l.title, duration: l.duration, signal: signal, artist: l.artist ?? unknownArtist, album: l.album ?? "", year: l.year)
+        }
         let name = URL(filePath: path).deletingPathExtension().lastPathComponent
         return Track(path: path, title: name, duration: 4, signal: tracks[0].signal)
     }
 
     private func start(_ i: Int, at: Double, paused: Bool, _ s: inout State) {
-        let t = track(s.queue[i])
+        let t = track(s.queue[i], s)
         s.rev += 1
         s.index = i
-        s.now = Self.nowPlaying(t, device: devices[0], rev: s.rev)
+        // A library album's own artwork, else the demo album's.
+        let id = s.shelf.all.tracks.first { $0.path == t.path }?.albumId
+        let cover = id.map { s.shelf.all.coverFile($0).map { URL(filePath: $0).absoluteString } } ?? Self.coverDataURL
+        s.now = Self.nowPlaying(t, device: devices[0], rev: s.rev, cover: tracks.contains { $0.path == t.path } ? Self.coverDataURL : cover)
         s.paused = paused
         s.error = nil
         s.advanceError = nil
@@ -317,11 +419,26 @@ public final class FakeBackend: Backend {
             guard case .string(let path) = args["path"], case .bool(let on) = args["on"] else {
                 throw CoreError.other("mark_favorite: arguments")
             }
-            if on {
-                s.marks.tracks[path] = Mark(fav: true, at: Int64(Date().timeIntervalSince1970))
-            } else {
-                s.marks.tracks[path] = nil
+            var mark = s.marks.tracks[path] ?? Mark()
+            mark.fav = on
+            mark.at = on ? Int64(Date().timeIntervalSince1970) : 0
+            s.marks.tracks[path] = mark.fav || mark.rating != 0 ? mark : nil
+            s.marks.rev += 1
+            return try json.encode(s.marks.rev)
+        case "mark_rating":
+            guard case .string(let path) = args["path"], case .number(let n) = args["rating"] else {
+                throw CoreError.other("mark_rating: arguments")
             }
+            var mark = s.marks.tracks[path] ?? Mark()
+            mark.rating = Int(n)
+            s.marks.tracks[path] = mark.fav || mark.rating != 0 ? mark : nil
+            s.marks.rev += 1
+            return try json.encode(s.marks.rev)
+        case "mark_album":
+            guard case .string(let id) = args["id"], case .bool(let on) = args["on"] else {
+                throw CoreError.other("mark_album: arguments")
+            }
+            s.marks.albums[id] = on ? AlbumMark(at: Int64(Date().timeIntervalSince1970)) : nil
             s.marks.rev += 1
             return try json.encode(s.marks.rev)
         case "set_dsp":
@@ -336,16 +453,73 @@ public final class FakeBackend: Backend {
         case "import_files":
             // (Kept where they are: the stand-in has no music folder.)
             return try json.encode(args["paths"] ?? .array([]))
-        // Taken and forgotten: the stand-in has no library and no output volume.
-        case "set_fades", "set_crossfade", "output_volume", "set_output_volume", "cover_path":
+        // Taken and forgotten: the stand-in has no output volume.
+        case "set_fades", "set_crossfade", "output_volume", "set_output_volume":
             return Data("null".utf8)
         case "library_status":
-            return Data(#"{"folders":[],"skipped":[],"fixed":[],"scanning":null,"albums":0,"tracks":0,"failed":0,"revision":0}"#.utf8)
-        case "library_albums", "library_tracks":
-            return Data("[]".utf8)
+            return try json.encode(s.shelf.status)
+        case "library_albums":
+            s.albumFetches += 1
+            return try json.encode(s.shelf.library.albums)
+        case "library_tracks":
+            return try json.encode(s.shelf.library.tracks)
+        case "cover_path":
+            guard case .string(let id) = args["id"] else { throw CoreError.other("cover_path: arguments") }
+            return try json.encode(s.shelf.all.coverFile(id))
+        case "library_add_folder", "library_remove_folder", "library_skip_folder", "library_unskip_folder":
+            guard case .string(let path) = args["path"] else { throw CoreError.other("\(command): arguments") }
+            var st = s.shelf.status
+            switch command {
+            case "library_add_folder":
+                if !st.folders.contains(path) { st.folders.append(path) }
+                st.skipped.removeAll { $0 == path }
+            case "library_remove_folder":
+                if !st.fixed.contains(path) {
+                    st.folders.removeAll { $0 == path }
+                    st.skipped.removeAll { s in !st.folders.contains { FolderPlace.isInside(s, $0) } }
+                }
+            case "library_skip_folder":
+                if !st.skipped.contains(path) { st.skipped.append(path) }
+            default:
+                st.skipped.removeAll { $0 == path }
+            }
+            st.revision += 1
+            s.shelf.status = st
+            Self.reshelve(&s.shelf)
+            hub.send(CoreEvent(name: "library", payloadJSON: "null"))
+            return try json.encode(s.shelf.status)
+        case "library_rescan":
+            s.shelf.status.revision += 1
+            Self.reshelve(&s.shelf)
+            return try json.encode(s.shelf.status)
+        case "library_subfolders":
+            var at: String?
+            if case .string(let p) = args["path"] { at = p }
+            return try json.encode(Self.subfolders(of: at, s.shelf))
         default:
             throw CoreError.other("\(command): not in the stand-in backend")
         }
+    }
+
+    /// The folders holding library tracks right inside `path` (the library's own folders for
+    /// nil), as `library_subfolders` answers.
+    private static func subfolders(of path: String?, _ shelf: Shelf) -> [LibrarySubfolder] {
+        let tracks = shelf.library.tracks.map(\.path)
+        func inside(_ folder: String) -> [String] { tracks.filter { FolderPlace.isInside($0, folder) } }
+        func entry(_ folder: String) -> LibrarySubfolder {
+            let held = inside(folder)
+            let deeper = held.contains { FolderPlace.parent($0) != folder }
+            return LibrarySubfolder(path: folder, name: FolderPlace.name(folder), tracks: held.count, hasSubfolders: deeper)
+        }
+        guard let path else { return shelf.status.folders.map(entry) }
+        var children: [String] = []
+        for t in inside(path) {
+            let rest = FolderPlace.parts(String(t.dropFirst(path.count)))
+            guard rest.count > 1 else { continue }
+            let child = (path as NSString).appendingPathComponent(rest[0])
+            if !children.contains(child) { children.append(child) }
+        }
+        return children.sorted().map(entry)
     }
 
     /// `expand_paths` as the core does it: folders walked in path order (hidden ones left out),

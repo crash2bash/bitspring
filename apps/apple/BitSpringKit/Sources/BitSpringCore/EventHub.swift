@@ -1,8 +1,9 @@
 import os
 
 /// Hands every event to every subscriber. The core calls ``send(_:)`` on its own threads,
-/// several at once possible; subscribers come and go on any thread.
-final class EventHub: Sendable {
+/// several at once possible; subscribers come and go on any thread. (Public for the stand-in
+/// core, which announces its own changes the same way.)
+public final class EventHub: Sendable {
     /// How many events a subscriber that isn't reading may fall behind before the oldest are
     /// dropped. Events say "something changed, ask again", so the newest are the ones that
     /// matter, and a screen that stopped reading must not hold memory without end.
@@ -16,8 +17,10 @@ final class EventHub: Sendable {
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
+    public init() {}
+
     /// A new subscriber: gets every event sent from now on.
-    func subscribe() -> AsyncStream<CoreEvent> {
+    public func subscribe() -> AsyncStream<CoreEvent> {
         let (stream, continuation) = AsyncStream.makeStream(of: CoreEvent.self, bufferingPolicy: .bufferingNewest(Self.backlog))
         let id: Int? = state.withLock { state in
             guard !state.finished else { return nil }
@@ -40,7 +43,7 @@ final class EventHub: Sendable {
 
     /// One event to every subscriber. The continuations are yielded to outside the lock: a
     /// subscriber's own work never runs under it, and nothing waits on it for long.
-    func send(_ event: CoreEvent) {
+    public func send(_ event: CoreEvent) {
         let subscribers = state.withLock { Array($0.subscribers.values) }
         for subscriber in subscribers {
             subscriber.yield(event)
@@ -48,7 +51,7 @@ final class EventHub: Sendable {
     }
 
     /// End every subscriber's stream, and every later one's at once.
-    func finish() {
+    public func finish() {
         let subscribers = state.withLock { state in
             state.finished = true
             defer { state.subscribers.removeAll() }
