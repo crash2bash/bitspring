@@ -4,6 +4,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -41,6 +44,13 @@ class PlayerApi(private val backend: Backend) {
     suspend fun status(): Status = call("status")
     suspend fun nowPlaying(): NowPlaying? = call("now_playing")
     suspend fun listDevices(search: Boolean = false): List<Device> = call("list_devices") { put("search", search) }
+
+    /** The output's own volume (0…100), when it has one (a USB DAC our driver plays on). */
+    suspend fun outputVolume(uid: String): OutputVolume? = call("output_volume") { put("uid", uid) }
+    suspend fun setOutputVolume(uid: String, volume: Int): Unit = run("set_output_volume") {
+        put("uid", uid)
+        put("volume", volume)
+    }
     suspend fun systemLocales(): List<String> = call("system_locales")
 
     /** The loudest peak per channel (dBFS) since the last call. */
@@ -70,6 +80,18 @@ class PlayerApi(private val backend: Backend) {
         put("paused", paused)
     }
 
+    /** The processing of output [deviceUid]; what plays restarts with it only if it plays there. */
+    suspend fun setDsp(deviceUid: String, settings: DspSettings): DspResult = withContext(Dispatchers.IO) {
+        val args = json.encodeToJsonElement(DspSettings.serializer(), settings).jsonObject + ("deviceUid" to JsonPrimitive(deviceUid))
+        json.decodeFromString(backend.invoke("set_dsp", JsonObject(args).toString()))
+    }
+
+    /** Fade over a few ms at pause, seek, stop and a change of track (applies at once). */
+    suspend fun setFades(on: Boolean): Unit = run("set_fades") { put("on", on) }
+
+    /** Crossfades between tracks of different albums, [secs] long; 0 = off. */
+    suspend fun setCrossfade(secs: Double): Unit = run("set_crossfade") { put("secs", secs) }
+
     suspend fun setPaused(paused: Boolean): Unit = run("set_paused") { put("paused", paused) }
     suspend fun seek(seconds: Double): Unit = run("seek") { put("seconds", seconds) }
     suspend fun stop(): Unit = run("stop")
@@ -81,6 +103,33 @@ class PlayerApi(private val backend: Backend) {
     }
 
     suspend fun marks(): Marks = call("marks")
+
+    /** Each answers with the marks' new `rev`. */
+    suspend fun markRating(path: String, rating: Int): Long = call("mark_rating") {
+        put("path", path)
+        put("rating", rating)
+    }
+
+    suspend fun markAlbum(id: String, on: Boolean): Long = call("mark_album") {
+        put("id", id)
+        put("on", on)
+    }
+
+    suspend fun libraryStatus(): LibraryStatus = call("library_status")
+    suspend fun libraryAlbums(): List<Album> = call("library_albums")
+    suspend fun libraryTracks(): List<LibTrack> = call("library_tracks")
+    suspend fun libraryRescan(): LibraryStatus = call("library_rescan")
+
+    /** Android: add a folder chosen in the system's picker. Null: nothing was chosen. Blocks
+     *  (off the main thread, as every call here) until the picker closes. */
+    suspend fun libraryPickFolder(): LibraryStatus? = call("library_pick_folder")
+
+    /** The file of an album's artwork (native only: the web UI's cover:// address), or null.
+     *  [small]: the grid's copy, at most 512 px a side, made now if it isn't yet. */
+    suspend fun coverPath(id: String, small: Boolean): String? = call("cover_path") {
+        put("id", id)
+        put("small", small)
+    }
 
     /** Answers with the marks' new `rev`. */
     suspend fun markFavorite(path: String, on: Boolean): Long = call("mark_favorite") {

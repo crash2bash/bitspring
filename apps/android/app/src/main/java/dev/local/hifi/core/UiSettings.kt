@@ -6,11 +6,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import java.io.File
 
@@ -52,8 +54,16 @@ class UiSettings(private val file: File) {
 
     fun bool(key: String, fallback: Boolean): Boolean = (values[key] as? JsonPrimitive)?.booleanOrNull ?: fallback
 
+    fun double(key: String, fallback: Double): Double = (values[key] as? JsonPrimitive)?.doubleOrNull ?: fallback
+
+    /** A list of strings (`dopDevices`); anything else in it is left out, as the web's loaders do. */
+    fun stringList(key: String): List<String> =
+        (values[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content } ?: emptyList()
+
     fun putString(key: String, value: String) = set(key, JsonPrimitive(value))
     fun putBool(key: String, value: Boolean) = set(key, JsonPrimitive(value))
+    fun putDouble(key: String, value: Double) = set(key, JsonPrimitive(value))
+    fun putStringList(key: String, value: List<String>) = set(key, JsonArray(value.map(::JsonPrimitive)))
 
     companion object {
         const val FILE_NAME = "ui-settings.json"

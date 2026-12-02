@@ -39,7 +39,8 @@ fun signalState(now: NowPlaying?, status: Status): SignalState = when {
     else -> SignalState.Processed
 }
 
-fun Strings.readout(now: NowPlaying?, status: Status, deviceName: String): Readout {
+/** [playerError]: the player's own error (a track that didn't start), shown before the engine's. */
+fun Strings.readout(now: NowPlaying?, status: Status, deviceName: String, playerError: String? = null): Readout {
     val signal = now?.signal
     val format = now?.let { formatOf(it.path) }
     val layout = signal?.layout?.takeIf { it != "Stereo" }?.let { layoutName(it) }
@@ -94,7 +95,7 @@ fun Strings.readout(now: NowPlaying?, status: Status, deviceName: String): Reado
         signal?.dsdOut != null -> "DSD${signal.dsdOut}"
         else -> null
     }
-    val error = status.error?.let { errorText(it) }
+    val error = playerError ?: status.error?.let { errorText(it) }
 
     val (tone, lamp) = when {
         error != null -> Tone.Alarm to t("lamp.error")

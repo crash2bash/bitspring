@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) applyDebugExtras(intent)
         lifecycleScope.launch {
             // Ask the engine how it stands only while the app can be seen.
-            repeatOnLifecycle(Lifecycle.State.STARTED) { model.player.poll() }
+            repeatOnLifecycle(Lifecycle.State.STARTED) { model.core.whileVisible() }
         }
         setContent {
             CompositionLocalProvider(LocalGlassBlur provides blur) {

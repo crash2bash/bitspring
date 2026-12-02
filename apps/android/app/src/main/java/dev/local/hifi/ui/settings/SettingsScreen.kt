@@ -58,6 +58,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import dev.local.hifi.BuildConfig
 import dev.local.hifi.R
+import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.UiSettings
 import dev.local.hifi.i18n.LOCALES
 import dev.local.hifi.i18n.LocalStrings
@@ -78,7 +79,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * Look and Language work; the others keep their state and wait for the engine.
  */
 @Composable
-fun SettingsScreen(settings: UiSettings, systemTags: List<String>, onClose: () -> Unit, modifier: Modifier = Modifier) {
+fun SettingsScreen(settings: UiSettings, player: PlayerState, systemTags: List<String>, onClose: () -> Unit, modifier: Modifier = Modifier) {
     var page by rememberSaveable { mutableStateOf("main") }
     BackHandler { if (page == "language") page = "main" else onClose() }
     val t = LocalTokens.current
@@ -86,7 +87,7 @@ fun SettingsScreen(settings: UiSettings, systemTags: List<String>, onClose: () -
     Box(modifier.fillMaxSize().background(if (t.look == Look.Glass) GlassPage else t.colors.background)) {
         AnimatedContent(page, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) }, label = "settingsPage") { p ->
             if (p == "language") LanguagePage(settings, systemTags, onBack = { page = "main" })
-            else MainPage(settings, systemTags, onBack = onClose, onLanguage = { page = "language" })
+            else MainPage(settings, player, systemTags, onBack = onClose, onLanguage = { page = "language" })
         }
     }
 }
@@ -108,7 +109,7 @@ private fun TopBar(title: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun MainPage(settings: UiSettings, systemTags: List<String>, onBack: () -> Unit, onLanguage: () -> Unit) {
+private fun MainPage(settings: UiSettings, player: PlayerState, systemTags: List<String>, onBack: () -> Unit, onLanguage: () -> Unit) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     val look = Look.of(settings.string("look", Look.Material.id))
@@ -123,11 +124,11 @@ private fun MainPage(settings: UiSettings, systemTags: List<String>, onBack: () 
                 .widthIn(max = 720.dp),
         ) {
             Group(s.t("settings.playback")) {
-                SwitchRow(s.t("settings.fades"), s.t("settings.fadesHelp"), s.t("settings.fadesSignal"), settings.bool("fades", true)) { settings.putBool("fades", it) }
+                SwitchRow(s.t("settings.fades"), s.t("settings.fadesHelp"), s.t("settings.fadesSignal"), settings.bool("fades", true), player::setFades)
                 Divider()
-                val crossfade = (settings["crossfade"] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: 0.0
+                val crossfade = settings.double("crossfade", 0.0)
                 SwitchRow(s.t("settings.crossfade"), s.t("settings.crossfadeHelp"), s.t("settings.crossfadeSignal"), crossfade > 0) {
-                    settings["crossfade"] = JsonPrimitive(if (it) 4 else 0)
+                    player.setCrossfade(if (it) 4.0 else 0.0)
                 }
             }
             Group(s.t("settings.appearance")) {
@@ -152,8 +153,7 @@ private fun MainPage(settings: UiSettings, systemTags: List<String>, onBack: () 
                     )
                 }
                 Divider()
-                var ratings by rememberSaveable { mutableStateOf(false) }
-                SwitchRow(s.t("settings.ratings"), s.t("settings.ratingsHelp"), null, ratings) { ratings = it }
+                SwitchRow(s.t("settings.ratings"), s.t("settings.ratingsHelp"), null, player.marks.ratings) { player.marks.ratings = it }
             }
             Group(s.t("settings.network")) {
                 var lyrics by rememberSaveable { mutableStateOf(false) }

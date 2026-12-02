@@ -162,3 +162,61 @@ data class Status(
     val volumeDb: Double? = null,
     val level: Level? = null,
 )
+
+// ---- the library (api.ts LibraryStatus, Album, LibTrack) ----
+
+@Serializable
+data class LibraryStatus(
+    val folders: List<String> = emptyList(),
+    val skipped: List<String> = emptyList(),
+    val fixed: List<String> = emptyList(),
+    /** [done, total] while a scan runs. */
+    val scanning: List<Int>? = null,
+    val albums: Int = 0,
+    val tracks: Int = 0,
+    val failed: Int = 0,
+    /** Changes whenever the albums or tracks do: what to fetch them again by. */
+    val revision: Long = 0,
+    /** Library folders whose CUE sheets Android hides until the folder is given in the picker. */
+    val hidden: List<String> = emptyList(),
+)
+
+@Serializable
+data class Album(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val year: String? = null,
+    val genre: String? = null,
+    /** Indices into the track list, in play order. */
+    val tracks: List<Int>,
+    val duration: Double,
+    val maxRate: Int,
+    val maxBits: Int? = null,
+    val format: String,
+    val hiRes: Boolean = false,
+    val hasCover: Boolean = false,
+    val trackCount: Int = 0,
+)
+
+@Serializable
+data class LibTrack(
+    val path: String,
+    val title: String,
+    val artist: String? = null,
+    val albumArtist: String? = null,
+    val album: String? = null,
+    val genre: String? = null,
+    val year: String? = null,
+    val trackNumber: Int? = null,
+    val discNumber: Int? = null,
+    val duration: Double,
+    val sampleRate: Int,
+    val bits: Int? = null,
+    val channels: Int,
+    val format: String,
+    val lossless: Boolean = true,
+    val hasCover: Boolean = false,
+    val albumId: String = "",
+    val hiRes: Boolean = false,
+)

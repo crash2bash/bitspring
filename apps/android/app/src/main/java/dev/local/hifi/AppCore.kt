@@ -3,12 +3,16 @@ package dev.local.hifi
 import android.util.Log
 import dev.local.hifi.core.Backend
 import dev.local.hifi.core.FakeBackend
+import dev.local.hifi.core.Labels
+import dev.local.hifi.core.LibraryState
+import dev.local.hifi.core.MarksStore
 import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.UiSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -23,12 +27,22 @@ class AppCore(app: App, val backend: Backend) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     val settings: UiSettings = sharedSettings(app)
     val api = PlayerApi(backend)
-    val player = PlayerState(api, settings, scope)
+    val labels = Labels()
+    val marks = MarksStore(api, scope, settings)
+    val player = PlayerState(api, settings, scope, marks, labels)
+    val library = LibraryState(api, scope, labels)
 
     init {
         if (backend is FakeBackend) player.adoptQueue(backend.sampleQueue, 0)
         player.load()
         if (BuildConfig.DEBUG && backend !is FakeBackend) scope.launch { probe() }
+    }
+
+    /** The screens are in sight for as long as the caller runs this: the player and the library
+     *  are kept current on timers only then (events reach them either way). */
+    suspend fun whileVisible() = coroutineScope {
+        launch { player.poll() }
+        launch { library.whileVisible() }
     }
 
     /** Debug builds: the first answers from the core, in logcat (`adb logcat -s BitSpring`). */

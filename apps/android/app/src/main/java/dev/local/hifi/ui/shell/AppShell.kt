@@ -99,7 +99,7 @@ fun AppShell(player: PlayerState, settings: UiSettings, shell: ShellState, dicti
                 }
                 CompositionLocalProvider(LocalHazeState provides if (look == Look.Glass) haze else null, LocalTabEvents provides shell.events) {
                     Crossfade(shell.settingsOpen, animationSpec = tween(180), label = "settings") { open ->
-                        if (open) SettingsScreen(settings, systemTags, onClose = { shell.settingsOpen = false })
+                        if (open) SettingsScreen(settings, player, systemTags, onClose = { shell.settingsOpen = false })
                         else Main(player, settings, shell, streaming)
                     }
                     shell.sheet?.let { sheet ->

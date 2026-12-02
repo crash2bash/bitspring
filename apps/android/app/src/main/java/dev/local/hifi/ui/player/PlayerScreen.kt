@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import dev.local.hifi.R
 import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.UiSettings
+import dev.local.hifi.core.errorLine
 import dev.local.hifi.core.readout
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.ui.components.Ic
@@ -71,7 +72,8 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
     val s = LocalStrings.current
     val now = player.now
     val face = settings.face(now != null)
-    val readout = remember(now, player.status, player.deviceName, s) { s.readout(now, player.status, player.deviceName) }
+    val error = player.error
+    val readout = remember(now, player.status, player.deviceName, error, s) { s.readout(now, player.status, player.deviceName, error?.let { s.errorLine(it) }) }
 
     val faces = @Composable { m: Modifier ->
         SegmentedRow(

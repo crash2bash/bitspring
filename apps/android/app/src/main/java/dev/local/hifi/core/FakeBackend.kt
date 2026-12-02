@@ -230,6 +230,11 @@ class FakeBackend(coverDir: File) : Backend {
                 marks = marks.copy(rev = marks.rev + 1, tracks = tracks)
                 marks.rev.toString()
             }
+            // Taken and forgotten: the stand-in has no processing, no library, no output volume.
+            "set_dsp" -> """{"signal":null,"convolution":null}"""
+            "set_fades", "set_crossfade", "output_volume", "cover_path" -> "null"
+            "library_status" -> json.encodeToString(LibraryStatus())
+            "library_albums", "library_tracks" -> "[]"
             else -> throw BackendError("""{"code":"other","message":"$command: not in the stand-in backend"}""")
         }
     }

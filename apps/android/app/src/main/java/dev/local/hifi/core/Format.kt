@@ -81,3 +81,32 @@ fun Strings.errorText(e: EngineError): String = when (e.code) {
     "serviceUnreachable" -> t("error.serviceUnreachable", "service" to e.service, "detail" to e.detail)
     else -> t("error.${e.code}", "detail" to e.detail, "service" to e.service)
 }
+
+/** A file's name without its folder and extension. */
+fun fileName(p: String): String = filePath(p).substringAfterLast('/').substringAfterLast('\\').let { n ->
+    n.lastIndexOf('.').takeIf { it > 0 }?.let { n.substring(0, it) } ?: n
+}
+
+/** File name without a leading track number ("01 So What" → "So What"). */
+fun trackName(p: String): String {
+    val name = fileName(p)
+    return name.replace(Regex("^\\d{1,3}(?:[\\s._-]+|$)"), "").ifEmpty { name }
+}
+
+/** "24/96", "16/44,1": the shorthand audiophiles read formats in. DSD (1 bit): "DSD64". */
+fun Strings.resolution(bits: Int?, rate: Int): String = if (bits == 1) dsdName(rate) else "${bits ?: "?"}/${khz(rate)}"
+
+/** "1 h 12 min", "43 min". */
+fun Strings.longDuration(secs: Double): String {
+    val m = Math.round(secs / 60).toInt()
+    return if (m >= 60) t("dur.hm", "h" to num(m / 60), "m" to num(m % 60)) else t("dur.m", "m" to num(m))
+}
+
+/** The library's name for music without an artist tag (set by the engine). */
+const val UNKNOWN_ARTIST = "Unknown artist"
+
+/** An artist name as shown: the untagged placeholder in the UI language. */
+fun Strings.artistLabel(name: String): String = if (name == UNKNOWN_ARTIST) t("lib.unknownArtist") else name
+
+/** A player error in the UI language: "Couldn't play “Hurt”: …" (err.play, err.devices, err.dsp). */
+fun Strings.errorLine(e: UiError): String = t(e.key, "name" to e.name, "error" to errorText(e.cause))
