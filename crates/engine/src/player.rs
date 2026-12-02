@@ -114,6 +114,14 @@ pub fn hardware_volume(uid: &str) -> Option<u32> {
     }
 }
 
+/// The app is about to end, its player already dropped: let go at once of whatever an output
+/// keeps for a few seconds after a playback for the next one. On Android that is the USB DAC our
+/// own driver holds (see `android_out::give_back_now`); nothing elsewhere.
+pub fn release_outputs_now() {
+    #[cfg(target_os = "android")]
+    crate::android_out::give_back_now();
+}
+
 /// Set the hardware volume of output `uid` (see [`hardware_volume`]). False when it has none.
 pub fn set_hardware_volume(uid: &str, percent: u32) -> bool {
     #[cfg(target_os = "android")]

@@ -499,6 +499,16 @@ fn take_held(usb_id: i32) -> Option<UsbDac<Usbfs>> {
     }
 }
 
+/// The app is about to end: give back the DAC we still hold now, rather than after
+/// [`IDLE_RELEASE`]. The release timer would never get to run, and a DAC left without its
+/// kernel driver has no sound card for any other app until it is replugged (or until our next
+/// start finds it, see [`give_back_orphans`]).
+pub fn give_back_now() {
+    if release_held().is_some() {
+        log::info!("USB direct: the app is closing: the DAC went back to Android at once");
+    }
+}
+
 /// Give back whatever DAC we hold. Its device id, if there was one.
 fn release_held() -> Option<i32> {
     let held = usb_state().held.take()?;
