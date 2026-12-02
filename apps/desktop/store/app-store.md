@@ -52,13 +52,13 @@ hifi,audiophile,lossless,alac,wav,aiff,crossfeed,autoeq,cue,offline,playlist,equ
 Mac:
 
 ```
-Free, with no subscriptions, no ads and no in-app purchases. Play your own FLAC, ALAC and DSD files bit for bit, and add EQ for your headphones only when you want it.
+Bit-perfect playback up to 768 kHz, native DSD and exclusive mode: your DAC gets every bit. One-click EQ for thousands of headphones. Free, no ads, no subscriptions.
 ```
 
 iPhone:
 
 ```
-Free, with no subscriptions, no ads and no in-app purchases. Play your own FLAC, ALAC and DSD files, and add EQ for your headphones only when you want it.
+Your FLAC, ALAC and DSD library in your pocket, gapless, with one-click EQ for thousands of headphones. Free and open source: no ads, no subscriptions, no tracking.
 ```
 
 ## Description (iPhone)
