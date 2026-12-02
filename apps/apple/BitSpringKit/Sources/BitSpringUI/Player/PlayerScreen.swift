@@ -125,25 +125,21 @@ private struct FacePicker: View {
     }
 }
 
-/// The Signal face: the readout card, scrolling when the space is short.
+/// The Signal face: the readout card at the top of its space. Where the space is short of the
+/// whole card, the card leaves out whole parts (see ``SignalCard``) rather than being cut or
+/// scrolled; it is measured again whenever the space changes (a fold, a turn, a window dragged).
 private struct SignalFace: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        ScrollView {
-            SignalCard(readout: model.readout)
+        let readout = model.readout
+        ViewThatFits(in: .vertical) {
+            SignalCard(readout: readout, parts: 3)
+            SignalCard(readout: readout, parts: 2)
+            SignalCard(readout: readout, parts: 1)
+            SignalCard(readout: readout, parts: 0)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollIndicators(.hidden)
-        // Where the card is taller than the space (a short window), it fades out at the edge
-        // it scrolls from instead of being cut.
-        .mask {
-            VStack(spacing: 0) {
-                Color.black
-                LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 14)
-            }
-        }
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 }
 

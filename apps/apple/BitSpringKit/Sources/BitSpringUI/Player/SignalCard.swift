@@ -5,8 +5,17 @@ import SwiftUI
 /// The Signal face: the lamp and where the signal goes, the big rate and bit numbers with the
 /// file's own format and the L/R meters set into a dark instrument screen, the File → Engine →
 /// DAC → Headphones chain and the sentence that sums it up. A pane of glass, as on Android.
+///
+/// Where the whole card doesn't fit (a short window: the folded iPhone Duo, a phone on its
+/// side), whole parts give way, never half a row: first the sentence, then the chain, then the
+/// file line. The lamp, the numbers and the meters always stay.
 struct SignalCard: View {
     let readout: Readout
+    /// How many of the parts that may give way are shown: 3 all of them, 2 without the sentence,
+    /// 1 without the chain too, 0 without the file line either.
+    var parts = Self.allParts
+
+    static let allParts = 3
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -15,11 +24,15 @@ struct SignalCard: View {
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 0) {
                 Numbers(readout: readout)
-                Text(readout.source)
-                    .font(BrandType.body)
-                    .foregroundStyle(Palette.mist)
-                    .padding(.top, 6)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, parts >= 1 ? 0 : 12)
+                if parts >= 1 {
+                    Text(readout.source)
+                        .font(BrandType.body)
+                        .foregroundStyle(Palette.mist)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 6)
+                        .padding(.bottom, 12)
+                }
                 LevelMeters()
                     .padding(.bottom, 8)
             }
@@ -29,17 +42,19 @@ struct SignalCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Palette.well, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .padding(.top, 12)
-            .padding(.bottom, 14)
-            if let chain = readout.chain {
+            .padding(.bottom, parts >= 2 ? 14 : 0)
+            if parts >= 2, let chain = readout.chain {
                 ChainView(nodes: chain, links: readout.links)
                     .padding(.horizontal, 6)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, parts >= 3 ? 10 : 0)
             }
-            Text(readout.verdict)
-                .font(BrandType.small)
-                .foregroundStyle(readout.tone == .off ? Palette.mist : readout.tone.textColor)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 6)
+            if parts >= 3 {
+                Text(readout.verdict)
+                    .font(BrandType.small)
+                    .foregroundStyle(readout.tone == .off ? Palette.mist : readout.tone.textColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 6)
+            }
         }
         .padding(16)
         .glassPane(in: RoundedRectangle(cornerRadius: 34, style: .continuous))
