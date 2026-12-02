@@ -32,6 +32,10 @@ public enum Palette {
     /// A sheet's own ground: solid, as on Android (a sheet covering most of the screen reads
     /// better opaque than blurred).
     public static let sheet = Color(hex: 0x111925)
+    /// Where artwork will be (or there is none): slate-700, under the web UI's faint ribs.
+    public static let raised = Color(hex: 0x1F3039)
+    /// A swipe action's ground: slate-500 (brass and violet are the signal's).
+    public static let slate = Color(hex: 0x3D5763)
 }
 
 /// What plays now, in the colours that mean it: `live` for the play key, the output's dot and

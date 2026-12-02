@@ -45,8 +45,13 @@ public struct RootView: View {
             // The core is asked for its state on a timer only while the window can be seen
             // (an inactive Mac window still can); its events come either way.
             .task(id: scenePhase == .background) {
-                if scenePhase != .background { await store.whileVisible() }
+                guard scenePhase != .background else { return }
+                async let player: Void = store.whileVisible()
+                async let library: Void = model.library.whileVisible()
+                _ = await (player, library)
             }
+            // The library's order of names and its untagged artist follow the UI language.
+            .task(id: strings.locale.code) { model.library.setLanguage(strings) }
             .task(id: store.now?.cover) { await model.showCover(store.now?.cover) }
             .modifier(FileOpening(model: model))
             #if os(macOS)
@@ -90,27 +95,24 @@ struct Shell: View {
 }
 
 /// One tab: its screen in a navigation stack (for the toolbar and the title), over the backdrop.
+/// The library's stack holds its pages (an artist's, an album where there is no room beside the
+/// lists); it learns here how much room it has.
 struct TabRoot: View {
     let tab: AppTab
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: tab == .library ? model.libraryPath : .constant([])) {
             screen
-                .toolbar { HeaderItems() }
                 .navigationTitle(tab == .player ? "" : s.t(tab.labelKey))
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(tab == .player ? .inline : .large)
                 #endif
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if tab != .player, !MiniPlayerAccessory.inTabBar, model.store.now != nil {
-                        MiniPlayer(placement: .inset)
-                            .padding(.horizontal, 12)
-                            .padding(.bottom, 8)
-                    }
-                }
-                .background { Backdrop(picture: model.ambient, signal: model.store.signal) }
+                .modifier(TabChrome(tab: tab))
+        }
+        .onGeometry({ LibraryLayout.isWide($0.size) }) { wide in
+            if tab == .library { model.libraryWide = wide }
         }
     }
 
@@ -121,6 +123,27 @@ struct TabRoot: View {
         case .eq: EqualizerScreen()
         case .queue: QueueScreen()
         }
+    }
+}
+
+/// What every page of a tab has (its root, and the library's pushed pages): the header in the
+/// toolbar, the mini player over the bottom edge where the tab bar has no slot for it, and the
+/// backdrop.
+struct TabChrome: ViewModifier {
+    let tab: AppTab
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar { HeaderItems() }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if tab != .player, !MiniPlayerAccessory.inTabBar, model.store.now != nil {
+                    MiniPlayer(placement: .inset)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
+                }
+            }
+            .background { Backdrop(picture: model.ambient, signal: model.store.signal) }
     }
 }
 
@@ -161,6 +184,7 @@ struct SheetContent: View {
         case .output: OutputSheet()
         case .enhancers: EnhancersSheet()
         case .settings: SettingsSheet()
+        case .folders: FoldersSheet()
         }
     }
 }

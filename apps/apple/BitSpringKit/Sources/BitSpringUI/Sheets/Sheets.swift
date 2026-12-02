@@ -3,15 +3,16 @@ import SwiftUI
 
 /// A sheet's frame: its title, a close button, and a solid ground (a sheet covering most of the
 /// screen reads better solid than blurred, as Android found). Half height first on the iPhone,
-/// a fixed size on the Mac.
-private struct SheetFrame<Content: View>: View {
+/// a fixed size on the Mac. `path`: the pages pushed inside it (a sheet that walks into folders).
+struct SheetFrame<Content: View>: View {
     let title: String
+    var path: Binding<[String]> = .constant([])
     @ViewBuilder let content: Content
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: path) {
             content
                 .scrollContentBackground(.hidden)
                 .navigationTitle(title)
@@ -233,8 +234,8 @@ struct EnhancersSheet: View {
     }
 }
 
-/// Settings: the language (the system's, or one of the 24 by its own name), the version, the
-/// website.
+/// Settings: the language (the system's, or one of the 24 by its own name), the library's star
+/// ratings, the version, the website.
 struct SettingsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
@@ -257,6 +258,19 @@ struct SettingsSheet: View {
                     }
                 } header: {
                     Text(s.t("settings.appearance")).font(BrandType.section).foregroundStyle(Palette.mist).textCase(nil)
+                }
+                Section {
+                    // The stars in the library's track lists and in their menus (`ratings`).
+                    Toggle(isOn: Binding(get: { model.library.ratingsShown }, set: { model.library.ratingsShown = $0 })) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(s.t("settings.ratings")).font(BrandType.bodyLarge).foregroundStyle(Palette.on)
+                            Text(s.t("settings.ratingsHelp")).font(BrandType.body).foregroundStyle(Palette.mist)
+                        }
+                    }
+                    .toggleStyle(.switch)
+                    .tint(Palette.porcelain)
+                } header: {
+                    Text(s.t("lib.label")).font(BrandType.section).foregroundStyle(Palette.mist).textCase(nil)
                 }
                 Section {
                     LabeledContent {

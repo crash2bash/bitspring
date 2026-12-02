@@ -1,0 +1,150 @@
+import BitSpringModel
+import Foundation
+import ImageIO
+import SwiftUI
+
+/// The library's artwork: asked of the core by album (`cover_path`: the grid's small copy or the
+/// whole picture), decoded off the main thread at the size it is shown (an ImageIO thumbnail, so
+/// a 4000 px cover never sits in memory whole), and kept in memory up to a limit, the least
+/// recently used going first. A tile scrolled away cancels its request before the decoding.
+public final class CoverCache: @unchecked Sendable {
+    // (`@unchecked`: NSCache is thread-safe, the sets are under their lock, the api is Sendable.)
+    private let images = NSCache<NSString, Picture>()
+    /// Albums the core has no artwork for (asked once per launch).
+    private let missing = NSLock()
+    private var none: Set<String> = []
+    private let api: PlayerApi
+
+    /// A decoded image, as NSCache keeps objects.
+    final class Picture: @unchecked Sendable {
+        let image: CGImage
+
+        init(_ image: CGImage) {
+            self.image = image
+        }
+    }
+
+    init(api: PlayerApi) {
+        self.api = api
+        // Decoded pixels: a phone's grid of 540 px tiles is about a megabyte each.
+        #if os(macOS)
+        images.totalCostLimit = 160 << 20
+        #else
+        images.totalCostLimit = 64 << 20
+        #endif
+    }
+
+    /// The size an image is decoded at, for `points` on a screen of `scale`: in steps, so a
+    /// window resized a little reuses what it has.
+    static func pixels(_ points: CGFloat, scale: CGFloat) -> Int {
+        let px = Int((points * scale).rounded(.up))
+        return max(64, (px + 63) / 64 * 64)
+    }
+
+    private func key(_ id: String, _ pixels: Int) -> NSString { "\(id)/\(pixels)" as NSString }
+
+    /// What is in memory already: drawn at once, with no wait.
+    func cached(_ id: String, pixels: Int) -> CGImage? {
+        images.object(forKey: key(id, pixels))?.image
+    }
+
+    func hasNone(_ id: String) -> Bool {
+        missing.withLock { none.contains(id) }
+    }
+
+    /// The album's artwork at `pixels` a side (`small`: from the grid's copy), or nil: none, or
+    /// the caller went away meanwhile.
+    @concurrent
+    func load(_ id: String, small: Bool, pixels: Int) async -> CGImage? {
+        if let done = cached(id, pixels: pixels) { return done }
+        guard !hasNone(id) else { return nil }
+        let path: String?
+        do {
+            path = try await api.coverPath(id, small: small)
+        } catch {
+            return nil
+        }
+        guard let path else {
+            missing.withLock { _ = none.insert(id) }
+            return nil
+        }
+        // Scrolled away while the core looked: no decoding for nobody.
+        guard !Task.isCancelled else { return nil }
+        guard let image = Self.decode(path, pixels: pixels) else { return nil }
+        images.setObject(Picture(image), forKey: key(id, pixels), cost: image.bytesPerRow * image.height)
+        return image
+    }
+
+    /// The picture in `path` at most `pixels` a side, decoded now.
+    static func decode(_ path: String, pixels: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(URL(filePath: path) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: pixels,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+}
+
+/// An album's artwork in a square of `side` points: the picture once it is in, until then (and
+/// for an album without one) the album's first letter on a ribbed slate square, as the web UI
+/// draws it.
+struct AlbumCover: View {
+    let album: Album
+    let side: CGFloat
+    /// The grid's small copy (tiles), or the whole picture (the album's page).
+    var small = true
+    var corner: CGFloat = 14
+    @Environment(AppModel.self) private var model
+    @Environment(\.displayScale) private var scale
+    @State private var loaded: CGImage?
+    @State private var loadedKey = ""
+
+    var body: some View {
+        let px = CoverCache.pixels(side, scale: scale)
+        let key = "\(album.id)/\(px)"
+        // From memory at once when it is there (no blank frame when a tile scrolls back).
+        let image = model.covers.cached(album.id, pixels: px) ?? (loadedKey == key ? loaded : nil)
+        ZStack {
+            Rectangle().fill(Palette.raised)
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+                    .transition(.opacity)
+            } else {
+                Ribs()
+                Text(String(album.title.prefix(1)))
+                    .font(.custom("BarlowSemiCondensed-SemiBold", size: max(18, side * 0.3)))
+                    .foregroundStyle(Palette.mistDim)
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .accessibilityHidden(true)
+        .task(id: album.hasCover ? key : "") {
+            guard album.hasCover, image == nil else { return }
+            let got = await model.covers.load(album.id, small: small, pixels: px)
+            guard !Task.isCancelled, let got else { return }
+            withAnimation(.easeOut(duration: 0.15)) {
+                loaded = got
+                loadedKey = key
+            }
+        }
+    }
+}
+
+/// The web UI's ribbed placeholder: faint vertical lines every 8 points.
+private struct Ribs: View {
+    var body: some View {
+        Canvas { context, size in
+            var x: CGFloat = 0
+            while x < size.width {
+                context.fill(Path(CGRect(x: x, y: 0, width: 2, height: size.height)), with: .color(Palette.porcelain.opacity(0.05)))
+                x += 8
+            }
+        }
+    }
+}

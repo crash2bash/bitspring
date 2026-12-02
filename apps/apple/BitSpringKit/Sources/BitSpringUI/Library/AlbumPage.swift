@@ -1,0 +1,310 @@
+import BitSpringModel
+import SwiftUI
+
+/// An album's page (Library.svelte's open album): the cover large, the title with the album's
+/// heart, the artist (to the artist's page), the facts and the format line as the web UI words
+/// them, Play, Shuffle and Add to queue; then the tracks, by disc where there are several, the
+/// one playing in the signal's colour.
+struct AlbumPage: View {
+    let album: Album
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let library = model.library
+        let tracks = library.tracks(of: album)
+        let parts = discs(tracks)
+        let starts = parts.indices.map { i in parts[..<i].reduce(0) { $0 + $1.tracks.count } }
+        List {
+            AlbumHead(album: album)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 12, trailing: 16))
+            ForEach(Array(parts.enumerated()), id: \.element.id) { i, disc in
+                Section {
+                    ForEach(Array(disc.tracks.enumerated()), id: \.element.path) { k, track in
+                        TrackRow(track: track, inAlbum: true) { library.play(album, from: starts[i] + k) }
+                    }
+                } header: {
+                    if parts.count > 1 {
+                        Text(s.t("native.libDisc", ["n": s.num(disc.number ?? i + 1)]))
+                            .font(BrandType.section)
+                            .foregroundStyle(Palette.mist)
+                            .textCase(nil)
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 48)
+    }
+}
+
+/// The album's head: cover, title and heart, artist, facts, format, and the three keys.
+private struct AlbumHead: View {
+    let album: Album
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let library = model.library
+        let favorite = library.marks.isAlbumFavorite(album.id)
+        VStack(spacing: 14) {
+            ViewThatFits(in: .horizontal) {
+                AlbumCover(album: album, side: 300, small: false, corner: 20)
+                AlbumCover(album: album, side: 240, small: false, corner: 18)
+                AlbumCover(album: album, side: 200, small: false, corner: 16)
+            }
+            .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 4)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(album.title)
+                    .font(BrandType.heading)
+                    .foregroundStyle(Palette.on)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Button { library.marks.setAlbumFavorite(album.id, !favorite) } label: {
+                    Image(systemName: favorite ? "heart.fill" : "heart")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(favorite ? Palette.on : Palette.mist)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                        .symbolEffect(.bounce, value: favorite)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(s.t(favorite ? "fav.removeAlbum" : "fav.addAlbum"))
+                .accessibilityAddTraits(favorite ? .isSelected : [])
+            }
+            .frame(maxWidth: .infinity)
+            Button { library.showArtist(album.artist) } label: {
+                Text(s.artistLabel(album.artist))
+                    .font(BrandType.labelLarge)
+                    .foregroundStyle(Palette.on.opacity(0.9))
+                    .frame(minHeight: 32)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(s.t("mini.openArtist"))
+            VStack(spacing: 4) {
+                Text(s.albumFacts(album))
+                    .foregroundStyle(Palette.mist)
+                Text(s.albumFormat(album))
+                    .foregroundStyle(album.hiRes ? Palette.porcelain : Palette.mist)
+            }
+            .font(BrandType.small)
+            .multilineTextAlignment(.center)
+            HStack(spacing: 10) {
+                Button { library.play(album) } label: {
+                    Label(s.t("common.play"), systemImage: "play.fill")
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .glassButton(prominent: true)
+                .tint(Palette.porcelain.opacity(0.35))
+                Button { library.shuffle(album) } label: {
+                    Label(s.t("common.shuffle"), systemImage: "shuffle")
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .glassButton()
+                Button { library.enqueue(album) } label: {
+                    Label(s.t("lib.enqueue"), systemImage: "text.append")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 36, minHeight: 36)
+                }
+                .glassButton()
+                .help(s.t("lib.enqueue"))
+                .accessibilityLabel(s.t("lib.enqueue"))
+            }
+            .font(BrandType.labelLarge)
+            .foregroundStyle(Palette.on)
+            // (One line: "Перемешать" shrinks a little rather than break.)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .frame(maxWidth: 440)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// A track in a list (the album's page, the track list): its number (or what plays, in the
+/// signal's colour), title, (in the track list) artist and album, stars where they are switched
+/// on, length, and the heart. A tap plays it with the list around it; a swipe marks it (leading)
+/// or queues it (trailing); a long press offers all of that, the stars, and its album and artist.
+struct TrackRow: View {
+    let track: LibTrack
+    /// On its album's page: the number shows, the album doesn't.
+    let inAlbum: Bool
+    let play: () -> Void
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+    @Environment(\.live) private var live
+
+    var body: some View {
+        let library = model.library
+        let current = model.store.now?.path == track.path
+        let fav = library.marks.isFavorite(track.path)
+        let rating = library.ratingsShown ? library.marks.rating(track.path) : 0
+        HStack(spacing: 10) {
+            Button(action: play) {
+                HStack(spacing: 12) {
+                    Group {
+                        if current {
+                            Image(systemName: model.store.playing ? "waveform" : "pause.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                        } else if inAlbum {
+                            Text(track.trackNumber.map { s.num($0) } ?? "–")
+                        }
+                    }
+                    .font(BrandType.figures)
+                    .foregroundStyle(current ? live.text : Palette.mist)
+                    .frame(minWidth: inAlbum || current ? 22 : 0, alignment: .center)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(track.title)
+                            .font(BrandType.bodyLarge)
+                            .foregroundStyle(current ? live.text : Palette.on)
+                            .lineLimit(1)
+                        let sub = inAlbum ? (track.artist != nil && track.artist != track.albumArtist ? track.artist : nil) : s.list(track.artist.map(s.artistLabel), track.album)
+                        if let sub, !sub.isEmpty {
+                            Text(sub)
+                                .font(BrandType.small)
+                                .foregroundStyle(Palette.mist)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if rating > 0 {
+                        StarsShown(rating: rating)
+                    }
+                    Text(Format.clock(track.duration))
+                        .font(BrandType.figures)
+                        .foregroundStyle(Palette.mist)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(s.list(track.title, inAlbum ? nil : track.artist, inAlbum ? nil : track.album))
+            .accessibilityValue(s.list(current ? s.t(model.store.playing ? "common.playing" : "common.pause") : nil, rating > 0 ? s.t("rate.give", ["n": s.num(rating)]) : nil, Format.clock(track.duration)))
+            .accessibilityHint(s.t("track.play", ["title": track.title]))
+            HeartButton(path: track.path, title: track.title)
+        }
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(current ? Palette.well : .clear)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+        )
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 6))
+        .swipeActions(edge: .leading) {
+            Button { library.marks.setFavorite(track.path, !fav) } label: {
+                Label(s.t(fav ? "swipe.unfav" : "swipe.fav"), systemImage: fav ? "heart.slash" : "heart")
+            }
+            .tint(Palette.slate)
+        }
+        .swipeActions(edge: .trailing) {
+            Button { library.enqueue([track]) } label: {
+                Label(s.t("lib.enqueue"), systemImage: "text.append")
+            }
+            .tint(Palette.raised)
+        }
+        .contextMenu { TrackActions(track: track, inAlbum: inAlbum, play: play) }
+    }
+}
+
+/// What can be done with a track: play it, queue it, its heart, its stars (where they are
+/// switched on), its album and artist.
+struct TrackActions: View {
+    let track: LibTrack
+    let inAlbum: Bool
+    let play: () -> Void
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let library = model.library
+        let fav = library.marks.isFavorite(track.path)
+        Button(action: play) { Label(s.t("common.play"), systemImage: "play.fill") }
+        Button { library.enqueue([track]) } label: { Label(s.t("lib.enqueue"), systemImage: "text.append") }
+        Divider()
+        Button { library.marks.setFavorite(track.path, !fav) } label: {
+            Label(s.t(fav ? "fav.remove" : "fav.add"), systemImage: fav ? "heart.slash" : "heart")
+        }
+        if library.ratingsShown {
+            let rating = library.marks.rating(track.path)
+            Menu {
+                ForEach(1...5, id: \.self) { n in
+                    Button { library.marks.setRating(track.path, n) } label: {
+                        if n == rating {
+                            Label(s.t("rate.give", ["n": s.num(n)]), systemImage: "checkmark")
+                        } else {
+                            Text(s.t("rate.give", ["n": s.num(n)]))
+                        }
+                    }
+                }
+                if rating > 0 {
+                    Button { library.marks.setRating(track.path, 0) } label: { Text(s.t("rate.clear")) }
+                }
+            } label: {
+                Label(s.t("col.rating"), systemImage: "star")
+            }
+        }
+        Divider()
+        if !inAlbum, let album = library.album(track.albumId) {
+            Button { library.open(album) } label: { Label(s.t("mini.openAlbum"), systemImage: "square.stack") }
+        }
+        // The track's own artist where the library has albums of theirs (a compilation's
+        // track), else its album's.
+        let artist = [track.artist, library.album(track.albumId)?.artist].compactMap { $0 }.first { name in
+            library.albums.contains { $0.artist == name }
+        }
+        if let artist {
+            Button { library.showArtist(artist) } label: {
+                Label(s.t("mini.openArtist"), systemImage: "music.mic")
+            }
+        }
+    }
+}
+
+/// A track's heart: a key of its own at the end of the row, 44 points to the finger.
+struct HeartButton: View {
+    let path: String
+    let title: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let marks = model.library.marks
+        let on = marks.isFavorite(path)
+        Button { marks.setFavorite(path, !on) } label: {
+            Image(systemName: on ? "heart.fill" : "heart")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(on ? Palette.on : Palette.mistDim)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+                .symbolEffect(.bounce, value: on)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(s.t(on ? "fav.removeNamed" : "fav.addNamed", ["title": title]))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// A rating in a row: as many small stars as it has. (Set from the row's menu: five stars side
+/// by side would be too small to hit on a phone.)
+struct StarsShown: View {
+    let rating: Int
+
+    var body: some View {
+        HStack(spacing: 1) {
+            ForEach(0..<rating, id: \.self) { _ in
+                Image(systemName: "star.fill")
+            }
+        }
+        .font(.system(size: 9))
+        .foregroundStyle(Palette.mist)
+        .accessibilityHidden(true)
+    }
+}

@@ -87,61 +87,11 @@ struct PlayerScreen: View {
         }
     }
 
-    /// Wide and tall on the iPhone (the unfolded Duo), where the window may fold down its
-    /// middle: the gutter goes on the window's midline, so neither column lies across the fold.
-    /// The system keeps a rail of its own on the far side there (the status bar and the tabs),
-    /// which reaches this screen as a safe-area inset: centring on the screen's own middle
-    /// would put the gutter half that inset away from the fold. So the window's width is this
-    /// screen's far edge in the window plus the inset beyond it (measuring a view that ignores
-    /// safe areas does not see past that rail). Returns the distance from this screen's leading
-    /// edge to the window's midline; nil where that leaves too little room on either side.
-    /// (The Mac's window has a sidebar and no fold: its columns stay as they are.)
+    /// Wide and tall on the iPhone (the unfolded Duo): the gutter on the window's midline, so
+    /// neither column lies across the fold (see ``Midline``). (The Mac's window has a sidebar
+    /// and no fold: its columns stay as they are.)
     private func midline(_ geo: GeometryProxy) -> CGFloat? {
-        #if os(iOS)
-        // `.global` is the window's space, in physical left and right whatever the language.
-        let frame = geo.frame(in: .global)
-        let insets = geo.safeAreaInsets
-        let beyond = direction == .leftToRight ? insets.trailing : insets.leading
-        let window = frame.maxX + beyond
-        let fromLeft = window / 2 - frame.minX
-        let fromLeading = direction == .leftToRight ? fromLeft : frame.width - fromLeft
-        let least = MidlineColumns.narrowest + 20 + 20
-        guard fromLeading >= least, frame.width - fromLeading >= least else { return nil }
-        return fromLeading
-        #else
-        return nil
-        #endif
-    }
-}
-
-/// Two columns either side of a gutter centred on `split` (from the leading edge): the first
-/// between the leading inset and the gutter, the second between the gutter and the trailing
-/// inset, each as wide as its side allows up to `widest`, centred on its side, at the top.
-struct MidlineColumns: Layout {
-    let split: CGFloat
-    let gap: CGFloat
-    let inset: CGFloat
-    let widest: [CGFloat]
-
-    /// The narrowest a column may get before the midline is given up.
-    static let narrowest: CGFloat = 280
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        proposal.replacingUnspecifiedDimensions()
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let sides = [
-            (from: bounds.minX + inset, to: bounds.minX + split - gap / 2),
-            (from: bounds.minX + split + gap / 2, to: bounds.maxX - inset),
-        ]
-        for (i, subview) in subviews.prefix(2).enumerated() {
-            let side = sides[i]
-            let room = max(0, side.to - side.from)
-            let width = min(room, i < widest.count ? widest[i] : room)
-            let x = side.from + (room - width) / 2
-            subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
-        }
+        Midline.split(geo, direction: direction, least: MidlineColumns.narrowest + 20 + 20)
     }
 }
 
@@ -220,6 +170,7 @@ private struct CoverFace: View {
                 let side = max(0, min(geo.size.width, geo.size.height))
                 CoverThumb(image: model.cover, size: side, corner: 28)
                     .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
+                    .contextMenu { if model.store.now != nil { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
                     .frame(width: geo.size.width, height: geo.size.height)
             }
             SignalStrip(readout: model.readout, showsError: model.store.now != nil) { model.settings.pickFace(.signal) }

@@ -1,16 +1,8 @@
 import BitSpringModel
 import SwiftUI
 
-// The tabs other than the player. Library and Equalizer are honest empty states until their own
-// stages build them: each says what will be there, nothing fake.
-
-struct LibraryScreen: View {
-    @Environment(\.strings) private var s
-
-    var body: some View {
-        EmptyState(symbol: AppTab.library.symbol, title: s.t("lib.label"), text: s.t("native.libraryLater"))
-    }
-}
+// The tabs other than the player and the library. The Equalizer is an honest empty state until
+// its own stage builds it: it says what will be there, nothing fake.
 
 struct EqualizerScreen: View {
     @Environment(\.strings) private var s

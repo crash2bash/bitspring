@@ -3,6 +3,7 @@ import BitSpringModel
 import CoreGraphics
 import Foundation
 import Observation
+import SwiftUI
 
 /// The app's sections, the Tauri app's and Android's. `rawValue` is the web UI's `screen` value,
 /// kept under `screen` in ui-settings.json.
@@ -21,22 +22,32 @@ public enum AppTab: String, CaseIterable, Hashable, Sendable {
     }
 }
 
-/// The sheets the header opens.
+/// The sheets the header opens, and the library's folders.
 public enum AppSheet: String, Identifiable, Hashable, Sendable {
-    case output, enhancers, settings
+    case output, enhancers, settings, folders
 
     public var id: String { rawValue }
 }
 
+/// Where files picked in the document picker go: the queue (Add files in the player and the
+/// queue), or only the library (Add files in the library, iPhone).
+public enum ImportTarget: Sendable {
+    case queue, library
+}
+
 /// What the app is, for as long as it runs: the core behind it, the UI settings, the player,
-/// the translations, and where the screens are (the tab, an open sheet). Held above every
-/// layout, so a window that changes size (the iPhone Duo folding, a Mac window dragged) keeps
-/// the tab, the sheet and the player as they were.
+/// the library, the translations, and where the screens are (the tab, an open sheet, the
+/// library's pages). Held above every layout, so a window that changes size (the iPhone Duo
+/// folding, a Mac window dragged) keeps the tab, the sheet, the album open and the search as
+/// they were.
 @MainActor
 @Observable
 public final class AppModel {
     public let settings: UiSettings
     public let store: PlayerStore
+    public let library: LibraryStore
+    /// The library's artwork, decoded at the sizes shown.
+    public let covers: CoverCache
     public let dictionaries: Dictionaries
     public let platform: Platform
     /// The core is the stand-in (`-demo`), in this scene.
@@ -53,8 +64,13 @@ public final class AppModel {
 
     public var sheet: AppSheet?
 
-    /// The iPhone's document picker is up ("Add files").
+    /// The iPhone's document picker is up ("Add files"), for the queue or the library.
     public var importing = false
+    public var importTarget = ImportTarget.queue
+
+    /// The library has room for its lists and an album beside them (decided from the space the
+    /// Library tab is given, see ``LibraryLayout``): an album opens beside the lists, not over them.
+    var libraryWide = false
 
     /// The playing track's artwork, and the backdrop picture made from it.
     public private(set) var cover: CGImage?
@@ -65,7 +81,12 @@ public final class AppModel {
 
     public init(backend: any Backend, settings: UiSettings, dictionaries: Dictionaries, version: String, demo: DemoScene? = nil, platform: Platform = .current, systemTags: [String] = Locale.preferredLanguages) {
         self.settings = settings
-        self.store = PlayerStore(api: PlayerApi(backend: backend), settings: settings, platform: platform)
+        let api = PlayerApi(backend: backend)
+        let store = PlayerStore(api: api, settings: settings, platform: platform)
+        self.store = store
+        let locale = UiLocale.resolve(settings.string("language", UiLocale.auto), systemTags: systemTags)
+        library = LibraryStore(api: api, settings: settings, player: store, strings: Strings(locale: locale, dictionaries: dictionaries))
+        covers = CoverCache(api: api)
         self.dictionaries = dictionaries
         self.platform = platform
         self.demo = demo
@@ -102,11 +123,42 @@ public final class AppModel {
         return made
     }
 
-    /// Start the player: its first state, and from then on the core's events. The task ends
-    /// when the outputs and their processing are in: from then on a track can be played.
+    /// Start the player and the library: their first state, and from then on the core's
+    /// events. The task ends when the outputs and their processing are in: from then on a track
+    /// can be played.
     @discardableResult
     public func start() -> Task<Void, Never> {
-        store.load()
+        library.load()
+        return store.load()
+    }
+
+    /// Show the playing track's album or artist in the library (the web UI's `goToLibrary`).
+    public func goToLibrary(_ kind: LibraryGoto.Kind) {
+        guard let now = store.now else { return }
+        library.show(LibraryGoto(kind: kind, path: now.path, artist: now.artist, album: now.album))
+        tab = .library
+    }
+
+    /// The library's navigation: the pages pushed over its lists, and (where there is no room
+    /// beside them) the album open, last.
+    var libraryPath: Binding<[LibraryRoute]> {
+        Binding(
+            get: { [self] in
+                library.browse + (libraryWide ? [] : library.openAlbum.map { [LibraryRoute.album($0)] } ?? [])
+            },
+            set: { [self] routes in
+                var rest = routes
+                if !libraryWide {
+                    if case .album(let id)? = rest.last {
+                        library.openAlbum = id
+                        rest.removeLast()
+                    } else {
+                        library.openAlbum = nil
+                    }
+                }
+                library.browse = rest.filter { if case .album = $0 { false } else { true } }
+            }
+        )
     }
 
     /// Show `cover` (the playing track's): decoded, and its backdrop made, off the main actor.

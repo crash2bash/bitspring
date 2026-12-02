@@ -1,0 +1,410 @@
+import BitSpringModel
+import SwiftUI
+
+/// How the library is laid out in the space its tab is given, never by device or orientation:
+/// where there is room (the unfolded Duo, a Mac window) the lists on the leading side and the
+/// album open beside them; elsewhere one column, the album pushed over the lists.
+enum LibraryLayout {
+    static func isWide(_ size: CGSize) -> Bool {
+        size.width >= 700 && size.height > 500
+    }
+
+    /// The widest the lists and the album get beside each other (a very wide Mac window keeps
+    /// them a readable width; the backdrop fills the rest).
+    static let listsWidest: CGFloat = 820
+    static let albumWidest: CGFloat = 620
+    static let gap: CGFloat = 24
+}
+
+/// The Library tab (Library.svelte): the sections (albums, artists, tracks, genres), the search
+/// and the filters over them, an album's page, and the folders; on an empty library, how to add
+/// music on this platform.
+struct LibraryScreen: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        @Bindable var library = model.library
+        LibraryPage(route: nil)
+            .navigationDestination(for: LibraryRoute.self) { route in
+                LibraryDestination(route: route)
+            }
+            .modifier(LibrarySearch(shown: [nil, .loading].contains(LibraryEmptiness(library: library, platform: model.platform))))
+            .toolbar { LibraryTools() }
+    }
+}
+
+/// The system's search over the lists (the web UI searches the albums by title, artist, genre
+/// and year, the tracks by title, artist and album); none while there is nothing to search.
+private struct LibrarySearch: ViewModifier {
+    let shown: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    func body(content: Content) -> some View {
+        @Bindable var library = model.library
+        if shown {
+            #if os(iOS)
+            // Always there over the lists, as the web UI's field is.
+            content.searchable(text: $library.query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(s.t("lib.search")))
+            #else
+            content.searchable(text: $library.query, prompt: Text(s.t("lib.search")))
+            #endif
+        } else {
+            content
+        }
+    }
+}
+
+/// A page pushed over the lists: an artist's or a genre's albums, or (no room beside the lists)
+/// an album. Each has the tabs' header and backdrop.
+private struct LibraryDestination: View {
+    let route: LibraryRoute
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        Group {
+            switch route {
+            case .album(let id):
+                if let album = model.library.album(id) {
+                    AlbumPage(album: album)
+                } else {
+                    Color.clear
+                }
+            case .artist, .genre:
+                LibraryPage(route: route)
+            }
+        }
+        .navigationTitle(title)
+        #if os(iOS)
+        // (An artist's name large over its albums: the header leaves the bar little room.)
+        .navigationBarTitleDisplayMode(title.isEmpty ? .inline : .large)
+        #endif
+        .modifier(TabChrome(tab: .library))
+    }
+
+    private var title: String {
+        switch route {
+        case .artist(let name): s.artistLabel(name)
+        case .genre(let name): s.groupLabel(name)
+        case .album: ""
+        }
+    }
+}
+
+/// The lists (the section's, or an artist's or a genre's albums) and, where there is room, the
+/// album open beside them, the gutter on the window's midline on the unfolded Duo. One layout
+/// that changes shape: the lists stay the same views (their scroll, a search) when the window
+/// folds or is resized.
+struct LibraryPage: View {
+    let route: LibraryRoute?
+    @Environment(AppModel.self) private var model
+    @Environment(\.layoutDirection) private var direction
+    @State private var split: CGFloat?
+
+    var body: some View {
+        let library = model.library
+        if route == nil, let state = LibraryEmptiness(library: library, platform: model.platform) {
+            EmptyLibrary(state: state)
+        } else {
+            let wide = model.libraryWide
+            let layout: AnyLayout = if !wide {
+                AnyLayout(ZStackLayout())
+            } else if let split {
+                AnyLayout(MidlineColumns(split: split, gap: 16, inset: 0, widest: [LibraryLayout.listsWidest, LibraryLayout.albumWidest]))
+            } else {
+                AnyLayout(HStackLayout(alignment: .top, spacing: LibraryLayout.gap))
+            }
+            layout {
+                LibraryLists(route: route)
+                    .frame(maxWidth: wide ? LibraryLayout.listsWidest : .infinity, maxHeight: .infinity)
+                if wide {
+                    AlbumPane()
+                        .frame(maxWidth: LibraryLayout.albumWidest, maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: wide && split == nil ? LibraryLayout.listsWidest + LibraryLayout.albumWidest + LibraryLayout.gap : .infinity)
+            .frame(maxWidth: .infinity)
+            .onGeometry({ [direction] geo in
+                Midline.split(geo, direction: direction, least: MidlineColumns.narrowest + 8)
+            }) { split = $0 }
+        }
+    }
+}
+
+/// The section's list, or a pushed page's albums.
+private struct LibraryLists: View {
+    let route: LibraryRoute?
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let library = model.library
+        switch route {
+        case .artist, .genre:
+            AlbumGrid(albums: library.albums(of: route!), bar: false)
+        case .album, nil:
+            switch library.view {
+            case .albums: AlbumGrid(albums: library.shelf, bar: true)
+            case .artists: GroupList(groups: library.artistGroups, byGenre: false)
+            case .genres: GroupList(groups: library.genreGroups, byGenre: true)
+            case .tracks: TrackList()
+            }
+        }
+    }
+}
+
+/// Beside the lists: the album open, or what to do to open one.
+private struct AlbumPane: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let library = model.library
+        if let id = library.openAlbum, let album = library.album(id) {
+            AlbumPage(album: album)
+                .id(album.id)
+        } else {
+            EmptyState(symbol: "square.stack", title: "", text: s.t("native.libPickAlbum"))
+        }
+    }
+}
+
+/// The top of each list (Library.svelte's toolbar, as far as it is the lists'): the sections,
+/// and under them how much is shown (or how far a scan has got) and, over the tracks, Shuffle.
+/// It scrolls away with the list.
+struct LibraryBar: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        @Bindable var library = model.library
+        VStack(alignment: .leading, spacing: 10) {
+            Picker(s.t("lib.section"), selection: $library.view) {
+                ForEach(LibView.allCases, id: \.self) { view in
+                    Text(s.t("lib.\(view.rawValue)")).tag(view)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.large)
+            HStack(spacing: 10) {
+                LibraryCount()
+                Spacer(minLength: 8)
+                if library.view == .tracks {
+                    Button {
+                        library.shuffle(library.shownTracks)
+                    } label: {
+                        Label(s.t("common.shuffle"), systemImage: "shuffle")
+                            .font(BrandType.label)
+                            .padding(.horizontal, 4)
+                            .frame(minHeight: 32)
+                    }
+                    .glassButton()
+                    .disabled(library.shownTracks.isEmpty)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// "13 albums", "Scanning 57 of 140": what the lists hold, or how far a scan has got. A tap
+/// opens the folders.
+private struct LibraryCount: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let library = model.library
+        Button { model.sheet = .folders } label: {
+            HStack(spacing: 8) {
+                if let p = library.status?.progress {
+                    ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+                        .progressViewStyle(.circular)
+                        .controlSize(.small)
+                        .tint(Palette.porcelain)
+                    Text(s.t("lib.scanning", ["done": s.num(p.done), "total": s.num(p.total)]))
+                } else if library.status != nil {
+                    Text(s.libraryCount(library.view, albums: library.shelf.count, tracks: library.shownTracks.count))
+                }
+            }
+            .font(BrandType.small)
+            .foregroundStyle(Palette.mist)
+            .frame(minHeight: 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(s.t("lib.foldersDialog"))
+    }
+}
+
+/// The library's own toolbar items, at the leading end (the header's are at the trailing end):
+/// the orders and filters, and the folders.
+private struct LibraryTools: ToolbarContent {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    private static var placement: ToolbarItemPlacement {
+        #if os(macOS)
+        .navigation
+        #else
+        .topBarLeading
+        #endif
+    }
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: Self.placement) {
+            SortMenu()
+        }
+        ToolbarItem(placement: Self.placement) {
+            Button { model.sheet = .folders } label: {
+                Label(s.t("lib.foldersDialog"), systemImage: "folder")
+            }
+            .help(s.t("lib.foldersDialog"))
+        }
+    }
+}
+
+/// The orders (the albums', or the tracks' over the track list) and the filters (hi-res only,
+/// favourites only), as the web UI's toolbar has them.
+private struct SortMenu: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        @Bindable var library = model.library
+        let filtered = library.hiResOnly || library.favOnly
+        Menu {
+            if library.view == .tracks {
+                Section(s.t("native.libSortTracks")) {
+                    ForEach(TrackSort.allCases.filter { $0 != .rating || library.ratingsShown }, id: \.self) { key in
+                        Button { library.sortTracks(by: key) } label: {
+                            if key == library.trackSort {
+                                Label(s.t(key.labelKey), systemImage: library.trackAscending ? "chevron.up" : "chevron.down")
+                            } else {
+                                Text(s.t(key.labelKey))
+                            }
+                        }
+                    }
+                }
+            } else {
+                Picker(s.t("lib.sortLabel"), selection: $library.albumSort) {
+                    ForEach(AlbumSort.allCases, id: \.self) { sort in
+                        Text(s.t("lib.sort.\(sort.rawValue)")).tag(sort)
+                    }
+                }
+                .pickerStyle(.inline)
+            }
+            Section {
+                Toggle(s.t("lib.hiresOnly"), isOn: $library.hiResOnly)
+                Toggle(isOn: $library.favOnly) {
+                    Label(s.t("fav.only"), systemImage: "heart")
+                }
+            }
+        } label: {
+            Label(s.t("native.libSortFilter"), systemImage: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+        }
+        .help(s.t("native.libSortFilter"))
+    }
+}
+
+/// What "nothing found" says: the search found nothing, nothing carries a heart yet, or nothing
+/// at all.
+@MainActor
+func nothingText(_ s: Strings, _ library: LibraryStore) -> String {
+    if !searchTerm(library.query).isEmpty { return s.t("lib.nothingFor", ["q": library.query.trimmingCharacters(in: .whitespaces)]) }
+    if library.favOnly { return s.t(library.view == .tracks ? "fav.noTracks" : "fav.noAlbums") }
+    return s.t("lib.nothing")
+}
+
+/// The library has nothing to list yet, and why (Library.svelte's empty states).
+enum LibraryEmptiness: Equatable {
+    /// Not heard from the core yet.
+    case loading
+    /// A first scan is finding the music.
+    case scanning(done: Int, total: Int)
+    /// iPhone: the app's folder holds no music.
+    case emptyPhone
+    /// Mac: no folder chosen.
+    case noFolders
+
+    @MainActor
+    init?(library: LibraryStore, platform: Platform) {
+        guard let status = library.status else {
+            self = .loading
+            return
+        }
+        if status.tracks == 0, let p = status.progress {
+            self = .scanning(done: p.done, total: p.total)
+        } else if platform == .iPhone && status.tracks == 0 {
+            self = .emptyPhone
+        } else if platform == .mac && status.folders.isEmpty {
+            self = .noFolders
+        } else {
+            return nil
+        }
+    }
+}
+
+/// An empty library: where the music has to be on this platform, and the way to put it there,
+/// right under it; or a first scan's progress.
+private struct EmptyLibrary: View {
+    let state: LibraryEmptiness
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        switch state {
+        case .loading:
+            ProgressView().controlSize(.large).tint(Palette.porcelain)
+        case .scanning(let done, let total):
+            ContentUnavailableView {
+                Label {
+                    Text(s.t("lib.label")).font(BrandType.section).foregroundStyle(Palette.on)
+                } icon: {
+                    Image(systemName: "waveform.badge.magnifyingglass").foregroundStyle(Palette.mistDim)
+                }
+            } description: {
+                VStack(spacing: 14) {
+                    Text(s.t("lib.scanning", ["done": s.num(done), "total": s.num(total)]))
+                        .font(BrandType.body)
+                        .foregroundStyle(Palette.mist)
+                    ProgressView(value: Double(done), total: Double(max(total, 1)))
+                        .tint(Palette.porcelain)
+                        .frame(maxWidth: 240)
+                }
+            }
+        case .emptyPhone, .noFolders:
+            let phone = state == .emptyPhone
+            ContentUnavailableView {
+                Label {
+                    Text(s.t("lib.empty")).font(BrandType.section).foregroundStyle(Palette.on)
+                } icon: {
+                    Image(systemName: AppTab.library.symbol).foregroundStyle(Palette.mistDim)
+                }
+            } description: {
+                Text(s.t(phone ? "lib.emptyIos" : "lib.emptyDesktop"))
+                    .font(BrandType.body)
+                    .foregroundStyle(Palette.mist)
+            } actions: {
+                Button {
+                    if phone {
+                        model.importTarget = .library
+                        model.importing = true
+                    } else {
+                        model.chooseLibraryFolder()
+                    }
+                } label: {
+                    Label(s.t(phone ? "common.addFiles" : "lib.chooseFolder"), systemImage: phone ? "plus" : "folder.badge.plus")
+                        .font(BrandType.labelLarge)
+                        .padding(.horizontal, 6)
+                        .frame(minHeight: 36)
+                }
+                .glassButton(prominent: true)
+                .tint(Palette.porcelain.opacity(0.35))
+            }
+            .frame(maxWidth: 520)
+        }
+    }
+}

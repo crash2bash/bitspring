@@ -21,7 +21,7 @@ import AppKit
 //   then plays files the app owns, with no access to hold or lose.
 
 extension AppModel {
-    /// "Add files": the open panel on the Mac, the document picker on the iPhone.
+    /// "Add files": the open panel on the Mac, the document picker on the iPhone (for the queue).
     public func openFiles() {
         #if os(macOS)
         let panel = NSOpenPanel()
@@ -36,6 +36,7 @@ extension AppModel {
             MainActor.assumeIsolated { self?.handOver(urls) }
         }
         #else
+        importTarget = .queue
         importing = true
         #endif
     }
@@ -50,11 +51,17 @@ extension AppModel {
         for url in files { _ = url.startAccessingSecurityScopedResource() }
         store.addPaths(files.map { $0.path(percentEncoded: false) })
         #else
-        let store = store
+        // Picked with the library's "Add files": into the library only (LibraryFolders.svelte's
+        // import); otherwise into the queue too.
+        let (store, library) = (store, library)
+        let toLibrary = importTarget == .library
+        importTarget = .queue
         Task {
             let picked = await Task.detached(priority: .userInitiated) { PickedCopies(files) }.value
             if let failure = picked.failure, picked.paths.isEmpty {
-                store.failedToAdd(failure)
+                if toLibrary { library.failedToAdd(failure) } else { store.failedToAdd(failure) }
+            } else if toLibrary {
+                await library.importFiles(picked.paths)
             } else {
                 await store.importFiles(picked.paths).value
             }
@@ -125,7 +132,10 @@ struct FileOpening: ViewModifier {
                 if case .success(let urls) = result { model.handOver(urls) }
             }
             // "Open in BitSpring" from Files or another app.
-            .onOpenURL { url in model.handOver([url]) }
+            .onOpenURL { url in
+                model.importTarget = .queue
+                model.handOver([url])
+            }
         #else
         content
             .dropDestination(for: URL.self) { urls, _ in
