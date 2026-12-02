@@ -749,6 +749,9 @@ class PlayerState(
 
     suspend fun meter(): List<Double> = runCatching { api.meter() }.getOrDefault(listOf(-200.0, -200.0))
 
+    /** [track]'s lyrics: its own, else (with [online]) LRCLIB's. Throws when LRCLIB can't be reached. */
+    suspend fun lyrics(track: NowPlaying, online: Boolean): Lyrics? = api.lyrics(track, online)
+
     companion object {
         private const val POLL_PLAYING = 250L
         private const val POLL_IDLE = 2000L

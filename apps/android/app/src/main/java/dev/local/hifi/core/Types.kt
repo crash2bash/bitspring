@@ -243,6 +243,9 @@ data class PlaylistEntry(
     val artist: String? = null,
     val album: String? = null,
     val duration: Double? = null,
+    /** A streaming track's recording code (what finds it again on another service). Kept, so
+     *  saving a playlist back doesn't lose it. */
+    val isrc: String? = null,
 )
 
 /** api.ts entryFromTrack. */

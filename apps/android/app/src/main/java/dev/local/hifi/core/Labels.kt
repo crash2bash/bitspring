@@ -16,6 +16,11 @@ class Labels {
         for (t in list) labels[t.path] = Label(t.title, t.artist)
     }
 
+    /** A playlist's entries about to be queued (labels.svelte.ts's `remember` of entries). */
+    fun rememberEntries(list: List<DetailEntry>) {
+        for (e in list) e.uri?.let { labels[it] = Label(e.title, e.artist) }
+    }
+
     operator fun get(path: String): Label? = labels[path]
 
     fun labelOf(path: String): String = labels[path]?.title ?: trackName(path)

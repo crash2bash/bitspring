@@ -152,10 +152,61 @@ class PlayerApi(private val backend: Backend) {
         put("uri", uri)
     }
 
-    suspend fun playlistCreate(name: String, entries: List<PlaylistEntry>): PlaylistSummary = call("playlist_create") {
+    suspend fun playlistCreate(name: String, entries: List<PlaylistEntry>, smart: SmartRules? = null): PlaylistSummary = call("playlist_create") {
         put("name", name)
         put("entries", json.encodeToJsonElement(ListSerializer(PlaylistEntry.serializer()), entries))
-        put("smart", null as String?)
+        putSmart(smart)
+    }
+
+    suspend fun playlist(id: String): PlaylistDetail = call("playlist_get") { put("id", id) }
+
+    /** Changes what isn't null: the name, the entries (in their new order), a smart playlist's rules. */
+    suspend fun playlistUpdate(id: String, name: String?, entries: List<PlaylistEntry>?, smart: SmartRules? = null): PlaylistSummary =
+        call("playlist_update") {
+            put("id", id)
+            put("name", name)
+            if (entries == null) put("entries", null as String?)
+            else put("entries", json.encodeToJsonElement(ListSerializer(PlaylistEntry.serializer()), entries))
+            putSmart(smart)
+        }
+
+    suspend fun playlistDelete(id: String): Unit = run("playlist_delete") { put("id", id) }
+
+    /** A pasted list (one track a line, or a playlist file's text) made into a playlist named [name]. */
+    suspend fun playlistImportText(text: String, name: String): List<Imported> = call("playlist_import_text") {
+        put("text", text)
+        put("name", name)
+    }
+
+    /** Writes the playlist as [format] (m3u8, xspf, pls, csv); with no [path] (phones) into the
+     *  app's own folder. Answers where it went. */
+    suspend fun playlistExport(id: String, path: String?, format: String?): String = call("playlist_export") {
+        put("id", id)
+        put("path", path)
+        put("format", format)
+    }
+
+    suspend fun streamingStatus(): StreamingStatus = call("streaming_status")
+
+    /** Looks for the playlist's missing tracks on [service]; answers how many it found. */
+    suspend fun streamingFindMissing(playlistId: String, service: String): Int = call("streaming_find_missing") {
+        put("playlistId", playlistId)
+        put("service", service)
+    }
+
+    /** The track's own lyrics, else (with [online]) LRCLIB's; null when there are none. */
+    suspend fun lyrics(now: NowPlaying, online: Boolean): Lyrics? = call("lyrics") {
+        put("path", now.path)
+        put("title", now.title)
+        put("artist", now.artist)
+        put("album", now.album)
+        put("duration", now.duration)
+        put("online", online)
+    }
+
+    private fun JsonObjectBuilder.putSmart(smart: SmartRules?) {
+        if (smart == null) put("smart", null as String?)
+        else put("smart", json.encodeToJsonElement(SmartRules.serializer(), smart))
     }
 
     /** Android: add a folder chosen in the system's picker. Null: nothing was chosen. Blocks
