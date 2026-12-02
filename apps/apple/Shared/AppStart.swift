@@ -8,14 +8,18 @@ import Foundation
 /// on the Rust core in this app's own folders.
 ///
 /// Launch arguments (read from the argument domain, as any `-key value` is):
-/// - `-demo <scene>`: bitperfect, processed, dsd, lossy, none, error, advance.
+/// - `-demo <scene>`: bitperfect, processed, dsd, lossy, none, error, advance, empty (an empty
+///   library), scanning (the library mid-scan).
 /// With `-demo` only, the screen to start on (nothing is saved):
 /// - `-tab <player|library|eq|queue>`, `-face <cover|signal|lyrics>`, `-language <code>` (a
-///   code of UiLocale.all).
+///   code of UiLocale.all), `-libview <albums|artists|tracks|genres>`, `-search <text>`.
 /// - `-sheet <output|enhancers|settings>`: a sheet open at the start (also on the real core).
+/// - `-album <title>`: that album's page open (also on the real core, once the library is in).
 /// On the real core, for automated checks:
 /// - `-open <path>` (repeatable): plays those files (or folders) at the start, the queue made
 ///   of them.
+/// - `-libraryFolder <path>`: that folder into the library (the Mac; once: a folder the library
+///   has already is left as it is).
 /// - `-output <name>`: the output to play on, by its name (or uid) as the list has it. On the
 ///   Mac `-open` needs it: with no such output, nothing plays (whatever output happens to be
 ///   picked may be someone's DAC).
@@ -46,6 +50,13 @@ enum AppStart {
         return all.indices.dropLast().filter { all[$0] == name }.map { all[$0 + 1] }
     }
 
+    /// `-album <title>`: that album's page, once the library is in (found as "go to the album"
+    /// finds a track's album by its name).
+    static func openAlbum(_ model: AppModel) {
+        guard let title = UserDefaults.standard.string(forKey: "album") else { return }
+        model.library.show(LibraryGoto(kind: .album, path: "", artist: nil, album: title))
+    }
+
     static func start() -> Started {
         let defaults = UserDefaults.standard
         if let name = defaults.string(forKey: "demo") {
@@ -57,8 +68,11 @@ enum AppStart {
                 settings["lyrics"] = .bool(face == "lyrics")
             }
             if let language = defaults.string(forKey: "language") { settings["language"] = .string(language) }
+            if let view = defaults.string(forKey: "libview") { settings["lib.view"] = .string(view) }
             let model = AppModel.demo(scene, settings: settings, version: version)
             if let sheet = defaults.string(forKey: "sheet") { model.sheet = AppSheet(rawValue: sheet) }
+            if let search = defaults.string(forKey: "search") { model.library.query = search }
+            openAlbum(model)
             model.start()
             return .ready(model, nil)
         }
@@ -71,6 +85,13 @@ enum AppStart {
             // (A sheet to open at the start is not saved anywhere: harmless on the real core too.)
             if let sheet = defaults.string(forKey: "sheet") { model.sheet = AppSheet(rawValue: sheet) }
             let loaded = model.start()
+            openAlbum(model)
+            if let folder = defaults.string(forKey: "libraryFolder") {
+                Task {
+                    try? await model.library.refresh()
+                    if model.library.status?.folders.contains(folder) != true { await model.library.addFolder(folder) }
+                }
+            }
             let opens = arguments(named: "-open")
             let output = defaults.string(forKey: "output")
             if !opens.isEmpty || output != nil {
