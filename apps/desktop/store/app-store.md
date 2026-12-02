@@ -6,12 +6,17 @@ two platforms). English is the primary language; the Russian listing follows.
 Both App Store builds leave out streaming (Qobuz, TIDAL) and self-updating: they play the
 user's own files only. Don't mention streaming anywhere in the listing.
 
+Bit-perfect is promised on the Mac only. On iPhone the listing calls BitSpring a music
+player and says plainly that it isn't bit-perfect there (owner's decision, 2026-12-02). Name
+and subtitle are shared by both platforms, so they don't say "bit-perfect" at all; the Mac
+description, keywords and promotional text do.
+
 ## App information
 
 | Field | Value |
 |---|---|
-| Name | BitSpring: Bit-Perfect Player |
-| Subtitle | Hi-Res Music Player, DSD & EQ |
+| Name | BitSpring: Hi-Res Music Player |
+| Subtitle | FLAC, DSD & EQ for headphones |
 | Bundle ID | app.bitspring.player (iPhone and Mac) |
 | SKU | bitspring |
 | Primary category | Music |
@@ -27,28 +32,46 @@ user's own files only. Don't mention streaming anywhere in the listing.
 
 App Privacy: **Data Not Collected**.
 
-Keywords (93 of 100 characters; words already in the name and subtitle are indexed anyway):
+Keywords are set per platform (100 characters max; words already in the name and subtitle
+are indexed anyway).
+
+Mac (96):
 
 ```
-hifi,audiophile,flac,dac,lossless,alac,usb,exclusive,crossfeed,upsampling,cue,wav,dop,offline
+bitperfect,hifi,audiophile,dac,lossless,alac,usb,exclusive,crossfeed,upsampling,cue,wav,dop,upnp
 ```
 
-## Promotional text (170 max, can change without review)
+iPhone (86):
+
+```
+hifi,audiophile,lossless,alac,wav,aiff,crossfeed,autoeq,cue,offline,playlist,equalizer
+```
+
+## Promotional text (170 max, per platform, can change without review)
+
+Mac:
 
 ```
 Free, with no subscriptions, no ads and no in-app purchases. Play your own FLAC, ALAC and DSD files bit for bit, and add EQ for your headphones only when you want it.
 ```
 
+iPhone:
+
+```
+Free, with no subscriptions, no ads and no in-app purchases. Play your own FLAC, ALAC and DSD files, and add EQ for your headphones only when you want it.
+```
+
 ## Description (iPhone)
 
 ```
-BitSpring plays your music exactly as it was recorded. Every bit of the file reaches your DAC unchanged: no resampling, no volume tricks, no surprises.
+BitSpring is a music player for your own hi-res files: FLAC, ALAC, DSD and more, with a parametric EQ tuned for your headphones.
 
 It's free and open source. No account, no subscription, no ads, no in-app purchases, and nothing about you is collected.
 
-BIT-PERFECT
+On iPhone, BitSpring is a music player, not a bit-perfect one: iOS takes the final say over the audio path, so playback isn't guaranteed bit for bit. For bit-perfect playback, use BitSpring on a Mac.
+
+PLAYBACK
 • On a USB DAC each track plays at its own sample rate, as far as the DAC and iOS allow.
-• A clear indicator shows whether the signal is bit-perfect or being processed, and why.
 • Gapless playback for live albums, operas and DJ mixes.
 
 EVERY FORMAT YOU OWN
@@ -64,7 +87,6 @@ ENHANCERS, ONLY WHEN YOU WANT THEM
 • Crossfeed for a more natural stereo image on headphones.
 • High-quality upsampling.
 • For lossy files: automatic headroom against clipping.
-Turn them all off and the signal is bit-perfect again.
 
 YOUR LIBRARY
 • Copy albums into Files → On My iPhone → BitSpring, or from a Mac with Finder.
@@ -123,18 +145,29 @@ BitSpring is a music player for the user's own audio files. It has no account an
 
 To try it: on iPhone, add audio files with the "Add files" button in the library (any FLAC, WAV, MP3 or AAC file works) or copy them into Files → On My iPhone → BitSpring. On Mac, press "Add folder" and pick any folder with music.
 
-A USB DAC is not required: the app plays through the built-in speaker or headphones too, and the indicator then shows the path the signal takes.
+A USB DAC is not required: the app plays through the built-in speaker or headphones too, and the indicator then shows the path the signal takes. Bit-perfect playback is offered on the Mac only; the iPhone listing says so.
 ```
 
 ## Screenshots
 
-- iPhone: 6.9" display (1320 × 2868), 3 to 10 screenshots. Taken in the simulator on an
-  iPhone 17 Pro Max with real-looking albums.
+- iPhone: 6.9" display (1320 × 2868), 3 to 10 screenshots: `screenshots/iphone-6.9`, taken with
+  `node scripts/store-screenshots.mjs iphone`. The equalizer stays on in every shot, so none shows
+  the bit-perfect state (the iPhone isn't sold as bit-perfect).
 - Mac: 2880 × 1800 (16:10), 1 to 10 screenshots: `screenshots/mac`, taken with
-  `node scripts/store-screenshots.mjs mac` (with `npm run dev` running). Like the App Store build
-  they have no Streaming tab; covers are our own abstract art (src/lib/mockCovers.ts).
-- The iPhone screenshots still show the old flat placeholder covers; retake them before the
-  first iPhone submission.
+  `node scripts/store-screenshots.mjs mac`.
+- Both with `npm run dev` running. Like the App Store builds they have no Streaming tab; covers
+  are our own abstract art (src/lib/mockCovers.ts). English only: the App Store shows the
+  English screenshots for every language.
+
+## Pushing it to App Store Connect
+
+Texts for every language live in `app-store-locales/<locale>.json` (made from this page; en-US is
+the source). `node scripts/appstore-listing.mjs --version X [--shots] [--whats-new]` uploads them,
+the screenshots, categories and copyright for the iPhone and the Mac version through the App
+Store Connect API (key in `~/.appstore/`, outside the repo; app id 6841891518). Price (free),
+availability (everywhere but mainland China, which needs an ICP filing) and the age rating
+(4+) were set through the API on 2026-12-02. App Privacy ("Data Not Collected") and the EU
+trader status can only be answered on the website.
 
 ---
 
@@ -142,8 +175,8 @@ A USB DAC is not required: the app plays through the built-in speaker or headpho
 
 | Поле | Значение |
 |---|---|
-| Название | BitSpring: Bit-Perfect Player |
-| Подзаголовок | Hi-Res плеер, DSD и эквалайзер |
+| Название | BitSpring: Hi-Res плеер |
+| Подзаголовок | FLAC, DSD и эквалайзер |
 
 Ключевые слова:
 
