@@ -112,6 +112,81 @@ class PlayerApi(private val backend: Backend) {
 
     suspend fun eqState(): EqState = call("eq_state")
 
+    /** Take over the EQ of an earlier version, once (later calls do nothing): its one preset goes
+     *  to output [deviceUid], and every other output starts without. */
+    suspend fun eqAdopt(deviceUid: String): EqChanged = call("eq_adopt") { put("deviceUid", deviceUid) }
+
+    /** Edit preset [id] ([persist] false while a gesture still goes: applied, not written); an
+     *  unknown or null id makes a new one, which plays on output [deviceUid] only. */
+    suspend fun eqSave(id: String?, preset: EqPreset, persist: Boolean, deviceUid: String?): EqChanged = call("eq_save") {
+        put("id", id)
+        put("preset", json.encodeToJsonElement(EqPreset.serializer(), preset))
+        put("persist", persist)
+        put("deviceUid", deviceUid)
+    }
+
+    suspend fun eqDelete(id: String): EqChanged = call("eq_delete") { put("id", id) }
+
+    /** Level-matched compare: the music without the EQ, at its average loudness. */
+    suspend fun eqSetBypass(bypass: Boolean): EqChanged = call("eq_set_bypass") { put("bypass", bypass) }
+
+    /** What output [deviceUid] plays: off, or a preset (which then starts playing there). */
+    suspend fun eqBindDevice(deviceUid: String, binding: DeviceEq): EqChanged = call("eq_bind_device") {
+        put("deviceUid", deviceUid)
+        put("binding", json.encodeToJsonElement(DeviceEq.serializer(), binding))
+    }
+
+    // New presets: the first plays on output `deviceUid` and only there (null: only added).
+    suspend fun eqImportFile(path: String, deviceUid: String?): EqImported = call("eq_import_file") {
+        put("path", path)
+        put("deviceUid", deviceUid)
+    }
+
+    suspend fun eqImportText(text: String, name: String, deviceUid: String?): EqImported = call("eq_import_text") {
+        put("text", text)
+        put("name", name)
+        put("deviceUid", deviceUid)
+    }
+
+    /** Built-in headphone profiles (AutoEQ): name and whose measurement. */
+    suspend fun eqHeadphones(): List<HeadphoneProfile> = call("eq_headphones")
+
+    suspend fun eqAddHeadphone(name: String, deviceUid: String?): EqImported = call("eq_add_headphone") {
+        put("name", name)
+        put("deviceUid", deviceUid)
+    }
+
+    /** AutoEQ's whole catalog, downloaded from the site once a month by the core ([refresh]: now). */
+    suspend fun eqCatalog(refresh: Boolean): List<CatalogEntry> = call("eq_catalog") { put("refresh", refresh) }
+
+    /** Catalog entry [index] as [eqCatalog] listed it; [name] and [source] check it's still that one. */
+    suspend fun eqAddCatalog(index: Int, name: String, source: String, deviceUid: String?): EqImported = call("eq_add_catalog") {
+        put("index", index)
+        put("name", name)
+        put("source", source)
+        put("deviceUid", deviceUid)
+    }
+
+    /** The headphone model a Bluetooth output named [name] is, when there are correction profiles
+     *  for it ("AirPods Pro"); null for other transports and when unsure. Never goes online. */
+    suspend fun eqSuggest(name: String, transport: String): String? = call("eq_suggest") {
+        put("name", name)
+        put("transport", transport)
+    }
+
+    /** Writes the presets as [format]; with no [path] (phones) into the app's own folder. Answers where. */
+    suspend fun eqExport(ids: List<String>, format: EqFormat, path: String?): String = call("eq_export") {
+        putJsonArray("ids") { ids.forEach { add(it) } }
+        put("format", format.id)
+        put("path", path)
+    }
+
+    /** The presets as text in [format], for the clipboard. */
+    suspend fun eqExportText(ids: List<String>, format: EqFormat): String = call("eq_export_text") {
+        putJsonArray("ids") { ids.forEach { add(it) } }
+        put("format", format.id)
+    }
+
     /** Whether this build updates itself, its version, and a newer one if there is (a request to
      *  GitHub Releases, made by the core). */
     suspend fun updateCheck(): UpdateCheck = call("update_check")

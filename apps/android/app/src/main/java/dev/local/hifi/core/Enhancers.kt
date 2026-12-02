@@ -174,32 +174,6 @@ data class LoudnessStatus(
 /** How often the measurement is asked about while the sheet is open: often while something runs. */
 fun loudnessPollMs(s: LoudnessStatus?): Long = if (s?.running != null || s?.tagging != null) 700L else 4000L
 
-/** An output's EQ binding (`{"mode":"off"}` or `{"mode":"preset","id":…}`). */
-@Serializable
-data class DeviceEq(val mode: String, val id: String? = null)
-
-@Serializable
-data class EqPresetName(val id: String, val name: String = "")
-
-/** The parts of the EQ state the summaries need (api.ts `EqState`). */
-@Serializable
-data class EqState(
-    val presets: List<EqPresetName> = emptyList(),
-    val activeId: String? = null,
-    val enabled: Boolean = false,
-    val perDevice: Boolean = false,
-    val devices: Map<String, DeviceEq> = emptyMap(),
-)
-
-/** The EQ preset that plays on the output with settings key [key] (null: EQ off there). An
- *  output without a binding plays without, except in an earlier version's state (one EQ for all). */
-fun eqNameOf(state: EqState?, key: String): String? {
-    if (state == null) return null
-    val b = state.devices[key]
-    val id = if (b != null) (if (b.mode == "preset") b.id else null) else if (!state.perDevice && state.enabled) state.activeId else null
-    return state.presets.find { it.id == id }?.name
-}
-
 /** What `update_check` answers. */
 @Serializable
 data class UpdateInfo(val version: String, val notes: String? = null, val date: String? = null)

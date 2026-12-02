@@ -10,7 +10,7 @@ import dev.local.hifi.core.DsdOutNote
 import dev.local.hifi.core.DsdStepped
 import dev.local.hifi.core.DspEntry
 import dev.local.hifi.core.DspSettings
-import dev.local.hifi.core.EqPresetName
+import dev.local.hifi.core.StoredPreset
 import dev.local.hifi.core.EqState
 import dev.local.hifi.core.FilterNotice
 import dev.local.hifi.core.FilterStepped
@@ -207,7 +207,7 @@ class EnhancersRulesTest {
 
     @Test
     fun theEqNameIsThePresetBoundToTheOutput() {
-        val presets = listOf(EqPresetName("a", "HD 650"), EqPresetName("b", "Room"))
+        val presets = listOf(StoredPreset("a", name = "HD 650"), StoredPreset("b", name = "Room"))
         val state = EqState(presets, activeId = "b", enabled = true, perDevice = true, devices = mapOf(q7.key to DeviceEq("preset", "a"), speaker.key to DeviceEq("off")))
         assertEquals("HD 650", eqNameOf(state, q7.key))
         assertNull(eqNameOf(state, speaker.key))
