@@ -8,6 +8,11 @@
   /* (on the cells: touch-action does nothing on a table row itself) */
   touch-action: pan-y;
 }
+/* a list whose rows swipe paints inside itself: the cells moved aside don't widen the page
+   (it could be scrolled sideways mid-swipe) */
+:is(table, ol, ul):has(> * > .swipe-row, > .swipe-row) {
+  contain: paint;
+}
 .swipe-row.swipe-active > * {
   transform: translateX(var(--swipe-dx, 0));
 }
