@@ -1,0 +1,131 @@
+import BitSpringModel
+import SwiftUI
+
+// The tabs other than the player. Library and Equalizer are honest empty states until their own
+// stages build them: each says what will be there, nothing fake.
+
+struct LibraryScreen: View {
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        EmptyState(symbol: AppTab.library.symbol, title: s.t("lib.label"), text: s.t("native.libraryLater"))
+    }
+}
+
+struct EqualizerScreen: View {
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        EmptyState(symbol: AppTab.eq.symbol, title: s.t("enh.eq"), text: s.t("enh.eqHelp"))
+    }
+}
+
+/// The Queue tab: the queue, and "Clear" in the toolbar while it has something.
+struct QueueScreen: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        QueueList(embedded: false)
+            // A wide window keeps the rows a readable length; the backdrop fills the rest.
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
+            .toolbar {
+                if !model.store.queue.isEmpty {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(s.t("queue.clear")) { model.store.clearQueue() }
+                            .font(BrandType.labelLarge)
+                    }
+                }
+            }
+    }
+}
+
+/// The queue: each track by name, the one playing in the signal's colour. A tap plays it, a
+/// swipe takes it out, a drag moves it. `embedded`: beside the player (wide windows), under the
+/// keys, with no empty state of its own.
+struct QueueList: View {
+    let embedded: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+    @Environment(\.live) private var live
+
+    /// An entry's identity: its path, and which time it is in the queue (a file may be in it
+    /// twice), so a row stays the same row when the queue is reordered.
+    private struct Entry: Identifiable {
+        let id: String
+        let position: Int
+        let path: String
+    }
+
+    private var entries: [Entry] {
+        var seen: [String: Int] = [:]
+        return model.store.queue.enumerated().map { i, path in
+            let n = seen[path, default: 0]
+            seen[path] = n + 1
+            return Entry(id: "\(n)|\(path)", position: i, path: path)
+        }
+    }
+
+    var body: some View {
+        let store = model.store
+        if store.queue.isEmpty {
+            if !embedded {
+                EmptyState(symbol: AppTab.queue.symbol, title: s.t("tab.queue"), text: s.t(model.platform == .mac ? "queue.empty" : "queue.emptyIos"))
+            }
+        } else {
+            List {
+                ForEach(entries) { entry in
+                    row(entry, current: entry.position == store.index, playing: store.playing)
+                }
+                .onMove { from, to in store.move(from: from, to: to) }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 52)
+        }
+    }
+
+    private func row(_ entry: Entry, current: Bool, playing: Bool) -> some View {
+        let name = model.store.label(of: entry.path)
+        return Button { model.store.playIndex(entry.position) } label: {
+            HStack(spacing: 12) {
+                Text(s.num(entry.position + 1))
+                    .font(BrandType.figures)
+                    .foregroundStyle(current ? live.text : Palette.mist)
+                    .frame(minWidth: 22, alignment: .leading)
+                Text(name)
+                    .font(BrandType.bodyLarge)
+                    .foregroundStyle(current ? live.text : Palette.on)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if current {
+                    Image(systemName: playing ? "waveform" : "pause.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(live.text)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(current ? Palette.well : .clear)
+                .padding(.horizontal, embedded ? 0 : 12)
+                .padding(.vertical, 2)
+        )
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 0, leading: embedded ? 0 : 12, bottom: 0, trailing: embedded ? 0 : 12))
+        .accessibilityLabel(name)
+        .accessibilityValue(current ? s.t(playing ? "common.playing" : "common.pause") : "")
+        .accessibilityAddTraits(current ? .isSelected : [])
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) { model.store.remove(at: entry.position) } label: {
+                Label(s.t("queue.remove", ["name": name]), systemImage: "trash")
+            }
+        }
+    }
+}

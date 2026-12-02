@@ -1,0 +1,190 @@
+import BitSpringModel
+import SwiftUI
+
+extension Strings {
+    /// English from the app's dictionaries: what a view sees before the shell sets the language.
+    static let fallback = Strings(locale: .english, dictionaries: Dictionaries.locate())
+}
+
+extension EnvironmentValues {
+    /// The UI language the screens translate with (the shell's ``AppModel/strings``).
+    @Entry public var strings: Strings = .fallback
+}
+
+/// The whole app in a window: the language and its direction, the signal's colours, the tabs,
+/// the sheets, and the player kept current while the window can be seen. The same on the Mac
+/// and the iPhone; the arrangement of each screen follows the space it is given.
+public struct RootView: View {
+    @Bindable private var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
+
+    public init(model: AppModel) {
+        self.model = model
+        BrandFonts.register()
+    }
+
+    public var body: some View {
+        let strings = model.strings
+        let store = model.store
+        Shell()
+            .sheet(item: $model.sheet) { sheet in
+                SheetContent(sheet: sheet)
+                    .environment(model)
+                    .environment(\.strings, strings)
+                    .environment(\.live, LiveColors(store.signal))
+                    .environment(\.layoutDirection, strings.locale.rtl ? .rightToLeft : .leftToRight)
+                    .environment(\.locale, strings.systemLocale)
+            }
+            .environment(model)
+            .environment(\.strings, strings)
+            .environment(\.live, LiveColors(store.signal))
+            .environment(\.layoutDirection, strings.locale.rtl ? .rightToLeft : .leftToRight)
+            .environment(\.locale, strings.systemLocale)
+            .tint(Palette.porcelain)
+            .preferredColorScheme(.dark)
+            // The core is asked for its state on a timer only while the window can be seen
+            // (an inactive Mac window still can); its events come either way.
+            .task(id: scenePhase == .background) {
+                if scenePhase != .background { await store.whileVisible() }
+            }
+            .task(id: store.now?.cover) { await model.showCover(store.now?.cover) }
+            #if os(macOS)
+            .modifier(PlayerKeys(store: store))
+            #endif
+    }
+}
+
+/// The tabs: the system's tab view, a glass tab bar on the iPhone, a sidebar where there is room
+/// for one (the Mac, and wherever the system offers it).
+struct Shell: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        @Bindable var model = model
+        if #available(iOS 18, macOS 15, *) {
+            TabView(selection: $model.tab) {
+                ForEach(AppTab.allCases, id: \.self) { tab in
+                    Tab(s.t(tab.labelKey), systemImage: tab.symbol, value: tab) {
+                        TabRoot(tab: tab)
+                    }
+                }
+            }
+            .tabViewStyle(.sidebarAdaptable)
+            .modifier(MiniPlayerAccessory())
+        } else {
+            TabView(selection: $model.tab) {
+                ForEach(AppTab.allCases, id: \.self) { tab in
+                    TabRoot(tab: tab)
+                        .tabItem { Label(s.t(tab.labelKey), systemImage: tab.symbol) }
+                        .tag(tab)
+                }
+            }
+        }
+    }
+}
+
+/// One tab: its screen in a navigation stack (for the toolbar and the title), over the backdrop.
+struct TabRoot: View {
+    let tab: AppTab
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        NavigationStack {
+            screen
+                .toolbar { HeaderItems() }
+                .navigationTitle(tab == .player ? "" : s.t(tab.labelKey))
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(tab == .player ? .inline : .large)
+                #endif
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if tab != .player, !MiniPlayerAccessory.inTabBar, model.store.now != nil {
+                        MiniPlayer(placement: .inset)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 8)
+                    }
+                }
+                .background { Backdrop(picture: model.ambient, signal: model.store.signal) }
+        }
+    }
+
+    @ViewBuilder private var screen: some View {
+        switch tab {
+        case .player: PlayerScreen()
+        case .library: LibraryScreen()
+        case .eq: EqualizerScreen()
+        case .queue: QueueScreen()
+        }
+    }
+}
+
+/// On the tabs other than the player, the playing track in the tab bar's own accessory slot
+/// (iOS 26.1 and later); elsewhere ``TabRoot`` sets it above its screen's bottom edge.
+struct MiniPlayerAccessory: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    /// The tab bar has the accessory slot to put it in.
+    static var inTabBar: Bool {
+        #if os(iOS)
+        if #available(iOS 26.1, *) { return true }
+        #endif
+        return false
+    }
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 26.1, *) {
+            content.tabViewBottomAccessory(isEnabled: model.tab != .player && model.store.now != nil) {
+                AccessoryPlacementReader { MiniPlayer(placement: .accessory) }
+            }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+/// The header's sheets, each with its own navigation for its title and close button.
+struct SheetContent: View {
+    let sheet: AppSheet
+
+    var body: some View {
+        switch sheet {
+        case .output: OutputSheet()
+        case .enhancers: EnhancersSheet()
+        case .settings: SettingsSheet()
+        }
+    }
+}
+
+#if os(macOS)
+/// The web UI's keys (+page.svelte's onKey): Space plays and pauses, ⌘→ and ⌘← go to the next
+/// and previous track, → and ← move 10 seconds.
+struct PlayerKeys: ViewModifier {
+    let store: PlayerStore
+
+    func body(content: Content) -> some View {
+        content
+            .focusable()
+            .focusEffectDisabled()
+            .onKeyPress(.space) {
+                store.togglePause()
+                return .handled
+            }
+            .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                let forward = press.key == .rightArrow
+                if press.modifiers.contains(.command) {
+                    if forward { store.next() } else if store.now != nil { store.previous() }
+                    return .handled
+                }
+                guard press.modifiers.isEmpty, store.status.active else { return .ignored }
+                let at = store.position()
+                store.seek(forward ? min(at + 10, store.status.duration) : max(at - 10, 0))
+                return .handled
+            }
+    }
+}
+#endif
