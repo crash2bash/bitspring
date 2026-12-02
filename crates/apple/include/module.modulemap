@@ -1,0 +1,7 @@
+// The C door (bitspring.h) as the Swift module BitSpringFFI. build.sh puts both files in
+// Headers/BitSpringFFI/ of each xcframework slice: a folder of their own, so this module map
+// never meets another library's module.modulemap in the same Headers folder.
+module BitSpringFFI {
+    header "bitspring.h"
+    export *
+}

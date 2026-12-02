@@ -9,6 +9,8 @@ members = [
     "crates/app-native",
     "crates/tauri-shim",
     "crates/tauri-shim-macros",
+    # libbitspring_apple.a: the C door the Swift apps link (empty on other targets).
+    "crates/apple",
 ]
 
 [workspace.package]

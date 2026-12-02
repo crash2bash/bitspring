@@ -363,6 +363,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitspring-apple"
+version = "0.1.0"
+dependencies = [
+ "bitspring-native",
+ "hifi-engine",
+ "serde_json",
+]
+
+[[package]]
 name = "bitspring-native"
 version = "0.26.1"
 dependencies = [
