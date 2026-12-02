@@ -12,3 +12,5 @@ node_modules/
 # SwiftPM's build folder and Xcode's view of the package.
 /apps/apple/BitSpringKit/.build/
 /apps/apple/BitSpringKit/.swiftpm/
+# The Xcode project apps/apple/project.yml makes (xcodegen).
+/apps/apple/*.xcodeproj/

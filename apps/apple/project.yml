@@ -1,0 +1,79 @@
+# The native Apple apps (SwiftUI over the Rust core), for xcodegen: `xcodegen` in this folder
+# writes BitSpring.xcodeproj (not committed). Two thin app targets that start the core and show
+# BitSpringUI's root view; everything else is the BitSpringKit package beside this file.
+# The Rust library must be built first: crates/apple/build.sh (see README.md).
+name: BitSpring
+options:
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "14.0"
+packages:
+  BitSpringKit:
+    path: BitSpringKit
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.26.1"
+    CURRENT_PROJECT_VERSION: "1"
+    # Xcode writes the usual keys; each target's Info.plist adds the ones it doesn't.
+    GENERATE_INFOPLIST_FILE: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+targets:
+  BitSpring-iOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: iOS
+        excludes: [Info.plist]
+      - path: Shared
+      # The shared translations, as they are: the app reads them at runtime (Dictionaries).
+      - path: ../desktop/src/lib/locales
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: BitSpringKit
+        product: BitSpringUI
+    settings:
+      base:
+        # Debug: an identifier and a name of its own, so it installs beside the shipping app
+        # and its core never opens the user's real library (CoreFolders follow the identifier).
+        # Release (a later stage, with signing and the store's entitlements):
+        #   PRODUCT_BUNDLE_IDENTIFIER: app.bitspring.player   (iPhone, as the Tauri app)
+        #   INFOPLIST_KEY_CFBundleDisplayName: BitSpring
+        PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi.native
+        PRODUCT_NAME: BitSpringN
+        INFOPLIST_KEY_CFBundleDisplayName: BitSpring N
+        INFOPLIST_FILE: iOS/Info.plist
+        # iPhone only, as the shipping app; the iPhone Duo is an iPhone.
+        TARGETED_DEVICE_FAMILY: "1"
+        # The Rust library has no x86_64 simulator slice.
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+  BitSpring-macOS:
+    type: application
+    platform: macOS
+    sources:
+      - path: macOS
+        excludes: [Info.plist]
+      - path: Shared
+      - path: ../desktop/src/lib/locales
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: BitSpringKit
+        product: BitSpringUI
+    settings:
+      base:
+        # Debug: as on the iPhone, its own identifier and folders. Release (a later stage):
+        #   PRODUCT_BUNDLE_IDENTIFIER: app.bitspring.player   (Mac App Store, sandboxed)
+        #   PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi          (the build from the website)
+        #   INFOPLIST_KEY_CFBundleDisplayName: BitSpring
+        PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi.native
+        PRODUCT_NAME: BitSpringN
+        INFOPLIST_KEY_CFBundleDisplayName: BitSpring N
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.music
+        INFOPLIST_FILE: macOS/Info.plist
+        CODE_SIGN_IDENTITY: "-"
+        ENABLE_HARDENED_RUNTIME: NO

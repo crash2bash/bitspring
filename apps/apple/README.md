@@ -1,0 +1,84 @@
+# BitSpring for Mac and iPhone (SwiftUI)
+
+The native Apple apps: SwiftUI with the system's Liquid Glass over the Rust core, in place of the
+Svelte UI in a Tauri web view. The Android twin is `apps/android` (Jetpack Compose over the same
+core); the two are kept side by side, type for type.
+
+- `BitSpringKit/`: the Swift package both apps are made of.
+  - `BitSpringCore`: the Rust core through its C door (`crates/apple`).
+  - `BitSpringModel`: what the screens know, without SwiftUI: the core's types, `PlayerApi`,
+    `PlayerStore` (queue, shuffle, repeat, polling, outputs), `UiSettings`
+    (`ui-settings.json`, the web UI's keys), `Strings` (the shared translations), `Readout`
+    (the signal card in words), `FakeBackend` (a stand-in core with demo scenes).
+  - `BitSpringUI`: the shell, the Player, the sheets and Settings, shared by both apps.
+- `project.yml`: the two app targets for [xcodegen](https://github.com/yonaskolb/XcodeGen),
+  `BitSpring-iOS` and `BitSpring-macOS`, each a few lines that start the core and show
+  `RootView`. The generated `BitSpring.xcodeproj` is not committed.
+- `iOS/`, `macOS/`, `Shared/`: those few lines and each target's Info.plist keys.
+- `design/shots/`: screenshots of the demo scenes.
+
+The translations stay in `apps/desktop/src/lib/locales`: the apps bundle that folder as it is
+and read it at runtime.
+
+## Building
+
+The Rust library must exist before Xcode or SwiftPM builds anything (no build phase runs cargo
+yet):
+
+```sh
+crates/apple/build.sh --debug        # all slices, into BitSpringKit/Frameworks (git ignores it)
+crates/apple/build.sh --debug --host-only   # only this Mac's slice, for `swift test`
+```
+
+Then:
+
+```sh
+cd apps/apple/BitSpringKit && swift test     # the core, the model, the translations
+cd apps/apple && xcodegen                     # writes BitSpring.xcodeproj
+xcodebuild -project BitSpring.xcodeproj -scheme BitSpring-iOS \
+  -destination 'generic/platform=iOS Simulator' build
+xcodebuild -project BitSpring.xcodeproj -scheme BitSpring-macOS build
+```
+
+or open `BitSpring.xcodeproj` and run either scheme. Simulator builds are arm64 only (the Rust
+library has no x86_64 simulator slice).
+
+Debug builds are "BitSpring N" with the bundle identifier `dev.local.hifi.native`: they install
+beside the shipping app, and their core keeps its library and settings in folders of their own
+(`CoreFolders` follow the identifier), never the user's real ones. The release identifiers
+(`app.bitspring.player` for the iPhone and the Mac App Store, `dev.local.hifi` for the Mac
+build from the website), signing and entitlements come in a later stage; `project.yml` marks
+where.
+
+## Launch arguments
+
+| Argument | What it does |
+|---|---|
+| `-demo <scene>` | Starts on the stand-in core, which plays nothing and keeps settings in memory only. Scenes: `bitperfect` (192/24 FLAC to a USB DAC), `processed` (44.1/16 upsampled, with an equalizer), `dsd` (DSD128 as DoP), `lossy` (an MP3), `none` (nothing playing), `error` (the DAC unplugged mid-track), `advance` (the queue couldn't go on to the next track). |
+| `-tab <player\|library\|eq\|queue>` | With `-demo`: the tab to start on. |
+| `-face <cover\|signal\|lyrics>` | With `-demo`: the player's face. |
+| `-language <code>` | With `-demo`: the app's own language setting (`ru`, `ar`, ...). |
+| `-sheet <output\|enhancers\|settings>` | A sheet open at the start (with or without `-demo`). |
+| `-AppleLanguages (ar)` | The system language for the app, as for any app. |
+
+Without `-demo` the app starts the Rust core and shows what it says: no track until files are
+played (a later stage), and the real outputs.
+
+```sh
+# iPhone simulator
+xcrun simctl install booted <DerivedData>/Build/Products/Debug-iphonesimulator/BitSpringN.app
+xcrun simctl launch booted dev.local.hifi.native -demo bitperfect -face signal
+# Mac
+open -n <DerivedData>/Build/Products/Debug/BitSpringN.app --args -demo processed
+```
+
+The folded iPhone Duo simulator has two displays: `xcrun simctl io <udid> screenshot
+--display=1 shot.png` takes the outer one.
+
+## Layout
+
+The player decides its arrangement from the space it is given, never from the device or the
+orientation: one column when tall and narrow, the display beside the keys when wide and short
+(a phone on its side), and the display beside the keys and the queue when wide and tall (the
+unfolded Duo, a Mac window), with the content width capped. One layout changes shape
+(`AnyLayout`), so the face, a scrub in progress and an open sheet survive a resize.

@@ -1,0 +1,67 @@
+import BitSpringCore
+import BitSpringModel
+import BitSpringUI
+import Foundation
+
+/// How the app starts, for both app targets: on the stand-in core when launched with
+/// `-demo <scene>` (screenshots and checks: plays nothing, keeps its settings in memory), else
+/// on the Rust core in this app's own folders.
+///
+/// Launch arguments (read from the argument domain, as any `-key value` is):
+/// - `-demo <scene>`: bitperfect, processed, dsd, lossy, none, error, advance.
+/// With `-demo` only, the screen to start on (nothing is saved):
+/// - `-tab <player|library|eq|queue>`, `-face <cover|signal|lyrics>`, `-language <code>` (a
+///   code of UiLocale.all).
+/// - `-sheet <output|enhancers|settings>`: a sheet open at the start (also on the real core).
+/// `-AppleLanguages (ar)` sets the system language for the app, as for any app.
+@MainActor
+enum AppStart {
+    /// The app's version ("0.26.1"), as the core and Settings show it.
+    static var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+    }
+
+    /// The folders' identifier: this build's bundle identifier. The debug builds' own
+    /// (`dev.local.hifi.native`) keeps them away from the user's real library; a release build
+    /// passes the Tauri app's (`app.bitspring.player` on the iPhone and the Mac App Store,
+    /// `dev.local.hifi` from the website) to find the library it has now.
+    static var foldersIdentifier: String {
+        Bundle.main.bundleIdentifier ?? "dev.local.hifi.native"
+    }
+
+    enum Started {
+        case ready(AppModel, RustBackend?)
+        case failed(String)
+    }
+
+    static func start() -> Started {
+        let defaults = UserDefaults.standard
+        if let name = defaults.string(forKey: "demo") {
+            let scene = DemoScene(rawValue: name.lowercased()) ?? .bitPerfect
+            var settings: [String: JSONValue] = [:]
+            if let tab = defaults.string(forKey: "tab") { settings["screen"] = .string(tab) }
+            if let face = defaults.string(forKey: "face") {
+                settings["npFace"] = .string(face == "signal" ? "signal" : "cover")
+                settings["lyrics"] = .bool(face == "lyrics")
+            }
+            if let language = defaults.string(forKey: "language") { settings["language"] = .string(language) }
+            let model = AppModel.demo(scene, settings: settings, version: version)
+            if let sheet = defaults.string(forKey: "sheet") { model.sheet = AppSheet(rawValue: sheet) }
+            model.start()
+            return .ready(model, nil)
+        }
+        let folders = CoreFolders.standard(bundleIdentifier: foldersIdentifier)
+        do {
+            // On the main actor, as Tauri's setup ran: the system's media controls hook up there.
+            let backend = try RustBackend.start(folders: folders, version: version)
+            let settings = UiSettings(file: folders.data.appending(path: UiSettings.fileName))
+            let model = AppModel(backend: backend, settings: settings, dictionaries: Dictionaries.locate(), version: version)
+            // (A sheet to open at the start is not saved anywhere: harmless on the real core too.)
+            if let sheet = defaults.string(forKey: "sheet") { model.sheet = AppSheet(rawValue: sheet) }
+            model.start()
+            return .ready(model, backend)
+        } catch {
+            return .failed(String(describing: error))
+        }
+    }
+}
