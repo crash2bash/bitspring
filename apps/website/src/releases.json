@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.25.3",
+    "name": "BitSpring 0.25.3",
+    "date": "2026-12-02T06:54:40Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.25.3",
+    "notes": "- **Android: other apps get the DAC back.** With BitSpring's own USB driver a DAC could stay silent for every other app until its cable was replugged: after BitSpring was closed or crashed while it held the DAC, and for as long as a track sat paused. Now the DAC goes back to Android when BitSpring closes, when it starts again after a crash, and after 30 seconds of pause; Play then picks the track up where it stood.\n- **Android: the volume keys set the DAC's own volume**, for DACs that have one over USB (most dongles without buttons). The keys and Android's volume panel work with the screen off too, and the output picker shows the same level as a slider. The samples are not touched, so playback stays bit-perfect. A DAC with only its own knob is left as it is. This could be tried only on a simulated DAC: if the volume misbehaves with yours, please open an issue.\n- **Android: a moment of silence before the music when the DAC changes rate**, so DACs that mute while they lock no longer swallow the first notes.\n- **Android: access to a DAC is asked once.** Android's dialog now offers to always open BitSpring for that DAC, and Android may offer BitSpring when a USB audio device is plugged in.\n- Android: DACs that need implicit feedback (mostly studio interfaces) play through Android for now. Our driver played them at the nominal rate, which drifts and clicks.\n- Android: the driver keeps more audio queued after dropouts, and recovers when the phone's sleep cuts the stream.\n- After Play restarts a track (a DAC unplugged and plugged in again), the lock screen and media controls show it playing again instead of staying on pause."
+  },
+  {
     "version": "0.25.2",
     "name": "BitSpring 0.25.2",
     "date": "2026-12-01T18:24:26Z",
