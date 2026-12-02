@@ -1,0 +1,487 @@
+import BitSpringCore
+import Foundation
+import Observation
+
+/// A page of the library pushed over its lists: an artist's or a genre's albums, an album.
+public enum LibraryRoute: Hashable, Sendable {
+    case artist(String)
+    case genre(String)
+    case album(String)
+}
+
+/// The library as Library.svelte keeps it (Android's LibraryState and LibraryNav): its status
+/// (folders, scan progress, counts), the albums and tracks (fetched again only when the
+/// library's revision moves), the lists' settings under the web UI's keys (`lib.view`,
+/// `lib.albumSort`, `lib.trackSort`, `lib.trackAsc`, `lib.hiResOnly`, `lib.favOnly`), the
+/// search, and where the screens are in it (the pages pushed, the album open).
+///
+/// The lists are worked out off the main actor, the newest request only, and published whole:
+/// a search keystroke or a change of order over thirty thousand tracks never holds the main
+/// thread. The sort keys are made once per library and language (``LibraryIndex``).
+///
+/// Asked for every second while a scan runs and every ten seconds at rest, while the app can be
+/// seen; a `library` event (a scan starting or ending) asks at once.
+@MainActor
+@Observable
+public final class LibraryStore {
+    public private(set) var status: LibraryStatus?
+    /// The library with its sort keys; its albums and tracks are the core's lists as they came.
+    public private(set) var index = LibraryIndex.empty
+    public var albums: [Album] { index.albums }
+    public var tracks: [LibTrack] { index.tracks }
+
+    // MARK: The lists' settings
+
+    public var view: LibView {
+        didSet {
+            guard view != oldValue else { return }
+            settings.put("lib.view", view.rawValue)
+            // Another section: its own pages, from its top.
+            browse = []
+            if view == .tracks && tracksStale { computeTracks() }
+        }
+    }
+
+    public var albumSort: AlbumSort {
+        didSet {
+            guard albumSort != oldValue else { return }
+            settings.put("lib.albumSort", albumSort.rawValue)
+            computeAlbums()
+        }
+    }
+
+    public private(set) var trackSort: TrackSort
+    public private(set) var trackAscending: Bool
+
+    public var hiResOnly: Bool {
+        didSet {
+            guard hiResOnly != oldValue else { return }
+            settings.put("lib.hiResOnly", hiResOnly)
+            listsChanged()
+        }
+    }
+
+    /// Only what carries the listener's heart: favourite albums in the grids (or albums with a
+    /// favourite track), favourite tracks in the track list.
+    public var favOnly: Bool {
+        didSet {
+            guard favOnly != oldValue else { return }
+            settings.put("lib.favOnly", favOnly)
+            listsChanged()
+        }
+    }
+
+    /// The search as typed. Not kept: a new launch starts with the whole library.
+    public var query = "" {
+        didSet {
+            if searchTerm(query) != searchTerm(oldValue) { listsChanged() }
+        }
+    }
+
+    /// The stars show in the track lists (Settings › Star ratings, `ratings`). The hearts are
+    /// always there.
+    public var ratingsShown: Bool {
+        get { settings.bool("ratings", false) }
+        set { settings.put("ratings", newValue) }
+    }
+
+    // MARK: What the lists show
+
+    /// The albums of the grid: the search, the filters and the order applied.
+    public private(set) var shelf: [Album] = []
+    /// The same albums by artist and by genre, the groups in name order, unnamed last.
+    public private(set) var artistGroups: [AlbumGroup] = []
+    public private(set) var genreGroups: [AlbumGroup] = []
+    /// The track list as it shows: what "Shuffle" over it plays.
+    public private(set) var shownTracks: [LibTrack] = []
+    /// The lists have been worked out once (until then nothing is said about them being empty).
+    public private(set) var albumsReady = false
+    public private(set) var tracksReady = false
+    /// How many favourite tracks each album has (only albums that have any): the tiles' hearts.
+    public private(set) var favTracksIn: [String: Int] = [:]
+
+    /// A folder change the core refused, worded by the screen.
+    public private(set) var error: EngineError?
+
+    // MARK: Where the screens are
+
+    /// The pages pushed over the section's list (an artist's albums, a genre's).
+    public var browse: [LibraryRoute] = []
+    /// The album open (its id): beside the lists where there is room, pushed over them where not.
+    public var openAlbum: String?
+
+    public let player: PlayerStore
+    public var marks: MarksStore { player.marks }
+
+    @ObservationIgnored private let api: PlayerApi
+    @ObservationIgnored private let settings: UiSettings
+    @ObservationIgnored private var order: TextOrder
+    @ObservationIgnored private var unknownLabel: String
+
+    public init(api: PlayerApi, settings: UiSettings, player: PlayerStore, strings: Strings) {
+        self.api = api
+        self.settings = settings
+        self.player = player
+        order = TextOrder(locale: strings.systemLocale)
+        unknownLabel = strings.t("lib.unknownArtist")
+        view = LibView(rawValue: settings.string("lib.view", "albums")) ?? .albums
+        albumSort = AlbumSort(rawValue: settings.string("lib.albumSort", "artist")) ?? .artist
+        trackSort = TrackSort(rawValue: settings.string("lib.trackSort", "artist")) ?? .artist
+        trackAscending = settings.bool("lib.trackAsc", true)
+        hiResOnly = settings.bool("lib.hiResOnly", false)
+        favOnly = settings.bool("lib.favOnly", false)
+    }
+
+    // MARK: Start-up and refreshing
+
+    @ObservationIgnored private var events: Task<Void, Never>?
+
+    /// From now on the core's `library` events ask for the library at once, and the marks keep
+    /// the lists that depend on them current. Once, at the start.
+    public func load() {
+        guard events == nil else { return }
+        events = Task { [weak self, api] in
+            for await event in api.events where event.name == "library" {
+                self?.turn()
+            }
+        }
+        watchMarks()
+    }
+
+    /// The UI language: the order of names, and the untagged artist's name the search finds.
+    public func setLanguage(_ strings: Strings) {
+        let next = TextOrder(locale: strings.systemLocale)
+        let label = strings.t("lib.unknownArtist")
+        guard next.locale.identifier != order.locale.identifier || label != unknownLabel else { return }
+        order = next
+        unknownLabel = label
+        if !index.albums.isEmpty || !index.tracks.isEmpty {
+            Task { await adopt(albums: index.albums, tracks: index.tracks) }
+        }
+    }
+
+    @ObservationIgnored private var revision: Int64 = -1
+    @ObservationIgnored private var visible = false
+    @ObservationIgnored private var busy = false
+    @ObservationIgnored private var again = false
+    @ObservationIgnored private var timer: Task<Void, Never>?
+
+    static let refreshScanning: Duration = .seconds(1)
+    static let refreshIdle: Duration = .seconds(10)
+
+    /// Keeps the library current for as long as the caller runs it (while the app can be seen).
+    public func whileVisible() async {
+        visible = true
+        turn()
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(3600))
+        }
+        visible = false
+        timer?.cancel()
+    }
+
+    /// Look again now (one at a time: asked for while one runs, another follows it). Out of
+    /// sight nothing is fetched: the answer runs to megabytes, and the next look comes when the
+    /// app is seen again.
+    public func turn() {
+        guard visible else { return }
+        timer?.cancel()
+        if busy {
+            again = true
+            return
+        }
+        busy = true
+        Task {
+            // (A failure is asked again at the next turn.)
+            try? await refresh()
+            busy = false
+            if again {
+                again = false
+                turn()
+            } else if visible {
+                let every = status?.scanning != nil ? Self.refreshScanning : Self.refreshIdle
+                timer = Task {
+                    try? await Task.sleep(for: every)
+                    if !Task.isCancelled { turn() }
+                }
+            }
+        }
+    }
+
+    /// The status now, and the albums and tracks when the library changed since they were
+    /// fetched (tests, and the screens' own changes).
+    public func refresh() async throws {
+        let s = try await api.libraryStatus()
+        status = s
+        guard s.revision != revision else {
+            applyGoto()
+            return
+        }
+        revision = s.revision
+        async let albums = api.libraryAlbums()
+        async let tracks = api.libraryTracks()
+        let (a, t) = try await (albums, tracks)
+        await adopt(albums: a, tracks: t)
+    }
+
+    /// New lists from the core: their sort keys made off the main actor, then shown.
+    private func adopt(albums: [Album], tracks: [LibTrack]) async {
+        let next = await Self.makeIndex(albums: albums, tracks: tracks, order: order, unknownLabel: unknownLabel)
+        index = next
+        // The queue names tracks by their files; a CUE track's file is its whole album.
+        if !next.cueTitles.isEmpty { player.remember(labels: next.cueTitles) }
+        // An album gone (its files removed, or regrouped by new tags): its page closes.
+        if let open = openAlbum, next.albumById[open] == nil { openAlbum = nil }
+        browse = browse.filter { route in
+            switch route {
+            case .artist(let name): next.albums.contains { $0.artist == name }
+            case .genre(let name): next.albums.contains { ($0.genre ?? noGenre) == name }
+            case .album(let id): next.albumById[id] != nil
+            }
+        }
+        favTracksIn = BitSpringModel.favTracksIn(marks.snapshot.favTracks, albumOfPath: next.albumOfPath)
+        listsChanged()
+        applyGoto()
+    }
+
+    @concurrent
+    nonisolated private static func makeIndex(albums: [Album], tracks: [LibTrack], order: TextOrder, unknownLabel: String) async -> LibraryIndex {
+        LibraryIndex(albums: albums, tracks: tracks, order: order, unknownLabel: unknownLabel)
+    }
+
+    // MARK: Working out the lists
+
+    @ObservationIgnored private var albumsJob: Task<Void, Never>?
+    @ObservationIgnored private var tracksJob: Task<Void, Never>?
+    /// The track list's inputs changed while another section showed: worked out when it shows.
+    @ObservationIgnored private var tracksStale = true
+
+    /// Waits until the lists asked for so far are worked out (tests).
+    func listsSettled() async {
+        await albumsJob?.value
+        await tracksJob?.value
+    }
+
+    private var filter: LibFilter {
+        LibFilter(hiResOnly: hiResOnly, favOnly: favOnly, term: searchTerm(query))
+    }
+
+    private func listsChanged() {
+        computeAlbums()
+        if view == .tracks {
+            computeTracks()
+        } else {
+            tracksStale = true
+        }
+    }
+
+    private func computeAlbums() {
+        albumsJob?.cancel()
+        let (index, filter, sort, marks) = (index, filter, albumSort, marks.snapshot)
+        albumsJob = Task {
+            guard let out = await Self.albumLists(index, filter, sort, marks), !Task.isCancelled else { return }
+            shelf = out.shelf
+            artistGroups = out.artists
+            genreGroups = out.genres
+            albumsReady = true
+        }
+    }
+
+    private func computeTracks() {
+        tracksJob?.cancel()
+        tracksStale = false
+        let (index, filter, sort, ascending, marks) = (index, filter, trackSort, trackAscending, marks.snapshot)
+        tracksJob = Task {
+            guard let out = await Self.trackList(index, filter, sort, ascending, marks), !Task.isCancelled else { return }
+            shownTracks = out
+            tracksReady = true
+        }
+    }
+
+    private struct AlbumLists: Sendable {
+        let shelf: [Album]
+        let artists: [AlbumGroup]
+        let genres: [AlbumGroup]
+    }
+
+    @concurrent
+    nonisolated private static func albumLists(_ index: LibraryIndex, _ filter: LibFilter, _ sort: AlbumSort, _ marks: MarkSnapshot) async -> AlbumLists? {
+        let rows = visibleAlbums(index, filter, sort, marks: marks)
+        guard !Task.isCancelled else { return nil }
+        let artists = groupAlbums(rows, byGenre: false)
+        guard !Task.isCancelled else { return nil }
+        return AlbumLists(shelf: rows.map(\.album), artists: artists, genres: groupAlbums(rows, byGenre: true))
+    }
+
+    @concurrent
+    nonisolated private static func trackList(_ index: LibraryIndex, _ filter: LibFilter, _ sort: TrackSort, _ ascending: Bool, _ marks: MarkSnapshot) async -> [LibTrack]? {
+        let rows = visibleTracks(index, filter, marks: marks)
+        guard !Task.isCancelled else { return nil }
+        return BitSpringModel.sortTracks(rows, sort, ascending: ascending, marks: marks).map(\.track)
+    }
+
+    /// The track list's order, picked: the same again turns it round (TrackTable's headers).
+    public func sortTracks(by key: TrackSort) {
+        let (next, up) = nextTrackSort(trackSort, ascending: trackAscending, picked: key)
+        trackSort = next
+        trackAscending = up
+        settings.put("lib.trackSort", next.rawValue)
+        settings.put("lib.trackAsc", up)
+        if view == .tracks { computeTracks() } else { tracksStale = true }
+    }
+
+    /// The marks changed (here, or without the screens): the tiles' hearts, and the lists that
+    /// filter or sort by them.
+    private func watchMarks() {
+        withObservationTracking {
+            _ = marks.tracks
+            _ = marks.albums
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.marksChanged()
+                self?.watchMarks()
+            }
+        }
+    }
+
+    private func marksChanged() {
+        favTracksIn = BitSpringModel.favTracksIn(marks.snapshot.favTracks, albumOfPath: index.albumOfPath)
+        if favOnly { computeAlbums() }
+        if favOnly || trackSort == .fav || trackSort == .rating {
+            if view == .tracks { computeTracks() } else { tracksStale = true }
+        }
+    }
+
+    /// Whether an album shows under the heart filter: its own heart, or one on any of its tracks.
+    public func isFavoriteAlbum(_ album: Album) -> Bool {
+        marks.isAlbumFavorite(album.id) || favTracksIn[album.id] != nil
+    }
+
+    // MARK: Pages
+
+    public func album(_ id: String) -> Album? { index.albumById[id] }
+
+    /// The tracks of `album`, in play order.
+    public func tracks(of album: Album) -> [LibTrack] { index.tracks(of: album) }
+
+    /// The albums of an artist's or a genre's page, as the grid shows them.
+    public func albums(of route: LibraryRoute) -> [Album] {
+        switch route {
+        case .artist(let name): artistGroups.first { $0.name == name }?.albums ?? []
+        case .genre(let name): genreGroups.first { $0.name == name }?.albums ?? []
+        case .album: []
+        }
+    }
+
+    /// The album the playing track is on, if it is a library track.
+    public var playingAlbum: String? {
+        player.now.flatMap { index.albumOfPath[$0.path] }
+    }
+
+    public func open(_ album: Album) {
+        openAlbum = album.id
+    }
+
+    /// An artist's page from anywhere (an album's artist): the Artists section, that artist.
+    public func showArtist(_ name: String) {
+        openAlbum = nil
+        view = .artists
+        browse = [.artist(name)]
+    }
+
+    // MARK: Playing
+
+    public func play(_ album: Album, from start: Int = 0) {
+        player.playPaths(tracks(of: album).map(\.path), start: start)
+    }
+
+    public func shuffle(_ album: Album) {
+        player.playShuffled(tracks(of: album).map(\.path))
+    }
+
+    public func enqueue(_ album: Album) {
+        player.enqueue(tracks(of: album).map(\.path))
+    }
+
+    /// Every track of these albums, in order (an artist's or a genre's).
+    public func paths(of albums: [Album]) -> [String] {
+        albums.flatMap { tracks(of: $0).map(\.path) }
+    }
+
+    // MARK: "Go to the album / artist"
+
+    @ObservationIgnored private var pendingGoto: LibraryGoto?
+
+    /// Show the album or artist of what plays (the player's `goToLibrary`): applied once the
+    /// library has loaded (it may be only now being fetched). Filters that would hide the album
+    /// are switched off.
+    public func show(_ g: LibraryGoto) {
+        pendingGoto = g
+        applyGoto()
+    }
+
+    private func applyGoto() {
+        guard let g = pendingGoto, let status, !(status.folders.count > 0 && index.tracks.isEmpty) else { return }
+        pendingGoto = nil
+        query = ""
+        let (album, result) = resolveGoto(g, index)
+        if let album {
+            if !album.hiRes { hiResOnly = false }
+            if !isFavoriteAlbum(album) { favOnly = false }
+        }
+        switch result {
+        case .openAlbum(let a):
+            browse = []
+            openAlbum = a.id
+        case .showArtist(let name):
+            showArtist(name)
+        case .search(let q):
+            openAlbum = nil
+            view = .albums
+            browse = []
+            query = q
+        case .nothing:
+            break
+        }
+    }
+
+    // MARK: Folders
+
+    /// A change to the library's folders: the status it answers shows at once, and the albums
+    /// follow when the scan it starts moves the revision. A refusal is kept in ``error``.
+    private func change(_ command: @escaping @Sendable (PlayerApi) async throws -> LibraryStatus?) async {
+        error = nil
+        do {
+            if let s = try await command(api) { status = s }
+        } catch {
+            self.error = engineError(error)
+        }
+        turn()
+    }
+
+    public func addFolder(_ path: String) async { await change { try await $0.libraryAddFolder(path) } }
+    public func removeFolder(_ path: String) async { await change { try await $0.libraryRemoveFolder(path) } }
+    public func skipFolder(_ path: String) async { await change { try await $0.librarySkipFolder(path) } }
+    public func unskipFolder(_ path: String) async { await change { try await $0.libraryUnskipFolder(path) } }
+    public func rescan() async { await change { try await $0.libraryRescan() } }
+
+    /// The folders holding library tracks right inside `path` (the library's own for nil).
+    public func subfolders(_ path: String?) async -> [LibrarySubfolder] {
+        (try? await api.librarySubfolders(path)) ?? []
+    }
+
+    /// iPhone: copies of files picked in Files, kept in the app's music folder (the library),
+    /// which the core then scans. Nothing is queued: they are the library's now.
+    public func importFiles(_ copies: [String]) async {
+        guard !copies.isEmpty else { return }
+        await change { api in
+            _ = try await api.importFiles(copies)
+            return try await api.libraryStatus()
+        }
+    }
+
+    /// The app could not read what it was handed (a picked file it couldn't copy).
+    public func failedToAdd(_ message: String) {
+        error = EngineError(code: "other", message: message)
+    }
+}
