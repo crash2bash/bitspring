@@ -185,3 +185,39 @@ hifi,аудиофил,flac,цап,lossless,alac,usb,эквалайзер,кро�
 ```
 
 Описание и рекламный текст переводятся с английских, когда английская версия утверждена.
+
+## Building and uploading
+
+Signing material lives outside the repo: the Apple Distribution and Mac Installer Distribution
+certificates are in `~/Library/Keychains/bitspring-signing.keychain-db` (its password is in the
+login keychain, service `bitspring-signing-keychain`), the Mac App Store profile is
+`~/.appstore/bitspring_mas.provisionprofile`, the API key is in `~/.appstore/`.
+
+iPhone (from apps/desktop; Xcode signs in the cloud with the team's distribution certificate):
+
+```
+APPLE_DEVELOPMENT_TEAM=ZYVJ4SQ3GZ npx tauri ios build --ci --export-method app-store-connect
+git checkout -- src-tauri/gen/apple/hifi-desktop.xcodeproj   # the build writes the team into it
+```
+
+Mac (from apps/desktop; unlock the signing keychain first):
+
+```
+security unlock-keychain -p "$(security find-generic-password -s bitspring-signing-keychain -a bitspring -w)" ~/Library/Keychains/bitspring-signing.keychain-db
+npx tauri build --ci --target universal-apple-darwin --bundles app --config src-tauri/tauri.appstore.conf.json \
+  --config '{"bundle":{"macOS":{"signingIdentity":"Apple Distribution: Oleksandr Hurov (ZYVJ4SQ3GZ)","files":{"embedded.provisionprofile":"'$HOME'/.appstore/bitspring_mas.provisionprofile"}}}}' \
+  -- --no-default-features
+productbuild --component ../../target/universal-apple-darwin/release/bundle/macos/BitSpring.app /Applications \
+  --sign "3rd Party Mac Developer Installer: Oleksandr Hurov (ZYVJ4SQ3GZ)" ../../target/BitSpring-mas.pkg
+```
+
+Upload either one (`-t ios` with the .ipa from src-tauri/gen/apple/build/arm64, `-t macos` with the .pkg):
+
+```
+source ~/.appstore/bitspring.env
+API_PRIVATE_KEYS_DIR=~/.appstore/private_keys xcrun altool --upload-app -f <file> -t macos --apiKey $ASC_KEY_ID --apiIssuer $ASC_ISSUER_ID
+```
+
+Each upload needs a new build number (CFBundleVersion) per platform: a new app version, or
+`--build-number` on the iPhone build. After processing (status VALID), attach the build to the
+version: `node scripts/asc.mjs PATCH /v1/appStoreVersions/<version id>/relationships/build '{"data":{"type":"builds","id":"<build id>"}}'`.
