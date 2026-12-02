@@ -7,6 +7,7 @@
 // - BitSpringModel: what the screens know, without SwiftUI: the core's types, the typed calls,
 //   the player's queue and modes, the UI settings, the translations and the signal readout in
 //   words, and a stand-in core for previews, screenshots and tests.
+// - BitSpringUI: the SwiftUI both apps show (apps/apple/project.yml makes the two app targets).
 
 import PackageDescription
 
@@ -16,6 +17,7 @@ let package = Package(
     products: [
         .library(name: "BitSpringCore", targets: ["BitSpringCore"]),
         .library(name: "BitSpringModel", targets: ["BitSpringModel"]),
+        .library(name: "BitSpringUI", targets: ["BitSpringUI"]),
     ],
     targets: [
         // The C door (crates/apple/include/bitspring.h), as the module BitSpringFFI.
@@ -40,6 +42,12 @@ let package = Package(
             ]
         ),
         .target(name: "BitSpringModel", dependencies: ["BitSpringCore"]),
+        .target(
+            name: "BitSpringUI",
+            dependencies: ["BitSpringModel"],
+            // Barlow and Barlow Semi Condensed (SIL Open Font License, the licences beside them).
+            resources: [.copy("Resources/Fonts")]
+        ),
         .testTarget(name: "BitSpringCoreTests", dependencies: ["BitSpringCore"]),
         .testTarget(name: "BitSpringModelTests", dependencies: ["BitSpringModel"]),
     ],
