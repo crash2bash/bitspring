@@ -75,6 +75,53 @@ public struct PlayerApi: Sendable {
         try await backend.call("set_play_modes", PlayModes(shuffle: shuffle, repeat: `repeat`))
     }
 
+    /// Dropped or picked files and folders as a flat list of audio files: folders walked, in
+    /// path order (an album lands in track order), an album ripped to one file with a CUE sheet
+    /// as its tracks.
+    public func expandPaths(_ paths: [String]) async throws -> [ExpandedFile] {
+        try await backend.call("expand_paths", ["paths": paths])
+    }
+
+    /// iPhone: copies of picked files, moved into the app's own music folder (Documents, which
+    /// is the library there); answers the kept files, in the given order. The files given are
+    /// deleted once copied: pass only copies the app made.
+    public func importFiles(_ paths: [String]) async throws -> [String] {
+        try await backend.call("import_files", ["paths": paths])
+    }
+
+    private struct SetDsp: Encodable {
+        let deviceUid: String
+        let settings: DspSettings
+
+        func encode(to encoder: any Encoder) throws {
+            try settings.encode(to: encoder)
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(deviceUid, forKey: .deviceUid)
+        }
+
+        enum Key: String, CodingKey { case deviceUid }
+    }
+
+    /// The processing of output `deviceUid`: kept for it, and what plays there continues in
+    /// place with it (only if it plays there).
+    public func setDsp(_ deviceUid: String, _ settings: DspSettings) async throws -> DspResult {
+        try await backend.call("set_dsp", SetDsp(deviceUid: deviceUid, settings: settings))
+    }
+
+    /// A network player's own volume (0...100), or nil.
+    public func outputVolume(_ uid: String) async throws -> OutputVolume? {
+        try await backend.call("output_volume", ["uid": uid])
+    }
+
+    private struct SetVolume: Encodable {
+        let uid: String
+        let volume: Int
+    }
+
+    public func setOutputVolume(_ uid: String, _ volume: Int) async throws {
+        try await backend.call("set_output_volume", SetVolume(uid: uid, volume: volume))
+    }
+
     public func marks() async throws -> Marks { try await backend.call("marks") }
 
     private struct MarkFavorite: Encodable {

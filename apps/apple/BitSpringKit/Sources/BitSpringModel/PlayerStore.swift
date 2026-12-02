@@ -76,7 +76,9 @@ public final class PlayerStore {
 
     /// The settings key of output `uid` (see `Device.key`): the list's, else the uid itself.
     public func key(of uid: String) -> String { devices.first { $0.uid == uid }?.key ?? uid }
-    public var dop: Bool { dopDevices.contains(key(of: selected)) }
+    /// The settings key of the output picked.
+    public var selectedKey: String { key(of: selected) }
+    public var dop: Bool { dopDevices.contains(selectedKey) }
 
     /// The output picked, else the system's default.
     public var device: Device? {
@@ -108,13 +110,42 @@ public final class PlayerStore {
         return min(max(p, 0), max(status.duration, 0))
     }
 
+    // MARK: Processing, per output
+
+    /// Each output's processing, by settings key (`dspByDevice`). An output without an entry
+    /// has the defaults.
+    public private(set) var dspByDevice: [String: DspEntry]
+
+    /// The settings of the output with settings key `key`.
+    public func dspOf(_ key: String) -> DspSettings { dspByDevice[key]?.settings ?? .defaults }
+
+    /// What the processing panel shows and edits: the picked output's.
+    public var dsp: DspSettings { dspOf(selectedKey) }
+
+    /// The impulse response loaded for the picked output.
+    public private(set) var ir: IrInfo?
+    /// The filter (and the DSD output) an automatic step left on, until the listener picks one.
+    public private(set) var filterStepped: FilterStepped?
+    public private(set) var dsdStepped: DsdStepped?
+
+    /// The settings of the picked output have been sent to the core since start-up.
+    @ObservationIgnored private var dspPushed = false
+    /// The core's last automatic steps taken over (their seq).
+    @ObservationIgnored private var stepSeen: Int64?
+    @ObservationIgnored private var dsdStepSeen: Int64?
+    /// The one set of processing settings of earlier versions (`dsp`), until it becomes the
+    /// picked output's: once, when the device list is in and the picked output is in it.
+    @ObservationIgnored private var legacyDsp: DspSettings?
+
     public let marks: MarksStore
+    public let platform: Platform
     @ObservationIgnored private let api: PlayerApi
     @ObservationIgnored private let settings: UiSettings
 
-    public init(api: PlayerApi, settings: UiSettings) {
+    public init(api: PlayerApi, settings: UiSettings, platform: Platform = .current) {
         self.api = api
         self.settings = settings
+        self.platform = platform
         self.marks = MarksStore(api: api)
         shuffle = settings.bool("shuffle", false)
         repeatMode = settings.choice("repeat", repeatModes, "off")
@@ -128,6 +159,20 @@ public final class PlayerStore {
         lastSelected = device
         lastDop = dopDevices.contains(device)
         lastDopDevice = device
+        dspByDevice = settings.decoded("dspByDevice", as: [String: DspEntry].self) ?? [:]
+        // An update from a version with one set of settings for every output (`dsp`): they
+        // belong to the output that was picked when they were made, connected now or not (a DAC
+        // unplugged at the first start after the update must not lose them to the speakers
+        // picked in its place). Settings nobody ever changed are nobody's. (On Android the
+        // saved uid says nothing after a replug: there they wait for the device list.)
+        if settings["dspByDevice"] == nil, let legacy = settings.decoded("dsp", as: DspSettings.self), legacy != .defaults {
+            if !device.isEmpty && !device.hasPrefix("android:") {
+                dspByDevice[device] = DspEntry(name: device, settings: legacy)
+                settings.put("dspByDevice", encoding: dspByDevice)
+            } else {
+                legacyDsp = legacy
+            }
+        }
     }
 
     // MARK: Start-up
@@ -144,8 +189,10 @@ public final class PlayerStore {
         labels.merge(more) { _, new in new }
     }
 
-    /// What the page did once, at its start: the outputs, fades and crossfade, the marks, the
-    /// play modes, and from then on the core's events. Returns when the first answers are in.
+    /// What the page did once, at its start: the outputs and the picked one's processing (with
+    /// a step down the core took while no screen saw it), fades and crossfade, the marks, the
+    /// play modes, and from then on the core's events. Returns when the first answers are in
+    /// and the processing is sent: from then on a track can be played.
     @discardableResult
     public func load() -> Task<Void, Never> {
         if !settings.bool("fades", true) { quietly { try await $0.setFades(false) } }
@@ -172,9 +219,16 @@ public final class PlayerStore {
             }
         }
         return Task {
-            async let devices: Void = refreshDevices()
             async let marks: Void = marks.load()
-            _ = await (devices, marks)
+            // The devices first, so the picked output and whose settings to send are known.
+            await refreshDevices()
+            if let s = try? await api.status() {
+                adoptFilterStep(s.filterStep)
+                adoptDsdStep(s.dsdStep)
+            }
+            await applyDsp(dsp)
+            dspPushed = true
+            await marks
             try? await catchUp()
         }
     }
@@ -274,7 +328,15 @@ public final class PlayerStore {
         Task {
             // The core moved on to the next track (or stopped at one it couldn't play). (A
             // failure is asked again at the next turn.)
-            try? await catchUp()
+            if (try? await catchUp()) != nil {
+                // iPhone: the output route changed (a DAC unplugged): pick up the new one; the
+                // switch of output then restarts the track there, paused.
+                let outputError = status.error
+                if platform == .iPhone, outputError != nil, outputError != lastOutputError {
+                    await refreshDevices()
+                }
+                lastOutputError = outputError
+            }
             polling = false
             if pollAgain {
                 pollAgain = false
@@ -289,6 +351,8 @@ public final class PlayerStore {
         }
     }
 
+    @ObservationIgnored private var lastOutputError: EngineError?
+
     /// The state now, before acting on it (tests, the remote with no screen up).
     public func refresh() async {
         try? await catchUp()
@@ -299,6 +363,8 @@ public final class PlayerStore {
         let s = try await api.status()
         status = s
         statusAt = .now
+        adoptFilterStep(s.filterStep)
+        adoptDsdStep(s.dsdStep)
         guard s.nowRev != knownRev, !loading else { return }
         knownRev = s.nowRev
         showNow(try await api.nowPlaying())
@@ -309,6 +375,10 @@ public final class PlayerStore {
     private func showNow(_ next: NowPlaying?) {
         let had = now != nil
         now = next
+        // The track's own title from its tags, for its queue row from now on.
+        if let next, !next.title.isEmpty, labels[next.path] != next.title {
+            labels[next.path] = next.title
+        }
         // Nothing loaded any more: the picker goes back to the list's rate, so read the list
         // again (the output stays at what the last track set).
         if had && next == nil { Task { await refreshDevices() } }
@@ -379,6 +449,65 @@ public final class PlayerStore {
         let first = q.paths.count
         setQueue(q.appending(paths))
         if !status.active || status.finished { await playIndexNow(first) }
+    }
+
+    // MARK: Opening files
+
+    /// Dropped or picked files and folders (+page.svelte's `addPaths`): folders walked, the
+    /// audio files in them added to the queue, which starts playing if nothing plays.
+    @discardableResult
+    public func addPaths(_ paths: [String]) -> Task<Void, Never> {
+        Task { await addPathsNow(paths, play: false) }
+    }
+
+    /// The same, but the queue becomes these files and plays from the first (`-open`).
+    @discardableResult
+    public func openPaths(_ paths: [String]) -> Task<Void, Never> {
+        Task { await addPathsNow(paths, play: true) }
+    }
+
+    private func addPathsNow(_ paths: [String], play: Bool) async {
+        guard !paths.isEmpty else { return }
+        let expanded: [ExpandedFile]
+        do {
+            expanded = try await api.expandPaths(paths)
+        } catch {
+            self.error = UiError(key: "err.addFiles", cause: engineError(error))
+            return
+        }
+        guard !expanded.isEmpty else {
+            error = UiError(key: "err.noAudio", cause: EngineError(code: "other"))
+            return
+        }
+        // Tracks of an album ripped to one file get their names from its CUE sheet.
+        remember(labels: Dictionary(expanded.compactMap { f in f.title.map { (f.path, $0) } }) { _, new in new })
+        let files = expanded.map(\.path)
+        if play {
+            await playPathsNow(files, start: 0)
+        } else {
+            await enqueueNow(files)
+        }
+    }
+
+    /// iPhone: files picked in the Files app, as copies the app made (`importing`): kept in the
+    /// app's own music folder (`import_files`, which deletes the copies given), then added as
+    /// any other files. `copies` are the copies' paths.
+    @discardableResult
+    public func importFiles(_ copies: [String]) -> Task<Void, Never> {
+        Task {
+            guard !copies.isEmpty else { return }
+            do {
+                let kept = try await api.importFiles(copies)
+                await addPathsNow(kept, play: false)
+            } catch {
+                self.error = UiError(key: "err.addFiles", cause: engineError(error))
+            }
+        }
+    }
+
+    /// The app could not read what it was handed (a picked file it couldn't copy).
+    public func failedToAdd(_ message: String) {
+        error = UiError(key: "err.addFiles", cause: EngineError(code: "other", message: message))
     }
 
     public func remove(at i: Int) {
@@ -527,6 +656,24 @@ public final class PlayerStore {
                     selectOutput(fallback)
                 }
             }
+            // An update from a version with one set of settings, where they couldn't be given
+            // to an output at once: they become the picked output's (sent at once if the
+            // start-up has sent the picked output's settings already).
+            if let legacy = legacyDsp, devices.contains(where: { $0.uid == selected }) {
+                storeDsp(selectedKey, legacy)
+                if dspPushed { await applyDsp(dspOf(selectedKey)) }
+            }
+            // Settings kept for an output take its name as the list has it now (they may have
+            // been stored while it was away, or it was renamed).
+            var renamed = false
+            for d in devices {
+                if var e = dspByDevice[d.key], e.name != d.name {
+                    e.name = d.name
+                    dspByDevice[d.key] = e
+                    renamed = true
+                }
+            }
+            if renamed { settings.put("dspByDevice", encoding: dspByDevice) }
         } catch {
             self.error = UiError(key: "err.devices", cause: engineError(error))
         }
@@ -543,6 +690,24 @@ public final class PlayerStore {
         guard on != exclusive else { return }
         exclusive = on
         outputChanged()
+    }
+
+    /// DoP for the picked output, by its settings key (on Android the uid changes each time
+    /// the DAC is plugged in, the key doesn't).
+    public func setDop(_ on: Bool) {
+        guard let key = device?.key else { return }
+        let rest = dopDevices.filter { $0 != key }
+        dopDevices = on ? rest + [key] : rest
+        dopChanged()
+    }
+
+    /// The output's own volume, when it has one (a network player); nil: none.
+    public func outputVolume(_ uid: String) async -> OutputVolume? {
+        (try? await api.outputVolume(uid)) ?? nil
+    }
+
+    public func setOutputVolume(_ uid: String, _ volume: Int) {
+        quietly { try await $0.setOutputVolume(uid, volume) }
     }
 
     private func selectOutput(_ uid: String) {
@@ -564,30 +729,130 @@ public final class PlayerStore {
         let key = "\(selected)|\(exclusive)"
         guard key != lastOutput else { return }
         lastOutput = key
+        let moved = selected != lastSelected
         lastSelected = selected
+        let uid = selected
+        Task { await switchOutput(uid, moved: moved) }
+    }
+
+    /// Another output (`moved`) or access mode: on another output, its own processing goes in
+    /// first (the old output plays on meanwhile, untouched); then the track continues there.
+    private func switchOutput(_ uid: String, moved: Bool) async {
         switches += 1
         let mine = switches
-        Task {
-            // Same position, same pause state: switching outputs while paused stays paused.
-            guard mine == switches, status.active, q.index >= 0 else { return }
-            await playIndexNow(q.index, startAt: position(), paused: status.paused)
+        if moved {
+            filterStepped = nil
+            dsdStepped = nil
+            await applyDsp(dspOf(key(of: uid)), uid: uid)
+            guard mine == switches else { return }
         }
+        // Same position, same pause state: switching outputs while paused stays paused.
+        guard mine == switches, status.active, q.index >= 0 else { return }
+        await playIndexNow(q.index, startAt: position(), paused: status.paused)
     }
 
     @ObservationIgnored private var lastDop: Bool
     @ObservationIgnored private var lastDopDevice: String
 
-    /// DoP switched for the current device: only a DSD track needs to restart. Not on a switch
-    /// of output, which restarts the track itself.
+    /// DoP switched for the current device: only a DSD track needs to restart, or any track
+    /// while DSD output is chosen (it goes as DoP too). Not on a switch of output, which
+    /// restarts the track itself once that output's settings are in.
     private func dopChanged() {
         settings.put("dopDevices", dopDevices)
         let sameDevice = selected == lastDopDevice
         lastDopDevice = selected
         guard dop != lastDop else { return }
         lastDop = dop
-        if sameDevice && status.active && q.index >= 0 && now?.signal.dsdRate != nil {
+        if sameDevice && status.active && q.index >= 0 && (now?.signal.dsdRate != nil || dsp.dsdOut != nil) {
             let (i, at, paused) = (q.index, position(), status.paused)
             Task { await playIndexNow(i, startAt: at, paused: paused) }
+        }
+    }
+
+    // MARK: Processing
+
+    /// Keep `next` as the output `key`'s own.
+    private func storeDsp(_ key: String, _ next: DspSettings) {
+        let name = devices.first { $0.key == key }?.name ?? dspByDevice[key]?.name ?? key
+        dspByDevice[key] = DspEntry(name: name, settings: next)
+        // Settings of their own now: the earlier versions' must not land on top of them.
+        legacyDsp = nil
+        settings.put("dspByDevice", encoding: dspByDevice)
+    }
+
+    /// Apply processing settings to output `uid` (the picked one unless said) and keep them as
+    /// its own; a track playing there continues in place with the new chain.
+    public func applyDsp(_ next: DspSettings, uid: String? = nil) async {
+        let uid = uid ?? selected
+        // No output at all: nothing to apply them to.
+        guard !uid.isEmpty else { return }
+        let key = key(of: uid)
+        let before = dspOf(key)
+        if key == selectedKey {
+            if next.upsampleFilter != before.upsampleFilter || next.upsampleTaps != before.upsampleTaps { filterStepped = nil }
+            if next.dsdOut != before.dsdOut || next.dsdOrder != before.dsdOrder { dsdStepped = nil }
+        }
+        do {
+            let res = try await api.setDsp(uid, next)
+            // An output that has only ever had the defaults gets no entry: nothing to copy from it.
+            if dspByDevice[key] != nil || next != .defaults { storeDsp(key, next) }
+            // The impulse response shown is the picked output's (it may have changed meanwhile).
+            if selectedKey == key { ir = res.convolution }
+            if let signal = res.signal, var n = now {
+                n.signal = signal
+                now = n
+            }
+            if error?.key == "err.dsp" { error = nil }
+        } catch {
+            self.error = UiError(key: "err.dsp", cause: engineError(error))
+            // An unreadable impulse response shouldn't take the rest of the settings down with it.
+            if next.convolution != nil && next.convolution != before.convolution { return }
+            if next.convolution != nil {
+                var without = next
+                without.convolution = nil
+                await applyDsp(without, uid: uid)
+            }
+        }
+    }
+
+    /// The processor couldn't keep up and the core moved to a cheaper upsampling filter, already
+    /// playing: take it into the settings of the output it played on, as they are kept (not sent
+    /// back: nothing to restart). The panel says why only if that output is the picked one.
+    private func adoptFilterStep(_ step: FilterStep?) {
+        guard let step, step.seq != stepSeen else { return }
+        stepSeen = step.seq
+        var next = dspOf(step.deviceKey)
+        next.upsampleFilter = step.filter
+        if step.taps == 1_048_576 || step.taps == 65536 { next.upsampleTaps = step.taps! }
+        storeDsp(step.deviceKey, next)
+        if step.deviceKey == selectedKey { filterStepped = FilterStepped(filter: step.filter, taps: step.taps) }
+        followSignal()
+    }
+
+    /// The same for the DSD output: the core went to a lower rate, the 5th-order modulator, or
+    /// PCM, already playing.
+    private func adoptDsdStep(_ step: DsdStep?) {
+        guard let step, step.seq != dsdStepSeen else { return }
+        dsdStepSeen = step.seq
+        var next = dspOf(step.deviceKey)
+        // A lower rate keeps the modulator, so a change of order means the order was the step.
+        // What played before tells it (with the setting for a step taken while no screen saw it).
+        let before = now?.signal.dsdOutOrder ?? next.dsdOrder
+        let kind = step.dsdOut == nil ? "off" : step.order != nil && step.order != before ? "order" : "rate"
+        let dsdOut = step.dsdOut.flatMap { [64, 128, 256].contains($0) ? $0 : nil }
+        next.dsdOut = dsdOut
+        if step.order == 5 || step.order == 7 { next.dsdOrder = step.order! }
+        storeDsp(step.deviceKey, next)
+        if step.deviceKey == selectedKey { dsdStepped = DsdStepped(dsdOut: dsdOut, order: step.order, kind: kind) }
+        followSignal()
+    }
+
+    /// The track restarted with a step's settings: show its new signal path.
+    private func followSignal() {
+        Task {
+            guard let n = (try? await api.nowPlaying()) ?? nil, var cur = now, n.path == cur.path else { return }
+            cur.signal = n.signal
+            now = cur
         }
     }
 

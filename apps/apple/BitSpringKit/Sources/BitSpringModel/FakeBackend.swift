@@ -49,6 +49,11 @@ public final class FakeBackend: Backend {
         var error: EngineError?
         var advanceError: AdvanceError?
         var random = SeededRandom(seed: 7)
+        var filterStep: FilterStep?
+        var dsdStep: DsdStep?
+        /// What the screens asked for, for tests: `play_file` calls, `set_dsp` calls in order.
+        var playFiles = 0
+        var dspSent: [(uid: String, settings: DspSettings)] = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -143,6 +148,20 @@ public final class FakeBackend: Backend {
         state = OSAllocatedUnfairLock(initialState: s)
     }
 
+    /// How many tracks the screens started themselves (`play_file`), for tests.
+    public var playFileCalls: Int { state.withLock { $0.playFiles } }
+
+    /// Every `set_dsp` so far, in order: the output's uid and the settings, for tests.
+    public var dspSent: [(uid: String, settings: DspSettings)] { state.withLock { $0.dspSent } }
+
+    /// The core stepping down by itself (the processor couldn't keep up), for tests.
+    public func stepDown(filter: FilterStep? = nil, dsd: DsdStep? = nil) {
+        state.withLock {
+            if let filter { $0.filterStep = filter }
+            if let dsd { $0.dsdStep = dsd }
+        }
+    }
+
     public var events: AsyncStream<CoreEvent> {
         // The stand-in announces nothing by itself: the screens poll it.
         AsyncStream { _ in }
@@ -171,8 +190,16 @@ public final class FakeBackend: Backend {
         s.since = .now
     }
 
+    /// The track at `path`: one of the album's, else a file of 4 seconds (a file opened in a
+    /// test), named after itself.
+    private func track(_ path: String) -> Track {
+        if let t = tracks.first(where: { $0.path == path }) { return t }
+        let name = URL(filePath: path).deletingPathExtension().lastPathComponent
+        return Track(path: path, title: name, duration: 4, signal: tracks[0].signal)
+    }
+
     private func start(_ i: Int, at: Double, paused: Bool, _ s: inout State) {
-        let t = tracks.first { $0.path == s.queue[i] } ?? tracks[0]
+        let t = track(s.queue[i])
         s.rev += 1
         s.index = i
         s.now = Self.nowPlaying(t, device: devices[0], rev: s.rev)
@@ -207,6 +234,8 @@ public final class FakeBackend: Backend {
         st.nowRev = s.rev
         st.error = s.error
         st.advanceError = s.advanceError
+        st.filterStep = s.filterStep
+        st.dsdStep = s.dsdStep
         return st
     }
 
@@ -251,6 +280,9 @@ public final class FakeBackend: Backend {
                 throw CoreError.other("not in the queue: \(path)")
             }
             guard s.queue.indices.contains(i) else { throw CoreError.other("not in the queue: \(path)") }
+            s.playFiles += 1
+            // A file that isn't audio: the decoder's refusal.
+            if path.lowercased().contains("broken") { throw CoreError.other("unsupported feature: core (probe): no suitable format reader found") }
             var at = 0.0
             if case .number(let n) = args["startAt"] { at = n }
             var paused = false
@@ -292,10 +324,20 @@ public final class FakeBackend: Backend {
             }
             s.marks.rev += 1
             return try json.encode(s.marks.rev)
-        // Taken and forgotten: the stand-in has no processing, no library, no output volume.
         case "set_dsp":
+            let json = try JSONEncoder().encode(args)
+            let settings = try JSONDecoder().decode(DspSettings.self, from: json)
+            if case .string(let uid) = args["deviceUid"] { s.dspSent.append((uid, settings)) }
             return Data(#"{"signal":null,"convolution":null}"#.utf8)
-        case "set_fades", "set_crossfade", "output_volume", "cover_path":
+        case "expand_paths":
+            guard case .array(let items) = args["paths"] else { throw CoreError.other("expand_paths: arguments") }
+            let paths = items.compactMap { if case .string(let p) = $0 { p } else { nil } }
+            return try json.encode(Self.expand(paths))
+        case "import_files":
+            // (Kept where they are: the stand-in has no music folder.)
+            return try json.encode(args["paths"] ?? .array([]))
+        // Taken and forgotten: the stand-in has no library and no output volume.
+        case "set_fades", "set_crossfade", "output_volume", "set_output_volume", "cover_path":
             return Data("null".utf8)
         case "library_status":
             return Data(#"{"folders":[],"skipped":[],"fixed":[],"scanning":null,"albums":0,"tracks":0,"failed":0,"revision":0}"#.utf8)
@@ -304,6 +346,35 @@ public final class FakeBackend: Backend {
         default:
             throw CoreError.other("\(command): not in the stand-in backend")
         }
+    }
+
+    /// `expand_paths` as the core does it: folders walked in path order (hidden ones left out),
+    /// audio files kept by their extension.
+    static func expand(_ paths: [String]) -> [ExpandedFile] {
+        let fm = FileManager.default
+        func isAudio(_ p: String) -> Bool { audioExtensions.contains(URL(filePath: p).pathExtension.lowercased()) }
+        func walk(_ dir: String, _ out: inout [String]) {
+            guard let names = try? fm.contentsOfDirectory(atPath: dir) else { return }
+            for name in names.sorted() where !name.hasPrefix(".") {
+                let p = (dir as NSString).appendingPathComponent(name)
+                var isDir: ObjCBool = false
+                if fm.fileExists(atPath: p, isDirectory: &isDir), isDir.boolValue {
+                    walk(p, &out)
+                } else if isAudio(p) {
+                    out.append(p)
+                }
+            }
+        }
+        var out: [String] = []
+        for p in paths {
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: p, isDirectory: &isDir), isDir.boolValue {
+                walk(p, &out)
+            } else if isAudio(p) {
+                out.append(p)
+            }
+        }
+        return out.map { ExpandedFile(path: $0) }
     }
 
     /// The album's artwork: a pale light low in a deep blue square (player-looks.html's

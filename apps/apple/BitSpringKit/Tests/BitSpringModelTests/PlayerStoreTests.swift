@@ -133,7 +133,7 @@ func makeStore(_ scene: DemoScene = .bitPerfect, settings: UiSettings = UiSettin
         #expect(store.now == nil)
         #expect(store.signal == .none)
         #expect(!store.canMark)
-        store.adoptQueue(FakeBackend(scene: .bitPerfect).sampleQueue, at: -1)
+        store.adoptQueue(FakeBackend(scene: .bitPerfect, platform: .iPhone).sampleQueue, at: -1)
         await store.togglePause().value
         #expect(store.now?.title == "I. Allegro")
         _ = backend

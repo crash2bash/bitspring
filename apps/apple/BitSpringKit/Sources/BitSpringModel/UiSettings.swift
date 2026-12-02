@@ -116,6 +116,21 @@ public final class UiSettings {
     public func put(_ key: String, _ value: Double) { self[key] = .number(value) }
     public func put(_ key: String, _ value: [String]) { self[key] = .array(value.map(JSONValue.string)) }
 
+    /// The value under `key` read as `T` (a structure the web UI keeps as JSON: `dspByDevice`),
+    /// or nil when there is none or it doesn't read as one.
+    public func decoded<T: Decodable>(_ key: String, as type: T.Type = T.self) -> T? {
+        guard let value = values[key], let data = try? JSONEncoder().encode(value) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// Keep `value` under `key` as the JSON it encodes to.
+    public func put<T: Encodable>(_ key: String, encoding value: T) {
+        guard let data = try? JSONEncoder().encode(value),
+              let json = try? JSONDecoder().decode(JSONValue.self, from: data)
+        else { return }
+        self[key] = json
+    }
+
     private func save() {
         guard let file else { return }
         let snapshot = values
