@@ -471,8 +471,44 @@ pub fn playlist_add(app: AppHandle, store: State<'_, Playlists>, lib: State<'_, 
         if p.smart.is_some() {
             return Err(UserError::PlaylistNotFound);
         }
-        p.entries.extend(entries);
-        p.updated = now();
+        let added = without_repeats(&p.entries, entries);
+        if !added.is_empty() {
+            p.entries.extend(added);
+            p.updated = now();
+        }
+        Ok(summary(p))
+    })?
+}
+
+/// `new` less what `have` holds already, and less repeats within itself: a track is in a
+/// playlist once (an album added again adds only its missing tracks). Entries that were not
+/// found (no uri) can't be told apart, so they always go in.
+fn without_repeats(have: &[PlaylistEntry], new: Vec<PlaylistEntry>) -> Vec<PlaylistEntry> {
+    let mut seen: std::collections::HashSet<String> = have.iter().filter_map(|e| e.uri.clone()).collect();
+    new.into_iter().filter(|e| e.uri.as_ref().is_none_or(|u| seen.insert(u.clone()))).collect()
+}
+
+/// The playlists (not smart ones) that hold `uri`: by id, for the picker's "already here".
+#[tauri::command]
+pub fn playlists_with(app: AppHandle, store: State<'_, Playlists>, uri: String) -> Vec<String> {
+    store.with(&app, |list| {
+        list.iter().filter(|p| p.smart.is_none() && p.entries.iter().any(|e| e.uri.as_deref() == Some(uri.as_str()))).map(|p| p.id.clone()).collect()
+    })
+}
+
+/// Takes `uri` out of a playlist (every time it is there).
+#[tauri::command]
+pub fn playlist_remove_uri(app: AppHandle, store: State<'_, Playlists>, id: String, uri: String) -> Result<Summary, UserError> {
+    store.change(&app, |list| {
+        let p = list.iter_mut().find(|p| p.id == id).ok_or(UserError::PlaylistNotFound)?;
+        if p.smart.is_some() {
+            return Err(UserError::PlaylistNotFound);
+        }
+        let before = p.entries.len();
+        p.entries.retain(|e| e.uri.as_deref() != Some(uri.as_str()));
+        if p.entries.len() != before {
+            p.updated = now();
+        }
         Ok(summary(p))
     })?
 }
@@ -556,6 +592,15 @@ pub fn playlist_export(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_track_goes_into_a_playlist_once() {
+        let e = |uri: Option<&str>, title: &str| PlaylistEntry { uri: uri.map(String::from), title: title.into(), ..Default::default() };
+        let have = vec![e(Some("/m/a.flac"), "A"), e(None, "Lost")];
+        let added = without_repeats(&have, vec![e(Some("/m/a.flac"), "A"), e(Some("/m/b.flac"), "B"), e(Some("/m/b.flac"), "B"), e(None, "Lost")]);
+        let titles: Vec<&str> = added.iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(titles, ["B", "Lost"], "A is there already, B once, an unfound entry can't be matched");
+    }
 
     /// Skipping a folder takes its tracks out of the library, not out of playlists: an entry
     /// is a file path with its own title, and plays as long as the file is there.

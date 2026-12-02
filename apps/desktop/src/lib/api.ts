@@ -846,7 +846,11 @@ export const api = {
   playlistCreate: (name: string, entries: PlaylistEntry[], smart: SmartRules | null = null) => call<PlaylistSummary>("playlist_create", { name, entries, smart }),
   playlistUpdate: (id: string, name: string | null, entries: PlaylistEntry[] | null, smart: SmartRules | null = null) =>
     call<PlaylistSummary>("playlist_update", { id, name, entries, smart }),
+  /** Adds what the playlist doesn't hold yet (a track is in a playlist once). */
   playlistAdd: (id: string, entries: PlaylistEntry[]) => call<PlaylistSummary>("playlist_add", { id, entries }),
+  /** Ids of the playlists that hold this file or stream (not smart ones). */
+  playlistsWith: (uri: string) => call<string[]>("playlists_with", { uri }),
+  playlistRemoveUri: (id: string, uri: string) => call<PlaylistSummary>("playlist_remove_uri", { id, uri }),
   playlistDelete: (id: string) => call<void>("playlist_delete", { id }),
   playlistImportFile: (path: string) => call<Imported[]>("playlist_import_file", { path }),
   playlistImportText: (text: string, name: string) => call<Imported[]>("playlist_import_text", { text, name }),

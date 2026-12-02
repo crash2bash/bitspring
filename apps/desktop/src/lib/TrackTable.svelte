@@ -10,6 +10,7 @@
   import Heart from "./Heart.svelte";
   import Stars from "./Stars.svelte";
   import { markable, marks, setFavorite, setRating } from "./marks.svelte";
+  import { swipe, swipeBusy, type SwipeOptions, type SwipeSide } from "./swipe";
 
   let {
     tracks,
@@ -24,6 +25,7 @@
     marker,
     dimmed,
     dynamics = {},
+    swipeLeft,
   }: {
     tracks: LibTrack[];
     currentPath?: string | null;
@@ -39,6 +41,9 @@
     actions?: Snippet<[LibTrack, number]>;
     /** Something small after each title (the quality check's badge). */
     marker?: Snippet<[LibTrack]>;
+    /** On a touch screen, what swiping a row to the left does (a playlist); swiping right is
+     *  always the heart. Given, a phone shows no heart or row buttons: the swipes are them. */
+    swipeLeft?: (t: LibTrack) => SwipeSide | null;
     /** Rows that can't be played (missing files): shown greyed, not playable. */
     dimmed?: (t: LibTrack) => boolean;
     /** What was measured of the tracks' dynamics, by path (for the "dr" column). */
@@ -151,6 +156,25 @@
   /** A touch screen has no double-click: one tap on a row plays it. */
   const touch = typeof window !== "undefined" && window.matchMedia("(hover: none)").matches;
 
+  /** A row's swipes: right for the heart, left for what the caller gave. */
+  function swipesOf(tr: LibTrack): SwipeOptions {
+    if (!touch) return {};
+    const on = marks.fav(tr.path);
+    return {
+      right: markable(tr.path) ? { label: t(on ? "swipe.unfav" : "swipe.fav"), icon: on ? "heart-off" : "heart", tone: "on", run: () => setFavorite(tr.path, !on) } : null,
+      left: swipeLeft?.(tr) ?? null,
+    };
+  }
+
+  /** The tap (or double-click) was on something of the row's own to press or type in: a
+   *  button, a field, the "Add to playlist" panel that opens inside the row. It is that thing's,
+   *  not a "play this row" (on a phone, adding the playing track to a new playlist started it
+   *  over: the panel's buttons reached the row). */
+  function inControl(e: Event): boolean {
+    const el = e.target instanceof Element ? e.target : null;
+    return !!el?.closest("button, a, input, select, textarea, label, [role=dialog], [role=menu], [role=slider]");
+  }
+
   function sortBy(k: SortKey) {
     if (!sortable) return;
     if (sortKey === k) sortAsc = !sortAsc;
@@ -162,7 +186,7 @@
   }
 </script>
 
-<table class="tracks" aria-rowcount={windowed ? sorted.length + 1 : undefined}>
+<table class="tracks" class:swipes={touch && !!swipeLeft} aria-rowcount={windowed ? sorted.length + 1 : undefined}>
   <thead>
     <tr>
       {#each shownColumns as c (c)}
@@ -193,7 +217,7 @@
     {#each drawn as tr, k (tr.path + (from + k))}
       {@const i = from + k}
       {@const off = dimmed?.(tr) ?? false}
-      <tr class:current={tr.path === currentPath} class:off aria-rowindex={windowed ? i + 2 : undefined} ondblclick={() => !off && onplay(sorted, i)} onclick={() => touch && !off && onplay(sorted, i)}>
+      <tr use:swipe={swipesOf(tr)} class:current={tr.path === currentPath} class:off aria-rowindex={windowed ? i + 2 : undefined} ondblclick={(e) => !off && !inControl(e) && onplay(sorted, i)} onclick={(e) => touch && !off && !inControl(e) && !swipeBusy(e.currentTarget) && onplay(sorted, i)}>
         {#each shownColumns as c (c)}
           <td class={c}>
             {#if c === "number"}
@@ -497,6 +521,16 @@
     }
     .number {
       width: 30px;
+    }
+    /* as tall as a playlist's rows (64px; it was 42): a row a finger can take hold of to swipe */
+    .swipes td {
+      padding-block: 22px;
+    }
+    /* swiped instead: right for the heart, left for a playlist */
+    .swipes .fav,
+    .swipes .rating,
+    .swipes .actions {
+      display: none;
     }
     .duration {
       width: 48px;

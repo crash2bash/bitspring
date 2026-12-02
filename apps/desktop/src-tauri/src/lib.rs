@@ -2078,6 +2078,8 @@ pub fn run() {
             playlists::playlist_create,
             playlists::playlist_update,
             playlists::playlist_add,
+            playlists::playlists_with,
+            playlists::playlist_remove_uri,
             playlists::playlist_delete,
             playlists::playlist_import_file,
             playlists::playlist_import_text,

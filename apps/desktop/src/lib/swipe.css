@@ -1,0 +1,121 @@
+/* A track row swiped sideways (swipe.ts), as iOS lists do it: the cells move with the finger and
+   the gap they leave holds the action. A short swipe leaves it open to tap; a long one acts on
+   letting go. The action is a rounded tile inset in the gap, tinted while it is only offered and
+   filled once letting go would act. Colours keep theme.css's rule (brass and violet mean the
+   signal and nothing else): the heart and a playlist porcelain on slate, taking out red. */
+
+.swipe-row > * {
+  /* (on the cells: touch-action does nothing on a table row itself) */
+  touch-action: pan-y;
+}
+/* a list whose rows swipe paints inside itself: the cells moved aside don't widen the page
+   (it could be scrolled sideways mid-swipe) */
+:is(table, ol, ul):has(> * > .swipe-row, > .swipe-row) {
+  contain: paint;
+}
+.swipe-row.swipe-active > * {
+  transform: translateX(var(--swipe-dx, 0));
+}
+.swipe-row.swipe-settling > * {
+  transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* the gap: transparent, the page shows through around the tile */
+.swipe-strip {
+  position: fixed;
+  z-index: 60;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: hidden;
+  font: inherit;
+  color: var(--porcelain);
+  -webkit-tap-highlight-color: transparent;
+}
+.swipe-strip.settling {
+  transition: width 240ms cubic-bezier(0.2, 0.8, 0.2, 1), left 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.swipe-strip .cap {
+  position: absolute;
+  inset: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding-inline: 10px;
+  border-radius: 14px;
+  background: rgba(232, 237, 234, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(232, 237, 234, 0.12);
+  /* fades in as the gap opens: a sliver of a tile looks like a glitch */
+  opacity: var(--swipe-show, 1);
+  transition: background-color 160ms, color 160ms, box-shadow 160ms;
+}
+.swipe-strip[data-tone="danger"] {
+  color: var(--alarm);
+}
+.swipe-strip[data-tone="danger"] .cap {
+  background: rgba(229, 98, 94, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(229, 98, 94, 0.3);
+}
+/* a long swipe: the tile fills */
+.swipe-strip.full .cap {
+  background: var(--porcelain);
+  box-shadow: none;
+  color: var(--ink);
+}
+.swipe-strip.full[data-tone="danger"] .cap {
+  background: var(--alarm);
+}
+.swipe-strip i {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  background: currentColor;
+  -webkit-mask: var(--swipe-icon) center / contain no-repeat;
+  mask: var(--swipe-icon) center / contain no-repeat;
+  transition: transform 160ms;
+}
+.swipe-strip.full i {
+  transform: scale(1.12);
+}
+.swipe-strip .cap span {
+  max-width: 100%;
+  font-size: var(--t-xs);
+  font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.swipe-strip.full .cap {
+  color: var(--ink);
+}
+/* a short row (a track list on a phone): the icon beside the words, not over them */
+.swipe-strip.low .cap {
+  flex-direction: row;
+  gap: 8px;
+  padding-inline: 12px;
+}
+
+.swipe-strip[data-icon="heart"] {
+  --swipe-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath d='M10.46 18.72L4.06 12.12L4 12.05A4.75 4.75 0 0 1 11 5.69A4.75 4.75 0 0 1 18 12.05L17.94 12.12L11.54 18.72A.75 .75 0 0 1 10.46 18.72Z' fill='black'/%3E%3C/svg%3E");
+}
+.swipe-strip[data-icon="heart-off"] {
+  --swipe-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath d='M10.46 18.72L4.06 12.12L4 12.05A4.75 4.75 0 0 1 11 5.69A4.75 4.75 0 0 1 18 12.05L17.94 12.12L11.54 18.72A.75 .75 0 0 1 10.46 18.72ZM11 17.12L5.17 11.11A3.25 3.25 0 0 1 10.4 7.25A.75 .75 0 0 0 11.6 7.25A3.25 3.25 0 0 1 16.83 11.11Z' fill='black' fill-rule='evenodd'/%3E%3Cpath d='M3.5 3.5l15 15' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+.swipe-strip[data-icon="playlist"] {
+  --swipe-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath d='M3 5.5h11M3 10h11M3 14.5h6.5' stroke='black' stroke-width='1.7' stroke-linecap='round' fill='none'/%3E%3Cpath d='M16.5 12.5v7M13 16h7' stroke='black' stroke-width='1.7' stroke-linecap='round' fill='none'/%3E%3C/svg%3E");
+}
+.swipe-strip[data-icon="remove"] {
+  --swipe-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath d='M4 6.5h14M8.5 6.5V4.8c0-.7.6-1.3 1.3-1.3h2.4c.7 0 1.3.6 1.3 1.3v1.7M6 6.5l.8 11.2c.1.8.7 1.3 1.5 1.3h5.4c.8 0 1.4-.5 1.5-1.3L16 6.5M9.5 10v5.5M12.5 10v5.5' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swipe-row.swipe-settling > *,
+  .swipe-strip.settling,
+  .swipe-strip .cap,
+  .swipe-strip i {
+    transition: none;
+  }
+}

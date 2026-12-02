@@ -13,6 +13,7 @@
   import { SUSPECT, verdictLabel } from "./quality";
   import { remember } from "./labels.svelte";
   import AddToPlaylist from "./AddToPlaylist.svelte";
+  import { playlistSwipe } from "./picker.svelte";
   import Playlists from "./Playlists.svelte";
   import LibraryFolders from "./LibraryFolders.svelte";
   import { folderLabel, folderName, isInside, parentOf } from "./folderPlace";
@@ -804,6 +805,7 @@
           columns={albumTracks.some((tr) => dynamics[tr.path]?.dr != null) ? ["number", "title", "duration", "dr", "format"] : ["number", "title", "duration", "format"]}
           {dynamics}
           onplay={(_, i) => playAlbum(openAlbum!, i)}
+          swipeLeft={(tr) => playlistSwipe(() => entryFromTrack(tr))}
         >
           {#snippet marker(tr)}
             {@const r = quality[tr.path]}
@@ -845,6 +847,7 @@
           bind:sortAsc={trackAsc}
           bind:shown={shownTracks}
           onplay={(list, i) => onplay(list.map((t) => t.path), i)}
+          swipeLeft={(tr) => playlistSwipe(() => entryFromTrack(tr))}
         >
           {#snippet actions(tr)}<AddToPlaylist compact entries={() => [entryFromTrack(tr)]} />{/snippet}
         </TrackTable>

@@ -7,6 +7,7 @@
   import "$lib/theme.css";
   import "$lib/glass.css";
   import "$lib/sheet.css";
+  import "$lib/swipe.css";
   // Applies the saved look to <html> before the first paint.
   import "$lib/look.svelte";
 
