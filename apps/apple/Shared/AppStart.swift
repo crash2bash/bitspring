@@ -55,6 +55,7 @@ enum AppStart {
     static func openAlbum(_ model: AppModel) {
         guard let title = UserDefaults.standard.string(forKey: "album") else { return }
         model.library.show(LibraryGoto(kind: .album, path: "", artist: nil, album: title))
+        model.tab = .library
     }
 
     static func start() -> Started {
