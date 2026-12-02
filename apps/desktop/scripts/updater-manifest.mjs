@@ -5,7 +5,16 @@
 //
 //   node scripts/updater-manifest.mjs --version 0.3.0 --notes notes.md \
 //     --mac-sig <BitSpring.app.tar.gz.sig> --win-sig <BitSpring-windows-setup.exe.sig> \
-//     [--linux-sig <BitSpring-linux.AppImage.sig>] > latest.json
+//     [--linux-sig <BitSpring-linux.AppImage.sig>] [--changed android,mac] > latest.json
+//
+// --changed names the platforms this release changes anything for (mac, windows, linux,
+// android; default: all of them). Every platform's entry carries `changed_in`, the last
+// version that changed it: this one for a platform named, else what the previous release's
+// latest.json said (fetched from the latest release, or --previous <file>). An installed copy
+// already at its `changed_in` isn't offered the update (see src-tauri/src/update_on.rs), so a
+// release that only fixes Android doesn't ask every Mac and PC to update to the same app.
+// Changes in crates/ or the app's own code touch every platform; Kotlin under gen/android, the
+// Android USB driver and the like only Android.
 //
 // Expects these release assets (names are what the URLs below point at):
 //   BitSpring-mac.app.tar.gz   the updater archive of the universal Mac app (bundle/macos/BitSpring.app.tar.gz)
@@ -30,6 +39,30 @@ let notes = args.notes ? readFileSync(args.notes, "utf8") : "";
 const m = notes.match(/\*\*What's new\*\*\s*\n([\s\S]*?)(\n\s*\n|$)/);
 if (m) notes = m[1].trim();
 
+// Which platform keys each --changed name stands for.
+const NAMES = {
+  mac: ["darwin-aarch64", "darwin-x86_64"],
+  windows: ["windows-x86_64"],
+  linux: ["linux-x86_64"],
+  android: ["android-aarch64"],
+};
+const changed = (args.changed ?? Object.keys(NAMES).join(",")).split(",").map((n) => n.trim()).filter(Boolean);
+for (const n of changed) if (!NAMES[n]) throw new Error(`--changed: unknown platform ${n} (${Object.keys(NAMES).join(", ")})`);
+const changedKeys = new Set(changed.flatMap((n) => NAMES[n]));
+let previous = null;
+if (changedKeys.size < Object.values(NAMES).flat().length) {
+  previous = args.previous
+    ? JSON.parse(readFileSync(args.previous, "utf8"))
+    : await fetch("https://github.com/crash2bash/bitspring/releases/latest/download/latest.json").then((r) => {
+        if (!r.ok) throw new Error(`previous latest.json: HTTP ${r.status}`);
+        return r.json();
+      });
+  if (previous.version === args.version) throw new Error("--previous is this very release: give the one before it");
+}
+/** The last version that changed `key`: this one, or the previous release's word for it. */
+const changedIn = (key) =>
+  changedKeys.has(key) || !previous?.platforms?.[key] ? args.version : (previous.platforms[key].changed_in ?? previous.version);
+
 const mac = { signature: sig(args["mac-sig"]), url: `${base}/BitSpring-mac.app.tar.gz` };
 const manifest = {
   version: args.version,
@@ -48,5 +81,8 @@ const manifest = {
 // Linux from 0.18.4 on: the AppImage, signed like the others.
 if (args["linux-sig"]) {
   manifest.platforms["linux-x86_64"] = { signature: sig(args["linux-sig"]), url: `${base}/BitSpring-linux.AppImage` };
+}
+for (const [key, entry] of Object.entries(manifest.platforms)) {
+  manifest.platforms[key] = { ...entry, changed_in: changedIn(key) };
 }
 process.stdout.write(JSON.stringify(manifest, null, 2) + "\n");

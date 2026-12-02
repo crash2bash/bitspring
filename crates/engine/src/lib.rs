@@ -14,6 +14,7 @@ pub mod library;
 pub mod lyrics;
 pub mod lossless;
 pub mod marks;
+mod memory;
 pub mod net;
 pub mod opus;
 pub mod output;

@@ -36,6 +36,7 @@ use crate::dsp::loudness::{Basis, CEILING, Level, LevelMode, LevelSettings, Mete
 use crate::dsp::resample::{self, ResampleQuality, Resampler};
 use crate::dsp::upsample::{FilterKind, FilterSpec};
 use crate::dsp::{Chain, DspSettings, Upsample};
+use crate::memory::Block;
 use crate::UserError;
 
 /// The most audio held per side: longer music is compared over its beginning.
@@ -444,7 +445,7 @@ fn of_filters_within(path: &Path, rate: u32, a: Option<FilterSpec>, b: Option<Fi
     });
     let frames = na.min(nb);
     let (pa, pb) = (cut(pa, frames * ch), cut(pb, frames * ch));
-    let peak = |p: &[Box<[f32]>]| p.iter().flat_map(|c| c.iter()).fold(0f32, |m, v| m.max(v.abs())) as f64;
+    let peak = |p: &[Block<f32>]| p.iter().flat_map(|c| c.iter()).fold(0f32, |m, v| m.max(v.abs())) as f64;
     let top = peak(&pa).max(peak(&pb));
     // Upsampling rebuilds the waveform between the samples, and it can rise above full scale
     // there: both down together, so neither clips and they stay equally loud.
@@ -469,7 +470,7 @@ fn of_filters_within(path: &Path, rate: u32, a: Option<FilterSpec>, b: Option<Fi
         identical,
     };
     // The chunks become the tracks as they are: the two never sit in memory twice.
-    let track = |mut chunks: Vec<Box<[f32]>>| {
+    let track = |mut chunks: Vec<Block<f32>>| {
         if gain != 1.0 {
             chunks.iter_mut().for_each(|c| c.iter_mut().for_each(|s| *s = (*s as f64 * gain) as f32));
         }
@@ -483,20 +484,20 @@ fn of_filters_within(path: &Path, rate: u32, a: Option<FilterSpec>, b: Option<Fi
 /// `audio` through the playback chain for `spec` at `rate`, as the render thread runs it:
 /// blocks of 2048 frames, flush-to-zero, the tail let out to the end, f32 out. The first
 /// `frames` frames (or all there are), in a track's chunks (see [`Track::from_chunks`]).
-fn upsampled(audio: &Audio, rate: u32, spec: Option<FilterSpec>, frames: usize) -> (Vec<Box<[f32]>>, usize) {
+fn upsampled(audio: &Audio, rate: u32, spec: Option<FilterSpec>, frames: usize) -> (Vec<Block<f32>>, usize) {
     let _ftz = crate::fpu::FlushDenormals::on();
     let ch = audio.channels;
     let size = CHUNK_FRAMES * ch;
     let settings = DspSettings { upsample: Upsample::UpTo(rate as f64), upsample_filter: spec, ..Default::default() };
     let mut chain = Chain::new(&settings, None, None, audio.rate, rate, ch);
     let want = frames * ch;
-    let mut chunks: Vec<Box<[f32]>> = Vec::with_capacity(want.div_ceil(size));
+    let mut chunks: Vec<Block<f32>> = Vec::with_capacity(want.div_ceil(size));
     let mut at = 0;
     let mut keep = |out: &[f64]| {
         let mut out = &out[..out.len().min(want - at)];
         while !out.is_empty() {
             if at % size == 0 {
-                chunks.push(vec![0f32; size].into_boxed_slice());
+                chunks.push(Block::zeroed(size));
             }
             let (c, o) = (at / size, at % size);
             let n = (size - o).min(out.len());
@@ -518,7 +519,7 @@ fn upsampled(audio: &Audio, rate: u32, spec: Option<FilterSpec>, frames: usize) 
 }
 
 /// `chunks` holding only the first `len` samples (the rest zero, as a track's last chunk is).
-fn cut(mut chunks: Vec<Box<[f32]>>, len: usize) -> Vec<Box<[f32]>> {
+fn cut(mut chunks: Vec<Block<f32>>, len: usize) -> Vec<Block<f32>> {
     let size = chunks.first().map_or(1, |c| c.len());
     chunks.truncate(len.div_ceil(size));
     let full = chunks.len().saturating_sub(1) * size;

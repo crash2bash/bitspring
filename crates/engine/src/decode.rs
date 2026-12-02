@@ -23,6 +23,7 @@ use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::{MetadataOptions, MetadataRevision, StandardTag, StandardVisualKey};
 
 use crate::cue::Range;
+use crate::memory::Block;
 use crate::dsp::loudness::{Follow, Level, Measured, Meter, Running};
 
 /// Frames per storage chunk. Chunks never move once allocated, so a reader holding a frame
@@ -371,10 +372,11 @@ impl Track {
         let slot = self.chunks.get(ci)?;
         let mut p = slot.load(Ordering::Relaxed);
         if p.is_null() {
+            // Mapped from the system, so the memory goes back to it when the chunk is freed.
             p = if self.dop {
-                Box::into_raw(vec![0u8; CHUNK_FRAMES * self.channels * 2].into_boxed_slice()) as *mut u8
+                Block::<u8>::zeroed(CHUNK_FRAMES * self.channels * 2).into_raw()
             } else {
-                Box::into_raw(vec![0f32; CHUNK_FRAMES * self.channels].into_boxed_slice()) as *mut u8
+                Block::<f32>::zeroed(CHUNK_FRAMES * self.channels).into_raw() as *mut u8
             };
             slot.store(p, Ordering::Release);
         }
@@ -388,12 +390,13 @@ impl Track {
         if p.is_null() {
             return;
         }
-        // SAFETY: allocated in `chunk_for_writing` with exactly this type and length.
+        // SAFETY: a block made in `chunk_for_writing` (or handed to `from_chunks`) with exactly
+        // this type and length.
         unsafe {
             if self.dop {
-                drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, CHUNK_FRAMES * self.channels * 2)));
+                drop(Block::<u8>::from_raw(p, CHUNK_FRAMES * self.channels * 2));
             } else {
-                drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(p as *mut f32, CHUNK_FRAMES * self.channels)));
+                drop(Block::<f32>::from_raw(p as *mut f32, CHUNK_FRAMES * self.channels));
             }
         }
     }
@@ -445,7 +448,7 @@ impl Track {
     /// A finished track of `frames` frames made of `chunks` as they are, without a copy: each
     /// exactly [`CHUNK_FRAMES`] frames long, the last one padded with zeros. For audio built in
     /// memory a chunk at a time (the blind test's upsampled versions, hundreds of MB).
-    pub(crate) fn from_chunks(sample_rate: u32, channels: usize, bits: Option<u32>, chunks: Vec<Box<[f32]>>, frames: usize, meta: TrackMeta) -> Self {
+    pub(crate) fn from_chunks(sample_rate: u32, channels: usize, bits: Option<u32>, chunks: Vec<Block<f32>>, frames: usize, meta: TrackMeta) -> Self {
         let t = Self::new(sample_rate, channels, bits, false, meta, frames);
         assert!(frames <= chunks.len() * CHUNK_FRAMES && chunks.len() <= t.chunks.len());
         let mut peak = 0f32;
@@ -453,7 +456,7 @@ impl Track {
             assert_eq!(c.len(), CHUNK_FRAMES * t.channels);
             peak = c.iter().fold(peak, |m, v| m.max(v.abs()));
             // (Freed in `free_chunk` as the same type and length it was allocated as.)
-            slot.store(Box::into_raw(c) as *mut u8, Ordering::Release);
+            slot.store(c.into_raw() as *mut u8, Ordering::Release);
         }
         t.peak.store(peak.to_bits(), Ordering::Relaxed);
         t.ready.store(frames, Ordering::Release);

@@ -10,6 +10,12 @@
 //! Nothing installs on its own: the app checks, says what is new, and installs when asked —
 //! never in the middle of a record.
 //!
+//! A release need not change every platform (several in a row were Android fixes only), so
+//! each platform's entry in `latest.json` may say `changed_in`: the last version that changed
+//! anything for it. A copy already at that version or newer is not offered the release:
+//! nobody is asked to update to an identical app. Its download still points at the newest
+//! build, so whoever updates later gets everything at once. See `scripts/updater-manifest.mjs`.
+//!
 //! App Store builds (Mac App Store, iPhone) have none of this — see update_off.rs.
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -41,6 +47,24 @@ pub struct UpdateCheck {
 
 fn failed(e: impl std::fmt::Display) -> UserError {
     UserError::UpdateFailed { detail: e.to_string() }
+}
+
+/// "0.10.2" → ([0, 10, 2], true). The flag is "a release": "0.3.0-beta.1" sorts before
+/// "0.3.0", as in semver. Build metadata ("+…") is ignored.
+fn parse(v: &str) -> (Vec<u64>, bool) {
+    let v = v.trim_start_matches('v').split('+').next().unwrap_or("");
+    let (core, pre) = match v.split_once('-') {
+        Some((c, _)) => (c, true),
+        None => (v, false),
+    };
+    (core.split('.').map(|p| p.parse().unwrap_or(0)).collect(), !pre)
+}
+
+/// Does the release in `manifest` change anything for `platform` over version `current`?
+/// Without a `changed_in` (manifests before 0.26.1) every newer release does.
+fn changes_for(manifest: &serde_json::Value, platform: &str, current: &str) -> bool {
+    let changed_in = manifest.get("platforms").and_then(|p| p.get(platform)).and_then(|p| p.get("changed_in")).and_then(|v| v.as_str());
+    changed_in.is_none_or(|v| parse(v) > parse(current))
 }
 
 #[tauri::command]
@@ -85,8 +109,10 @@ mod platform {
     use super::*;
     use tauri_plugin_updater::UpdaterExt;
 
-    pub async fn check(app: &AppHandle, _current: &str) -> Result<Option<UpdateInfo>, UserError> {
+    pub async fn check(app: &AppHandle, current: &str) -> Result<Option<UpdateInfo>, UserError> {
         let update = app.updater().map_err(failed)?.check().await.map_err(failed)?;
+        // Newer, but with nothing new for this platform: not offered (see `changes_for`).
+        let update = update.filter(|u| changes_for(&u.raw_json, &u.target, current));
         Ok(update.map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone(), date: u.date.map(|d| d.to_string()) }))
     }
 
@@ -139,22 +165,13 @@ mod platform {
             .into()
     }
 
-    /// "0.10.2" → ([0, 10, 2], true). The flag is "a release": "0.3.0-beta.1" sorts before
-    /// "0.3.0", as in semver. Build metadata ("+…") is ignored.
-    fn parse(v: &str) -> (Vec<u64>, bool) {
-        let v = v.trim_start_matches('v').split('+').next().unwrap_or("");
-        let (core, pre) = match v.split_once('-') {
-            Some((c, _)) => (c, true),
-            None => (v, false),
-        };
-        (core.split('.').map(|p| p.parse().unwrap_or(0)).collect(), !pre)
-    }
-
     struct Latest {
         version: String,
         notes: Option<String>,
         date: Option<String>,
         url: String,
+        /// The manifest as read (see `changes_for`).
+        manifest: serde_json::Value,
     }
 
     fn latest() -> Result<Option<Latest>, UserError> {
@@ -164,11 +181,12 @@ mod platform {
         let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);
         let Some(version) = s("version") else { return Ok(None) };
         let Some(url) = v.pointer(&format!("/platforms/{PLATFORM}/url")).and_then(|x| x.as_str()) else { return Ok(None) };
-        Ok(Some(Latest { version, notes: s("notes"), date: s("pub_date"), url: url.to_string() }))
+        let url = url.to_string();
+        Ok(Some(Latest { version, notes: s("notes"), date: s("pub_date"), url, manifest: v }))
     }
 
     fn newer(l: &Latest, current: &str) -> bool {
-        parse(&l.version) > parse(current)
+        parse(&l.version) > parse(current) && changes_for(&l.manifest, PLATFORM, current)
     }
 
     pub async fn check(_app: &AppHandle, current: &str) -> Result<Option<UpdateInfo>, UserError> {
@@ -227,17 +245,35 @@ mod platform {
         .await
         .map_err(failed)?
     }
+}
 
-    #[cfg(test)]
-    mod tests {
-        #[test]
-        fn versions_compare_as_numbers() {
-            assert!(super::parse("0.10.0") > super::parse("0.9.3"));
-            assert!(super::parse("v1.0.0") > super::parse("0.99.99"));
-            assert!(super::parse("0.2.0") == super::parse("0.2.0"));
-            assert!(super::parse("0.3.0") > super::parse("0.3.0-beta.1"));
-            assert!(super::parse("0.3.0-beta.1") > super::parse("0.2.9"));
-            assert!(super::parse("0.3.0+build5") == super::parse("0.3.0"));
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn versions_compare_as_numbers() {
+        assert!(parse("0.10.0") > parse("0.9.3"));
+        assert!(parse("v1.0.0") > parse("0.99.99"));
+        assert!(parse("0.2.0") == parse("0.2.0"));
+        assert!(parse("0.3.0") > parse("0.3.0-beta.1"));
+        assert!(parse("0.3.0-beta.1") > parse("0.2.9"));
+        assert!(parse("0.3.0+build5") == parse("0.3.0"));
+    }
+
+    #[test]
+    fn a_release_that_changes_nothing_for_a_platform_is_not_offered_there() {
+        // 0.26.2 fixed Android only; the Mac build last changed in 0.26.1.
+        let m = json!({ "version": "0.26.2", "platforms": {
+            "darwin-aarch64": { "url": "u", "signature": "s", "changed_in": "0.26.1" },
+            "android-aarch64": { "url": "u", "signature": "", "changed_in": "0.26.2" },
+            "windows-x86_64": { "url": "u", "signature": "s" },
+        }});
+        assert!(!changes_for(&m, "darwin-aarch64", "0.26.1"));
+        assert!(changes_for(&m, "darwin-aarch64", "0.26.0"), "a copy older than the last Mac change still updates");
+        assert!(changes_for(&m, "android-aarch64", "0.26.1"));
+        assert!(changes_for(&m, "windows-x86_64", "0.26.1"), "no changed_in: every newer release counts");
+        assert!(changes_for(&json!({ "version": "0.26.2" }), "darwin-aarch64", "0.26.1"));
     }
 }
