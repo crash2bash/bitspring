@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.26.0",
+    "name": "BitSpring 0.26.0",
+    "date": "2026-12-02T16:28:37Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.26.0",
+    "notes": "- **A track starts at once with Peak headroom or volume levelling on.** A track BitSpring had not measured yet was decoded and measured whole before it started: a pause of up to a second or two on every first play, most of all on a phone, for anyone with Peak headroom on beside an EQ, upsampling or crossfeed, or with levelling on. Now it is measured while it plays, and the level follows without clicks. First start of a CD-quality track: 415 ms before, 34 ms now on a Mac; 940 ms before, 48 ms now on an Android phone with a USB DAC.\n- **Long hi-res tracks are protected from their first play.** A track too long to be held in memory whole (most 24/96 and 24/192 tracks) used to play its first time with no peak protection at all.\n- **The backdrop changes smoothly between albums.** In the glass look the new album's colours fade in over the old ones instead of cutting in, also to and from a track with no cover and at the first track after start. The backdrop is now one small finished picture per cover, so a change costs less than before, on a phone too, and nothing runs between changes.\n- A tag's peak no longer hides a higher true peak that BitSpring measured itself.\n- Android: the player's volume (0.25.4) stays last in the chain: the measured level and the peak headroom are the same at any volume."
+  },
+  {
     "version": "0.25.4",
     "name": "BitSpring 0.25.4",
     "date": "2026-12-02T09:51:09Z",
