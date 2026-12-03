@@ -98,6 +98,7 @@ private struct PlaylistIndexRow: View {
                     if !first { Rectangle().fill(Web.hairline).frame(height: 1) }
                 }
                 .contentShape(Rectangle())
+                .animation(Motion.hover, value: over)
             }
         }
         .buttonStyle(.plain)
@@ -343,11 +344,14 @@ private struct PlaylistProof: View {
                                 .modifier(EntryDrag(row: row, movable: movable))
                         }
                     }
+                    // An entry moved, put in or taken out finds its place.
+                    .animation(Motion.content, value: rows.map(\.id))
                 }
                 .frame(width: width > 0 ? width : nil, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.automatic)
+            .softTopEdge()
             .visibleWidth($width)
             .scrollerInMargin()
             .contentMargins(.bottom, macFootRoom, for: .scrollContent)
@@ -481,15 +485,15 @@ private struct EntryRow: View {
                         .font(Web.font(.regular, 13, num: true))
                         .foregroundStyle(current ? live : Web.mockMistDim)
                         .opacity(over && !current && e.available ? 0 : 1)
-                    if over && !current && e.available {
-                        SVGIcon(layers: WebIcon.Mock.play, box: CGSize(width: 20, height: 20), width: 10)
-                            .foregroundStyle(Web.porcelain)
-                    }
+                    SVGIcon(layers: WebIcon.Mock.play, box: CGSize(width: 20, height: 20), width: 10)
+                        .foregroundStyle(Web.porcelain)
+                        .opacity(over && !current && e.available ? 1 : 0)
                 }
+                .animation(Motion.hover, value: over)
                 .frame(width: 22, height: 22, alignment: .trailing)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MacKeyStyle())
             .disabled(!e.available)
             .accessibilityLabel(s.t("track.play", ["title": e.title]))
         case .title:

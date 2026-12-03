@@ -92,45 +92,65 @@ struct LitPill: View {
     }
 }
 
-/// One of a few, as pills in a capsule of glass (the Library's sections, the equalizer's
-/// phase): the chosen one lit and flowing to the next choice. `pad`: each pill's padding
-/// (5 13 in the design's bars).
+/// One of a few, as pills in a capsule of glass (the header's tabs, the Library's sections, the
+/// equalizer's phase): the chosen one lit. A new choice is answered at once and the light flows to
+/// it as real glass (see ``MacPillGlass``). `pad`: each pill's padding (5 13 in the
+/// design's bars, 6 15 in the header); `again`: a click on the one already chosen.
 struct GlassPills<Value: Hashable>: View {
     let items: [(Value, String)]
     let selection: Value
     let label: String
     var size: CGFloat = 13.5
+    var font: Web.Face = .medium
+    var pad = EdgeInsets(top: 5, leading: 13, bottom: 5, trailing: 13)
+    var again: ((Value) -> Void)?
     let pick: (Value) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var pill
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(items, id: \.0) { value, name in
-                let chosen = value == selection
-                Button { if !chosen { pick(value) } } label: {
-                    Hovering { over in
-                        Text(name)
-                            .font(Web.font(.medium, size))
-                            .foregroundStyle(chosen || over ? Web.porcelain : Web.mist)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .frame(height: 17)
-                            .padding(.vertical, 5)
-                            .padding(.horizontal, 13)
-                            .background {
-                                if chosen { LitPill().matchedGeometryEffect(id: "pill", in: pill) }
-                            }
-                            .contentShape(Capsule())
-                            .animation(.easeInOut(duration: 0.2), value: over)
+        pills
+    }
+
+    private var pills: some View {
+        ZStack {
+            if #available(macOS 26, *) {
+                MacPillGlass(items: items, selection: selection, size: size, font: font, pad: pad)
+            }
+            HStack(spacing: 0) {
+                ForEach(items, id: \.0) { value, name in
+                    let chosen = value == selection
+                    Button {
+                        if chosen {
+                            again?(value)
+                        } else {
+                            withAnimation(MacMotion.or(Motion.control, reduceMotion)) { pick(value) }
+                        }
+                    } label: {
+                        Hovering { over in
+                            pillWords(name, size: size, font: font, pad: pad)
+                                .foregroundStyle(chosen || over ? Web.porcelain : Web.mist)
+                                .contentShape(Capsule())
+                                .background {
+                                    // (Before the system's glass: the design's lit pill, moving under a
+                                    // matched geometry.)
+                                    if #unavailable(macOS 26), chosen {
+                                        if reduceMotion {
+                                            LitPill().transition(.opacity)
+                                        } else {
+                                            LitPill().matchedGeometryEffect(id: "pill", in: pill)
+                                        }
+                                    }
+                                }
+                                .animation(Motion.hover, value: over)
+                        }
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(name)
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
                 }
-                .buttonStyle(WebPressStyle(scale: 0.96))
-                .accessibilityLabel(name)
-                .accessibilityAddTraits(chosen ? .isSelected : [])
             }
         }
-        .animation(reduceMotion ? nil : Web.pill, value: selection)
         .padding(3)
         .padding(1)
         .glassSurface(Capsule())
@@ -139,39 +159,114 @@ struct GlassPills<Value: Hashable>: View {
     }
 }
 
+/// A pill's words, as wide and tall as the pill.
+@MainActor
+private func pillWords(_ name: String, size: CGFloat, font: Web.Face, pad: EdgeInsets) -> some View {
+    Text(name)
+        .font(Web.font(font, size))
+        .lineLimit(1)
+        .fixedSize()
+        .frame(height: 17)
+        .padding(pad)
+}
+
+/// The chosen pill's light with the system's glass (macOS 26 and later): one shape of real glass,
+/// lit as the design's pill (white 14 % in it), in a ``GlassEffectContainer`` under the words
+/// (glass in a container is drawn over what isn't glass, so the words sit above it, sharp). A new
+/// choice carries that one glass across to it in ``Motion/control``, the system drawing it as it
+/// goes. (Handing the glass from pill to pill under a `glassEffectID` was tried: the system lets
+/// the old one go to a drop that swells into the new, and with the words inside the glass it
+/// smears them; the system's segmented control has its own white segment that doesn't move.)
+/// Under Reduce Motion the light fades from one pill to the other.
+@available(macOS 26, *)
+struct MacPillGlass<Value: Hashable>: View {
+    let items: [(Value, String)]
+    let selection: Value
+    let size: CGFloat
+    let font: Web.Face
+    let pad: EdgeInsets
+    var opacity = 0.14
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var glass
+
+    var body: some View {
+        GlassEffectContainer(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(items, id: \.0) { value, name in
+                    pillWords(name, size: size, font: font, pad: pad)
+                        .hidden()
+                        .background {
+                            if reduceMotion {
+                                if value == selection {
+                                    light.transition(.opacity)
+                                }
+                            } else {
+                                Color.clear.matchedGeometryEffect(id: value, in: glass)
+                            }
+                        }
+                }
+            }
+            .background {
+                if !reduceMotion {
+                    light.matchedGeometryEffect(id: selection, in: glass, isSource: false)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// The tint that, over the glass's own light, comes out as the design's lit pill (white
+    /// `lit` over the capsule): measured against the drawn pill, white 14 % → 6 %.
+    static func tint(_ lit: Double) -> Double { lit * 0.43 }
+
+    private var light: some View {
+        Color.clear.glassEffect(Glass.regular.tint(.white.opacity(Self.tint(opacity))), in: Capsule())
+    }
+}
+
 // MARK: - The popovers' controls
 
 /// One of a few in a popover (mac-enhancers.html `.seg`): pills sharing the row, on a dark well
-/// (black 26 %, a faint ring); the chosen one white 15 % with a line of light. Not glass: it is
-/// inside the popover's.
+/// (black 26 %, a faint ring); the chosen one white 15 % with a line of light. The chosen one's
+/// light is real glass (macOS 26 and later) carried to a new choice as the header's is
+/// (``MacPillGlass``); before, the design's lit pill under a matched geometry; under Reduce Motion
+/// it fades across.
 struct PopSeg<Value: Hashable>: View {
     let label: String
     let choices: [Value]
     let selection: Value
     let name: (Value) -> String
     let pick: (Value) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var pill
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(choices, id: \.self) { value in
-                let chosen = value == selection
-                Button { if !chosen { pick(value) } } label: {
-                    Hovering { over in
-                        Text(name(value))
-                            .font(Web.font(.regular, 13.5))
-                            .foregroundStyle(chosen || over ? Web.porcelain : Web.mist)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 17)
-                            .padding(.vertical, 6)
-                            .background { if chosen { LitPill(opacity: 0.15) } }
-                            .contentShape(Capsule())
+        ZStack {
+            lights
+            HStack(spacing: 0) {
+                ForEach(choices, id: \.self) { value in
+                    let chosen = value == selection
+                    Button {
+                        if !chosen { withAnimation(MacMotion.or(Motion.control, reduceMotion)) { pick(value) } }
+                    } label: {
+                        Hovering { over in
+                            Text(name(value))
+                                .font(Web.font(.regular, 13.5))
+                                .foregroundStyle(chosen || over ? Web.porcelain : Web.mist)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 17)
+                                .padding(.vertical, 6)
+                                .contentShape(Capsule())
+                                .animation(Motion.hover, value: over)
+                        }
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(name(value))
+                    .accessibilityAddTraits(chosen ? [.isSelected, .isButton] : .isButton)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(name(value))
-                .accessibilityAddTraits(chosen ? [.isSelected, .isButton] : .isButton)
             }
         }
         .padding(3)
@@ -179,6 +274,46 @@ struct PopSeg<Value: Hashable>: View {
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
+    }
+
+    /// The chosen one's light, under the words: a place for each choice, the light in the chosen.
+    @ViewBuilder private var lights: some View {
+        let places = HStack(spacing: 0) {
+            ForEach(choices, id: \.self) { value in
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 29)
+                    .background {
+                        if reduceMotion {
+                            if value == selection { light.transition(.opacity) }
+                        } else {
+                            Color.clear.matchedGeometryEffect(id: value, in: pill)
+                        }
+                    }
+            }
+        }
+        .background {
+            if !reduceMotion {
+                light.matchedGeometryEffect(id: selection, in: pill, isSource: false)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        if #available(macOS 26, *) {
+            GlassEffectContainer(spacing: 0) { places }
+        } else {
+            places
+        }
+    }
+
+    @ViewBuilder private var light: some View {
+        if #available(macOS 26, *) {
+            // (Over the popover's own glass, untinted glass alone comes out as the design's white
+            // 15 %: measured against the drawn pill.)
+            Color.clear.glassEffect(Glass.regular, in: Capsule())
+        } else {
+            LitPill(opacity: 0.15)
+        }
     }
 }
 
@@ -203,7 +338,7 @@ struct WebSwitch: View {
             }
             .frame(width: 40, height: 24)
             .contentShape(Capsule())
-            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: isOn)
+            .animation(MacMotion.or(Motion.control, reduceMotion), value: isOn)
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -269,6 +404,8 @@ struct PopOption: View {
                 .padding(.horizontal, 8)
                 .background(RoundedRectangle(cornerRadius: 9, style: .circular).fill(Color.white.opacity(on ? 0.06 : over ? 0.03 : 0)))
                 .contentShape(Rectangle())
+                .animation(Motion.hover, value: over)
+                .animation(Motion.control, value: on)
             }
         }
         .buttonStyle(.plain)
@@ -353,14 +490,20 @@ struct PopFrame<Content: View>: View {
 
 /// An album's artwork in a square of `side` (radius `corner`): the picture once it is in, until
 /// then (and for an album without) its first letter on quiet glass.
+///
+/// `hero`: the cover that travels between the shelf's tile and the album's page (``macHero``):
+/// shown as the same album's cover on the other side, it is carried from one place and size to
+/// the other in the same change.
 struct MacArt: View {
     let album: Album
     let side: CGFloat
     var corner: CGFloat = 10
     /// The grid's small copy, or the whole picture (the album's page).
     var small = true
+    var hero = false
     @Environment(AppModel.self) private var model
     @Environment(\.displayScale) private var scale
+    @Environment(\.macHero) private var heroSpace
     @State private var loaded: CGImage?
     @State private var loadedKey = ""
 
@@ -368,31 +511,47 @@ struct MacArt: View {
         let px = CoverCache.pixels(side, scale: scale)
         let key = "\(album.id)/\(px)"
         let image = model.covers.cached(album.id, pixels: px) ?? (loadedKey == key ? loaded : nil)
-        ZStack {
-            Web.slate700
-            if let image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-                    .transition(.opacity)
-            } else {
-                Text(String(album.title.prefix(1)))
-                    .font(Web.font(.displaySemibold, max(14, side * 0.3)))
-                    .foregroundStyle(Web.mockMistDim)
+        // (The picture fills whatever box it is given, so it can be carried at any size.)
+        Web.slate700
+            .overlay {
+                if let image {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                        .transition(.opacity)
+                } else {
+                    Text(String(album.title.prefix(1)))
+                        .font(Web.font(.displaySemibold, max(14, side * 0.3)))
+                        .foregroundStyle(Web.mockMistDim)
+                }
             }
-        }
-        .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: corner, style: .circular))
-        .accessibilityHidden(true)
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .circular))
+            .modifier(HeroArt(id: hero ? album.id : nil, space: heroSpace))
+            .frame(width: side, height: side)
+            .accessibilityHidden(true)
         .task(id: album.hasCover ? key : "") {
             guard album.hasCover, image == nil else { return }
             let got = await model.covers.load(album.id, small: small, pixels: px)
             guard !Task.isCancelled, let got else { return }
-            withAnimation(.easeOut(duration: 0.15)) {
+            withAnimation(Motion.hover) {
                 loaded = got
                 loadedKey = key
             }
+        }
+    }
+}
+
+/// The cover carried between the tile and the page (a matched geometry in the window).
+private struct HeroArt: ViewModifier {
+    let id: String?
+    let space: Namespace.ID?
+
+    func body(content: Content) -> some View {
+        if let id, let space {
+            content.matchedGeometryEffect(id: "art|\(id)", in: space)
+        } else {
+            content
         }
     }
 }

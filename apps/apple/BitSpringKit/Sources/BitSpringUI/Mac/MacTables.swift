@@ -116,6 +116,7 @@ struct MacTableHeader: View {
                     .lineLimit(1)
                     .frame(height: 14)
                     .contentShape(Rectangle())
+                    .animation(Motion.hover, value: over)
                 }
             }
             .buttonStyle(.plain)
@@ -166,6 +167,7 @@ struct MacRowChrome<Content: View>: View {
                 .background {
                     RoundedRectangle(cornerRadius: 9, style: .circular)
                         .fill(Color.white.opacity(current ? 0.07 : selected ? (focused ? 0.06 : 0.045) : over ? 0.035 : 0))
+                        .animation(Motion.hover, value: over)
                 }
                 .overlay(alignment: .top) {
                     if rule { Rectangle().fill(Web.hairline).frame(height: 1) }
@@ -204,12 +206,12 @@ struct RowKeys: ViewModifier {
             }
     }
 
-    private func step(_ by: Int) -> KeyPress.Result {
+    private func step(_ by: Int) -> SwiftUI.KeyPress.Result {
         guard !ids.isEmpty else { return .ignored }
         let at = ids.firstIndex { $0 == selected } ?? (by > 0 ? -1 : ids.count)
         let next = ids[min(max(at + by, 0), ids.count - 1)]
         selected = next
-        withAnimation(.smooth(duration: 0.2)) { scroller.scrollTo(next) }
+        withAnimation(Motion.control) { scroller.scrollTo(next) }
         return .handled
     }
 }
@@ -256,20 +258,21 @@ struct MacTrackRow: View {
         switch cell {
         case .number:
             Button(action: play) {
+                // Under the pointer the number gives way to the play mark (a cross-fade).
                 ZStack(alignment: .trailing) {
                     Text(track.trackNumber.map { s.num($0) } ?? "–")
                         .font(Web.font(.regular, 13, num: true))
                         .foregroundStyle(current ? live : Web.mockMistDim)
                         .opacity(over && !current ? 0 : 1)
-                    if over && !current {
-                        SVGIcon(layers: WebIcon.Mock.play, box: CGSize(width: 20, height: 20), width: 10)
-                            .foregroundStyle(Web.porcelain)
-                    }
+                    SVGIcon(layers: WebIcon.Mock.play, box: CGSize(width: 20, height: 20), width: 10)
+                        .foregroundStyle(Web.porcelain)
+                        .opacity(over && !current ? 1 : 0)
                 }
+                .animation(Motion.hover, value: over)
                 .frame(width: 22, height: 22, alignment: .trailing)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MacKeyStyle())
             .accessibilityLabel(s.t("track.play", ["title": track.title]))
         case .title:
             HStack(spacing: 8) {
@@ -323,19 +326,10 @@ struct RowHeart: View {
     var body: some View {
         let marks = model.library.marks
         let on = marks.isFavorite(path)
-        Button { marks.setFavorite(path, !on) } label: {
-            Hovering { over in
-                SVGIcon(layers: on ? WebIcon.Mock.heartOn : WebIcon.Mock.heart, box: CGSize(width: 20, height: 20), width: 15)
-                    .foregroundStyle(on ? Web.porcelain : over ? Web.mist : Web.mockMistDim)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
+        MacHeartKey(on: on, size: 24, iconSize: 15, colour: Web.mockMistDim, onColour: Web.porcelain, hoverColour: Web.mist, disabledColour: Web.mockMistDim, enabled: markable(path), label: s.t(on ? "fav.removeNamed" : "fav.addNamed", ["title": title])) {
+            marks.setFavorite(path, !on)
         }
-        .buttonStyle(WebPressStyle(scale: 0.85))
-        .disabled(!markable(path))
         .help(s.t(on ? "fav.remove" : "fav.add"))
-        .accessibilityLabel(s.t(on ? "fav.removeNamed" : "fav.addNamed", ["title": title]))
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -433,10 +427,14 @@ struct CheckMarks: View {
 struct MacTrackTable: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
     @State private var outer: CGFloat = 0
     @State private var selected: String?
     @FocusState private var focused: Bool
+    /// A new order asked for from the header and not come yet (the list is sorted off the main
+    /// thread): when it comes, the rows move to their places.
+    @State private var sorting = false
 
     var body: some View {
         let library = model.library
@@ -446,6 +444,8 @@ struct MacTrackTable: View {
         let now = model.store.now?.path
         VStack(alignment: .leading, spacing: 0) {
             MacTableHeader(cols: cols, sort: (library.trackSort, library.trackAscending)) { key in
+                // The rows find their new places in ``Motion/content`` once the order comes.
+                sorting = true
                 library.sortTracks(by: key)
             }
             if tracks.isEmpty {
@@ -477,20 +477,23 @@ struct MacTrackTable: View {
                         }
                         .frame(width: width > 0 ? width : nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .animation(sorting ? MacMotion.or(Motion.content, reduceMotion) : nil, value: tracks.prefix(40).map(\.path))
                     }
                     .contentMargins(.bottom, macFootRoom, for: .scrollContent)
+                    .softTopEdge()
                     .visibleWidth($width)
                     .scrollerInMargin()
                     .modifier(RowKeys(ids: tracks.map(\.path), selected: $selected, focus: $focused, scroller: scroller) { path in
                         if let t = library.track(path) { play(t) }
                     })
                     .onChange(of: model.libraryHome) {
-                        if let first = library.shownTracks.first { withAnimation(.smooth) { scroller.scrollTo(first.path, anchor: .top) } }
+                        if let first = library.shownTracks.first { withAnimation(Motion.content) { scroller.scrollTo(first.path, anchor: .top) } }
                     }
                 }
             }
         }
         .onGeometry({ $0.size.width }) { outer = $0 }
+        .onChange(of: library.shownTracks.prefix(40).map(\.path)) { sorting = false }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(s.t("lib.tracks"))
     }

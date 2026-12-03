@@ -7,7 +7,7 @@ import SwiftUI
 /// the playing album's cover made into one small finished picture (backdrop.ts's, ported below:
 /// its colours muted and blurred) overhanging the window by 12 % a side, and the signal's glow
 /// rising under the record's keys (`::after`: 420 × 220 round `glow`, the signal's colour at
-/// 30 % fading out by 72 %), cross-faded on a new signal in 1.6 s.
+/// 30 % fading out by 72 %), cross-faded on a new signal in ``Motion/ambient``.
 struct WebBackdropLayers: View {
     let picture: CGImage?
     let signal: SignalState
@@ -41,8 +41,10 @@ struct WebBackdropLayers: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : .timingCurve(0.37, 0, 0.63, 1, duration: 0.64), value: picture.map(ObjectIdentifier.init))
-        .animation(reduceMotion ? nil : .easeInOut(duration: 1.6), value: signal)
+        // The room's light: a new cover's backdrop and the signal's glow change slowly (the
+        // first picture, at launch, with the window's one arranged moment).
+        .animation(reduceMotion ? Motion.fade : MacLaunch.played ? Motion.ambient : Motion.content, value: picture.map(ObjectIdentifier.init))
+        .animation(reduceMotion ? Motion.fade : Motion.ambient, value: signal)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

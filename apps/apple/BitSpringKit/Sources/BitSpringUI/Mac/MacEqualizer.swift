@@ -228,6 +228,7 @@ private struct EqTools: View {
                         .foregroundStyle(over ? Web.porcelain : Web.mist)
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
+                        .animation(Motion.hover, value: over)
                 }
             }
             .menuStyle(.button)
@@ -240,6 +241,7 @@ private struct EqTools: View {
                 eq.duplicate(named: s.t("eq.copyName", ["name": name]))
             }
             .help(s.t("eq.duplicate"))
+            Group {
             if eq.confirmDelete {
                 Button { eq.remove() } label: {
                     Text(s.t("eq.deleteShort"))
@@ -250,13 +252,16 @@ private struct EqTools: View {
                         .background(Capsule().fill(Web.alarm))
                         .contentShape(Capsule())
                 }
-                .buttonStyle(WebPressStyle(scale: 0.95))
+                .buttonStyle(MacKeyStyle())
                 .help(s.t("eq.deleteConfirm", ["name": name]))
                 .accessibilityLabel(s.t("eq.deleteConfirm", ["name": name]))
             } else {
                 QuietKey(icon: WebIcon.Mock.trash, size: 32, iconSize: 17, colour: Web.mist, label: s.t("eq.delete")) { eq.remove() }
                     .help(s.t("eq.delete"))
             }
+            }
+            // The first click arms delete: the word grows out of the key; it goes back the same way.
+            .animation(Motion.control, value: eq.confirmDelete)
         }
         .fixedSize()
     }
@@ -621,6 +626,7 @@ private struct EqMore: View {
     @Binding var open: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let eq = model.eq
@@ -633,13 +639,15 @@ private struct EqMore: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 14) {
-                Button { withAnimation(.easeOut(duration: 0.2)) { open.toggle() } } label: {
+                Button { withAnimation(MacMotion.or(Motion.content, reduceMotion)) { open.toggle() } } label: {
                     Hovering { over in
                         HStack(spacing: 7) {
                             SVGIcon(layers: WebIcon.Mock.chevronRight, box: CGSize(width: 16, height: 16), width: 11)
                                 .rotationEffect(.degrees(open ? 90 : 0))
                             Text(s.tn("eq.bandsCount", Double(draft.bands.count)))
                                 .font(Web.font(.regular, 13, num: true))
+                                .contentTransition(.numericText(value: Double(draft.bands.count)))
+                                .animation(Motion.content, value: draft.bands.count)
                         }
                         .foregroundStyle(over || open ? Web.porcelain : Web.mist)
                         .frame(height: 24)
@@ -690,6 +698,7 @@ private struct EqMore: View {
                 }
                 .frame(maxHeight: 210)
                 .scrollBounceBehavior(.basedOnSize)
+                .transition(.popPart)
             }
         }
     }
@@ -739,6 +748,8 @@ private struct BandLine: View {
                 .foregroundStyle(Web.mist)
                 .opacity(band.enabled ? 1 : 0.5)
                 .lineLimit(1)
+                .contentTransition(.numericText())
+                .animation(Motion.control, value: band)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -912,6 +923,8 @@ private struct PresetRow: View {
                     if rule { Rectangle().fill(Web.hairline).frame(height: 1) }
                 }
                 .contentShape(Rectangle())
+                .animation(Motion.hover, value: over)
+                .animation(Motion.control, value: on)
             }
         }
         .buttonStyle(.plain)
@@ -1023,11 +1036,14 @@ private struct MacEqMessages: View {
 
     var body: some View {
         let eq = model.eq
-        if let error = eq.error, !eq.pasting {
-            panel(s.errorText(error), colour: Web.alarm) { eq.error = nil }
-        } else if let note = eq.note {
-            panel(s.eqNoteText(note), colour: Web.porcelain) { eq.dismissNote() }
+        Group {
+            if let error = eq.error, !eq.pasting {
+                panel(s.errorText(error), colour: Web.alarm) { eq.error = nil }
+            } else if let note = eq.note {
+                panel(s.eqNoteText(note), colour: Web.porcelain) { eq.dismissNote() }
+            }
         }
+        .animation(Motion.content, value: eq.error != nil || eq.note != nil)
     }
 
     private func panel(_ text: String, colour: Color, dismiss: @escaping () -> Void) -> some View {

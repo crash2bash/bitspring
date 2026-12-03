@@ -42,9 +42,16 @@ struct MacCurveScale {
 /// hovering reads the curve out. Violet while the equalizer processes what plays, mist while it
 /// is off here or compared. Left to right in every language; VoiceOver finds each band as its
 /// frequency and its gain, each adjustable.
+///
+/// How it moves: a new preset, the equalizer turned on or off, Compare: the drawn response
+/// becomes the other one point by point (``MacCurveResponse``, in ``Motion/content``), never a
+/// jump; a dot dragged follows the hand with nothing in between. A dot under the pointer grows a
+/// little, held it grows more with a soft violet halo and the readout follows it, let go it
+/// settles; a new band's dot comes up from nothing, a removed one shrinks away.
 struct MacEqCurve: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drag: MacCurveDrag?
     @State private var pinchFrom: Double?
     @State private var hover: CGPoint?
@@ -59,7 +66,9 @@ struct MacEqCurve: View {
         let dim = !eq.heard || eq.bypass
         let sc = MacCurveScale(width: size.width, height: size.height, range: eq.range)
         ZStack(alignment: .topLeading) {
-            MacCurvePlot(preset: draft, selected: eq.selectedBand, range: eq.range, dim: dim, dragging: drag?.index, hoverX: drag == nil ? hover?.x : nil)
+            MacCurvePlot(response: MacCurveResponse(draft, selected: eq.selectedBand, width: sc.plotRight - sc.plotLeft, dim: dim), preset: draft, selected: eq.selectedBand, range: eq.range, dragging: drag?.index, hoverX: drag == nil ? hover?.x : nil)
+                .animation(MacMotion.or(Motion.content, reduceMotion), value: eq.editId)
+                .animation(MacMotion.or(Motion.content, reduceMotion), value: dim)
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2, coordinateSpace: .local) { at in
                     eq.addBand(freq: EqMath.roundF(sc.fx(at.x)), gain: EqMath.roundG(min(Double(eq.range), max(-Double(eq.range), sc.dby(at.y)))))
@@ -79,11 +88,15 @@ struct MacEqCurve: View {
                         .position(at)
                         .gesture(dragDot(i, sc))
                         .accessibilityHidden(true)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.01).combined(with: .opacity))
                     MacBandAccessibility(index: i, band: b)
                         .position(at)
                 }
             }
         }
+        // (A band put in or taken out: the dots come and go; a new preset's dots move to theirs.)
+        .animation(MacMotion.or(Motion.control, reduceMotion), value: draft.bands.count)
+        .animation(MacMotion.or(Motion.content, reduceMotion), value: eq.editId)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .coordinateSpace(.named(Self.space))
         .onGeometry({ $0.size }) { size = $0 }
@@ -145,7 +158,7 @@ struct MacEqCurve: View {
             }
     }
 
-    private func key(_ press: KeyPress) -> KeyPress.Result {
+    private func key(_ press: SwiftUI.KeyPress) -> SwiftUI.KeyPress.Result {
         let eq = model.eq
         if press.modifiers.contains(.command), press.characters.lowercased() == "z" {
             if press.modifiers.contains(.shift) { eq.redo() } else { eq.undo() }
@@ -190,32 +203,98 @@ private struct MacCurveDrag: Equatable {
     var moved = false
 }
 
+/// The responses the curve draws, sampled across its width: the left channel's (and the right's
+/// where they differ), the selected band's own, the channels' gains, the preamp, and how dim it
+/// is drawn (0: violet, heard; 1: mist, off or compared). Animatable as one vector, so a new
+/// preset's curve grows out of the last one point by point.
+struct MacCurveResponse: Equatable {
+    /// Points per curve.
+    var n: Int
+    var split: Bool
+    var hasSelected: Bool
+    /// left (n), right (n), selected (n), then gain L, gain R, preamp, dim.
+    var values: MacSamples
+
+    init(_ preset: EqPreset, selected: Int?, width: CGFloat, dim: Bool) {
+        let n = EqMath.curvePoints(max(1, width))
+        let freqs = EqMath.logspace(EqMath.lo, EqMath.hi, n)
+        let design = EqDesign(preset)
+        let preamp = EqMath.effectivePreamp(preset)
+        let split = EqMath.isSplit(preset)
+        let left = freqs.map { design.shape($0, 0) }
+        let right = split ? freqs.map { design.shape($0, 1) } : left
+        let band = selected.flatMap { preset.bands[safe: $0] }
+        let own = band.map { b in freqs.map { EqMath.bandDb(b, $0, EqMath.drawRate) } } ?? [Double](repeating: 0, count: n)
+        self.n = n
+        self.split = split
+        hasSelected = band != nil
+        values = MacSamples(left + right + own + [EqMath.channelGainDb(preset, 0, preamp: preamp), EqMath.channelGainDb(preset, 1, preamp: preamp), preamp, dim ? 1 : 0])
+    }
+
+    func left(_ i: Int) -> Double { values[i] }
+    func right(_ i: Int) -> Double { values[n + i] }
+    func own(_ i: Int) -> Double { values[2 * n + i] }
+    func gain(_ ch: Int) -> Double { values[3 * n + ch] }
+    var preamp: Double { values[3 * n + 2] }
+    var dim: Double { min(max(values[3 * n + 3], 0), 1) }
+}
+
+/// A vector of samples for SwiftUI to interpolate (two of different lengths: the shorter's
+/// samples, the rest as the longer has them).
+struct MacSamples: VectorArithmetic {
+    var v: [Double]
+
+    init(_ v: [Double]) { self.v = v }
+
+    subscript(_ i: Int) -> Double { i < v.count ? v[i] : 0 }
+
+    static var zero: MacSamples { MacSamples([]) }
+
+    private static func combine(_ a: MacSamples, _ b: MacSamples, _ op: (Double, Double) -> Double) -> MacSamples {
+        let n = max(a.v.count, b.v.count)
+        return MacSamples((0..<n).map { op($0 < a.v.count ? a.v[$0] : 0, $0 < b.v.count ? b.v[$0] : 0) })
+    }
+
+    static func + (a: MacSamples, b: MacSamples) -> MacSamples { combine(a, b, +) }
+    static func - (a: MacSamples, b: MacSamples) -> MacSamples { combine(a, b, -) }
+    mutating func scale(by rhs: Double) { for i in v.indices { v[i] *= rhs } }
+    var magnitudeSquared: Double { v.reduce(0) { $0 + $1 * $1 } }
+}
+
 /// What the curve draws, as the mock: the frequency grid (white 4.5 %, the decades 11 %), the
 /// decibel lines (6 %, 0 dB 16 %), their labels in 11 mist-dim, the preamp as a dotted line with
 /// its words, where the curve goes past full scale hatched in alarm, the selected band's own
 /// response, the summed response filled to 0 dB (violet 26 % to 2 %) and stroked (2.2), the right
-/// channel dashed where it differs, and the readout while dragging or hovering.
-private struct MacCurvePlot: View {
+/// channel dashed where it differs, and the readout while dragging or hovering. The response is
+/// the animatable part (``MacCurveResponse``).
+private struct MacCurvePlot: View, @MainActor Animatable {
+    var response: MacCurveResponse
     let preset: EqPreset
     let selected: Int?
     let range: Int
-    let dim: Bool
     let dragging: Int?
     let hoverX: CGFloat?
     @Environment(\.strings) private var s
 
+    var animatableData: MacSamples {
+        get { response.values }
+        set { response.values = newValue }
+    }
+
     var body: some View {
         Canvas { ctx, size in
             let sc = MacCurveScale(width: size.width, height: size.height, range: range)
-            let ink = dim ? Web.mist : Web.violet
+            let r = response
+            let n = r.n
+            let dim = r.dim
+            // Violet heard, mist off or compared, and between them while it changes.
+            let ink = Color(.sRGB, red: (140 + (178 - 140) * dim) / 255, green: (122 + (191 - 122) * dim) / 255, blue: (230 + (195 - 230) * dim) / 255)
             drawGrid(&ctx, sc)
-            let n = EqMath.curvePoints(sc.plotRight - sc.plotLeft)
             let freqs = EqMath.logspace(EqMath.lo, EqMath.hi, n)
             let design = EqDesign(preset)
-            let preamp = EqMath.effectivePreamp(preset)
-            let split = EqMath.isSplit(preset)
-            let shapes = (0..<(split ? 2 : 1)).map { ch in freqs.map { design.shape($0, ch) } }
-            let gains = [0, 1].map { EqMath.channelGainDb(preset, $0, preamp: preamp) }
+            let left = (0..<n).map { r.left($0) }
+            let right = (0..<n).map { r.right($0) }
+            let preamp = r.preamp
             func line(_ dbs: [Double]) -> Path {
                 Path { p in
                     for (i, db) in dbs.enumerated() {
@@ -225,7 +304,7 @@ private struct MacCurvePlot: View {
                 }
             }
             var over = Path()
-            for i in freqs.indices where shapes[0][i] + gains[0] > 0.05 || shapes[split ? 1 : 0][i] + gains[1] > 0.05 {
+            for i in freqs.indices where left[i] + r.gain(0) > 0.05 || right[i] + r.gain(1) > 0.05 {
                 let x = sc.x(freqs[i])
                 over.move(to: CGPoint(x: x, y: sc.plotTop))
                 over.addLine(to: CGPoint(x: x, y: sc.plotBottom))
@@ -236,29 +315,29 @@ private struct MacCurvePlot: View {
                 ctx.stroke(Path { $0.move(to: CGPoint(x: sc.plotLeft, y: y)); $0.addLine(to: CGPoint(x: sc.plotRight, y: y)) }, with: .color(Web.mist.opacity(0.45)), style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
                 ctx.draw(Text(s.t("eq.preampTick", ["db": s.signed(preamp)])).font(Web.font(.regular, 11, num: true)).foregroundStyle(Web.mist), at: CGPoint(x: sc.plotRight - 4, y: y - 3), anchor: .bottomTrailing)
             }
-            if let i = selected, preset.bands.indices.contains(i) {
-                var area = line(freqs.map { EqMath.bandDb(preset.bands[i], $0, EqMath.drawRate) })
+            if r.hasSelected {
+                var area = line((0..<n).map { r.own($0) })
                 area.addLine(to: CGPoint(x: sc.plotRight, y: sc.y(0)))
                 area.addLine(to: CGPoint(x: sc.plotLeft, y: sc.y(0)))
                 area.closeSubpath()
                 ctx.fill(area, with: .color(Web.porcelain.opacity(0.05)))
                 ctx.stroke(area, with: .color(Web.porcelain.opacity(0.22)), lineWidth: 1)
             }
-            let left = line(shapes[0])
-            var area = left
+            let leftLine = line(left)
+            var area = leftLine
             area.addLine(to: CGPoint(x: sc.plotRight, y: sc.y(0)))
             area.addLine(to: CGPoint(x: sc.plotLeft, y: sc.y(0)))
             area.closeSubpath()
-            let alpha = dim ? 0.6 : 1
-            let top = shapes[0].map { sc.y($0) }.min() ?? sc.plotTop
+            let alpha = 1 - 0.4 * dim
+            let top = left.map { sc.y($0) }.min() ?? sc.plotTop
             ctx.fill(area, with: .linearGradient(
                 Gradient(stops: [.init(color: ink.opacity(0.26 * alpha), location: 0), .init(color: ink.opacity(0.02 * alpha), location: 1)]),
-                startPoint: CGPoint(x: 0, y: min(top, sc.y(0) - 1)), endPoint: CGPoint(x: 0, y: max(sc.y(0), shapes[0].map { sc.y($0) }.max() ?? sc.plotBottom))
+                startPoint: CGPoint(x: 0, y: min(top, sc.y(0) - 1)), endPoint: CGPoint(x: 0, y: max(sc.y(0), left.map { sc.y($0) }.max() ?? sc.plotBottom))
             ))
-            if split {
-                ctx.stroke(line(shapes[1]), with: .color(ink.opacity(0.85 * alpha)), style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round, dash: [5, 4]))
+            if r.split {
+                ctx.stroke(line(right), with: .color(ink.opacity(0.85 * alpha)), style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round, dash: [5, 4]))
             }
-            ctx.stroke(left, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+            ctx.stroke(leftLine, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
             if let d = dragging, let b = preset.bands[safe: d] {
                 let x = sc.x(min(EqMath.hi, max(EqMath.lo, b.freq)))
                 ctx.stroke(Path { $0.move(to: CGPoint(x: x, y: sc.plotTop)); $0.addLine(to: CGPoint(x: x, y: sc.plotBottom)) }, with: .color(Web.porcelain.opacity(0.3)), lineWidth: 1)
@@ -267,7 +346,7 @@ private struct MacCurvePlot: View {
                 readout(&ctx, sc, x: x, text: "\(s.hertz(b.freq))   \(value)", atBottom: up)
             } else if let hx = hoverX, hx >= sc.plotLeft, hx <= sc.plotRight {
                 let f = sc.fx(hx)
-                let db = design.shape(f, 0) + gains[0]
+                let db = design.shape(f, 0) + EqMath.channelGainDb(preset, 0, preamp: EqMath.effectivePreamp(preset))
                 ctx.stroke(Path { $0.move(to: CGPoint(x: hx, y: sc.plotTop)); $0.addLine(to: CGPoint(x: hx, y: sc.plotBottom)) }, with: .color(Color.white.opacity(0.13)), style: StrokeStyle(lineWidth: 1, dash: [1, 3]))
                 readout(&ctx, sc, x: hx, text: "\(s.hertz(f))   \(s.signed(db)) \(s.t("unit.db"))", atBottom: false)
             }
@@ -312,7 +391,9 @@ private struct MacCurvePlot: View {
 
 /// A band's dot (the mock's): a dark disc of 10 with a porcelain ring (1.4) and its number in
 /// 11 semibold; selected, a violet disc of 11.5 with the number in ink (mist while the equalizer
-/// isn't heard); dashed while the band is off; a little larger while dragged. A target of 32.
+/// isn't heard); dashed while the band is off. Under the pointer it grows a little
+/// (``MacMotion/dotHover``); held, more (``MacMotion/dotHeld``, the size the design gives a dot
+/// being dragged) with a soft halo in the signal's violet; let go, it settles. A target of 32.
 private struct MacBandDot: View {
     let index: Int
     let channels: BandChannels
@@ -321,10 +402,13 @@ private struct MacBandDot: View {
     let dragging: Bool
     let dim: Bool
     @Environment(\.strings) private var s
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var over = false
 
     var body: some View {
         let ink = dim ? Web.mist : Web.violet
-        let r: CGFloat = dragging ? 13 : selected ? 11.5 : 10
+        let r: CGFloat = selected ? 11.5 : 10
+        let grow: CGFloat = reduceMotion ? 1 : dragging ? 13 / r : over ? MacMotion.dotHover : 1
         ZStack {
             Circle().fill(selected ? ink : Color(hex: 0x0D141A))
             Circle().strokeBorder(selected ? ink : enabled ? Web.porcelain : Web.mockMistDim, style: StrokeStyle(lineWidth: 1.4, dash: enabled ? [] : [2, 2]))
@@ -335,10 +419,21 @@ private struct MacBandDot: View {
                 .lineLimit(1)
         }
         .frame(width: r * 2, height: r * 2)
+        .background {
+            Circle()
+                .fill(Web.violet.opacity(0.35))
+                .blur(radius: 6)
+                .scaleEffect(1.7)
+                .opacity(dragging ? 1 : 0)
+        }
+        .scaleEffect(grow)
         .opacity(dim && !selected ? 0.75 : 1)
         .frame(width: 32, height: 32)
         .contentShape(Circle())
-        .animation(.easeOut(duration: 0.08), value: dragging)
+        .onHover { over = $0 }
+        .animation(Motion.hover, value: over)
+        .animation(MacMotion.or(Motion.press, reduceMotion), value: dragging)
+        .animation(MacMotion.or(Motion.control, reduceMotion), value: selected)
     }
 }
 

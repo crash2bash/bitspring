@@ -127,13 +127,6 @@ enum Web {
         let font = Font.custom(face.rawValue, fixedSize: size)
         return num ? font.monospacedDigit() : font
     }
-
-    // MARK: Motion (glass.css)
-
-    /// --spring-bouncy (ζ 0.55): what the hand moves (a key given under the pointer and let go).
-    static let bouncy = Animation.spring(response: 0.48, dampingFraction: 0.55)
-    /// The selection pill (liquid.ts: ω 26, ζ 0.8).
-    static let pill = Animation.spring(response: 2 * .pi / 26, dampingFraction: 0.8)
 }
 
 // MARK: - Text set as CSS sets it

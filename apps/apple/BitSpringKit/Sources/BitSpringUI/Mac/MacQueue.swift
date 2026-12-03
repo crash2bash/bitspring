@@ -10,11 +10,18 @@ import UniformTypeIdentifiers
 /// scrolls in itself. As the Mac's queue before it: a click selects, a double click or Return
 /// plays, Delete takes the selected one out, ↑ and ↓ move the selection, a drag moves a track,
 /// each row has its menu (play, add to a playlist, take out).
+///
+/// How it moves: the playing row's wash goes from row to row when the track changes, rows fade
+/// their hover in and out, a track put in, taken out or moved finds its place in
+/// ``Motion/content``, a dragged row lifts (the system's drag, its picture the row a little
+/// larger with a shadow), the count rolls.
 struct MacQueueList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selected: String?
     @FocusState private var focused: Bool
+    @Namespace private var wash
 
     /// An entry: its path, and which time it is in the queue (a file may be in it twice).
     struct Entry: Identifiable {
@@ -53,6 +60,8 @@ struct MacQueueList: View {
                                     .id(entry.id)
                             }
                         }
+                        .animation(MacMotion.or(Motion.content, reduceMotion), value: store.index)
+                        .animation(MacMotion.or(Motion.content, reduceMotion), value: all.map(\.id))
                     }
                     .scrollIndicators(.automatic)
                     .focusable()
@@ -77,7 +86,7 @@ struct MacQueueList: View {
         .accessibilityLabel(s.t("nav.queue"))
     }
 
-    private func step(_ by: Int, _ all: [Entry], _ scroller: ScrollViewProxy) -> KeyPress.Result {
+    private func step(_ by: Int, _ all: [Entry], _ scroller: ScrollViewProxy) -> SwiftUI.KeyPress.Result {
         guard !all.isEmpty else { return .ignored }
         let at = all.firstIndex { $0.id == selected } ?? (by > 0 ? -1 : all.count)
         let next = all[min(max(at + by, 0), all.count - 1)]
@@ -98,8 +107,10 @@ struct MacQueueList: View {
                 .accessibilityAddTraits(.isHeader)
             if !all.isEmpty {
                 Text(s.list(s.tn("lib.nTracks", Double(all.count)), total.map { s.longDuration($0) }))
-                    .font(Web.font(.regular, 13))
+                    .font(Web.font(.regular, 13, num: true))
                     .foregroundStyle(Web.mockMistDim)
+                    .contentTransition(.numericText(value: Double(all.count)))
+                    .animation(Motion.content, value: all.count)
                 Spacer(minLength: 0)
                 QuietKey(icon: [WebIcon.Layer(d: "M10 4v12M4 10h12", stroke: 1.5, cap: .round)], size: 16, iconSize: 14, colour: Web.mist, label: s.t("pl.saveQueue")) {
                     model.saveQueue()
@@ -109,9 +120,10 @@ struct MacQueueList: View {
                 .frame(height: 16)
                 Hovering { over in
                     Button(s.t("queue.clear")) { store.clearQueue() }
-                        .buttonStyle(.plain)
+                        .buttonStyle(MacKeyStyle())
                         .font(Web.font(.regular, 13))
                         .foregroundStyle(over ? Web.porcelain : Web.mist)
+                        .animation(Motion.hover, value: over)
                 }
             }
         }
@@ -151,8 +163,17 @@ struct MacQueueList: View {
             .padding(.trailing, 12)
             .frame(height: 38)
             .background {
-                RoundedRectangle(cornerRadius: 9, style: .circular)
-                    .fill(Color.white.opacity(current ? 0.07 : selected == entry.id ? (focused ? 0.06 : 0.045) : over ? 0.035 : 0))
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .circular)
+                        .fill(Color.white.opacity(current ? 0 : selected == entry.id ? (focused ? 0.06 : 0.045) : over ? 0.035 : 0))
+                        .animation(Motion.hover, value: over)
+                    // The playing row's wash: one shape that moves to the new row.
+                    if current {
+                        RoundedRectangle(cornerRadius: 9, style: .circular)
+                            .fill(Color.white.opacity(0.07))
+                            .matchedGeometryEffect(id: "wash", in: wash)
+                    }
+                }
             }
             .overlay(alignment: .top) {
                 if entry.position > 0 && !current && !previousIsCurrent && selected != entry.id {
@@ -172,7 +193,22 @@ struct MacQueueList: View {
             Divider()
             Button(role: .destructive) { store.remove(at: entry.position) } label: { Label(s.t("queue.remove", ["name": name]), systemImage: "trash") }
         }
-        .onDrag { NSItemProvider(object: "\(Self.dragPrefix)\(entry.position)" as NSString) }
+        .onDrag {
+            NSItemProvider(object: "\(Self.dragPrefix)\(entry.position)" as NSString)
+        } preview: {
+            // The row lifted: a little larger, a shadow under it.
+            Text(name)
+                .font(Web.font(.regular, 15))
+                .foregroundStyle(Web.porcelain)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(width: 320, height: 38, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 9, style: .circular).fill(Web.ground.opacity(0.96)))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .circular).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+                .scaleEffect(Motion.hoverLift)
+                .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
+                .padding(16)
+        }
         .onDrop(of: [.plainText], delegate: QueueDrop(target: entry.position, store: store))
         .help(artist.map { "\($0) — \(name)" } ?? Format.filePath(entry.path))
         .accessibilityElement(children: .combine)
@@ -194,6 +230,9 @@ private struct QueueDrop: DropDelegate {
     let store: PlayerStore
 
     func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.plainText]) }
+
+    /// A move, not a copy: the pointer carries no "+".
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 
     func performDrop(info: DropInfo) -> Bool {
         guard let item = info.itemProviders(for: [.plainText]).first else { return false }

@@ -33,6 +33,7 @@ struct MacAlbumPage: View {
                     .frame(width: column)
                 AlbumProof(album: album)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .macPageFade()
             }
             .frame(width: content, alignment: .topLeading)
             .padding(.top, 20)
@@ -58,8 +59,15 @@ private struct AlbumRecord: View {
     var body: some View {
         let library = model.library
         VStack(alignment: .leading, spacing: 0) {
-            MacArt(album: album, side: side, corner: 14, small: false)
-                .boxShadows(RoundedRectangle(cornerRadius: 14, style: .circular), [.outer(0, 30, 60, 0, .black.opacity(0.5)), .outer(0, 0, 0, 1, .white.opacity(0.08))])
+            // (Carried from its tile as the page opens; its shadow and ring come with the page.)
+            MacArt(album: album, side: side, corner: 14, small: false, hero: true)
+                .background {
+                    ZStack {
+                        BoxShadow(shape: RoundedRectangle(cornerRadius: 14, style: .circular), y: 30, blur: 60, color: .black.opacity(0.5))
+                        BoxShadow(shape: RoundedRectangle(cornerRadius: 14, style: .circular), spread: 1, color: .white.opacity(0.08))
+                    }
+                    .macPageFade()
+                }
                 .accessibilityElement()
                 .accessibilityLabel(s.t("common.cover", ["album": album.title]))
                 .accessibilityAddTraits(.isImage)
@@ -85,6 +93,7 @@ private struct AlbumRecord: View {
             }
             .glassTogether(spacing: 10)
             .padding(.top, 22)
+            .macPageFade()
         }
     }
 }
@@ -191,6 +200,7 @@ private struct AlbumProof: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.automatic)
+            .softTopEdge()
             .visibleWidth($width)
             .scrollerInMargin()
             .contentMargins(.bottom, macFootRoom, for: .scrollContent)
@@ -266,11 +276,10 @@ private struct AlbumHead: View {
                     .padding(.top, 1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            QuietKey(icon: favorite ? WebIcon.Design.heartOn : WebIcon.Design.heart, size: 21, iconSize: 21, colour: Web.mist, label: s.t(favorite ? "fav.removeAlbum" : "fav.addAlbum")) {
+            MacHeartKey(on: favorite, size: 21, iconSize: 21, label: s.t(favorite ? "fav.removeAlbum" : "fav.addAlbum")) {
                 library.marks.setAlbumFavorite(album.id, !favorite)
             }
             .help(s.t(favorite ? "fav.removeAlbum" : "fav.addAlbum"))
-            .accessibilityAddTraits(favorite ? .isSelected : [])
             .padding(.top, 4)
         }
     }
@@ -348,7 +357,7 @@ private struct AlbumFindings: View {
                                 .background(Capsule().fill(Web.porcelain))
                                 .contentShape(Capsule())
                         }
-                        .buttonStyle(WebPressStyle(scale: 0.96))
+                        .buttonStyle(MacKeyStyle())
                         GlassKey(height: 32, action: { checks.ripAsking = nil }) {
                             Text(s.t("pl.cancel")).font(Web.font(.medium, 13.5)).foregroundStyle(Web.porcelain)
                         }

@@ -59,6 +59,7 @@ private struct MacRecord: View {
         VStack(spacing: 0) {
             Button { model.goToLibrary(.album) } label: {
                 RecordCover(image: store.now == nil ? nil : model.cover, side: side)
+                    .macLaunchPart(0, scale: MacMotion.launchScale)
             }
             .buttonStyle(.plain)
             .disabled(store.now == nil || store.testing)
@@ -70,17 +71,22 @@ private struct MacRecord: View {
             .frame(maxWidth: .infinity)
             MacSeek()
                 .padding(.top, 26)
+                .macLaunchPart(1)
             MacTransport()
                 .padding(.top, 26)
+                .macLaunchPart(1)
         }
     }
 }
 
 /// The playing album's artwork (radius 14, a deep shadow and a hairline), or the empty cover:
 /// quiet glass with the same edge.
+/// A new cover fades in over the last growing from a little smaller (``MacMotion/coverScale``), in
+/// ``Motion/content``.
 private struct RecordCover: View {
     let image: CGImage?
     let side: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .circular)
@@ -90,10 +96,14 @@ private struct RecordCover: View {
                     .resizable()
                     .interpolation(.high)
                     .scaledToFill()
+                    .frame(width: side, height: side)
+                    .id(ObjectIdentifier(image))
+                    .transition(.asymmetric(insertion: reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: MacMotion.coverScale)), removal: .opacity))
             } else {
                 Web.glassQuiet
             }
         }
+        .animation(MacMotion.or(Motion.content, reduceMotion), value: image.map(ObjectIdentifier.init))
         .frame(width: side, height: side)
         .clipShape(shape)
         .boxShadows(shape, [.outer(0, 30, 60, 0, .black.opacity(image == nil ? 0.3 : 0.5)), .outer(0, 0, 0, 1, .white.opacity(0.08))])
@@ -103,37 +113,54 @@ private struct RecordCover: View {
 
 /// Where the track is: the times either side (13, mist), the bar (4, white 14 %), what has
 /// played in porcelain and the knob at its end; dragged or clicked anywhere along it to move.
-/// A timeline: left to right in every language.
+/// A timeline: left to right in every language. Under the pointer the bar thickens to 6 and the
+/// knob comes up; held, the knob grows and the time counts with it; let go, it settles. A new
+/// track runs the fill back to its start rather than jumping there.
 private struct MacSeek: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scrub: Double?
+    @State private var over = false
 
     var body: some View {
         let store = model.store
         let duration = store.duration
         let enabled = store.now != nil && !store.testing && duration > 0
+        let track = store.now?.rev
         TimelineView(.periodic(from: .now, by: store.playing && scrub == nil ? 0.25 : 3600)) { _ in
             let position = scrub ?? (store.now == nil ? 0 : store.position())
             let f = duration > 0 ? min(max(position / duration, 0), 1) : 0
+            let held = scrub != nil
+            let thick = enabled && (over || held)
             HStack(spacing: 12) {
                 Text(Format.clock(position))
-                    .foregroundStyle(scrub == nil ? Web.mist : Web.porcelain)
+                    .foregroundStyle(held ? Web.porcelain : Web.mist)
+                    .contentTransition(.numericText(value: position))
+                    // (Counting as it is dragged, and to the new track's start; not every tick.)
+                    .animation(held ? Motion.control : nil, value: Format.clock(position))
+                    .animation(MacMotion.or(Motion.content, reduceMotion), value: track)
                 GeometryReader { geo in
                     let w = geo.size.width
+                    let bar = thick ? MacMotion.seekThick : MacMotion.seekThin
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.14)).frame(height: 4)
-                        Capsule().fill(Web.porcelain).frame(width: w * f, height: 4)
+                        Capsule().fill(Color.white.opacity(0.14)).frame(height: bar)
+                        Capsule().fill(Web.porcelain).frame(width: w * f, height: bar)
                         if enabled {
                             Circle()
                                 .fill(Web.porcelain)
                                 .frame(width: 12, height: 12)
                                 .boxShadows(Circle(), [.outer(0, 1, 4, 0, .black.opacity(0.5))])
+                                .scaleEffect(reduceMotion ? 1 : held ? MacMotion.knobHeld : thick ? MacMotion.knobHover : 1)
                                 .offset(x: w * f - 6)
                         }
                     }
                     .frame(width: w, height: geo.size.height)
+                    .animation(MacMotion.or(Motion.press, reduceMotion), value: thick)
+                    .animation(MacMotion.or(Motion.press, reduceMotion), value: held)
+                    .animation(MacMotion.or(Motion.content, reduceMotion), value: track)
                     .contentShape(Rectangle())
+                    .onHover { over = $0 }
                     .gesture(DragGesture(minimumDistance: 0).onChanged { g in
                         guard enabled, w > 0 else { return }
                         scrub = min(max(g.location.x / w, 0), 1) * duration
@@ -144,6 +171,8 @@ private struct MacSeek: View {
                 }
                 Text(Format.clock(duration))
                     .foregroundStyle(Web.mist)
+                    .contentTransition(.numericText(value: duration))
+                    .animation(MacMotion.or(Motion.content, reduceMotion), value: track)
             }
             .font(Web.font(.regular, 13, num: true))
             .lineLimit(1)
@@ -172,20 +201,20 @@ private struct MacTransport: View {
     var body: some View {
         let store = model.store
         HStack(spacing: 0) {
-            QuietKey(icon: WebIcon.Design.shuffle, size: 40, iconSize: 17, colour: Web.mist, on: store.shuffle, enabled: !store.testing, label: s.t("common.shuffle")) { store.toggleShuffle() }
+            QuietKey(icon: WebIcon.Design.shuffle, size: 40, iconSize: 17, colour: Web.mist, on: store.shuffle, enabled: !store.testing, label: s.t("common.shuffle"), answer: .cross) { store.toggleShuffle() }
                 .help(keyHint(s.t("common.shuffle"), "S"))
             Spacer(minLength: 0)
-            QuietKey(icon: WebIcon.Design.previous, size: 46, iconSize: 21, colour: Web.porcelain, enabled: store.now != nil && !store.testing, label: s.t("common.prev")) { store.previous() }
+            QuietKey(icon: WebIcon.Design.previous, size: 46, iconSize: 21, colour: Web.porcelain, enabled: store.now != nil && !store.testing, label: s.t("common.prev"), answer: .nudge(-MacMotion.nudge)) { store.previous() }
                 .help(keyHint(s.t("common.prev"), "⌘←"))
             Spacer(minLength: 0)
             PlayRing(playing: store.playing, enabled: !store.loading && (store.now != nil || !store.queue.isEmpty), signal: store.signal) { store.togglePause() }
                 .accessibilityLabel(s.t(store.playing ? "common.pause" : "common.play"))
                 .help(keyHint(s.t(store.playing ? "common.pause" : "common.play"), s.t("keys.space")))
             Spacer(minLength: 0)
-            QuietKey(icon: WebIcon.Design.next, size: 46, iconSize: 21, colour: Web.porcelain, enabled: store.canNext && !store.testing, label: s.t("common.next")) { store.next() }
+            QuietKey(icon: WebIcon.Design.next, size: 46, iconSize: 21, colour: Web.porcelain, enabled: store.canNext && !store.testing, label: s.t("common.next"), answer: .nudge(MacMotion.nudge)) { store.next() }
                 .help(keyHint(s.t("common.next"), "⌘→"))
             Spacer(minLength: 0)
-            QuietKey(icon: store.repeatMode == "one" ? WebIcon.Design.repeatOne : WebIcon.Design.repeatAll, size: 40, iconSize: 17, colour: Web.mist, on: store.repeatMode != "off", enabled: !store.testing, label: s.t("repeat.\(store.repeatMode)")) { store.cycleRepeat() }
+            QuietKey(icon: store.repeatMode == "one" ? WebIcon.Design.repeatOne : WebIcon.Design.repeatAll, size: 40, iconSize: 17, colour: Web.mist, on: store.repeatMode != "off", enabled: !store.testing, label: s.t("repeat.\(store.repeatMode)"), answer: .turn) { store.cycleRepeat() }
                 .help(keyHint(s.t("repeat.\(store.repeatMode)"), "R"))
         }
         .padding(.horizontal, 6)
@@ -194,8 +223,20 @@ private struct MacTransport: View {
     }
 }
 
-/// A key that is its icon alone: porcelain under the pointer; on (shuffle, repeat, the lyrics),
-/// porcelain with a dot under it; given under the pointer and springing back.
+/// How a quiet key's icon answers a change it made.
+enum MacKeyAnswer {
+    case none
+    /// Previous and next: the icon nudges that many points its own way and back.
+    case nudge(CGFloat)
+    /// Repeat: the icon turns once.
+    case turn
+    /// Shuffle: its arrows cross (the icon flips through itself).
+    case cross
+}
+
+/// A key that is its icon alone: porcelain under the pointer (``Motion/hover``); on (shuffle,
+/// repeat, the lyrics), porcelain with a dot under it that grows in; pressed, it gives as every
+/// bare key does (``MacKeyStyle``). `answer`: what its icon does when it is used.
 struct QuietKey: View {
     let icon: [WebIcon.Layer]
     let size: CGFloat
@@ -204,62 +245,114 @@ struct QuietKey: View {
     var on = false
     var enabled = true
     let label: String
+    var answer = MacKeyAnswer.none
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How many times it has been used (what the icon's answer follows).
+    @State private var uses = 0
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            uses += 1
+            action()
+        } label: {
             Hovering { over in
-                SVGIcon(layers: icon, box: CGSize(width: 20, height: 20), width: iconSize)
+                answered(SVGIcon(layers: icon, box: CGSize(width: 20, height: 20), width: iconSize))
                     .foregroundStyle(!enabled ? Color.white.opacity(0.3) : on || over ? Web.porcelain : colour)
                     .frame(width: size, height: size)
                     .overlay(alignment: .bottom) {
                         if on {
-                            Circle().fill(Web.porcelain).frame(width: 4, height: 4).padding(.bottom, size > 30 ? (size - iconSize) / 2 - 8 : 0)
+                            Circle().fill(Web.porcelain).frame(width: 4, height: 4)
+                                .transition(reduceMotion ? .opacity : .scale(scale: 0.01).combined(with: .opacity))
+                                .padding(.bottom, size > 30 ? (size - iconSize) / 2 - 8 : 0)
                         }
                     }
+                    .animation(MacMotion.or(Motion.control, reduceMotion), value: on)
                     .contentShape(Circle())
-                    .animation(.easeInOut(duration: 0.2), value: over)
+                    .animation(Motion.hover, value: over)
             }
         }
-        .buttonStyle(WebPressStyle())
+        .buttonStyle(MacKeyStyle())
         .disabled(!enabled)
         .accessibilityLabel(label)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
+
+    @ViewBuilder private func answered(_ icon: SVGIcon) -> some View {
+        switch answer {
+        case .none:
+            icon
+        case .nudge(let by):
+            icon.macNudge(by, trigger: uses)
+        case .turn:
+            icon
+                .rotationEffect(.degrees(reduceMotion ? 0 : Double(uses) * 360))
+                .animation(Motion.content, value: uses)
+        case .cross:
+            // (Flipped through itself the arrows cross; the mark is its own mirror, so it is put
+            // back the right way up at once, unseen.)
+            if reduceMotion {
+                icon
+            } else {
+                icon.phaseAnimator([false, true], trigger: uses) { view, crossed in
+                    view.scaleEffect(y: crossed ? -1 : 1)
+                } animation: { crossed in
+                    crossed ? Motion.control : nil
+                }
+            }
+        }
+    }
 }
 
 /// Play and pause: a ring of 68 (1.5) in the signal's colour over a faint fill of it (9 % into
-/// a dark glass), a glow of it around (34), a line of light along its top; the sign pops in on a
-/// change. Dimmed with nothing to play.
+/// a dark glass), a glow of it around (34), a line of light along its top. The glyph turns from
+/// one sign into the other (``MacPlayGlyph``); on the change the ring's glow swells once and
+/// settles; its colour follows the signal in ``Motion/signal``. Dimmed with nothing to play.
 private struct PlayRing: View {
     let playing: Bool
     let enabled: Bool
     let signal: SignalState
     let action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let live = Web.live(signal)
         let base = (22.0, 30.0, 38.0, 0.5)
         Button(action: action) {
             Hovering { over in
-                SVGIcon(layers: playing ? WebIcon.Design.pause : WebIcon.Design.play, box: CGSize(width: 20, height: 20), width: 22)
-                    .foregroundStyle(enabled ? live : Color.white.opacity(0.3))
-                    .id(playing)
-                    .transition(reduceMotion ? .identity : .scale(scale: 0.4).combined(with: .opacity))
+                MacPlayGlyphView(playing: playing, colour: enabled ? live : Color.white.opacity(0.3), size: 22)
                     .frame(width: 68, height: 68)
                     .background {
                         Circle().fill(enabled ? Web.mix(Web.liveRGB(signal), over ? 0.16 : 0.09, base) : Web.glassQuiet)
                     }
                     .overlay(Circle().strokeBorder(enabled ? live : Web.glassEdge, lineWidth: 1.5))
                     .boxShadows(Circle(), enabled ? [.outer(0, 0, 34, 0, live.opacity(0.28)), .inset(0, 1, 0, 0, .white.opacity(0.12))] : [])
+                    .background { if enabled { MacRingSwell(colour: live, trigger: playing) } }
                     .contentShape(Circle())
-                    .animation(reduceMotion ? nil : Web.bouncy, value: playing)
-                    .animation(.easeInOut(duration: 0.6), value: signal)
+                    .animation(Motion.hover, value: over)
+                    .animation(Motion.signal, value: signal)
             }
         }
-        .buttonStyle(WebPressStyle())
+        .buttonStyle(MacKeyStyle())
         .disabled(!enabled)
+    }
+}
+
+/// The ring's glow swelling once when play turns to pause or back: a second glow of the same
+/// size that comes up quickly and fades slowly; never a bounce, nothing under Reduce Motion.
+struct MacRingSwell: View {
+    let colour: Color
+    let trigger: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if !reduceMotion {
+            BoxShadow(shape: Circle(), blur: 34, color: colour.opacity(0.32))
+                .phaseAnimator([false, true], trigger: trigger) { glow, up in
+                    glow.opacity(up ? 1 : 0)
+                } animation: { up in
+                    up ? Motion.press : Motion.ambient
+                }
+        }
     }
 }
 
@@ -274,17 +367,23 @@ private struct MacProof: View {
         let lyrics = model.settings.bool("lyrics", false) && store.now != nil && !store.testing
         VStack(alignment: .leading, spacing: 0) {
             MacTitle(lyricsOn: lyrics)
+                .macLaunchPart(2)
             MacInstrument(readout: model.readout, sweep: sweepKey, narrow: narrow)
                 .padding(.top, 22)
+                .macLaunchPart(3)
             Group {
                 if lyrics {
                     LyricsFace()
+                        .transition(.opacity)
                 } else {
                     MacQueueList()
+                        .transition(.opacity)
                 }
             }
+            .animation(Motion.content, value: lyrics)
             .frame(maxHeight: .infinity, alignment: .top)
             .padding(.top, 20)
+            .macLaunchPart(4)
         }
     }
 
@@ -304,10 +403,14 @@ private struct MacTitle: View {
     let lyricsOn: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var travel = MacTrackTravel()
 
     var body: some View {
         let store = model.store
+        let _ = travel.follow(track: store.now?.rev, index: store.index, count: store.queue.count)
         HStack(alignment: .top, spacing: 16) {
+            ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: 0) {
                 if let now = store.now {
                     Text(now.title)
@@ -359,12 +462,18 @@ private struct MacTitle: View {
                             .background(Capsule().fill(Web.porcelain))
                             .contentShape(Capsule())
                     }
-                    .buttonStyle(WebPressStyle())
+                    .buttonStyle(MacKeyStyle())
                     .padding(.top, 14)
                 }
             }
             .lineLimit(store.now == nil ? nil : 3)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // A new track's words arrive from the side it comes from as the last ones leave to
+            // the other (previous: the mirror), in ``Motion/content``.
+            .id(store.now.map { "\($0.rev)" } ?? "")
+            .transition(MacTrackChange.both(travel, reduceMotion))
+            }
+            .animation(MacMotion.or(Motion.content, reduceMotion), value: store.now?.rev)
             .accessibilityElement(children: .contain)
             if store.now != nil {
                 HStack(spacing: 16) {
@@ -373,7 +482,7 @@ private struct MacTitle: View {
                     }
                     .help("\(s.t(lyricsOn ? "lyrics.hide" : "lyrics.show")) (L)")
                     let fav = store.isFavorite
-                    QuietKey(icon: fav ? WebIcon.Design.heartOn : WebIcon.Design.heart, size: 21, iconSize: 21, colour: Web.mist, enabled: store.canMark, label: s.t(fav ? "fav.remove" : "fav.add")) {
+                    MacHeartKey(on: fav, size: 21, iconSize: 21, enabled: store.canMark, label: s.t(fav ? "fav.remove" : "fav.add")) {
                         store.toggleFavorite()
                     }
                     .help(keyHint(s.t(fav ? "fav.remove" : "fav.add"), "F"))

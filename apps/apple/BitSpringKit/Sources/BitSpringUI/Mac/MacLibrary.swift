@@ -9,28 +9,40 @@ import SwiftUI
 /// in the Now Playing's two columns (MacAlbumPage, MacPlaylistPage). Where the screens are lives
 /// in ``LibraryStore`` (the section, the pages pushed, the album open) and ``PlaylistStore``
 /// (the playlist open), so a header tab, the mini player and "Go to the album" all lead here.
+///
+/// A page gives way to the next with a cross-fade in ``Motion/content``; an album opened from its
+/// tile grows out of it: its cover is carried from the tile to the page's place (``MacArt``'s
+/// `hero`) while the rest of the page fades in around it, and the way back carries it home.
 struct MacLibrary: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var hero
 
     var body: some View {
         let library = model.library
         let playlists = model.playlists
-        Group {
+        ZStack {
             if library.view != .playlists, let id = library.openAlbum, let album = library.album(id) {
                 MacAlbumPage(album: album)
                     .id(album.id)
+                    // (Its parts fade; its cover, carried, stays whole. Over the shelf it leaves.)
+                    .transition(MacPageChange())
+                    .zIndex(1)
             } else if library.view == .playlists, let id = playlists.openId {
                 MacPlaylistPage()
                     .id(id)
+                    .transition(.opacity)
             } else if let route = library.browse.last {
                 MacGroupPage(route: route)
                     .id(route)
+                    .transition(.opacity)
             } else {
                 MacLibraryRoot()
+                    .transition(.opacity)
             }
         }
-        .transition(.opacity)
-        .animation(.easeOut(duration: 0.18), value: pageKey)
+        .environment(\.macHero, reduceMotion ? nil : hero)
+        .animation(MacMotion.or(Motion.content, reduceMotion), value: pageKey)
         // The album open when the page came up (`-album`, Go to the album): what earlier checks
         // found shows at once.
         .task(id: library.openAlbum) {
@@ -92,6 +104,9 @@ private struct MacLibraryRoot: View {
                     case .playlists: MacPlaylistIndex()
                     }
                 }
+                // A section gives way to the next with a cross-fade.
+                .id(library.view)
+                .transition(.opacity)
                 .padding(.top, 8)
             }
         }
@@ -126,6 +141,17 @@ private struct MacLibraryBar: View {
 }
 
 extension View {
+    /// Content scrolled up under the bar fades at the scroll view's top as the system's scroll
+    /// views fade it (macOS 26 and later).
+    @ViewBuilder
+    func softTopEdge() -> some View {
+        if #available(macOS 26, *) {
+            scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            self
+        }
+    }
+
     /// A scroll view's visible width (its scroller, where one takes room, left out), never its
     /// content's: what a grid's columns and a table's cells are worked out from.
     @ViewBuilder
@@ -339,7 +365,10 @@ struct MacShelf: View {
     let albums: [Album]
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
-    @State private var width: CGFloat = 0
+    /// (Coming back from an album the shelf starts at the width it had, so its tiles are there in
+    /// the first frame and the album's cover can be carried home to its tile.)
+    @State private var width: CGFloat = MacShelf.lastWidth
+    @MainActor private static var lastWidth: CGFloat = 0
 
     static let gap: CGFloat = 22
     static let rowGap: CGFloat = 26
@@ -380,11 +409,13 @@ struct MacShelf: View {
             }
             .scrollIndicators(.automatic)
             .contentMargins(.bottom, macFootRoom, for: .scrollContent)
+            .softTopEdge()
             .visibleWidth($width)
+            .onChange(of: width) { _, now in MacShelf.lastWidth = now }
             .scrollerInMargin()
             // The Library's tab clicked again with nothing open: up to the top.
             .onChange(of: model.libraryHome) {
-                withAnimation(.smooth) { proxy.scrollTo(MacShelf.top, anchor: .top) }
+                withAnimation(Motion.content) { proxy.scrollTo(MacShelf.top, anchor: .top) }
             }
         }
     }
@@ -401,6 +432,7 @@ struct MacTile: View {
     let side: CGFloat
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let library = model.library
@@ -408,68 +440,108 @@ struct MacTile: View {
         let live = Web.live(model.store.signal == .none ? .bitPerfect : model.store.signal)
         let favorite = library.marks.isAlbumFavorite(album.id)
         let favTracks = library.favTracksIn[album.id] ?? 0
-        Button { library.open(album) } label: {
-            Hovering { over in
-                VStack(alignment: .leading, spacing: 0) {
-                    MacArt(album: album, side: side)
-                        .boxShadows(RoundedRectangle(cornerRadius: 10, style: .circular), [.outer(0, 14, 30, 0, .black.opacity(0.42)), .outer(0, 0, 0, 1, .white.opacity(over ? 0.14 : 0.07))])
-                        .overlay(alignment: .bottomLeading) {
-                            if playing {
-                                Text(s.t("common.playing"))
-                                    .font(Web.font(.medium, 12))
-                                    .foregroundStyle(live)
-                                    .frame(height: 14)
-                                    .padding(.vertical, 2)
-                                    .padding(.horizontal, 8)
-                                    .background(RoundedRectangle(cornerRadius: 7, style: .circular).fill(Color(.sRGB, red: 9 / 255, green: 14 / 255, blue: 18 / 255, opacity: 0.82)))
-                                    .padding(8)
+        // Under the pointer the tile lifts (``Motion/hoverLift``, a deeper shadow) and a play key
+        // fades in on its cover; pressed, it sinks.
+        Hovering { over in
+            ZStack(alignment: .topLeading) {
+                Button { library.open(album) } label: {
+                    VStack(alignment: .leading, spacing: 0) {
+                        MacArt(album: album, side: side, hero: true)
+                            .boxShadows(RoundedRectangle(cornerRadius: 10, style: .circular), [.outer(0, 14, 30, 0, .black.opacity(0.42)), .outer(0, 0, 0, 1, .white.opacity(over ? 0.14 : 0.07))])
+                            .background {
+                                BoxShadow(shape: RoundedRectangle(cornerRadius: 10, style: .circular), y: 20, blur: 40, color: .black.opacity(0.3))
+                                    .opacity(over ? 1 : 0)
+                            }
+                            .overlay(alignment: .bottomLeading) {
+                                if playing {
+                                    Text(s.t("common.playing"))
+                                        .font(Web.font(.medium, 12))
+                                        .foregroundStyle(live)
+                                        .frame(height: 14)
+                                        .padding(.vertical, 2)
+                                        .padding(.horizontal, 8)
+                                        .background(RoundedRectangle(cornerRadius: 7, style: .circular).fill(Color(.sRGB, red: 9 / 255, green: 14 / 255, blue: 18 / 255, opacity: 0.82)))
+                                        .padding(8)
+                                }
+                            }
+                        Text(album.title)
+                            .font(Web.font(.semibold, 14.5))
+                            .foregroundStyle(playing ? live : Web.porcelain)
+                            .frame(height: 18)
+                            .padding(.top, 10)
+                        Text(s.artistLabel(album.artist))
+                            .font(Web.font(.regular, 13.5))
+                            .foregroundStyle(Web.mist)
+                            .frame(height: 17)
+                        HStack(spacing: 8) {
+                            if let year = album.year { Text(year).foregroundStyle(Web.mockMistDim) }
+                            Text(s.albumBadge(album))
+                                .foregroundStyle(album.hiRes ? Web.porcelain : album.lossy ? Web.mockMistDim : Web.mist)
+                            Spacer(minLength: 0)
+                            if favorite || favTracks > 0 {
+                                HStack(spacing: 3) {
+                                    if favTracks > 0 { Text(s.num(favTracks)) }
+                                    SVGIcon(layers: favorite ? WebIcon.Mock.heartOn : WebIcon.Mock.heart, box: CGSize(width: 20, height: 20), width: 12)
+                                }
+                                .foregroundStyle(favorite ? Web.porcelain : Web.mist)
+                                .help(s.sentences(favorite ? s.t("fav.album") : nil, favTracks > 0 ? s.t("fav.tracksIn", ["n": s.num(favTracks)]) : nil))
                             }
                         }
-                    Text(album.title)
-                        .font(Web.font(.semibold, 14.5))
-                        .foregroundStyle(playing ? live : Web.porcelain)
-                        .frame(height: 18)
-                        .padding(.top, 10)
-                    Text(s.artistLabel(album.artist))
-                        .font(Web.font(.regular, 13.5))
-                        .foregroundStyle(Web.mist)
-                        .frame(height: 17)
-                    HStack(spacing: 8) {
-                        if let year = album.year { Text(year).foregroundStyle(Web.mockMistDim) }
-                        Text(s.albumBadge(album))
-                            .foregroundStyle(album.hiRes ? Web.porcelain : album.lossy ? Web.mockMistDim : Web.mist)
-                        Spacer(minLength: 0)
-                        if favorite || favTracks > 0 {
-                            HStack(spacing: 3) {
-                                if favTracks > 0 { Text(s.num(favTracks)) }
-                                SVGIcon(layers: favorite ? WebIcon.Mock.heartOn : WebIcon.Mock.heart, box: CGSize(width: 20, height: 20), width: 12)
-                            }
-                            .foregroundStyle(favorite ? Web.porcelain : Web.mist)
-                            .help(s.sentences(favorite ? s.t("fav.album") : nil, favTracks > 0 ? s.t("fav.tracksIn", ["n": s.num(favTracks)]) : nil))
-                        }
+                        .font(Web.font(.regular, 12, num: true))
+                        .frame(height: 14)
+                        .padding(.top, 2)
                     }
-                    .font(Web.font(.regular, 12, num: true))
-                    .frame(height: 14)
-                    .padding(.top, 2)
+                    .lineLimit(1)
+                    .frame(width: side, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .lineLimit(1)
-                .frame(width: side, alignment: .leading)
-                .contentShape(Rectangle())
+                .buttonStyle(MacKeyStyle(scale: MacMotion.tileSink, dims: false))
+                .help("\(s.artistLabel(album.artist)) — \(album.title)")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(s.list(album.title, s.artistLabel(album.artist)))
+                .accessibilityValue(s.list(playing ? s.t("common.playing") : nil, album.year, s.albumBadge(album), favorite ? s.t("fav.album") : nil, favTracks > 0 ? s.t("fav.tracksIn", ["n": s.num(favTracks)]) : nil))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(named: Text(s.t("common.play"))) { library.play(album) }
+                TilePlayKey { library.play(album) }
+                    .opacity(over ? 1 : 0)
+                    .padding(10)
+                    .frame(width: side, height: side, alignment: .bottomTrailing)
+                    .allowsHitTesting(over)
+                    .accessibilityHidden(true)
             }
+            .scaleEffect(over && !reduceMotion ? Motion.hoverLift : 1)
+            .animation(MacMotion.or(Motion.content, reduceMotion), value: over)
         }
-        .buttonStyle(WebPressStyle(scale: 0.98))
-        .help("\(s.artistLabel(album.artist)) — \(album.title)")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(s.list(album.title, s.artistLabel(album.artist)))
-        .accessibilityValue(s.list(playing ? s.t("common.playing") : nil, album.year, s.albumBadge(album), favorite ? s.t("fav.album") : nil, favTracks > 0 ? s.t("fav.tracksIn", ["n": s.num(favTracks)]) : nil))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction(named: Text(s.t("common.play"))) { library.play(album) }
         .contextMenu {
             AlbumActions(album: album)
             Button { model.playlists.pick(library.tracks(of: album).map(PlaylistEntry.init(track:)), title: album.title, subtitle: s.tn("lib.nTracks", Double(album.trackCount))) } label: {
                 Label(s.t("pl.add"), systemImage: "text.badge.plus")
             }
         }
+    }
+}
+
+/// The play key that comes up on a tile's cover under the pointer: a porcelain disc of 34, the
+/// triangle in ink.
+private struct TilePlayKey: View {
+    let action: () -> Void
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        Button(action: action) {
+            Hovering { over in
+                SVGIcon(layers: WebIcon.Mock.play, box: CGSize(width: 20, height: 20), width: 13)
+                    .foregroundStyle(Web.ink)
+                    .offset(x: 1)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Web.porcelain.opacity(over ? 1 : 0.92)))
+                    .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+                    .contentShape(Circle())
+                    .animation(Motion.hover, value: over)
+            }
+        }
+        .buttonStyle(MacKeyStyle())
+        .help(s.t("common.play"))
     }
 }
 
@@ -570,7 +642,7 @@ struct PlayCapsule: View {
                 .contentShape(Capsule())
             }
         }
-        .buttonStyle(WebPressStyle(scale: 0.96))
+        .buttonStyle(MacKeyStyle())
         .fixedSize(horizontal: !grows, vertical: false)
     }
 }
@@ -626,10 +698,11 @@ private struct MacGroupList: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .contentMargins(.bottom, macFootRoom, for: .scrollContent)
+            .softTopEdge()
             .visibleWidth($width)
             .scrollerInMargin()
             .onChange(of: model.libraryHome) {
-                withAnimation(.smooth) { proxy.scrollTo(MacShelf.top, anchor: .top) }
+                withAnimation(Motion.content) { proxy.scrollTo(MacShelf.top, anchor: .top) }
             }
         }
     }
@@ -677,6 +750,7 @@ private struct GroupRow: View {
                     if !first { Rectangle().fill(Web.hairline).frame(height: 1) }
                 }
                 .contentShape(Rectangle())
+                .animation(Motion.hover, value: over)
             }
         }
         .buttonStyle(.plain)
@@ -737,7 +811,7 @@ private struct MacEmptyLibrary: View {
                         .background(Capsule().fill(Web.porcelain))
                         .contentShape(Capsule())
                 }
-                .buttonStyle(WebPressStyle())
+                .buttonStyle(MacKeyStyle())
                 .padding(.top, 6)
             }
         }

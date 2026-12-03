@@ -56,55 +56,19 @@ struct MacHeader: View {
     }
 }
 
-/// Now Playing, Library, Equalizer: a capsule of glass, the chosen pill lit (white 14 %, a line
-/// of light along its top) and flowing to the next choice (the web UI's liquid.ts). A click on
-/// the tab already open takes it to its start.
+/// Now Playing, Library, Equalizer: a capsule of glass with the chosen one lit (see
+/// ``GlassPills``, which draws it). A click on the tab already open takes it to its start.
 private struct HeaderTabs: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var pill
 
-    private static let tabs: [(AppTab, String)] = [(.player, "nav.player"), (.library, "nav.library"), (.eq, "nav.eq")]
+    private static let tabs: [AppTab] = [.player, .library, .eq]
 
     var body: some View {
         let current = model.tab == .queue ? AppTab.player : model.tab
-        HStack(spacing: 0) {
-            ForEach(Self.tabs, id: \.0) { tab, key in
-                let chosen = current == tab
-                Button {
-                    if tab == model.tab { model.tabAgain(tab) } else { model.tab = tab }
-                } label: {
-                    Hovering { over in
-                        Text(s.t(key))
-                            .font(Web.font(.medium, 14))
-                            .foregroundStyle(chosen || over ? Web.porcelain : Web.mist)
-                            .frame(height: 17)
-                            .padding(.vertical, 6)
-                            .padding(.horizontal, 15)
-                            .background {
-                                if chosen {
-                                    Capsule()
-                                        .fill(Color.white.opacity(0.14))
-                                        .boxShadows(Capsule(), [.inset(0, 1, 0, 0, .white.opacity(0.16))])
-                                        .matchedGeometryEffect(id: "pill", in: pill)
-                                }
-                            }
-                            .contentShape(Capsule())
-                            .animation(.easeInOut(duration: 0.2), value: over)
-                    }
-                }
-                .buttonStyle(WebPressStyle())
-                .accessibilityLabel(s.t(key))
-                .accessibilityAddTraits(chosen ? .isSelected : [])
-            }
+        GlassPills(items: Self.tabs.map { ($0, s.t($0 == .player ? "nav.player" : $0 == .library ? "nav.library" : "nav.eq")) }, selection: current, label: s.t("nav.screens"), size: 14, font: .medium, pad: EdgeInsets(top: 6, leading: 15, bottom: 6, trailing: 15), again: { model.tabAgain($0) }) { tab in
+            model.tab = tab
         }
-        .animation(reduceMotion ? nil : Web.pill, value: current)
-        .padding(3)
-        .padding(1)
-        .glassSurface(Capsule())
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(s.t("nav.screens"))
     }
 }
 
@@ -144,6 +108,7 @@ private struct EnhancersKey: View {
                             .font(Web.font(.regular, 13))
                             .foregroundStyle(over ? Web.porcelain : Web.mist)
                             .truncationMode(.tail)
+                            .animation(Motion.hover, value: over)
                     }
                 }
                 .lineLimit(1)
@@ -210,6 +175,8 @@ private struct OutputKey: View {
                     Text(rate)
                         .font(Web.font(.regular, 13, num: true))
                         .foregroundStyle(Web.mist)
+                        .contentTransition(.numericText())
+                        .animation(Motion.content, value: rate)
                         .fixedSize()
                 }
                 SVGIcon(layers: Self.chevron, box: CGSize(width: 16, height: 16), width: 13)
@@ -218,7 +185,7 @@ private struct OutputKey: View {
             .lineLimit(1)
             .modifier(KeyChrome())
             .fixedSize(horizontal: !squeezed, vertical: false)
-            .animation(.easeInOut(duration: 1.6), value: store.signal)
+            .animation(Motion.signal, value: store.signal)
         }
         .buttonStyle(.plain)
         .help(s.t("dev.dialog"))
@@ -250,6 +217,7 @@ private struct RoundHeaderKey: View {
                     .padding(1)
                     .contentShape(Circle())
                     .glassSurface(Circle(), interactive: true)
+                    .animation(Motion.hover, value: over)
             }
         }
         .buttonStyle(.plain)

@@ -142,8 +142,11 @@ private struct MacCrossfade: View {
                     }
                 }
                 .padding(.top, 12)
+                .transition(.popPart)
             }
         }
+        // The length comes with crossfades switched on, and goes with them.
+        .animation(Motion.content, value: store.crossfade > 0)
     }
 }
 
@@ -207,8 +210,11 @@ private struct MacRemote: View {
                 }
                 if on, more.remoteFresh, let url = r.url {
                     RemotePairing(url: url, qr: r.qr.flatMap { QrCode(svg: $0) }, large: true)
+                        .transition(.popPart)
                 }
             }
+            .animation(Motion.content, value: on)
+            .animation(Motion.content, value: r.error)
         }
     }
 }

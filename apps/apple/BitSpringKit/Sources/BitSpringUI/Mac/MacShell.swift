@@ -16,6 +16,9 @@ struct MacShell: View {
     @State private var glow: CGPoint?
     /// The header's popovers (Enhancers, the output).
     @State private var popovers = MacPopovers()
+    /// The tab the last update showed: the mini player rises into place where playback starts,
+    /// and only fades where a tab changes.
+    @State private var shownTab: AppTab?
 
     var body: some View {
         GeometryReader { geo in
@@ -39,7 +42,7 @@ struct MacShell: View {
                             .padding(.bottom, 18)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .transition(.opacity)
+                    .transition(shownTab == model.tab && !reduceMotion ? .opacity.combined(with: .offset(y: 24)) : .opacity)
                 }
                 // Over the screen's bottom (over the mini player where it floats), as the web
                 // UI's notices float.
@@ -48,6 +51,7 @@ struct MacShell: View {
                     .padding(.bottom, mini ? 18 + 62 + 10 : 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
+            .animation(MacMotion.or(Motion.content, reduceMotion), value: mini)
             .environment(\.webViewport, viewport)
             .environment(\.macPopovers, popovers)
             .onPreferenceChange(RecordGlowKey.self) { at in glow = at }
@@ -56,6 +60,12 @@ struct MacShell: View {
             }
         }
         .coordinateSpace(.named(MacShell.space))
+        .onChange(of: model.tab, initial: true) { _, tab in shownTab = tab }
+        // The launch's moment is played once; what comes later is simply there.
+        .task {
+            try? await Task.sleep(for: .seconds(MacMotion.launchSpan + 0.2))
+            MacLaunch.played = true
+        }
         // The processing and the output are popovers under their keys on the Mac: asked for as
         // a sheet (`-sheet enhancers`, a debug path), they open there instead.
         .onChange(of: model.sheet, initial: true) { _, sheet in
@@ -97,10 +107,11 @@ struct MacShell: View {
             case .eq: MacEqualizer()
             }
         }
-        // A new screen settles in rather than cutting (glass.css `screen-in`: 220 ms).
+        // A new screen fades in growing from a hair smaller as the last fades out blurring a
+        // little, never sliding (``MacScreenChange``).
         .id(onPlayer ? AppTab.player : model.tab)
-        .transition(.opacity)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.tab)
+        .transition(MacScreenChange(reduceMotion: reduceMotion))
+        .animation(MacMotion.or(Motion.content, reduceMotion), value: onPlayer ? AppTab.player : model.tab)
     }
 
     private struct AmbientKey: Hashable {
@@ -235,21 +246,7 @@ struct WindowDragArea: NSViewRepresentable {
     func updateNSView(_ nsView: DragView, context: Context) {}
 }
 
-// MARK: - Keys that give under the pointer
-
-/// glass.css's controls: a key gives (scale 0.92 in 90 ms) while pressed and springs back
-/// (480 ms, bouncy) when let go; with Reduce Motion it scales at once, as the CSS's transitions
-/// of 0.01 ms do.
-struct WebPressStyle: ButtonStyle {
-    var scale: CGFloat = 0.92
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? scale : 1)
-            .animation(reduceMotion ? nil : configuration.isPressed ? .easeOut(duration: 0.09) : Web.bouncy, value: configuration.isPressed)
-    }
-}
+// MARK: - The pointer
 
 /// A view that knows whether the pointer is over it (the web UI's `:hover`).
 struct Hovering<Content: View>: View {

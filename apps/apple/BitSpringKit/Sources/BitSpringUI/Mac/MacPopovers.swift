@@ -159,6 +159,7 @@ private struct PopUpsampling: View {
                 .padding(.top, 9)
             if settings.dsdOut != nil {
                 PopHint(s.t("enh.dsdUpsampling")).padding(.top, 6)
+                    .transition(.popPart)
             }
             if EnhancerOptions.showsFilter(settings) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -171,6 +172,7 @@ private struct PopUpsampling: View {
                 .padding(.top, 10)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(s.t("enh.filter"))
+                .transition(.popPart)
                 if options.hasLength(settings) {
                     HStack(spacing: 12) {
                         Text(s.t("enh.length"))
@@ -185,12 +187,14 @@ private struct PopUpsampling: View {
                         settings.upsampleFilter == "linear" && settings.upsampleTaps == 1_048_576 ? s.t("enh.lengthAhead") : nil
                     ))
                     .padding(.top, 8)
+                    .transition(.popPart)
                 }
                 if let load, signal?.dsdOut == nil {
                     PopHint(s.loadText(load)).monospacedDigit().padding(.top, 8)
                 }
                 if let notice = FilterNotice(store.filterStepped, settings: settings) {
                     PopNotice(s.filterNoticeText(notice)).padding(.top, 8)
+                        .transition(.popPart)
                 }
                 if let now = store.testing ? nil : store.now, canTestFilter(path: now.path, signal: now.signal) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -204,6 +208,11 @@ private struct PopUpsampling: View {
                 }
             }
         }
+        // Parts that come with a choice (the filters with upsampling on, their length, a notice)
+        // grow in and fade, and go the same way.
+        .animation(Motion.content, value: EnhancerOptions.showsFilter(settings))
+        .animation(Motion.content, value: settings.upsampleFilter)
+        .animation(Motion.content, value: FilterNotice(store.filterStepped, settings: settings) != nil)
     }
 }
 
@@ -236,14 +245,17 @@ private struct PopDsd: View {
                 .padding(.top, 10)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(s.t("enh.modulator"))
+                .transition(.popPart)
             }
             if let load, signal?.dsdOut != nil {
                 PopHint(s.loadText(load)).monospacedDigit().padding(.top, 8)
             }
             if let notice = DsdNotice(store.dsdStepped, settings: settings, signal: signal, options: options) {
                 PopNotice(s.dsdNoticeText(notice)).padding(.top, 8)
+                    .transition(.popPart)
             }
         }
+        .animation(Motion.content, value: chosen)
     }
 }
 
@@ -265,8 +277,10 @@ private struct PopLevelling: View {
             PopHint(s.t("enh.levelHelp")).padding(.top, 9)
             if settings.level != nil, let l = loudness, l.tracks > 0 {
                 measure(l)
+                    .transition(.popPart)
             }
         }
+        .animation(Motion.content, value: settings.level != nil && (loudness?.tracks ?? 0) > 0)
         .task(id: settings.level != nil) {
             guard settings.level != nil else { return }
             while !Task.isCancelled {
@@ -377,8 +391,12 @@ private struct PopFoot: View {
             Text(text)
                 .font(Web.font(.regular, 13))
                 .foregroundStyle(colour)
+                .contentTransition(.opacity)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        // The sentence cross-fades to the new one, its colour following the signal's.
+        .animation(Motion.content, value: text)
+        .animation(Motion.signal, value: active.isEmpty)
         .padding(.top, 14)
         .accessibilityElement(children: .combine)
     }
@@ -423,6 +441,29 @@ struct PopKey: View {
                 .foregroundStyle(Web.porcelain)
         }
     }
+}
+
+/// A part of a popover coming with a choice: it grows in from its top and fades; going, the same
+/// backwards. Under Reduce Motion it only fades.
+struct MacPopPart: Transition {
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content.modifier(PopPartLook(shown: phase.isIdentity))
+    }
+}
+
+private struct PopPartLook: ViewModifier {
+    let shown: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .scaleEffect(shown || reduceMotion ? 1 : MacMotion.partScale, anchor: .top)
+    }
+}
+
+extension Transition where Self == MacPopPart {
+    static var popPart: MacPopPart { MacPopPart() }
 }
 
 // MARK: - The output
@@ -533,6 +574,7 @@ struct MacOutputPopover: View {
                 .padding(.horizontal, 10)
                 .background(RoundedRectangle(cornerRadius: 11, style: .circular).fill(Color.white.opacity(picked ? 0.07 : over ? 0.035 : 0)))
                 .contentShape(Rectangle())
+                .animation(Motion.hover, value: over)
             }
         }
         .buttonStyle(.plain)
