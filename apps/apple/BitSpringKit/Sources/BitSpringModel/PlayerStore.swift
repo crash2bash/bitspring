@@ -1048,6 +1048,22 @@ public final class PlayerStore {
         if let read = try? await api.eqState() { eqState = read }
     }
 
+    /// The equalizer changed something (+page.svelte's `onstate` and `eqSignal`): its state for
+    /// the summaries (the header, the processing sheet), and the new signal path when what plays
+    /// restarted with it or its name changed.
+    public func eqChanged(_ changed: EqChanged) {
+        eqState = changed.state
+        guard let signal = changed.signal, !testing else { return }
+        signalSeq += 1
+        if var n = now {
+            n.signal = signal
+            now = n
+        } else {
+            nowStale = true
+        }
+        pollNow()
+    }
+
     /// The picked output, when headphone profiles may be offered for it: in the list, on
     /// Bluetooth, its EQ never set up there (no binding, nothing it last played) and not
     /// declined. Only once the EQ state is in and adopted.

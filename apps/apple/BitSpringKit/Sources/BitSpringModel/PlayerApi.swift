@@ -138,7 +138,7 @@ public struct PlayerApi: Sendable {
     /// Write what was measured into the library files' tags (ReplayGain), or stop doing so.
     public func loudnessWriteTags(_ start: Bool) async throws { try await backend.call("loudness_write_tags", ["start": start]) }
 
-    // MARK: The equalizer, as far as the processing sheet needs it
+    // MARK: The equalizer
 
     public func eqState() async throws -> EqState { try await backend.call("eq_state") }
 
@@ -149,10 +149,168 @@ public struct PlayerApi: Sendable {
         return changed.state
     }
 
+    private struct EqSave: Encodable {
+        let id: String?
+        let preset: EqPreset
+        let persist: Bool
+        let deviceUid: String?
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Key.self)
+            // (null: a new preset; no output at all.)
+            try c.encode(id, forKey: .id)
+            try c.encode(preset, forKey: .preset)
+            try c.encode(persist, forKey: .persist)
+            try c.encode(deviceUid, forKey: .deviceUid)
+        }
+
+        enum Key: String, CodingKey { case id, preset, persist, deviceUid }
+    }
+
+    /// Edits to preset `id`, heard at once; written to disk only with `persist` (a gesture has
+    /// ended). No id, or one that isn't there: a new preset, playing on output `deviceUid` and
+    /// only there.
+    public func eqSave(_ id: String?, _ preset: EqPreset, persist: Bool, deviceUid: String?) async throws -> EqChanged {
+        try await backend.call("eq_save", EqSave(id: id, preset: preset, persist: persist, deviceUid: deviceUid))
+    }
+
+    /// The outputs that played it go to off.
+    public func eqDelete(_ id: String) async throws -> EqChanged { try await backend.call("eq_delete", ["id": id]) }
+
+    /// Compare: the music without the EQ, at its average loudness.
+    public func eqSetBypass(_ bypass: Bool) async throws -> EqChanged { try await backend.call("eq_set_bypass", ["bypass": bypass]) }
+
+    private struct BindDevice: Encodable {
+        let deviceUid: String
+        let binding: DeviceEq
+    }
+
+    /// What output `deviceUid` plays: off, or a preset.
+    public func eqBindDevice(_ deviceUid: String, _ binding: DeviceEq) async throws -> EqChanged {
+        try await backend.call("eq_bind_device", BindDevice(deviceUid: deviceUid, binding: binding))
+    }
+
+    private struct ImportFile: Encodable {
+        let path: String
+        let deviceUid: String?
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(path, forKey: .path)
+            try c.encode(deviceUid, forKey: .deviceUid)
+        }
+
+        enum Key: String, CodingKey { case path, deviceUid }
+    }
+
+    /// Presets from a file in any format the core reads; the first plays on output `deviceUid`.
+    public func eqImportFile(_ path: String, deviceUid: String?) async throws -> EqImported {
+        try await backend.call("eq_import_file", ImportFile(path: path, deviceUid: deviceUid))
+    }
+
+    private struct ImportText: Encodable {
+        let text: String
+        let name: String
+        let deviceUid: String?
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(text, forKey: .text)
+            try c.encode(name, forKey: .name)
+            try c.encode(deviceUid, forKey: .deviceUid)
+        }
+
+        enum Key: String, CodingKey { case text, name, deviceUid }
+    }
+
+    /// Presets from pasted text; `name` names one the text doesn't name.
+    public func eqImportText(_ text: String, name: String, deviceUid: String?) async throws -> EqImported {
+        try await backend.call("eq_import_text", ImportText(text: text, name: name, deviceUid: deviceUid))
+    }
+
+    /// The headphone profiles built into the core.
+    public func eqHeadphones() async throws -> [HeadphoneProfile] { try await backend.call("eq_headphones") }
+
+    private struct AddHeadphone: Encodable {
+        let name: String
+        let deviceUid: String?
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(deviceUid, forKey: .deviceUid)
+        }
+
+        enum Key: String, CodingKey { case name, deviceUid }
+    }
+
+    /// A built-in profile as a preset, playing on output `deviceUid`.
+    public func eqAddHeadphone(_ name: String, deviceUid: String?) async throws -> EqImported {
+        try await backend.call("eq_add_headphone", AddHeadphone(name: name, deviceUid: deviceUid))
+    }
+
+    /// AutoEQ's whole catalogue (thousands of entries), downloaded by the core once a month and
+    /// kept; `refresh` fetches it again now.
+    public func eqCatalog(refresh: Bool) async throws -> [CatalogEntry] { try await backend.call("eq_catalog", ["refresh": refresh]) }
+
+    private struct AddCatalog: Encodable {
+        let index: Int
+        let name: String
+        let source: String
+        let deviceUid: String?
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(index, forKey: .index)
+            try c.encode(name, forKey: .name)
+            try c.encode(source, forKey: .source)
+            try c.encode(deviceUid, forKey: .deviceUid)
+        }
+
+        enum Key: String, CodingKey { case index, name, source, deviceUid }
+    }
+
+    /// Catalogue entry `index` as ``eqCatalog(refresh:)`` listed it (`name` and `source` check it
+    /// is still that one) as a preset, playing on output `deviceUid`.
+    public func eqAddCatalog(_ index: Int, name: String, source: String, deviceUid: String?) async throws -> EqImported {
+        try await backend.call("eq_add_catalog", AddCatalog(index: index, name: name, source: source, deviceUid: deviceUid))
+    }
+
     /// The headphones a Bluetooth output looks like, as the correction profiles name them; nil
     /// when its name says nothing (or it isn't Bluetooth).
     public func eqSuggest(name: String, transport: String) async throws -> String? {
         try await backend.call("eq_suggest", ["name": name, "transport": transport])
+    }
+
+    private struct Export: Encodable {
+        let ids: [String]
+        let format: EqFormat
+        let path: String?
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(ids, forKey: .ids)
+            try c.encode(format, forKey: .format)
+            try c.encode(path, forKey: .path)
+        }
+
+        enum Key: String, CodingKey { case ids, format, path }
+    }
+
+    /// The presets `ids` written to `path` in `format` (nil: the app's export folder); answers
+    /// where the file went.
+    public func eqExport(_ ids: [String], format: EqFormat, path: String?) async throws -> String {
+        try await backend.call("eq_export", Export(ids: ids, format: format, path: path))
+    }
+
+    private struct ExportText: Encodable {
+        let ids: [String]
+        let format: EqFormat
+    }
+
+    /// The presets `ids` as text in `format` (for the clipboard).
+    public func eqExportText(_ ids: [String], format: EqFormat) async throws -> String {
+        try await backend.call("eq_export_text", ExportText(ids: ids, format: format))
     }
 
     // MARK: Settings

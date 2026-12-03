@@ -40,6 +40,19 @@ public enum DemoScene: String, CaseIterable, Sendable {
     case remote
     /// Bluetooth headphones picked that the correction profiles know: the headphone hint.
     case headphones
+    /// The equalizer: a ten-band preset playing on the Q7, two more presets kept.
+    case eq
+    /// A headphone profile from the catalogue playing on the Q7.
+    case eqProfile = "eqprofile"
+    /// The ten-band preset, compared (the EQ bypassed at its average loudness).
+    case eqBypass = "eqbypass"
+    /// The ten-band preset just edited: a band selected, the preamp set by hand so the curve
+    /// clips, an undo step to go back.
+    case eqEdit = "eqedit"
+    /// The headphone hint taken up: the AirPods picked, the picker open with their name typed in.
+    case eqPick = "eqpick"
+    /// Text pasted that is no preset: the paste sheet with the core's refusal.
+    case eqImport = "eqimport"
 
     /// The UI settings the scene starts with (the processing kept for the Q7), as the web UI
     /// keeps them: what the screens then send to the stand-in, as to the core.
@@ -124,9 +137,11 @@ public final class FakeBackend: Backend {
         var loudness = LoudnessStatus()
         var remote = RemoteStatus(enabled: false)
         var crash: String?
-        var eq = EqState(perDevice: true)
+        var eq = FakeEq()
         /// The channel tests started, for tests.
         var channelTests = 0
+        /// `eq_save` calls that wrote to disk (`persist`), for tests.
+        var eqWrites = 0
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -158,7 +173,7 @@ public final class FakeBackend: Backend {
             : Device(uid: "builtin:speaker", key: "builtin:speaker", name: "Speaker", transport: "BuiltIn", channels: 2, rates: [48000], nominalRate: 48000, isDefault: false, bitPerfectCapable: false)
         // Headphones the correction profiles know, picked (the hint's scene).
         let airPods = Device(uid: "bt:airpods-pro", key: "bt:airpods-pro", name: "AirPods Pro", transport: "Bluetooth", channels: 2, rates: [48000], nominalRate: 48000, isDefault: true, bitPerfectCapable: false)
-        let outputs = scene == .headphones ? [airPods, Device(uid: q7.uid, key: q7.key, name: q7.name, transport: q7.transport, channels: 2, rates: q7.rates, nominalRate: q7.nominalRate, isDefault: false, bitPerfectCapable: true, maxDop: 256), builtIn] : [q7, builtIn]
+        let outputs = [.headphones, .eqPick].contains(scene) ? [airPods, Device(uid: q7.uid, key: q7.key, name: q7.name, transport: q7.transport, channels: 2, rates: q7.rates, nominalRate: q7.nominalRate, isDefault: false, bitPerfectCapable: true, maxDop: 256), builtIn] : [q7, builtIn]
         devices = outputs
 
         var direct = Signal(sourceRate: 192000, sourceBits: 24, deviceRate: 192000, dacBits: 32, transport: "Usb", bitPerfect: true)
@@ -170,7 +185,6 @@ public final class FakeBackend: Backend {
         processed.resampled = true
         processed.upsampleFilter = "minimum"
         processed.upsampleTaps = 65536
-        processed.eq = "HD 650"
         processed.bitPerfect = false
         var lossy = direct
         lossy.sourceRate = 44100
@@ -217,7 +231,7 @@ public final class FakeBackend: Backend {
         var s = State(queue: paths, shelf: shelf)
         let start: Int
         switch scene {
-        case .bitPerfect, .error, .scanning, .crash, .remote, .headphones: start = 0
+        case .bitPerfect, .error, .scanning, .crash, .remote, .headphones, .eq, .eqProfile, .eqBypass, .eqEdit, .eqPick, .eqImport: start = 0
         case .processed, .upsampled, .dsdOut, .levelling, .convolution: start = 1
         case .lossy, .advance: start = 2
         case .dsd: start = 4
@@ -267,6 +281,13 @@ public final class FakeBackend: Backend {
         if scene == .crash {
             s.crash = Self.demoCrash(platform)
         }
+        s.eq = FakeEq(state: Self.demoEq(scene, q7: q7.key))
+        if var now = s.now {
+            now.signal = Self.withEq(now.signal, s.eq.state, key: outputs[0].key)
+            s.now = now
+            s.eq.state.playingOn = outputs[0].key
+            s.eq.state.effectiveId = s.eq.state.playingId(on: outputs[0].key)
+        }
         state = OSAllocatedUnfairLock(initialState: s)
     }
 
@@ -281,6 +302,9 @@ public final class FakeBackend: Backend {
     public var crossfadeSent: [Double] { state.withLock { $0.crossfadeSent } }
     /// The channel tests started, for tests.
     public var channelTests: Int { state.withLock { $0.channelTests } }
+    /// The EQ state as the stand-in keeps it, and how many saves were written, for tests.
+    public var eqState: EqState { state.withLock { $0.eq.state } }
+    public var eqWrites: Int { state.withLock { $0.eqWrites } }
 
     /// The core stepping down by itself (the processor couldn't keep up), for tests.
     public func stepDown(filter: FilterStep? = nil, dsd: DsdStep? = nil) {
@@ -394,6 +418,7 @@ public final class FakeBackend: Backend {
         let cover = id.map { s.shelf.all.coverFile($0).map { URL(filePath: $0).absoluteString } } ?? Self.coverDataURL
         s.now = Self.nowPlaying(t, device: devices[0], rev: s.rev, cover: tracks.contains { $0.path == t.path } ? Self.coverDataURL : cover)
         if let dsp = s.dsp[devices[0].uid] { s.now!.signal = processed(t.signal, dsp) }
+        s.now!.signal = Self.withEq(s.now!.signal, s.eq.state, key: devices[0].key)
         s.paused = paused
         s.error = nil
         s.advanceError = nil
@@ -551,7 +576,7 @@ public final class FakeBackend: Backend {
             var answer = DspResult(signal: nil, convolution: nil)
             if uid == devices[0].uid, var now = s.now, s.index != nil {
                 let base = track(now.path, s).signal
-                now.signal = processed(Self.sceneBase(base, scene: scene, path: now.path, tracks: tracks), settings)
+                now.signal = Self.withEq(processed(Self.sceneBase(base, scene: scene, path: now.path, tracks: tracks), settings), s.eq.state, key: devices[0].key)
                 s.now = now
                 answer.signal = now.signal
                 s.filterStep = nil
@@ -594,10 +619,9 @@ public final class FakeBackend: Backend {
                 s.loudness.untagged = 0
             }
             return Data("null".utf8)
-        case "eq_state":
-            return try json.encode(s.eq)
-        case "eq_adopt":
-            return try json.encode(["state": s.eq])
+        case "eq_state", "eq_adopt", "eq_save", "eq_delete", "eq_set_bypass", "eq_bind_device", "eq_import_file", "eq_import_text",
+             "eq_headphones", "eq_add_headphone", "eq_catalog", "eq_add_catalog", "eq_export", "eq_export_text":
+            return try eqAnswer(command, args, &s)
         case "eq_suggest":
             guard case .string(let name) = args["name"], case .string(let transport) = args["transport"] else { throw CoreError.other("eq_suggest: arguments") }
             return try json.encode(transport == "Bluetooth" && name.contains("AirPods Pro") ? "AirPods Pro" : nil)
@@ -834,6 +858,185 @@ public final class FakeBackend: Backend {
         guard CGImageDestinationFinalize(destination) else { return nil }
         return "data:image/png;base64," + (data as Data).base64EncodedString()
     }()
+}
+
+// MARK: The equalizer (eq.rs's commands, on FakeEq)
+
+extension FakeBackend {
+    /// `signal` with the EQ that plays on output `key` (the output the stand-in plays on).
+    fileprivate static func withEq(_ signal: Signal, _ eq: EqState, key: String) -> Signal {
+        var sig = signal
+        let p = eq.preset(eq.playingId(on: key))
+        sig.eq = p?.name
+        sig.eqLinear = p?.preset.phase == .linear
+        if p != nil { sig.bitPerfect = false }
+        return sig
+    }
+
+    /// What a change answers, as eq.rs's `changed`: the state, and the signal path when what
+    /// plays changed with it (an EQ on or off, another one, a new name).
+    private func eqChanged(_ s: inout State) -> EqChanged {
+        let key = devices[0].key
+        var signal: Signal?
+        if var now = s.now, !now.path.isEmpty {
+            var base = track(now.path, s).signal
+            base = Self.sceneBase(base, scene: scene, path: now.path, tracks: tracks)
+            if let dsp = s.dsp[devices[0].uid] { base = processed(base, dsp) }
+            let next = Self.withEq(base, s.eq.state, key: key)
+            if next.eq != now.signal.eq || next.eqLinear != now.signal.eqLinear {
+                now.signal = next
+                s.now = now
+                signal = next
+            }
+        }
+        s.eq.state.playingOn = s.now == nil ? nil : key
+        s.eq.state.effectiveId = s.now == nil ? nil : s.eq.state.playingId(on: key)
+        return EqChanged(state: s.eq.state, signal: signal)
+    }
+
+    /// The settings key of output `uid` (an unknown uid is its own key); nil for none.
+    private func eqKey(_ args: [String: JSONValue]) -> String? {
+        guard case .string(let uid) = args["deviceUid"], !uid.isEmpty else { return nil }
+        return devices.first { $0.uid == uid }?.key ?? uid
+    }
+
+    private func eqAnswer(_ command: String, _ args: [String: JSONValue], _ s: inout State) throws -> Data {
+        let json = JSONEncoder()
+        func decode<T: Decodable>(_ key: String, as: T.Type) throws -> T {
+            guard let v = args[key] else { throw CoreError.other("\(command): \(key) missing") }
+            return try JSONDecoder().decode(T.self, from: try JSONEncoder().encode(v))
+        }
+        func string(_ key: String) -> String? {
+            if case .string(let v) = args[key] { v } else { nil }
+        }
+        func imported(_ presets: [EqPreset]) throws -> Data {
+            let ids = presets.map { s.eq.add($0) }
+            try s.eq.placeNew(ids, key: eqKey(args))
+            return try json.encode(EqImported(ids: ids, changed: eqChanged(&s)))
+        }
+        func exported(_ ids: [String], _ format: EqFormat) throws -> String {
+            let presets = ids.compactMap { s.eq.state.preset($0)?.preset }
+            guard !presets.isEmpty else { throw FakeEq.error("eqNotFound") }
+            return FakeEq.export(presets, format)
+        }
+        switch command {
+        case "eq_state":
+            _ = eqChanged(&s)
+            return try json.encode(s.eq.state)
+        case "eq_adopt":
+            // (The stand-in's state is never an earlier version's.)
+            return try json.encode(eqChanged(&s))
+        case "eq_save":
+            let preset = try decode("preset", as: EqPreset.self)
+            if let id = string("id"), let i = s.eq.state.presets.firstIndex(where: { $0.id == id }) {
+                s.eq.state.presets[i].preset = FakeEq.sanitized(preset)
+                s.eq.state.presets[i].updated = Int64(Date().timeIntervalSince1970)
+            } else {
+                let id = s.eq.add(preset)
+                try s.eq.placeNew([id], key: eqKey(args))
+            }
+            if case .bool(true) = args["persist"] { s.eqWrites += 1 }
+            return try json.encode(eqChanged(&s))
+        case "eq_delete":
+            guard let id = string("id") else { throw CoreError.other("eq_delete: arguments") }
+            s.eq.delete(id)
+            return try json.encode(eqChanged(&s))
+        case "eq_set_bypass":
+            guard case .bool(let on) = args["bypass"] else { throw CoreError.other("eq_set_bypass: arguments") }
+            s.eq.state.bypass = on
+            return try json.encode(eqChanged(&s))
+        case "eq_bind_device":
+            let binding = try decode("binding", as: DeviceEq.self)
+            if let key = eqKey(args) {
+                try s.eq.bind(key, binding)
+            } else if binding.mode == "preset", let id = binding.id {
+                guard s.eq.state.preset(id) != nil else { throw FakeEq.error("eqNotFound") }
+                s.eq.state.activeId = id
+            }
+            return try json.encode(eqChanged(&s))
+        case "eq_import_text":
+            return try imported(FakeEq.importText(string("text") ?? "", name: string("name") ?? ""))
+        case "eq_import_file":
+            guard let path = string("path") else { throw CoreError.other("eq_import_file: arguments") }
+            let text: String
+            do {
+                text = try String(contentsOf: URL(filePath: path), encoding: .utf8)
+            } catch {
+                throw FakeEq.error("profileUnreadable", detail: error.localizedDescription)
+            }
+            var name = URL(filePath: path).deletingPathExtension().lastPathComponent
+            for suffix in [" ParametricEQ", " GraphicEQ"] where name.hasSuffix(suffix) { name.removeLast(suffix.count) }
+            return try imported(FakeEq.importText(text, name: name))
+        case "eq_headphones":
+            return try json.encode(FakeEq.builtIn)
+        case "eq_add_headphone":
+            guard let name = string("name"), let p = FakeEq.builtIn.first(where: { $0.name == name }) else { throw FakeEq.error("eqNotFound") }
+            return try imported([FakeEq.profilePreset(name: p.name, source: p.source)])
+        case "eq_catalog":
+            return try json.encode(FakeEq.catalog)
+        case "eq_add_catalog":
+            guard case .number(let n) = args["index"], FakeEq.catalog.indices.contains(Int(n)) else { throw FakeEq.error("eqNotFound") }
+            let e = FakeEq.catalog[Int(n)]
+            guard e.name == string("name"), e.source == string("source") else { throw FakeEq.error("eqNotFound") }
+            var preset = FakeEq.profilePreset(name: e.name, source: e.source)
+            preset.name = "\(e.name) (\(e.source))"
+            return try imported([preset])
+        case "eq_export_text":
+            return try json.encode(exported(try decode("ids", as: [String].self), try decode("format", as: EqFormat.self)))
+        case "eq_export":
+            let ids = try decode("ids", as: [String].self)
+            let format = try decode("format", as: EqFormat.self)
+            let text = try exported(ids, format)
+            let path = string("path") ?? FileManager.default.temporaryDirectory.appending(path: "BitSpring EQ exports/\(s.eq.state.preset(ids.first)?.name ?? "BitSpring EQ").\(format.ext)").path(percentEncoded: false)
+            do {
+                try FileManager.default.createDirectory(at: URL(filePath: path).deletingLastPathComponent(), withIntermediateDirectories: true)
+                try text.write(toFile: path, atomically: true, encoding: .utf8)
+            } catch {
+                throw FakeEq.error("writeFailed", detail: error.localizedDescription)
+            }
+            return try json.encode(path)
+        default:
+            throw CoreError.other("\(command): not in the stand-in backend")
+        }
+    }
+
+    /// The scene's EQ: presets kept and which plays on the Q7.
+    fileprivate static func demoEq(_ scene: DemoScene, q7: String) -> EqState {
+        var smile = EqTemplate.all[1].make("Living room")
+        for (i, g) in [4.0, 3.0, 1.5, 0, -1, -1.5, 0, 2, 3.5, 5].enumerated() { smile.bands[i].gain = g }
+        var profile = FakeEq.profilePreset(name: "Sennheiser HD 650", source: "oratory1990")
+        profile.name = "Sennheiser HD 650 (oratory1990)"
+        var night = EqTemplate.all[3].make("Late night")
+        night.bands[0].gain = 3
+        night.bands[2].gain = -2.5
+        if scene == .eqEdit {
+            // Set by hand, too high for the boosts: the curve clips.
+            smile.autoPreamp = false
+            smile.preamp = -1.5
+        }
+        func stored(_ id: String, _ p: EqPreset) -> StoredPreset { StoredPreset(id: id, preset: p, updated: 1_764_700_000) }
+        let kept = [stored("eq1", smile), stored("eq2", profile), stored("eq3", night)]
+        switch scene {
+        case .processed:
+            var hd650 = FakeEq.profilePreset(name: "HD 650", source: "oratory1990")
+            hd650.name = "HD 650"
+            return EqState(presets: [stored("eq1", hd650)], activeId: "eq1", perDevice: true, devices: [q7: .preset("eq1")], last: [q7: "eq1"])
+        case .eq, .eqEdit, .eqImport:
+            return EqState(presets: kept, activeId: "eq1", perDevice: true, devices: [q7: .preset("eq1")], last: [q7: "eq1"])
+        case .eqBypass:
+            return EqState(presets: kept, activeId: "eq1", perDevice: true, bypass: true, devices: [q7: .preset("eq1")], last: [q7: "eq1"])
+        case .eqProfile:
+            return EqState(presets: kept, activeId: "eq2", perDevice: true, devices: [q7: .preset("eq2")], last: [q7: "eq2"])
+        case .eqPick:
+            // Kept for the Q7; the AirPods have none of their own yet.
+            return EqState(presets: kept, activeId: "eq1", perDevice: true, devices: [q7: .preset("eq1")], last: [q7: "eq1"])
+        case .convolution:
+            // A preset kept, off on the Q7: the convolution plays alone.
+            return EqState(presets: [stored("eq1", smile)], activeId: "eq1", perDevice: true, devices: [q7: .off], last: [q7: "eq1"])
+        default:
+            return EqState(perDevice: true)
+        }
+    }
 }
 
 /// A small random number generator with a seed (SplitMix64): the stand-in's meters move the
