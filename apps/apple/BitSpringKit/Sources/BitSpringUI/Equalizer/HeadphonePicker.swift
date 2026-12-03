@@ -11,6 +11,8 @@ struct HeadphonePicker: View {
     @Environment(\.strings) private var s
     @State private var text: String
     @State private var index: HeadphoneIndex?
+    /// The built-in profiles, once asked for (none if they couldn't be read).
+    @State private var builtIn: [HeadphoneProfile]?
     @State private var catalog = CatalogLoad.loading
     @State private var matches: [HeadphoneModel] = []
     @State private var total = 0
@@ -131,9 +133,13 @@ struct HeadphonePicker: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            // (The catalogue on its way: said, as the web UI's line, beside a small spinner.)
             if catalog == .loading {
-                ProgressView().controlSize(.small)
-                    .accessibilityLabel(s.t("eq.hpLoading"))
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(s.t("eq.hpLoading"))
+                        .foregroundStyle(Palette.mistDim)
+                }
             }
         }
         .font(BrandType.small)
@@ -167,22 +173,23 @@ struct HeadphonePicker: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The built-in profiles at once, then the catalogue (the core's copy, or downloaded once).
+    /// The built-in profiles at once, then the catalogue (the core's copy, or downloaded once),
+    /// whether the built-in ones came or not; "Try again" asks for the catalogue only.
     private func load(refresh: Bool) async {
         let eq = model.eq
         catalog = .loading
+        if builtIn == nil {
+            let (profiles, failed) = await eq.builtInProfiles()
+            builtIn = profiles
+            if let failed { error = failed }
+            if index == nil { index = HeadphoneIndex(builtIn: profiles) }
+        }
+        let built = builtIn ?? []
         do {
-            let built = try await eq.headphones()
-            if index == nil { index = HeadphoneIndex(builtIn: built) }
-            do {
-                let all = try await eq.catalog(refresh: refresh)
-                index = await Task.detached(priority: .userInitiated) { HeadphoneIndex(builtIn: built, catalog: all) }.value
-                catalog = .ready
-            } catch {
-                catalog = .failed(s.errorText(engineError(error)))
-            }
+            let all = try await eq.catalog(refresh: refresh)
+            index = await Task.detached(priority: .userInitiated) { HeadphoneIndex(builtIn: built, catalog: all) }.value
+            catalog = .ready
         } catch {
-            self.error = engineError(error)
             catalog = .failed(s.errorText(engineError(error)))
         }
     }

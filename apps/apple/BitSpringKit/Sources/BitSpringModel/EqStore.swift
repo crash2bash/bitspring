@@ -478,6 +478,17 @@ public final class EqStore {
     // MARK: The headphone picker
 
     public func headphones() async throws -> [HeadphoneProfile] { try await api.eqHeadphones() }
+
+    /// The built-in profiles, or none and why: the picker goes on to the catalogue all the same
+    /// (HeadphonePicker.svelte's `onMount` asks for it whether they came or not).
+    public func builtInProfiles() async -> (profiles: [HeadphoneProfile], error: EngineError?) {
+        do {
+            return (try await api.eqHeadphones(), nil)
+        } catch {
+            return ([], engineError(error))
+        }
+    }
+
     public func catalog(refresh: Bool) async throws -> [CatalogEntry] { try await api.eqCatalog(refresh: refresh) }
 
     /// A profile becomes a preset, playing on this output: a catalogue entry by its index, else

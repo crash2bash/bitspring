@@ -225,6 +225,8 @@ public final class FakeBackend: Backend {
         var checks = FakeChecks()
         /// The checks answer at once (tests).
         var quick = false
+        /// Commands that fail, as the core's can (tests).
+        var refused: Set<String> = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -466,6 +468,7 @@ public final class FakeBackend: Backend {
             return s.checks.asked
         } : 0
         try await takeItsTime(command, args)
+        if state.withLock({ $0.refused.contains(command) }) { throw FakeEq.error("other", detail: "\(command) refused") }
         let (answer, announced) = try state.withLock { s -> (Data, [String]) in
             s.checks.ticket = ticket
             let a = try answer(command, args, &s)
@@ -482,6 +485,13 @@ public final class FakeBackend: Backend {
     public var quick: Bool {
         get { state.withLock { $0.quick } }
         set { state.withLock { $0.quick = newValue } }
+    }
+
+    /// Make `command` fail from now on (or work again), for tests.
+    public func refuse(_ command: String, _ refused: Bool = true) {
+        state.withLock {
+            if refused { $0.refused.insert(command) } else { $0.refused.remove(command) }
+        }
     }
 
     private func takeItsTime(_ command: String, _ args: [String: JSONValue]) async throws {

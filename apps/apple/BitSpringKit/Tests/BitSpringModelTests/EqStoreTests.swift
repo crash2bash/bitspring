@@ -260,3 +260,24 @@ func makeEq(_ scene: DemoScene = .eq) async -> (EqStore, PlayerStore, FakeBacken
         #expect(EqMath.parseTyped(russian.plainNum(2230.5), k: true) == 2230.5)
     }
 }
+
+@MainActor
+@Suite struct HeadphoneProfilesTests {
+    @Test func theCatalogueComesWhenTheBuiltInProfilesDoNot() async throws {
+        let (eq, _, backend) = await makeEq()
+        backend.refuse("eq_headphones")
+        // (HeadphonePicker.svelte: the error said, the catalogue asked for all the same.)
+        let (built, error) = await eq.builtInProfiles()
+        #expect(built.isEmpty)
+        #expect(error != nil)
+        let index = HeadphoneIndex(builtIn: built, catalog: try await eq.catalog(refresh: false))
+        #expect(index.models.count > 1000)
+        #expect(index.search("hd650").first?.name == "Sennheiser HD 650")
+        // Nothing is "popular" without the built-in list: nothing listed before anyone types.
+        #expect(index.search("").isEmpty)
+        backend.refuse("eq_headphones", false)
+        let again = await eq.builtInProfiles()
+        #expect(again.error == nil)
+        #expect(again.profiles.count == FakeEq.builtIn.count)
+    }
+}
