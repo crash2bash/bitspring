@@ -37,7 +37,8 @@ import Foundation
 ///   nothing is played); `-report <track title>` then opens that track's report.
 /// - `-ripAlbum <title>`: that album's rip check, if the web UI would offer it (one lookup).
 /// - `-abx <processing|filters>`: the blind test of what plays, as the processing sheet starts
-///   it (`-abxVia enhancers`: from the processing sheet, by its key's own action); `-abxForce YES` lets the keys work on two identical sides (digital silence);
+///   it (`-abx files -abxA <path> -abxB <path>`: two files, nothing playing first;
+///   `-abxVia enhancers`: from the processing sheet, by its key's own action); `-abxForce YES` lets the keys work on two identical sides (digital silence);
 ///   `-abxTrials <n>`, `-abxAnswers <n>` (answered A, B, A, …), then `-abxEnd <close|tab|stay>`
 ///   after `-abxEndAfter <seconds>` (default 2): closed, the tab switched (the test stays), or
 ///   left open; the player's state is logged before the test, after it and at the end.
@@ -229,6 +230,7 @@ enum DebugChecks {
         }
         guard let album = model.library.albums.first(where: { $0.title == title }) else { return log("no album \(title)") }
         model.tab = .library
+        if model.library.view == .playlists { model.library.view = .albums }
         model.library.openAlbum = album.id
         await model.checks.loadCached(album)
         await model.checks.checkQuality(album).value
@@ -268,6 +270,18 @@ enum DebugChecks {
     private static func blindTest(_ model: AppModel, kind: AbxRequest.Kind, loaded: Task<Void, Never>) async {
         let d = UserDefaults.standard
         await loaded.value
+        // Two files (`-abxA`, `-abxB`): the quality report's test against another file, with
+        // nothing playing first (two identical files of silence: the core plays nothing).
+        if kind == .files, let a = d.string(forKey: "abxA"), let b = d.string(forKey: "abxB") {
+            let name = { (p: String) in URL(filePath: p).lastPathComponent }
+            model.abx.forceReady = d.bool(forKey: "abxForce")
+            model.abx.start(AbxRequest(kind: .files, a: a, b: b, title: name(a), aName: name(a), bName: name(b)))
+            for _ in 0..<600 where model.abx.view.prepared == nil && model.abx.view.error == nil {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            log("prepared: \(test(model)) | \(player(model))")
+            return
+        }
         for _ in 0..<300 {
             if model.store.now != nil && model.store.status.active { break }
             try? await Task.sleep(for: .milliseconds(100))
