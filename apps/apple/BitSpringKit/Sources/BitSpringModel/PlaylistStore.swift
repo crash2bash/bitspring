@@ -156,6 +156,8 @@ public final class PlaylistStore {
     public var pasteName = ""
     /// An import is running.
     public private(set) var busy = false
+    /// The picker's choice is on its way (a second tap would add twice, or make two playlists).
+    public private(set) var pickingBusy = false
 
     /// A smart playlist being set up (nil: the editor is closed).
     public var smartEdit: SmartDraft?
@@ -421,6 +423,12 @@ public final class PlaylistStore {
     }
 
     /// A smart playlist's editor, for a new one or the one open.
+    /// A new smart playlist's editor, whatever is open (the list's "New smart playlist": with a
+    /// smart one open beside the list it would have edited that one).
+    public func newSmart(defaultName: String) {
+        smartEdit = SmartDraft(id: nil, name: defaultName, rules: nil)
+    }
+
     public func editSmart(defaultName: String) {
         if let detail, let rules = detail.smart {
             smartEdit = SmartDraft(id: detail.id, name: detail.name, rules: rules)
@@ -599,10 +607,12 @@ public final class PlaylistStore {
     /// that holds it); the picker closes and says what it did.
     @discardableResult
     public func pickInto(_ p: PlaylistSummary) -> Task<Void, Never> {
-        guard let pick = picking else { return Task {} }
+        guard let pick = picking, !pickingBusy else { return Task {} }
         let api = api
         let out = holds(p)
+        pickingBusy = true
         return Task {
+            defer { pickingBusy = false }
             do {
                 if out, let uri = pick.single {
                     _ = try await api.playlistRemoveUri(p.id, uri: uri)
@@ -623,10 +633,12 @@ public final class PlaylistStore {
     /// A new playlist made of what is being added, named as typed (else `defaultName`).
     @discardableResult
     public func pickCreate(defaultName: String) -> Task<Void, Never> {
-        guard let pick = picking else { return Task {} }
+        guard let pick = picking, !pickingBusy else { return Task {} }
         let typed = pickName.trimmingCharacters(in: .whitespaces)
         let api = api
+        pickingBusy = true
         return Task {
+            defer { pickingBusy = false }
             do {
                 let s = try await api.playlistCreate(typed.isEmpty ? defaultName : typed, entries: pick.entries)
                 say(.created(s.name))

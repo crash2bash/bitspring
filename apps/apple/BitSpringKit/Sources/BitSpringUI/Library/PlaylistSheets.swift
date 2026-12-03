@@ -227,6 +227,7 @@ struct PlaylistPicker: View {
                                 .onSubmit { playlists.pickCreate(defaultName: s.t("pl.defaultName")) }
                                 .accessibilityLabel(s.t("pl.newName"))
                             Button(s.t("pl.create")) { playlists.pickCreate(defaultName: s.t("pl.defaultName")) }
+                                .disabled(playlists.pickingBusy)
                                 .font(BrandType.labelLarge)
                                 .glassButton(prominent: true)
                                 .tint(Palette.porcelain.opacity(0.35))
@@ -301,6 +302,7 @@ struct PlaylistPicker: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(playlists.pickingBusy)
         .listRowBackground(Color.clear)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(s.t(here ? "pl.removeFrom" : "pl.addTo", ["name": p.name]))
@@ -371,6 +373,11 @@ private struct PastePlaylist: View {
                         .font(BrandType.bodyLarge)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel(s.t("pl.name"))
+                        // Return in the name imports (the web UI's form submits).
+                        .onSubmit {
+                            guard !playlists.busy, !playlists.pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                            Task { await playlists.importText(defaultName: s.t("pl.importedName")) }
+                        }
                     if let error = playlists.error {
                         Text(s.errorText(error))
                             .font(BrandType.label)

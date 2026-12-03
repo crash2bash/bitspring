@@ -54,8 +54,9 @@ struct PlaylistIndex: View {
         .task { await playlists.refresh() }
         // Where the page shows beside the list, it shows a playlist from the start (the web UI's
         // first one), as an album page shows what was open.
-        .task(id: wide && playlists.loaded) {
-            if wide, playlists.openId == nil, let first = playlists.lists.first { playlists.openId = first.id }
+        // (Again when the one open is deleted: the web UI opens the first.)
+        .task(id: "\(wide && playlists.loaded) \(playlists.openId == nil) \(playlists.lists.count)") {
+            if wide, playlists.loaded, playlists.openId == nil, let first = playlists.lists.first { playlists.openId = first.id }
         }
     }
 
@@ -102,7 +103,7 @@ private struct PlaylistActions: View {
             Label(s.t("pl.new"), systemImage: "plus").labelStyle(.titleAndIcon).frame(minHeight: 32).fixedSize()
         }
         .glassButton()
-        Button { playlists.editSmart(defaultName: s.t("sp.defaultName")) } label: {
+        Button { playlists.newSmart(defaultName: s.t("sp.defaultName")) } label: {
             Label(s.t("sp.new"), systemImage: "sparkles").labelStyle(.titleAndIcon).frame(minHeight: 32).fixedSize()
         }
         .glassButton()
