@@ -1,5 +1,7 @@
 import groovy.json.JsonSlurper
 import javax.inject.Inject
+import org.gradle.api.services.BuildService
+import org.gradle.api.services.BuildServiceParameters
 import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -24,7 +26,6 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.local.hifi"
         minSdk = 28
         targetSdk = 37
         versionCode = appVersionCode
@@ -35,12 +36,42 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
+    // The three ways the app is published, as the Tauri app's builds were (its Google Play and
+    // 4PDA builds live on the branch feat/google-play-build): the same code, a different package
+    // and a different Rust feature set (rustFeatures below). The screens follow the core's
+    // answers (`streaming_status`, `update_check`), never the flavor. The Kotlin namespace stays
+    // dev.local.hifi in all three: the JNI names Rust exports depend on it.
+    flavorDimensions += "store"
+    productFlavors {
+        // The website APK (GitHub Releases): Qobuz and TIDAL, and it updates itself. The package
+        // the Tauri app was published under, so it updates the copies installed from the site.
+        create("site") {
+            dimension = "store"
+            applicationId = "dev.local.hifi"
+        }
+        // Google Play (an AAB): no streaming, no self-update (Play forbids it) and no photo
+        // permission (src/play/AndroidManifest.xml).
+        create("play") {
+            dimension = "store"
+            applicationId = "app.bitspring.player"
+        }
+        // The 4PDA forum's APK: the Play package, so the two are one app under one key, but
+        // with streaming and folder.jpg covers as on the website. No self-update: 4PDA posts
+        // each version itself.
+        create("forum") {
+            dimension = "store"
+            applicationId = "app.bitspring.player"
+        }
+    }
+
     buildTypes {
         getByName("debug") {
-            // Installs beside the published app instead of over it.
+            // Installs beside the published app instead of over it (in every flavor: play's and
+            // forum's debug builds share app.bitspring.player.native and replace each other).
             applicationIdSuffix = ".native"
             resValue("string", "app_name", "BitSpring N")
         }
+        // Unsigned: signing happens after the build, outside Gradle (README.md).
         getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -105,7 +136,8 @@ val copyLocales = tasks.register<CopyLocales>("copyLocales") {
 
 /**
  * libbitspring.so, the Rust core, built by crates/android/build.sh into a jniLibs folder of
- * this build's own. 64-bit ARM only (the owner's decision: every phone the app is for has it).
+ * this variant's own, with its flavor's features (one variant never packs another's library).
+ * 64-bit ARM only (the owner's decision: every phone the app is for has it).
  *
  * Cargo runs every time: it knows exactly what the library is made of (the workspace's crates,
  * Cargo.lock, and the files the sources include from elsewhere, such as the remote page's fonts
@@ -124,6 +156,10 @@ abstract class BuildRust : DefaultTask() {
     @get:Input
     abstract val profile: Property<String>
 
+    /** bitspring-android's features (`streaming`, `updater`), exactly these: the defaults are off. */
+    @get:Input
+    abstract val features: ListProperty<String>
+
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
@@ -137,7 +173,8 @@ abstract class BuildRust : DefaultTask() {
     @TaskAction
     fun build() {
         exec.exec {
-            commandLine(script.get().asFile.absolutePath, profile.get(), outputDir.get().asFile.absolutePath, "arm64-v8a")
+            val featureArgs = listOf("--no-default-features") + features.get().let { if (it.isEmpty()) emptyList() else listOf("--features", it.joinToString(",")) }
+            commandLine(listOf(script.get().asFile.absolutePath, profile.get(), outputDir.get().asFile.absolutePath) + featureArgs + "arm64-v8a")
             // Rustup's tools (cargo, cargo-ndk) live in ~/.cargo/bin, which an IDE's Gradle
             // daemon may not have on its PATH.
             val cargoBin = File(System.getProperty("user.home"), ".cargo/bin")
@@ -146,19 +183,60 @@ abstract class BuildRust : DefaultTask() {
     }
 }
 
+/**
+ * One Cargo build at a time. The variants' builds share Cargo's target folder, where each one
+ * leaves its library under the same name before build.sh copies it out: two at once (Gradle
+ * runs a project's tasks side by side with the configuration cache) could copy each other's.
+ */
+abstract class CargoBuilds : BuildService<BuildServiceParameters.None>
+
+val cargoBuilds = gradle.sharedServices.registerIfAbsent("cargoBuilds", CargoBuilds::class) {
+    maxParallelUsages = 1
+}
+
 // The Rust core in the release profile for every build type: in the dev profile the decoders
 // run unoptimised and playback stutters. `-Prust.profile=debug` for a quick build of the core.
 val rustProfile = providers.gradleProperty("rust.profile").orElse("release")
-val buildRust = tasks.register<BuildRust>("buildRust") {
-    script.set(rootProject.layout.projectDirectory.file("../../crates/android/build.sh"))
-    profile.set(rustProfile)
-}
+
+// Each flavor's features, as the Tauri app's builds chose them: the website's are the defaults
+// (`npm run tauri android build`), Play's none (`build:play`: --no-default-features), 4PDA's
+// streaming only (`build:4pda`: --no-default-features --features streaming).
+val rustFeatures = mapOf(
+    "site" to listOf("streaming", "updater"),
+    "play" to emptyList(),
+    "forum" to listOf("streaming"),
+)
 
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(copyLocales, CopyLocales::outputDir)
+        val flavor = variant.flavorName.orEmpty()
+        val buildRust = tasks.register<BuildRust>("buildRust${variant.name.replaceFirstChar(Char::uppercase)}") {
+            script.set(rootProject.layout.projectDirectory.file("../../crates/android/build.sh"))
+            profile.set(rustProfile)
+            features.set(rustFeatures[flavor] ?: error("no Rust features for the flavor \"$flavor\""))
+            usesService(cargoBuilds)
+        }
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildRust, BuildRust::outputDir)
     }
+}
+
+// The developer loop's tasks from before the flavors, on the website flavor: assembleDebug and
+// assembleBenchmark (AGP's own would build all three flavors), testDebugUnitTest (which AGP
+// no longer makes). The release builds are named in full (README.md).
+// (After AGP's own wiring, which it does once this script has run.)
+afterEvaluate {
+    for ((task, site) in mapOf("assembleDebug" to "assembleSiteDebug", "assembleBenchmark" to "assembleSiteBenchmark")) {
+        tasks.named(task) {
+            setDependsOn(listOf(site))
+            description = "Assembles the website flavor's ${name.removePrefix("assemble").lowercase()} build ($site)."
+        }
+    }
+}
+tasks.register("testDebugUnitTest") {
+    group = "verification"
+    description = "Runs the unit tests on the website flavor's debug build (testSiteDebugUnitTest)."
+    dependsOn("testSiteDebugUnitTest")
 }
 
 dependencies {

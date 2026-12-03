@@ -165,16 +165,29 @@ class MainActivity : ComponentActivity() {
     }
 
     /** The shared Music folder (and folder.jpg covers) needs the media permissions; the media
-     *  notification needs the notification one on Android 13+. */
+     *  notification needs the notification one on Android 13+. Only those the manifest declares:
+     *  the Google Play build goes without the images one (src/play/AndroidManifest.xml). */
     private fun requestAccess() {
         val wanted = if (Build.VERSION.SDK_INT >= 33) {
-            arrayOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.POST_NOTIFICATIONS)
+            listOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
-        val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        val declared = declaredPermissions()
+        val missing = wanted.filter { (declared == null || it in declared) && checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), REQUEST_STORAGE)
     }
+
+    /** The permissions this build's manifest asks for; null if the system won't say. */
+    private fun declaredPermissions(): Set<String>? = runCatching {
+        val info = if (Build.VERSION.SDK_INT >= 33) {
+            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
+        }
+        info.requestedPermissions?.toSet().orEmpty()
+    }.getOrNull()
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -308,7 +321,8 @@ class MainActivity : ComponentActivity() {
      * Debug and benchmark builds only: put the app in a given state from the command line, so the screens can be
      * looked at without touching the phone (`update`, the pretend update, is the debug build's
      * alone: Updates.pretend keeps it out of anything minified like a release). For example
-     * `adb shell am start -n dev.local.hifi.native/dev.local.hifi.MainActivity --es look glass --es face signal`.
+     * `adb shell am start -n dev.local.hifi.native/dev.local.hifi.MainActivity --es look glass --es face signal`
+     * (the website flavor's; the Play and 4PDA flavors' are app.bitspring.player.native).
      * Extras: backend (fake: the stand-in engine, at a cold start only), look (material|glass),
      * language (auto|en|ru|ar|…), tab (player|library|eq|queue), face (cover|signal|lyrics),
      * signal (bitperfect|processed|lossy|none|empty: the stand-in only), settings (true|false),

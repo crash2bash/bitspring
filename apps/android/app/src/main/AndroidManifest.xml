@@ -9,12 +9,12 @@
     <!-- The CPU stays awake while our own USB driver plays (PlaybackService.syncWakeLock). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- The library: the shared Music folder and the cover images next to it. -->
+    <!-- The library: the shared Music folder and the cover images next to it (the images one
+         not on Google Play: src/play). -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-    <!-- Updates from the website build: hand the downloaded APK to the system installer. -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- (The updater's REQUEST_INSTALL_PACKAGES is the website flavor's alone: src/site.) -->
     <!-- USB DACs: our own USB Audio driver (UsbAudio.kt) on any phone, the bit-perfect mixer on Android 14+. -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- Android TV, as the web UI's app had it: in the TV launcher, and no touchscreen needed
