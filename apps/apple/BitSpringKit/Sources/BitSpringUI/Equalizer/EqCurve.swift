@@ -15,8 +15,8 @@ import AppKit
 /// starts away from the dots is the page's (it scrolls); two fingers pinching change the selected
 /// band's Q; a double tap on empty ground adds a band there, a tap lets go of the selection. With
 /// a pointer: hovering reads the curve out, the scroll wheel over a dot changes its Q, and with
-/// the curve focused the arrow keys move the selected band (Shift for bigger steps), [ and ]
-/// change its Q, Delete removes it, ⌘Z and ⇧⌘Z undo and redo.
+/// the curve focused Tab and ⇧Tab go from band to band, the arrow keys move the selected band
+/// (Shift for bigger steps), [ and ] change its Q, Delete removes it, ⌘Z and ⇧⌘Z undo and redo.
 ///
 /// Frequency always grows to the right: the plot is laid out left to right in every language.
 /// VoiceOver finds each band as two adjustable elements: its frequency, and its gain (its Q for
@@ -97,6 +97,7 @@ struct EqCurve: View {
                 let b = d.bands[i]
                 if drag?.index != i {
                     drag = CurveDrag(index: i, dx: v.startLocation.x - sc.x(b.freq), dy: v.startLocation.y - sc.y(EqMath.nodeDb(b)))
+                    eq.dotHeld = true
                     eq.selectedBand = i
                 }
                 guard let g = drag, v.translation != .zero else { return }
@@ -110,6 +111,7 @@ struct EqCurve: View {
             .onEnded { _ in
                 if drag?.moved == true { model.eq.commit() }
                 drag = nil
+                model.eq.dotHeld = false
             }
     }
 
@@ -137,6 +139,15 @@ struct EqCurve: View {
         let eq = model.eq
         if press.modifiers.contains(.command), press.characters.lowercased() == "z" {
             if press.modifiers.contains(.shift) { eq.redo() } else { eq.undo() }
+            return .handled
+        }
+        // Tab and ⇧Tab go from band to band, as focus does from dot to dot in the web UI (each
+        // of its dots takes the focus and selects its band); past the last, focus moves on.
+        if press.key == .tab, let count = eq.draft?.bands.count, count > 0 {
+            let back = press.modifiers.contains(.shift)
+            let next = eq.selectedBand.map { back ? $0 - 1 : $0 + 1 } ?? (back ? count - 1 : 0)
+            guard (0..<count).contains(next) else { return .ignored }
+            eq.selectedBand = next
             return .handled
         }
         guard let i = eq.selectedBand, let b = eq.draft?.bands[safe: i] else { return .ignored }

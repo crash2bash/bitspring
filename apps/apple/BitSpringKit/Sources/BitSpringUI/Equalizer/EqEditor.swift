@@ -455,6 +455,8 @@ struct BandList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
+    static func rowId(_ i: Int) -> String { "eq.band.\(i)" }
+
     var body: some View {
         let eq = model.eq
         let bands = eq.draft?.bands ?? []
@@ -467,6 +469,7 @@ struct BandList: View {
             // A band is its place in the preset (the web's rows are keyed by index too).
             ForEach(bands.indices, id: \.self) { i in
                 BandRow(index: i, band: bands[i], selected: selected == i)
+                    .id(BandList.rowId(i))
             }
             Button {
                 eq.addBand()
@@ -481,6 +484,27 @@ struct BandList: View {
             .buttonStyle(.plain)
             .foregroundStyle(Palette.on)
             .padding(.top, 6)
+        }
+    }
+}
+
+/// The selected band's row brought into view, as little as it takes (Equalizer.svelte's
+/// `scrollIntoView({ block: "nearest" })`), once no dot is held: on the scroll view the rows are
+/// in, inside the reader `proxy` is of.
+struct BandRowInView: ViewModifier {
+    let proxy: ScrollViewProxy
+    @Environment(AppModel.self) private var model
+
+    private struct Want: Equatable {
+        let band: Int?
+        let held: Bool
+    }
+
+    func body(content: Content) -> some View {
+        let eq = model.eq
+        content.onChange(of: Want(band: eq.selectedBand, held: eq.dotHeld)) { _, want in
+            guard let band = want.band, !want.held else { return }
+            withAnimation(.smooth(duration: 0.3)) { proxy.scrollTo(BandList.rowId(band)) }
         }
     }
 }

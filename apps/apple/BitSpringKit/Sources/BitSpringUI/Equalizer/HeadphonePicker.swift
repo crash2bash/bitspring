@@ -1,5 +1,8 @@
 import BitSpringModel
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// The headphone profiles (HeadphonePicker.svelte): the built-in ones at once, AutoEQ's whole
 /// catalogue as soon as the core has it (it downloads it once a month and keeps it), searched by
@@ -19,6 +22,12 @@ struct HeadphonePicker: View {
     @State private var path: [String] = []
     @State private var busy = false
     @State private var error: EngineError?
+    /// The search field has the keys (it takes them as the picker opens, as the web UI's does).
+    @FocusState private var searching: Bool
+    /// The row the keys are on (the Mac: ↑ and ↓ move it, Return opens it), in the models' list
+    /// and in a model's measurements.
+    @State private var active = 0
+    @State private var activeMeasure = 0
 
     private enum CatalogLoad: Equatable {
         case loading, ready, failed(String)
@@ -44,11 +53,22 @@ struct HeadphonePicker: View {
                         Button(s.t("eq.cancel")) { model.eq.picking = nil }
                     }
                 }
+                .modifier(SearchFocus(focused: $searching))
                 .navigationDestination(for: String.self) { name in
                     if let m = index?.models.first(where: { $0.name == name }) {
-                        Measures(model: m, busy: busy, error: error) { pick(m, $0) }
+                        Measures(model: m, busy: busy, error: error, active: activeMeasure) { pick(m, $0) }
                     }
                 }
+        }
+        #if os(macOS)
+        .background(PickerKeys { press($0) })
+        #endif
+        .onChange(of: text) { active = 0 }
+        .onChange(of: path) { activeMeasure = 0 }
+        .task {
+            // (Once the sheet is up: a field focused while it slides in loses it.)
+            try? await Task.sleep(for: .milliseconds(350))
+            searching = true
         }
         .background(Palette.sheet)
         .presentationBackground(Palette.sheet)
@@ -73,13 +93,14 @@ struct HeadphonePicker: View {
 
     private var list: some View {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return List {
+        return ScrollViewReader { proxy in
+        List {
             Section {
-                ForEach(matches) { m in
+                ForEach(Array(matches.enumerated()), id: \.element.id) { i, m in
                     Button { open(m) } label: { row(m, query: q) }
                         .buttonStyle(.plain)
                         .disabled(busy)
-                        .listRowBackground(Color.clear)
+                        .listRowBackground(KeyRow(on: keyed && i == active))
                 }
             } header: {
                 status(q)
@@ -119,6 +140,36 @@ struct HeadphonePicker: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 52)
+        .onChange(of: active) { _, i in
+            if matches.indices.contains(i) { proxy.scrollTo(matches[i].id) }
+        }
+        }
+    }
+
+    /// The keys move a row of their own (the Mac's keyboard; HeadphonePicker.svelte's `active`).
+    private var keyed: Bool { model.platform == .mac }
+
+    /// ↑ and ↓ move the row the keys are on, Return opens it (or picks the measurement), Delete in
+    /// a model's measurements goes back to the models, as HeadphonePicker.svelte's keys do.
+    private func press(_ key: PickerKey) -> Bool {
+        if let name = path.last {
+            guard let m = index?.models.first(where: { $0.name == name }), !m.measures.isEmpty else { return false }
+            switch key {
+            case .up: activeMeasure = (activeMeasure + m.measures.count - 1) % m.measures.count
+            case .down: activeMeasure = (activeMeasure + 1) % m.measures.count
+            case .enter: if m.measures.indices.contains(activeMeasure) { pick(m, m.measures[activeMeasure]) }
+            case .back: path = []
+            }
+            return true
+        }
+        guard !matches.isEmpty else { return false }
+        switch key {
+        case .up: active = (active + matches.count - 1) % matches.count
+        case .down: active = (active + 1) % matches.count
+        case .enter: if matches.indices.contains(active) { open(matches[active]) }
+        case .back: return false
+        }
+        return true
     }
 
     @ViewBuilder private func status(_ q: String) -> some View {
@@ -234,7 +285,10 @@ private struct Measures: View {
     let model: HeadphoneModel
     let busy: Bool
     let error: EngineError?
+    /// The row the keys are on (the Mac).
+    let active: Int
     let pick: (HeadphoneMeasure) -> Void
+    @Environment(AppModel.self) private var app
     @Environment(\.strings) private var s
 
     var body: some View {
@@ -266,7 +320,7 @@ private struct Measures: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(busy)
-                    .listRowBackground(Color.clear)
+                    .listRowBackground(KeyRow(on: app.platform == .mac && i == active))
                     .accessibilityElement(children: .combine)
                 }
             } header: {
@@ -292,3 +346,74 @@ private struct Measures: View {
         #endif
     }
 }
+
+/// A row the keys are on: a faint ground under it.
+private struct KeyRow: View {
+    let on: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(on ? Color.white.opacity(0.08) : .clear)
+            .padding(.horizontal, 6)
+    }
+}
+
+/// The search field focused (iOS 18 and macOS 15 and later).
+private struct SearchFocus: ViewModifier {
+    var focused: FocusState<Bool>.Binding
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, macOS 15, *) {
+            content.searchFocused(focused)
+        } else {
+            content
+        }
+    }
+}
+
+private enum PickerKey {
+    case up, down, enter, back
+}
+
+#if os(macOS)
+/// ↑, ↓, Return and Delete in the picker's window, whichever of its parts has the keys (the
+/// search field keeps them otherwise): `handle` says whether it took the key.
+private struct PickerKeys: NSViewRepresentable {
+    let handle: @MainActor (PickerKey) -> Bool
+
+    final class Coordinator {
+        var monitor: Any?
+        var handle: (@MainActor (PickerKey) -> Bool)?
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        let coordinator = context.coordinator
+        coordinator.handle = handle
+        coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak view, weak coordinator] event in
+            guard let window = view?.window, event.window === window,
+                  event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+            else { return event }
+            let key: PickerKey? = switch event.keyCode {
+            case 126: .up
+            case 125: .down
+            case 36, 76: .enter
+            case 51: .back
+            default: nil
+            }
+            guard let key, let handle = coordinator?.handle else { return event }
+            return MainActor.assumeIsolated { handle(key) } ? nil : event
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.handle = handle
+    }
+}
+#endif

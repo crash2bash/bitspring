@@ -88,6 +88,9 @@ public final class EqStore {
     @ObservationIgnored private var base: EqPreset?
 
     public var selectedBand: Int?
+    /// A dot of the curve is held (a drag going on): the band list brings the selected band's
+    /// row into view once it is let go, not under the finger.
+    public var dotHeld = false
     /// ± dB the curve shows.
     public var range = 12
     /// The last command's failure.

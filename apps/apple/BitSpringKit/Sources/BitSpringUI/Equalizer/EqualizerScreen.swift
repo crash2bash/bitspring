@@ -1,5 +1,8 @@
 import BitSpringModel
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// How the equalizer is laid out in the space its tab is given, never by device or orientation
 /// (the web UI's phone layout is a width up to 700 or a height up to 500):
@@ -83,8 +86,48 @@ struct EqualizerScreen: View {
             model.eqPick = nil
         }
         .modifier(EqSheets())
+        #if os(macOS)
+        .background(EqUndoKeys(eq: eq))
+        #endif
     }
 }
+
+#if os(macOS)
+/// ⌘Z and ⇧⌘Z anywhere on the Equalizer screen (Equalizer.svelte's window keys), not only on
+/// the focused curve; never while typing (a field has its own undo) or while a sheet is up.
+private struct EqUndoKeys: NSViewRepresentable {
+    let eq: EqStore
+
+    final class Coordinator {
+        var monitor: Any?
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let eq = eq
+        let view = NSView()
+        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak view] event in
+            let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            guard mods == .command || mods == [.command, .shift],
+                  event.charactersIgnoringModifiers?.lowercased() == "z" || event.keyCode == 6,
+                  let window = view?.window, event.window === window, window.attachedSheet == nil,
+                  !(window.firstResponder is NSTextView)
+            else { return event }
+            MainActor.assumeIsolated {
+                if mods.contains(.shift) { eq.redo() } else { eq.undo() }
+            }
+            return nil
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+#endif
 
 /// An upright phone, the folded Duo: one page that scrolls.
 private struct NarrowEqualizer: View {
@@ -120,6 +163,7 @@ private struct NarrowEqualizer: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
+            .modifier(BandRowInView(proxy: proxy))
             // A part to start at (`-scrollTo bands|ir` with no sheet: screenshots).
             .task(id: eq.draft != nil) {
                 guard eq.draft != nil, model.sheet == nil, let part = model.sheetScroll else { return }
@@ -155,22 +199,25 @@ private struct SideEqualizer: View {
             }
             .scrollIndicators(.hidden)
             .frame(width: curveWidth)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    PresetsHead()
-                    PresetStrip(inset: 0)
-                    if eq.draft != nil {
-                        EditorHead()
-                        EditorModes()
-                        EditorStrip()
-                        BandList()
-                        IrSection()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        PresetsHead()
+                        PresetStrip(inset: 0)
+                        if eq.draft != nil {
+                            EditorHead()
+                            EditorModes()
+                            EditorStrip()
+                            BandList()
+                            IrSection()
+                        }
                     }
+                    .padding(.vertical, 8)
+                    .frame(minWidth: 0, maxWidth: .infinity)
                 }
-                .padding(.vertical, 8)
-                .frame(minWidth: 0, maxWidth: .infinity)
+                .scrollDismissesKeyboard(.interactively)
+                .modifier(BandRowInView(proxy: proxy))
             }
-            .scrollDismissesKeyboard(.interactively)
         }
         .padding(.horizontal, 16)
     }
@@ -193,18 +240,21 @@ private struct WideEqualizer: View {
             ?? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
         let editorWidth = split.map { max(0, min($0 - 32, Self.editorWidest)) } ?? min(max(size.width - Self.presetsWidest - 64, 300), Self.editorWidest)
         layout {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if eq.draft != nil {
-                        EditorHead(inline: true)
-                        EditorModes()
-                        EqCurve(height: EqArrangement.curveHeight(width: editorWidth, wide: true))
-                        EditorStrip()
-                        BandList()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if eq.draft != nil {
+                            EditorHead(inline: true)
+                            EditorModes()
+                            EqCurve(height: EqArrangement.curveHeight(width: editorWidth, wide: true))
+                            EditorStrip()
+                            BandList()
+                        }
                     }
+                    .padding(.vertical, 8)
+                    .frame(minWidth: 0, maxWidth: .infinity)
                 }
-                .padding(.vertical, 8)
-                .frame(minWidth: 0, maxWidth: .infinity)
+                .modifier(BandRowInView(proxy: proxy))
             }
             .frame(minWidth: 0, maxWidth: split == nil ? Self.editorWidest : .infinity)
             ScrollView {
