@@ -1,0 +1,69 @@
+Where listening stopped: emulator hifi35 (Android 15, API 35), site debug build, 3 December 2026.
+Lines copied from `adb -s emulator-5554 logcat` as each step ran. An output being opened shows as
+`AAudioStreamBuilder_openStream()` in the app's process; "AAudio lines: 0" means none was opened.
+
+1. Kaleo - MIXED EMOTIONS, track 3 (Rock N Roller), seek 80, pause, swipe away
+   resume.json: index 2, 10 paths; resume-position.json: {"index":2,"position":81.99,"duration":223.69}
+   11:23:50.564 I BitSpring: task removed (playing: false)
+   11:23:50.574 I BitSpring: session ended: nothing plays and the app was swiped away
+   11:23:50.579 I MediaSessionStack: removeSession | record: dev.local.hifi.native/BitSpring/7
+   11:23:50.595 D AAudio  : AAudioStream_close(s#1) called
+   reopened (process lived on, pid 3414): only "screens up"; AAudio lines: 0;
+   dumpsys media_session: 0 sessions of dev.local.hifi.native; dumpsys activity services: (nothing)
+   -> resume-1-after-session-end-material.png, resume-1-after-session-end-glass.png (1:21 of 3:43, paused)
+   am kill (cold start, pid 3815):
+   11:24:21.143 I BitSpring: listening place back: entry 3 of 10 at 82.0 s; nothing is opened until Play
+   AAudio lines: 0; 0 sessions; no service  -> resume-2-cold-start-*.png
+   Play on the mini player:
+   11:24:34.981 I AAudio  : AAudioStreamBuilder_openStream() called   (first output of this process)
+   MediaSessionService: state=PLAYING(3), position=82085                (saved 81.99 s)
+
+2. Force stop while PLAYING
+   media session before: PLAYING position=85440 at uptime 583.12 s; force-stop at uptime 607.14 s
+   -> real position at the kill about 109.5 s; resume-position.json: "position":105.45 (4 s behind)
+   11:25:12.232 I BitSpring: listening place back: entry 3 of 10 at 105.4 s; nothing is opened until Play
+   install -r of the same APK, then start:
+   11:25:26.784 I BitSpring: listening place back: entry 3 of 10 at 105.4 s; nothing is opened until Play
+   0 sessions, no service, no AAudio  -> resume-3-after-force-stop-and-reinstall.png (1:45 of 3:43)
+
+3. Seek while waiting, then Play
+   --es seek 150: resume-position.json "position":150.0; AAudio lines: 0  -> resume-4-seek-while-waiting.png
+   --es paused false: state=PLAYING(3), position=150090
+
+4. Next while waiting (after a swipe away while paused): AAudio lines before Next: 0
+   Next: state=PLAYING(3), position=0, description=Run No More, Kaleo (track 4 from its start)
+
+5. Shuffle on, swipe away, am kill, start, Next
+   saved order: 04 05 03 07 09 10 01 06 08 02, straight [3,4,2,6,8,9,0,5,7,1]
+   waiting on 05 Back Door (saved index 1), saved next 03 Rock N Roller (added order's next: 06)
+   11:26:38.331 I BitSpring: listening place back: entry 2 of 10 at 2.1 s; nothing is opened until Play
+   Next: description=Rock N Roller, Kaleo  -> resume-5-shuffle-order-kept.png
+
+6. Remembered file deleted (test album ResumeTest 01-04.flac, waiting on 02 at 11 s; 02.flac rm'd, cold start)
+   11:28:01.874 I BitSpring: listening place back: entry 2 of 4 at 11.0 s; nothing is opened until Play
+   11:28:02.231 I BitSpring: listening place: 1 of 4 tracks gone, left out
+   resume.json after: index 1 (03.flac), position 0.0, paths 01 03 04  -> resume-6-deleted-file-dropped.png
+   all remaining files rm'd, cold start:
+   11:28:36.134 I BitSpring: listening place back: entry 2 of 3 at 0.0 s; nothing is opened until Play
+   11:28:36.593 I BitSpring: listening place gone: none of its 3 tracks is there any more
+   files/: resume.json and resume-position.json gone  -> resume-7-all-files-gone.png ("Nothing playing")
+
+7. User clears the queue (Queue tab, Clear) while paused: resume.json and resume-position.json deleted at once;
+   cold start: no "listening place back" line  -> resume-8-queue-cleared-restart.png
+
+8. Queue played to its end (Ada Marlow - Paper Moons, last track), app swiped away
+   resume.json after the end: index 0, position 0.0
+   11:31:04.024 I BitSpring: task removed (playing: false)
+   11:31:04.164 I BitSpring: session ended: nothing plays and the app was swiped away
+   cold start: 11:31:13.659 I BitSpring: listening place back: entry 1 of 3 at 0.0 s; nothing is opened until Play
+   -> resume-9-queue-ended-first-track.png (Kite Strings 0:00 of 0:27)
+
+9. Process survived: Bloodline playing from 60 s, swiped away, 12 s later reopened
+   11:31:32.922 I BitSpring: task removed while playing: the music goes on
+   resume-position.json meanwhile: "position":77.10 (the ten-second save)
+   pid 5256 before and after; no "listening place back" line; the Player shows it playing
+   -> resume-10-process-survived-playing.png
+
+10. Waiting faces and queue edit: lyrics of the waiting track load (from its .lrc), the signal face idle,
+    removing the waited entry hands over to the next at 0:00; AAudio lines: 0 for all three
+    -> resume-11-waiting-lyrics.png, resume-11-waiting-signal-idle.png, resume-12-remove-waited-entry.png
