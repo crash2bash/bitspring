@@ -78,6 +78,7 @@ where.
 | `-checkAlbum <title>`, `-report <track>` | Debug builds: that album's quality checked (the command only: nothing plays) and then one track's report open; the verdicts and DR in the log ("BitSpring check:"). |
 | `-ripAlbum <title>` | Debug builds: that album's rip check, only if the web UI would offer it (one request to the CUETools Database). |
 | `-abx <processing\|filters\|files>` | Debug builds: a blind test of what plays (`-abxVia enhancers`: from the processing sheet's key), or of `-abxA` against `-abxB` with nothing playing; `-abxForce YES` lets the keys work on identical sides (digital silence), `-abxTrials`, `-abxAnswers <n>`, then `-abxEnd close\|tab\|stay` after `-abxEndAfter <s>`; the player's state before, during and after in the log. |
+| `-importWebSettingsFrom <folder>` | Debug builds, at a first start (no `ui-settings.json` yet): the web UI's settings taken over from that WebKit store (a `WebsiteData` folder or its `Default`), as a release build takes them from the Tauri app's web view (`WebSettingsImport`). |
 | `-snapshot <prefix>` | Mac, debug builds: every few seconds each window (a sheet is one) drawn by the app itself into `<prefix>.<n>.png` and `<prefix>.<n>.layers.png`, for a Mac whose display is asleep or shared (the window server's captures come out blank then; glass and materials come out flat here). |
 | `-AppleLanguages (ar)` | The system language for the app, as for any app. |
 
@@ -161,6 +162,21 @@ the background keep the test; a call or another app taking the audio pauses it. 
 The processing sheet (Enhancers) is one column of cards, or two side by side where the sheet is
 at least 660 points wide (a Mac window, a large sheet); one layout whose column count changes
 (`CardColumns`), so the cards, a choice being sent and the scroll survive a resize.
+
+## Settings from the Tauri app
+
+The Tauri app's web UI kept its settings in its web view's localStorage; a release build takes
+them over once, at the first start, before anything reads `ui-settings.json` and only while there
+is none (`WebSettingsImport`, called from `AppStart`). It looks in
+`<home>/Library/WebKit/<Tauri identifier>/WebsiteData/Default` (and without the identifier, where
+WebKit puts a sandboxed Mac app's), finds the folder whose `origin` file names `tauri://localhost`,
+and reads a copy of its `LocalStorage/localstorage.sqlite3` with the write-ahead log beside it
+(WebKit leaves its writes there, unmerged); WebKit's files are never opened or changed. Each key is
+checked against the shape the web UI kept it in, `look` is left behind, unknown keys are kept. The
+file is written whatever happens (empty when there was nothing, or nothing readable), so it never
+runs again. Debug builds import nothing unless given `-importWebSettingsFrom`.
+`Tests/BitSpringModelTests/Reference/WebKitStore` is a store WebKit itself wrote (its `probe.swift`
+made it).
 
 Test music for the library is digital silence: short FLAC files of `anullsrc`, tagged and with
 covers drawn by ffmpeg's test sources, never anyone's real music.

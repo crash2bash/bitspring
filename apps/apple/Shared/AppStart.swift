@@ -43,6 +43,9 @@ import Foundation
 ///   `-abxTrials <n>`, `-abxAnswers <n>` (answered A, B, A, …), then `-abxEnd <close|tab|stay>`
 ///   after `-abxEndAfter <seconds>` (default 2): closed, the tab switched (the test stays), or
 ///   left open; the player's state is logged before the test, after it and at the end.
+/// - `-importWebSettingsFrom <folder>`: at a first start (no ui-settings.json yet), the web UI's
+///   settings taken over from that WebKit store, as a release build takes them from the Tauri
+///   app's (see ``importWebSettings(into:)``).
 /// `-AppleLanguages (ar)` sets the system language for the app, as for any app.
 @MainActor
 enum AppStart {
@@ -113,6 +116,31 @@ enum AppStart {
         }
     }
 
+    /// The web UI's settings from the Tauri app's web view, once: at the first start, while
+    /// there is no `ui-settings.json` (see ``WebSettingsImport``). A release build looks where
+    /// the Tauri app with the same identifier kept them; a debug build (its own identifier, no
+    /// Tauri app before it) has nothing to import and does nothing, unless it is given a store to
+    /// import with `-importWebSettingsFrom <folder>` (a WebKit `WebsiteData` folder, or its
+    /// `Default`), for checks.
+    static func importWebSettings(into file: URL) {
+        #if DEBUG
+        guard let from = UserDefaults.standard.string(forKey: "importWebSettingsFrom") else { return }
+        let folders = [URL(filePath: from, directoryHint: .isDirectory)]
+        #else
+        let folders = WebSettingsImport.websiteDataFolders(home: CoreFolders.homeFolder(), identifier: foldersIdentifier)
+        #endif
+        switch WebSettingsImport.runOnce(settings: file, folders: folders) {
+        case .notNeeded:
+            break
+        case .nothing:
+            NSLog("BitSpring: no settings of the web UI to take over (looked in %@)", folders.map(\.path).joined(separator: ", "))
+        case .imported(let keys, let dropped, let from):
+            NSLog("BitSpring: the web UI's settings taken over from %@: %@%@", from, keys.joined(separator: " "), dropped.isEmpty ? "" : "; left out: " + dropped.joined(separator: " "))
+        case .failed(let why):
+            NSLog("BitSpring: the web UI's settings could not be taken over, starting with the defaults: %@", why)
+        }
+    }
+
     static func start() -> Started {
         let defaults = UserDefaults.standard
         if let name = defaults.string(forKey: "demo") {
@@ -140,10 +168,12 @@ enum AppStart {
             return .ready(model, nil)
         }
         let folders = CoreFolders.standard(bundleIdentifier: foldersIdentifier)
+        let settingsFile = folders.data.appending(path: UiSettings.fileName)
+        importWebSettings(into: settingsFile)
         do {
             // On the main actor, as Tauri's setup ran: the system's media controls hook up there.
             let backend = try RustBackend.start(folders: folders, version: version)
-            let settings = UiSettings(file: folders.data.appending(path: UiSettings.fileName))
+            let settings = UiSettings(file: settingsFile)
             let model = AppModel(backend: backend, settings: settings, dictionaries: Dictionaries.locate(), version: version)
             #if os(iOS)
             // A picked impulse response is the picker's copy, gone soon: kept in the core's folder.

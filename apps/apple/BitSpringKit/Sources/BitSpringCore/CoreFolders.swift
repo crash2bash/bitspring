@@ -63,8 +63,9 @@ public struct CoreFolders: Sendable, Hashable {
     }
 
     /// The home folder as Rust's `dirs` crate finds it: `$HOME` when set and not empty (always,
-    /// in an app), else what the system says.
-    private static func homeFolder() -> URL {
+    /// in an app), else what the system says. (The app's container in a sandboxed Mac app and on
+    /// the iPhone; WebKit keeps the web view's data below it too.)
+    public static func homeFolder() -> URL {
         if let home = ProcessInfo.processInfo.environment["HOME"], !home.isEmpty {
             return URL(filePath: home, directoryHint: .isDirectory)
         }
