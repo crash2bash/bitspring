@@ -1,19 +1,8 @@
 import BitSpringModel
 import SwiftUI
 
-// The tabs other than the player and the library. The Equalizer is an honest empty state until
-// its own stage builds it: it says what will be there, nothing fake.
-
-struct EqualizerScreen: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.strings) private var s
-
-    var body: some View {
-        // Opened from the headphone hint: what it will offer them, once it is here.
-        let text = model.eqPick.map { s.sentences(s.t("enh.eqHelp"), s.t("native.eqPickLater", ["model": $0])) } ?? s.t("enh.eqHelp")
-        EmptyState(symbol: AppTab.eq.symbol, title: s.t("enh.eq"), text: text)
-    }
-}
+// The Queue tab and its list. (The Player, the Library and the Equalizer have their own
+// folders.)
 
 /// The Queue tab: the queue, "Add files" in the toolbar, and "Clear" while it has something.
 struct QueueScreen: View {

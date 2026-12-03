@@ -46,6 +46,8 @@ public final class AppModel {
     public let settings: UiSettings
     public let store: PlayerStore
     public let library: LibraryStore
+    /// The Equalizer tab's editor, the headphone picker and the paste sheet.
+    public let eq: EqStore
     /// The phone remote, a crash report waiting, updates, the online lyrics switch.
     public let settingsStore: SettingsStore
     /// The library's artwork, decoded at the sizes shown.
@@ -74,8 +76,8 @@ public final class AppModel {
     /// (the Mac, the stand-in).
     public var irFolder: URL?
 
-    /// The headphones the hint was taken up for ("Choose"): the Equalizer tab says what it
-    /// will offer them.
+    /// The headphones the hint was taken up for ("Choose"): the Equalizer tab opens the
+    /// headphone picker with them typed in, and lets go of this.
     var eqPick: String?
 
     /// The iPhone's document picker is up ("Add files"), for the queue or the library.
@@ -100,6 +102,7 @@ public final class AppModel {
         self.store = store
         let locale = UiLocale.resolve(settings.string("language", UiLocale.auto), systemTags: systemTags)
         library = LibraryStore(api: api, settings: settings, player: store, strings: Strings(locale: locale, dictionaries: dictionaries))
+        eq = EqStore(api: api, player: store)
         settingsStore = SettingsStore(api: api, settings: settings, platform: platform)
         covers = CoverCache(api: api)
         self.dictionaries = dictionaries
@@ -126,6 +129,7 @@ public final class AppModel {
         )
         // The remote as just switched on in Settings: its code shown large there.
         if scene == .remote { model.settingsStore.remoteFresh = true }
+        model.prepareEqScene(scene)
         return model
     }
 

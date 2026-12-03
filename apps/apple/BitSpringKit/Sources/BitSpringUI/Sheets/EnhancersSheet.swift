@@ -1,6 +1,5 @@
 import BitSpringModel
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The sound processing of the output picked (Enhancers.svelte): whose settings they are and
 /// where to copy them from, upsampling and its filter, DSD output, the equalizer and convolution,
@@ -219,14 +218,13 @@ private struct DsdOutCard: View {
     }
 }
 
-/// The equalizer that plays on this output (its own tab edits it), and the convolution with an
-/// impulse response (on the web UI's equalizer screen; here until the Equalizer tab is built).
+/// The equalizer that plays on this output and the convolution with it, in a word; the
+/// Equalizer tab edits both (where the web UI has them).
 private struct EqualizerCard: View {
     let settings: DspSettings
     let set: ((inout DspSettings) -> Void) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
-    @State private var picking = false
 
     var body: some View {
         let store = model.store
@@ -247,73 +245,6 @@ private struct EqualizerCard: View {
                 model.tab = .eq
             }
             HelpText(s.t("enh.eqHelp"))
-
-            SubTitle(s.t("eq.ir"))
-            if let ir = store.ir {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(ir.name).font(BrandType.labelLarge).foregroundStyle(Palette.on)
-                        Text(s.list(
-                            s.t(ir.channels == 1 ? "eq.mono" : "eq.stereo"),
-                            s.t("eq.seconds", ["s": s.num(ir.seconds, maxFraction: 2)]),
-                            "\(s.num(ir.rate / 1000)) \(s.t("unit.khz"))"
-                        ))
-                        .font(BrandType.figures)
-                        .foregroundStyle(Palette.mist)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                    Button(s.t("eq.irRemove"), role: .destructive) { set { $0.convolution = nil } }
-                        .font(BrandType.labelLarge)
-                        .frame(minHeight: 44)
-                }
-            } else {
-                CardButton(s.t("eq.irLoad")) { picking = true }
-            }
-            HelpText(s.t("eq.irHelp"))
-        }
-        .fileImporter(isPresented: $picking, allowedContentTypes: Self.irTypes) { result in
-            guard case .success(let url) = result else { return }
-            use(url)
-        }
-        .modifier(FileDialogMessage(text: s.t("dialog.ir")))
-    }
-
-    /// WAV, FLAC, AIFF and CAF: what the core reads an impulse response from.
-    static let irTypes: [UTType] = [.wav, .aiff] + ["flac", "caf"].compactMap { UTType(filenameExtension: $0) }
-
-    /// Convolve with the file at `url`: on the iPhone a copy kept in the app's own folder (the
-    /// picker's copy goes away), on the Mac the file where it is.
-    private func use(_ url: URL) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        var path = url.path(percentEncoded: false)
-        var copy: URL?
-        if let folder = model.irFolder {
-            let fm = FileManager.default
-            let kept = folder.appending(path: url.lastPathComponent)
-            do {
-                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-                if fm.fileExists(atPath: kept.path(percentEncoded: false)) { try fm.removeItem(at: kept) }
-                try fm.copyItem(at: url, to: kept)
-                path = kept.path(percentEncoded: false)
-                copy = kept
-            } catch {
-                model.store.failedToApply(error.localizedDescription)
-                return
-            }
-        }
-        guard let copy else {
-            set { $0.convolution = path }
-            return
-        }
-        // A copy the core refused isn't kept.
-        var next = settings
-        next.convolution = path
-        let store = model.store
-        Task {
-            await store.applyDsp(next)
-            if store.dsp.convolution != path { try? FileManager.default.removeItem(at: copy) }
         }
     }
 }
@@ -428,22 +359,5 @@ private struct Footer: View {
         .padding(.horizontal, 4)
         .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// The open panel's message, where there is one (the Mac's names what to pick).
-private struct FileDialogMessage: ViewModifier {
-    let text: String
-
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        if #available(macOS 15, *) {
-            content.fileDialogMessage(text)
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
     }
 }
