@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.screens
 
+import dev.local.hifi.ui.components.MarqueeText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.local.hifi.R
 import dev.local.hifi.core.PlayerState
@@ -121,12 +121,10 @@ fun QueueScreen(player: PlayerState, picker: PlaylistPickerState, modifier: Modi
                     color = if (current) live.text else c.mist,
                     modifier = Modifier.width(28.dp),
                 )
-                Text(
+                MarqueeText(
                     name,
-                    style = Type.bodyLarge,
+                    Type.bodyLarge,
                     color = if (current) live.text else c.on,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 if (current) Ic(if (player.playing) R.drawable.ic_graphic_eq else R.drawable.ic_pause_fill, live.text, size = 20.dp)

@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.shell
 
+import dev.local.hifi.ui.components.MarqueeText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,12 +64,10 @@ fun Header(deviceName: String, enhancers: Pair<DspSettings, String?>, onDevice: 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Dot(LocalLive.current.live)
-                Text(
+                MarqueeText(
                     deviceName.ifEmpty { null }?.let { s.deviceLabel(it) } ?: s.t("dev.choose"),
-                    style = Type.label,
+                    Type.label,
                     color = c.on,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 8.dp, end = 4.dp).weight(1f, fill = false),
                 )
                 Ic(if (glass) R.drawable.ic_keyboard_arrow_down else R.drawable.ic_arrow_drop_down, c.on, size = if (glass) 20.dp else 24.dp)

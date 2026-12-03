@@ -1,5 +1,9 @@
 package dev.local.hifi.ui.player
 
+import androidx.compose.ui.draw.clipToBounds
+import dev.local.hifi.ui.components.marquee
+import dev.local.hifi.ui.components.LocalMarqueeClock
+import dev.local.hifi.ui.components.MarqueeText
 import dev.local.hifi.ui.components.CountCompositions
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -193,18 +197,23 @@ private fun TitleRow(player: PlayerState, onGoto: (LibraryGoto.Kind) -> Unit) {
         )
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             if (now != null) {
-                Text(now.title, style = Type.title, color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                MarqueeText(now.title, Type.title, color = c.on)
                 if (now.artist != null || now.album != null) {
                     val link = { kind: LibraryGoto.Kind, label: String ->
                         Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = links, role = Role.Button, onClickLabel = label) { onGoto(kind) }
                     }
-                    Row(Modifier.padding(top = 2.dp)) {
+                    // Too long for the line: the two links move as one line (MarqueeText's way),
+                    // clipped to it so what is hidden past its ends takes no tap. With the
+                    // system's animations off, each is cut with an ellipsis as before.
+                    val moving = LocalMarqueeClock.current?.still == false
+                    Row(Modifier.padding(top = 2.dp).then(if (moving) Modifier.fillMaxWidth().clipToBounds().marquee() else Modifier)) {
+                        val fit = { m: Modifier -> if (moving) m else Modifier.weight(1f, fill = false).then(m) }
                         now.artist?.let {
-                            Text(s.artistLabel(it), style = Type.body, color = c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).then(link(LibraryGoto.Kind.Artist, s.t("np.openArtist"))))
+                            Text(s.artistLabel(it), style = Type.body, color = c.mist, maxLines = 1, softWrap = !moving, overflow = TextOverflow.Ellipsis, modifier = fit(link(LibraryGoto.Kind.Artist, s.t("np.openArtist"))))
                         }
                         if (now.artist != null && now.album != null) Text(" · ", style = Type.body, color = c.mist, maxLines = 1)
                         now.album?.let {
-                            Text(it, style = Type.body, color = c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).then(link(LibraryGoto.Kind.Album, s.t("np.openAlbum"))))
+                            Text(it, style = Type.body, color = c.mist, maxLines = 1, softWrap = !moving, overflow = TextOverflow.Ellipsis, modifier = fit(link(LibraryGoto.Kind.Album, s.t("np.openAlbum"))))
                         }
                     }
                 }

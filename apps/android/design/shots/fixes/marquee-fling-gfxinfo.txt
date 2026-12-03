@@ -1,0 +1,81 @@
+# Tracks list fling, benchmark build, emulator hifi35 (1080x2400, 420 dpi), 40 rows with titles too long for their line (about 13 on screen).
+# Each line: 24 flings (12 down, 12 up, 80 ms swipes 0.7 s apart) after 'dumpsys gfxinfo reset'; before = the build before the running names (titles cut with an ellipsis), after = with them.
+# Runs alternate before/after. The emulator itself draws this list at 30-40 ms a frame either way: compare the pairs, not the absolute numbers.
+material before frames=467 janky=28.27% p50=32ms p90=81ms p99=121ms
+material after  frames=658 janky=22.34% p50=34ms p90=69ms p99=121ms
+material before frames=376 janky=32.98% p50=38ms p90=85ms p99=129ms
+material after  frames=589 janky=26.83% p50=34ms p90=73ms p99=113ms
+material before frames=276 janky=71.74% p50=69ms p90=400ms p99=2300ms
+material after  frames=529 janky=37.43% p50=38ms p90=93ms p99=250ms
+glass before frames=502 janky=32.47% p50=27ms p90=117ms p99=250ms
+glass after  frames=570 janky=25.96% p50=32ms p90=73ms p99=121ms
+glass before frames=489 janky=32.92% p50=36ms p90=81ms p99=150ms
+glass after  frames=609 janky=26.11% p50=36ms p90=81ms p99=121ms
+glass before frames=513 janky=30.21% p50=36ms p90=77ms p99=129ms
+glass after  frames=530 janky=30.75% p50=38ms p90=85ms p99=150ms
+
+# First, cruder runs (18 flings, then 12 s left alone: with the names moving, 'after' draws frames where 'before' draws none)
+== before material: 18 flings
+Total frames rendered: 235
+Janky frames: 100 (42.55%)
+50th percentile: 40ms
+90th percentile: 105ms
+95th percentile: 117ms
+99th percentile: 200ms
+Number Slow UI thread: 57
+Number Slow bitmap uploads: 1
+Number Slow issue draw commands: 83
+== before material: 12 s left alone (the names that don't fit move, after)
+Total frames rendered: 0
+Janky frames: 0 (0.00%)
+50th percentile: 4950ms
+90th percentile: 4950ms
+99th percentile: 4950ms
+== before glass: 18 flings
+Total frames rendered: 275
+Janky frames: 117 (42.55%)
+50th percentile: 44ms
+90th percentile: 93ms
+95th percentile: 117ms
+99th percentile: 150ms
+Number Slow UI thread: 72
+Number Slow bitmap uploads: 1
+Number Slow issue draw commands: 105
+== before glass: 12 s left alone (the names that don't fit move, after)
+Total frames rendered: 0
+Janky frames: 0 (0.00%)
+50th percentile: 4950ms
+90th percentile: 4950ms
+99th percentile: 4950ms
+== after material: 18 flings
+Total frames rendered: 583
+Janky frames: 99 (16.98%)
+50th percentile: 30ms
+90th percentile: 57ms
+95th percentile: 77ms
+99th percentile: 105ms
+Number Slow UI thread: 53
+Number Slow bitmap uploads: 0
+Number Slow issue draw commands: 96
+== after material: 12 s left alone (the names that don't fit move, after)
+Total frames rendered: 438
+Janky frames: 101 (23.06%)
+50th percentile: 32ms
+90th percentile: 77ms
+99th percentile: 150ms
+== after glass: 18 flings
+Total frames rendered: 391
+Janky frames: 127 (32.48%)
+50th percentile: 36ms
+90th percentile: 81ms
+95th percentile: 105ms
+99th percentile: 300ms
+Number Slow UI thread: 58
+Number Slow bitmap uploads: 1
+Number Slow issue draw commands: 116
+== after glass: 12 s left alone (the names that don't fit move, after)
+Total frames rendered: 499
+Janky frames: 80 (16.03%)
+50th percentile: 32ms
+90th percentile: 61ms
+99th percentile: 109ms

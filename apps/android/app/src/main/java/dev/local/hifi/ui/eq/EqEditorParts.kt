@@ -1,12 +1,10 @@
 package dev.local.hifi.ui.eq
 
-import android.provider.Settings
+import dev.local.hifi.ui.components.MarqueeText
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,12 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -59,7 +51,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
@@ -222,34 +213,15 @@ private fun PresetName(state: EqualizerState, modifier: Modifier = Modifier) {
         )
         LaunchedEffect(Unit) { focus.requestFocus() }
     } else {
-        val context = LocalContext.current
-        val still = remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-        val measurer = rememberTextMeasurer()
-        BoxWithConstraints(modifier.fillMaxWidth()) {
-            // Runs only when it doesn't fit (and the phone allows movement); else cut with an ellipsis.
-            val runs = !still && remember(name, maxWidth) { measurer.measure(name, style).size.width > constraints.maxWidth }
-            Text(
-                name,
-                style = style,
-                maxLines = 1,
-                overflow = if (runs) TextOverflow.Clip else TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Button, onClickLabel = s.t("eq.name")) { editing = true }
-                    .padding(vertical = 6.dp)
-                    .then(if (runs) Modifier.softEdges().basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1800, repeatDelayMillis = 2400) else Modifier),
-            )
-        }
+        // Runs back and forth when it doesn't fit (the app's one running name); else plain.
+        MarqueeText(
+            name,
+            style,
+            modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClickLabel = s.t("eq.name")) { editing = true }
+                .padding(vertical = 6.dp),
+        )
     }
-}
-
-/** The running name slides under soft ends instead of being cut (the web's mask). */
-private fun Modifier.softEdges() = graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
-    drawContent()
-    val fade = 10.dp.toPx() / size.width
-    drawRect(
-        Brush.horizontalGradient(0f to Color.Transparent, fade to Color.Black, 1f - 2 * fade to Color.Black, 1f to Color.Transparent),
-        blendMode = BlendMode.DstIn,
-    )
 }
 
 /** The EQ's own switch: violet while the preset plays here, as the processed signal is. */

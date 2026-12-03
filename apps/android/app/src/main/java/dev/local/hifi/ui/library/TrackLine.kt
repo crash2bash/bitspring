@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.library
 
+import dev.local.hifi.ui.components.MarqueeText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -21,7 +22,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.local.hifi.R
 import dev.local.hifi.core.LibTrack
@@ -94,12 +94,10 @@ fun TrackLine(
             }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
+                    MarqueeText(
                         tr.title,
-                        style = Type.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        TitleStyle,
                         color = if (current) live.text else c.on,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         // The badges are measured first (a long verdict is cut at its own width): the title takes the rest.
                         modifier = Modifier.weight(1f, fill = false),
                     )
@@ -123,3 +121,6 @@ fun TrackLine(
         }
     }
 }
+
+/** A track's title in a row (one style object for every row, not a copy each). */
+private val TitleStyle = Type.bodyLarge.copy(fontWeight = FontWeight.Medium)

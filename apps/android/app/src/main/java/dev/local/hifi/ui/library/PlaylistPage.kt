@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.library
 
+import dev.local.hifi.ui.components.MarqueeText
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -324,16 +325,14 @@ private fun EntryRow(
             }
             EntryArt(cover, current, playing, Modifier.padding(start = if (editing) 2.dp else 0.dp))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(
+                MarqueeText(
                     e.title,
-                    style = Type.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    Type.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = when {
                         off -> c.mistDim
                         current -> live.text
                         else -> c.on
                     },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 val by = e.byline()
                 if (by.isNotEmpty()) Text(by, style = Type.body, color = if (off) c.mistDim else c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))

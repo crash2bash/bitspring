@@ -182,6 +182,9 @@ fun SwipeRow(
     // Which side the gap is on: changes only as the row passes its rest, so the row's content
     // isn't composed again for every pixel it moves.
     val gap by remember { derivedStateOf { sign(offset.value) } }
+    // The running names rest while a row is off its rest (swiped, or standing open): the row's
+    // movement is the finger's alone.
+    HoldMarquee(gap != 0f)
 
     Box(
         modifier.fillMaxWidth().clipToBounds()

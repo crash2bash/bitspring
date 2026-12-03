@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.library
 
+import dev.local.hifi.ui.components.MarqueeText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -18,7 +19,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -63,8 +63,8 @@ fun AlbumTile(album: Album, playing: Boolean, favorite: Boolean, favTracks: Int,
                 )
             }
         }
-        Text(album.title, style = Type.label, color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-        Text(s.artistLabel(album.artist), style = Type.small, color = c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        MarqueeText(album.title, Type.label, Modifier.padding(top = 8.dp), color = c.on)
+        MarqueeText(s.artistLabel(album.artist), Type.small, color = c.mist)
         Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             album.year?.let { Text(it, style = Type.figures, color = c.mistDim, modifier = Modifier.padding(end = 8.dp)) }
             Text(

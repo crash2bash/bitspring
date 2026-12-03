@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.shell
 
+import dev.local.hifi.ui.components.MarqueeText
 import androidx.compose.ui.graphics.graphicsLayer
 import dev.local.hifi.ui.components.CountCompositions
 import android.os.SystemClock
@@ -33,7 +34,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.local.hifi.R
@@ -93,14 +93,12 @@ fun MiniPlayer(player: PlayerState, onOpen: () -> Unit, onGoto: (LibraryGoto.Kin
                 corner = 10.dp,
             )
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(now.title, style = Type.label, color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                MarqueeText(now.title, Type.label, color = c.on)
                 now.artist?.let {
-                    Text(
+                    MarqueeText(
                         s.artistLabel(it),
-                        style = Type.caption,
+                        Type.caption,
                         color = c.mist,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clickable(enabled = !player.testing, role = Role.Button, onClickLabel = s.t("mini.openArtist")) { onGoto(LibraryGoto.Kind.Artist) },
                     )
                 }

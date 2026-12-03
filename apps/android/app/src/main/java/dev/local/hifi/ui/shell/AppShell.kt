@@ -1,5 +1,8 @@
 package dev.local.hifi.ui.shell
 
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import dev.local.hifi.ui.components.LocalMarqueeClock
+import dev.local.hifi.ui.components.rememberMarqueeClock
 import dev.local.hifi.ui.components.CountCompositions
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
@@ -148,12 +151,14 @@ fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, s
         BitSpringTheme(look, player.signal) {
             val tokens = LocalTokens.current
             val haze = rememberHazeState(blurEnabled = LocalGlassBlur.current)
-            Box(Modifier.fillMaxSize().background(tokens.colors.background)) {
+            // The running names' one clock; any scroll below holds them at their starts.
+            val marquee = rememberMarqueeClock()
+            Box(Modifier.fillMaxSize().background(tokens.colors.background).nestedScroll(marquee.scrollWatch)) {
                 val cover = remember(player.now, library.albumOfPath) { nowCoverModel(player.now, library.albumOfPath) }
                 if (look == Look.Glass) {
                     Backdrop(cover, player.signal, Modifier.hazeSource(haze))
                 }
-                CompositionLocalProvider(LocalHazeState provides if (look == Look.Glass) haze else null, LocalTabEvents provides shell.events, LocalNowCover provides cover) {
+                CompositionLocalProvider(LocalHazeState provides if (look == Look.Glass) haze else null, LocalTabEvents provides shell.events, LocalNowCover provides cover, LocalMarqueeClock provides marquee) {
                     Crossfade(shell.settingsOpen, animationSpec = tween(180), label = "settings") { open ->
                         if (open) SettingsScreen(settings, player, updates, systemTags, onClose = { shell.settingsOpen = false })
                         else Main(player, library, settings, shell, checks, updates, crashes)
