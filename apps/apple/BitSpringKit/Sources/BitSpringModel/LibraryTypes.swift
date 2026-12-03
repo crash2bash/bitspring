@@ -206,6 +206,26 @@ public enum FolderPlace {
         return cut == path.startIndex ? String(path[cut]) : String(path[..<cut])
     }
 
+    /// The folder all of an album's files are in, when it is one that can be skipped
+    /// (Library.svelte's `albumFolder`): inside a library folder, not one itself (those are the
+    /// folders panel's business).
+    public static func albumFolder(_ paths: [String], folders: [String]) -> String? {
+        guard let first = paths.first else { return nil }
+        var common = parent(Format.filePath(first))
+        for p in paths.map(Format.filePath) {
+            while !isInside(p, common) && parent(common) != common { common = parent(common) }
+        }
+        let inLibrary = folders.contains { $0 != common && isInside(common, $0) }
+        return inLibrary && !folders.contains(common) ? common : nil
+    }
+
+    /// A folder as the album page names it: the whole path on a computer; on the iPhone, where
+    /// the library is the app's own folder, the part inside it.
+    public static func label(_ path: String, folders: [String], platform: Platform) -> String {
+        guard platform == .iPhone, let root = folders.filter({ isInside(path, $0) && $0 != path }).max(by: { $0.count < $1.count }) else { return path }
+        return parts(String(path.dropFirst(root.count))).joined(separator: " / ")
+    }
+
     /// Whether `path` is `folder` or something inside it ("/a/bc" is not inside "/a/b").
     public static func isInside(_ path: String, _ folder: String) -> Bool {
         if path == folder { return true }

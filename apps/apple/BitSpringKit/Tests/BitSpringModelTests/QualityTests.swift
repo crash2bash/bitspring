@@ -224,3 +224,25 @@ private func report(_ kind: String, rate: Int = 96000, cutoff: Double? = nil, wa
         #expect(ripOffer(fit: true, checks.rips[album.id]))
     }
 }
+
+/// The album's own folder (Library.svelte's `albumFolder`): skippable only inside a library folder.
+@Suite struct AlbumFolderTests {
+    @Test func theFolderAllTheFilesAreIn() {
+        let folders = ["/Music", "/Volumes/NAS/Rips"]
+        #expect(FolderPlace.albumFolder(["/Music/Ada Kerr/Small Hours/01 a.flac", "/Music/Ada Kerr/Small Hours/02 b.flac"], folders: folders) == "/Music/Ada Kerr/Small Hours")
+        // Two discs in folders of their own: the folder above them.
+        #expect(FolderPlace.albumFolder(["/Music/X/Box/CD1/01.flac", "/Music/X/Box/CD2/01.flac"], folders: folders) == "/Music/X/Box")
+        // A CUE sheet's tracks name their image file.
+        #expect(FolderPlace.albumFolder(["/Music/Y/Live/live.flac#cue:1-2", "/Music/Y/Live/live.flac#cue:2-"], folders: folders) == "/Music/Y/Live")
+        // A library folder itself, or outside the library: not here.
+        #expect(FolderPlace.albumFolder(["/Music/01.flac"], folders: folders) == nil)
+        #expect(FolderPlace.albumFolder(["/Elsewhere/a/01.flac"], folders: folders) == nil)
+        #expect(FolderPlace.albumFolder([], folders: folders) == nil)
+    }
+
+    @Test func itsName() {
+        let docs = "/var/mobile/Containers/Data/Application/ABC/Documents"
+        #expect(FolderPlace.label("\(docs)/Ada Kerr/Small Hours", folders: [docs], platform: .iPhone) == "Ada Kerr / Small Hours")
+        #expect(FolderPlace.label("/Music/Ada Kerr/Small Hours", folders: ["/Music"], platform: .mac) == "/Music/Ada Kerr/Small Hours")
+    }
+}

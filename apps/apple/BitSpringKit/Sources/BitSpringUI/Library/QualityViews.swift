@@ -74,12 +74,13 @@ struct AlbumCheckKeys: View {
 }
 
 /// The strip under the album's head: the rip check's question before it goes online, a check
-/// that failed, and the findings ("Rip: verified…", "Quality: Upsampled (5), …", "Dynamic range:
-/// DR 9, loudness range 7 LU").
+/// that failed, the findings ("Rip: verified…", "Quality: Upsampled (5), …", "Dynamic range:
+/// DR 9, loudness range 7 LU"), and the album's own folder with "Don't show this folder".
 struct AlbumFileFacts: View {
     let album: Album
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @State private var hiding = false
 
     var body: some View {
         let checks = model.checks
@@ -91,7 +92,9 @@ struct AlbumFileFacts: View {
         let asking = checks.ripAsking == album.id
         let ripError = checks.ripError?.album == album.id ? checks.ripError?.error : nil
         let qualityError = checks.qualityError?.album == album.id ? checks.qualityError : nil
-        if asking || ripError != nil || qualityError != nil || rip != nil || !quality.isEmpty || !dynamics.isEmpty {
+        let folders = model.library.status?.folders ?? []
+        let folder = FolderPlace.albumFolder(tracks.map(\.path), folders: folders)
+        if asking || ripError != nil || qualityError != nil || rip != nil || !quality.isEmpty || !dynamics.isEmpty || folder != nil {
             VStack(alignment: .leading, spacing: 10) {
                 if asking {
                     VStack(alignment: .leading, spacing: 8) {
@@ -129,10 +132,43 @@ struct AlbumFileFacts: View {
                         .help(s.t("dyn.help"))
                         .accessibilityHint(s.t("dyn.help"))
                 }
+                if let folder {
+                    // Where the album is, and a way to leave that folder out of the library.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { folderLine(folder, folders: folders) }
+                        VStack(spacing: 2) { folderLine(folder, folders: folders) }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .confirmationDialog(s.t("lib.hideFolderAsk", ["name": FolderPlace.name(folder)]), isPresented: $hiding, titleVisibility: .visible) {
+                        Button(s.t("lib.skip"), role: .destructive) {
+                            let library = model.library
+                            Task {
+                                await library.skipFolder(folder)
+                                library.openAlbum = nil
+                            }
+                        }
+                        Button(s.t("pl.cancel"), role: .cancel) {}
+                    }
+                }
             }
             .frame(maxWidth: 520, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+    }
+
+    @ViewBuilder private func folderLine(_ folder: String, folders: [String]) -> some View {
+        Text(FolderPlace.label(folder, folders: folders, platform: model.platform))
+            .font(BrandType.small)
+            .foregroundStyle(Palette.mistDim)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(folder)
+        Button(s.t("lib.hideFolder")) { hiding = true }
+            .buttonStyle(.plain)
+            .font(BrandType.smallMedium)
+            .foregroundStyle(Palette.mist)
+            .frame(minHeight: 44)
+            .fixedSize()
     }
 
     private func alarm(_ text: String) -> some View {

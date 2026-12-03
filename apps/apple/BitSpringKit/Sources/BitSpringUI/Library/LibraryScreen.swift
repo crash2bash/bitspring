@@ -314,6 +314,8 @@ private struct LibraryCount: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint(s.t("lib.foldersDialog"))
+        // How many tracks in how many folders (the web UI's tooltip on its folders key).
+        .help(library.status.map { s.t("lib.foldersTip", ["tracks": s.tn("lib.nTracks", Double($0.tracks)), "folders": s.tn("lib.inFolders", Double($0.folders.count))]) } ?? "")
     }
 }
 
