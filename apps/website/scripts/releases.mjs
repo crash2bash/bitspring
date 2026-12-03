@@ -11,9 +11,14 @@ const out = fileURLToPath(new URL("../src/releases.json", import.meta.url));
 const headers = { Accept: "application/vnd.github+json", "User-Agent": "bitspring-site" };
 if (process.env.GH_TOKEN) headers.Authorization = `Bearer ${process.env.GH_TOKEN}`;
 
-const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=100`, { headers });
-if (!res.ok) throw new Error(`GitHub answered ${res.status}: ${await res.text()}`);
-const releases = await res.json();
+const releases = [];
+for (let page = 1; ; page++) {
+  const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=100&page=${page}`, { headers });
+  if (!res.ok) throw new Error(`GitHub answered ${res.status}: ${await res.text()}`);
+  const batch = await res.json();
+  releases.push(...batch);
+  if (batch.length < 100) break;
+}
 
 // Where the "What's new" part ends: the update hint, the per-platform install notes, the
 // checksums, or a repeat of an earlier release's notes ("From 0.6.0:").
@@ -41,16 +46,43 @@ function notesOf(body) {
   return kept.join("\n").trim();
 }
 
-const data = releases
+// GitHub may carry forward identical installers to preserve its /latest/download links.
+// Compare their digests to find the release that actually shipped each downloadable file.
+const installers = {
+  macFile: ["macOS", "BitSpring-mac.dmg"],
+  windowsFile: ["Windows", "BitSpring-windows-setup.exe"],
+  linuxFile: ["Linux", "BitSpring-linux.AppImage"],
+  linuxDeb: ["Linux", "BitSpring-linux.deb"],
+  android: ["Android", "BitSpring-android.apk"],
+};
+const downloads = {};
+const digests = new Map();
+const data = [];
+let splitReleases = false;
+for (const r of releases
   .filter((r) => !r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name))
-  .map((r) => ({
-    version: r.tag_name.slice(1),
-    name: r.name,
-    date: r.published_at,
-    url: r.html_url,
-    notes: notesOf(r.body ?? ""),
-  }))
-  .sort((a, b) => b.date.localeCompare(a.date));
-
+  .sort((a, b) => a.published_at.localeCompare(b.published_at))) {
+  const version = r.tag_name.slice(1);
+  if (version === "0.26.1") splitReleases = true;
+  const platforms = new Set();
+  for (const [key, [platform, file]] of Object.entries(installers)) {
+    const asset = r.assets.find((a) => a.name === file);
+    if (!asset) continue;
+    if (asset.digest && asset.digest === digests.get(key)) continue;
+    digests.set(key, asset.digest);
+    downloads[key] = { version, url: asset.browser_download_url };
+    platforms.add(platform);
+  }
+  data.push({
+    version, name: r.name, date: r.published_at, url: r.html_url, notes: notesOf(r.body ?? ""),
+    // Only label releases from the introduction of per-platform updates onward.
+    ...(splitReleases && platforms.size ? { platforms: [...platforms] } : {}),
+  });
+}
+for (const key of Object.keys(installers)) {
+  if (!downloads[key]) throw new Error(`No published installer for ${key}`);
+}
+data.reverse();
 writeFileSync(out, JSON.stringify(data, null, 2) + "\n");
-console.log(`${data.length} releases, newest ${data[0]?.version} → src/releases.json`);
+writeFileSync(new URL("../src/downloads.json", import.meta.url), JSON.stringify(downloads, null, 2) + "\n");
+console.log(`${data.length} releases, newest ${data[0]?.version} → src/releases.json, src/downloads.json`);

@@ -1,0 +1,61 @@
+### paused, before the swipe
+== dumpsys media_session (our sessions)
+    BitSpring dev.local.hifi.native/BitSpring/7 (userId=0)
+      active=true
+      state=PlaybackState {state=PAUSED(2), position=20664, buffered position=0, speed=0.0, updated=916970, actions=822, custom actions=[], active item id=-1, error=null}
+      metadata: size=5, description=I. Allegro, Halvorsen Quartet, Strings in Winter
+sessions of the app: 1
+== dumpsys activity services dev.local.hifi.native
+  * ServiceRecord{8d00d1a u0 dev.local.hifi.native/dev.local.hifi.PlaybackService c:dev.local.hifi.native}
+    isForeground=true foregroundId=1 types=0x00000002 foregroundNoti=Notification(channel=playback shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=NO_CLEAR|FOREGROUND_SERVICE color=0x00000000 category=transport actions=3 vis=PUBLIC)
+    startRequested=true delayedStop=false stopIfKilled=true callStart=true lastStartId=1
+== dumpsys notification (the app's)
+    NotificationRecord(0x08beb518: pkg=dev.local.hifi.native user=UserHandle{0} id=1 tag=null importance=2 key=0|dev.local.hifi.native|1|null|10208: Notification(channel=playback shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=NO_CLEAR|FOREGROUND_SERVICE color=0x00000000 category=transport actions=3 vis=PUBLIC))
+notifications of the app: 1
+== process
+5272
+  *APP* UID 10208 ProcessRecord{9f02308 5272:dev.local.hifi.native/u0a208}
+    curProcState=2 mRepProcState=2 setProcState=2 lastStateTime=-43s246ms
+== foreground services (Active apps)
+  * ServiceRecord{8d00d1a u0 dev.local.hifi.native/dev.local.hifi.PlaybackService c:dev.local.hifi.native}
+
+### logcat
+12-03 09:12:33.718   566  1551 D CoreBackPreview: Window{285f062 u0 dev.local.hifi.native/dev.local.hifi.MainActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@b04c1d5, mPriority=-1, mIsAnimationCallback=false}
+12-03 09:12:33.863   566  1554 D CoreBackPreview: Window{285f062 u0 dev.local.hifi.native/dev.local.hifi.MainActivity}: Setting back callback null
+12-03 09:12:33.880   566  1554 W InputManager-JNI: Input channel object '285f062 dev.local.hifi.native/dev.local.hifi.MainActivity (client)' was disposed without first being removed with the input manager!
+12-03 09:12:33.891  5272  5272 I BitSpring: task removed (playing: false)
+12-03 09:12:33.936  5272  5272 I BitSpring: session ended: nothing plays and the app was swiped away
+12-03 09:12:33.945   566  2522 D MediaSessionService: onSessionActiveStateChanged: record=dev.local.hifi.native/BitSpring/7 (userId=0) playbackState=PlaybackState {state=PAUSED(2), position=20664, buffered position=0, speed=0.0, updated=916970, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:12:33.945   566  2522 I MediaSessionStack: removeSession | record: dev.local.hifi.native/BitSpring/7 (userId=0)
+12-03 09:12:33.946   566  2522 D MediaSessionService: destroySessionLocked: record=dev.local.hifi.native/BitSpring/7 (userId=0)
+12-03 09:12:33.961   863   863 W AudioMediaPlayerWrapper: The session was destroyed dev.local.hifi.native
+12-03 09:12:33.963   798   798 D MediaDataManager: session destroyed for 0|dev.local.hifi.native|1|null|10208
+12-03 09:12:33.963   798   798 D MediaDataManager: Removing still-active player 0|dev.local.hifi.native|1|null|10208
+12-03 09:12:33.971   863   863 W AudioMediaPlayerWrapper: The session was destroyed dev.local.hifi.native
+12-03 09:12:34.011   798   798 D NotificationMediaManager: Not dismissing 0|dev.local.hifi.native|1|null|10208 because it was removed by the system
+
+### 3 s after the swipe
+== dumpsys media_session (our sessions)
+sessions of the app: 0
+== dumpsys activity services dev.local.hifi.native
+  (nothing)
+== dumpsys notification (the app's)
+notifications of the app: 0
+== process
+5272
+  *APP* UID 10208 ProcessRecord{9f02308 5272:dev.local.hifi.native/u0a208}
+    curProcState=19 mRepProcState=19 setProcState=19 lastStateTime=-2s616ms
+== foreground services (Active apps)
+
+### the app opened again (same process)
+== dumpsys media_session (our sessions)
+sessions of the app: 0
+== dumpsys activity services dev.local.hifi.native
+  (nothing)
+== dumpsys notification (the app's)
+notifications of the app: 0
+== process
+5272
+  *APP* UID 10208 ProcessRecord{9f02308 5272:dev.local.hifi.native/u0a208}
+    curProcState=2 mRepProcState=2 setProcState=2 lastStateTime=-4s89ms
+== foreground services (Active apps)

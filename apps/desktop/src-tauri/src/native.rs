@@ -10,12 +10,13 @@
 //!   On Apple platforms call it on the main thread, as Tauri's setup runs (the system media
 //!   controls hook up there).
 //! - [`invoke`] for every call, from any thread but the UI's own: it blocks until the command
-//!   is done, and some take seconds (a device switching rates, a sign-in page left open).
+//!   is done, and some take seconds (a device switching rates, a sign-in page left open). A
+//!   command that panics ends the process, as a crash of the Tauri app would (see [`invoke`]).
 //! - `on_event(name, payload)` for every event, on whatever thread sends it: `player`,
 //!   `library`, `marks`, `remote`, and here also `streaming-login` (below).
 //! - [`shutdown`] when the process ends: lets go of the DAC.
 //!
-//! Two commands exist only here, for what the web view did itself:
+//! Three commands exist only here, for what the web view did itself or the native UI alone offers:
 //! - `cover_path { id, small }`: the file the `cover://localhost/<id>[/small]` address serves
 //!   in the Tauri app (the grid's small copy made if it isn't yet), or null.
 //! - `streaming_login_result { url }`: a streaming sign-in shows the service's page in a web
@@ -24,6 +25,9 @@
 //!   `url: null` when the user closed the page. `streaming_login` (still waiting on its own
 //!   thread) then finishes and answers; close the page when it does, whichever way it ended
 //!   (Qobuz's redirect may reach us without the page, and a sign-in gives up after 15 minutes).
+//! - `usb_ask_again { uid }` (Android): forget that our USB driver was refused output `uid` (every
+//!   USB DAC for null), so the next playback there asks for access again instead of playing
+//!   through Android until the DAC is replugged. The UI then restarts what plays, if anything.
 
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
@@ -58,7 +62,7 @@ static CORE: OnceLock<AppHandle> = OnceLock::new();
 /// The command list (lib.rs) and the commands only a native UI has, for macro `$m`.
 macro_rules! native_commands {
     ($($m:tt)*) => {
-        crate::with_commands!([$($m)*] cover_path, streaming_login_result)
+        crate::with_commands!([$($m)*] cover_path, streaming_login_result, usb_ask_again)
     };
 }
 
@@ -89,8 +93,15 @@ pub fn start(config: Config, on_event: Box<dyn Fn(&str, &str) + Send + Sync>) ->
 
 /// Run `command` with `args_json` (a JSON object, as `invoke` takes it in api.ts; empty for
 /// none). `Ok`: the answer as JSON. `Err`: the error as JSON, as the web UI would get it (a
-/// `UserError` is `{code, ...}`); an unknown command, arguments that don't fit or a command
-/// that broke give `{"code":"other","message":...}`.
+/// `UserError` is `{code, ...}`); an unknown command or arguments that don't fit give
+/// `{"code":"other","message":...}`.
+///
+/// A command that panics doesn't answer: the process ends (`abort`), as the Tauri app does when
+/// a command breaks. Carrying on isn't safe: a lock the command held stays poisoned, so every
+/// later command would fail and the threads that take it (the queue's, the player's) would die
+/// at their next lock, without a word. The crash hook (crash.rs) has written the report by then,
+/// and the app shows it at the next start. The panic is still caught first, so it never unwinds
+/// into the caller (JNI, Swift), which would be undefined behaviour.
 pub fn invoke(command: &str, args_json: &str) -> Result<String, String> {
     let app = CORE.get().ok_or_else(|| other("the core hasn't started"))?;
     let args: Value = match args_json.trim() {
@@ -98,12 +109,20 @@ pub fn invoke(command: &str, args_json: &str) -> Result<String, String> {
         json => serde_json::from_str(json).map_err(|e| other(format!("the arguments of {command} aren't JSON: {e}")))?,
     };
     let handler = native_commands!(tauri::generate_handler);
-    // A panic must not unwind into the caller (JNI, Swift); the crash report has it already.
+    // Caught so it can't unwind into the caller; then the end, as above.
     match std::panic::catch_unwind(AssertUnwindSafe(|| handler(app, command, args))) {
         Ok(Some(Ok(answer))) => Ok(answer.to_string()),
         Ok(Some(Err(error))) => Err(error.to_string()),
         Ok(None) => Err(other(format!("no such command: {command}"))),
-        Err(_) => Err(other(format!("{command} failed"))),
+        Err(_) => {
+            let line = format!("{command} panicked: the core can't go on safely, ending the process (crash.txt has the panic)");
+            // (Logcat on Android; elsewhere the console the app was started from.)
+            #[cfg(target_os = "android")]
+            log::error!("{line}");
+            #[cfg(not(target_os = "android"))]
+            eprintln!("{line}");
+            std::process::abort()
+        }
     }
 }
 
@@ -154,4 +173,13 @@ fn streaming_login_result(url: Option<String>) {
     if let Some((_, tx)) = LOGIN.lock().unwrap().take() {
         let _ = tx.send(url);
     }
+}
+
+/// Android: our USB driver may ask for output `uid`'s DAC again (all of them for None).
+#[tauri::command]
+fn usb_ask_again(uid: Option<String>) {
+    #[cfg(target_os = "android")]
+    hifi_engine::android_out::forget_refusal(uid.as_deref());
+    #[cfg(not(target_os = "android"))]
+    let _ = uid;
 }

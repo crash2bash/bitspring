@@ -1,9 +1,9 @@
+import downloads from "./downloads.json";
+
 // Where each build of the app is published. While a link is null, every button for it says
 // "coming soon"; fill them in at release and all pages in every language pick them up.
 //
-// Files (.dmg / .exe / .apk / .AppImage / .deb) can live on GitHub Releases: the repository is public, and
-// https://github.com/crash2bash/bitspring/releases/latest/download/<asset-name> always points at
-// the newest release, as long as the asset keeps the same name.
+// The release index records the most recent build separately for each installer.
 export const LINKS: {
   /** Mac App Store page, e.g. https://apps.apple.com/app/id0000000000 */
   macAppStore: string | null;
@@ -23,13 +23,13 @@ export const LINKS: {
   linuxDeb: string | null;
 } = {
   macAppStore: null,
-  macFile: "https://github.com/crash2bash/bitspring/releases/latest/download/BitSpring-mac.dmg",
+  macFile: downloads.macFile.url,
   iosAppStore: "https://apps.apple.com/app/id6841891518",
   windowsStore: "https://apps.microsoft.com/detail/9NDVJBXLSHVM",
-  windowsFile: "https://github.com/crash2bash/bitspring/releases/latest/download/BitSpring-windows-setup.exe",
-  android: "https://github.com/crash2bash/bitspring/releases/latest/download/BitSpring-android.apk",
-  linuxFile: "https://github.com/crash2bash/bitspring/releases/latest/download/BitSpring-linux.AppImage",
-  linuxDeb: "https://github.com/crash2bash/bitspring/releases/latest/download/BitSpring-linux.deb",
+  windowsFile: downloads.windowsFile.url,
+  android: downloads.android.url,
+  linuxFile: downloads.linuxFile.url,
+  linuxDeb: downloads.linuxDeb.url,
 };
 
 // Public origin of the site, e.g. "https://bitspring.app". Used at build time for hreflang,

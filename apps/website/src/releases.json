@@ -1,10 +1,26 @@
 [
   {
+    "version": "0.27.0",
+    "name": "BitSpring 0.27.0 for Android",
+    "date": "2026-12-03T14:10:35Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.27.0",
+    "notes": "- The Android player now uses Jetpack Compose. Choose Material or Glass in Settings. System Back returns from an album to the same place in your library.\n- BitSpring remembers the queue, track and position between sessions. Press Play to resume. After the last track, Play starts it again, including from the lock screen or notification.\n- Your library, playlists, favourites, equalizer presets and settings carry over when you install over the previous GitHub APK. Android interface strings are available in 24 languages.\n- Qobuz and TIDAL display album art and let you retry a failed search. Signal shows the source bit depth of ALAC tracks. The output picker lets you request USB DAC access again.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.26.1",
     "name": "BitSpring 0.26.1",
     "date": "2026-12-02T18:50:53Z",
     "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.26.1",
-    "notes": "- **Swipe a track on a phone.** Swipe a track row right for the heart, left to put it in a playlist, as in iOS lists: a short swipe leaves a button to tap, a long one acts on letting go. Inside a playlist, swiping left takes the track out (with **Undo**). Track rows on a phone are taller and no longer carry the small heart and + buttons.\n- **A track is in a playlist once.** Adding a track that a playlist already holds no longer adds it again (an album added twice adds only its missing tracks), and the playlist picker marks the playlists that hold the track and offers to take it out of them.\n- **Playlists on a phone show who and which album each track is.** Each entry shows its album's cover, the title, and the artist and album under it, and the page no longer scrolls sideways. **Edit** shows a remove button and up and down arrows on every entry.\n- **Adding the playing track to a playlist no longer starts it over.** On a phone or tablet, a tap in the \"Add to playlist\" panel of a track row also counted as a tap on the row, which played that track from the start.\n- **The memory a track used goes back to the system as soon as it is let go of.** Every track is decoded into memory for gapless, bit-perfect playback, and that stays so. But on a Mac the memory stayed with BitSpring after the track was done: about 200 MB after a 24/192 track, until the app was closed. Now it is returned right away: after a 24/192 track the player itself goes from about 195 MB back to 2 MB on a Mac, and from 24 MB to 9 MB on an Android phone. Asked for in issue 71.\n- **Fewer update notices.** From this version on, BitSpring offers an update only when the release changes something for your platform: a release with only Android fixes no longer asks Macs and PCs to update to the same app. This works once you are on 0.26.1: earlier versions still offer every release."
+    "notes": "- **Swipe a track on a phone.** Swipe a track row right for the heart, left to put it in a playlist, as in iOS lists: a short swipe leaves a button to tap, a long one acts on letting go. Inside a playlist, swiping left takes the track out (with **Undo**). Track rows on a phone are taller and no longer carry the small heart and + buttons.\n- **A track is in a playlist once.** Adding a track that a playlist already holds no longer adds it again (an album added twice adds only its missing tracks), and the playlist picker marks the playlists that hold the track and offers to take it out of them.\n- **Playlists on a phone show who and which album each track is.** Each entry shows its album's cover, the title, and the artist and album under it, and the page no longer scrolls sideways. **Edit** shows a remove button and up and down arrows on every entry.\n- **Adding the playing track to a playlist no longer starts it over.** On a phone or tablet, a tap in the \"Add to playlist\" panel of a track row also counted as a tap on the row, which played that track from the start.\n- **The memory a track used goes back to the system as soon as it is let go of.** Every track is decoded into memory for gapless, bit-perfect playback, and that stays so. But on a Mac the memory stayed with BitSpring after the track was done: about 200 MB after a 24/192 track, until the app was closed. Now it is returned right away: after a 24/192 track the player itself goes from about 195 MB back to 2 MB on a Mac, and from 24 MB to 9 MB on an Android phone. Asked for in issue 71.\n- **Fewer update notices.** From this version on, BitSpring offers an update only when the release changes something for your platform: a release with only Android fixes no longer asks Macs and PCs to update to the same app. This works once you are on 0.26.1: earlier versions still offer every release.",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux",
+      "Android"
+    ]
   },
   {
     "version": "0.26.0",

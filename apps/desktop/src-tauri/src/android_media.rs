@@ -401,14 +401,16 @@ pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeCommand(_env: J
         let state = app.state::<AppState>();
         match cmd {
             0..=2 => {
-                let play = match cmd {
-                    1 => true,
-                    2 => false,
-                    // (A player whose DAC went away counts as paused: the toggle plays.)
-                    _ => state.player.lock().unwrap().as_ref().is_some_and(|p| p.is_paused() || p.output_error().is_some()),
-                };
-                // (Play after the DAC went away starts the track anew there: see `set_playing`.)
-                crate::set_playing(&state, play);
+                let playing = state.player.lock().unwrap().as_ref().filter(|p| !p.is_finished()).map(|p| {
+                    !p.is_paused() && p.output_error().is_none()
+                });
+                if let Some(playing) = playing {
+                    // Play after the DAC went away starts the track anew there (see `set_playing`).
+                    crate::set_playing(&state, cmd == 1 || (cmd == 0 && !playing));
+                } else if cmd != 2 {
+                    // A finished track needs to start again, even after the engine has released it.
+                    crate::remote_command(&app, "resume");
+                }
             }
             3 => crate::jump(&state, 1),
             4 => crate::jump(&state, -1),

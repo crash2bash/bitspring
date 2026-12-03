@@ -85,4 +85,9 @@ if (args["linux-sig"]) {
 for (const [key, entry] of Object.entries(manifest.platforms)) {
   manifest.platforms[key] = { ...entry, changed_in: changedIn(key) };
 }
+// BitSpring 0.26.1 reads Update.target (OS only) for changed_in, while Tauri
+// selects the signed installer by OS and architecture. Supply both keys.
+for (const [os, key] of [["darwin", "darwin-aarch64"], ["windows", "windows-x86_64"], ["linux", "linux-x86_64"]]) {
+  if (manifest.platforms[key]) manifest.platforms[os] = manifest.platforms[key];
+}
 process.stdout.write(JSON.stringify(manifest, null, 2) + "\n");

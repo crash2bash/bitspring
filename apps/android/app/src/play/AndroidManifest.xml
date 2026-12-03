@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merged over src/main/AndroidManifest.xml in the Google Play flavor only (see build.gradle.kts). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Play's photo and video permissions policy: a music player gets audio access only, so
+         folder.jpg covers in the shared Music folder go unread here (embedded art and the app's
+         own folder still work). MainActivity asks only for what the manifest declares. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" tools:node="remove" />
+</manifest>

@@ -31,26 +31,25 @@ and read it at runtime.
 
 ## Building
 
-The Rust library must exist before Xcode or SwiftPM builds anything (no build phase runs cargo
-yet):
+From the repository root, install the desktop npm dependencies first. The Rust core embeds the
+remote control's fonts from that directory. Build the XCFramework before running SwiftPM or Xcode.
 
 ```sh
-crates/apple/build.sh --debug        # all slices, into BitSpringKit/Frameworks (git ignores it)
-crates/apple/build.sh --debug --host-only   # only this Mac's slice, for `swift test`
+(cd apps/desktop && npm ci)
+crates/apple/build.sh --debug
+(cd apps/apple/BitSpringKit && swift test)
+(
+  cd apps/apple
+  xcodegen
+  xcodebuild -project BitSpring.xcodeproj -scheme BitSpring-iOS \
+    -destination 'generic/platform=iOS Simulator' build
+  xcodebuild -project BitSpring.xcodeproj -scheme BitSpring-macOS build
+)
 ```
 
-Then:
-
-```sh
-cd apps/apple/BitSpringKit && swift test     # the core, the model, the translations
-cd apps/apple && xcodegen                     # writes BitSpring.xcodeproj
-xcodebuild -project BitSpring.xcodeproj -scheme BitSpring-iOS \
-  -destination 'generic/platform=iOS Simulator' build
-xcodebuild -project BitSpring.xcodeproj -scheme BitSpring-macOS build
-```
-
-or open `BitSpring.xcodeproj` and run either scheme. Simulator builds are arm64 only (the Rust
-library has no x86_64 simulator slice).
+Or open `apps/apple/BitSpring.xcodeproj` and run either scheme. Simulator builds are arm64 only.
+For Swift tests or Mac builds alone, `crates/apple/build.sh --debug --host-only` builds just this
+Mac's slice. Run the full build again before building for iOS.
 
 Debug builds are "BitSpring N" with the bundle identifier `dev.local.hifi.native`: they install
 beside the shipping app, and their core keeps its library and settings in folders of their own

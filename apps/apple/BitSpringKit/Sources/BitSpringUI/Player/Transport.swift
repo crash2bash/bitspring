@@ -587,4 +587,3 @@ func keyHint(_ label: String, _ keys: String) -> String {
     label
     #endif
 }
-

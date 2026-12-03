@@ -4,6 +4,8 @@ import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
 import { SITE_URL } from "./src/config";
+import downloads from "./src/downloads.json";
+import releases from "./src/releases.json";
 import { DEFAULT_LOCALE, LOCALES, localeUrl } from "./src/i18n/locales";
 import { renderPage } from "./src/i18n/render";
 
@@ -89,6 +91,17 @@ function i18nPages(): Plugin {
           else this.emitFile({ type: "asset", fileName: `${l.path}/${file}`, source: html });
         }
       }
+      const android = downloads.android;
+      const release = releases.find((entry) => entry.version === android.version);
+      if (!release) throw new Error(`Missing release notes for Android ${android.version}`);
+      this.emitFile({
+        type: "asset",
+        fileName: "updates/android.json",
+        source: JSON.stringify({
+          version: android.version, pub_date: release.date, notes: release.notes,
+          platforms: { "android-aarch64": { url: android.url, changed_in: android.version } },
+        }) + "\n",
+      });
       this.emitFile({ type: "asset", fileName: "sitemap.xml", source: sitemap() });
       this.emitFile({ type: "asset", fileName: "robots.txt", source: `User-agent: *\nAllow: /\n\nSitemap: ${SITE_URL}/sitemap.xml\n` });
     },

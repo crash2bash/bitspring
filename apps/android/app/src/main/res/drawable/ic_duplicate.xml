@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Duplicate: a sheet over another, in the weight of the app's Material Symbols Rounded icons (the web's Equalizer.svelte icon, at 24). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M9.75,7.5h9a2.25,2.25 0,0 1,2.25 2.25v9a2.25,2.25 0,0 1,-2.25 2.25h-9a2.25,2.25 0,0 1,-2.25 -2.25v-9a2.25,2.25 0,0 1,2.25 -2.25zM16.5,3.75H5.25a1.5,1.5 0,0 0,-1.5 1.5V16.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BitSpring Android: native UI variants</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=block">
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:900px;padding:32px 40px 40px;background:#dde2e1;font-family:Barlow,sans-serif;color:#e8edea;-webkit-font-smoothing:antialiased}
+.row{display:flex;gap:60px}
+.col h1{font:600 20px/1 "Barlow Semi Condensed";color:#16232a;margin:0 0 4px 8px}
+.col p{font-size:14px;color:#52666c;margin:0 0 14px 8px}
+.phone{width:380px;height:840px;border-radius:46px;border:7px solid #05080a;overflow:hidden;position:relative;display:flex;flex-direction:column}
+.ms{font-family:"Material Symbols Rounded";font-size:24px;line-height:1;font-variation-settings:"FILL" 0,"wght" 400,"GRAD" 0,"opsz" 24;font-style:normal;display:inline-block}
+.ms.f{font-variation-settings:"FILL" 1,"wght" 400,"GRAD" 0,"opsz" 24}
+.status{height:38px;display:flex;align-items:center;justify-content:space-between;padding:6px 22px 0;font-weight:500;font-size:14px;position:relative;flex:none}
+.status .cam{position:absolute;left:50%;top:11px;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:#000}
+.status .ms{font-size:17px;margin-left:3px}
+.body{flex:1;display:flex;flex-direction:column;padding:0 16px;min-height:0}
+.grow{flex:1}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--brass);flex:none}
+.cardhead{display:flex;align-items:center;gap:8px;font-size:14px}
+.cardhead b{font-weight:500;color:var(--brass-t)}
+.cardhead span{margin-left:auto;color:var(--mist)}
+.nums{font:600 52px/1 "Barlow Semi Condensed";letter-spacing:-.01em;display:flex;align-items:baseline;gap:6px}
+.nums small{font:500 20px/1 "Barlow Semi Condensed";color:var(--mist);margin-right:18px}
+.file{font-size:14px;color:var(--mist);margin:6px 0 12px}
+.meter{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--mist);margin-bottom:8px}
+.meter em{font-style:normal;width:22px;text-align:right}
+.bar{height:11px;flex:1;position:relative;background:repeating-linear-gradient(90deg,var(--seg-off) 0 7px,transparent 7px 10px)}
+.bar i{position:absolute;inset:0 auto 0 0;background:repeating-linear-gradient(90deg,var(--seg-on) 0 7px,transparent 7px 10px)}
+.chain{display:flex;align-items:center;justify-content:space-between;font-size:13px;line-height:1.25}
+.chain div b{display:block;font-weight:500}
+.chain div{color:var(--mist)}
+.chain div b{color:var(--on)}
+.chain u{width:16px;height:3px;border-radius:2px;background:var(--brass);flex:none}
+.note{font-size:13px;color:var(--brass-t)}
+.title{display:flex;align-items:center;gap:10px}
+.title>div:nth-child(2){min-width:0}
+.art{width:48px;height:48px;border-radius:12px;flex:none;background:radial-gradient(circle at 50% 62%,#e6eeff 0,#8aa6dc 16%,#2f4d90 52%,#172850)}
+.title h2{font:600 26px/1.15 "Barlow Semi Condensed"}
+.title p{font-size:14px;color:var(--mist);margin:2px 0 0;white-space:nowrap}
+.times{display:flex;justify-content:space-between;font-size:12px;color:var(--mist)}
+.controls{display:flex;align-items:center;justify-content:space-between}
+.controls>*{display:grid;place-items:center;flex:none}
+.pill{width:108px;height:5px;border-radius:3px;background:#e8edea;margin:0 auto}
+
+/* Material 3 Expressive */
+.m3{--brass:#c9a45c;--brass-t:#dcbb76;--on:#e3e9e6;--mist:#a3b3b8;--seg-on:#dfe6e3;--seg-off:#2c3d46;background:#0f171b}
+.m3 .top{display:flex;align-items:center;gap:8px;height:56px;flex:none}
+.m3 .out{height:40px;border-radius:20px;background:#223038;display:flex;align-items:center;gap:8px;padding:0 8px 0 14px;font-weight:500;font-size:14px}
+.m3 .ghost{height:40px;border-radius:20px;border:1px solid #3d5059;display:flex;align-items:center;gap:6px;padding:0 16px 0 12px;font-weight:500;font-size:14px;margin-left:auto}
+.m3 .ghost .ms{font-size:18px}
+.m3 .ib{width:40px;height:40px;display:grid;place-items:center;color:var(--mist)}
+.m3 .group{display:flex;gap:3px;margin:6px 0 14px;flex:none}
+.m3 .group span{flex:1;height:40px;display:grid;place-items:center;background:#1c2930;color:var(--mist);font-weight:500;font-size:14px;border-radius:8px}
+.m3 .group span:first-child{border-radius:20px 8px 8px 20px}
+.m3 .group span:last-child{border-radius:8px 20px 20px 8px}
+.m3 .group span.on{background:#dfe6e3;color:#121d23;border-radius:20px;flex:1.25}
+.m3 .card{background:#182329;border-radius:28px;padding:20px 20px 18px;flex:none}
+.m3 .nums{margin-top:16px}
+.m3 .chainbox{background:#223038;border-radius:16px;padding:12px 14px;margin:14px 0 12px}
+.m3 .title{margin-bottom:14px}
+.m3 .fav{margin-left:auto;width:48px;height:48px;border-radius:50%;background:#223038;display:grid;place-items:center;flex:none}
+.m3 svg{display:block;margin-bottom:4px}
+.m3 .controls{margin:14px 0 18px}
+.m3 .sm{width:48px;height:48px;border-radius:50%;border:1px solid #3d5059;color:var(--mist)}
+.m3 .md{width:62px;height:64px;border-radius:22px;background:#223038}
+.m3 .md .ms{font-size:28px}
+.m3 .play{width:100px;height:72px;border-radius:26px;background:var(--brass);color:#231900}
+.m3 .play .ms{font-size:38px}
+.m3 .nav{height:74px;background:#141e24;display:flex;flex:none;padding:0 6px}
+.m3 .nav div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;font-weight:500;color:var(--mist);position:relative}
+.m3 .nav div i{width:60px;height:32px;border-radius:16px;display:grid;place-items:center}
+.m3 .nav .on{color:var(--on)}
+.m3 .nav .on i{background:#34505c}
+.m3 .nav sup{position:absolute;top:10px;left:50%;margin-left:8px;min-width:16px;height:16px;border-radius:8px;background:#dfe6e3;color:#121d23;font-size:11px;line-height:16px;text-align:center;font-weight:600}
+.m3 .gest{height:22px;background:#141e24;flex:none;padding-top:7px}
+
+/* Liquid glass */
+.lg{--brass:#c9a45c;--brass-t:#e3c486;--on:#f1f4f2;--mist:rgba(232,238,240,.66);--seg-on:#eef2f0;--seg-off:rgba(255,255,255,.13);
+ background:radial-gradient(120% 60% at 85% 12%,rgba(92,128,204,.50),transparent 62%),radial-gradient(70% 38% at 18% 40%,rgba(186,204,238,.30),transparent 70%),radial-gradient(80% 30% at 50% 80%,rgba(201,164,92,.30),transparent 70%),radial-gradient(60% 30% at 0% 70%,rgba(64,86,150,.5),transparent 70%),#0a101c}
+.glass{background:linear-gradient(160deg,rgba(255,255,255,.15),rgba(255,255,255,.05) 45%,rgba(255,255,255,.09));backdrop-filter:blur(26px) saturate(140%);border:1px solid rgba(255,255,255,.17);box-shadow:inset 0 1px 0 rgba(255,255,255,.38),inset 0 -1px 0 rgba(255,255,255,.07),0 10px 28px rgba(0,0,0,.30)}
+.lg .top{display:flex;align-items:center;justify-content:flex-end;gap:8px;height:56px;flex:none}
+.lg .cap{height:40px;border-radius:20px;display:flex;align-items:center;gap:8px;padding:0 14px;font-weight:500;font-size:14px}
+.lg .cap.r{width:40px;padding:0;justify-content:center}
+.lg .cap .ms{font-size:20px}
+.lg .seg{display:flex;height:46px;border-radius:23px;padding:4px;margin:6px 44px 14px;flex:none}
+.lg .seg span{flex:1;display:grid;place-items:center;font-weight:500;font-size:14px;color:var(--mist);border-radius:19px}
+.lg .seg span.on{color:var(--on);background:linear-gradient(180deg,rgba(255,255,255,.30),rgba(255,255,255,.12));box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 2px 8px rgba(0,0,0,.25)}
+.lg .card{border-radius:34px;padding:16px 16px 16px;flex:none}
+.lg .cardhead{padding:2px 6px 0}
+.lg .well{background:rgba(3,7,14,.58);border-radius:22px;padding:16px 16px 8px;margin:12px 0 14px;box-shadow:inset 0 1px 2px rgba(0,0,0,.6),0 1px 0 rgba(255,255,255,.10)}
+.lg .chain{padding:0 6px;margin-bottom:10px}
+.lg .note{padding:0 6px}
+.lg .title{margin-bottom:14px}
+.lg .fav{margin-left:auto;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;flex:none}
+.lg .track{height:22px;position:relative;margin-bottom:4px}
+.lg .track:before{content:"";position:absolute;left:0;right:0;top:9px;height:5px;border-radius:3px;background:rgba(255,255,255,.20)}
+.lg .track:after{content:"";position:absolute;left:0;width:30%;top:9px;height:5px;border-radius:3px;background:#f1f4f2}
+.lg .knob{position:absolute;left:calc(30% - 17px);top:0;width:34px;height:22px;border-radius:11px;z-index:1;background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(255,255,255,.62));box-shadow:0 2px 8px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,255,255,.8)}
+.lg .controls{margin:12px 0 16px}
+.lg .controls>*{border-radius:50%}
+.lg .sm{width:48px;height:48px;color:var(--mist)}
+.lg .md{width:60px;height:60px}
+.lg .md .ms{font-size:28px}
+.lg .play{width:86px;height:86px;color:#f0d49b;background:linear-gradient(160deg,rgba(232,196,120,.42),rgba(201,164,92,.14) 55%,rgba(232,196,120,.26));border-color:rgba(240,212,155,.62);box-shadow:inset 0 1px 0 rgba(255,236,190,.65),0 0 34px rgba(201,164,92,.36),0 10px 28px rgba(0,0,0,.30)}
+.lg .play .ms{font-size:40px}
+.lg .dock{display:flex;gap:10px;flex:none;padding:0 16px}
+.lg .tabs{flex:1;height:64px;border-radius:32px;display:flex;padding:5px}
+.lg .tabs div,.lg .q{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;font-weight:500;color:var(--mist)}
+.lg .tabs div{flex:1;border-radius:27px}
+.lg .tabs .on{color:var(--on);background:linear-gradient(180deg,rgba(255,255,255,.26),rgba(255,255,255,.09));box-shadow:inset 0 1px 0 rgba(255,255,255,.5)}
+.lg .q{width:64px;height:64px;border-radius:50%;position:relative}
+.lg .q sup{position:absolute;top:8px;right:9px;min-width:17px;height:17px;border-radius:9px;background:#f1f4f2;color:#121d23;font-size:11px;line-height:17px;text-align:center;font-weight:600}
+.lg .gest{height:24px;flex:none;padding-top:10px}
+</style>
+</head>
+<body>
+<div class="row">
+
+<div class="col">
+<h1>A. Material 3 Expressive</h1>
+<p>Tonal surfaces, shaped buttons, wavy progress</p>
+<div class="phone m3">
+  <div class="status"><span>9:30</span><i class="cam"></i><span><i class="ms f">wifi</i><i class="ms f">signal_cellular_alt</i><i class="ms f">battery_full</i></span></div>
+  <div class="body">
+    <div class="top">
+      <div class="out"><i class="dot"></i>FiiO Q7<i class="ms">arrow_drop_down</i></div>
+      <div class="ghost"><i class="ms">tune</i>Enhancers</div>
+      <div class="ib"><i class="ms">settings</i></div>
+    </div>
+    <div class="group"><span>Cover</span><span class="on">Signal</span><span>Lyrics</span></div>
+    <div class="card">
+      <div class="cardhead"><i class="dot"></i><b>Bit-perfect</b><span>FiiO Q7, USB</span></div>
+      <div class="nums">192<small>kHz</small>32<small>bit</small></div>
+      <div class="file">File: 192 kHz, 24-bit, FLAC</div>
+      <div class="meter">L<div class="bar"><i style="width:190px"></i></div><em>−16</em></div>
+      <div class="meter">R<div class="bar"><i style="width:200px"></i></div><em>−15</em></div>
+      <div class="chainbox"><div class="chain">
+        <div><b>File</b>FLAC</div><u></u><div><b>Engine</b>unchanged</div><u></u><div><b>FiiO Q7</b>integer</div><u></u><div><b>Headphones</b>lossless</div>
+      </div></div>
+      <div class="note">The DAC gets exactly the samples stored in the file.</div>
+    </div>
+    <div class="grow"></div>
+    <div class="title"><i class="art"></i><div><h2>I. Allegro</h2><p>Halvorsen Quartet · Strings in Winter</p></div><div class="fav"><i class="ms">favorite</i></div></div>
+    <svg width="348" height="28" viewBox="0 0 348 28" fill="none" stroke-linecap="round">
+      <path d="M3 14 q6 -10 12 0 t12 0 t12 0 t12 0 t12 0 t12 0 t12 0 t12 0" stroke="#dfe6e3" stroke-width="4"/>
+      <rect x="105" y="1" width="5" height="26" rx="2.5" fill="#dfe6e3"/>
+      <path d="M118 14 H345" stroke="#2c3d46" stroke-width="4"/>
+      <circle cx="343" cy="14" r="2" fill="#a3b3b8"/>
+    </svg>
+    <div class="times"><span>1:14</span><span>4:11</span></div>
+    <div class="controls">
+      <div class="sm"><i class="ms">shuffle</i></div>
+      <div class="md"><i class="ms f">skip_previous</i></div>
+      <div class="play"><i class="ms f">pause</i></div>
+      <div class="md"><i class="ms f">skip_next</i></div>
+      <div class="sm"><i class="ms">repeat</i></div>
+    </div>
+  </div>
+  <div class="nav">
+    <div class="on"><i><span class="ms f">album</span></i>Player</div>
+    <div><i><span class="ms">grid_view</span></i>Library</div>
+    <div><i><span class="ms">instant_mix</span></i>Equalizer</div>
+    <div><i><span class="ms">queue_music</span></i>Queue<sup>4</sup></div>
+  </div>
+  <div class="gest"><div class="pill"></div></div>
+</div>
+</div>
+
+<div class="col">
+<h1>B. Liquid glass</h1>
+<p>Cover colours behind, floating translucent controls</p>
+<div class="phone lg">
+  <div class="status"><span>9:30</span><i class="cam"></i><span><i class="ms f">wifi</i><i class="ms f">signal_cellular_alt</i><i class="ms f">battery_full</i></span></div>
+  <div class="body">
+    <div class="top">
+      <div class="cap glass">Enhancers</div>
+      <div class="cap glass"><i class="dot"></i>FiiO Q7<i class="ms">expand_more</i></div>
+      <div class="cap r glass"><i class="ms">settings</i></div>
+    </div>
+    <div class="seg glass"><span>Cover</span><span class="on">Signal</span><span>Lyrics</span></div>
+    <div class="card glass">
+      <div class="cardhead"><i class="dot"></i><b>Bit-perfect</b><span>FiiO Q7, USB</span></div>
+      <div class="well">
+        <div class="nums">192<small>kHz</small>32<small>bit</small></div>
+        <div class="file">File: 192 kHz, 24-bit, FLAC</div>
+        <div class="meter">L<div class="bar"><i style="width:180px"></i></div><em>−14</em></div>
+        <div class="meter">R<div class="bar"><i style="width:170px"></i></div><em>−16</em></div>
+      </div>
+      <div class="chain">
+        <div><b>File</b>FLAC</div><u></u><div><b>Engine</b>unchanged</div><u></u><div><b>FiiO Q7</b>integer</div><u></u><div><b>Headphones</b>lossless</div>
+      </div>
+      <div class="note">The DAC gets exactly the samples stored in the file.</div>
+    </div>
+    <div class="grow"></div>
+    <div class="title"><i class="art"></i><div><h2>I. Allegro</h2><p>Halvorsen Quartet · Strings in Winter</p></div><div class="fav glass"><i class="ms">favorite</i></div></div>
+    <div class="track"><div class="knob"></div></div>
+    <div class="times"><span>1:14</span><span>4:11</span></div>
+    <div class="controls">
+      <div class="sm glass"><i class="ms">shuffle</i></div>
+      <div class="md glass"><i class="ms f">skip_previous</i></div>
+      <div class="play glass"><i class="ms f">pause</i></div>
+      <div class="md glass"><i class="ms f">skip_next</i></div>
+      <div class="sm glass"><i class="ms">repeat</i></div>
+    </div>
+  </div>
+  <div class="dock">
+    <div class="tabs glass">
+      <div class="on"><i class="ms f">album</i>Player</div>
+      <div><i class="ms">grid_view</i>Library</div>
+      <div><i class="ms">instant_mix</i>Equalizer</div>
+    </div>
+    <div class="q glass"><i class="ms">queue_music</i>Queue<sup>4</sup></div>
+  </div>
+  <div class="gest"><div class="pill"></div></div>
+</div>
+</div>
+
+</div>
+</body>
+</html>

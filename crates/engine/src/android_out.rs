@@ -507,6 +507,20 @@ fn refuse(usb_id: i32) {
     usb_state().refused.insert(usb_id);
 }
 
+/// Try our driver again on output `uid` (every USB DAC for None) after a refusal: the next
+/// playback there asks Android for access again if it has none (the user may have tapped the
+/// wrong answer), instead of playing through Android until the DAC is replugged.
+pub fn forget_refusal(uid: Option<&str>) {
+    let ids: Vec<i32> = match uid {
+        None => usb_state().refused.drain().collect(),
+        Some(uid) => list().unwrap_or_default().into_iter().filter(|d| d.uid == uid).filter_map(|d| d.usb.map(|u| u.usb_id)).collect(),
+    };
+    let mut u = usb_state();
+    for id in ids {
+        u.refused.remove(&id);
+    }
+}
+
 /// Give a DAC back to Android: release its interfaces and let the kernel's driver have it
 /// again, then close Kotlin's connection.
 fn release(usb_id: i32, dac: UsbDac<Usbfs>) {

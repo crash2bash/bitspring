@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The media notification (PlaybackService); other languages in values-*/strings.xml, from
+         apps/desktop/src/lib/locales. The app's name comes from the build (resValue). -->
+    <string name="playback_channel">"Now Playing"</string>
+    <string name="action_prev">"Previous track"</string>
+    <string name="action_play">"Play"</string>
+    <string name="action_pause">"Pause"</string>
+    <string name="action_next">"Next track"</string>
+</resources>

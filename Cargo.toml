@@ -9,7 +9,9 @@ members = [
     "crates/app-native",
     "crates/tauri-shim",
     "crates/tauri-shim-macros",
-    # libbitspring_apple.a: the C door the Swift apps link (empty on other targets).
+    # libbitspring.so: the JNI glue the Android app loads (empty on other targets).
+    "crates/android",
+    # libbitspring_apple.a: the C interface the Swift apps link (empty on other targets).
     "crates/apple",
 ]
 
