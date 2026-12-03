@@ -57,7 +57,8 @@ import kotlinx.coroutines.delay
 @Composable
 fun MiniPlayer(player: PlayerState, onOpen: () -> Unit, onGoto: (LibraryGoto.Kind) -> Unit, modifier: Modifier = Modifier) {
     CountCompositions("MiniPlayer")
-    val now = player.now ?: return
+    // (The track waiting to resume too: shown paused, Play starts it at its place.)
+    val now = player.shown ?: return
     val t = LocalTokens.current
     val c = t.colors
     val s = LocalStrings.current
@@ -120,7 +121,7 @@ fun MiniPlayer(player: PlayerState, onOpen: () -> Unit, onGoto: (LibraryGoto.Kin
         }
         // A layer of its own: its few redraws a second leave the glass pane (and its blur) as drawn.
         Canvas(Modifier.graphicsLayer().fillMaxWidth().height(2.dp).align(Alignment.BottomCenter).padding(horizontal = 18.dp)) {
-            val d = player.status.duration
+            val d = player.shownDuration
             val f = if (d > 0) (player.positionAt(clock) / d).toFloat().coerceIn(0f, 1f) else 0f
             drawLine(c.track, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), size.height, StrokeCap.Round)
             val from = if (rtl) size.width else 0f

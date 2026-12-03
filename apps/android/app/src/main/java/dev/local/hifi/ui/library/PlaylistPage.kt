@@ -131,7 +131,7 @@ fun PlaylistPage(state: PlaylistsState, library: LibraryState, player: PlayerSta
                     )
                 }
             } else {
-                val current = player.now?.path
+                val current = player.shown?.path
                 itemsIndexed(entries, key = { i, e -> "$i\u0000${e.uri ?: e.title}" }, contentType = { _, _ -> "entry" }) { i, e ->
                     EntryRow(
                         e,

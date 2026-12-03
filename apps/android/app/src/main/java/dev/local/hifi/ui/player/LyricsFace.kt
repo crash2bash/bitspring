@@ -99,7 +99,8 @@ private data class Lookup(val key: String, val state: Phase, val lyrics: Lyrics?
  */
 @Composable
 fun LyricsFace(player: PlayerState, settings: UiSettings, readout: Readout, onOpenSignal: () -> Unit, modifier: Modifier = Modifier) {
-    val now = player.now
+    // (The track waiting to resume has its words too: they wait at its place.)
+    val now = player.shown
     Column(modifier) {
         Box(Modifier.weight(1f).fillMaxWidth().groupLabel(LocalStrings.current.t("lyrics.title"))) {
             if (now != null) TrackLyrics(now, player, settings)
@@ -199,7 +200,7 @@ private fun Synced(key: String, lyrics: Lyrics, player: PlayerState) {
         while (true) {
             val st = player.status
             val running = st.active && !st.paused && !st.buffering
-            val pos = LyricsTiming.position(st.position, player.statusAt, SystemClock.uptimeMillis(), running)
+            val pos = if (player.waiting != null) player.positionAt(SystemClock.uptimeMillis()) else LyricsTiming.position(st.position, player.statusAt, SystemClock.uptimeMillis(), running)
             val i = LyricsTiming.lineAt(rows, pos)
             if (i != active) active = i
             val next = rows.getOrNull(i + 1)?.time

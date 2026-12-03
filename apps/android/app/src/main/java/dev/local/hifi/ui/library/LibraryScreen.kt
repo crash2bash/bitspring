@@ -194,7 +194,7 @@ private fun Browse(nav: LibraryNav, library: LibraryState, player: PlayerState) 
     val view = nav.view
     val shelf = nav.shelf
     // Which album plays, for its tile's "Playing".
-    val playingAlbum = player.now?.let { library.albumOfPath[it.path] }
+    val playingAlbum = player.shown?.let { library.albumOfPath[it.path] }
     val favTracks by remember(marks, library) { derivedStateOf { favTracksIn(marks.tracks.filterValues { it.fav }.keys, library.albumOfPath) } }
     // Another section, artist, search, filter or order: the grid starts at its top (coming back
     // to the tab, or from an album, it stays where it was). Asked once the new list is there, and
@@ -276,7 +276,7 @@ private fun TracksList(nav: LibraryNav, player: PlayerState, picker: PlaylistPic
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     val tracks = nav.tracksShown
-    val current = player.now?.path
+    val current = player.shown?.path
     val playing = player.playing
     val marks = player.marks
     LaunchedEffect(nav) { snapshotFlow { nav.tracksList.isScrollInProgress }.collect { if (it) nav.swipes.closeAll() } }

@@ -1,25 +1,30 @@
 package dev.local.hifi.core
 
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.io.File
 
 /**
  * An error the player shows (in the signal readout, where the web UI shows `error`): which
@@ -45,6 +50,10 @@ class PlayerState(
     private val scope: CoroutineScope,
     val marks: MarksStore,
     val labels: Labels,
+    /** Where listening stopped, kept across starts (null: the stand-in engine keeps nothing). */
+    private val resume: ResumeStore? = null,
+    /** The library's track at a path (null: not in the library): what a remembered track shows. */
+    private val trackOf: (String) -> LibTrack? = { null },
     /** Whether the app may open output uid's USB DAC (null: no USB DAC), as Android says. A
      *  call to the system: made off the main thread ([recheckUsbAccess]). */
     private val usbAccess: (String) -> Boolean? = { null },
@@ -73,6 +82,23 @@ class PlayerState(
 
     /** The channel test ended by itself and the queue is being started again. */
     private var advancing = false
+
+    /**
+     * The player waits to resume (see Resume.kt): the app started, or the session ended, with a
+     * place to come back to. The queue's entry [index] is shown as paused at the place, and
+     * nothing is loaded in the engine: no output open, no DAC asked for, no media session, until
+     * Play starts it there ([togglePause]). [now] stays null meanwhile (nothing plays: the signal,
+     * the lamp and what goes by the engine's track see nothing); the screens show [shown].
+     */
+    var waiting by mutableStateOf<Waiting?>(null)
+        private set
+
+    /** The queue played to its end (the last track finished, and its player may be gone since):
+     *  what is kept is its first track from the start. Until a track starts again. */
+    private var ended = false
+
+    /** The place is kept from now on (after the start's look at the place kept before). */
+    private var keeping = false
 
     // ---- the queue ---------------------------------------------------------------------------
 
@@ -209,12 +235,44 @@ class PlayerState(
      *  second while a track plays. */
     val steadyStatus: Status by derivedStateOf(structuralEqualityPolicy()) { status.steady() }
 
-    /** The playing track can carry the listener's heart (a file, not a streaming track). */
-    val canMark: Boolean by derivedStateOf { !testing && now?.let { markable(it.path) } == true }
-    val isFavorite: Boolean by derivedStateOf { canMark && marks.fav(now!!.path) }
+    /**
+     * The track the screens show: what the engine plays ([now]), else the one waiting to resume,
+     * as the library knows it (else as the queue labels it, with the album and cover kept with
+     * it). The stand-in for a waiting one has no signal of its own: [signal] and the readout go
+     * by [now] and see nothing playing.
+     */
+    val shown: NowPlaying? by derivedStateOf {
+        now ?: waiting?.let { w ->
+            val path = q.paths.getOrNull(q.index) ?: return@let null
+            val t = trackOf(path)
+            val label = labels[path]
+            NowPlaying(
+                path = path,
+                title = t?.title ?: label?.title ?: trackName(path),
+                artist = t?.artist ?: label?.artist,
+                album = t?.album ?: w.album,
+                year = t?.year,
+                cover = w.cover,
+                channels = t?.channels ?: 2,
+                duration = w.duration.takeIf { it > 0 } ?: t?.duration ?: 0.0,
+                deviceName = "",
+                signal = NO_SIGNAL,
+                rev = -1,
+            )
+        }
+    }
 
-    /** The position now, between two polls. */
+    /** How long the track shown lasts: the engine's figure while one is loaded, else the track's own. */
+    val shownDuration: Double get() = if (status.active) status.duration else shown?.duration ?: 0.0
+
+    /** The playing track can carry the listener's heart (a file, not a streaming track); the one
+     *  waiting to resume too (marks go by the file, nothing needs to play). */
+    val canMark: Boolean by derivedStateOf { !testing && shown?.let { markable(it.path) } == true }
+    val isFavorite: Boolean by derivedStateOf { canMark && marks.fav(shown!!.path) }
+
+    /** The position now, between two polls; waiting to resume, the place. */
     fun positionAt(uptimeMs: Long): Double {
+        waiting?.takeIf { !testing }?.let { return it.position }
         val s = status
         val p = if (s.active && !s.paused) s.position + (uptimeMs - statusAt) / 1000.0 else s.position
         return p.coerceIn(0.0, maxOf(s.duration, 0.0))
@@ -263,6 +321,7 @@ class PlayerState(
         }
         queueMirror.trySend(Unit)
         modesMirror.trySend(Unit)
+        scope.launch { comeBack() }
         scope.launch {
             api.events.collect { e ->
                 when (e.name) {
@@ -293,6 +352,123 @@ class PlayerState(
     /** Run a command whose failure the web UI ignores too. */
     private fun quietly(block: suspend () -> Unit) {
         scope.launch { runCatching { block() } }
+    }
+
+    // ---- the place listening stopped at -------------------------------------------------------
+
+    /** The start's look at the kept place is over ([comeBack]): what follows it may go on. */
+    private val cameBack = CompletableDeferred<Unit>()
+
+    /**
+     * At the start: the place kept last time comes back as a queue waiting to resume, when the
+     * engine has nothing loaded and nothing was queued meanwhile. An engine that already plays
+     * (a process that lived on) keeps what it plays: the engine wins. From then on the place is
+     * kept as it changes ([keepWatch]).
+     */
+    private suspend fun comeBack() {
+        val store = resume
+        try {
+            if (store == null) return
+            val saved = withContext(Dispatchers.IO) { runCatching { store.load() }.getOrNull() }
+            val engine = runCatching { api.status() }.getOrNull()
+            val untouched = q.paths.isEmpty() && now == null && !loading && !testing
+            if (saved != null && untouched && engine?.active != true) {
+                labels.restore(saved.labels)
+                setQueue(saved.queue)
+                waiting = Waiting(saved.position, saved.duration, saved.album, saved.cover)
+                Log.i(TAG, "listening place back: entry ${saved.index + 1} of ${saved.paths.size} at ${"%.1f".format(saved.position)} s; nothing is opened until Play")
+            }
+            keeping = true
+            keepWatch()
+        } finally {
+            cameBack.complete(Unit)
+        }
+    }
+
+    /**
+     * Keep the place whenever it changes: the queue or its entry, the track, playing / paused /
+     * finished / nothing loaded, the place waited at, a track done starting (not the position,
+     * which moves at every poll: a seek keeps it itself, [seekNow]); and every ten seconds while
+     * music plays, as the process can be ended without a word.
+     */
+    private fun keepWatch() {
+        scope.launch {
+            snapshotFlow { listOf(q, waiting, now?.rev, status.active, status.paused, status.finished, loading, testing) }
+                .collect { keep() }
+        }
+        scope.launch {
+            snapshotFlow { playing && !testing }.collectLatest { on ->
+                while (on) {
+                    delay(KEEP_EVERY_MS)
+                    keep()
+                }
+            }
+        }
+    }
+
+    /** Keep the place as it stands. Not while a track starts or the channel test plays: the
+     *  status is then not the queue's track's. */
+    private fun keep() {
+        if (!keeping || loading || testing || advancing) return
+        resume?.save(placeNow())
+    }
+
+    /** The place as it stands now (see [spotToKeep]), with what the queue calls its entries. */
+    private fun placeNow(): SavedPlace? {
+        val n = now?.takeIf { !testing }
+        val loaded = n != null && status.active && !status.finished && !loading
+        val spot = spotToKeep(q, waiting, loaded, ended, positionAt(SystemClock.uptimeMillis()), status.duration.takeIf { it > 0 } ?: n?.duration ?: 0.0) ?: return null
+        val path = q.paths[spot.index]
+        val w = waiting?.takeIf { spot.index == q.index }
+        val track = n?.takeIf { it.path == path && spot.index == q.index }
+        val words = HashMap<String, SavedLabel>()
+        for (p in q.paths) labels[p]?.let { words[p] = SavedLabel(it.title, it.artist) }
+        return SavedPlace(
+            paths = q.paths,
+            straight = q.straight,
+            nextPlace = q.nextPlace,
+            index = spot.index,
+            position = spot.position,
+            duration = spot.duration,
+            savedAt = System.currentTimeMillis(),
+            labels = words,
+            album = track?.album ?: w?.album,
+            // (Embedded art is the file's own, read again from it; an address is kept.)
+            cover = (track?.cover ?: w?.cover)?.takeIf { !it.startsWith("data:") },
+        )
+    }
+
+    /**
+     * The library's first whole look at this start is in ([known]: its tracks' paths): the
+     * remembered queue loses the entries that are gone, quietly (see [dropGone], [stillThere]).
+     * Only while it still waits to resume: once something plays, the queue is the listener's,
+     * and a track that can't be found says so when it comes.
+     */
+    suspend fun dropGoneEntries(known: Set<String>) {
+        cameBack.await()
+        val w = waiting ?: return
+        val before = q
+        val signedIn = if (before.paths.any { serviceOf(it) != null }) {
+            runCatching { api.streamingStatus() }.getOrNull()?.takeIf { it.available }?.accounts.orEmpty().filter { it.signedIn }.map { it.service }.toSet()
+        } else {
+            emptySet()
+        }
+        val there = withContext(Dispatchers.IO) { before.paths.toSet().associateWith { stillThere(it, known, signedIn) { f -> File(f).exists() } } }
+        // (Changed meanwhile: the listener's doing, which comes first.)
+        if (q != before || waiting != w) return
+        val kept = dropGone(before, w) { there.getValue(it) }
+        when {
+            kept == null -> {
+                setQueue(QueueState())
+                waiting = null
+                Log.i(TAG, "listening place gone: none of its ${before.paths.size} tracks is there any more")
+            }
+            kept.queue != before -> {
+                setQueue(kept.queue)
+                waiting = kept.waiting
+                Log.i(TAG, "listening place: ${before.paths.size - kept.queue.paths.size} of ${before.paths.size} tracks gone, left out")
+            }
+        }
     }
 
     // ---- polling -----------------------------------------------------------------------------
@@ -371,11 +547,18 @@ class PlayerState(
         checkUsbAccess()
         adoptFilterStep(s.filterStep)
         adoptDsdStep(s.dsdStep)
+        if (s.finished && !testing) ended = true
         if (s.nowRev == knownRev || loading) return
         knownRev = s.nowRev
         val n = api.nowPlaying()
-        if (n != null && !testing) showNow(n)
-        s.queueIndex?.let(::setIndex)
+        if (n != null && !testing) {
+            showNow(n)
+            // A track the engine started itself: what it plays wins over a place waited at.
+            waiting = null
+            ended = s.finished
+        }
+        // (Waiting to resume with nothing loaded, the entry waited at stays the queue's.)
+        if (n != null || waiting == null) s.queueIndex?.let(::setIndex)
         s.advanceError?.let { error = UiError("err.play", it.name, it.error) }
     }
 
@@ -392,6 +575,7 @@ class PlayerState(
     private suspend fun playIndexNow(i: Int, startAt: Double = 0.0, paused: Boolean = false) {
         if (i < 0 || i >= q.paths.size || selected.isEmpty()) return
         val path = q.paths[i]
+        val from = q.index
         loading = true
         testing = false
         try {
@@ -401,10 +585,21 @@ class PlayerState(
             knownRev = n.rev
             setIndex(i)
             error = null
+            ended = false
+            if (waiting != null) {
+                waiting = null
+                // Until the poll below the status still says nothing is loaded: the seek bar
+                // stays at the place meanwhile rather than flick to the start.
+                status = status.copy(active = true, paused = paused, finished = false, position = startAt, duration = n.duration)
+                statusAt = SystemClock.uptimeMillis()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             error = UiError("err.play", labels.labelOf(path), engineError(e))
+            // Waiting to resume, the place stays; another entry that didn't start waits in its
+            // stead, from its start (as the Play key would try it next).
+            if (waiting != null && i != from) waiting = Waiting.START
             setIndex(i)
         } finally {
             loading = false
@@ -462,11 +657,20 @@ class PlayerState(
     private suspend fun enqueueNow(paths: List<String>) {
         val first = q.paths.size
         setQueue(q.append(paths))
-        if (!status.active || status.finished) playIndexNow(first)
+        // (Waiting to resume, a track is there, paused: what is added waits behind it.)
+        if (waiting == null && (!status.active || status.finished)) playIndexNow(first)
     }
 
     fun removeAt(i: Int) {
         val r = q.removeAt(i)
+        if (r.current && waiting != null) {
+            // The track waited at taken out: the next one waits in its place, from its start
+            // (nothing is loaded to stop).
+            val next = waitingAfterRemoval(r.queue, i)
+            setQueue(next ?: r.queue)
+            waiting = if (next != null) Waiting.START else null
+            return
+        }
         setQueue(r.queue)
         if (r.current) {
             quietly { api.stop() }
@@ -474,7 +678,9 @@ class PlayerState(
         }
     }
 
+    /** The listener empties the queue: the place kept goes with it (that is what he means). */
     fun clearQueue() {
+        waiting = null
         quietly { api.stop() }
         setQueue(q.replace(emptyList()).copy(index = -1))
         showNow(null)
@@ -488,16 +694,28 @@ class PlayerState(
 
     /**
      * The session ends with no screen to come back to (the task swiped away, see
-     * AppCore.taskRemoved): playback stops, the DAC goes back to the system at once, and the queue
-     * is emptied. Emptied, not kept: the queue lives in this process only (neither the engine nor
-     * the screens save it), and Android may end the process at any moment now; a start that finds
-     * the old queue only when the process happened to survive would be one the user can't predict.
+     * AppCore.taskRemoved): the place is kept first, on disk before anything else happens (Android
+     * may end the process any moment now); then playback stops and the DAC goes back to the
+     * system at once. The queue stays, waiting to resume where it was, exactly as a later start
+     * of a new process finds it ([comeBack]): the same whether the process lives on or not.
      */
     suspend fun endSession() {
-        setQueue(q.replace(emptyList()).copy(index = -1))
-        showNow(null)
+        val place = placeNow()
+        if (keeping) resume?.saveNow(place)
         runCatching { api.stop() }
         runCatching { api.releaseOutputs() }
+        showNow(null)
+        testing = false
+        ended = false
+        if (place == null) {
+            setQueue(q.replace(emptyList()).copy(index = -1))
+            waiting = null
+        } else {
+            setQueue(q.copy(index = place.index))
+            waiting = Waiting(place.position, place.duration, place.album, place.cover)
+        }
+        // (Out of sight the status is as old as the last look: the play key reads it.)
+        runCatching { catchUp() }
     }
 
     fun togglePause() {
@@ -506,6 +724,12 @@ class PlayerState(
 
     private suspend fun togglePauseNow() {
         if (loading) return
+        // Waiting to resume: the track starts at the place, through the usual start.
+        val w = waiting
+        if (w != null && !testing) {
+            waitingPlay(q, w)?.let { waitingMove(it) }
+            return
+        }
         if (!status.active) {
             if (q.paths.isNotEmpty()) playIndexNow(maxOf(q.index, 0))
             return
@@ -514,12 +738,22 @@ class PlayerState(
         pollNow()
     }
 
+    /** A key's doing while waiting to resume (see [WaitingMove]). */
+    private suspend fun waitingMove(m: WaitingMove) {
+        if (m.index != null) playIndexNow(m.index, m.at) else seekNow(m.at)
+    }
+
     /** With the queue on repeat its ends meet: next from the last track is the first, and back. */
     fun next() {
         scope.launch { nextNow() }
     }
 
     private suspend fun nextNow() {
+        if (waiting != null && !testing) {
+            // Waiting to resume: the track after, from its start.
+            waitingNext(q, repeat)?.let { waitingMove(it) }
+            return
+        }
         if (q.index < q.paths.size - 1) playIndexNow(q.index + 1)
         else if (repeat == "all" && q.paths.isNotEmpty()) playIndexNow(0)
     }
@@ -530,6 +764,12 @@ class PlayerState(
     }
 
     private suspend fun prevNow() {
+        if (waiting != null && !testing) {
+            // Waiting to resume: the track before, from its start (at the queue's first, the
+            // place goes back to its start, still without a sound).
+            waitingMove(waitingPrev(q, repeat))
+            return
+        }
         if (status.position > 3 || (q.index <= 0 && repeat != "all")) seekNow(0.0)
         else playIndexNow(if (q.index > 0) q.index - 1 else q.paths.size - 1)
     }
@@ -539,10 +779,17 @@ class PlayerState(
     }
 
     private suspend fun seekNow(seconds: Double) {
+        // Waiting to resume, the place moves (and is kept), nothing more: no sound.
+        val w = waiting
+        if (w != null && !testing) {
+            waiting = w.seek(seconds, shownDuration)
+            return
+        }
         // Shown at once, so the thumb doesn't jump back while the engine catches up.
         status = status.copy(position = seconds)
         statusAt = SystemClock.uptimeMillis()
         runCatching { api.seek(seconds) }
+        keep()
     }
 
     // ---- shuffle and repeat ------------------------------------------------------------------
@@ -580,13 +827,13 @@ class PlayerState(
     // ---- marks -------------------------------------------------------------------------------
 
     fun toggleFavorite() {
-        val path = now?.path ?: return
+        val path = shown?.path ?: return
         if (canMark) marks.setFavorite(path, !isFavorite)
     }
 
     /** The playing track's stars: 1 to 5, 0 takes them away. */
     fun setRating(rating: Int) {
-        val path = now?.path ?: return
+        val path = shown?.path ?: return
         if (canMark) marks.setRating(path, rating)
     }
 
@@ -955,7 +1202,8 @@ class PlayerState(
         try {
             runCatching { api.stop() }
             showNow(null)
-            if (q.index >= 0) playIndexNow(q.index)
+            // (Waiting to resume, nothing played before the test: the place goes on waiting.)
+            if (q.index >= 0 && waiting == null) playIndexNow(q.index)
         } finally {
             advancing = false
         }
@@ -995,7 +1243,7 @@ class PlayerState(
         when (c.kind) {
             "toggle" -> togglePauseNow()
             // (The API's own: play and pause that say which, and stop.)
-            "resume" -> if (!status.active) togglePauseNow() else if (status.paused) runCatching { api.setPaused(false) }
+            "resume" -> if (waiting != null || !status.active) togglePauseNow() else if (status.paused) runCatching { api.setPaused(false) }
             "pause" -> if (status.active && !status.paused) runCatching { api.setPaused(true) }
             "stop" -> {
                 runCatching { api.stop() }
@@ -1005,7 +1253,7 @@ class PlayerState(
             "prev" -> prevNow()
             "shuffle" -> setShuffleNow(c.on ?: !shuffle)
             "repeat" -> pickRepeat(c.mode ?: nextRepeat(repeat))
-            "seek" -> c.secs?.let { runCatching { api.seek(it) } }
+            "seek" -> c.secs?.let { if (waiting != null && !testing) seekNow(it) else runCatching { api.seek(it) } }
             "jump" -> c.index?.let { playIndexNow(it) }
             "play" -> c.paths?.let { playPathsNow(it, c.index ?: 0) }
             "enqueue" -> c.paths?.let { enqueueNow(it) }
@@ -1020,6 +1268,14 @@ class PlayerState(
     companion object {
         private const val POLL_PLAYING = 250L
         private const val POLL_IDLE = 2000L
+        private const val TAG = "BitSpring"
+
+        /** While music plays the place is kept this often too: the process can be ended without
+         *  a word (the system, a force stop, a crash). */
+        private const val KEEP_EVERY_MS = 10_000L
+
+        /** The signal of a track waiting to resume: none (never read: see [shown]). */
+        private val NO_SIGNAL = Signal(sourceRate = 0, deviceRate = 0.0, transport = "", bitPerfect = false)
         private val DSP_BY_DEVICE = MapSerializer(String.serializer(), DspEntry.serializer())
 
         /** The uid of a network player (UPnP or Chromecast), which may take a moment to be found. */

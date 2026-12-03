@@ -105,7 +105,7 @@ fun StreamingScreen(state: StreamingState, player: PlayerState, picker: Playlist
     // Each page and section opens at its top.
     LaunchedEffect(state.open, state.tab) { grid.scrollToItem(0) }
     val name = SERVICE_NAME[state.service] ?: state.service
-    val current = player.now?.takeIf { !player.testing }?.path
+    val current = player.shown?.takeIf { !player.testing }?.path
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),

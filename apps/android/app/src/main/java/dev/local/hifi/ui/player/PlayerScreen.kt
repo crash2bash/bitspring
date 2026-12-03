@@ -92,10 +92,13 @@ fun UiSettings.pickFace(f: Face) {
 fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, modifier: Modifier = Modifier, onGoto: (LibraryGoto.Kind) -> Unit = {}) {
     CountCompositions("PlayerScreen")
     val s = LocalStrings.current
+    // What the engine plays, for the signal; what is shown, for the rest: the same track, or the
+    // one waiting to resume (shown paused, nothing loaded: the signal face is at rest).
     val now = player.now
+    val shown = player.shown
     val testing = player.testing
     // (No words to the channel test: the lyrics face waits for a track.)
-    val face = settings.face(now != null && !testing).let { if (it == Face.Lyrics && testing) Face.Cover else it }
+    val face = settings.face(shown != null && !testing).let { if (it == Face.Lyrics && testing) Face.Cover else it }
     val error = player.error
     // Never the position here: what this composes changes with the track or the state, and the
     // position is read where it is shown (the seek bar and its times), not four times a second
@@ -104,7 +107,7 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
     val readout = remember(now, status, player.deviceName, error, testing, s) {
         s.readout(now, status, player.deviceName, error?.let { s.errorLine(it) }, testing)
     }
-    val lyricsOn = now != null && !testing
+    val lyricsOn = shown != null && !testing
     val segments = remember(s, lyricsOn) {
         listOf(
             Segment(Face.Cover, s.t("np.face.cover")),
@@ -128,7 +131,7 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
                     SignalCard(readout, player.playing, player::meter, notice = player.usbNoAccess?.let { name -> { UsbNoAccessNotice(name, player::askUsbAgain) } })
                 }
                 // (The test's stand-in has no album: its initial on the slate square, no link.)
-                Face.Cover -> CoverFace(now, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize(), onOpenAlbum = { onGoto(LibraryGoto.Kind.Album) }, linked = !testing)
+                Face.Cover -> CoverFace(shown, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize(), onOpenAlbum = { onGoto(LibraryGoto.Kind.Album) }, linked = !testing)
                 Face.Lyrics -> LyricsFace(player, settings, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize())
             }
         }
@@ -138,15 +141,15 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
         Spacer(Modifier.height(14.dp))
         SeekBar(
             position = player::positionAt,
-            duration = status.duration.takeIf { status.active } ?: (now?.duration ?: 0.0),
+            duration = status.duration.takeIf { status.active } ?: (shown?.duration ?: 0.0),
             playing = player.playing,
-            enabled = now != null && !testing,
+            enabled = shown != null && !testing,
             onSeek = player::seek,
         )
         Transport(
             playing = player.playing,
-            canPlay = (now != null || player.queue.isNotEmpty()) && !loadingSeen(player.loading),
-            canPrev = now != null && !testing,
+            canPlay = (shown != null || player.queue.isNotEmpty()) && !loadingSeen(player.loading),
+            canPrev = shown != null && !testing,
             canNext = player.canNext && !testing,
             modes = !testing,
             shuffle = player.shuffle,
@@ -185,7 +188,7 @@ private fun TitleRow(player: PlayerState, onGoto: (LibraryGoto.Kind) -> Unit) {
     val s = LocalStrings.current
     val t = LocalTokens.current
     val c = t.colors
-    val now = player.now
+    val now = player.shown
     // The channel test's names are words, not links.
     val links = now != null && !player.testing
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

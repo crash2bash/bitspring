@@ -472,7 +472,7 @@ class MainActivity : ComponentActivity() {
         }
         x.getString("goto")?.let { k ->
             lifecycleScope.launch {
-                val now = withTimeoutOrNull(10_000) { snapshotFlow { player.now }.filterNotNull().first() }
+                val now = withTimeoutOrNull(10_000) { snapshotFlow { player.shown }.filterNotNull().first() }
                 now?.let { model.shell.goToLibrary(if (k == "artist") dev.local.hifi.core.LibraryGoto.Kind.Artist else dev.local.hifi.core.LibraryGoto.Kind.Album, it) }
             }
         }

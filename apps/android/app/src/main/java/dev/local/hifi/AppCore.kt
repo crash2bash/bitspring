@@ -16,6 +16,7 @@ import dev.local.hifi.core.LibraryState
 import dev.local.hifi.core.MarksStore
 import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.PlayerState
+import dev.local.hifi.core.ResumeStore
 import dev.local.hifi.core.UiSettings
 import dev.local.hifi.core.Updates
 import androidx.compose.runtime.snapshotFlow
@@ -42,7 +43,10 @@ class AppCore(private val app: App, val backend: Backend) {
     val api = PlayerApi(backend)
     val labels = Labels()
     val marks = MarksStore(api, scope, settings)
-    val player = PlayerState(api, settings, scope, marks, labels) { uid -> usbAccessOverride ?: UsbAccess.granted(app, uid) }
+    /** Where listening stopped, kept across starts; not by the stand-in engine, whose demo
+     *  queue is no one's (and which shares the settings' folder in a debug build). */
+    private val resume = if (backend is FakeBackend) null else ResumeStore(app.filesDir)
+    val player = PlayerState(api, settings, scope, marks, labels, resume, { library.trackOf(it) }) { uid -> usbAccessOverride ?: UsbAccess.granted(app, uid) }
     val library = LibraryState(api, scope, labels)
     val updates = Updates(api, scope)
     val checks = AlbumChecks(api, scope, library)
@@ -55,6 +59,12 @@ class AppCore(private val app: App, val backend: Backend) {
     init {
         if (backend is FakeBackend) player.adoptQueue(backend.sampleQueue, 0)
         player.load()
+        scope.launch {
+            // The remembered queue loses what is gone, once the library has been looked at whole
+            // (not before: an empty or half-scanned list would take good tracks with it).
+            snapshotFlow { library.complete }.first { it }
+            player.dropGoneEntries(library.tracks.mapTo(HashSet()) { it.path })
+        }
         watchUsb(app)
         crashes.load()
         // (The stand-in has no updates to look for.)

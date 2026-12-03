@@ -91,7 +91,7 @@ fun AlbumPage(album: Album, library: LibraryState, player: PlayerState, nav: Lib
     val c = t.colors
     val tracks = remember(album, library.tracks) { library.tracksOf(album) }
     val paths = remember(tracks) { tracks.map { it.path } }
-    val current = player.now?.path
+    val current = player.shown?.path
     val marks = player.marks
     val status = library.status
     val folder = remember(paths, status?.folders) { status?.let { albumFolder(paths, it.folders) } }

@@ -154,7 +154,7 @@ fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, s
             // The running names' one clock; any scroll below holds them at their starts.
             val marquee = rememberMarqueeClock()
             Box(Modifier.fillMaxSize().background(tokens.colors.background).nestedScroll(marquee.scrollWatch)) {
-                val cover = remember(player.now, library.albumOfPath) { nowCoverModel(player.now, library.albumOfPath) }
+                val cover = remember(player.shown, library.albumOfPath) { nowCoverModel(player.shown, library.albumOfPath) }
                 if (look == Look.Glass) {
                     Backdrop(cover, player.signal, Modifier.hazeSource(haze))
                 }
@@ -228,7 +228,7 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
             modifier = Modifier.padding(horizontal = 16.dp),
         )
     }
-    val goTo = { kind: LibraryGoto.Kind -> player.now?.let { shell.goToLibrary(kind, it) } ?: Unit }
+    val goTo = { kind: LibraryGoto.Kind -> player.shown?.let { shell.goToLibrary(kind, it) } ?: Unit }
     val content = @Composable { m: Modifier ->
         Box(m) {
             when (shell.tab) {
@@ -258,7 +258,7 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
     // size: AnimatedVisibility kept the room for the length of the fade-out, so the Player tab
     // came up shorter and its title, seek bar and keys dropped by the bar's height a moment later.
     val mini = @Composable {
-        if (shell.tab != Tab.Player && player.now != null) {
+        if (shell.tab != Tab.Player && player.shown != null) {
             val shown = remember { Animatable(0f) }
             LaunchedEffect(Unit) { shown.animateTo(1f, spring(stiffness = Spring.StiffnessMediumLow)) }
             MiniPlayer(player, onOpen = { shell.open(Tab.Player) }, onGoto = goTo, Modifier.graphicsLayer { alpha = shown.value }.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
