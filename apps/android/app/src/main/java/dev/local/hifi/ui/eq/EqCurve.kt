@@ -160,7 +160,7 @@ fun EqCurve(state: EqualizerState, dim: Boolean, modifier: Modifier = Modifier) 
                     drawNodes(p, cache, colors, nodeDash, dim, drag.index, state.selectedBand, measurer, nodeLabel, readout, s)
                 }
             },
-    )
+    ) { CurveBands(state, Modifier.matchParentSize()) }
 }
 
 /** The colours the canvas draws with, resolved once per composition. */

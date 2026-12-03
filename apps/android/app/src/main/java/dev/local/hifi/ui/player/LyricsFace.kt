@@ -80,6 +80,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import dev.local.hifi.ui.components.groupLabel
 
 /** Whether the app may ask LRCLIB for lyrics a track doesn't carry (the web's `lyricsOnline`): off until switched on. */
 var UiSettings.lyricsOnline: Boolean
@@ -100,7 +101,7 @@ private data class Lookup(val key: String, val state: Phase, val lyrics: Lyrics?
 fun LyricsFace(player: PlayerState, settings: UiSettings, readout: Readout, onOpenSignal: () -> Unit, modifier: Modifier = Modifier) {
     val now = player.now
     Column(modifier) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().groupLabel(LocalStrings.current.t("lyrics.title"))) {
             if (now != null) TrackLyrics(now, player, settings)
         }
         SignalStrip(readout, onOpenSignal, Modifier.padding(top = 14.dp))

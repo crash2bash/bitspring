@@ -79,6 +79,7 @@ import dev.local.hifi.ui.theme.BarlowSemiCondensed
 import dev.local.hifi.ui.theme.LocalTokens
 import dev.local.hifi.ui.theme.Look
 import dev.local.hifi.ui.theme.Type
+import dev.local.hifi.ui.components.groupLabel
 
 /**
  * The Streaming tab (Streaming.svelte on a phone): Qobuz or TIDAL, and for the one signed in to
@@ -169,13 +170,14 @@ private fun Toolbar(state: StreamingState, quality: String) {
         SegmentedRow(
             SERVICES.map { svc ->
                 val on = accounts.find { it.service == svc }?.signedIn == true
-                Segment(svc, (SERVICE_NAME[svc] ?: svc) + if (on) " •" else "")
+                val name = SERVICE_NAME[svc] ?: svc
+                Segment(svc, name + if (on) " •" else "", description = if (on) s.list(name, s.t("stream.signedIn")) else null)
             },
             state.service,
             state::pickService,
         )
         if (!state.signedIn) return@Column
-        ScrollTabs(StreamingState.TABS.map { Segment(it, s.t("stream.$it")) }, state.tab, state::pickTab)
+        ScrollTabs(StreamingState.TABS.map { Segment(it, s.t("stream.$it")) }, state.tab, state::pickTab, Modifier.groupLabel(s.t("stream.section")))
         if (state.tab == "search") {
             val name = SERVICE_NAME[state.service] ?: state.service
             FieldBox(
