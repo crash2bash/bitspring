@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.shell
 
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -144,10 +145,14 @@ private fun GlassCapsule(tabs: List<Tab>, current: Tab, onTab: (Tab) -> Unit, mo
     BoxWithConstraints(modifier.glass(RoundedCornerShape(32.dp)).padding(5.dp)) {
         val at = tabs.indexOf(current)
         val step: Dp = if (vertical) maxHeight / tabs.size else maxWidth / tabs.size
-        val pos by animateDpAsState(step * at.coerceAtLeast(0), spring(dampingRatio = 0.62f, stiffness = 500f), label = "dockPill")
+        // (Read in the offset's lambda, at placement: the slide moves the pane without composing the dock.)
+        val pos = animateDpAsState(step * at.coerceAtLeast(0), spring(dampingRatio = 0.62f, stiffness = 500f), label = "dockPill")
         if (at >= 0) {
             val pane = Modifier.glass(RoundedCornerShape(27.dp), GlassTint.Lit, lift = false)
-            Box(if (vertical) Modifier.offset(y = pos).height(step).fillMaxWidth().then(pane) else Modifier.offset(x = pos).width(step).fillMaxHeight().then(pane))
+            Box(
+                if (vertical) Modifier.offset { IntOffset(0, pos.value.roundToPx()) }.height(step).fillMaxWidth().then(pane)
+                else Modifier.offset { IntOffset(pos.value.roundToPx(), 0) }.width(step).fillMaxHeight().then(pane),
+            )
         }
         val items = @Composable {
             tabs.forEach { tab ->

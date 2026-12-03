@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.components
 
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -131,10 +132,11 @@ private fun <T> GlassSegments(segments: List<Segment<T>>, selected: T, onSelect:
     BoxWithConstraints(modifier.height(height).glass(RoundedCornerShape(height / 2)).padding(4.dp)) {
         val segW = maxWidth / segments.size
         val at = segments.indexOfFirst { it.value == selected }.coerceAtLeast(0)
-        // (offset is laid out from the start edge, so it mirrors by itself in right-to-left)
-        val x by animateDpAsState(segW * at, spring(dampingRatio = 0.62f, stiffness = 500f), label = "pill")
+        // (offset is laid out from the start edge, so it mirrors by itself in right-to-left; read
+        // in its lambda, at placement, so the slide moves the pane without composing the row)
+        val x = animateDpAsState(segW * at, spring(dampingRatio = 0.62f, stiffness = 500f), label = "pill")
         Box(
-            Modifier.offset(x = x).width(segW).fillMaxHeight()
+            Modifier.offset { IntOffset(x.value.roundToPx(), 0) }.width(segW).fillMaxHeight()
                 .glass(RoundedCornerShape((height - 8.dp) / 2), GlassTint.Lit, lift = false),
         )
         Row(Modifier.fillMaxSize().selectableGroup()) {
