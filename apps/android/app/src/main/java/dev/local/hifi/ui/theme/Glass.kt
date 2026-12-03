@@ -52,9 +52,10 @@ val LocalGlassBlur = compositionLocalOf { Build.VERSION.SDK_INT >= Build.VERSION
  * scale): the panes blur the backdrop, which is already a blurred picture of the cover (no
  * detail a smaller copy could lose), so blurring it at a fraction of the screen's resolution
  * looks the same and costs a fraction. [paneBlur] false (debug and benchmark builds only,
- * `--es paneBlur false`): no pane blurs at all, to measure what the blur costs.
+ * `--es paneBlur false`): no pane blurs at all, to measure what the blur costs; [shadows] false
+ * (`--es glassShadows false`): no pane or key casts its shadow, to measure what those cost.
  */
-data class GlassTuning(val paneBlur: Boolean = true, val inputScale: Float = PANE_BLUR_INPUT_SCALE)
+data class GlassTuning(val paneBlur: Boolean = true, val inputScale: Float = PANE_BLUR_INPUT_SCALE, val shadows: Boolean = true)
 
 /** See [GlassTuning.inputScale]: the backdrop is blurred at a quarter of the screen's size. On the
  *  emulator every scale down to 0.1 left the Player, Library and Equalizer screens within 3/255 of
@@ -104,7 +105,7 @@ fun Modifier.glass(shape: Shape, tint: GlassTint = GlassTint.Clear, lift: Boolea
     val tuning = LocalGlassTuning.current
     val scale = if (tuning.inputScale < 1f) HazeInputScale.Fixed(tuning.inputScale) else HazeInputScale.None
     var m = this
-    if (lift && tint != GlassTint.Well) {
+    if (lift && tint != GlassTint.Well && tuning.shadows) {
         // A drop shadow, not the system's elevation shadow: that one is drawn under the whole
         // pane and shows through the glass as a dark blot.
         m = m.dropShadow(shape, Shadow(radius = 28.dp, color = Color.Black.copy(alpha = 0.30f), offset = DpOffset(0.dp, 10.dp)))

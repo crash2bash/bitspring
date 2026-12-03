@@ -342,7 +342,8 @@ class MainActivity : ComponentActivity() {
      * sheet (output|enhancers|none), blur (true|false: the no-blur fallback's fill), paneBlur (true|false:
      * the glass panes' blur on or left out entirely, nothing in its place, to measure its cost),
      * blurScale (0 < s <= 1: the resolution the panes blur the backdrop at, 1 = full; the build's
-     * own is PANE_BLUR_INPUT_SCALE), seek (seconds), paused (true|false),
+     * own is PANE_BLUR_INPUT_SCALE), glassShadows (true|false: the glass panes' and keys' shadows, for
+     * measuring their cost), seek (seconds), paused (true|false),
      * orientation (landscape|portrait|auto: the app's own request, the phone's rotation setting is left alone),
      * album (an album's id, or part of its title or artist: its page opens), playAlbum (the same: it plays,
      * from track number `--ei track n`, 0-based), play (a file's path: the queue is that file),
@@ -406,6 +407,7 @@ class MainActivity : ComponentActivity() {
         x.getString("sheet")?.let { s -> model.shell.sheet = Sheet.entries.find { it.name.equals(s, ignoreCase = true) } }
         x.getString("blur")?.let { blur = it == "true" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }
         x.getString("paneBlur")?.let { glassTuning = glassTuning.copy(paneBlur = it == "true") }
+        x.getString("glassShadows")?.let { glassTuning = glassTuning.copy(shadows = it == "true") }
         x.getString("blurScale")?.toFloatOrNull()?.takeIf { it > 0f && it <= 1f }?.let { glassTuning = glassTuning.copy(inputScale = it) }
         x.getString("orientation")?.let {
             requestedOrientation = when (it) {

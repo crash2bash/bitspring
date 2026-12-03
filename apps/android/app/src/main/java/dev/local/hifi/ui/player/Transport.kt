@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.player
 
+import dev.local.hifi.ui.theme.LocalGlassTuning
 import dev.local.hifi.ui.components.CountCompositions
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateDpAsState
@@ -171,7 +172,7 @@ private fun Modifier.glassPlay(live: LiveColors): Modifier {
                 radius = r + spread,
             )
         }
-        .dropShadow(CircleShape, Shadow(radius = 28.dp, color = Color.Black.copy(alpha = 0.30f), offset = DpOffset(0.dp, 10.dp)))
+        .then(if (LocalGlassTuning.current.shadows) Modifier.dropShadow(CircleShape, Shadow(radius = 28.dp, color = Color.Black.copy(alpha = 0.30f), offset = DpOffset(0.dp, 10.dp))) else Modifier)
         .glass(CircleShape, lift = false, blur = false)
         .drawWithCache {
             val tint = angledGradient(160f, size.width, size.height, 0f to lerp(l, Color.White, 0.25f).copy(alpha = 0.42f), 0.55f to l.copy(alpha = 0.14f), 1f to lerp(l, Color.White, 0.25f).copy(alpha = 0.26f))
