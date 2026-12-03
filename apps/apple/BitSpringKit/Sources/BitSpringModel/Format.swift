@@ -22,6 +22,30 @@ extension Strings {
     public func khz(_ hz: Double) -> String { num(hz / 1000) }
     public func khz(_ hz: Int) -> String { khz(Double(hz)) }
 
+    /// What the output runs at for the loaded track, as the display has it (+page.svelte's
+    /// `liveRate`, which the output's key shows: the device list's own rate is as old as the
+    /// list): "96 kHz", "DSD256". Nil with nothing loaded or during the channel test.
+    public func liveRate(_ now: NowPlaying?, testing: Bool) -> String? {
+        guard let signal = now?.signal, !testing else { return nil }
+        if signal.dop, let dsd = signal.dsdRate { return Format.dsdName(dsd) }
+        if let out = signal.dsdOut { return "DSD\(out)" }
+        return signal.deviceRate > 0 ? "\(khz(signal.deviceRate)) \(t("unit.khz"))" : nil
+    }
+
+    /// The mini player's signal tag (+page.svelte's `mini-sig`): "Bit-perfect, 192 kHz",
+    /// "Processing, DSD128 DoP". `exact`: the DAC gets the file's own samples.
+    public func miniSignal(_ now: NowPlaying, exact: Bool) -> String {
+        let signal = now.signal
+        let rate = if signal.dop, let dsd = signal.dsdRate {
+            "\(Format.dsdName(dsd)) DoP"
+        } else if let out = signal.dsdOut {
+            "DSD\(out) DoP"
+        } else {
+            "\(khz(signal.deviceRate)) \(t("unit.khz"))"
+        }
+        return t(exact ? "signal.bitPerfect" : "signal.processing") + t("list.sep") + rate
+    }
+
     /// A device name as shown: the built-in outputs the phone cores name themselves are translated.
     public func deviceLabel(_ name: String) -> String {
         let keys = ["Speaker": "dev.speaker", "Headphones": "dev.headphones", "Dock": "dev.dock", "Audio output": "dev.output"]

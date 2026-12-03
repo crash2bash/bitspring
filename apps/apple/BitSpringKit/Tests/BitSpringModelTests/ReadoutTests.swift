@@ -126,3 +126,29 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         #expect(a.source.hasPrefix("الملف"))
     }
 }
+
+/// The output's key and the mini player's tag (+page.svelte's `liveRate` and `mini-sig`).
+@Suite struct LiveRateTests {
+    @Test func theRateTheOutputRunsAt() async throws {
+        let (bp, _) = try await sceneState(.bitPerfect)
+        #expect(english.liveRate(bp, testing: false) == "192 kHz")
+        #expect(english.liveRate(bp, testing: true) == nil)
+        #expect(english.liveRate(nil, testing: false) == nil)
+        let (dsd, _) = try await sceneState(.dsd)
+        #expect(english.liveRate(dsd, testing: false) == "DSD128")
+        var encoded = try #require(bp)
+        encoded.signal.dsdOut = 256
+        #expect(english.liveRate(encoded, testing: false) == "DSD256")
+    }
+
+    @Test func theMiniPlayersTag() async throws {
+        let (bp, bpStatus) = try await sceneState(.bitPerfect)
+        let now = try #require(bp)
+        #expect(english.miniSignal(now, exact: SignalState(now: now, status: bpStatus) == .bitPerfect) == "Bit-perfect, 192 kHz")
+        let (dsd, _) = try await sceneState(.dsd)
+        #expect(english.miniSignal(try #require(dsd), exact: true) == "Bit-perfect, DSD128 DoP")
+        let (lossy, lossyStatus) = try await sceneState(.processed)
+        let processed = try #require(lossy)
+        #expect(english.miniSignal(processed, exact: SignalState(now: processed, status: lossyStatus) == .bitPerfect) == "Processing, 192 kHz")
+    }
+}
