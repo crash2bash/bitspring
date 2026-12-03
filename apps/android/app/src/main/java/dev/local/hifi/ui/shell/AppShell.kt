@@ -194,7 +194,7 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // The Streaming tab only where the build has the services (never in store builds).
     val streaming = shell.streaming.status?.available == true
-    val tabs = Tab.entries.filter { it != Tab.Streaming || streaming }
+    val tabs = shownTabs(shell.streaming.status)
     LaunchedEffect(shell.streaming.status) { if (shell.streaming.status != null && !streaming) shell.leaveStreaming() }
     // Back from another tab goes to the player first, then leaves the app.
     BackHandler(enabled = shell.tab != Tab.Player) { shell.open(Tab.Player) }

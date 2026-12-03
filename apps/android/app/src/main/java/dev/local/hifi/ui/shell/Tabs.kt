@@ -6,6 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import dev.local.hifi.R
+import dev.local.hifi.core.StreamingStatus
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.filter
@@ -25,6 +26,13 @@ enum class Tab(val id: String, val label: String, @DrawableRes val icon: Int, @D
         fun of(id: String?): Tab? = entries.find { it.id == id }
     }
 }
+
+/**
+ * The tabs shown: Streaming only once the core has said this build has the services
+ * (`streaming_status().available`; false in the Google Play build, as in every build without
+ * the `streaming` feature), never by the build's flavor.
+ */
+fun shownTabs(streaming: StreamingStatus?): List<Tab> = Tab.entries.filter { it != Tab.Streaming || streaming?.available == true }
 
 /** A tap on the tab that is already open: that screen goes back to its start (out of an album, up to the top). */
 class TabEvents {

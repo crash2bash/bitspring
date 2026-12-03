@@ -1,17 +1,28 @@
 package dev.local.hifi
 
+import dev.local.hifi.core.Backend
+import dev.local.hifi.core.BackendError
+import dev.local.hifi.core.BackendEvent
 import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.SearchResult
 import dev.local.hifi.core.STrack
 import dev.local.hifi.core.StreamingStatus
+import dev.local.hifi.core.Updates
 import dev.local.hifi.core.entry
 import dev.local.hifi.core.isSignInRedirect
 import dev.local.hifi.core.plainNotes
+import dev.local.hifi.core.signedIn
 import dev.local.hifi.core.toLib
 import dev.local.hifi.ui.shell.FloatingNotice
+import dev.local.hifi.ui.shell.Tab
 import dev.local.hifi.ui.shell.pickNotice
+import dev.local.hifi.ui.shell.shownTabs
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -77,5 +88,46 @@ class NoticesAndStreamingTest {
         assertEquals(0, lib.sampleRate)
         assertEquals("USX", t.entry().isrc)
         assertEquals("FLAC", STrack(uri = "u", title = "t", rate = 44_100).toLib().format)
+    }
+
+    /** A stand-in core that answers [answers] and rejects anything else. */
+    private fun core(answers: Map<String, String>) = PlayerApi(object : Backend {
+        override suspend fun invoke(command: String, argsJson: String): String =
+            answers[command] ?: throw BackendError("""{"code":"other","message":"not asked for: $command"}""")
+        override val events = emptyFlow<BackendEvent>()
+    })
+
+    /** Whatever the screens show of streaming and updates comes from the core's answers, as the
+     *  store flavors' cores give them (stream_off.rs and update_off.rs, word for word): no
+     *  Streaming tab, no update row or notice, without the screens knowing the flavor. */
+    @Test
+    fun theStoreBuildsShowNoStreamingAndNoUpdates() = runBlocking {
+        assertEquals(listOf(Tab.Player, Tab.Library, Tab.Equalizer, Tab.Queue), shownTabs(null))
+        val play = core(
+            mapOf(
+                "streaming_status" to """{"available":false,"accounts":[],"quality":"max"}""",
+                "update_check" to """{"enabled":false,"current":"0.26.1","update":null}""",
+            ),
+        )
+        val status = play.streamingStatus()
+        assertEquals(listOf(Tab.Player, Tab.Library, Tab.Equalizer, Tab.Queue), shownTabs(status))
+        assertEquals(emptyList<String>(), status.signedIn())
+        val updates = coroutineScope { Updates(play, this).also { it.check(manual = true) } }
+        assertFalse(updates.enabled)
+        assertNull(updates.update)
+        assertFalse(updates.noticeShown)
+        assertEquals("0.26.1", updates.current)
+
+        // The website build's core: the tab, and the updates with a newer version found.
+        val site = core(
+            mapOf(
+                "streaming_status" to """{"available":true,"accounts":[{"service":"qobuz","signedIn":false},{"service":"tidal","signedIn":false}],"quality":"max"}""",
+                "update_check" to """{"enabled":true,"current":"0.26.1","update":{"version":"0.27.0","notes":null,"date":null}}""",
+            ),
+        )
+        assertEquals(Tab.entries.toList(), shownTabs(site.streamingStatus()))
+        val siteUpdates = coroutineScope { Updates(site, this).also { it.check(manual = true) } }
+        assertTrue(siteUpdates.enabled)
+        assertTrue(siteUpdates.noticeShown)
     }
 }
