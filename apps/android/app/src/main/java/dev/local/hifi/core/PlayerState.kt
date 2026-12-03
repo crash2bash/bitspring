@@ -8,11 +8,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonObject
@@ -42,7 +44,8 @@ class PlayerState(
     private val scope: CoroutineScope,
     val marks: MarksStore,
     val labels: Labels,
-    /** Whether the app may open output uid's USB DAC (null: no USB DAC), as Android says. */
+    /** Whether the app may open output uid's USB DAC (null: no USB DAC), as Android says. A
+     *  call to the system: made off the main thread ([recheckUsbAccess]). */
     private val usbAccess: (String) -> Boolean? = { null },
 ) {
     var status by mutableStateOf(Status())
@@ -123,19 +126,46 @@ class PlayerState(
     var usbNoAccess by mutableStateOf<String?>(null)
         private set
 
+    /** Android's answer about the DAC of output [usbAnswerFor] (null: no USB DAC there). */
+    private var usbAnswer: Boolean? = null
+    private var usbAnswerFor = ""
+    private var usbAsking: Job? = null
+
+    /** [usbNoAccess] from what is known: cheap, so it follows every poll (what plays may have
+     *  gone through our driver meanwhile); Android itself is asked only by [recheckUsbAccess]. */
     private fun checkUsbAccess() {
         val d = devices.find { it.uid == selected }
         val throughAndroid = now?.signal?.exclusive != true
-        usbNoAccess = d?.takeIf { it.transport == "Usb" && exclusive && throughAndroid && usbAccess(it.uid) == false }?.name
+        val refused = usbAnswerFor == selected && usbAnswer == false
+        usbNoAccess = d?.takeIf { it.transport == "Usb" && exclusive && throughAndroid && refused }?.name
+    }
+
+    /**
+     * Ask Android again whether the app may open the picked output's DAC, off the main thread
+     * (UsbManager is a call to the system), only when the answer can have changed: the device
+     * list was read again, a USB device came or went, the app came to the front, another output
+     * was picked, or "ask again" was used.
+     */
+    fun recheckUsbAccess() {
+        val uid = selected
+        usbAsking?.cancel()
+        usbAsking = scope.launch {
+            val answer = withContext(Dispatchers.IO) { runCatching { usbAccess(uid) }.getOrNull() }
+            usbAnswer = answer
+            usbAnswerFor = uid
+            checkUsbAccess()
+        }
     }
 
     /** Ask Android for the DAC again: the engine forgets the refusal, and what plays starts
      *  again where it was (as it was, paused or not), which brings up Android's question. With
-     *  nothing playing, the next track asks. */
+     *  nothing playing, the next track asks. Not during the channel test, which is no track of
+     *  the queue's to restart (the queue's track starts after it, and asks then). */
     fun askUsbAgain() {
         scope.launch {
             runCatching { api.usbAskAgain(selected) }
-            if (status.active && q.index >= 0) playIndexNow(q.index, status.position, status.paused)
+            if (status.active && !testing && q.index >= 0) playIndexNow(q.index, status.position, status.paused)
+            recheckUsbAccess()
         }
     }
 
@@ -275,6 +305,8 @@ class PlayerState(
      */
     suspend fun poll() {
         visible = true
+        // (Access to a USB DAC may have been given or taken in the system's settings meanwhile.)
+        recheckUsbAccess()
         pollNow()
         try {
             awaitCancellation()
@@ -538,13 +570,15 @@ class PlayerState(
     suspend fun refreshDevices(search: Boolean = isNetworkUid(selected)) {
         try {
             devices = api.listDevices(search)
-            // (The picked output's settings key may only be known now: DoP goes by it.)
-            dopChanged()
-            checkUsbAccess()
             // A network player answers a few seconds after start-up: don't give up on it.
             if (devices.none { it.uid == selected } && !isNetworkUid(selected)) {
                 selectOutput((devices.find { it.isDefault } ?: devices.firstOrNull())?.uid ?: "")
             }
+            // (The picked output's settings key may only be known now: DoP goes by it.) After
+            // the output is settled: a DAC unplugged while it played DSD over DoP must not have
+            // its track restarted on the uid that is gone (selectOutput moved the track on).
+            dopChanged()
+            recheckUsbAccess()
             adoptLegacyDsp()
             // Settings kept for an output take its name as the list has it now (they may have
             // been stored while it was away, or it was renamed).
@@ -608,7 +642,7 @@ class PlayerState(
         selected = uid
         outputChanged()
         dopChanged()
-        checkUsbAccess()
+        recheckUsbAccess()
     }
 
     private var lastOutput = "$selected|$exclusive"

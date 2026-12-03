@@ -407,6 +407,7 @@ class MainActivity : ComponentActivity() {
                 "granted" -> true
                 else -> null
             }
+            player.recheckUsbAccess()
         }
         x.getString("output")?.let { q ->
             lifecycleScope.launch {

@@ -1,6 +1,12 @@
 package dev.local.hifi
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import dev.local.hifi.core.AlbumChecks
 import dev.local.hifi.core.Backend
 import dev.local.hifi.core.CrashReports
@@ -45,6 +51,7 @@ class AppCore(app: App, val backend: Backend) {
     init {
         if (backend is FakeBackend) player.adoptQueue(backend.sampleQueue, 0)
         player.load()
+        watchUsb(app)
         crashes.load()
         // (The stand-in has no updates to look for.)
         if (backend !is FakeBackend) updates.start()
@@ -56,6 +63,20 @@ class AppCore(app: App, val backend: Backend) {
     suspend fun whileVisible() = coroutineScope {
         launch { player.poll() }
         launch { library.whileVisible() }
+    }
+
+    /** A USB device came or went: whether the app may open the picked output's DAC is asked
+     *  again (the player asks Android only when the answer can have changed). */
+    private fun watchUsb(app: App) {
+        val filter = IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) = player.recheckUsbAccess()
+        }
+        // (System broadcasts reach a receiver that isn't exported; this one runs on the main thread.)
+        runCatching { ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }
     }
 
     /** Debug builds: the first answers from the core, in logcat (`adb logcat -s BitSpring`). */
