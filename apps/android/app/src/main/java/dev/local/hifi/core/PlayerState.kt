@@ -666,9 +666,7 @@ class PlayerState(
 
     // ---- processing --------------------------------------------------------------------------
 
-    private fun loadDspByDevice(): Map<String, DspEntry> = runCatching {
-        settings["dspByDevice"]?.let { PlayerApi.json.decodeFromJsonElement(DSP_BY_DEVICE, it) }
-    }.getOrNull() ?: emptyMap()
+    private fun loadDspByDevice(): Map<String, DspEntry> = decodeDspByDevice(settings["dspByDevice"])
 
     private fun saveDsp(next: Map<String, DspEntry>) {
         dspByDevice = next

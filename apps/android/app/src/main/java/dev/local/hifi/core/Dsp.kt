@@ -1,6 +1,8 @@
 package dev.local.hifi.core
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 /**
  * An output's sound processing, as api.ts's `DspSettings` and as the web UI keeps it under
@@ -56,3 +58,17 @@ data class DsdStepped(val dsdOut: Int?, val order: Int?, val kind: String)
 /** An output's own volume (api.ts `OutputVolume`): 0…100; "device" | "software" | "fixed". */
 @Serializable
 data class OutputVolume(val level: Int, val kind: String)
+
+/**
+ * The stored `dspByDevice` (settings key → its output's processing), read entry by entry: an
+ * entry this version can't read (damaged, or from a newer version) is left out, not the lot,
+ * so one bad entry doesn't cost every other output its settings. Anything but an object: none.
+ */
+fun decodeDspByDevice(stored: JsonElement?): Map<String, DspEntry> {
+    val o = stored as? JsonObject ?: return emptyMap()
+    val out = LinkedHashMap<String, DspEntry>()
+    for ((key, e) in o) {
+        runCatching { PlayerApi.json.decodeFromJsonElement(DspEntry.serializer(), e) }.getOrNull()?.let { out[key] = it }
+    }
+    return out
+}

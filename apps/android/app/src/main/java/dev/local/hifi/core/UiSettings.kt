@@ -14,7 +14,10 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
+import android.util.Log
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 
 /**
  * The UI's own settings, kept in one JSON object in `ui-settings.json`. The keys and values are
@@ -28,15 +31,19 @@ class UiSettings(private val file: File) {
     private val writes = Channel<JsonObject>(Channel.CONFLATED)
 
     init {
-        runCatching { PlayerApi.json.parseToJsonElement(file.readText()).jsonObject }
-            .getOrNull()
-            ?.let { values.putAll(it) }
+        load(file) { Log.w(TAG, it) }?.let { values.putAll(it) }
         scope.launch {
             for (snapshot in writes) {
-                // A whole new file, then a rename: a crash mid-write leaves the old one whole.
-                val tmp = File(file.parentFile, file.name + ".tmp")
-                tmp.writeText(snapshot.toString())
-                tmp.renameTo(file)
+                try {
+                    // A whole new file, then a rename: a crash mid-write leaves the old one whole.
+                    val tmp = File(file.parentFile, file.name + ".tmp")
+                    tmp.writeText(snapshot.toString())
+                    if (!tmp.renameTo(file)) throw IOException("can't rename ${tmp.name} to ${file.name}")
+                } catch (e: Exception) {
+                    // (Storage full, say.) The settings stay as they are in memory, and every
+                    // change sends them whole: the next one tries the file again.
+                    Log.w(TAG, "settings not saved: $e")
+                }
             }
         }
     }
@@ -71,6 +78,35 @@ class UiSettings(private val file: File) {
 
     companion object {
         const val FILE_NAME = "ui-settings.json"
+        private const val TAG = "BitSpring"
+
+        /**
+         * The settings [file] holds; null when there is none yet. A file that can't be read as a
+         * JSON object (damaged, or written by a newer version before a downgrade) is moved aside
+         * to `<name>.bad-<unix time>` first, as the Rust stores do (crates/engine/src/store.rs):
+         * started on empty, the next save would otherwise overwrite every setting the user had.
+         */
+        fun load(file: File, nowSecs: Long = System.currentTimeMillis() / 1000, warn: (String) -> Unit = {}): JsonObject? {
+            val text = try {
+                file.readText()
+            } catch (_: FileNotFoundException) {
+                if (!file.exists()) return null
+                setAside(file, nowSecs, "can't read", warn)
+                return null
+            } catch (e: IOException) {
+                setAside(file, nowSecs, "can't read ($e)", warn)
+                return null
+            }
+            return runCatching { PlayerApi.json.parseToJsonElement(text).jsonObject }.getOrElse {
+                setAside(file, nowSecs, "can't parse ($it)", warn)
+                null
+            }
+        }
+
+        private fun setAside(file: File, nowSecs: Long, why: String, warn: (String) -> Unit) {
+            val to = File(file.parentFile, "${file.name}.bad-$nowSecs")
+            warn(if (file.renameTo(to)) "${file.name}: $why, kept as ${to.name}" else "${file.name}: $why, and can't move it aside")
+        }
     }
 }
 
