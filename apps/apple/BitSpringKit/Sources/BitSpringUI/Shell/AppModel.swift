@@ -156,11 +156,14 @@ public final class AppModel {
 
     /// The app on the stand-in core, in `scene`, with settings in memory only (`-demo`, previews).
     public static func demo(_ scene: DemoScene, settings: [String: JSONValue] = [:], version: String = "0.0.0", platform: Platform = .current) -> AppModel {
-        let backend = FakeBackend(scene: scene, platform: platform)
+        let options = demoOptions(scene, platform: platform)
+        let backend = FakeBackend(scene: scene, platform: platform, options: options)
+        var own = scene.uiSettings(platform: platform)
+        if options.content == .design, let dsp = designProcessing(upsampling: scene == .processed) { own["dspByDevice"] = dsp }
         let model = AppModel(
             backend: backend,
             // The scene's processing, under what the caller gave.
-            settings: UiSettings(values: settings.merging(scene.uiSettings(platform: platform)) { given, _ in given }),
+            settings: UiSettings(values: settings.merging(own) { given, _ in given }),
             dictionaries: Dictionaries.locate(),
             version: version,
             demo: scene,
@@ -172,6 +175,41 @@ public final class AppModel {
         model.prepareLibraryScene(scene, library: backend.library)
         model.prepareCheckScene(scene, library: backend.library)
         return model
+    }
+
+    /// The Mac design's processing on the Q7: nothing (its Enhancers say "off": not even the
+    /// clipping protection for lossy files), or upsampling to 176.4 kHz through the linear-phase
+    /// filter of 64k taps.
+    private static func designProcessing(upsampling: Bool) -> JSONValue? {
+        var dsp = DspSettings()
+        dsp.headroom = false
+        if upsampling {
+            dsp.upsampleKhz = 192
+            dsp.upsampleFilter = "linear"
+            dsp.upsampleTaps = 65536
+        }
+        guard let data = try? JSONEncoder().encode(["usb:fiio-q7": DspEntry(name: "FiiO Q7", settings: dsp)]) else { return nil }
+        return try? JSONDecoder().decode(JSONValue.self, from: data)
+    }
+
+    /// How the demo starts beyond its scene. On the Mac the player's scenes play the content of
+    /// its design mock (design/mock/mac-player.html), so the window compares with it
+    /// (`-demoContent native|web|design` says otherwise: `web` is the web UI's mock backend's
+    /// album). Debug launch arguments for those screenshots:
+    /// `-demoTitle <text>` (the track's title), `-demoPaused YES`, `-demoAt <seconds>`,
+    /// `-demoFrozen YES` (the position stands while playing).
+    static func demoOptions(_ scene: DemoScene, platform: Platform) -> DemoOptions {
+        let d = UserDefaults.standard
+        let mock: [DemoScene] = [.bitPerfect, .processed, .none, .error, .idleError]
+        var options = DemoOptions(content: platform == .mac && mock.contains(scene) ? .design : .native)
+        if let content = d.string(forKey: "demoContent").flatMap(DemoContent.init(rawValue:)) { options.content = content }
+        #if DEBUG
+        options.title = d.string(forKey: "demoTitle")
+        options.paused = d.bool(forKey: "demoPaused")
+        options.position = d.object(forKey: "demoAt") == nil ? nil : d.double(forKey: "demoAt")
+        options.frozen = d.bool(forKey: "demoFrozen")
+        #endif
+        return options
     }
 
     /// The UI language: the one picked in Settings (`language`), else the system's for this app.

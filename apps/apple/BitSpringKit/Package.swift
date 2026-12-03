@@ -41,7 +41,12 @@ let package = Package(
                 .linkedLibrary("iconv"),
             ]
         ),
-        .target(name: "BitSpringModel", dependencies: ["BitSpringCore"]),
+        .target(
+            name: "BitSpringModel",
+            dependencies: ["BitSpringCore"],
+            // The web UI's mock artwork the stand-in's `web` content plays with (FakeBackend).
+            resources: [.copy("Resources/DemoCovers")]
+        ),
         .target(
             name: "BitSpringUI",
             dependencies: ["BitSpringModel"],

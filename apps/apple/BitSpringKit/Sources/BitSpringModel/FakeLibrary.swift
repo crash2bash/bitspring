@@ -60,7 +60,9 @@ public struct FakeLibrary: Sendable {
                 for (i, (title, trackArtist, secs)) in disc.enumerated() {
                     let (format, rate, bits) = spec.formats?[k] ?? (spec.format, spec.rate, spec.bits)
                     let name = spec.discs.count > 1 ? "\(d + 1)-\(String(format: "%02d", i + 1)) \(title)" : "\(String(format: "%02d", i + 1)) \(title)"
-                    let path = spec.paths?[k] ?? "\(folder)/\(name).\(format == "DSF" ? "dsf" : format == "MP3" ? "mp3" : "flac")"
+                    // (The player's paths as far as it has them: the web UI's album has four.)
+                    let given = spec.paths.flatMap { k < $0.count ? $0[k] : nil }
+                    let path = given ?? "\(folder)/\(name).\(format == "DSF" ? "dsf" : format == "MP3" ? "mp3" : "flac")"
                     let lossless = format != "MP3"
                     indices.append(tracks.count)
                     tracks.append(LibTrack(
@@ -88,12 +90,15 @@ public struct FakeLibrary: Sendable {
     /// A dozen albums: the player's demo album, a two-disc one, a compilation, hi-res and CD
     /// ones, an MP3 album, DSD, names in Cyrillic, Japanese and Arabic, a very long title, and
     /// one without artwork. `playerPaths`: the demo album's five files, as the player has them.
-    public static func demo(root: String, playerPaths: [String]) -> FakeLibrary {
+    /// `playerDurations`: their lengths where the player has its own (the Mac's design content).
+    public static func demo(root: String, playerPaths: [String], playerDurations: [Double]? = nil) -> FakeLibrary {
         let t = { (titles: [String]) in titles.enumerated().map { ($0.element, String?.none, Double(180 + ($0.offset * 47) % 220)) } }
         return make([
             Spec(artist: "Halvorsen Quartet", title: "Strings in Winter", year: "2019", genre: "Classical", rate: 192000, bits: 24, format: "FLAC",
                  cover: (0xE6EEFF, 0x172850),
-                 discs: [[("I. Allegro", nil, 251), ("II. Adagio", nil, 438), ("III. Scherzo", nil, 296), ("IV. Finale", nil, 342), ("V. Coda", nil, 205)]],
+                 discs: [[("I. Allegro", nil, 251), ("II. Adagio", nil, 438), ("III. Scherzo", nil, 296), ("IV. Finale", nil, 342), ("V. Coda", nil, 205)].enumerated().map { i, t in
+                     (t.0, t.1, playerDurations.flatMap { i < $0.count ? $0[i] : nil } ?? t.2)
+                 }],
                  paths: playerPaths,
                  formats: [("FLAC", 192000, 24), ("FLAC", 44100, 16), ("MP3", 44100, nil), ("FLAC", 96000, 24), ("DSF", 5_644_800, 1)]),
             Spec(artist: "Ada Kerr", title: "Small Hours", year: "2015", genre: "Jazz", rate: 96000, bits: 24, format: "FLAC",

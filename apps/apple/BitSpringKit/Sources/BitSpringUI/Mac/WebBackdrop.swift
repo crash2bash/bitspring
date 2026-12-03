@@ -1,0 +1,241 @@
+#if os(macOS)
+import BitSpringModel
+import CoreGraphics
+import SwiftUI
+
+/// The Mac window's backdrop (design/mock/mac-player.html's `.ambient`): the design's ground,
+/// the playing album's cover made into one small finished picture (backdrop.ts's, ported below:
+/// its colours muted and blurred) overhanging the window by 12 % a side, and the signal's glow
+/// rising under the record's keys (`::after`: 420 × 220 round `glow`, the signal's colour at
+/// 30 % fading out by 72 %), cross-faded on a new signal in 1.6 s.
+struct WebBackdropLayers: View {
+    let picture: CGImage?
+    let signal: SignalState
+    /// Where the glow stands, in the window (nil: none).
+    var glow: CGPoint?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Web.ground
+                if let picture {
+                    Image(decorative: picture, scale: 1)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                        .frame(width: geo.size.width * 1.24, height: geo.size.height * 1.24)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .transition(.opacity)
+                        .id(ObjectIdentifier(picture))
+                }
+                if let glow, geo.size.width > 0, geo.size.height > 0 {
+                    ForEach([SignalState.bitPerfect, .processed], id: \.self) { tone in
+                        CSSRadial(rx: 420 / geo.size.width, ry: 220 / geo.size.height, cx: glow.x / geo.size.width, cy: glow.y / geo.size.height, stops: [
+                            .init(color: Web.live(tone).opacity(0.3), location: 0),
+                            .init(color: Web.live(tone).opacity(0), location: 0.72),
+                        ])
+                        .opacity(signal == tone ? 1 : 0)
+                    }
+                }
+            }
+        }
+        .animation(reduceMotion ? nil : .timingCurve(0.37, 0, 0.63, 1, duration: 0.64), value: picture.map(ObjectIdentifier.init))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 1.6), value: signal)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+
+/// The glass of the design (the header's keys and tab pills, the signal card's pane, the mini
+/// player): the system's own Liquid Glass in the surface's shape (macOS 26 and later), which
+/// bends and lights the backdrop as the mock can only draw it; before macOS 26 the system's thin
+/// material in the same shape with the design's hairline. `interactive`: a key made of the
+/// glass, which answers the pointer itself. Untinted: the glass carries no colour of the signal.
+struct GlassSurface<S: InsettableShape>: ViewModifier {
+    let shape: S
+    var interactive = false
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            content.glassEffect(interactive ? Glass.regular.interactive() : Glass.regular, in: shape)
+        } else {
+            content
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.strokeBorder(Web.glassEdge, lineWidth: 1))
+        }
+    }
+}
+
+extension View {
+    func glassSurface<S: InsettableShape>(_ shape: S, interactive: Bool = false) -> some View {
+        modifier(GlassSurface(shape: shape, interactive: interactive))
+    }
+}
+
+/// Glass shapes that sit together (the tab pills, the header's keys) sampled and drawn as one,
+/// so they blend where they come close (`GlassEffectContainer`).
+struct GlassTogether<Content: View>: View {
+    var spacing: CGFloat = 14
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if #available(macOS 26, *) {
+            GlassEffectContainer(spacing: spacing) { content }
+        } else {
+            content
+        }
+    }
+}
+
+/// backdrop.ts's picture: the cover shrunk to 160 px, blurred (as far as 64 px of the drawn
+/// cover), muted (saturation 0.6, brightness 0.72) at 85 % over the page's colour and the two
+/// cool lights, then veiled darker over a bright cover. Worked out once per cover and window
+/// size, never per frame.
+enum WebAmbient {
+    static let overscan = 0.12
+    static let blur = 64.0
+    static let size = 160.0
+    static let saturate = 0.6
+    static let brightness = 0.72
+    static let opacity = 0.85
+    static let base: [Double] = [9, 16, 21]
+    /// (x, y, rx, ry, rgb, alpha), bottom first.
+    static let lights: [(Double, Double, Double, Double, [Double], Double)] = [
+        (0.85, 0.9, 0.55, 0.5, [48, 70, 120], 0.32),
+        (0.2, 0.12, 0.5, 0.45, [52, 110, 124], 0.38),
+    ]
+    static let lightEnd = 0.72
+    static let veil: [Double] = [6, 10, 14]
+    /// How much of the web UI's picture the design keeps over its ground (#0b1217), measured
+    /// against design/mock/mac-player.html's backdrop.
+    static let presence = 0.32
+    static let ground: [Double] = [11, 18, 23]
+
+    static func picture(from cover: CGImage, window: CGSize) -> CGImage? {
+        let w = Double(cover.width), h = Double(cover.height)
+        guard w > 0, h > 0, window.width > 0, window.height > 0 else { return nil }
+        let scale = size / max(w, h)
+        let cw = max(1, Int((w * scale).rounded())), ch = max(1, Int((h * scale).rounded()))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: cw, height: ch, bitsPerComponent: 8, bytesPerRow: cw * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(cover, in: CGRect(x: 0, y: 0, width: cw, height: ch))
+        guard let data = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+
+        let winW = Double(window.width), winH = Double(window.height)
+        let boxW = winW * (1 + 2 * overscan), boxH = winH * (1 + 2 * overscan)
+        let drawn = max(boxW / w, boxH / h)
+        let perX = (w / Double(cw)) * drawn, perY = (h / Double(ch)) * drawn
+        let ax = perX / winW, bx = ((boxW - w * drawn) / 2 - winW * overscan) / winW
+        let ay = perY / winH, by = ((boxH - h * drawn) / 2 - winH * overscan) / winH
+        let sigma = (blur / drawn) * scale
+
+        let n = cw * ch
+        var r = [Double](repeating: 0, count: n), g = r, b = r
+        var a = [Double](repeating: 1, count: n)
+        var luminance = 0.0
+        // (The bitmap's first row is the picture's top, as the canvas's.)
+        for i in 0..<n {
+            r[i] = Double(data[i * 4])
+            g[i] = Double(data[i * 4 + 1])
+            b[i] = Double(data[i * 4 + 2])
+            luminance += 0.2126 * linear(data[i * 4]) + 0.7152 * linear(data[i * 4 + 1]) + 0.0722 * linear(data[i * 4 + 2])
+        }
+        let veilAmount = min(0.62, 0.22 + luminance / Double(n) * 0.6)
+        var tmp = [Double](repeating: 0, count: n)
+        for k in 0..<4 {
+            switch k {
+            case 0: gaussian(&r, &tmp, cw, ch, sigma)
+            case 1: gaussian(&g, &tmp, cw, ch, sigma)
+            case 2: gaussian(&b, &tmp, cw, ch, sigma)
+            default: gaussian(&a, &tmp, cw, ch, sigma)
+            }
+        }
+        var out = [UInt8](repeating: 255, count: n * 4)
+        for y in 0..<ch {
+            let v = (Double(y) + 0.5) * ay + by
+            for x in 0..<cw {
+                let i = y * cw + x
+                let u = (Double(x) + 0.5) * ax + bx
+                var under = base
+                for l in lights {
+                    let d = hypot((u - l.0) / l.2, (v - l.1) / l.3) / lightEnd
+                    if d >= 1 { continue }
+                    let la = l.5 * (1 - d)
+                    for c in 0..<3 { under[c] += (l.4[c] - under[c]) * la }
+                }
+                let cover = a[i]
+                let cr = r[i] / cover, cg = g[i] / cover, cb = b[i] / cover
+                let grey = 0.213 * cr + 0.715 * cg + 0.072 * cb
+                let muted = [cr, cg, cb].map { min(255, (grey + ($0 - grey) * saturate) * brightness) }
+                let alpha = cover * opacity
+                for c in 0..<3 {
+                    let over = under[c] + (muted[c] - under[c]) * alpha
+                    let veiled = over + (veil[c] - over) * veilAmount
+                    // The design's backdrop is darker than the web UI's: brought down toward its ground.
+                    let kept = ground[c] + (veiled - ground[c]) * presence
+                    out[i * 4 + c] = UInt8(max(0, min(255, kept.rounded())))
+                }
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(out) as CFData) else { return nil }
+        return CGImage(
+            width: cw, height: ch, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: cw * 4, space: space,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider,
+            decode: nil, shouldInterpolate: true, intent: .defaultIntent
+        )
+    }
+
+    private static func linear(_ v: UInt8) -> Double {
+        let x = Double(v) / 255
+        return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+    }
+
+    /// Widths of three box blurs that together make a Gaussian of `sigma`.
+    private static func boxes(_ sigma: Double) -> [Int] {
+        let ideal = sqrt(4 * sigma * sigma + 1)
+        var lower = Int(ideal.rounded(.down))
+        if lower % 2 == 0 { lower -= 1 }
+        lower = max(1, lower)
+        let l = Double(lower)
+        let m = Int(((12 * sigma * sigma - 3 * l * l - 12 * l - 9) / (-4 * l - 4)).rounded())
+        return (0..<3).map { $0 < m ? lower : lower + 2 }
+    }
+
+    /// One box blur along rows or columns; beyond the edge there is nothing.
+    private static func box(_ src: [Double], _ dst: inout [Double], _ w: Int, _ h: Int, _ width: Int, rows: Bool) {
+        let r = (width - 1) >> 1
+        let n = rows ? w : h
+        let lines = rows ? h : w
+        let step = rows ? 1 : w
+        let lineStep = rows ? w : 1
+        let fw = Double(width)
+        for l in 0..<lines {
+            let at = l * lineStep
+            var sum = 0.0
+            var i = 0
+            while i <= r && i < n {
+                sum += src[at + i * step]
+                i += 1
+            }
+            for i in 0..<n {
+                dst[at + i * step] = sum / fw
+                let add = i + r + 1, drop = i - r
+                if add < n { sum += src[at + add * step] }
+                if drop >= 0 { sum -= src[at + drop * step] }
+            }
+        }
+    }
+
+    private static func gaussian(_ ch: inout [Double], _ tmp: inout [Double], _ w: Int, _ h: Int, _ sigma: Double) {
+        for width in boxes(sigma) {
+            box(ch, &tmp, w, h, width, rows: true)
+            box(tmp, &ch, w, h, width, rows: false)
+        }
+    }
+}
+#endif

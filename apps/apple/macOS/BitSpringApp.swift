@@ -36,11 +36,12 @@ struct BitSpringApp: App {
                 case .failed(let message): StartFailed(message: message)
                 }
             }
-            .frame(minWidth: 860, minHeight: 600)
         }
         .defaultSize(width: 1120, height: 740)
-        .windowResizability(.contentMinSize)
-        .windowToolbarStyle(.unified(showsTitle: false))
+        // (860 × 600 at least: set on the window itself, which its header covers whole.)
+        // The content under a see-through title bar, the traffic lights over its own header (as
+        // the Tauri app's `titleBarStyle: Overlay`): no toolbar.
+        .windowStyle(.hiddenTitleBar)
         .commands {
             if case .ready(let model, _) = started { PlayerCommands(model: model) }
         }

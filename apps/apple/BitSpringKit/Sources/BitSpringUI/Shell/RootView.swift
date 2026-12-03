@@ -31,7 +31,13 @@ public struct RootView: View {
     public var body: some View {
         let strings = model.strings
         let store = model.store
-        Shell()
+        #if os(macOS)
+        // The Mac's own window (the design's), the iPhone's tab view below.
+        let shell = MacShell()
+        #else
+        let shell = Shell()
+        #endif
+        shell
             // The picker, the rule editor, the tag editor and the playlists' panels: from any tab.
             .modifier(LibrarySheets())
             // (A blind test asked for from the processing sheet starts once it has gone.)
@@ -189,6 +195,16 @@ struct TabChrome: ViewModifier {
     @Environment(AppModel.self) private var model
 
     func body(content: Content) -> some View {
+        #if os(macOS)
+        // (The Mac's window draws the header, the mini player, the notices and the backdrop
+        // once, round every page: MacShell.)
+        content
+        #else
+        chrome(content)
+        #endif
+    }
+
+    private func chrome(_ content: Content) -> some View {
         content
             .toolbar { HeaderItems() }
             .safeAreaInset(edge: .bottom, spacing: 0) {

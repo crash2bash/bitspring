@@ -8,10 +8,11 @@ import SwiftUI
 /// back to the system font by itself. System chrome (tab bar, menus, alerts) stays in the
 /// system font.
 public enum BrandFonts {
-    /// The five files in Resources/Fonts, by PostScript name.
+    /// The six files in Resources/Fonts, by PostScript name (Barlow Semi Condensed Regular: the
+    /// web UI's Latin subset, @fontsource's WOFF unpacked).
     static let files = [
         "Barlow-Regular", "Barlow-Medium", "Barlow-SemiBold",
-        "BarlowSemiCondensed-Medium", "BarlowSemiCondensed-SemiBold",
+        "BarlowSemiCondensed-Regular", "BarlowSemiCondensed-Medium", "BarlowSemiCondensed-SemiBold",
     ]
 
     private static let registered: Bool = {

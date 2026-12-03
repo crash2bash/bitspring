@@ -25,12 +25,20 @@ struct LibraryScreen: View {
 
     var body: some View {
         @Bindable var library = model.library
+        #if os(macOS)
+        // (The Mac's frame holds the search and the tools over the pages: MacLibraryFrame.)
+        LibraryPage(route: nil)
+            .navigationDestination(for: LibraryRoute.self) { route in
+                LibraryDestination(route: route)
+            }
+        #else
         LibraryPage(route: nil)
             .navigationDestination(for: LibraryRoute.self) { route in
                 LibraryDestination(route: route)
             }
             .modifier(LibrarySearch(shown: [nil, .loading].contains(LibraryEmptiness(library: library, platform: model.platform))))
             .toolbar { LibraryTools() }
+        #endif
     }
 }
 
@@ -381,7 +389,7 @@ private struct LibraryTools: ToolbarContent {
 
 /// The orders (the albums', or the tracks' over the track list) and the filters (hi-res only,
 /// favourites only), as the web UI's toolbar has them.
-private struct SortMenu: View {
+struct SortMenu: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 

@@ -197,6 +197,45 @@ public enum DemoScene: String, CaseIterable, Sendable {
     }
 }
 
+/// The album the stand-in plays and the output it plays on.
+public enum DemoContent: String, Sendable {
+    /// Its own: "Strings in Winter" (2019) in five formats on a FiiO Q7 (the tests', the iPhone's).
+    case native
+    /// The web UI's mock backend's (mock.ts, mockCovers.ts): "Strings in Winter" (2021), four
+    /// 44.1 kHz / 16-bit FLAC tracks of 4:11 on a "USB DAC" at 44.1 kHz, the mock's artwork and
+    /// meters; processed means its equalizer "Planar headphones" with −0.8 dB of headroom for
+    /// peaks. For comparing the Mac app with screenshots of the web UI on the same content.
+    case web
+    /// The Mac's Now Playing design (apps/apple/design/mock/mac-player.html): the native album on
+    /// the FiiO Q7 as it shows it: "Strings in Winter" (2021), its first four tracks (4:11, 7:18,
+    /// 5:02, 6:40), the mock's artwork; processed means the first track a 44.1 kHz / 16-bit FLAC
+    /// upsampled to 176.4 kHz, linear phase, 64k (the screens send that processing, as the
+    /// `upsampled` scene's), no equalizer.
+    case design
+}
+
+/// How a demo starts, beyond its scene (debug launch arguments, for screenshots).
+public struct DemoOptions: Sendable {
+    public var content: DemoContent
+    /// The playing track's title, in place of its own (a long one).
+    public var title: String?
+    /// Loaded and paused.
+    public var paused: Bool
+    /// Where in the track it starts (seconds).
+    public var position: Double?
+    /// The clock stands: the position stays where it starts while playing (the meters still
+    /// move), so two screenshots show the same time.
+    public var frozen: Bool
+
+    public init(content: DemoContent = .native, title: String? = nil, paused: Bool = false, position: Double? = nil, frozen: Bool = false) {
+        self.content = content
+        self.title = title
+        self.paused = paused
+        self.position = position
+        self.frozen = frozen
+    }
+}
+
 /// A stand-in for the Rust core: one album on a FiiO Q7, with a clock that runs and meters that
 /// move, and a library of a dozen albums around it, in one of the ``DemoScene``s. It answers the
 /// commands the player and library screens use, as the core does (api.ts's shapes), and plays
@@ -286,16 +325,26 @@ public final class FakeBackend: Backend {
     /// Where the queue starts (the scene's track).
     public let startIndex: Int
     public let scene: DemoScene
+    private let options: DemoOptions
+    /// The player's album's artwork, as the core hands it over.
+    private let albumCover: String?
+    /// When the stand-in started: the web content's meters go by it.
+    private let born = ContinuousClock.now
 
     /// `library`: the library to stand in with (a big one for timing); the demo's dozen albums
     /// when left out.
-    public init(scene: DemoScene = .bitPerfect, platform: Platform = .current, library: FakeLibrary? = nil) {
+    public init(scene: DemoScene = .bitPerfect, platform: Platform = .current, library: FakeLibrary? = nil, options: DemoOptions = DemoOptions()) {
         self.scene = scene
         self.platform = platform
+        self.options = options
+        let web = options.content == .web
+        let design = options.content == .design
+        albumCover = web ? Self.webCover : design ? Self.designCover : Self.coverDataURL
+        // (Its uid and key stay the Q7's whatever it is called: the scenes' settings are kept by them.)
         let q7 = Device(
-            uid: "usb:fiio-q7", key: "usb:fiio-q7", name: "FiiO Q7", transport: "Usb", channels: 2,
+            uid: "usb:fiio-q7", key: "usb:fiio-q7", name: web ? "USB DAC" : "FiiO Q7", transport: "Usb", channels: 2,
             rates: [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000],
-            nominalRate: 192000, isDefault: true, bitPerfectCapable: true, maxDop: 256
+            nominalRate: web ? 44100 : 192000, isDefault: true, bitPerfectCapable: true, maxDop: 256
         )
         let builtIn = platform == .mac
             ? Device(uid: "builtin:speakers", key: "builtin:speakers", name: "MacBook Pro Speakers", transport: "BuiltIn", channels: 2, rates: [44100, 48000, 88200, 96000], nominalRate: 48000, isDefault: false, bitPerfectCapable: true)
@@ -335,19 +384,43 @@ public final class FakeBackend: Backend {
         let root = platform == .mac ? "/Users/listener/Music" : "/var/mobile/Documents"
         libraryRoot = root
         let folder = "\(root)/Halvorsen Quartet/Strings in Winter"
-        tracks = [
-            Track(path: "\(folder)/01 I. Allegro.flac", title: "I. Allegro", duration: 251, signal: direct),
-            Track(path: "\(folder)/02 II. Adagio.flac", title: "II. Adagio", duration: 438, signal: processed),
-            Track(path: "\(folder)/03 III. Scherzo.mp3", title: "III. Scherzo", duration: 296, signal: lossy),
-            Track(path: "\(folder)/04 IV. Finale.flac", title: "IV. Finale", duration: 342, signal: finale),
-            Track(path: "\(folder)/05 V. Coda.dsf", title: "V. Coda", duration: 205, signal: dsd),
-        ]
+        if web {
+            // mock.ts's: every track 4:11, its PCM read as 44.1 kHz / 16-bit, untouched.
+            var cd = direct
+            cd.sourceRate = 44100
+            cd.sourceBits = 16
+            cd.deviceRate = 44100
+            tracks = ["I. Allegro", "II. Adagio", "III. Scherzo", "IV. Finale"].enumerated().map { i, title in
+                Track(path: "\(folder)/0\(i + 1) \(title).flac", title: i == 0 ? options.title ?? title : title, duration: 251, signal: cd, year: "2021")
+            }
+        } else if design {
+            var first = direct
+            if scene == .processed {
+                first.sourceRate = 44100
+                first.sourceBits = 16
+                first.deviceRate = 44100
+            }
+            tracks = [
+                Track(path: "\(folder)/01 I. Allegro.flac", title: options.title ?? "I. Allegro", duration: 251, signal: first, year: "2021"),
+                Track(path: "\(folder)/02 II. Adagio.flac", title: "II. Adagio", duration: 438, signal: processed, year: "2021"),
+                Track(path: "\(folder)/03 III. Scherzo.mp3", title: "III. Scherzo", duration: 302, signal: lossy, year: "2021"),
+                Track(path: "\(folder)/04 IV. Finale.flac", title: "IV. Finale", duration: 400, signal: finale, year: "2021"),
+            ]
+        } else {
+            tracks = [
+                Track(path: "\(folder)/01 I. Allegro.flac", title: "I. Allegro", duration: 251, signal: direct),
+                Track(path: "\(folder)/02 II. Adagio.flac", title: "II. Adagio", duration: 438, signal: processed),
+                Track(path: "\(folder)/03 III. Scherzo.mp3", title: "III. Scherzo", duration: 296, signal: lossy),
+                Track(path: "\(folder)/04 IV. Finale.flac", title: "IV. Finale", duration: 342, signal: finale),
+                Track(path: "\(folder)/05 V. Coda.dsf", title: "V. Coda", duration: 205, signal: dsd),
+            ]
+        }
         let paths = tracks.map(\.path)
 
         // The library: the player's album among a dozen; none at all in the empty scene; half of
         // it found so far mid-scan. A phone's library is its app folder, always there; a Mac's
         // starts with none chosen.
-        let all = library ?? FakeLibrary.demo(root: root, playerPaths: paths)
+        let all = library ?? FakeLibrary.demo(root: root, playerPaths: paths, playerDurations: tracks.map(\.duration))
         var status = LibraryStatus(folders: [all.root], fixed: platform == .iPhone ? [all.root] : [], revision: 1)
         if scene == .libraryEmpty && platform == .mac { status.folders = [] }
         if scene == .scanning { status.scanning = [57, 140] }
@@ -358,7 +431,7 @@ public final class FakeBackend: Backend {
         Self.reshelve(&shelf)
 
         var s = State(queue: paths, shelf: shelf, streaming: FakeStreaming(scene: scene))
-        let start: Int
+        var start: Int
         switch scene {
         case .bitPerfect, .error, .scanning, .crash, .remote, .headphones, .eq, .eqProfile, .eqBypass, .eqEdit, .eqPick, .eqImport,
              .playlists, .smartEdit, .pick, .lyrics, .tags, .tagsOne, .quality, .qualityGenuine, .qualityUpsampled, .qualityLossy,
@@ -372,12 +445,17 @@ public final class FakeBackend: Backend {
         case .dsd: start = 4
         case .none, .libraryEmpty, .idleError: start = 0
         }
+        // The web UI's mock plays its first track in both of its states, bit-perfect and processed
+        // (its equalizer on); the other scenes' tracks, as far as its four go.
+        if web || design { start = scene == .processed ? 0 : min(start, tracks.count - 1) }
         let idle = scene == .none || scene == .libraryEmpty || scene == .idleError
         if !idle {
             s.index = start
             s.position = [0: 74.0, 1: 95.0, 2: 40.0, 4: 31.0][start] ?? 0
             // The words a little way in: a line lit, some sung, the rest to come.
             if scene == .lyrics { s.position = 52 }
+            if let at = options.position { s.position = at }
+            if options.paused { s.paused = true }
         }
         if scene == .error {
             s.paused = true
@@ -400,7 +478,7 @@ public final class FakeBackend: Backend {
             s.position = 128
         }
         if !idle && scene != .advance {
-            s.now = Self.nowPlaying(streamQueue.isEmpty ? tracks[start] : Self.streamTrack(streamQueue[start], tracks[0].signal), device: outputs[0], rev: s.rev, cover: streamQueue.isEmpty ? Self.coverDataURL : streamQueue[start].cover)
+            s.now = Self.nowPlaying(streamQueue.isEmpty ? tracks[start] : Self.streamTrack(streamQueue[start], tracks[0].signal), device: outputs[0], rev: s.rev, cover: streamQueue.isEmpty ? albumCover : streamQueue[start].cover)
         }
         // The upsampled and DSD scenes play the album's 44.1 kHz FLAC as it is, before the screens
         // send its processing (the Adagio's own upsampling and EQ are the `processed` scene's).
@@ -429,9 +507,13 @@ public final class FakeBackend: Backend {
             s.crash = Self.demoCrash(platform)
         }
         s.eq = FakeEq(state: Self.demoEq(scene, q7: q7.key))
+        // The mock's own preset.
+        if web && scene == .processed, !s.eq.state.presets.isEmpty { s.eq.state.presets[0].preset.name = "Planar headphones" }
+        // The design's processing is the upsampling alone.
+        if design && scene == .processed { s.eq = FakeEq(state: EqState(perDevice: true)) }
         if scene != .libraryEmpty { s.playlists = FakePlaylists(demo: all) }
         if var now = s.now {
-            now.signal = Self.withEq(now.signal, s.eq.state, key: outputs[0].key)
+            now.signal = Self.withEq(now.signal, s.eq.state, key: outputs[0].key, web: web)
             s.now = now
             s.eq.state.playingOn = outputs[0].key
             s.eq.state.effectiveId = s.eq.state.playingId(on: outputs[0].key)
@@ -631,7 +713,7 @@ public final class FakeBackend: Backend {
     }
 
     private func position(_ s: State) -> Double {
-        guard !s.paused, s.now != nil || s.checks.abx != nil else { return s.position }
+        guard !s.paused, !options.frozen, s.now != nil || s.checks.abx != nil else { return s.position }
         let d = s.since.duration(to: .now)
         return s.position + Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
     }
@@ -686,9 +768,9 @@ public final class FakeBackend: Backend {
         // A library album's own artwork, else the demo album's.
         let id = s.shelf.all.tracks.first { $0.path == t.path }?.albumId
         let cover = s.streaming.track(t.path).map { $0.cover } ?? id.map { s.shelf.all.coverFile($0).map { URL(filePath: $0).absoluteString } } ?? Self.coverDataURL
-        s.now = Self.nowPlaying(t, device: devices[0], rev: s.rev, cover: tracks.contains { $0.path == t.path } ? Self.coverDataURL : cover)
+        s.now = Self.nowPlaying(t, device: devices[0], rev: s.rev, cover: tracks.contains { $0.path == t.path } ? albumCover : cover)
         if let dsp = s.dsp[devices[0].uid] { s.now!.signal = processed(t.signal, dsp) }
-        s.now!.signal = Self.withEq(s.now!.signal, s.eq.state, key: devices[0].key)
+        s.now!.signal = Self.withEq(s.now!.signal, s.eq.state, key: devices[0].key, web: options.content == .web)
         s.paused = paused
         s.error = nil
         s.advanceError = nil
@@ -743,6 +825,13 @@ public final class FakeBackend: Backend {
     /// Something like a string quartet: a slow swell with quicker bow strokes on top.
     private func meter(_ s: inout State) -> [Double] {
         guard s.now != nil, !s.paused else { return [-200, -200] }
+        if options.content == .web {
+            // mock.ts's: a swell with a quicker wobble, on the wall clock.
+            let d = born.duration(to: .now)
+            let t = Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
+            let base = -14 + 6 * sin(t * 1.3) + 4 * sin(t * 7.1)
+            return [base + 2 * sin(t * 13), base - 2 + 2 * cos(t * 11)]
+        }
         let t = position(s)
         let swell = -17 + 6 * sin(t * 2 * .pi / 9)
         return (0..<2).map { c in
@@ -858,7 +947,7 @@ public final class FakeBackend: Backend {
             var answer = DspResult(signal: nil, convolution: nil)
             if uid == devices[0].uid, var now = s.now, s.index != nil {
                 let base = track(now.path, s).signal
-                now.signal = Self.withEq(processed(Self.sceneBase(base, scene: scene, path: now.path, tracks: tracks), settings), s.eq.state, key: devices[0].key)
+                now.signal = Self.withEq(processed(Self.sceneBase(base, scene: scene, path: now.path, tracks: tracks), settings), s.eq.state, key: devices[0].key, web: options.content == .web)
                 s.now = now
                 answer.signal = now.signal
                 s.filterStep = nil
@@ -1301,6 +1390,13 @@ public final class FakeBackend: Backend {
         return out.map { ExpandedFile(path: $0) }
     }
 
+    /// The web UI's mock artwork of "Strings in Winter" (mockCovers.ts's `stringsInWinter`, drawn
+    /// once into Resources/DemoCovers), as a file URL.
+    static let webCover: String? = Bundle.module.url(forResource: "strings-in-winter", withExtension: "jpg", subdirectory: "DemoCovers")?.absoluteString
+
+    /// The artwork of the Mac's design mock (mac-player.html's cover), as a file URL.
+    static let designCover: String? = Bundle.module.url(forResource: "strings-in-winter-design", withExtension: "jpg", subdirectory: "DemoCovers")?.absoluteString
+
     /// The album's artwork: a pale light low in a deep blue square (player-looks.html's
     /// radial-gradient), as a `data:` URL, the way the core hands a track's own artwork over.
     static let coverDataURL: String? = {
@@ -1442,12 +1538,22 @@ extension FakeBackend {
 
 extension FakeBackend {
     /// `signal` with the EQ that plays on output `key` (the output the stand-in plays on).
-    fileprivate static func withEq(_ signal: Signal, _ eq: EqState, key: String) -> Signal {
+    /// `web`: as the web UI's mock, an EQ playing takes the peak headroom with it (−0.8 dB).
+    fileprivate static func withEq(_ signal: Signal, _ eq: EqState, key: String, web: Bool = false) -> Signal {
         var sig = signal
         let p = eq.preset(eq.playingId(on: key))
         sig.eq = p?.name
         sig.eqLinear = p?.preset.phase == .linear
         if p != nil { sig.bitPerfect = false }
+        if web && p != nil && sig.levelBasis == nil {
+            sig.levelDb = -0.8
+            sig.levelBasis = "peak"
+            sig.levelLimited = true
+        } else if web && p == nil && sig.levelBasis == "peak" {
+            sig.levelDb = nil
+            sig.levelBasis = nil
+            sig.levelLimited = false
+        }
         return sig
     }
 
@@ -1460,8 +1566,8 @@ extension FakeBackend {
             var base = track(now.path, s).signal
             base = Self.sceneBase(base, scene: scene, path: now.path, tracks: tracks)
             if let dsp = s.dsp[devices[0].uid] { base = processed(base, dsp) }
-            let next = Self.withEq(base, s.eq.state, key: key)
-            if next.eq != now.signal.eq || next.eqLinear != now.signal.eqLinear {
+            let next = Self.withEq(base, s.eq.state, key: key, web: options.content == .web)
+            if next.eq != now.signal.eq || next.eqLinear != now.signal.eqLinear || next.levelDb != now.signal.levelDb {
                 now.signal = next
                 s.now = now
                 signal = next
