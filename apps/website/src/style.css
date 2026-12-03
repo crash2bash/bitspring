@@ -1406,6 +1406,7 @@ main,
   color: var(--porcelain);
 }
 
+.rel-platforms,
 .rel-was {
   color: var(--mist-dim);
   font-family: var(--font);
