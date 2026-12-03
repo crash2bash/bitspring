@@ -47,6 +47,9 @@ import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.khz
 import dev.local.hifi.ui.settings.SwitchRow
 import dev.local.hifi.ui.player.UsbNoAccessNotice
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import dev.local.hifi.core.deviceLabel
@@ -97,10 +100,14 @@ fun AppSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
 fun OutputSheetContent(player: PlayerState, onPicked: () -> Unit) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
-    LaunchedEffect(Unit) {
-        while (true) {
-            player.refreshDevices(search = true)
-            delay(3000)
+    // Only while the app is in sight: a phone locked with the sheet open stops searching the network.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                player.refreshDevices(search = true)
+                delay(3000)
+            }
         }
     }
     val selected = player.selected
@@ -194,11 +201,15 @@ private fun OutputVolumeRow(player: PlayerState, device: Device) {
     val c = LocalTokens.current.colors
     var volume by remember(device.uid) { mutableStateOf<OutputVolume?>(null) }
     var lastInput by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(device.uid) {
-        while (true) {
-            if (SystemClock.uptimeMillis() - lastInput >= 1500) volume = runCatching { player.outputVolume(device.uid) }.getOrNull()
-            if (device.network) break
-            delay(1000)
+    // (In sight only, as the device search above.)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(device.uid, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                if (SystemClock.uptimeMillis() - lastInput >= 1500) volume = runCatching { player.outputVolume(device.uid) }.getOrNull()
+                if (device.network) break
+                delay(1000)
+            }
         }
     }
     val v = volume ?: return

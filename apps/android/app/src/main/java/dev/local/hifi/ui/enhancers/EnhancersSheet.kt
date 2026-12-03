@@ -72,6 +72,9 @@ import androidx.compose.ui.graphics.Color
 import dev.local.hifi.ui.theme.Type
 import dev.local.hifi.ui.theme.toneColor
 import dev.local.hifi.ui.theme.toneDot
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -290,11 +293,15 @@ private fun Levelling(player: PlayerState, settings: DspSettings, set: (DspSetti
     var loudness by remember { mutableStateOf<LoudnessStatus?>(null) }
     var confirmTags by remember { mutableStateOf(false) }
     val on = settings.level != null
-    LaunchedEffect(on) {
+    // Only while the app is in sight (a locked phone with the sheet open asks nothing).
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(on, lifecycle) {
         if (!on) return@LaunchedEffect
-        while (true) {
-            loudness = runCatching { player.loudnessStatus() }.getOrNull()
-            delay(loudnessPollMs(loudness))
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                loudness = runCatching { player.loudnessStatus() }.getOrNull()
+                delay(loudnessPollMs(loudness))
+            }
         }
     }
     // A start or a stop, then the state it left at once.
