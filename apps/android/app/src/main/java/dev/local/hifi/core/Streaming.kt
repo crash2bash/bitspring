@@ -90,3 +90,18 @@ fun STrack.label() = LibTrack(path = uri, title = title, artist = artist, albumA
  */
 fun isSignInRedirect(url: String?, redirect: String): Boolean =
     url != null && redirect.isNotEmpty() && url.startsWith(redirect) && (redirect.startsWith("http://") || redirect.startsWith("https://"))
+
+/**
+ * The origin (`scheme://host[:port]`) of an http(s) address a sign-in page visited, whose web
+ * storage goes when the page closes; null for anything else (a `data:` page, `about:blank`) and
+ * for [keep]: the old web UI's origin, whose localStorage holds the settings of the versions
+ * before this one in the same WebView profile (WebStorageReader), left alone for a downgrade
+ * and for an import tried again.
+ */
+fun signInOrigin(url: String?, keep: String): String? {
+    val u = runCatching { java.net.URI(url ?: return null) }.getOrNull() ?: return null
+    val scheme = u.scheme?.lowercase()?.takeIf { it == "http" || it == "https" } ?: return null
+    val host = u.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+    val origin = if (u.port >= 0) "$scheme://$host:${u.port}" else "$scheme://$host"
+    return origin.takeIf { it != keep.lowercase().trimEnd('/') }
+}

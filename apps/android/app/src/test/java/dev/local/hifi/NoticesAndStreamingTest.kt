@@ -10,6 +10,7 @@ import dev.local.hifi.core.StreamingStatus
 import dev.local.hifi.core.Updates
 import dev.local.hifi.core.entry
 import dev.local.hifi.core.isSignInRedirect
+import dev.local.hifi.core.signInOrigin
 import dev.local.hifi.core.plainNotes
 import dev.local.hifi.core.signedIn
 import dev.local.hifi.core.toLib
@@ -129,31 +130,6 @@ class NoticesAndStreamingTest {
         val siteUpdates = coroutineScope { Updates(site, this, allowed = true).also { it.check(manual = true) } }
         assertTrue(siteUpdates.enabled)
         assertTrue(siteUpdates.noticeShown)
-    }
-
-    /** The website's debug and benchmark builds: their core says `enabled` (it is built for
-     *  release), but nothing is asked or installed, and no update row shows. */
-    @Test
-    fun aBuildWithoutUpdatesAsksAndInstallsNothing() = runBlocking {
-        val asked = mutableListOf<String>()
-        val site = PlayerApi(object : Backend {
-            override suspend fun invoke(command: String, argsJson: String): String {
-                asked += command
-                return """{"enabled":true,"current":"0.26.1","update":{"version":"0.27.0","notes":null,"date":null}}"""
-            }
-            override val events = emptyFlow<BackendEvent>()
-        })
-        val updates = coroutineScope {
-            Updates(site, this, allowed = false).also {
-                it.start()
-                it.check(manual = true)
-                it.install()
-            }
-        }
-        assertEquals(emptyList<String>(), asked)
-        assertFalse(updates.enabled)
-        assertFalse(updates.installing)
-        assertFalse(updates.noticeShown)
     }
 
     /** The website's debug and benchmark builds: their core says `enabled` (it is built for
