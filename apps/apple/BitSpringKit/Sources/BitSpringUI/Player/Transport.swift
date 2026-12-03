@@ -42,13 +42,12 @@ struct TitleRow: View {
                         .font(BrandType.title)
                         .foregroundStyle(Palette.on)
                         .lineLimit(1)
-                    // (The untagged artist in the UI's language; the channel test's line as it is.)
-                    let sub = [now.artist.map { store.testing ? $0 : s.artistLabel($0) }, now.album].compactMap { $0 }.joined(separator: " · ")
-                    if !sub.isEmpty {
-                        Text(sub)
-                            .font(BrandType.body)
-                            .foregroundStyle(Palette.mist)
-                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    NowLinks(now: now, testing: store.testing)
+                    // The stars of what plays, where they are switched on (the web UI's
+                    // `np-stars`: the one place a phone has for them).
+                    if model.library.ratingsShown && store.canMark {
+                        StarsPicker(path: now.path, title: now.title)
+                            .padding(.top, 2)
                     }
                 } else if let error = store.error, store.queue.indices.contains(store.index) {
                     Text(store.label(of: store.queue[store.index]))
@@ -72,7 +71,7 @@ struct TitleRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: store.now == nil ? .combine : .contain)
             // (Not for the channel test: it is no track of the library.)
             .contextMenu { if store.now != nil && !store.testing { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
             if store.now != nil {
@@ -89,6 +88,95 @@ struct TitleRow: View {
                 .disabled(!store.canMark)
                 .accessibilityLabel(s.t(fav ? "fav.remove" : "fav.add"))
                 .help(keyHint(s.t(fav ? "fav.remove" : "fav.add"), "F"))
+            }
+        }
+    }
+}
+
+/// Under the title: the artist and the album, each a link to its page in the library (the web
+/// UI's `goToLibrary`); on the Mac, as the web UI's desktop layout, the artist on a line of its
+/// own and the album with its year under it. The channel test's line as it is, no links.
+private struct NowLinks: View {
+    let now: NowPlaying
+    let testing: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        // (The untagged artist in the UI's language.)
+        let artist = now.artist.map { testing ? $0 : s.artistLabel($0) }
+        Group {
+            if model.platform == .mac {
+                if let artist { link(artist, .artist, "np.openArtist") }
+                if let album = now.album {
+                    HStack(spacing: 0) {
+                        link(album, .album, "np.openAlbum")
+                        if let year = now.year, !year.isEmpty { Text(s.t("list.sep") + year) }
+                    }
+                }
+            } else if artist != nil || now.album != nil {
+                HStack(spacing: 0) {
+                    if let artist { link(artist, .artist, "np.openArtist") }
+                    if artist != nil && now.album != nil { Text(" · ").accessibilityHidden(true) }
+                    if let album = now.album { link(album, .album, "np.openAlbum") }
+                }
+            }
+        }
+        .font(BrandType.body)
+        .foregroundStyle(Palette.mist)
+        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+    }
+
+    /// A name that opens its page; plain text during the channel test (no track of the library).
+    @ViewBuilder private func link(_ text: String, _ kind: LibraryGoto.Kind, _ hint: String) -> some View {
+        if testing {
+            Text(text)
+        } else {
+            Button { model.goToLibrary(kind) } label: { Text(text) }
+                .buttonStyle(.plain)
+                .help(s.t(hint))
+                .accessibilityHint(s.t(hint))
+        }
+    }
+}
+
+/// The playing track's rating, five stars to set it (Stars.svelte): a tap on star N gives N, a
+/// tap on the star that is the rating takes the stars away. One element to VoiceOver, swiped up
+/// and down.
+struct StarsPicker: View {
+    let path: String
+    let title: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let marks = model.library.marks
+        let rating = marks.rating(path)
+        HStack(spacing: 0) {
+            ForEach(1...5, id: \.self) { n in
+                Button { marks.setRating(path, n == rating ? 0 : n) } label: {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(n <= rating ? Palette.porcelain : Palette.mistDim.opacity(0.45))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(n == rating ? s.t("rate.clear") : s.t("rate.give", ["n": s.num(n)]))
+            }
+        }
+        // (Stars count left to right in every language, as the web UI's.)
+        .environment(\.layoutDirection, .leftToRight)
+        .padding(.leading, -7)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(s.t("rate.of", ["title": title]))
+        .accessibilityValue(rating > 0 ? s.t("rate.give", ["n": s.num(rating)]) : "")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: if rating < 5 { marks.setRating(path, rating + 1) }
+            case .decrement: if rating > 0 { marks.setRating(path, rating - 1) }
+            @unknown default: break
             }
         }
     }

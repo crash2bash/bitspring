@@ -161,20 +161,32 @@ private struct SignalFace: View {
     }
 }
 
-/// The Cover face: the artwork as large as the space allows, and under it the signal in one
-/// line, which opens the Signal face.
+/// The Cover face: the artwork as large as the space allows (a tap opens its album), and under
+/// it the signal in one line, which opens the Signal face.
 private struct CoverFace: View {
     let arrangement: PlayerArrangement
     @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
 
     var body: some View {
         VStack(spacing: 14) {
             GeometryReader { geo in
                 let side = max(0, min(geo.size.width, geo.size.height))
-                CoverThumb(image: model.cover, size: side, corner: 28)
-                    .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
-                    .contextMenu { if model.store.now != nil { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
-                    .frame(width: geo.size.width, height: geo.size.height)
+                let store = model.store
+                // The cover opens its album in the library (the web UI's cover button), but not
+                // the channel test's.
+                Button { model.goToLibrary(.album) } label: {
+                    CoverThumb(image: model.cover, size: side, corner: 28)
+                }
+                .buttonStyle(.plain)
+                .disabled(store.now == nil || store.testing)
+                .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
+                .help(s.t("np.openAlbum"))
+                .accessibilityLabel(s.t("common.cover", ["album": store.now?.album ?? store.now?.title ?? ""]))
+                .accessibilityHint(s.t("np.openAlbum"))
+                .accessibilityHidden(store.now == nil || store.testing)
+                .contextMenu { if store.now != nil { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
+                .frame(width: geo.size.width, height: geo.size.height)
             }
             // The error's reason in the strip, unless the title row already says it (a track
             // that couldn't start): with nothing loaded an output's error is said nowhere else.

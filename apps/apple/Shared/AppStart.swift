@@ -15,7 +15,8 @@ import Foundation
 ///   Library), lyrics, lyricsplain, lyricsnone, lyricsoffline (the Lyrics face): see `DemoScene`.
 /// With `-demo` only, the screen to start on (nothing is saved):
 /// - `-tab <player|library|eq|queue>`, `-face <cover|signal|lyrics>`, `-language <code>` (a
-///   code of UiLocale.all), `-libview <albums|artists|tracks|genres>`, `-search <text>`.
+///   code of UiLocale.all), `-libview <albums|artists|tracks|genres>`, `-search <text>`,
+///   `-ratings YES` (Settings › Star ratings on).
 /// - `-sheet <output|enhancers|settings>`: a sheet open at the start (also on the real core);
 ///   `-scrollTo <part>` opens it full height at that part (Enhancers: upsampling, dsd, eq,
 ///   crossfeed, level, lossy; Settings: playback, network, about); with no sheet, the Equalizer
@@ -124,6 +125,7 @@ enum AppStart {
             }
             if let language = defaults.string(forKey: "language") { settings["language"] = .string(language) }
             if let view = defaults.string(forKey: "libview") { settings["lib.view"] = .string(view) }
+            if defaults.object(forKey: "ratings") != nil { settings["ratings"] = .bool(defaults.bool(forKey: "ratings")) }
             let model = AppModel.demo(scene, settings: settings, version: version)
             if let sheet = defaults.string(forKey: "sheet") { model.sheet = AppSheet(rawValue: sheet) }
             model.sheetScroll = defaults.string(forKey: "scrollTo")
