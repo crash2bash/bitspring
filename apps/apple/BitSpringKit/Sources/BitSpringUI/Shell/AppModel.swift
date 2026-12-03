@@ -268,7 +268,7 @@ public final class AppModel {
     /// The tag editor for `tracks` (an album's, or one track): what it writes, the library then
     /// shows (following an open album to its new id), the player too, and lyrics are looked up
     /// again.
-    func editTags(_ tracks: [LibTrack]) {
+    public func editTags(_ tracks: [LibTrack]) {
         guard !tracks.isEmpty else { return }
         tagEditor = TagEditor(tracks: tracks, api: api) { [weak self] edits in
             guard let self else { return }

@@ -29,9 +29,12 @@ struct TagEditorSheet: View {
                         }
                         SettingsCard(title: s.t("tags.tracks")) {
                             if tableWide {
+                                // (Laid out as the rows are, so each name heads its column.)
                                 HStack(spacing: 8) {
-                                    Text(s.t("tags.number")).frame(width: 56, alignment: .leading)
-                                    Text(s.t("tags.trackTitle")).frame(maxWidth: .infinity, alignment: .leading)
+                                    HStack(spacing: 8) {
+                                        Text(s.t("tags.number")).frame(width: 56, alignment: .leading)
+                                        Text(s.t("tags.trackTitle")).frame(maxWidth: .infinity, alignment: .leading)
+                                    }
                                     Text(s.t("tags.artist")).frame(maxWidth: .infinity, alignment: .leading)
                                 }
                                 .font(BrandType.label)

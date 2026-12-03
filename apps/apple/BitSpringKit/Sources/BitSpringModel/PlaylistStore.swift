@@ -120,6 +120,7 @@ public final class PlaylistStore {
         didSet {
             guard openId != oldValue else { return }
             renaming = false
+            editing = false
             undo = nil
             confirmDelete = false
             if detail?.id != openId { detail = nil }
@@ -143,6 +144,8 @@ public final class PlaylistStore {
     public private(set) var confirmDelete = false
     @ObservationIgnored private var confirmTimer: Task<Void, Never>?
 
+    /// The page's entries can be moved and taken out (the phone's Edit; the web UI's edit mode).
+    public var editing = false
     /// The name is being typed over.
     public var renaming = false
     public var newName = ""

@@ -139,7 +139,7 @@ private struct LyricsLines: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     // Room to bring the first line to a third of the way down, and the last up to it.
-                    Color.clear.frame(height: box.height * (lyrics.synced ? 0.30 : 0.10))
+                    Color.clear.frame(height: lyrics.synced ? box.height * 0.30 : 4)
                     ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
                         if lyrics.synced {
                             if row.text.isEmpty {
@@ -164,9 +164,10 @@ private struct LyricsLines: View {
             .scrollIndicators(.hidden)
             .mask {
                 // The lines come out of and go into the dark at the edges.
+                // (Untimed words start at the top, as they are: no fade there.)
                 LinearGradient(stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: .black, location: 0.14),
+                    .init(color: lyrics.synced ? .clear : .black, location: 0),
+                    .init(color: .black, location: lyrics.synced ? 0.14 : 0.01),
                     .init(color: .black, location: 0.78),
                     .init(color: .clear, location: 1),
                 ], startPoint: .top, endPoint: .bottom)
@@ -247,13 +248,12 @@ private struct Follower: View {
     var body: some View {
         let store = model.store
         let running = store.status.active && !store.status.paused && !store.status.buffering
-        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !running)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !running)) { _ in
             let since = store.statusAt.duration(to: .now)
             let pos = LyricsTiming.position(reported: store.status.position, since: Double(since.components.seconds) + Double(since.components.attoseconds) / 1e18, running: running)
             let line = LyricsTiming.lineAt(rows, pos)
             Color.clear
                 .onChange(of: line, initial: true) { _, now in changed(now) }
-                .onChange(of: context.date) { _, _ in }
         }
         .accessibilityHidden(true)
     }

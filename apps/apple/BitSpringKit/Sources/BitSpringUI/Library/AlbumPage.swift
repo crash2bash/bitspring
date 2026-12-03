@@ -116,24 +116,25 @@ private struct AlbumHead: View {
                 .glassButton()
                 .help(s.t("lib.enqueue"))
                 .accessibilityLabel(s.t("lib.enqueue"))
-                Button {
-                    model.playlists.pick(library.tracks(of: album).map(PlaylistEntry.init(track:)), title: album.title, subtitle: s.tn("lib.nTracks", Double(album.trackCount)))
+                // Add to playlist and Edit tags, in a menu (five keys don't fit a phone).
+                Menu {
+                    Button {
+                        model.playlists.pick(library.tracks(of: album).map(PlaylistEntry.init(track:)), title: album.title, subtitle: s.tn("lib.nTracks", Double(album.trackCount)))
+                    } label: {
+                        Label(s.t("pl.add"), systemImage: "text.badge.plus")
+                    }
+                    Button { model.editTags(library.tracks(of: album)) } label: {
+                        Label(s.t("tags.edit"), systemImage: "tag")
+                    }
                 } label: {
-                    Label(s.t("pl.add"), systemImage: "text.badge.plus")
+                    Label(s.t("native.more"), systemImage: "ellipsis")
                         .labelStyle(.iconOnly)
                         .frame(minWidth: 36, minHeight: 36)
                 }
+                .menuIndicator(.hidden)
                 .glassButton()
-                .help(s.t("pl.add"))
-                .accessibilityLabel(s.t("pl.add"))
-                Button { model.editTags(library.tracks(of: album)) } label: {
-                    Label(s.t("tags.edit"), systemImage: "tag")
-                        .labelStyle(.iconOnly)
-                        .frame(minWidth: 36, minHeight: 36)
-                }
-                .glassButton()
-                .help(s.t("tags.edit"))
-                .accessibilityLabel(s.t("tags.edit"))
+                .help(s.t("native.more"))
+                .accessibilityLabel(s.t("native.more"))
             }
             .font(BrandType.labelLarge)
             .foregroundStyle(Palette.on)

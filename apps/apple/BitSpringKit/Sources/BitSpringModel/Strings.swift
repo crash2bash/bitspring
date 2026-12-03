@@ -64,6 +64,9 @@ let nativeStrings: [String: String] = [
     "native.eqShare": "Share…",
     // The playlists: a playlist's file in the share sheet (the web UI saves it to a folder).
     "native.share": "Share…",
+    // An album's page: the menu with Add to playlist and Edit tags (the web UI has room for both
+    // as keys of their own).
+    "native.more": "More",
 ]
 
 /// A UI language with its dictionary: what the screens translate with.

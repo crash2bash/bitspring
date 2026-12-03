@@ -19,12 +19,6 @@ struct QueueScreen: View {
                     AddFilesButton()
                 }
                 if !model.store.queue.isEmpty {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button { model.saveQueue() } label: {
-                            Label(s.t("pl.saveQueue"), systemImage: "text.badge.plus")
-                        }
-                        .help(s.t("pl.saveQueue"))
-                    }
                     ToolbarItem(placement: .cancellationAction) {
                         Button(s.t("queue.clear")) { model.store.clearQueue() }
                             .font(BrandType.labelLarge)
@@ -68,6 +62,20 @@ struct QueueList: View {
             }
         } else {
             List {
+                // (Over the list, not in the toolbar: the header's keys fill a phone's.)
+                if !embedded {
+                    Button { model.saveQueue() } label: {
+                        Label(s.t("pl.saveQueue"), systemImage: "text.badge.plus")
+                            .font(BrandType.label)
+                            .foregroundStyle(Palette.on)
+                            .frame(minHeight: 32)
+                    }
+                    .glassButton()
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+                    .moveDisabled(true)
+                }
                 ForEach(entries) { entry in
                     row(entry, current: entry.position == store.index, playing: store.playing)
                 }
@@ -123,15 +131,16 @@ struct QueueList: View {
             }
             .accessibilityLabel(s.t("queue.remove", ["name": name]))
         }
-        .contextMenu {
-            Button { model.store.playIndex(entry.position) } label: { Label(s.t("common.play"), systemImage: "play.fill") }
+        // (No menu on a long press: that is the drag that moves the entry.)
+        .swipeActions(edge: .leading) {
             Button { model.playlists.pick([model.queueEntry(entry.path)], title: name) } label: {
-                Label(s.t("pl.add"), systemImage: "text.badge.plus")
+                Label(s.t("swipe.playlist"), systemImage: "text.badge.plus")
             }
-            Divider()
-            Button(role: .destructive) { model.store.remove(at: entry.position) } label: {
-                Label(s.t("queue.remove", ["name": name]), systemImage: "trash")
-            }
+            .tint(Palette.raised)
+            .accessibilityLabel(s.t("pl.add"))
+        }
+        .accessibilityActions {
+            Button(s.t("pl.add")) { model.playlists.pick([model.queueEntry(entry.path)], title: name) }
         }
     }
 }

@@ -75,12 +75,15 @@ private struct PlaylistActions: View {
     @Environment(\.strings) private var s
 
     var body: some View {
+        // (Each key its whole name: in a row where they all fit, else two by two, else one
+        // under the other.)
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) { buttons }
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) { first }
                 HStack(spacing: 8) { second }
             }
+            VStack(alignment: .leading, spacing: 8) { buttons }
         }
         .font(BrandType.label)
         .foregroundStyle(Palette.on)
@@ -96,11 +99,11 @@ private struct PlaylistActions: View {
     @ViewBuilder private var first: some View {
         let playlists = model.playlists
         Button { playlists.create(name: s.t("pl.defaultName")) } label: {
-            Label(s.t("pl.new"), systemImage: "plus").frame(minHeight: 32)
+            Label(s.t("pl.new"), systemImage: "plus").labelStyle(.titleAndIcon).frame(minHeight: 32).fixedSize()
         }
         .glassButton()
         Button { playlists.editSmart(defaultName: s.t("sp.defaultName")) } label: {
-            Label(s.t("sp.new"), systemImage: "sparkles").frame(minHeight: 32)
+            Label(s.t("sp.new"), systemImage: "sparkles").labelStyle(.titleAndIcon).frame(minHeight: 32).fixedSize()
         }
         .glassButton()
     }
@@ -108,12 +111,12 @@ private struct PlaylistActions: View {
     @ViewBuilder private var second: some View {
         let playlists = model.playlists
         Button { playlists.choosingFiles = true } label: {
-            Label(s.t("pl.import"), systemImage: "square.and.arrow.down").frame(minHeight: 32)
+            Label(s.t("pl.import"), systemImage: "square.and.arrow.down").labelStyle(.titleAndIcon).frame(minHeight: 32).fixedSize()
         }
         .glassButton()
         .disabled(playlists.busy)
         Button { playlists.pasting = true } label: {
-            Label(s.t("pl.paste"), systemImage: "list.clipboard").frame(minHeight: 32)
+            Label(s.t("pl.paste"), systemImage: "list.clipboard").labelStyle(.titleAndIcon).frame(minHeight: 32).fixedSize()
         }
         .glassButton()
     }
@@ -386,8 +389,14 @@ struct PlaylistPage: View {
                 PlaylistRow(row: row, count: all.count, smart: detail?.smart != nil, movable: movable)
             }
             .onMove(perform: movable ? { from, to in playlists.move(from: from, to: to) } : nil)
+            .onDelete(perform: detail?.smart == nil && term.isEmpty ? { at in if let i = at.first { playlists.remove(at: i) } } : nil)
         }
         .listStyle(.plain)
+        #if os(iOS)
+        // Edit: each entry's handle to move it and its sign to take it out (a long press is the
+        // entry's menu).
+        .environment(\.editMode, .constant(playlists.editing && movable ? .active : .inactive))
+        #endif
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.immediately)
         .environment(\.defaultMinListRowHeight, 52)
@@ -504,6 +513,16 @@ private struct PlaylistKeys: View {
                             .frame(minHeight: 32)
                     }
                     .glassButton()
+                } else if !(detail?.entries.isEmpty ?? true) {
+                    #if os(iOS)
+                    Button { playlists.editing.toggle() } label: {
+                        Text(s.t(playlists.editing ? "pl.editDone" : "pl.edit"))
+                            .foregroundStyle(playlists.editing ? Palette.ink : Palette.on)
+                            .frame(minHeight: 32)
+                    }
+                    .glassButton(prominent: playlists.editing)
+                    .accessibilityAddTraits(playlists.editing ? .isSelected : [])
+                    #endif
                 }
                 Spacer(minLength: 0)
                 Button(role: .destructive) { playlists.delete() } label: {
@@ -692,6 +711,7 @@ private struct PlaylistRow: View {
                 Button(role: .destructive) { playlists.remove(at: row.position) } label: {
                     Label(s.t("pl.removeShort"), systemImage: "minus.circle")
                 }
+                .tint(Palette.alarm)
                 .accessibilityLabel(s.t("pl.removeEntry", ["title": e.title]))
             }
         }

@@ -573,11 +573,11 @@ public final class PlayerStore {
 
     /// The same, but the queue becomes these files and plays from the first (`-open`).
     @discardableResult
-    public func openPaths(_ paths: [String]) -> Task<Void, Never> {
-        Task { await addPathsNow(paths, play: true) }
+    public func openPaths(_ paths: [String], paused: Bool = false) -> Task<Void, Never> {
+        Task { await addPathsNow(paths, play: true, paused: paused) }
     }
 
-    private func addPathsNow(_ paths: [String], play: Bool) async {
+    private func addPathsNow(_ paths: [String], play: Bool, paused: Bool = false) async {
         guard !paths.isEmpty else { return }
         let expanded: [ExpandedFile]
         do {
@@ -593,7 +593,11 @@ public final class PlayerStore {
         // Tracks of an album ripped to one file get their names from its CUE sheet.
         remember(labels: Dictionary(expanded.compactMap { f in f.title.map { (f.path, $0) } }) { _, new in new })
         let files = expanded.map(\.path)
-        if play {
+        if play && paused {
+            // (Loaded and held at its start: nothing is heard.)
+            setQueue(q.replacing(with: files))
+            await playIndexNow(0, paused: true)
+        } else if play {
             await playPathsNow(files, start: 0)
         } else {
             await enqueueNow(files)

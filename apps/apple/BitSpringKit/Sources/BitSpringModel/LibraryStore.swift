@@ -467,6 +467,8 @@ public final class LibraryStore {
         }
         switch result {
         case .openAlbum(let a):
+            // (The playlists' section shows a playlist where an album would be.)
+            if view == .playlists { view = .albums }
             browse = []
             openAlbum = a.id
         case .showArtist(let name):
