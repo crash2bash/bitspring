@@ -456,8 +456,15 @@ public final class FakeBackend: Backend {
 
     public func invoke(_ command: String, argsJSON: String) async throws -> Data {
         let args = (try? JSONDecoder().decode([String: JSONValue].self, from: Data(argsJSON.utf8))) ?? [:]
+        // A blind test's start and stop are counted, as the core counts them: a start that a stop
+        // overtook while it was being prepared leaves what plays alone.
+        let ticket = command == "abx_start" || command == "abx_stop" ? state.withLock { s -> Int in
+            s.checks.asked += 1
+            return s.checks.asked
+        } : 0
         try await takeItsTime(command, args)
         let (answer, announced) = try state.withLock { s -> (Data, [String]) in
+            s.checks.ticket = ticket
             let a = try answer(command, args, &s)
             defer { s.announce = [] }
             return (a, s.announce)
@@ -664,7 +671,7 @@ public final class FakeBackend: Backend {
             return Data("null".utf8)
         case "seek":
             if case .number(let secs) = args["seconds"] {
-                setPosition(max(0, min(s.now?.duration ?? 0, secs)), &s)
+                setPosition(max(0, min(s.now?.duration ?? s.checks.abx?.prepared.seconds ?? 0, secs)), &s)
             }
             return Data("null".utf8)
         case "stop":
@@ -964,6 +971,8 @@ public final class FakeBackend: Backend {
             let t = track(a, s)
             var prepared = FakeChecks.prepare(kind, seconds: t.duration, rate: Int(t.signal.sourceRate))
             if scene == .abxSame { prepared.identical = true }
+            // Closed while it was being prepared (nobody reads this answer): what plays goes on.
+            if s.checks.ticket != s.checks.asked { return try json.encode(AbxInfo(prepared: prepared, trials: trials)) }
             // What was playing ends here: nothing is shown as playing while the test runs.
             s.now = nil
             s.index = nil

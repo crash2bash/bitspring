@@ -21,6 +21,9 @@ struct FakeChecks: Sendable {
     var ripTotal = 0
     /// The blind test that runs.
     var abx: Session?
+    /// Starts and stops of blind tests so far, and the number of the command being answered.
+    var asked = 0
+    var ticket = 0
     /// How many quality checks were asked for, and how many may finish (the `checking` scene
     /// holds the rest, so its progress stays on screen).
     var qualityCalls = 0

@@ -35,6 +35,8 @@ public final class AbxStore {
     /// Each test its own number: answers for a closed one are dropped.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var timer: Task<Void, Never>?
+    /// The start on its way to the core (preparing takes seconds).
+    @ObservationIgnored private var starting: Task<Void, Never>?
 
     public init(api: PlayerApi, player: PlayerStore) {
         self.api = api
@@ -61,7 +63,7 @@ public final class AbxStore {
         request = next
         player.handOver(true)
         let (api, uid, exclusive, total) = (api, player.selected, player.exclusive, view.total)
-        Task {
+        starting = Task {
             do {
                 let info = try await api.abxStart(next.kind, a: next.a, b: next.b, deviceUid: uid, exclusive: exclusive, trials: total)
                 guard mine == generation else { return }
@@ -174,9 +176,18 @@ public final class AbxStore {
         timer = nil
         let end = onEnd
         onEnd = nil
+        let pending = starting
+        starting = nil
         let (api, player) = (api, player)
         return Task {
             try? await api.abxStop()
+            // A start still being prepared: the core leaves what plays alone when the stop came
+            // after the start (it counts them), but a stop that overtook it on the way would let
+            // it take the output once prepared. Stopped again once it has answered.
+            if let pending {
+                await pending.value
+                try? await api.abxStop()
+            }
             end?()
             player.handOver(false)
             let active = (try? await api.status())?.active ?? false
