@@ -64,7 +64,7 @@ public final class AppModel {
 
     /// A blind test of the playing track (the processing sheet's two keys): asked for once the
     /// sheet has gone.
-    func blindTest(_ kind: AbxRequest.Kind) {
+    public func blindTest(_ kind: AbxRequest.Kind) {
         guard let now = store.now, !store.testing else { return }
         pendingAbx = AbxRequest(kind: kind, a: now.path, title: now.title)
         sheet = nil

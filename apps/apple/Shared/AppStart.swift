@@ -35,8 +35,9 @@ import Foundation
 /// Debug builds, for checks on the real core (they log what they did as "BitSpring check:"):
 /// - `-checkAlbum <title>`: that album's page open and its quality checked (the command only:
 ///   nothing is played); `-report <track title>` then opens that track's report.
+/// - `-ripAlbum <title>`: that album's rip check, if the web UI would offer it (one lookup).
 /// - `-abx <processing|filters>`: the blind test of what plays, as the processing sheet starts
-///   it; `-abxForce YES` lets the keys work on two identical sides (digital silence);
+///   it (`-abxVia enhancers`: from the processing sheet, by its key's own action); `-abxForce YES` lets the keys work on two identical sides (digital silence);
 ///   `-abxTrials <n>`, `-abxAnswers <n>` (answered A, B, A, …), then `-abxEnd <close|tab|stay>`
 ///   after `-abxEndAfter <seconds>` (default 2): closed, the tab switched (the test stays), or
 ///   left open; the player's state is logged before the test, after it and at the end.
@@ -213,6 +214,9 @@ enum DebugChecks {
         if let title = d.string(forKey: "checkAlbum") {
             Task { await checkAlbum(model, title: title, report: d.string(forKey: "report")) }
         }
+        if let title = d.string(forKey: "ripAlbum") {
+            Task { await ripAlbum(model, title: title) }
+        }
         if let kind = d.string(forKey: "abx").flatMap(AbxRequest.Kind.init(rawValue:)) {
             Task { await blindTest(model, kind: kind, loaded: loaded) }
         }
@@ -240,6 +244,27 @@ enum DebugChecks {
         }
     }
 
+    /// The rip check of an album, as "Verify the rip" and its yes do it: only for an album the
+    /// web UI would offer it for (one that looks like a CD rip); one lookup at most.
+    private static func ripAlbum(_ model: AppModel, title: String) async {
+        for _ in 0..<400 where !model.library.albums.contains(where: { $0.title == title }) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard let album = model.library.albums.first(where: { $0.title == title }) else { return log("no album \(title)") }
+        model.tab = .library
+        model.library.openAlbum = album.id
+        await model.checks.loadCached(album)
+        let tracks = model.library.tracks(of: album)
+        let offered = ripOffer(fit: ripFit(tracks), model.checks.rips[album.id])
+        log("rip: fit=\(ripFit(tracks)) cached=\(model.checks.rips[album.id].map { "\($0.kind) \($0.status ?? $0.why ?? "")" } ?? "none") offered=\(offered)")
+        guard offered else { return }
+        model.checks.ripAsking = album.id
+        try? await Task.sleep(for: .seconds(2))
+        await model.checks.checkRip(album).value
+        let r = model.checks.rips[album.id]
+        log("rip: \(r.map { "\($0.kind) status=\($0.status ?? "-") why=\($0.why ?? "-") known=\($0.known)" } ?? "none") error=\(model.checks.ripError.map { "\($0.error.code) \($0.error.detail ?? $0.error.message ?? "")" } ?? "none")")
+    }
+
     private static func blindTest(_ model: AppModel, kind: AbxRequest.Kind, loaded: Task<Void, Never>) async {
         let d = UserDefaults.standard
         await loaded.value
@@ -251,7 +276,16 @@ enum DebugChecks {
         guard let now = model.store.now else { return log("abx: nothing plays") }
         log("before: \(player(model))")
         model.abx.forceReady = d.bool(forKey: "abxForce")
-        model.abx.start(AbxRequest(kind: kind, a: now.path, title: now.title))
+        if d.string(forKey: "abxVia") == "enhancers" {
+            // As the processing sheet's key does it: the sheet open, the key's own action.
+            model.sheet = .enhancers
+            try? await Task.sleep(for: .seconds(2))
+            model.blindTest(kind)
+            for _ in 0..<50 where model.abx.request == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            log("from the processing sheet: sheet=\(model.sheet?.rawValue ?? "none") \(test(model))")
+        } else {
+            model.abx.start(AbxRequest(kind: kind, a: now.path, title: now.title))
+        }
         for _ in 0..<600 where model.abx.view.prepared == nil && model.abx.view.error == nil {
             try? await Task.sleep(for: .milliseconds(100))
         }
