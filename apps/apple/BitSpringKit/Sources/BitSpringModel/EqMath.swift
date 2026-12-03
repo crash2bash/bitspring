@@ -158,7 +158,8 @@ public enum EqMath {
         channelGainDb(p, ch, preamp: effectivePreamp(p, fs))
     }
 
-    static func channelGainDb(_ p: EqPreset, _ ch: Int, preamp: Double) -> Double {
+    /// The same with the preamp in effect worked out already (drawing needs it once).
+    public static func channelGainDb(_ p: EqPreset, _ ch: Int, preamp: Double) -> Double {
         ch == 0 ? preamp - max(0, p.balance) : preamp - max(0, -p.balance)
     }
 

@@ -57,8 +57,11 @@ let nativeStrings: [String: String] = [
     "native.licences": "Licences",
     "native.licenceApp": "BitSpring is open source, under the MIT License.",
     "native.licenceFonts": "The app's type is Barlow and Barlow Semi Condensed by the Barlow Project Authors, under the SIL Open Font License.",
-    // The Equalizer tab, opened from the headphone hint before the equalizer is built here.
-    "native.eqPickLater": "Correction profiles for {model} will be offered here once the equalizer is in this app.",
+    // The Equalizer tab: the help that says how to work the curve by touch (the web UI's says
+    // double-click, scroll and keys), and the share sheet in the Export menu.
+    "native.eqNoBandsTouch": "No bands yet. Double-tap the graph where you want one, or add one below.",
+    "native.eqEditorHelpTouch": "Drag a point to change its frequency and gain; pinch to change the selected band's Q. Double-tap the graph to add a band.",
+    "native.eqShare": "Share…",
 ]
 
 /// A UI language with its dictionary: what the screens translate with.
@@ -117,6 +120,12 @@ public final class Strings: Sendable {
     /// A number in the UI language's style ("44.1", "44,1"), with at most `maxFraction` decimals.
     public func num(_ n: Double, maxFraction: Int = 1) -> String {
         n.formatted(.number.precision(.fractionLength(0...maxFraction)).locale(numberLocale))
+    }
+
+    /// The same without the thousands' separator ("2230", "2230,5"): a number in a field to type
+    /// over, which reads back as itself.
+    public func plainNum(_ n: Double, maxFraction: Int = 1) -> String {
+        n.formatted(.number.precision(.fractionLength(0...maxFraction)).grouping(.never).locale(numberLocale))
     }
 
     public func num(_ n: Int) -> String {

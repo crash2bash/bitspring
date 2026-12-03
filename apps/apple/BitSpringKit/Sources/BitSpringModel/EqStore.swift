@@ -12,6 +12,17 @@ public enum EqNote: Sendable, Hashable {
     case copied
 }
 
+/// An export asked for: the format, and the preset shown or every preset (the backup).
+public struct EqExport: Sendable, Hashable {
+    public var format: EqFormat
+    public var all: Bool
+
+    public init(format: EqFormat, all: Bool) {
+        self.format = format
+        self.all = all
+    }
+}
+
 /// The Equalizer tab's brain (Equalizer.svelte's script; Android's EqualizerState): the preset
 /// the picked output shows, the draft being edited with its undo history, every command, the
 /// headphone picker and the paste sheet. Its own store beside ``PlayerStore`` rather than more of
@@ -94,6 +105,12 @@ public final class EqStore {
 
     /// The headphone picker is open, with this in its search at first (nil: closed).
     public var picking: String?
+
+    /// The open panel (the document picker) is up for preset files, or for an impulse response.
+    public var choosingFiles = false
+    public var choosingIr = false
+    /// An export asked for: the save panel (the document picker) is up for it.
+    public var exporting: EqExport?
 
     // MARK: From the core
 

@@ -238,3 +238,25 @@ func makeEq(_ scene: DemoScene = .eq) async -> (EqStore, PlayerStore, FakeBacken
         #expect(HeadphoneIndex.pieces("AKG K371", query: "").map(\.text) == ["AKG K371"])
     }
 }
+
+@Suite struct EqWordsTests {
+    @Test func theEditorsNumbersInWords() {
+        #expect(english.signed(3.5) == "+3.5")
+        #expect(english.signed(-2) == "−2")
+        // An automatic preamp of a hair below nothing reads 0, not −0.
+        #expect(english.signed(-0.00001) == "0")
+        #expect(english.presetMeta(EqPreset(bands: [EqBand()], curve: [CurvePoint(20, 1)], phase: .linear)) == "1 band, curve, linear phase")
+        #expect(english.hertz(1250) == "1.25 kHz")
+        #expect(english.hertz(440) == "440 Hz")
+        #expect(english.hertzTick(10000) == "10k")
+        #expect(english.balanceText(1.5) == "R 1.5")
+        #expect(english.balanceText(-2) == "L 2")
+        #expect(english.balanceSpoken(0) == "centre")
+        #expect(english.bandLabel(EqBand(freq: 1000, gain: 3, q: 1.41), 2) == "Band 3, Peak, 1,000 Hz, +3 dB, Q 1.41")
+        #expect(english.plainNum(2230) == "2230")
+        #expect(english.eqNoteText(.imported(2)) == "2 presets imported")
+        let russian = Strings(locale: UiLocale.all.first { $0.code == "ru" }!, dictionaries: Dictionaries(folder: Dictionaries.repositoryLocales))
+        #expect(russian.plainNum(2230.5) == "2230,5")
+        #expect(EqMath.parseTyped(russian.plainNum(2230.5), k: true) == 2230.5)
+    }
+}

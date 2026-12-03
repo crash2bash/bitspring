@@ -57,6 +57,8 @@ public enum DemoScene: String, CaseIterable, Sendable {
     /// The UI settings the scene starts with (the processing kept for the Q7), as the web UI
     /// keeps them: what the screens then send to the stand-in, as to the core.
     public func uiSettings(platform: Platform = .current) -> [String: JSONValue] {
+        // The equalizer's scenes start on its tab.
+        if [.eq, .eqProfile, .eqBypass, .eqEdit, .eqPick, .eqImport].contains(self) { return ["screen": .string("eq")] }
         var dsp = DspSettings()
         switch self {
         case .upsampled:
