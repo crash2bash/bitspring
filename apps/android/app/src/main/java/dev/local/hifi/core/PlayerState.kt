@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -202,6 +203,11 @@ class PlayerState(
     val signal: SignalState by derivedStateOf { if (testing) SignalState.None else signalState(now, status) }
 
     val playing: Boolean by derivedStateOf { status.active && !status.paused }
+
+    /** [status] without the position and what else moves at every poll ([steady]): for what
+     *  only changes with the track or the state, so its readers aren't composed four times a
+     *  second while a track plays. */
+    val steadyStatus: Status by derivedStateOf(structuralEqualityPolicy()) { status.steady() }
 
     /** The playing track can carry the listener's heart (a file, not a streaming track). */
     val canMark: Boolean by derivedStateOf { !testing && now?.let { markable(it.path) } == true }

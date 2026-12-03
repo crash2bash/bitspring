@@ -176,3 +176,18 @@ fun Strings.readout(now: NowPlaying?, status: Status, deviceName: String, player
         rates = rates,
     )
 }
+
+/**
+ * The status as the readout and the seek bar's length need it: without what moves at every poll
+ * while a track plays (the position, what is buffered, the dropouts and the processing load, the
+ * system volume) and with the peak only as far as the readout says it (clipping or not). Equal
+ * from poll to poll of a steady track, so a screen made from it isn't composed again for each.
+ */
+fun Status.steady(): Status = copy(
+    position = 0.0,
+    buffered = 0.0,
+    underruns = 0,
+    load = null,
+    systemVolume = null,
+    peakDb = if (peakDb != null && peakDb > -0.1) 0.0 else null,
+)

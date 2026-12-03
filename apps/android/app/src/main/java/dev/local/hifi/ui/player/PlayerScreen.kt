@@ -93,17 +93,25 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
     // (No words to the channel test: the lyrics face waits for a track.)
     val face = settings.face(now != null && !testing).let { if (it == Face.Lyrics && testing) Face.Cover else it }
     val error = player.error
-    val readout = remember(now, player.status, player.deviceName, error, testing, s) {
-        s.readout(now, player.status, player.deviceName, error?.let { s.errorLine(it) }, testing)
+    // Never the position here: what this composes changes with the track or the state, and the
+    // position is read where it is shown (the seek bar and its times), not four times a second
+    // for the whole screen.
+    val status = player.steadyStatus
+    val readout = remember(now, status, player.deviceName, error, testing, s) {
+        s.readout(now, status, player.deviceName, error?.let { s.errorLine(it) }, testing)
+    }
+    val lyricsOn = now != null && !testing
+    val segments = remember(s, lyricsOn) {
+        listOf(
+            Segment(Face.Cover, s.t("np.face.cover")),
+            Segment(Face.Signal, s.t("np.face.signal")),
+            Segment(Face.Lyrics, s.t("np.face.lyrics"), enabled = lyricsOn),
+        )
     }
 
     val faces = @Composable { m: Modifier ->
         SegmentedRow(
-            segments = listOf(
-                Segment(Face.Cover, s.t("np.face.cover")),
-                Segment(Face.Signal, s.t("np.face.signal")),
-                Segment(Face.Lyrics, s.t("np.face.lyrics"), enabled = now != null && !testing),
-            ),
+            segments = segments,
             selected = face,
             onSelect = settings::pickFace,
             modifier = m.groupLabel(s.t("np.faces")),
@@ -126,7 +134,7 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
         Spacer(Modifier.height(14.dp))
         SeekBar(
             position = player::positionAt,
-            duration = player.status.duration.takeIf { player.status.active } ?: (now?.duration ?: 0.0),
+            duration = status.duration.takeIf { status.active } ?: (now?.duration ?: 0.0),
             playing = player.playing,
             enabled = now != null && !testing,
             onSeek = player::seek,
