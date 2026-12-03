@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import dev.local.hifi.R
 import dev.local.hifi.core.LibTrack
 import dev.local.hifi.core.MarksStore
+import dev.local.hifi.core.PlaylistEntry
 import dev.local.hifi.core.clock
 import dev.local.hifi.core.entry
 import dev.local.hifi.core.markable
@@ -50,8 +51,8 @@ fun heartSwipe(s: Strings, marks: MarksStore, path: String, on: Boolean): SwipeA
     }
 
 /** The playlist's swipe (left): the picker, for this track. */
-fun playlistSwipe(s: Strings, picker: PlaylistPickerState, tr: LibTrack): SwipeAction =
-    SwipeAction(s.t("swipe.playlist"), R.drawable.ic_swipe_playlist) { picker.open(listOf(tr.entry()), tr.title, tr.artist ?: tr.albumArtist) }
+fun playlistSwipe(s: Strings, picker: PlaylistPickerState, tr: LibTrack, entry: PlaylistEntry = tr.entry()): SwipeAction =
+    SwipeAction(s.t("swipe.playlist"), R.drawable.ic_swipe_playlist) { picker.open(listOf(entry), tr.title, tr.artist ?: tr.albumArtist) }
 
 /**
  * A library track in a list (TrackTable's phone columns): its number (the playing mark when it
@@ -69,13 +70,17 @@ fun TrackLine(
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
     sub: String? = null,
+    /** After the title: the album page's quality and rip badges. */
+    marker: (@Composable () -> Unit)? = null,
+    /** What goes into a playlist (a streamed track's carries its recording code). */
+    entry: PlaylistEntry? = null,
 ) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     val live = LocalLive.current
     val fav = marks.fav(tr.path)
     val right = remember(tr.path, fav, s) { heartSwipe(s, marks, tr.path, fav) }
-    val left = remember(tr, s) { playlistSwipe(s, picker, tr) }
+    val left = remember(tr, s, entry) { playlistSwipe(s, picker, tr, entry ?: tr.entry()) }
     SwipeRow(swipes, right = right, left = left, onTap = onPlay, modifier = modifier) {
         Row(
             Modifier.fillMaxWidth().height(TRACK_ROW_HEIGHT).clip(RoundedCornerShape(16.dp))
@@ -88,13 +93,18 @@ fun TrackLine(
                 else Text(tr.trackNumber?.let { s.num(it) } ?: "–", style = Type.figures, color = c.mistDim, textAlign = TextAlign.End)
             }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(
-                    tr.title,
-                    style = Type.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                    color = if (current) live.text else c.on,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        tr.title,
+                        style = Type.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = if (current) live.text else c.on,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        // The badges are measured first (a long verdict is cut at its own width): the title takes the rest.
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    marker?.invoke()
+                }
                 if (sub != null) Text(sub, style = Type.caption, color = c.mistDim, maxLines = 1)
             }
             Text(clock(tr.duration), style = Type.figures, color = if (current) live.text else c.mist, textAlign = TextAlign.End, modifier = Modifier.padding(start = 8.dp).width(40.dp))

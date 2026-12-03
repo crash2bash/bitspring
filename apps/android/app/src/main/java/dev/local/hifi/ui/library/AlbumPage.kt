@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -43,6 +44,11 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import dev.local.hifi.R
 import dev.local.hifi.core.Album
+import dev.local.hifi.core.AlbumChecks
+import dev.local.hifi.core.albumChecked
+import dev.local.hifi.core.ripFit
+import dev.local.hifi.core.ripMiss
+import dev.local.hifi.core.ripOffer
 import dev.local.hifi.core.LibTrack
 import dev.local.hifi.core.LibView
 import dev.local.hifi.core.LibraryState
@@ -79,7 +85,7 @@ import kotlinx.coroutines.launch
  * or puts it in a playlist.
  */
 @Composable
-fun AlbumPage(album: Album, library: LibraryState, player: PlayerState, nav: LibraryNav, picker: PlaylistPickerState) {
+fun AlbumPage(album: Album, library: LibraryState, player: PlayerState, nav: LibraryNav, picker: PlaylistPickerState, checks: AlbumChecks) {
     val s = LocalStrings.current
     val t = LocalTokens.current
     val c = t.colors
@@ -95,6 +101,12 @@ fun AlbumPage(album: Album, library: LibraryState, player: PlayerState, nav: Lib
     // Each album opens at its top.
     val list = remember(album.id) { LazyListState() }
     LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { if (it) nav.swipes.closeAll() } }
+    // What earlier quality and rip checks found shows as soon as the album opens.
+    LaunchedEffect(album.id, paths) { checks.loadCached(album, tracks) }
+    val quality = tracks.mapNotNull { checks.quality[it.path] }
+    val checked = albumChecked(paths, checks.quality, library.dynamics)
+    val fit = remember(tracks) { ripFit(tracks) }
+    val rip = checks.rips[album.id]
 
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
         item(key = "back") {
@@ -158,19 +170,26 @@ fun AlbumPage(album: Album, library: LibraryState, player: PlayerState, nav: Lib
                     color = if (album.hiRes) Palette.Porcelain else c.mist,
                     modifier = Modifier.padding(top = 2.dp),
                 )
-                // Two to a row, Play first (the web's phone grid; four buttons fill two rows).
+                // Two to a row, Play first (the web's phone grid), then the checks of the files.
+                val actions = buildList<Triple<String, Boolean, () -> Unit>> {
+                    add(Triple(s.t("common.play"), true) { player.playPaths(paths, 0) })
+                    add(Triple(s.t("common.shuffle"), true) { player.playShuffled(paths) })
+                    add(Triple(s.t("lib.enqueue"), true) { player.enqueue(paths) })
+                    add(Triple(s.t("pl.add"), true) { picker.open(tracks.map(LibTrack::entry), album.title, s.artistLabel(album.artist)) })
+                    if (!checked) add(Triple(s.checkLabel(checks, album), checks.checking == null) { checks.checkQuality(album, tracks) })
+                    if (ripOffer(fit, rip)) add(Triple(s.ripLabel(checks, album), checks.ripping == null && checks.ripAsking != album.id) { checks.ripAsking = album.id })
+                }
                 Column(Modifier.padding(top = 18.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PillButton(s.t("common.play"), primary = true, Modifier.weight(1f)) { player.playPaths(paths, 0) }
-                        PillButton(s.t("common.shuffle"), primary = false, Modifier.weight(1f)) { player.playShuffled(paths) }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PillButton(s.t("lib.enqueue"), primary = false, Modifier.weight(1f)) { player.enqueue(paths) }
-                        PillButton(s.t("pl.add"), primary = false, Modifier.weight(1f)) {
-                            picker.open(tracks.map(LibTrack::entry), album.title, s.artistLabel(album.artist))
+                    actions.chunked(2).forEachIndexed { row, pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEachIndexed { i, (label, enabled, onClick) ->
+                                PillButton(label, primary = row == 0 && i == 0, Modifier.weight(1f), enabled = enabled, onClick = onClick)
+                            }
+                            if (pair.size == 1) Box(Modifier.weight(1f))
                         }
                     }
                 }
+                AlbumFiles(album, tracks, checks, library.albumDynamics[album.id], quality)
                 if (folder != null) FolderLine(folder, nav, library)
                 if (sheets != null) {
                     FlowRow(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.Center) {
@@ -193,7 +212,12 @@ fun AlbumPage(album: Album, library: LibraryState, player: PlayerState, nav: Lib
             }
         }
         itemsIndexed(tracks, key = { _, tr -> tr.path }, contentType = { _, _ -> "track" }) { i, tr ->
-            TrackLine(tr, tr.path == current, player.playing, marks, picker, nav.swipes, onPlay = { player.playPaths(paths, i) }, sub = trackFormat(s, tr))
+            val report = checks.quality[tr.path]
+            val miss = ripMiss(rip, i)
+            TrackLine(
+                tr, tr.path == current, player.playing, marks, picker, nav.swipes, onPlay = { player.playPaths(paths, i) }, sub = trackFormat(s, tr),
+                marker = if (report != null || miss) ({ TrackMarkers(miss, report) { checks.shown = tr } }) else null,
+            )
         }
     }
 }
@@ -241,7 +265,7 @@ fun trackFormat(s: Strings, tr: LibTrack): String = tr.format + when {
 
 /** The library's buttons: the main action filled in porcelain, the others outlined (glass in that look). */
 @Composable
-fun PillButton(label: String, primary: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun PillButton(label: String, primary: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     val t = LocalTokens.current
     val c = t.colors
     val shape = RoundedCornerShape(22.dp)
@@ -252,7 +276,7 @@ fun PillButton(label: String, primary: Boolean, modifier: Modifier = Modifier, o
     }
     Box(
         modifier.heightIn(min = 44.dp).widthIn(min = 64.dp).then(surface).clip(shape)
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 18.dp),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).alpha(if (enabled) 1f else 0.55f).padding(horizontal = 18.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, style = Type.label, color = if (primary) c.onSelected else c.on, maxLines = 1, overflow = TextOverflow.Ellipsis)

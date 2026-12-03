@@ -42,8 +42,8 @@ import dev.local.hifi.ui.theme.LocalLive
 import dev.local.hifi.ui.theme.LocalTokens
 import dev.local.hifi.ui.theme.Type
 
-// The tabs other than the player, until their own tasks fill them: each has its real title and
-// says what will be there. A second tap on the open tab brings it back to its top.
+// The Queue tab, and the empty state a tab shows with nothing in it. A second tap on the open tab
+// brings it back to its top.
 
 @Composable
 private fun EmptyTab(tab: Tab, title: String, icon: Int, lines: List<String>, modifier: Modifier) {
@@ -65,12 +65,6 @@ private fun EmptyTab(tab: Tab, title: String, icon: Int, lines: List<String>, mo
             }
         }
     }
-}
-
-@Composable
-fun StreamingScreen(modifier: Modifier = Modifier) {
-    val s = LocalStrings.current
-    EmptyTab(Tab.Streaming, s.t("nav.streaming"), R.drawable.ic_cloud, listOf(s.t("nav.streaming")), modifier)
 }
 
 /** The queue: each track by name, the one playing in the signal's colour. A tap plays it; the

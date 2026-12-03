@@ -200,8 +200,8 @@ private fun Crossfade(player: PlayerState) {
 
 /**
  * The version, and for the builds that update themselves (`update_check` says `enabled`) what the
- * last check found and a way to check now; the website opens in the browser. (Installing is the
- * update notice's.)
+ * last check found and a way to check now, or back to the update notice put away with "Later";
+ * the website opens in the browser. (Installing is the update notice's.)
  */
 @Composable
 private fun About(updates: Updates) {
@@ -222,8 +222,13 @@ private fun About(updates: Updates) {
             }
             QuietLink("bitspring.app", { runCatching { uri.openUri(SITE) } }, Modifier.padding(top = 2.dp))
         }
-        if (updates.enabled && updates.update == null) {
-            PillButton(s.t(if (updates.checking) "upd.checking" else "upd.check"), primary = false) { updates.check(manual = true) }
+        if (updates.enabled) {
+            val update = updates.update
+            when {
+                // "Later" put the notice away: the way back to it.
+                update != null && updates.dismissed == update.version -> PillButton(s.t("upd.show"), primary = false) { updates.dismissed = null }
+                update == null -> PillButton(s.t(if (updates.checking) "upd.checking" else "upd.check"), primary = false, enabled = !updates.checking) { updates.check(manual = true) }
+            }
         }
     }
 }

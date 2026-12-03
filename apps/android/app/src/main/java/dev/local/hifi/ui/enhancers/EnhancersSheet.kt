@@ -27,7 +27,10 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.local.hifi.R
+import dev.local.hifi.core.AbxRequest
 import dev.local.hifi.core.CROSSFEEDS
+import dev.local.hifi.core.canTestFilter
+import dev.local.hifi.core.canTestProcessing
 import dev.local.hifi.core.DSD_ORDERS
 import dev.local.hifi.core.DSD_SNR
 import dev.local.hifi.core.DsdNotice
@@ -81,7 +84,7 @@ import kotlinx.coroutines.launch
  * continues in place with it.
  */
 @Composable
-fun EnhancersSheet(visible: Boolean, player: PlayerState, onClose: () -> Unit, onOpenEq: () -> Unit) {
+fun EnhancersSheet(visible: Boolean, player: PlayerState, onClose: () -> Unit, onOpenEq: () -> Unit, onAbx: (AbxRequest) -> Unit) {
     val s = LocalStrings.current
     FullSheet(visible, s.t("enh.dialog"), onClose) {
         // The EQ's state is read as the sheet opens: the Equalizer tab may have changed it.
@@ -94,7 +97,16 @@ fun EnhancersSheet(visible: Boolean, player: PlayerState, onClose: () -> Unit, o
             val settings = player.dsp
             val set = { next: DspSettings -> player.changeDsp(next) }
             Whose(player)
-            Upsampling(player, settings, set)
+            // What plays now, for the blind tests (not the channel test's tones).
+            val track = player.now?.takeIf { !player.testing }
+            val test = { kind: AbxRequest.Kind ->
+                track?.let {
+                    onClose()
+                    onAbx(AbxRequest(kind, it.path, it.title))
+                }
+                Unit
+            }
+            Upsampling(player, settings, set, onFilterTest = if (canTestFilter(track?.path, track?.signal)) ({ test(AbxRequest.Kind.Filters) }) else null)
             DsdOutput(player, settings, set)
             Equalizer(player, onClose, onOpenEq)
             Block(s.t("enh.crossfeed")) {
@@ -110,6 +122,13 @@ fun EnhancersSheet(visible: Boolean, player: PlayerState, onClose: () -> Unit, o
                 SwitchRow(s.t("enh.headroom"), s.t("enh.headroomHelp"), null, settings.headroom, padded = false) { set(settings.copy(headroom = it)) }
                 SwitchRow(s.t("enh.restore"), s.t("enh.restoreHelp"), null, settings.restoreHighs, padded = false) { set(settings.copy(restoreHighs = it)) }
                 Help(s.t("enh.losslessNote"), Modifier.padding(bottom = 4.dp))
+            }
+            // "Do I hear it?", answered by listening: the playing track with and without.
+            if (canTestProcessing(track?.path, player.eqName, settings)) {
+                Block(null) {
+                    PillButton(s.t("enh.abx"), primary = false, modifier = Modifier.fillMaxWidth()) { test(AbxRequest.Kind.Processing) }
+                    Help(s.t("enh.abxHelp"))
+                }
             }
             Footer(settings, player.eqName)
         }
@@ -172,7 +191,7 @@ private fun Strings.loadText(player: PlayerState): String? {
 }
 
 @Composable
-private fun Upsampling(player: PlayerState, settings: DspSettings, set: (DspSettings) -> Unit) {
+private fun Upsampling(player: PlayerState, settings: DspSettings, set: (DspSettings) -> Unit, onFilterTest: (() -> Unit)?) {
     val s = LocalStrings.current
     val signal = player.now?.takeIf { !player.testing }?.signal
     Block(s.t("enh.upsampling")) {
@@ -193,6 +212,11 @@ private fun Upsampling(player: PlayerState, settings: DspSettings, set: (DspSett
                 is FilterNotice.Shorter -> Notice(s.shortened(n.taps))
                 FilterNotice.Standard -> Notice(s.t("enh.stepStandard"))
                 null -> {}
+            }
+            // The long filter against the standard one, blind: only while one plays this track.
+            if (onFilterTest != null) {
+                PillButton(s.t("enh.abxFilter"), primary = false, modifier = Modifier.fillMaxWidth().padding(top = 12.dp), onClick = onFilterTest)
+                Help(s.t("enh.abxFilterHelp"))
             }
         }
     }

@@ -36,7 +36,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import dev.local.hifi.core.AlbumChecks
+import dev.local.hifi.core.CrashReports
+import dev.local.hifi.ui.abx.AbxSheet
+import dev.local.hifi.ui.abx.AbxState
 import dev.local.hifi.core.Labels
+import dev.local.hifi.ui.library.QualitySheet
 import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.PlayerState
 import dev.local.hifi.ui.library.PlaylistsState
@@ -68,7 +73,9 @@ import dev.local.hifi.ui.library.LocalNowCover
 import dev.local.hifi.ui.library.nowCoverModel
 import dev.local.hifi.core.LibraryState
 import dev.local.hifi.ui.screens.QueueScreen
-import dev.local.hifi.ui.screens.StreamingScreen
+import dev.local.hifi.ui.streaming.SignInSheet
+import dev.local.hifi.ui.streaming.StreamingScreen
+import dev.local.hifi.ui.streaming.StreamingState
 import dev.local.hifi.ui.settings.SettingsScreen
 import dev.local.hifi.ui.theme.BitSpringTheme
 import dev.local.hifi.ui.theme.LocalGlassBlur
@@ -78,7 +85,8 @@ import dev.local.hifi.ui.theme.Look
 
 /** Where the app is: the open tab, the settings over it, a sheet. */
 class ShellState(private val settings: UiSettings, api: PlayerApi, scope: CoroutineScope, labels: Labels, player: PlayerState) {
-    var tab by mutableStateOf(Tab.of(settings.string("screen", Tab.Player.id))?.takeIf { it != Tab.Streaming } ?: Tab.Player)
+    // (Streaming too: if the build turns out to have no services, the library is shown instead.)
+    var tab by mutableStateOf(Tab.of(settings.string("screen", Tab.Player.id)) ?: Tab.Player)
         private set
     var settingsOpen by mutableStateOf(false)
     var sheet by mutableStateOf<Sheet?>(null)
@@ -88,6 +96,13 @@ class ShellState(private val settings: UiSettings, api: PlayerApi, scope: Corout
     val playlists = PlaylistsState(api, scope, labels)
     val toasts = Toasts()
     val eq = EqualizerState(api, player, settings, scope)
+    val abx = AbxState(api, player, scope)
+    val streaming = StreamingState(api, scope, settings, labels, player).also { it.refresh() }
+
+    /** The Streaming tab was open and the build has no services (the web page's `refreshStreaming`). */
+    fun leaveStreaming() {
+        if (tab == Tab.Streaming) show(Tab.Library)
+    }
 
     fun open(next: Tab) {
         if (next == tab) events.reselect(next)
@@ -114,7 +129,7 @@ class ShellState(private val settings: UiSettings, api: PlayerApi, scope: Corout
  * the header, the open tab, the mini player and the tabs, the settings and the sheets.
  */
 @Composable
-fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, shell: ShellState, dictionaries: Dictionaries, updates: Updates, streaming: Boolean = false) {
+fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, shell: ShellState, dictionaries: Dictionaries, updates: Updates, checks: AlbumChecks, crashes: CrashReports) {
     val configuration = LocalConfiguration.current
     val systemTags = remember(configuration) {
         val list = configuration.locales
@@ -139,7 +154,7 @@ fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, s
                 CompositionLocalProvider(LocalHazeState provides if (look == Look.Glass) haze else null, LocalTabEvents provides shell.events, LocalNowCover provides cover) {
                     Crossfade(shell.settingsOpen, animationSpec = tween(180), label = "settings") { open ->
                         if (open) SettingsScreen(settings, player, updates, systemTags, onClose = { shell.settingsOpen = false })
-                        else Main(player, library, settings, shell, streaming)
+                        else Main(player, library, settings, shell, checks, updates, crashes)
                     }
                     PlaylistPickerSheet(shell.picker, library.api, shell.toasts)
                     SmartEditorSheet(shell.playlists, player.marks)
@@ -151,6 +166,8 @@ fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, s
                     // The equalizer's sheets, over any tab (the headphone hint opens the picker).
                     HeadphonePickerSheet(shell.eq)
                     PasteSheet(shell.eq)
+                    // A track's quality report, from the badges of an album page.
+                    QualitySheet(checks, library.dynamics)
                     // Over the whole screen: the processing is a long read on a phone.
                     EnhancersSheet(
                         shell.sheet == Sheet.Enhancers,
@@ -160,7 +177,12 @@ fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, s
                             shell.settingsOpen = false
                             shell.open(Tab.Equalizer)
                         },
+                        onAbx = shell.abx::start,
                     )
+                    // The blind test, over everything (the Enhancers sheet closes as it opens).
+                    AbxSheet(shell.abx)
+                    // A streaming service's sign-in page, when the core asks for it.
+                    SignInSheet(shell.streaming)
                 }
             }
         }
@@ -168,9 +190,12 @@ fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, s
 }
 
 @Composable
-private fun Main(player: PlayerState, library: LibraryState, settings: UiSettings, shell: ShellState, streaming: Boolean) {
+private fun Main(player: PlayerState, library: LibraryState, settings: UiSettings, shell: ShellState, checks: AlbumChecks, updates: Updates, crashes: CrashReports) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // The Streaming tab only where the build has the services (never in store builds).
+    val streaming = shell.streaming.status?.available == true
     val tabs = Tab.entries.filter { it != Tab.Streaming || streaming }
+    LaunchedEffect(shell.streaming.status) { if (shell.streaming.status != null && !streaming) shell.leaveStreaming() }
     // Back from another tab goes to the player first, then leaves the app.
     BackHandler(enabled = shell.tab != Tab.Player) { shell.open(Tab.Player) }
     // The headphone hint asks the engine about the picked output (a Bluetooth one never set up).
@@ -200,19 +225,21 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
         Box(m) {
             when (shell.tab) {
                 Tab.Player -> PlayerScreen(player, settings, landscape, onGoto = goTo)
-                Tab.Library -> LibraryScreen(library, player, shell.library, shell.picker, shell.playlists, shell.toasts)
-                Tab.Streaming -> StreamingScreen()
+                Tab.Library -> LibraryScreen(library, player, shell.library, shell.picker, shell.playlists, shell.toasts, checks)
+                Tab.Streaming -> StreamingScreen(shell.streaming, player, shell.picker)
                 Tab.Equalizer -> EqualizerScreen(shell.eq, player, landscape)
                 Tab.Queue -> QueueScreen(player, shell.picker)
             }
             // The crash and update notices and the headphone hint, one at a time.
             NoticeHost(
                 shell.eq,
+                crashes,
+                updates,
                 onPickHeadphones = { model ->
                     shell.eq.pickFromHint(model)
                     shell.open(Tab.Equalizer)
                 },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+                modifier = Modifier.padding(bottom = 12.dp),
             )
             // What a swipe or the playlist picker just did: a short line above the player bar.
             ToastHost(shell.toasts, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))

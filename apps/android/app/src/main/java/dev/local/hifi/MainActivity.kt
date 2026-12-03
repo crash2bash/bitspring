@@ -119,7 +119,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             CompositionLocalProvider(LocalGlassBlur provides blur) {
-                AppShell(model.player, model.core.library, model.settings, model.shell, model.dictionaries, model.core.updates)
+                AppShell(model.player, model.core.library, model.settings, model.shell, model.dictionaries, model.core.updates, model.core.checks, model.core.crashes)
             }
         }
         requestAccess()
@@ -221,6 +221,58 @@ class MainActivity : ComponentActivity() {
         x.getString("eqHint")?.let { eq.hintForced = it.takeIf { m -> m != "-" } }
     }
 
+    /** The quality report, the blind test, the update and crash notices (see [applyDebugExtras]). */
+    private fun applyLaterExtras(x: Bundle) {
+        val core = model.core
+        x.getString("quality")?.let { q ->
+            if (q == "-") core.checks.shown = null
+            else lifecycleScope.launch {
+                val tr = withTimeoutOrNull(10_000) {
+                    snapshotFlow {
+                        val album = model.shell.library.album?.let { id -> core.library.albums.find { it.id == id } }
+                        album?.let { a -> core.library.tracksOf(a).find { it.title.contains(q, ignoreCase = true) && it.path in core.checks.quality } }
+                    }.filterNotNull().first()
+                }
+                core.checks.shown = tr
+            }
+        }
+        x.getString("abx")?.let { k ->
+            if (k == "-") model.shell.abx.close()
+            else lifecycleScope.launch {
+                val now = withTimeoutOrNull(10_000) { snapshotFlow { model.player.now }.filterNotNull().first() } ?: return@launch
+                val kind = if (k == "filters") dev.local.hifi.core.AbxRequest.Kind.Filters else dev.local.hifi.core.AbxRequest.Kind.Processing
+                model.shell.abx.start(dev.local.hifi.core.AbxRequest(kind, now.path, now.title))
+            }
+        }
+        x.getString("abxTrials")?.toIntOrNull()?.let { n ->
+            lifecycleScope.launch {
+                withTimeoutOrNull(30_000) { snapshotFlow { model.shell.abx.view.ready }.first { it } }
+                model.shell.abx.setTrials(n)
+            }
+        }
+        x.getString("update")?.let { core.updates.pretend(it) }
+        val streaming = model.shell.streaming
+        x.getString("streamService")?.let { streaming.pickService(it) }
+        x.getString("streamTab")?.let { streaming.pickTab(it) }
+        x.getString("streamQuery")?.let { q ->
+            streaming.query = q
+            streaming.search()
+        }
+        x.getString("signInTest")?.let { v ->
+            streaming.pretendLogin(if (v == "-") null else dev.local.hifi.ui.streaming.LoginPage(SIGN_IN_TEST_PAGE, SIGN_IN_TEST_REDIRECT))
+        }
+        if (x.getString("crashReload") == "true") core.crashes.load()
+    }
+
+    private val SIGN_IN_TEST_REDIRECT = "https://redirect.invalid/signed-in"
+
+    /** The sign-in screen's test page (`signInTest`): shows a line, then sends itself on to the
+     *  made-up redirect (a host that can't exist, so nothing leaves the phone). */
+    private val SIGN_IN_TEST_PAGE = "data:text/html;charset=utf-8," + android.net.Uri.encode(
+        "<!doctype html><meta name=viewport content='width=device-width'><body style='font:18px sans-serif;padding:24px'>" +
+            "<h2>Sign-in test page</h2><p>Going on to the redirect in two seconds…</p>" +
+            "<script>setTimeout(function(){location.href='$SIGN_IN_TEST_REDIRECT?code=test123'},2000)</script>",
+    )
     private val debugExtras get() = BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "benchmark"
 
     /**
@@ -260,6 +312,17 @@ class MainActivity : ComponentActivity() {
      * headphone picker, with that typed in, "_" for nothing; "-" closes it), eqPaste (text, lines apart by " | ":
      * the paste sheet, filled; "-" closes it) with eqPasteName, eqHint (a model: the headphone hint
      * as if the engine had found it; "-" takes it away).
+     * The rest: quality (a track's title or part of it, on the open album page: its quality report
+     * opens, if it was checked; "-" closes it), abx (processing|filters: the blind test of what
+     * plays, as the Enhancers sheet starts it; "-" closes it), abxTrials (8|12|16|24), update
+     * (ok|notAllowed|failed: a pretend update to install, with a pretend download that ends as
+     * that; "-" takes it away: the real installer is never called), crashReload (true: the
+     * crash report read again, after one was planted in the app's folder).
+     * Streaming (with tab streaming): streamService (qobuz|tidal), streamTab (search|favorites|
+     * playlists), streamQuery (typed in the search and searched), signInTest (true: the sign-in
+     * screen opens at a local test page that sends itself on to a made-up redirect address, as if
+     * the core had asked; nothing is signed in to: logcat says when the redirect is caught; "-"
+     * closes the screen).
      */
     private fun applyDebugExtras(intent: Intent?) {
         if (!debugExtras || intent == null) return
@@ -403,6 +466,7 @@ class MainActivity : ComponentActivity() {
             player.channelTest(words.t("test.title"), words.t("test.subtitle"))
         }
         applyEqExtras(x)
+        applyLaterExtras(x)
         x.getString("seek")?.toDoubleOrNull()?.let(player::seek)
         x.getString("paused")?.let { p ->
             lifecycleScope.launch {

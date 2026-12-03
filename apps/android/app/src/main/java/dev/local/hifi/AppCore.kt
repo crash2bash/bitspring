@@ -1,7 +1,9 @@
 package dev.local.hifi
 
 import android.util.Log
+import dev.local.hifi.core.AlbumChecks
 import dev.local.hifi.core.Backend
+import dev.local.hifi.core.CrashReports
 import dev.local.hifi.core.FakeBackend
 import dev.local.hifi.core.Labels
 import dev.local.hifi.core.LibraryState
@@ -33,6 +35,8 @@ class AppCore(app: App, val backend: Backend) {
     val player = PlayerState(api, settings, scope, marks, labels) { uid -> usbAccessOverride ?: UsbAccess.granted(app, uid) }
     val library = LibraryState(api, scope, labels)
     val updates = Updates(api, scope)
+    val checks = AlbumChecks(api, scope, library)
+    val crashes = CrashReports(api, scope)
 
     /** Debug builds (`--es usbAccess denied|granted|real`): what the screens take Android's answer
      *  about a USB DAC to be, to show the refused state without refusing anything. */
@@ -41,6 +45,7 @@ class AppCore(app: App, val backend: Backend) {
     init {
         if (backend is FakeBackend) player.adoptQueue(backend.sampleQueue, 0)
         player.load()
+        crashes.load()
         // (The stand-in has no updates to look for.)
         if (backend !is FakeBackend) updates.start()
         if (BuildConfig.DEBUG && backend !is FakeBackend) scope.launch { probe() }

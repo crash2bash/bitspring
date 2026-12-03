@@ -45,6 +45,7 @@ import dev.local.hifi.core.AlbumGroup
 import dev.local.hifi.core.GotoResult
 import dev.local.hifi.core.IcuOrder
 import dev.local.hifi.core.LibView
+import dev.local.hifi.core.AlbumChecks
 import dev.local.hifi.core.LibraryState
 import dev.local.hifi.core.NO_GENRE
 import dev.local.hifi.core.PlayerState
@@ -82,6 +83,7 @@ fun LibraryScreen(
     picker: PlaylistPickerState,
     playlists: PlaylistsState,
     toasts: Toasts,
+    checks: AlbumChecks,
     modifier: Modifier = Modifier,
 ) {
     val s = LocalStrings.current
@@ -119,7 +121,7 @@ fun LibraryScreen(
                 Page.Playlists -> PlaylistsSection(playlists, library, player, nav, toasts)
                 Page.Empty -> EmptyLibrary(library)
                 // (By the id it was drawn for: the page fading out stays drawn.)
-                Page.Album -> library.albums.find { it.id == id }?.let { AlbumPage(it, library, player, nav, picker) }
+                Page.Album -> library.albums.find { it.id == id }?.let { AlbumPage(it, library, player, nav, picker, checks) }
                 Page.Tracks -> TracksList(nav, player, picker)
                 Page.Browse -> Browse(nav, library, player)
             }
