@@ -3,6 +3,7 @@ package dev.local.hifi.ui.eq
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -115,11 +116,15 @@ fun EqualizerScreen(state: EqualizerState, player: PlayerState, landscape: Boole
             item(key = "editorHead") { EditorHead(state, player, Modifier.padding(horizontal = 16.dp)) }
             item(key = "modes") { Modes(state, player, Modifier.padding(horizontal = 16.dp)) }
             item(key = "curve") {
-                EqCurve(
-                    state,
-                    dim = !state.heard || state.eqs?.bypass == true,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth().height(if (landscape) 230.dp else 250.dp),
-                )
+                // The back gesture is kept off the curve's whole band of the screen, its margins
+                // too: a thumb reaching for a dot at 20 Hz or 20 kHz starts near the edge.
+                Box(Modifier.fillMaxWidth().systemGestureExclusion()) {
+                    EqCurve(
+                        state,
+                        dim = !state.heard || state.eqs?.bypass == true,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth().height(if (landscape) 230.dp else 250.dp),
+                    )
+                }
             }
             item(key = "strip") { Strip(state, Modifier.padding(horizontal = 16.dp)) }
             if (curvePoints > 0) item(key = "layer") { CurveLayer(state, curvePoints, Modifier.padding(horizontal = 16.dp)) }

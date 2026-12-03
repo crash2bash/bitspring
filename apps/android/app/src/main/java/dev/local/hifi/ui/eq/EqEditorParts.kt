@@ -6,6 +6,7 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,6 +59,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
@@ -209,16 +211,21 @@ private fun PresetName(state: EqualizerState, modifier: Modifier = Modifier) {
     } else {
         val context = LocalContext.current
         val still = remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-        Text(
-            name,
-            style = style,
-            maxLines = 1,
-            overflow = if (still) TextOverflow.Ellipsis else TextOverflow.Clip,
-            modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                .clickable(role = Role.Button, onClickLabel = s.t("eq.name")) { editing = true }
-                .padding(horizontal = 0.dp, vertical = 6.dp)
-                .then(if (still) Modifier else Modifier.softEdges().basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1800, repeatDelayMillis = 2400)),
-        )
+        val measurer = rememberTextMeasurer()
+        BoxWithConstraints(modifier.fillMaxWidth()) {
+            // Runs only when it doesn't fit (and the phone allows movement); else cut with an ellipsis.
+            val runs = !still && remember(name, maxWidth) { measurer.measure(name, style).size.width > constraints.maxWidth }
+            Text(
+                name,
+                style = style,
+                maxLines = 1,
+                overflow = if (runs) TextOverflow.Clip else TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button, onClickLabel = s.t("eq.name")) { editing = true }
+                    .padding(vertical = 6.dp)
+                    .then(if (runs) Modifier.softEdges().basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1800, repeatDelayMillis = 2400) else Modifier),
+            )
+        }
     }
 }
 
