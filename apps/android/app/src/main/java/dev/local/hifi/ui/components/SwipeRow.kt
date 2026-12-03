@@ -301,8 +301,11 @@ private fun androidx.compose.foundation.layout.BoxScope.SwipeTile(action: SwipeA
             .fillMaxHeight()
             .layout { m, c ->
                 val w = width().roundToInt().coerceAtLeast(0)
-                val p = m.measure(Constraints.fixed(w, c.maxHeight))
-                layout(w, c.maxHeight) { p.place(0, 0) }
+                // (A pass measured without a height bound, as an intrinsic one: no height to fill.
+                // Constraints.fixed with an unbounded height threw, and brought the app down.)
+                val h = if (c.hasBoundedHeight) c.maxHeight else c.minHeight
+                val p = m.measure(Constraints.fixed(w, h))
+                layout(w, h) { p.place(0, 0) }
             }
             .clickable(onClick = onClick),
     ) {

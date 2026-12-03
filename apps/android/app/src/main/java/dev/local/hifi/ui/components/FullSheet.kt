@@ -56,12 +56,14 @@ fun sheetColor(): Color {
  */
 @Composable
 fun FullSheet(visible: Boolean, title: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    BackHandler(enabled = visible, onBack = onClose)
     AnimatedVisibility(
         visible,
         enter = slideInVertically(tween(260)) { it / 8 } + fadeIn(tween(200)),
         exit = slideOutVertically(tween(200)) { it / 8 } + fadeOut(tween(160)),
     ) {
+        // Registered as the sheet appears, so it is the newest Back handler: one held from the
+        // start lost to a page's (an album's) registered later, and Back left the page under it.
+        BackHandler(enabled = visible, onBack = onClose)
         val c = LocalTokens.current.colors
         val s = LocalStrings.current
         Column(
