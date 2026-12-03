@@ -1,5 +1,6 @@
 package dev.local.hifi.core
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,6 +27,17 @@ class LibraryState(val api: PlayerApi, private val scope: CoroutineScope, privat
 
     /** Each track's album, by path: which album plays, for the grid's "Playing" and the cover. */
     var albumOfPath by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    private val trackByPath by derivedStateOf { tracks.associateBy { it.path } }
+
+    /** The library's track at [path] (null: not in the library). */
+    fun trackOf(path: String): LibTrack? = trackByPath[path]
+
+    /** The library has been looked at whole since the start: a look with no scan running (the
+     *  core scans at every start), so [tracks] is what the folders hold, not the list before the
+     *  first answer or one half-way through a scan. */
+    var complete by mutableStateOf(false)
         private set
 
     /** The dynamics measured so far (DR, loudness range), by track path and by album id: with the
@@ -106,15 +118,17 @@ class LibraryState(val api: PlayerApi, private val scope: CoroutineScope, privat
         // something changed.
         if (s.revision != revision) dynamicsRev = null
         if (s.scanning == null || ticks++ % 4 == 0 || dynamicsRev == null) loadDynamics()
-        if (s.revision == revision) return
-        revision = s.revision
-        val a = api.libraryAlbums()
-        val t = api.libraryTracks()
-        albums = a
-        tracks = t
-        albumOfPath = t.associate { it.path to it.albumId }
-        // The queue names tracks by their files; a CUE track's file is its whole album.
-        labels.remember(t.filter { "#cue:" in it.path })
+        if (s.revision != revision) {
+            revision = s.revision
+            val a = api.libraryAlbums()
+            val t = api.libraryTracks()
+            albums = a
+            tracks = t
+            albumOfPath = t.associate { it.path to it.albumId }
+            // The queue names tracks by their files; a CUE track's file is its whole album.
+            labels.remember(t.filter { "#cue:" in it.path })
+        }
+        if (s.scanning == null) complete = true
     }
 
     /** Fetch the dynamics again, if anything new was measured (after a quality check too). */

@@ -103,7 +103,8 @@ class UiSettings(private val file: File) {
             }
         }
 
-        private fun setAside(file: File, nowSecs: Long, why: String, warn: (String) -> Unit) {
+        /** [file] moved aside as `<name>.bad-<unix time>`, saying [why] (ResumeStore's files too). */
+        internal fun setAside(file: File, nowSecs: Long, why: String, warn: (String) -> Unit) {
             val to = File(file.parentFile, "${file.name}.bad-$nowSecs")
             warn(if (file.renameTo(to)) "${file.name}: $why, kept as ${to.name}" else "${file.name}: $why, and can't move it aside")
         }

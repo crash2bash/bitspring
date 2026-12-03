@@ -23,5 +23,11 @@ class Labels {
 
     operator fun get(path: String): Label? = labels[path]
 
+    /** The labels kept with the remembered queue (ResumeStore), back at a start: what the
+     *  library or a playlist says since then comes first. */
+    fun restore(saved: Map<String, SavedLabel>) {
+        for ((path, l) in saved) if (path !in labels) labels[path] = Label(l.title, l.artist)
+    }
+
     fun labelOf(path: String): String = labels[path]?.title ?: trackName(path)
 }
