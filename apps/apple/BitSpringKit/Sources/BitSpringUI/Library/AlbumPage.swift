@@ -235,6 +235,15 @@ struct TrackRow: View {
                     if rating > 0 {
                         StarsShown(rating: rating)
                     }
+                    // The format, where the row has room (TrackTable.svelte's column): hi-res
+                    // brighter, lossy dimmer.
+                    if wide {
+                        Text(s.trackFormat(track))
+                            .font(BrandType.figures)
+                            .foregroundStyle(track.hiRes ? Palette.porcelain : track.lossless ? Palette.mist : Palette.mistDim)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
                     if showsDr && wide {
                         let measured = library.dynamics[track.path]
                         Text(measured?.dr == nil ? "–" : s.t("dyn.dr", ["n": s.drFigure(measured)]))

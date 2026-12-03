@@ -79,11 +79,24 @@ private struct LibraryDestination: View {
             }
         }
         .navigationTitle(title)
+        // An artist's or a genre's albums keep the lists' orders and filters (the web UI's
+        // toolbar stays over them): a filter on can be seen and taken off there.
+        .toolbar {
+            if grouped { LibraryTools() }
+        }
         #if os(iOS)
         // (An artist's name large over its albums: the header leaves the bar little room.)
         .navigationBarTitleDisplayMode(title.isEmpty ? .inline : .large)
         #endif
         .modifier(TabChrome(tab: .library))
+    }
+
+    /// An artist's or a genre's page.
+    private var grouped: Bool {
+        switch route {
+        case .artist, .genre: true
+        case .album, .playlist: false
+        }
     }
 
     private var title: String {
