@@ -23,7 +23,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -128,7 +131,7 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
         )
         Transport(
             playing = player.playing,
-            canPlay = now != null || player.queue.isNotEmpty(),
+            canPlay = (now != null || player.queue.isNotEmpty()) && !loadingSeen(player.loading),
             canPrev = now != null && !testing,
             canNext = player.canNext && !testing,
             modes = !testing,
@@ -241,3 +244,20 @@ private fun Modifier.fadeWhereMore(scroll: ScrollState): Modifier =
             }
         }
         .verticalScroll(scroll)
+
+/** How long a track must take to start before the play key shows it waits: a load shorter
+ *  than a blink doesn't flash the key (it waits all the same: PlayerState.togglePause). */
+private const val LOADING_SEEN_AFTER_MS = 150L
+
+/** [loading], once it has lasted [LOADING_SEEN_AFTER_MS]. */
+@Composable
+private fun loadingSeen(loading: Boolean): Boolean {
+    val seen by produceState(false, loading) {
+        value = false
+        if (loading) {
+            delay(LOADING_SEEN_AFTER_MS)
+            value = true
+        }
+    }
+    return seen && loading
+}

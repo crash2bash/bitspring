@@ -56,7 +56,9 @@ class PlayerState(
     var error by mutableStateOf<UiError?>(null)
         private set
 
-    /** A track is being started (the play key waits). */
+    /** A track is being started: play/pause waits for it, from every key ([togglePause]), as
+     *  the web page's play key did. A second press would start the track again and open the
+     *  DAC twice; one during Next could leave the new track paused. */
     var loading by mutableStateOf(false)
         private set
 
@@ -445,6 +447,7 @@ class PlayerState(
     }
 
     private suspend fun togglePauseNow() {
+        if (loading) return
         if (!status.active) {
             if (q.paths.isNotEmpty()) playIndexNow(maxOf(q.index, 0))
             return
