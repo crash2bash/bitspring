@@ -344,7 +344,12 @@ struct PlaylistPage: View {
             "\(r.entry.title) \(r.entry.artist ?? "") \(r.entry.album ?? "")".localizedStandardContains(term)
         }
         let movable = detail?.smart == nil && term.isEmpty
-        List {
+        let smart = detail?.smart != nil
+        TrackListBox { id in
+            if let row = rows.first(where: { $0.id == id }), row.entry.available { playlists.play(from: row.position) }
+        } actions: { id in
+            if let row = rows.first(where: { $0.id == id }) { PlaylistEntryActions(row: row, smart: smart) }
+        } content: {
             PlaylistHead()
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -613,7 +618,7 @@ private struct PlaylistRow: View {
         let track = e.uri.flatMap(library.track)
         let album = track.flatMap { library.album($0.albumId) }
         let fav = e.uri.map { library.marks.isFavorite($0) } ?? false
-        Button { playlists.play(from: row.position) } label: {
+        RowPlay(enabled: e.available) { playlists.play(from: row.position) } label: {
             HStack(spacing: 12) {
                 ZStack {
                     if let album {
@@ -667,8 +672,6 @@ private struct PlaylistRow: View {
             .frame(minHeight: 50)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(!e.available)
         .listRowBackground(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(current ? Palette.well : .clear)
@@ -716,40 +719,62 @@ private struct PlaylistRow: View {
                 .accessibilityLabel(s.t("pl.removeEntry", ["title": e.title]))
             }
         }
-        .contextMenu {
-            if e.available {
-                Button { playlists.play(from: row.position) } label: { Label(s.t("common.play"), systemImage: "play.fill") }
-                if let uri = e.uri {
-                    Button {
-                        model.store.remember(labels: [uri: e.title])
-                        model.store.enqueue([uri])
-                    } label: { Label(s.t("lib.enqueue"), systemImage: "text.append") }
-                }
-            }
+        #if os(iOS)
+        // (The Mac's from the list's selection: see ``TrackListBox``.)
+        .contextMenu { PlaylistEntryActions(row: row, smart: smart) }
+        #endif
+    }
+}
+
+/// What can be done with an entry: play it, queue it, add it to a playlist, its heart, its tags,
+/// its album; take it out (not of a smart playlist).
+struct PlaylistEntryActions: View {
+    let row: PlaylistPage.Row
+    let smart: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let e = row.entry
+        let playlists = model.playlists
+        let library = model.library
+        let track = e.uri.flatMap(library.track)
+        let album = track.flatMap { library.album($0.albumId) }
+        let fav = e.uri.map { library.marks.isFavorite($0) } ?? false
+        if e.available {
+            Button { playlists.play(from: row.position) } label: { Label(s.t("common.play"), systemImage: "play.fill") }
             if let uri = e.uri {
                 Button {
-                    playlists.pick([e.entry], title: e.title, subtitle: e.artist)
-                } label: { Label(s.t("pl.add"), systemImage: "text.badge.plus") }
-                if markable(uri) {
-                    Button { library.marks.setFavorite(uri, !fav) } label: {
-                        Label(s.t(fav ? "fav.remove" : "fav.add"), systemImage: fav ? "heart.slash" : "heart")
-                    }
-                }
+                    model.store.remember(labels: [uri: e.title])
+                    model.store.enqueue([uri])
+                } label: { Label(s.t("lib.enqueue"), systemImage: "text.append") }
             }
-            if let track {
-                Button { model.editTags([track]) } label: { Label(s.t("tags.edit"), systemImage: "tag") }
-                if let album {
-                    Button {
-                        library.view = .albums
-                        library.open(album)
-                    } label: { Label(s.t("mini.openAlbum"), systemImage: "square.stack") }
+        }
+        if let uri = e.uri {
+            Button {
+                playlists.pick([e.entry], title: e.title, subtitle: e.artist)
+            } label: { Label(s.t("pl.add"), systemImage: "text.badge.plus") }
+            if markable(uri) {
+                Button { library.marks.setFavorite(uri, !fav) } label: {
+                    Label(s.t(fav ? "fav.remove" : "fav.add"), systemImage: fav ? "heart.slash" : "heart")
                 }
+                RatingMenu(path: uri)
             }
-            if !smart {
-                Divider()
-                Button(role: .destructive) { playlists.remove(at: row.position) } label: {
-                    Label(s.t("pl.removeEntry", ["title": e.title]), systemImage: "minus.circle")
-                }
+        }
+        if let track {
+            Button { model.editTags([track]) } label: { Label(s.t("tags.edit"), systemImage: "tag") }
+            if let album {
+                Button {
+                    library.view = .albums
+                    library.open(album)
+                } label: { Label(s.t("mini.openAlbum"), systemImage: "square.stack") }
+            }
+            OpenArtistButton(artist: track.artist, albumArtist: album?.artist)
+        }
+        if !smart {
+            Divider()
+            Button(role: .destructive) { playlists.remove(at: row.position) } label: {
+                Label(s.t("pl.removeEntry", ["title": e.title]), systemImage: "minus.circle")
             }
         }
     }

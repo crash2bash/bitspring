@@ -150,7 +150,13 @@ struct TrackList: View {
     var body: some View {
         let library = model.library
         let tracks = library.shownTracks
-        List {
+        TrackListBox { path in
+            if let track = library.track(path) { play(track) }
+        } actions: { path in
+            if let track = library.track(path) {
+                TrackActions(track: track, inAlbum: false) { play(track) }
+            }
+        } content: {
             LibraryBar()
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
