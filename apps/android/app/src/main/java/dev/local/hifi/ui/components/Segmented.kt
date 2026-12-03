@@ -40,9 +40,16 @@ import dev.local.hifi.ui.theme.LocalTokens
 import dev.local.hifi.ui.theme.Look
 import dev.local.hifi.ui.theme.Type
 import dev.local.hifi.ui.theme.glass
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import dev.local.hifi.ui.theme.focusRingOnly
 
 /** One choice of a segmented row. */
-data class Segment<T>(val value: T, val label: String, val enabled: Boolean = true)
+/** [description]: what a screen reader says for it, when that is more than its [label]. */
+data class Segment<T>(val value: T, val label: String, val enabled: Boolean = true, val description: String? = null)
 
 /**
  * A row of mutually exclusive choices (the player's Cover / Signal / Lyrics, the look).
@@ -92,11 +99,14 @@ private fun <T> MaterialSegments(segments: List<Segment<T>>, selected: T, onSele
                 segments.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes(shape = RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 20.dp, bottomEnd = 20.dp))
                 else -> ButtonGroupDefaults.connectedMiddleButtonShapes(shape = RoundedCornerShape(8.dp))
             }
+            // (Material's toggle draws its own ripple: the D-pad's ring comes on top of it.)
+            val press = remember { MutableInteractionSource() }
             ToggleButton(
                 checked = on,
                 onCheckedChange = { if (it) onSelect(s.value) },
                 enabled = s.enabled,
                 shapes = shapes,
+                interactionSource = press,
                 colors = ToggleButtonDefaults.colors(
                     containerColor = c.control,
                     contentColor = c.mist,
@@ -106,7 +116,8 @@ private fun <T> MaterialSegments(segments: List<Segment<T>>, selected: T, onSele
                     disabledContentColor = c.mistDim,
                 ),
                 contentPadding = PaddingValues(horizontal = if (shrink) 4.dp else 8.dp),
-                modifier = Modifier.weight(weight).height(height),
+                modifier = Modifier.weight(weight).height(height).indication(press, focusRingOnly())
+                    .then(s.description?.let { d -> Modifier.semantics { contentDescription = d } } ?: Modifier),
             ) {
                 SegmentLabel(s.label, LocalContentColor.current, shrink)
             }
@@ -131,7 +142,8 @@ private fun <T> GlassSegments(segments: List<Segment<T>>, selected: T, onSelect:
                 val on = s.value == selected
                 Box(
                     Modifier.weight(1f).fillMaxHeight()
-                        .selectable(selected = on, enabled = s.enabled, role = Role.Tab) { onSelect(s.value) },
+                        .selectable(selected = on, enabled = s.enabled, role = Role.Tab) { onSelect(s.value) }
+                        .then(s.description?.let { d -> Modifier.semantics { contentDescription = d } } ?: Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
                     SegmentLabel(

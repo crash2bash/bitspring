@@ -26,6 +26,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Dp
 import dev.local.hifi.R
 import dev.local.hifi.core.DspSettings
+import dev.local.hifi.core.deviceLabel
 import dev.local.hifi.core.SignalState
 import dev.local.hifi.core.activeProcessing
 import dev.local.hifi.core.triggerStateKeys
@@ -63,7 +64,7 @@ fun Header(deviceName: String, enhancers: Pair<DspSettings, String?>, onDevice: 
             ) {
                 Dot(LocalLive.current.live)
                 Text(
-                    deviceName.ifEmpty { s.t("dev.choose") },
+                    deviceName.ifEmpty { null }?.let { s.deviceLabel(it) } ?: s.t("dev.choose"),
                     style = Type.label,
                     color = c.on,
                     maxLines = 1,

@@ -109,7 +109,10 @@ class MainActivity : ComponentActivity() {
         if (debugExtras) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // With nothing left to go back to, the app goes to the background like any music player,
         // and the music plays on (the screens' own Back handlers come first: a sheet, an album,
-        // another tab).
+        // another tab). Kept with predictive Back on (the manifest's enableOnBackInvokedCallback):
+        // left to the system, Back on this singleTask root finished the activity (tried on
+        // Android 15), and the screens came back rebuilt, out of the album or sheet they were in.
+        // The price is the system's back-to-home preview at this last step only.
         onBackPressedDispatcher.addCallback(this) { moveTaskToBack(true) }
         val app = application as App
         // The one start that takes the old web UI's settings over first (App.settleSettings):
@@ -303,7 +306,8 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Debug and benchmark builds only: put the app in a given state from the command line, so the screens can be
-     * looked at without touching the phone. For example
+     * looked at without touching the phone (`update`, the pretend update, is the debug build's
+     * alone: Updates.pretend keeps it out of anything minified like a release). For example
      * `adb shell am start -n dev.local.hifi.native/dev.local.hifi.MainActivity --es look glass --es face signal`.
      * Extras: backend (fake: the stand-in engine, at a cold start only), look (material|glass),
      * language (auto|en|ru|ar|…), tab (player|library|eq|queue), face (cover|signal|lyrics),

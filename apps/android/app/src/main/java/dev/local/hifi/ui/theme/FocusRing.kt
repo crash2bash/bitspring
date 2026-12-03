@@ -28,8 +28,8 @@ import kotlinx.coroutines.launch
  * The ring follows the usual shapes without being told them: a control no taller than 56 dp is
  * a pill or a circle (the radius is half its height), anything bigger a card's corner.
  */
-class FocusRing(private val color: Color, private val press: IndicationNodeFactory) : IndicationNodeFactory {
-    override fun create(interactionSource: InteractionSource): DelegatableNode = FocusRingNode(interactionSource, color, press.create(interactionSource))
+class FocusRing(private val color: Color, private val press: IndicationNodeFactory?) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = FocusRingNode(interactionSource, color, press?.create(interactionSource))
 
     override fun equals(other: Any?) = other is FocusRing && other.color == color && other.press == press
     override fun hashCode() = 31 * color.hashCode() + press.hashCode()
@@ -39,9 +39,13 @@ class FocusRing(private val color: Color, private val press: IndicationNodeFacto
 @Composable
 fun focusRing(color: Color = LocalTokens.current.colors.on): FocusRing = FocusRing(color, ripple())
 
-private class FocusRingNode(source: InteractionSource, color: Color, press: DelegatableNode) : DelegatingNode() {
+/** The ring alone, for a Material component that draws its own press ripple. */
+@Composable
+fun focusRingOnly(): FocusRing = FocusRing(LocalTokens.current.colors.on, null)
+
+private class FocusRingNode(source: InteractionSource, color: Color, press: DelegatableNode?) : DelegatingNode() {
     init {
-        delegate(press)
+        press?.let { delegate(it) }
         delegate(RingDraw(source, color))
     }
 }

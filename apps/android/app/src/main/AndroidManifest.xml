@@ -29,6 +29,7 @@
         android:label="@string/app_name"
         android:localeConfig="@xml/locales_config"
         android:supportsRtl="true"
+        android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.BitSpring">
         <!-- The app's WebViews (the streaming sign-in, the one-time read of the old web UI's
              settings) send Google no usage statistics, whatever the system's setting. -->

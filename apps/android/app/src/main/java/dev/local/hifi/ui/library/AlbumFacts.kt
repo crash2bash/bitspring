@@ -3,6 +3,8 @@ package dev.local.hifi.ui.library
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +15,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,7 +90,11 @@ fun AlbumFiles(album: Album, tracks: List<LibTrack>, checks: AlbumChecks, dynami
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     if (checks.ripAsking == album.id) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+        // It opens under the album's buttons, often below the fold: brought into sight, or the
+        // greyed-out button looks like a check that runs and never ends.
+        val sight = remember { BringIntoViewRequester() }
+        LaunchedEffect(Unit) { sight.bringIntoView() }
+        Column(Modifier.fillMaxWidth().bringIntoViewRequester(sight).padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
             Text(s.t("rip.ask"), style = Type.body, color = c.on)
             Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 QuietLink(s.t("rip.go"), onClick = { checks.checkRip(album, tracks) })

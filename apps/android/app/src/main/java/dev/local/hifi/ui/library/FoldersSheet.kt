@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.library
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -109,6 +110,9 @@ fun FoldersSheet(library: LibraryState) {
             trail = up
         }
     }
+
+    // Back in the walk goes up a level, as its own arrow does; at the top it closes the sheet.
+    BackHandler(enabled = trail.isNotEmpty(), onBack = ::back)
 
     // A long list of folders outgrows the sheet: it scrolls inside it.
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.75f).dp

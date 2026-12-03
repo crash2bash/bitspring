@@ -91,6 +91,10 @@ import dev.local.hifi.ui.theme.Type
 import dev.local.hifi.ui.theme.liveColors
 import kotlin.math.abs
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import dev.local.hifi.ui.components.groupLabel
 
 // The editor's parts above and below the curve (Equalizer.svelte's .head, .modes, .strip).
 
@@ -155,12 +159,21 @@ private fun DeleteKey(state: EqualizerState) {
     val c = LocalTokens.current.colors
     val name = state.draft?.name.orEmpty()
     if (state.confirmDelete) {
+        val press = remember { MutableInteractionSource() }
+        LaunchedEffect(press) {
+            press.interactions.collect { i ->
+                when (i) {
+                    is PressInteraction.Press -> state.holdDelete(true)
+                    is PressInteraction.Release, is PressInteraction.Cancel -> state.holdDelete(false)
+                }
+            }
+        }
         Text(
             s.t("eq.deleteShort"),
             style = Type.label,
             color = dev.local.hifi.ui.theme.Palette.Ink,
             modifier = Modifier.padding(start = 4.dp).heightIn(min = 40.dp).clip(RoundedCornerShape(20.dp)).background(c.alarm)
-                .clickable(role = Role.Button, onClickLabel = s.t("eq.deleteConfirm", "name" to name), onClick = state::remove)
+                .clickable(press, LocalIndication.current, role = Role.Button, onClickLabel = s.t("eq.deleteConfirm", "name" to name), onClick = state::remove)
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite },
         )
@@ -280,7 +293,7 @@ fun Modes(state: EqualizerState, player: PlayerState, modifier: Modifier = Modif
                 listOf(Segment("minimum", s.t("eq.phase.minimum")), Segment("linear", s.t("eq.phase.linear"))),
                 selected = phase,
                 onSelect = { ph -> if (ph != phase) state.patch { it.copy(phase = ph) } },
-                modifier = Modifier.weight(1f).padding(start = 10.dp),
+                modifier = Modifier.weight(1f).padding(start = 10.dp).groupLabel(s.t("eq.phase")),
                 height = 40.dp,
                 shrink = true,
             )

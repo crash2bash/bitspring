@@ -58,6 +58,13 @@ import dev.local.hifi.ui.components.Toasts
 import dev.local.hifi.ui.theme.BarlowSemiCondensed
 import dev.local.hifi.ui.theme.LocalTokens
 import dev.local.hifi.ui.theme.Type
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
+import dev.local.hifi.ui.components.aboveKeyboard
 
 /** The mark of a smart playlist (the web's ✦): its tracks pick themselves from the library. */
 const val SMART_MARK = "✦"
@@ -85,7 +92,7 @@ private fun PlaylistsList(state: PlaylistsState, nav: LibraryNav) {
     val lists = state.lists
     val q = searchTerm(nav.query)
     val shown = remember(lists, q) { lists?.filter { q.isEmpty() || searchTerm(it.name).contains(q) } }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize().aboveKeyboard(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
         item(key = "actions") {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp, bottom = 12.dp),
@@ -228,13 +235,19 @@ private fun PasteForm(state: PlaylistsState) {
             placeholder = if (stream) "Miles Davis — So What\nhttps://open.qobuz.com/track/19512574" else "Miles Davis — So What\nJohn Coltrane — Naima",
             modifier = Modifier.semantics { contentDescription = s.t("pl.trackList") },
         )
+        // The name is the last thing typed: Import under it comes into sight with it, above the
+        // keyboard (again as the keyboard slides up and the page shrinks).
+        var naming by remember { mutableStateOf(false) }
+        val actions = remember { BringIntoViewRequester() }
+        val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)
+        LaunchedEffect(naming, keyboard) { if (naming) actions.bringIntoView() }
         FieldBox(
             state.pasteName,
             { state.pasteName = it },
             placeholder = s.t("pl.name"),
-            modifier = Modifier.padding(top = 10.dp).semantics { contentDescription = s.t("pl.name") },
+            modifier = Modifier.padding(top = 10.dp).onFocusChanged { naming = it.isFocused }.semantics { contentDescription = s.t("pl.name") },
         )
-        FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.Center) {
+        FlowRow(Modifier.bringIntoViewRequester(actions).padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.Center) {
             val ready = !state.busy && state.pasteText.isNotBlank()
             PillButton(s.t("pl.importButton"), primary = true, Modifier.alphaIf(!ready)) { if (ready) state.importText(s) }
             QuietLink(s.t("pl.cancel"), onClick = { state.pasting = false })

@@ -76,9 +76,11 @@ class EqualizerState(
     var range by mutableStateOf(12)
     var error by mutableStateOf<EngineError?>(null)
 
-    /** The Delete key asks once ("Delete?") for 3 seconds. */
-    var confirmDelete by mutableStateOf(false)
-        private set
+    /** The preset the Delete key asks about ("Delete?", for 3 seconds); null: none. Kept by id,
+     *  so the question is about the preset it was asked for: another one shown meanwhile isn't
+     *  armed, and is never the one a second press deletes. */
+    private var armedId by mutableStateOf<String?>(null)
+    val confirmDelete: Boolean get() = armedId != null && armedId == editId
     private var confirmTimer: Job? = null
 
     /** The paste sheet is open, with what has been typed. */
@@ -269,18 +271,29 @@ class EqualizerState(
      *  played it go to off. */
     fun remove() {
         val id = editId ?: return
-        if (!confirmDelete) {
-            confirmDelete = true
-            confirmTimer?.cancel()
-            confirmTimer = scope.launch {
-                delay(3000)
-                confirmDelete = false
-            }
+        if (armedId != id) {
+            armedId = id
+            disarmLater()
             return
         }
         confirmTimer?.cancel()
-        confirmDelete = false
+        armedId = null
         run { api.eqDelete(id) }
+    }
+
+    /** A finger is on "Delete?": the question stays until it lifts. The 3 seconds running out
+     *  under a press put the trash key back in its place between the press and the release,
+     *  and the tap that was to delete did nothing. */
+    fun holdDelete(held: Boolean) {
+        if (held) confirmTimer?.cancel() else if (armedId != null) disarmLater()
+    }
+
+    private fun disarmLater() {
+        confirmTimer?.cancel()
+        confirmTimer = scope.launch {
+            delay(3000)
+            armedId = null
+        }
     }
 
     /** This output's EQ on (the preset the editor shows) or off. */

@@ -16,6 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -57,4 +60,11 @@ fun CountBadge(count: Int, modifier: Modifier = Modifier, height: Dp = 16.dp) {
             textAlign = TextAlign.Center,
         )
     }
+}
+
+/** A group's name for a screen reader (the web's `aria-label` on a radio group, a region): said
+ *  as the reader enters it, the group's own controls read one by one after it. */
+fun Modifier.groupLabel(label: String): Modifier = semantics {
+    contentDescription = label
+    isTraversalGroup = true
 }
