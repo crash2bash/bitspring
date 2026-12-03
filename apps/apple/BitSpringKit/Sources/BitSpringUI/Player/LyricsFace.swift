@@ -90,7 +90,7 @@ private struct Searching: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .task {
                 try? await Task.sleep(for: .milliseconds(400))
-                withAnimation(.easeIn(duration: 0.3)) { shown = true }
+                withAnimation(LyricsMotion.appear) { shown = true }
             }
     }
 }
@@ -194,7 +194,7 @@ private struct LyricsLines: View {
                 keyLine = min(max(to, 0), rows.count - 1)
                 handsOff()
                 let anchor = lyrics.synced ? UnitPoint(x: 0.5, y: LyricsTiming.rest) : .top
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { proxy.scrollTo(keyLine, anchor: anchor) }
+                withAnimation(reduceMotion ? nil : LyricsMotion.keyScroll) { proxy.scrollTo(keyLine, anchor: anchor) }
                 return .handled
             }
             #endif
@@ -252,7 +252,7 @@ private struct LyricsLines: View {
         guard lyrics.synced else { return }
         let target = max(line, 0)
         if animated && !reduceMotion {
-            withAnimation(.smooth(duration: 0.55)) { proxy.scrollTo(target, anchor: UnitPoint(x: 0.5, y: LyricsTiming.rest)) }
+            withAnimation(LyricsMotion.follow) { proxy.scrollTo(target, anchor: UnitPoint(x: 0.5, y: LyricsTiming.rest)) }
         } else {
             proxy.scrollTo(target, anchor: UnitPoint(x: 0.5, y: LyricsTiming.rest))
         }
@@ -310,7 +310,7 @@ private struct SyncedLine: View {
                 .opacity(on ? 1 : 0.3)
                 .scaleEffect(on || reduceMotion ? 1 : 0.97, anchor: .leading)
                 .contentShape(Rectangle())
-                .animation(reduceMotion ? nil : .timingCurve(0.2, 0.7, 0.2, 1, duration: 0.45), value: on)
+                .animation(reduceMotion ? nil : LyricsMotion.line, value: on)
         }
         .buttonStyle(.plain)
         .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
@@ -333,7 +333,7 @@ private struct Break: View {
                     .phaseAnimator([0.35, 1.0]) { dot, phase in
                         dot.opacity(phase).scaleEffect(phase > 0.5 ? 1.15 : 1)
                     } animation: { _ in
-                        .easeInOut(duration: 0.9).delay(Double(i) * 0.3)
+                        LyricsMotion.breath(i)
                     }
             }
         }
@@ -341,7 +341,7 @@ private struct Break: View {
         .frame(height: on ? 44 : 0, alignment: .top)
         .opacity(on ? 1 : 0)
         .clipped()
-        .animation(.easeInOut(duration: 0.4), value: on)
+        .animation(LyricsMotion.fold, value: on)
         .accessibilityHidden(true)
     }
 }
@@ -377,4 +377,24 @@ private struct ListenerScroll: ViewModifier {
             content.simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { _ in touched() })
         }
     }
+}
+
+/// How the words move. On the iPhone from ``Motion`` (the words following the music as content
+/// does, an instrumental break's dots breathing as the room's light); the Mac's as they were.
+private enum LyricsMotion {
+    #if os(iOS)
+    static let appear = Motion.fade
+    static let keyScroll = Motion.content
+    static let follow = Motion.content
+    static let line = Motion.content
+    static let fold = Motion.content
+    static func breath(_ dot: Int) -> Animation { Motion.ambient.delay(Double(dot) * 6 * Motion.stagger) }
+    #else
+    static let appear = Animation.easeIn(duration: 0.3)
+    static let keyScroll = Animation.smooth(duration: 0.25)
+    static let follow = Animation.smooth(duration: 0.55)
+    static let line = Animation.timingCurve(0.2, 0.7, 0.2, 1, duration: 0.45)
+    static let fold = Animation.easeInOut(duration: 0.4)
+    static func breath(_ dot: Int) -> Animation { .easeInOut(duration: 0.9).delay(Double(dot) * 0.3) }
+    #endif
 }

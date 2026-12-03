@@ -573,7 +573,7 @@ struct BandRowInView: ViewModifier {
         let eq = model.eq
         content.onChange(of: Want(band: eq.selectedBand, held: eq.dotHeld)) { _, want in
             guard let band = want.band, !want.held else { return }
-            withAnimation(.smooth(duration: 0.3)) { proxy.scrollTo(BandList.rowId(band)) }
+            withAnimation(Motion.content) { proxy.scrollTo(BandList.rowId(band)) }
         }
     }
 }

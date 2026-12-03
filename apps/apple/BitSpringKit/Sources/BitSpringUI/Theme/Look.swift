@@ -70,11 +70,6 @@ enum Look {
         let font = Font.custom(face.rawValue, size: size, relativeTo: style)
         return num ? font.monospacedDigit() : font
     }
-
-    // MARK: Motion
-
-    /// The selection pill flowing to the next choice (the web UI's liquid.ts: ω 26, ζ 0.8).
-    static let pillMotion = Animation.spring(response: 2 * .pi / 26, dampingFraction: 0.8)
 }
 
 // MARK: - The design's icons
@@ -432,68 +427,6 @@ struct EllipseGlow: View {
     }
 }
 
-// MARK: - The design's switch
-
-/// A row of choices on a capsule of the system's glass, the chosen one lit (white 14 %, a line
-/// of light along its top) and flowing to the next (design/mock `.tabs`: the faces' switch, the
-/// library's sections). The capsule answers a touch as glass does.
-struct GlassSegments<Value: Hashable>: View {
-    let label: String
-    let items: [(value: Value, title: String)]
-    @Binding var selection: Value
-    var disabled: Set<Value> = []
-    var fontSize: CGFloat = 14.5
-    var padV: CGFloat = 7
-    var padH: CGFloat = 20
-    /// The segments share the width they are given (the library's sections), rather than each
-    /// keeping its words' width (the faces).
-    var fill = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var space
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(items, id: \.value) { item in
-                let chosen = item.value == selection
-                let off = disabled.contains(item.value)
-                Button {
-                    if !off { selection = item.value }
-                } label: {
-                    Text(item.title)
-                        .font(Look.font(.medium, fontSize, .subheadline))
-                        .foregroundStyle(chosen ? Look.porcelain : off ? Look.mistDim.opacity(0.6) : Look.mist)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.vertical, padV)
-                        .padding(.horizontal, padH)
-                        .frame(maxWidth: fill ? .infinity : nil)
-                        .background {
-                            if chosen {
-                                Capsule()
-                                    .fill(Look.pill)
-                                    .overlay(alignment: .top) {
-                                        Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.16), .clear], startPoint: .top, endPoint: .center), lineWidth: 1)
-                                    }
-                                    .matchedGeometryEffect(id: "pill", in: space)
-                            }
-                        }
-                        // A touch target of 44 points, wider than the pill it draws.
-                        .contentShape(.interaction, Rectangle().inset(by: -6))
-                }
-                .buttonStyle(.plain)
-                .disabled(off)
-                .accessibilityLabel(item.title)
-                .accessibilityAddTraits(chosen ? .isSelected : [])
-            }
-        }
-        .animation(reduceMotion ? nil : Look.pillMotion, value: selection)
-        .padding(3)
-        .modifier(GlassCapsule())
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(label)
-    }
-}
-
 /// The system's Liquid Glass in a capsule, answering a touch; a thin material before iOS 26.
 struct GlassCapsule: ViewModifier {
     var interactive = true
@@ -509,6 +442,10 @@ struct GlassCapsule: ViewModifier {
 /// fill of it, a glow of it around and a line of light along its top; the sign in the same
 /// colour. Not glass: the mocks draw the transport's keys on the backdrop. Dimmed with nothing
 /// to play.
+///
+/// The sign morphs between the bars and the triangle (`Motion.control`); on each change the
+/// glow swells once and settles, without a bounce; the colour follows the signal in
+/// `Motion.signal`; a press gives a medium tap in the hand.
 struct SignalPlayKey: View {
     let playing: Bool
     let enabled: Bool
@@ -516,15 +453,16 @@ struct SignalPlayKey: View {
     var side: CGFloat = 76
     var icon: CGFloat = 24
     let action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var presses = 0
 
     var body: some View {
         let live = Look.live(signal)
-        Button(action: action) {
-            PathIcon(layers: playing ? DesignIcon.pause : DesignIcon.play, side: icon)
+        Button {
+            presses += 1
+            action()
+        } label: {
+            PlayPauseGlyph(playing: playing, side: icon)
                 .foregroundStyle(enabled ? live : Color.white.opacity(0.3))
-                .id(playing)
-                .transition(reduceMotion ? .identity : .scale(scale: 0.4).combined(with: .opacity))
                 .frame(width: side, height: side)
                 .background {
                     Circle().fill(enabled ? live.opacity(0.09) : Color.white.opacity(0.05))
@@ -536,34 +474,26 @@ struct SignalPlayKey: View {
                 .overlay {
                     Circle().inset(by: 1.5).strokeBorder(LinearGradient(colors: [.white.opacity(0.12), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.2)), lineWidth: 1)
                 }
-                .shadow(color: enabled ? live.opacity(0.28) : .clear, radius: side * 0.22)
+                // The glow, swelling once with each change and settling.
+                .phaseAnimator([false, true], trigger: playing) { key, swell in
+                    key.shadow(color: enabled ? live.opacity(0.28 * (swell ? Moves.swell : 1)) : .clear, radius: side * (swell ? 0.3 : 0.22))
+                } animation: { swell in
+                    swell ? Motion.control : Motion.signal
+                }
                 .contentShape(Circle())
-                .animation(reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.55), value: playing)
-                .animation(.easeInOut(duration: 0.6), value: signal)
+                .animation(Motion.signal, value: signal)
+                .animation(Motion.signal, value: enabled)
         }
-        .buttonStyle(PressScale())
+        .buttonStyle(BareKeyPress())
+        .sensoryFeedback(.impact(weight: .medium), trigger: presses)
         .disabled(!enabled)
     }
 }
 
-/// A key that gives a little while pressed and springs back (the design's keys are bare
-/// icons: this is all the touch they show).
-struct PressScale: ButtonStyle {
-    var scale: CGFloat = 0.9
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? scale : 1)
-            .opacity(configuration.isPressed ? 0.75 : 1)
-            .animation(reduceMotion ? nil : configuration.isPressed ? .easeOut(duration: 0.09) : .spring(response: 0.48, dampingFraction: 0.55), value: configuration.isPressed)
-    }
-}
-
 /// A key that is its icon alone (the transport's quiet keys, the heart, the mini player's next):
-/// `colour`, porcelain while on with a dot under it; a touch target of `side` points.
-struct BareKey: View {
-    let icon: [DesignIcon.Layer]
+/// `colour`, porcelain while on with a dot under it (which grows in and out); a touch target of
+/// `side` points. It presses as every bare key does (``BareKeyPress``).
+struct BareKey<Icon: View>: View {
     let side: CGFloat
     let iconSide: CGFloat
     let colour: Color
@@ -571,23 +501,36 @@ struct BareKey: View {
     var enabled = true
     let label: String
     let action: () -> Void
+    @ViewBuilder let icon: Icon
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
-            PathIcon(layers: icon, side: iconSide)
+            icon
+                .frame(width: iconSide, height: iconSide)
                 .foregroundStyle(!enabled ? Color.white.opacity(0.3) : on ? Look.porcelain : colour)
                 .frame(width: side, height: side)
                 .overlay(alignment: .bottom) {
                     if on {
                         Circle().fill(Look.porcelain).frame(width: 4, height: 4)
                             .padding(.bottom, max(0, (side - iconSide) / 2 - 8))
+                            .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
                     }
                 }
+                .animation(Motion.moving(Motion.control, reduceMotion), value: on)
                 .contentShape(Circle())
         }
-        .buttonStyle(PressScale())
+        .buttonStyle(BareKeyPress())
         .disabled(!enabled)
         .accessibilityLabel(label)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+extension BareKey where Icon == PathIcon {
+    init(icon: [DesignIcon.Layer], side: CGFloat, iconSide: CGFloat, colour: Color, on: Bool = false, enabled: Bool = true, label: String, action: @escaping () -> Void) {
+        self.init(side: side, iconSide: iconSide, colour: colour, on: on, enabled: enabled, label: label, action: action) {
+            PathIcon(layers: icon, side: iconSide)
+        }
     }
 }

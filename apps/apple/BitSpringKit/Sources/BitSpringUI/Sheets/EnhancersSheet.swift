@@ -90,7 +90,13 @@ struct EnhancersSheet: View {
         var next = settings
         change(&next)
         guard next != settings else { return }
+        #if os(iOS)
+        // The parts that come with a choice (a filter's list, its length) grow and fade in, the
+        // ones it takes away out.
+        withAnimation(Motion.content) { pending = next }
+        #else
         pending = next
+        #endif
         sends += 1
         let mine = sends
         let store = model.store

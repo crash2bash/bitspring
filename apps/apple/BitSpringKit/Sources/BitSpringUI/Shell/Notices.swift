@@ -24,7 +24,11 @@ struct Notices: View {
                 EqHintNotice(headphones: hint)
             }
         }
+        #if os(iOS)
+        .animation(Motion.content, value: model.playlists.said)
+        #else
         .animation(.easeOut(duration: 0.2), value: model.playlists.said)
+        #endif
     }
 }
 

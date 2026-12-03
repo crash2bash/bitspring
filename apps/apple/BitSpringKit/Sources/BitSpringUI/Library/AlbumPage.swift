@@ -129,7 +129,7 @@ private struct AlbumHead: View {
                         .background(Capsule().fill(Look.porcelain))
                         .contentShape(Capsule())
                 }
-                .buttonStyle(PressScale(scale: 0.96))
+                .buttonStyle(SinkPress())
                 #else
                 Button { library.play(album) } label: {
                     Label(s.t("common.play"), systemImage: "play.fill")
@@ -354,8 +354,13 @@ struct TrackRow: View {
         let number = Text(track.trackNumber.map { s.num($0) } ?? "–")
         Group {
             if current {
+                // The level moving while music plays, still while it waits.
                 Image(systemName: model.store.playing ? "waveform" : "pause.fill")
                     .font(.system(size: 13, weight: .semibold))
+                    #if os(iOS)
+                    .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating, isActive: model.store.playing)
+                    .contentTransition(.symbolEffect(.replace))
+                    #endif
                     .accessibilityLabel(s.t("common.playing"))
             } else {
                 #if os(macOS)

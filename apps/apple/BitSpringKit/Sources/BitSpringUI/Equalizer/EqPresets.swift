@@ -100,7 +100,7 @@ struct PresetStrip: View {
             .onGeometry({ $0.safeAreaInsets.trailing }) { trailingSafe = $0 }
             .task(id: editId) {
                 guard let editId else { return }
-                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(editId, anchor: .center) }
+                withAnimation(Motion.content) { proxy.scrollTo(editId, anchor: .center) }
             }
         }
     }

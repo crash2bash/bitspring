@@ -33,6 +33,22 @@ public struct MeterBallistics: Sendable, Hashable {
         }
     }
 
+    /// Moved on to `nowMs` with the last `peaks` heard, the release and the sinking hold
+    /// scaled to the time since the last call (`step`'s rates per 40 ms), so a display can draw
+    /// every one of its frames (120 a second where it has them) with the same ballistics.
+    public mutating func advance(_ peaks: [Double], nowMs: Int64, elapsedMs: Double) {
+        let k = max(0, min(elapsedMs, 200)) / 40
+        for c in 0..<2 {
+            level[c] = max(c < peaks.count ? peaks[c] : Self.floor, level[c] - 0.8 * k, Self.floor)
+            if level[c] >= hold[c] {
+                hold[c] = level[c]
+                holdAt[c] = nowMs
+            } else if nowMs - holdAt[c] > 1500 {
+                hold[c] = max(level[c], hold[c] - 0.4 * k)
+            }
+        }
+    }
+
     public var atRest: Bool { level.allSatisfy { $0 <= Self.floor } && hold.allSatisfy { $0 <= Self.floor } }
 
     /// The one segment the held peak falls in, or −1.

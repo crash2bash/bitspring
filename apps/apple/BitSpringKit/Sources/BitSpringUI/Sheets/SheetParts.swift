@@ -65,6 +65,9 @@ struct SubTitle: View {
 /// One of a few choices, side by side in a row of pills (a name too long for its share wraps
 /// to a second line, never cut); at the accessibility type sizes, a menu showing the one chosen.
 /// `label` names the row for VoiceOver.
+///
+/// On the iPhone the chosen one's pill is the system's glass, flowing to the next choice in
+/// `Motion.control` (a cross-fade under Reduce Motion), with a selection tick in the hand.
 struct ChoiceRow<Value: Hashable>: View {
     let label: String
     let choices: [Value]
@@ -72,6 +75,9 @@ struct ChoiceRow<Value: Hashable>: View {
     let name: (Value) -> String
     let pick: (Value) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Each choice's frame in the row, for the pill.
+    @State private var frames: [Int: CGRect] = [:]
 
     var body: some View {
         if typeSize.isAccessibilitySize {
@@ -87,7 +93,7 @@ struct ChoiceRow<Value: Hashable>: View {
             .accessibilityLabel(label)
         } else {
             HStack(spacing: 3) {
-                ForEach(choices, id: \.self) { value in
+                ForEach(Array(choices.enumerated()), id: \.element) { i, value in
                     let picked = value == selection
                     Button {
                         if !picked { pick(value) }
@@ -100,13 +106,23 @@ struct ChoiceRow<Value: Hashable>: View {
                             .minimumScaleFactor(0.85)
                             .padding(.horizontal, 4)
                             .frame(maxWidth: .infinity, minHeight: 40)
+                            #if os(iOS)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ChoiceRowSpace.name)) } action: { frames[i] = $0 }
+                            #else
                             .background(picked ? Color.white.opacity(0.16) : .clear, in: Capsule())
+                            #endif
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(picked ? [.isSelected, .isButton] : .isButton)
                 }
             }
+            #if os(iOS)
+            .background(alignment: .topLeading) { pill }
+            .coordinateSpace(.named(ChoiceRowSpace.name))
+            .animation(Motion.moving(Motion.control, reduceMotion), value: selection)
+            .sensoryFeedback(.selection, trigger: selection)
+            #endif
             .padding(3)
             .background(Color.black.opacity(0.28), in: Capsule())
             .overlay(Capsule().stroke(Palette.outline, lineWidth: 0.5))
@@ -115,6 +131,36 @@ struct ChoiceRow<Value: Hashable>: View {
         }
     }
 }
+
+#if os(iOS)
+private enum ChoiceRowSpace {
+    static let name = "choiceRow"
+}
+
+extension ChoiceRow {
+    /// The chosen one's pill of glass, where the chosen one is (each choice's under Reduce
+    /// Motion, the chosen one shown: no travel).
+    @ViewBuilder fileprivate var pill: some View {
+        let chosen = choices.firstIndex(of: selection)
+        if reduceMotion {
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(frames.keys.sorted()), id: \.self) { i in
+                    if let f = frames[i] {
+                        PillGlass(tint: Color.white.opacity(0.16))
+                            .frame(width: f.width, height: f.height)
+                            .offset(x: f.minX, y: f.minY)
+                            .opacity(i == chosen ? 1 : 0)
+                    }
+                }
+            }
+        } else if let chosen, let f = frames[chosen] {
+            PillGlass(tint: Color.white.opacity(0.16))
+                .frame(width: f.width, height: f.height)
+                .offset(x: f.minX, y: f.minY)
+        }
+    }
+}
+#endif
 
 /// One of a few choices that each need a sentence (the filters, the modulators): a list of
 /// them, the one chosen marked. Picking the one chosen does nothing (each pick restarts what
@@ -156,6 +202,10 @@ struct DescribedChoices<Value: Hashable>: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                #if os(iOS)
+                .animation(Motion.control, value: picked)
+                .sensoryFeedback(.selection, trigger: picked) { _, now in now }
+                #endif
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(picked ? [.isSelected, .isButton] : .isButton)
             }

@@ -134,7 +134,7 @@ struct AlbumCover: View {
             guard album.hasCover, image == nil else { return }
             let got = await model.covers.load(album.id, small: small, pixels: px)
             guard !Task.isCancelled, let got else { return }
-            withAnimation(.easeOut(duration: 0.15)) {
+            withAnimation(Motion.fade) {
                 loaded = got
                 loadedKey = key
             }

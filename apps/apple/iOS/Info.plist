@@ -7,6 +7,10 @@
 	<!-- A launch screen of the system's own: iOS 27 refuses uploads without one. -->
 	<key>UILaunchScreen</key>
 	<dict/>
+	<!-- The app is dark throughout (RootView): the launch screen too, so a launch goes from the
+	     system's dark straight into the player's moment of arrival, with no white flash. -->
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
 	<!-- Keep playing with the screen locked or another app in front. -->
 	<key>UIBackgroundModes</key>
 	<array>

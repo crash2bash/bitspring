@@ -16,6 +16,13 @@ struct MiniPlayer: View {
     @Environment(\.live) private var live
     /// The accessory sits beside a minimised tab bar: only room for the title and the play key.
     @Environment(\.miniPlayerCompact) private var compact
+    @Environment(\.trackTurn) private var turn
+
+    /// To the player, which fades in as it comes.
+    private func openPlayer() {
+        turn?.arrive()
+        model.tab = .player
+    }
 
     var body: some View {
         let store = model.store
@@ -32,7 +39,7 @@ struct MiniPlayer: View {
                 .help(s.t("mini.openAlbum"))
                 .accessibilityLabel(now.album.map { s.t("mini.openAlbumNamed", ["album": $0]) } ?? s.t("mini.openAlbum"))
                 VStack(alignment: .leading, spacing: 1) {
-                    Button { model.tab = .player } label: {
+                    Button { openPlayer() } label: {
                         Text(now.title)
                             .font(Look.font(.semibold, 14.5, .subheadline))
                             .foregroundStyle(Palette.on)
@@ -63,7 +70,7 @@ struct MiniPlayer: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // (Between the names and the keys: the player, a target a thumb finds.)
                 .contentShape(Rectangle())
-                .onTapGesture { model.tab = .player }
+                .onTapGesture { openPlayer() }
                 // The playing track's album or artist in the library.
                 .contextMenu { GoToLibrary(openAlbum: "mini.openAlbum", openArtist: "mini.openArtist") }
                 #if os(macOS)

@@ -4,10 +4,11 @@ import SwiftUI
 /// L and R level meters (design/mock `.meters`): 30 segments from −60 dB, 2.5 apart, lit to the
 /// level, the held peak in the signal's colour (red within 1 dB of full scale), the figure beside
 /// each, and the scale under them. They ask the core for the level once per 40 ms while music
-/// plays, and keep going after a stop only until they have fallen back to rest.
+/// plays, and draw every frame of the display (120 a second where it has them), the ballistics
+/// moved on by the time each frame took, until they have fallen back to rest.
 struct LevelMeters: View {
     @Environment(AppModel.self) private var model
-    @State private var meters = MeterState()
+    @State private var meters = FrameMeters()
     /// The label's and the figure's columns at the reader's text size.
     @ScaledMetric(relativeTo: .caption) private var labelWidth: CGFloat = 12
     @ScaledMetric(relativeTo: .caption) private var figureWidth: CGFloat = 30
@@ -15,40 +16,66 @@ struct LevelMeters: View {
     var body: some View {
         let playing = model.store.playing
         let peak = Look.live(model.store.signal)
-        VStack(spacing: 7) {
-            MeterRow(name: "L", channel: 0, meters: meters, peak: peak, labelWidth: labelWidth, figureWidth: figureWidth)
-            MeterRow(name: "R", channel: 1, meters: meters, peak: peak, labelWidth: labelWidth, figureWidth: figureWidth)
-            MeterScale()
-                .padding(.leading, labelWidth + 9)
-                .padding(.trailing, figureWidth + 9)
-                .padding(.top, -1)
+        TimelineView(.animation(minimumInterval: nil, paused: !playing && meters.resting)) { context in
+            let b = meters.frame(at: context.date)
+            VStack(spacing: 7) {
+                MeterRow(name: "L", channel: 0, ballistics: b, peak: peak, labelWidth: labelWidth, figureWidth: figureWidth)
+                MeterRow(name: "R", channel: 1, ballistics: b, peak: peak, labelWidth: labelWidth, figureWidth: figureWidth)
+                MeterScale()
+                    .padding(.leading, labelWidth + 9)
+                    .padding(.trailing, figureWidth + 9)
+                    .padding(.top, -1)
+            }
         }
         // A level meter reads left to right in every language, like a scale.
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityHidden(true)
         .task(id: playing) {
-            let start = ContinuousClock.now
-            while playing || !meters.ballistics.atRest {
-                let peaks = playing ? await model.store.meter() : []
-                let ms = start.duration(to: .now).components
-                meters.ballistics.step(peaks, nowMs: ms.seconds * 1000 + ms.attoseconds / 1_000_000_000_000_000)
+            meters.resting = false
+            while playing {
+                meters.peaks = await model.store.meter()
                 do { try await Task.sleep(for: MeterBallistics.frame) } catch { return }
             }
+            meters.peaks = []
         }
     }
 }
 
-/// The ballistics, kept by the view and read by its rows when they draw.
+/// The ballistics, kept by the view and read by its rows when they draw (the Mac's meters).
 @MainActor
 @Observable
 final class MeterState {
     var ballistics = MeterBallistics()
 }
 
+/// The ballistics, moved on by each frame drawn (not observed: the timeline redraws them), and
+/// the last level heard (the phone's meters).
+@MainActor
+@Observable
+final class FrameMeters {
+    @ObservationIgnored private var ballistics = MeterBallistics()
+    @ObservationIgnored private var last: Date?
+    @ObservationIgnored var peaks: [Double] = []
+    /// Fallen back to rest with nothing playing: the timeline may stop.
+    var resting = true
+
+    /// The ballistics at `date` (a frame being drawn).
+    func frame(at date: Date) -> MeterBallistics {
+        let elapsed = last.map { date.timeIntervalSince($0) * 1000 } ?? 40
+        last = date
+        ballistics.advance(peaks, nowMs: Int64(date.timeIntervalSinceReferenceDate * 1000), elapsedMs: elapsed)
+        if peaks.isEmpty, ballistics.atRest, !resting {
+            // (After this frame: not while the view is being drawn.)
+            Task { @MainActor in self.resting = true }
+        }
+        return ballistics
+    }
+}
+
 private struct MeterRow: View {
     let name: String
     let channel: Int
-    let meters: MeterState
+    let ballistics: MeterBallistics
     let peak: Color
     let labelWidth: CGFloat
     let figureWidth: CGFloat
@@ -60,7 +87,7 @@ private struct MeterRow: View {
                 .foregroundStyle(Look.mistDim)
                 .frame(width: labelWidth, alignment: .leading)
             Canvas { context, size in
-                let b = meters.ballistics
+                let b = ballistics
                 let gap: CGFloat = 2.5
                 let n = MeterBallistics.segments
                 let w = (size.width - gap * CGFloat(n - 1)) / CGFloat(n)
@@ -74,7 +101,7 @@ private struct MeterRow: View {
                 }
             }
             .frame(height: 11)
-            Text(meters.ballistics.figure(channel))
+            Text(ballistics.figure(channel))
                 .font(Look.font(.regular, 12, .caption, num: true))
                 .foregroundStyle(Look.mist)
                 .lineLimit(1)

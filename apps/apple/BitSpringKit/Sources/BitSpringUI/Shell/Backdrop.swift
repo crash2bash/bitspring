@@ -59,8 +59,9 @@ struct Backdrop: View {
                 #endif
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.64), value: picture.map(ObjectIdentifier.init))
-        .animation(reduceMotion ? nil : .easeInOut(duration: 1.6), value: signal)
+        // The room's light: a new cover's colours and the signal's glow, slowly.
+        .animation(Motion.ambient, value: picture.map(ObjectIdentifier.init))
+        .animation(Motion.ambient, value: signal)
         .ignoresSafeArea()
         .accessibilityHidden(true)
     }

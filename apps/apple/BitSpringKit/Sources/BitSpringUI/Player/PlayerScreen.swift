@@ -64,25 +64,49 @@ enum PlayerArrangement: Equatable {
 ///   on the leading side; the title, the signal card and the queue (or the words) on the other.
 struct PlayerScreen: View {
     @Environment(\.layoutDirection) private var direction
+    @Environment(AppModel.self) private var model
+    /// The faces between one and the next (kept here: the same through a fold or a turn).
+    @State private var flow: FaceFlow?
 
     var body: some View {
+        let flow = flow ?? FaceFlow(CurrentFace.of(model))
         GeometryReader { geo in
             let arrangement = PlayerArrangement(size: geo.size)
             Group {
                 switch arrangement {
-                case .tall: TallPlayer()
-                case .wideShort: WideShortPlayer()
+                case .tall: TallPlayer(flow: flow)
+                case .wideShort: WideShortPlayer(flow: flow)
                 case .wideTall: WideTallPlayer(split: midline(geo), size: geo.size)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
+        .onAppear { if self.flow == nil { self.flow = flow } }
+        .modifier(Arriving())
     }
 
     /// Wide and tall on the iPhone (the unfolded Duo): the gutter on the window's midline, so
     /// neither column lies across the fold (see ``Midline``).
     private func midline(_ geo: GeometryProxy) -> CGFloat? {
         Midline.split(geo, direction: direction, least: MidlineColumns.narrowest + 28)
+    }
+}
+
+/// Opened from the mini player: the player fades in, growing a little into place
+/// (`Motion.content`; a fade under Reduce Motion).
+private struct Arriving: ViewModifier {
+    @Environment(\.trackTurn) private var turn
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let arriving = turn?.arriving == true
+        content
+            .opacity(arriving ? 0 : 1)
+            .scaleEffect(arriving && !reduceMotion ? Moves.arriveScale : 1)
+            .onChange(of: arriving, initial: true) { _, now in
+                guard now else { return }
+                withAnimation(Motion.moving(Motion.content, reduceMotion)) { turn?.arriving = false }
+            }
     }
 }
 
@@ -95,6 +119,7 @@ private struct CurrentFace {
 
 /// One column (`.phone`).
 private struct TallPlayer: View {
+    let flow: FaceFlow
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -103,32 +128,40 @@ private struct TallPlayer: View {
         VStack(spacing: 0) {
             // (The mock's 14 under its 38-point keys: the system's keys are 44 and sit lower,
             // so the switch keeps the mock's place, 112 from the top.)
-            FaceSwitch(face: face)
+            FaceSwitch(face: face, pill: flow.pill)
                 .padding(.top, -4)
-            FaceView(face: face)
+                .arrivesAtLaunch(0, .fade)
+            FaceView(face: face, flow: flow)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .arrivesAtLaunch(0, .grow)
             TitleRow(style: .phone(thumb: face != .cover))
+                .arrivesAtLaunch(1)
             SeekBar()
                 .padding(.top, 18)
+                .arrivesAtLaunch(2)
             Transport()
                 .padding(.top, 14)
+                .arrivesAtLaunch(3)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 14)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: face)
+        // (The small cover beside the title coming and going with the face.)
+        .animation(Motion.moving(Motion.content, reduceMotion), value: face)
     }
 }
 
 /// A phone on its side: the switch and the face, the title and the keys beside them.
 private struct WideShortPlayer: View {
+    let flow: FaceFlow
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let face = CurrentFace.of(model)
         HStack(alignment: .center, spacing: 28) {
             VStack(spacing: 10) {
-                FaceSwitch(face: face)
-                FaceView(face: face)
+                FaceSwitch(face: face, pill: flow.pill)
+                FaceView(face: face, flow: flow)
                     .frame(maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity)
@@ -145,6 +178,7 @@ private struct WideShortPlayer: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
+        .animation(Motion.moving(Motion.content, reduceMotion), value: face)
     }
 }
 
@@ -160,8 +194,10 @@ private struct WideTallPlayer: View {
         layout {
             Record()
                 .frame(maxWidth: split == nil ? 480 : .infinity, maxHeight: .infinity, alignment: .top)
+                .arrivesAtLaunch(0, .grow)
             Proof()
                 .frame(maxWidth: split == nil ? 480 : .infinity, maxHeight: .infinity, alignment: .top)
+                .arrivesAtLaunch(1)
         }
         .padding(.horizontal, split == nil ? 28 : 0)
         .padding(.top, 8)
@@ -233,9 +269,17 @@ private struct Proof: View {
 /// The face picked, filling the space between the switch and the title.
 private struct FaceView: View {
     let face: Face
+    let flow: FaceFlow
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        let noLyrics = model.store.now == nil || model.store.testing
+        FaceStage(face: face, flow: flow, unavailable: noLyrics ? [.lyrics] : [], pick: { model.settings.pickFace($0) }) { face in
+            one(face)
+        }
+    }
+
+    @ViewBuilder private func one(_ face: Face) -> some View {
         Group {
             switch face {
             case .cover: CoverFace()
@@ -252,7 +296,6 @@ private struct FaceView: View {
                 .padding(.bottom, 16)
             }
         }
-        .transition(.opacity)
     }
 }
 
@@ -261,6 +304,8 @@ private struct FaceView: View {
 /// UI's tab.)
 private struct FaceSwitch: View {
     let face: Face
+    /// Where the pill stands while a drag pages the faces.
+    var pill: CGFloat?
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
@@ -279,7 +324,8 @@ private struct FaceSwitch: View {
             items: [(Face.cover, s.t("np.face.cover")), (.signal, s.t("np.face.signal")), (.lyrics, s.t("np.face.lyrics"))],
             selection: Binding(get: { face }, set: { model.settings.pickFace($0) }),
             disabled: noLyrics ? [.lyrics] : [],
-            padH: padH
+            padH: padH,
+            position: pill
         )
         .fixedSize()
     }
@@ -347,9 +393,87 @@ private struct CoverFace: View {
                     SignalChip(readout: model.readout, showsError: !titleSays, overArt: store.now != nil) { model.settings.pickFace(.signal) }
                         .padding(10)
                 }
+                .modifier(CoverSwipe(width: side))
             }
             .padding(.top, 10)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+        }
+    }
+}
+
+/// A horizontal swipe on the cover: the next track (to the leading side) or the one before,
+/// the cover following the finger. Let go past a third of its width (or flicked), it carries
+/// on out of sight while the track changes and the cover comes back from the other side, in
+/// `Motion.content`; short of that it settles back. With no track that way it gives a little
+/// and no more. Under Reduce Motion it doesn't move: the track changes and the cover cross-fades.
+private struct CoverSwipe: ViewModifier {
+    let width: CGFloat
+    @Environment(AppModel.self) private var model
+    @Environment(\.trackTurn) private var turn
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var dx: CGFloat = 0
+    @State private var horizontal: Bool?
+    @State private var turns = 0
+
+    func body(content: Content) -> some View {
+        let store = model.store
+        let active = store.now != nil && !store.testing
+        content
+            .offset(x: dx)
+            .opacity(1 - min(abs(dx) / max(width * 0.8, 1), 1))
+            // (Over the cover's own tap: a drag that goes sideways takes the touch from it.)
+            .highPriorityGesture(DragGesture(minimumDistance: 12).onChanged { g in
+                guard active else { return }
+                let x = g.translation.width
+                if horizontal == nil { horizontal = abs(x) > abs(g.translation.height) * 1.2 }
+                guard horizontal == true, !reduceMotion else { return }
+                Moves.underFinger { dx = can(way(x)) ? x : x * Moves.edgeGive }
+            }.onEnded { g in
+                defer { horizontal = nil }
+                guard active, horizontal == true else { return }
+                let x = g.translation.width
+                let speed = g.velocity.width
+                let w = way(x)
+                let goes = can(w) && (abs(x) > width * Moves.pageCommit || (abs(speed) > Moves.flick && speed.sign == x.sign))
+                guard goes else {
+                    withAnimation(Motion.content) { dx = 0 }
+                    return
+                }
+                turns += 1
+                turn?.heading(w)
+                go(w)
+                guard !reduceMotion else { return }
+                let out: CGFloat = x < 0 ? -1 : 1
+                withAnimation(Motion.content, completionCriteria: .logicallyComplete) {
+                    dx = out * width * 0.8
+                } completion: {
+                    Moves.underFinger { dx = -out * Motion.travel * 3 }
+                    withAnimation(Motion.content) { dx = 0 }
+                }
+            })
+            .sensoryFeedback(.impact(weight: .light), trigger: turns)
+    }
+
+    /// +1: the next track (a swipe toward the leading side), -1: the one before.
+    private func way(_ x: CGFloat) -> CGFloat {
+        let leading = layoutDirection == .rightToLeft ? x > 0 : x < 0
+        return leading ? 1 : -1
+    }
+
+    private func can(_ way: CGFloat) -> Bool {
+        let store = model.store
+        if way > 0 { return store.canNext }
+        return store.index > 0 || (store.repeatMode == "all" && store.queue.count > 1)
+    }
+
+    /// The track that way (back always goes to the track before, never to this one's start).
+    private func go(_ way: CGFloat) {
+        let store = model.store
+        if way > 0 {
+            store.next()
+        } else {
+            store.playIndex(store.index > 0 ? store.index - 1 : store.queue.count - 1)
         }
     }
 }
@@ -363,19 +487,23 @@ struct BigCover: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
-        ZStack {
-            if let image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
-            } else {
-                Color.white.opacity(0.05)
+        // A new cover fades in over the old, growing a little into place.
+        ArtChange(image: image) { image in
+            ZStack {
+                if let image {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                } else {
+                    Color.white.opacity(0.05)
+                }
             }
+            .frame(width: side, height: side)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
         }
         .frame(width: side, height: side)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
         .shadow(color: .black.opacity(image == nil ? 0.25 : 0.5), radius: 30, y: 30)
         .contentShape(shape)
         .frame(maxWidth: .infinity)

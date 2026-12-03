@@ -78,6 +78,7 @@ private struct LibraryDestination: View {
             case .album(let id):
                 if let album = model.library.album(id) {
                     AlbumPage(album: album)
+                        .modifier(ZoomDestination(id: id))
                 } else {
                     Color.clear
                 }
@@ -226,10 +227,15 @@ private struct LibraryLists: View {
                     }
                 }
             }
+            #if os(iOS)
+            // Pulled down from the top: the folders scanned again (the system's own control;
+            // the count line then says how far the scan has got).
+            .modifier(PullToRescan(on: route == nil))
+            #endif
             // The Library's tab tapped again with nothing open: up to the top (``AppModel/tabAgain``).
             .onChange(of: model.libraryHome) {
                 guard route == nil else { return }
-                withAnimation(.smooth) { proxy.scrollTo(LibraryBar.top, anchor: .top) }
+                withAnimation(Motion.content) { proxy.scrollTo(LibraryBar.top, anchor: .top) }
             }
         }
     }
@@ -314,6 +320,9 @@ private struct SectionPicker: View {
     let style: Style
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    /// The section the glass pill stands on: it flows there first, then the lists change
+    /// (each list carries its own bar, so a pill that moved with the lists would only fade).
+    @State private var pill: LibView?
 
     var body: some View {
         @Bindable var library = model.library
@@ -329,8 +338,11 @@ private struct SectionPicker: View {
             GlassSegments(
                 label: s.t("lib.section"),
                 items: LibView.allCases.map { ($0, s.t("lib.\($0.rawValue)")) },
-                selection: $library.view,
-                fontSize: 14, padV: 7, padH: 13, fill: true
+                selection: Binding(get: { pill ?? library.view }, set: { pill = $0 }),
+                fontSize: 14, padV: 7, padH: 13, fill: true,
+                arrived: { view in
+                    withAnimation(Motion.content) { library.view = view }
+                }
             )
         case .segmented:
             picker

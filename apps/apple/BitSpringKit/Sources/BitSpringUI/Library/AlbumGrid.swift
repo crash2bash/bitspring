@@ -127,6 +127,7 @@ struct AlbumTile: View {
                                 .padding(8)
                         }
                     }
+                    .modifier(ZoomSource(id: album.id))
                     .shadow(color: .black.opacity(TileLook.shadow.opacity), radius: TileLook.shadow.radius, y: TileLook.shadow.y)
                     .padding(.bottom, TileLook.titleGap)
                 Text(album.title)
@@ -160,7 +161,12 @@ struct AlbumTile: View {
             .frame(width: side, alignment: .leading)
             .contentShape(Rectangle())
         }
+        #if os(iOS)
+        // Pressed, the tile sinks a little; opened, the album grows out of its cover.
+        .buttonStyle(SinkPress())
+        #else
         .buttonStyle(.plain)
+        #endif
         // (AlbumTile.svelte's tooltip: "Artist — Title".)
         .help("\(s.artistLabel(album.artist)) — \(album.title)")
         .accessibilityElement(children: .ignore)

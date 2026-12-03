@@ -30,6 +30,9 @@ struct EqCurve: View {
     @State private var hover: CGPoint?
     @State private var width: CGFloat = 0
     @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How many times a dragged band's gain has crossed 0 dB (for the tick in the hand).
+    @State private var zeroCrossings = 0
 
     private static let space = "eqCurve"
 
@@ -56,11 +59,16 @@ struct EqCurve: View {
                         .position(at)
                         .gesture(dragDot(i, sc))
                         .accessibilityHidden(true)
+                        // A new band's dot grows from nothing; a removed one shrinks away.
+                        .transition(Motion.reducedTransition(reduceMotion, .scale(scale: 0.01).combined(with: .opacity)))
                     BandAccessibility(index: i, band: b)
                         .position(at)
                 }
             }
         }
+        .animation(Motion.moving(Motion.control, reduceMotion), value: draft.bands.count)
+        // A tick in the hand as a dragged band's gain crosses 0 dB.
+        .sensoryFeedback(.selection, trigger: zeroCrossings)
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .coordinateSpace(.named(Self.space))
@@ -104,6 +112,7 @@ struct EqCurve: View {
                 let freq = EqMath.roundF(min(22000, max(10, sc.fx(v.location.x - g.dx))))
                 let gain = b.kind.hasGain ? EqMath.roundG(min(30, max(-30, sc.dby(v.location.y - g.dy)))) : nil
                 if freq != b.freq || (gain != nil && gain != b.gain) {
+                    if let gain, (gain == 0 && b.gain != 0) || gain * b.gain < 0 { zeroCrossings += 1 }
                     eq.dragBand(i, freq: freq, gain: gain, final: false)
                     drag?.moved = true
                 }
@@ -200,79 +209,74 @@ private struct CurvePlot: View {
     @Environment(\.strings) private var s
 
     var body: some View {
-        Canvas { ctx, size in
-            let sc = CurveScale(width: size.width, height: size.height, range: range)
-            let ink = dim ? Palette.mist : Palette.violet
-            drawGrid(&ctx, sc)
-            let n = EqMath.curvePoints(size.width)
-            let freqs = EqMath.logspace(EqMath.lo, EqMath.hi, n)
-            let design = EqDesign(preset)
-            let preamp = EqMath.effectivePreamp(preset)
-            let split = EqMath.isSplit(preset)
-            let shapes = (0..<(split ? 2 : 1)).map { ch in freqs.map { design.shape($0, ch) } }
-            let gains = [0, 1].map { EqMath.channelGainDb(preset, $0, preamp: preamp) }
-            func line(_ dbs: [Double]) -> Path {
-                Path { p in
-                    for (i, db) in dbs.enumerated() {
-                        let pt = CGPoint(x: sc.x(freqs[i]), y: sc.y(db))
-                        if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
-                    }
+        ZStack {
+            // The grid, the hatching past full scale and the preamp.
+            Canvas { ctx, size in
+                let sc = CurveScale(width: size.width, height: size.height, range: range)
+                drawGrid(&ctx, sc)
+                let n = EqMath.curvePoints(size.width)
+                let freqs = EqMath.logspace(EqMath.lo, EqMath.hi, n)
+                let design = EqDesign(preset)
+                let preamp = EqMath.effectivePreamp(preset)
+                let split = EqMath.isSplit(preset)
+                let shapes = (0..<(split ? 2 : 1)).map { ch in freqs.map { design.shape($0, ch) } }
+                let gains = [0, 1].map { EqMath.channelGainDb(preset, $0, preamp: preamp) }
+                // Where the EQ and the preamp go past full scale: hatched in the alarm colour.
+                var over = Path()
+                for i in freqs.indices where shapes[0][i] + gains[0] > 0.05 || shapes[split ? 1 : 0][i] + gains[1] > 0.05 {
+                    let x = sc.x(freqs[i])
+                    over.move(to: CGPoint(x: x, y: sc.padT))
+                    over.addLine(to: CGPoint(x: x, y: sc.height - sc.padB))
+                }
+                ctx.stroke(over, with: .color(Palette.alarm.opacity(0.18)), lineWidth: 2)
+                // The preamp.
+                if abs(preamp) > 0.05 {
+                    let y = sc.y(preamp)
+                    ctx.stroke(Path { $0.move(to: CGPoint(x: 0, y: y)); $0.addLine(to: CGPoint(x: size.width, y: y)) }, with: .color(Palette.mist), style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
+                    ctx.draw(Text(s.t("eq.preampTick", ["db": s.num(preamp)])).font(BrandType.figures).foregroundStyle(Palette.mist), at: CGPoint(x: size.width - 6, y: y + 4), anchor: .topTrailing)
                 }
             }
-            // Where the EQ and the preamp go past full scale: hatched in the alarm colour.
-            var over = Path()
-            for i in freqs.indices where shapes[0][i] + gains[0] > 0.05 || shapes[split ? 1 : 0][i] + gains[1] > 0.05 {
-                let x = sc.x(freqs[i])
-                over.move(to: CGPoint(x: x, y: sc.padT))
-                over.addLine(to: CGPoint(x: x, y: sc.height - sc.padB))
+            // The selected band alone and the response: shapes whose points morph.
+            GeometryReader { geo in
+                ResponseLayers(preset: preset, selected: selected, range: range, dim: dim, width: geo.size.width)
             }
-            ctx.stroke(over, with: .color(Palette.alarm.opacity(0.18)), lineWidth: 2)
-            // The preamp.
-            if abs(preamp) > 0.05 {
-                let y = sc.y(preamp)
-                ctx.stroke(Path { $0.move(to: CGPoint(x: 0, y: y)); $0.addLine(to: CGPoint(x: size.width, y: y)) }, with: .color(Palette.mist), style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
-                ctx.draw(Text(s.t("eq.preampTick", ["db": s.num(preamp)])).font(BrandType.figures).foregroundStyle(Palette.mist), at: CGPoint(x: size.width - 6, y: y + 4), anchor: .topTrailing)
-            }
-            // The selected band alone.
-            if let i = selected, preset.bands.indices.contains(i) {
-                var area = line(freqs.map { EqMath.bandDb(preset.bands[i], $0, EqMath.drawRate) })
-                area.addLine(to: CGPoint(x: size.width, y: sc.y(0)))
-                area.addLine(to: CGPoint(x: 0, y: sc.y(0)))
-                area.closeSubpath()
-                ctx.fill(area, with: .color(Palette.on.opacity(0.07)))
-                ctx.stroke(area, with: .color(Palette.on.opacity(0.35)), lineWidth: 1)
-            }
-            // The response: filled to 0 dB, the right channel dashed when it differs.
-            let left = line(shapes[0])
-            var area = left
-            area.addLine(to: CGPoint(x: size.width, y: sc.y(0)))
-            area.addLine(to: CGPoint(x: 0, y: sc.y(0)))
-            area.closeSubpath()
-            let alpha = dim ? 0.55 : 1
-            ctx.fill(area, with: .linearGradient(
-                Gradient(stops: [.init(color: ink.opacity(0.28 * alpha), location: 0), .init(color: ink.opacity(0.04 * alpha), location: 0.5), .init(color: ink.opacity(0.28 * alpha), location: 1)]),
-                startPoint: CGPoint(x: 0, y: sc.padT), endPoint: CGPoint(x: 0, y: sc.height - sc.padB)
-            ))
-            if split {
-                ctx.stroke(line(shapes[1]), with: .color(ink.opacity(0.85 * alpha)), style: StrokeStyle(lineWidth: 1.75, lineJoin: .round, dash: [5, 4]))
-            }
-            ctx.stroke(left, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: 2.25, lineJoin: .round))
-            // The dragged band's numbers, where the finger doesn't cover them; else, under a
-            // pointer, the curve at its place.
-            if let d = dragging, let b = preset.bands[safe: d] {
-                let x = sc.x(min(EqMath.hi, max(EqMath.lo, b.freq)))
-                ctx.stroke(Path { $0.move(to: CGPoint(x: x, y: sc.padT)); $0.addLine(to: CGPoint(x: x, y: sc.height - sc.padB)) }, with: .color(Palette.on.opacity(0.3)), lineWidth: 1)
-                let value = b.kind.hasGain ? "\(s.signed(b.gain)) \(s.t("unit.db"))" : "Q \(s.num(b.q, maxFraction: 2))"
-                let up = sc.y(EqMath.nodeDb(b)) < sc.padT + sc.plotH / 2
-                readout(&ctx, sc, x: x, text: "\(s.hertz(b.freq))   \(value)", atBottom: up)
-            } else if let hx = hoverX, hx >= 0, hx <= size.width {
-                let f = sc.fx(hx)
-                let db = design.shape(f, 0) + gains[0]
-                ctx.stroke(Path { $0.move(to: CGPoint(x: hx, y: sc.padT)); $0.addLine(to: CGPoint(x: hx, y: sc.height - sc.padB)) }, with: .color(Palette.outline), style: StrokeStyle(lineWidth: 1, dash: [1, 3]))
-                readout(&ctx, sc, x: hx, text: "\(s.hertz(f))   \(s.signed(db)) \(s.t("unit.db"))", atBottom: false)
+            // The dragged band's numbers, riding above the finger; else, under a pointer, the
+            // curve at its place.
+            Canvas { ctx, size in
+                let sc = CurveScale(width: size.width, height: size.height, range: range)
+                if let d = dragging, let b = preset.bands[safe: d] {
+                    let x = sc.x(min(EqMath.hi, max(EqMath.lo, b.freq)))
+                    ctx.stroke(Path { $0.move(to: CGPoint(x: x, y: sc.padT)); $0.addLine(to: CGPoint(x: x, y: sc.height - sc.padB)) }, with: .color(Palette.on.opacity(0.3)), lineWidth: 1)
+                    let value = b.kind.hasGain ? "\(s.signed(b.gain)) \(s.t("unit.db"))" : "Q \(s.num(b.q, maxFraction: 2))"
+                    readout(&ctx, sc, x: x, text: "\(s.hertz(b.freq))   \(value)", above: sc.y(EqMath.nodeDb(b)))
+                } else if let hx = hoverX, hx >= 0, hx <= size.width {
+                    let f = sc.fx(hx)
+                    let preamp = EqMath.effectivePreamp(preset)
+                    let db = EqDesign(preset).shape(f, 0) + EqMath.channelGainDb(preset, 0, preamp: preamp)
+                    ctx.stroke(Path { $0.move(to: CGPoint(x: hx, y: sc.padT)); $0.addLine(to: CGPoint(x: hx, y: sc.height - sc.padB)) }, with: .color(Palette.outline), style: StrokeStyle(lineWidth: 1, dash: [1, 3]))
+                    readout(&ctx, sc, x: hx, text: "\(s.hertz(f))   \(s.signed(db)) \(s.t("unit.db"))", above: nil)
+                }
             }
         }
+        // A new preset, the EQ on or off, Compare, another band chosen: the curve morphs.
+        .animation(Motion.content, value: Morph(preset: preset, dim: dim, selected: selected))
         .accessibilityHidden(true)
+    }
+
+    /// What, changing, morphs the curve: another preset, the EQ on or off or compared, a band
+    /// added or taken away or chosen. (A drag changes none of it: the curve follows the finger.)
+    private struct Morph: Equatable {
+        var name: String
+        var bands: Int
+        var dim: Bool
+        var selected: Int?
+
+        init(preset: EqPreset, dim: Bool, selected: Int?) {
+            name = preset.name
+            bands = preset.bands.count
+            self.dim = dim
+            self.selected = selected
+        }
     }
 
     private func drawGrid(_ ctx: inout GraphicsContext, _ sc: CurveScale) {
@@ -297,12 +301,26 @@ private struct CurvePlot: View {
         }
     }
 
-    /// A line of numbers on a dark plate, at the top (or the bottom) of the plot, kept inside it.
-    private func readout(_ ctx: inout GraphicsContext, _ sc: CurveScale, x: Double, text: String, atBottom: Bool) {
+    /// A line of numbers on a dark plate: riding above the finger at `above` (the dragged dot's
+    /// height; beside it, toward the middle, where the top leaves no room), or at the top of the
+    /// plot; kept inside it.
+    private func readout(_ ctx: inout GraphicsContext, _ sc: CurveScale, x: Double, text: String, above: Double?) {
         let resolved = ctx.resolve(Text(text).font(BrandType.label.monospacedDigit()).foregroundStyle(Palette.on))
         let size = resolved.measure(in: CGSize(width: sc.width, height: 40))
-        let left = min(max(x - size.width / 2, 10), sc.width - size.width - 10)
-        let top = atBottom ? sc.height - sc.padB - size.height - 10 : sc.padT + 4
+        var left = min(max(x - size.width / 2, 10), sc.width - size.width - 10)
+        var top = sc.padT + 4
+        if let above {
+            // Clear of a fingertip over the dot.
+            let over = above - 44 - size.height
+            if over >= sc.padT + 2 {
+                top = over
+            } else {
+                top = min(max(above - size.height / 2, sc.padT + 2), sc.height - sc.padB - size.height - 4)
+                let toRight = x < sc.width / 2
+                left = toRight ? x + 30 : x - 30 - size.width
+                left = min(max(left, 10), sc.width - size.width - 10)
+            }
+        }
         let plate = CGRect(x: left - 6, y: top - 2, width: size.width + 12, height: size.height + 4)
         ctx.fill(Path(roundedRect: plate, cornerRadius: 6), with: .color(Palette.ink.opacity(0.85)))
         ctx.draw(resolved, at: CGPoint(x: left, y: top), anchor: .topLeading)
@@ -320,10 +338,16 @@ private struct BandDot: View {
     let dim: Bool
     @Environment(\.strings) private var s
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         let ink = dim ? Palette.mist : Palette.violet
-        let r: CGFloat = dragging ? 13 : 11
+        let r: CGFloat = 11
         ZStack {
+            // Under the finger: a soft halo in the signal's violet.
+            Circle()
+                .fill(Palette.violet.opacity(dragging ? 0.28 : 0))
+                .scaleEffect(dragging && !reduceMotion ? 1.9 : 1)
             Circle()
                 .fill(selected ? ink : Palette.ink)
             Circle()
@@ -335,10 +359,12 @@ private struct BandDot: View {
                 .lineLimit(1)
         }
         .frame(width: r * 2, height: r * 2)
+        // Taken, it grows at once; let go, it settles.
+        .scaleEffect(dragging && !reduceMotion ? 13.0 / 11 : 1)
         .opacity(dim ? 0.6 : 1)
         .frame(width: 44, height: 44)
         .contentShape(Circle())
-        .animation(.easeOut(duration: 0.08), value: dragging)
+        .animation(dragging ? Motion.press : Motion.control, value: dragging)
     }
 }
 

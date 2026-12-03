@@ -126,6 +126,8 @@ enum SystemLanguage {
 struct Shell: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    /// Which way the playing track last moved, for the screens that show the change.
+    @State private var turn = TrackTurn()
 
     var body: some View {
         // (A tap on the tab already open takes it back to its start.)
@@ -146,6 +148,9 @@ struct Shell: View {
             }
             .tabViewStyle(.sidebarAdaptable)
             .modifier(MiniPlayerAccessory())
+            .environment(\.trackTurn, turn)
+            // A change seen: the next one comes forward unless a key says otherwise.
+            .onChange(of: model.store.now?.rev) { turn.heading(1) }
         } else {
             TabView(selection: selection) {
                 ForEach(AppTab.allCases, id: \.self) { tab in
@@ -227,6 +232,8 @@ struct TabRoot: View {
                 #endif
                 .modifier(TabChrome(tab: tab))
         }
+        // (The library's album pages zoom out of their tiles: the space for it, round the stack.)
+        .modifier(ZoomSpace())
         .onGeometry({ LibraryLayout.isWide($0.size) }) { wide in
             if tab == .library { model.libraryWide = wide }
         }
@@ -297,7 +304,20 @@ struct TabChrome: ViewModifier {
             // The signal's glow under the play key where a screen has one (the player), else low
             // on the screen, behind the mini player (design/mock `.ambient::after`).
             .onPreferenceChange(GlowAnchorKey.self) { glow = $0 }
-            .background { Backdrop(picture: model.ambient, signal: model.store.signal, glow: glow) }
+            .background {
+                Backdrop(picture: model.ambient, signal: model.store.signal, glow: glow)
+                    .arrivesAtLaunch(0, .fade)
+            }
+            // After the first screen of a launch, nothing arrives that way again; the first
+            // screen's parts arrive when the core has said what plays (or a moment has passed).
+            .onAppear { Task { @MainActor in LaunchMoment.done = true } }
+            .onChange(of: model.store.now != nil, initial: true) { _, playing in
+                if playing { LaunchMoment.shared.go() }
+            }
+            .task {
+                try? await Task.sleep(for: .milliseconds(600))
+                LaunchMoment.shared.go()
+            }
     }
 }
 
@@ -320,6 +340,8 @@ struct MiniPlayerAccessory: ViewModifier {
             content.tabViewBottomAccessory(isEnabled: model.tab != .player && model.store.now != nil) {
                 AccessoryPlacementReader { MiniPlayer(placement: .accessory) }
             }
+            // Playback's first start: the mini player rises into the tab bar.
+            .animation(Motion.content, value: model.store.now == nil)
         } else {
             content
         }

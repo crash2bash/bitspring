@@ -201,7 +201,7 @@ private struct OutputLabel: View {
             }
             Image(uiImage: TabIcons.image(DesignIcon.chevron, key: "chevron", side: 12, box: 16))
         }
-        .animation(.easeInOut(duration: 1.6), value: signal)
+        .animation(Motion.signal, value: signal)
         #else
         HStack(spacing: 6) {
             Circle()

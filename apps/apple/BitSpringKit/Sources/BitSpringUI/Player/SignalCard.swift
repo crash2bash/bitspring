@@ -61,11 +61,16 @@ struct SignalCard: View {
                     .foregroundStyle(colour)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentTransition(.opacity)
                     .padding(.top, 11)
             }
         }
         .padding(metrics.padding)
         .glassPane(in: RoundedRectangle(cornerRadius: metrics.radius, style: .continuous))
+        // The state's words and colour cross-fade into the new state's.
+        .animation(Motion.signal, value: readout.lamp)
+        .animation(Motion.signal, value: readout.verdict)
+        .animation(Motion.signal, value: readout.tone)
         .accessibilityElement(children: .contain)
     }
 }
@@ -86,14 +91,12 @@ private struct StateLine: View {
 
     private var lamp: some View {
         HStack(spacing: 9) {
-            Circle()
-                .fill(readout.tone == .off ? Color.white.opacity(0.13) : colour)
-                .frame(width: 7, height: 7)
-                .shadow(color: readout.tone == .off ? .clear : colour.opacity(0.7), radius: 4)
+            SignalDot(tone: readout.tone, colour: colour)
             Text(readout.lamp)
                 .font(Look.font(.semibold, 14, .subheadline))
                 .foregroundStyle(colour)
                 .lineLimit(1)
+                .contentTransition(.opacity)
         }
     }
 
@@ -174,6 +177,9 @@ private struct Numbers: View {
         Text(value)
             .font(Look.font(.displaySemibold, size, .largeTitle, num: true))
             .foregroundStyle(dim ? Color.white.opacity(0.3) : Look.porcelain)
+            // A new rate or depth rolls its digits.
+            .contentTransition(.numericText(value: Double(value) ?? 0))
+            .animation(Motion.content, value: value)
         Text(unit)
             .font(Look.font(.displayMedium, 19, .title3))
             .foregroundStyle(Look.mist)
@@ -186,8 +192,8 @@ private struct Numbers: View {
 /// does under it in mist), joined by 2-point lines in the signal's colour, the lines sharing
 /// what is left of the row (never shorter than 10: the stations' words wrap first); a link that
 /// changes the signal in violet dashes. When the chain shows and with each new track or signal
-/// the lines light up one after another from the file's end (Display.svelte's `light-up`:
-/// 420 ms each, 160 ms apart); with Reduce Motion they are simply there.
+/// the lines light up one after another from the file's end (Display.svelte's `light-up`, in
+/// `Motion.content`, three `Motion.stagger` apart); with Reduce Motion they are simply there.
 private struct ChainView: View {
     let nodes: [ChainNode]
     let links: [String?]
@@ -255,7 +261,7 @@ private struct Cable: View {
             dark.disablesAnimations = true
             withTransaction(dark) { lit = false }
             try? await Task.sleep(for: .milliseconds(16))
-            withAnimation(.timingCurve(0.2, 0.7, 0.2, 1, duration: 0.42).delay(Double(index) * 0.16)) { lit = true }
+            withAnimation(Motion.content.delay(Double(index) * 3 * Motion.stagger)) { lit = true }
         }
     }
 }
@@ -277,14 +283,12 @@ struct SignalChip: View {
         let colour = Look.tone(readout.tone)
         Button(action: open) {
             HStack(spacing: 9) {
-                Circle()
-                    .fill(readout.tone == .off ? Color.white.opacity(0.13) : colour)
-                    .frame(width: 7, height: 7)
-                    .shadow(color: readout.tone == .off ? .clear : colour.opacity(0.7), radius: 4)
+                SignalDot(tone: readout.tone, colour: colour)
                 Text(readout.lamp)
                     .font(Look.font(.semibold, 14, .subheadline))
                     .foregroundStyle(colour)
                     .lineLimit(1)
+                    .contentTransition(.opacity)
                     .layoutPriority(1)
                 Spacer(minLength: 10)
                 if let rates = readout.rates {
@@ -293,6 +297,7 @@ struct SignalChip: View {
                         .foregroundStyle(Look.porcelain)
                         .lineLimit(1)
                         .truncationMode(.head)
+                        .contentTransition(.opacity)
                         .environment(\.layoutDirection, .leftToRight)
                 } else if readout.tone == .alarm && showsError {
                     Text(readout.verdict)
@@ -307,8 +312,32 @@ struct SignalChip: View {
             .contentShape(.interaction, Rectangle().inset(by: -2))
         }
         .buttonStyle(.plain)
+        // The words cross-fade with the signal.
+        .animation(Motion.signal, value: readout.lamp)
+        .animation(Motion.signal, value: readout.rates)
+        .animation(Motion.signal, value: readout.tone)
         .glassPane(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true, tint: overArt ? Color(hex: 0x0C1218, opacity: 0.5) : nil)
         .accessibilityLabel(s.list(readout.lamp, readout.rates ?? (readout.tone == .alarm && showsError ? readout.verdict : nil)))
         .accessibilityHint(s.t("np.openSignal"))
+    }
+}
+
+/// The signal's lamp: a dot in its colour with its glow (none with nothing playing). When the
+/// state changes it pulses once, softly, and settles (`Motion.control` out, `Motion.signal` back).
+struct SignalDot: View {
+    let tone: Tone
+    let colour: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Circle()
+            .fill(tone == .off ? Color.white.opacity(0.13) : colour)
+            .frame(width: 7, height: 7)
+            .phaseAnimator([false, true], trigger: tone) { dot, pulse in
+                dot.scaleEffect(pulse && !reduceMotion ? Moves.lampPulse : 1)
+                    .shadow(color: tone == .off ? .clear : colour.opacity(0.7), radius: pulse ? 7 : 4)
+            } animation: { pulse in
+                pulse ? Motion.control : Motion.signal
+            }
     }
 }

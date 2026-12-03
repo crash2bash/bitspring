@@ -27,6 +27,12 @@ struct QueueList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     @Environment(\.live) private var live
+    @Environment(\.trackTurn) private var turn
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Rows going, coming and moving (and the playing row's plate passing from one to the
+    /// next): in `Motion.content`.
+    private var rowMotion: Animation { Motion.moving(Motion.content, reduceMotion) }
 
     /// An entry's identity: its path, and which time it is in the queue (a file may be in it
     /// twice), so a row stays the same row when the queue is reordered.
@@ -65,11 +71,11 @@ struct QueueList: View {
         } else {
             let all = entries
             TrackListBox { id in
-                if let entry = all.first(where: { $0.id == id }) { store.playIndex(entry.position) }
+                if let entry = all.first(where: { $0.id == id }) { play(entry) }
             } actions: { id in
                 if let entry = all.first(where: { $0.id == id }) { actions(entry) }
             } delete: { id in
-                if let entry = all.first(where: { $0.id == id }) { store.remove(at: entry.position) }
+                if let entry = all.first(where: { $0.id == id }) { remove(entry) }
             } content: {
                 // (Over the list, not in the toolbar: the header's keys fill a phone's.)
                 heading(all)
@@ -80,12 +86,26 @@ struct QueueList: View {
                 ForEach(all) { entry in
                     row(entry, current: entry.position == store.index, playing: store.playing)
                 }
+                // (The system lifts, carries and drops the row with its own motion.)
                 .onMove { from, to in store.move(from: from, to: to) }
             }
             .listStyle(.plain)
+            .animation(rowMotion, value: store.index)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, embedded ? 40 : 44)
         }
+    }
+
+    /// The entry played, the cover and the title turning the way it lies from what plays.
+    private func play(_ entry: Entry) {
+        let store = model.store
+        turn?.heading(from: store.index, to: entry.position, count: store.queue.count)
+        store.playIndex(entry.position)
+    }
+
+    /// The entry taken out, the rows under it closing up.
+    private func remove(_ entry: Entry) {
+        withAnimation(rowMotion) { model.store.remove(at: entry.position) }
     }
 
     /// "Queue" (beside the player: on the tab the bar's large title says it), how many tracks
@@ -113,7 +133,7 @@ struct QueueList: View {
                     model.openFiles()
                 }
             }
-            Button(s.t("queue.clear")) { model.store.clearQueue() }
+            Button(s.t("queue.clear")) { withAnimation(rowMotion) { model.store.clearQueue() } }
                 .buttonStyle(.plain)
                 .font(Look.font(.regular, 13, .footnote))
                 .foregroundStyle(Look.mist)
@@ -133,12 +153,12 @@ struct QueueList: View {
     /// take it out.
     @ViewBuilder private func actions(_ entry: Entry) -> some View {
         let name = model.store.label(of: entry.path)
-        Button { model.store.playIndex(entry.position) } label: { Label(s.t("common.play"), systemImage: "play.fill") }
+        Button { play(entry) } label: { Label(s.t("common.play"), systemImage: "play.fill") }
         Button { model.playlists.pick([model.queueEntry(entry.path)], title: name) } label: {
             Label(s.t("pl.add"), systemImage: "text.badge.plus")
         }
         Divider()
-        Button(role: .destructive) { model.store.remove(at: entry.position) } label: {
+        Button(role: .destructive) { remove(entry) } label: {
             Label(s.t("queue.remove", ["name": name]), systemImage: "trash")
         }
     }
@@ -147,7 +167,7 @@ struct QueueList: View {
         let name = model.store.label(of: entry.path)
         // (The web UI's tooltip: "Artist — Title", else the file's path.)
         let artist = model.library.track(entry.path)?.artist
-        return RowPlay { model.store.playIndex(entry.position) } label: {
+        return RowPlay { play(entry) } label: {
             HStack(spacing: 12) {
                 Text(s.num(entry.position + 1))
                     .font(Look.font(.regular, 13, .footnote, num: true))
@@ -189,6 +209,7 @@ struct QueueList: View {
         .swipeActions(edge: .trailing) {
             // The bin alone (the whole sentence doesn't fit a swipe action); said in full to
             // VoiceOver.
+            // (The system takes the row out with its own motion: no animation of ours on top.)
             Button(role: .destructive) { model.store.remove(at: entry.position) } label: {
                 Image(systemName: "trash")
             }
