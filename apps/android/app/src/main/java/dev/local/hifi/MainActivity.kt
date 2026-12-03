@@ -30,7 +30,9 @@ import dev.local.hifi.ui.player.pickFace
 import dev.local.hifi.ui.shell.AppShell
 import dev.local.hifi.ui.shell.Sheet
 import dev.local.hifi.ui.shell.Tab
+import dev.local.hifi.ui.theme.GlassTuning
 import dev.local.hifi.ui.theme.LocalGlassBlur
+import dev.local.hifi.ui.theme.LocalGlassTuning
 import androidx.compose.runtime.snapshotFlow
 import dev.local.hifi.core.DSP_DEFAULTS
 import dev.local.hifi.core.DsdStepped
@@ -99,6 +101,9 @@ class MainActivity : ComponentActivity() {
     /** The debug build's switch for the glass look's no-blur fallback (as on Android 9 to 11). */
     private var blur by mutableStateOf(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
 
+    /** Debug and benchmark builds: the panes' blur off, or at another input scale (measuring). */
+    private var glassTuning by mutableStateOf(GlassTuning())
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // The app is dark in both looks: light status and navigation bar icons on every system.
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
@@ -131,7 +136,7 @@ class MainActivity : ComponentActivity() {
                 repeatOnLifecycle(Lifecycle.State.STARTED) { model.core.whileVisible() }
             }
             setContent {
-                CompositionLocalProvider(LocalGlassBlur provides blur) {
+                CompositionLocalProvider(LocalGlassBlur provides blur, LocalGlassTuning provides glassTuning) {
                     AppShell(model.player, model.core.library, model.settings, model.shell, model.dictionaries, model.core.updates, model.core.checks, model.core.crashes)
                 }
             }
@@ -334,7 +339,10 @@ class MainActivity : ComponentActivity() {
      * Extras: backend (fake: the stand-in engine, at a cold start only), look (material|glass),
      * language (auto|en|ru|ar|…), tab (player|library|eq|queue), face (cover|signal|lyrics),
      * signal (bitperfect|processed|lossy|none|empty: the stand-in only), settings (true|false),
-     * sheet (output|enhancers|none), blur (true|false), seek (seconds), paused (true|false),
+     * sheet (output|enhancers|none), blur (true|false: the no-blur fallback's fill), paneBlur (true|false:
+     * the glass panes' blur on or left out entirely, nothing in its place, to measure its cost),
+     * blurScale (0 < s <= 1: the resolution the panes blur the backdrop at, 1 = full; the build's
+     * own is PANE_BLUR_INPUT_SCALE), seek (seconds), paused (true|false),
      * orientation (landscape|portrait|auto: the app's own request, the phone's rotation setting is left alone),
      * album (an album's id, or part of its title or artist: its page opens), playAlbum (the same: it plays,
      * from track number `--ei track n`, 0-based), play (a file's path: the queue is that file),
@@ -397,6 +405,8 @@ class MainActivity : ComponentActivity() {
         if (x.containsKey("settings")) model.shell.settingsOpen = x.getString("settings") == "true"
         x.getString("sheet")?.let { s -> model.shell.sheet = Sheet.entries.find { it.name.equals(s, ignoreCase = true) } }
         x.getString("blur")?.let { blur = it == "true" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }
+        x.getString("paneBlur")?.let { glassTuning = glassTuning.copy(paneBlur = it == "true") }
+        x.getString("blurScale")?.toFloatOrNull()?.takeIf { it > 0f && it <= 1f }?.let { glassTuning = glassTuning.copy(inputScale = it) }
         x.getString("orientation")?.let {
             requestedOrientation = when (it) {
                 "landscape" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE

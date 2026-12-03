@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -45,6 +46,23 @@ val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
  * below that the panels are translucent fills dark enough to keep text readable.
  */
 val LocalGlassBlur = compositionLocalOf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }
+
+/**
+ * How the panes blur. [inputScale]: the resolution the backdrop is blurred at (Haze's input
+ * scale): the panes blur the backdrop, which is already a blurred picture of the cover (no
+ * detail a smaller copy could lose), so blurring it at a fraction of the screen's resolution
+ * looks the same and costs a fraction. [paneBlur] false (debug and benchmark builds only,
+ * `--es paneBlur false`): no pane blurs at all, to measure what the blur costs.
+ */
+data class GlassTuning(val paneBlur: Boolean = true, val inputScale: Float = PANE_BLUR_INPUT_SCALE)
+
+/** See [GlassTuning.inputScale]: the backdrop is blurred at a quarter of the screen's size. On the
+ *  emulator every scale down to 0.1 left the Player, Library and Equalizer screens within 3/255 of
+ *  the full-size blur (what the eye can't tell); a quarter keeps a margin for what still screens
+ *  can't show (a pane moving over the backdrop, a denser display). */
+const val PANE_BLUR_INPUT_SCALE = 0.25f
+
+val LocalGlassTuning = staticCompositionLocalOf { GlassTuning() }
 
 /** How a piece of glass is tinted. */
 enum class GlassTint {
@@ -83,6 +101,8 @@ private val Edge = Color.White.copy(alpha = 0.17f)
 fun Modifier.glass(shape: Shape, tint: GlassTint = GlassTint.Clear, lift: Boolean = true, blur: Boolean = true): Modifier {
     val haze = LocalHazeState.current
     val blurOn = LocalGlassBlur.current && blur
+    val tuning = LocalGlassTuning.current
+    val scale = if (tuning.inputScale < 1f) HazeInputScale.Fixed(tuning.inputScale) else HazeInputScale.None
     var m = this
     if (lift && tint != GlassTint.Well) {
         // A drop shadow, not the system's elevation shadow: that one is drawn under the whole
@@ -92,7 +112,7 @@ fun Modifier.glass(shape: Shape, tint: GlassTint = GlassTint.Clear, lift: Boolea
     m = m.clip(shape)
     when (tint) {
         GlassTint.Clear -> {
-            if (haze != null && blur) {
+            if (haze != null && blur && tuning.paneBlur) {
                 m = m.hazeEffect(
                     state = haze,
                     style = HazeStyle(
@@ -104,7 +124,10 @@ fun Modifier.glass(shape: Shape, tint: GlassTint = GlassTint.Clear, lift: Boolea
                         // Without blur, a fill dark enough for the porcelain text over any cover.
                         fallbackTint = HazeTint(Color(0xFF141C2A).copy(alpha = 0.72f)),
                     ),
-                ) { blurEnabled = blurOn }
+                ) {
+                    blurEnabled = blurOn
+                    inputScale = scale
+                }
             }
             m = m.drawWithCache {
                 val sheen = angledGradient(
