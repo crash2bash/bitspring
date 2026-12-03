@@ -99,6 +99,9 @@ struct LibrarySheets: ViewModifier {
     }
 
     /// What the core reads: M3U, PLS, XSPF, WPL and ZPL, iTunes and Music XML, CSV and TSV, text.
+    /// XSPF, WPL and ZPL have no type of the system's: `UTType(filenameExtension:)` gives each its
+    /// dynamic type, the one Files gives such a file too, so the picker offers them (checked in the
+    /// iPhone simulator: all seven of the web UI's extensions can be picked, an audio file can't).
     static let importTypes: [UTType] = {
         let named = ["m3u", "m3u8", "pls", "xspf", "wpl", "zpl", "xml", "csv", "tsv", "txt"].compactMap { UTType(filenameExtension: $0) }
         return named + [.m3uPlaylist, .plainText, .xml, .commaSeparatedText, .tabSeparatedText]
