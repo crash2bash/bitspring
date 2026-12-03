@@ -74,11 +74,40 @@ public struct RootView: View {
             #endif
             #if os(macOS)
             .modifier(PlayerKeys(model: model))
+            #endif
             .task(id: model.settings.string("language", UiLocale.auto)) {
                 // (Not in the stand-in's demo: its language is for the screens only.)
-                if model.demo == nil { MenuLanguage.follow(model.settings.string("language", UiLocale.auto)) }
+                if model.demo == nil { SystemLanguage.follow(model.settings.string("language", UiLocale.auto)) }
             }
-            #endif
+    }
+}
+
+/// What the system words itself is in the language the system picked for the app
+/// (CFBundleLocalizations lists the UI's 24): on the Mac the standard menus (the app menu, File,
+/// Edit, View, Window, Help), on both the back buttons (what VoiceOver says of them), the search
+/// fields' Cancel, the document pickers. That is the UI's own language unless another one was
+/// chosen in Settings › Language. For that case the choice becomes the app's own system language
+/// (`AppleLanguages` in its defaults, as the system's per-app language setting writes it), which
+/// the system uses from the next launch on; the UI's own words follow at once. (Relabelling the
+/// Mac's standard items with the `menu.*` keys, as the Tauri app does, doesn't hold: SwiftUI puts
+/// its own words back whenever it updates the menus; a back button of the app's own would lose
+/// the system's swipe back.)
+@MainActor
+enum SystemLanguage {
+    /// Whether `AppleLanguages` in the app's defaults was written here (and not by the user in
+    /// the system's settings, whose choice is left alone).
+    private static let written = "bitspring.appleLanguagesWritten"
+
+    static func follow(_ preference: String) {
+        let defaults = UserDefaults.standard
+        if preference == UiLocale.auto {
+            guard defaults.bool(forKey: written) else { return }
+            defaults.removeObject(forKey: "AppleLanguages")
+            defaults.removeObject(forKey: written)
+        } else if let locale = UiLocale.all.first(where: { $0.code == preference }) {
+            defaults.set([locale.tag], forKey: "AppleLanguages")
+            defaults.set(true, forKey: written)
+        }
     }
 }
 

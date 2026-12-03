@@ -64,31 +64,4 @@ enum TypingSpace {
         return true
     }
 }
-
-/// The standard menus (the app menu, File, Edit, View, Window, Help) are the system's, worded in
-/// the language the system picked for the app (CFBundleLocalizations lists the UI's 24), which
-/// is the UI's own unless another one was chosen in Settings › Language. For that case the
-/// choice becomes the app's own system language (`AppleLanguages` in its defaults, as System
-/// Settings › Language & Region › Applications sets it), which the system uses from the next
-/// launch on; the Playback menu and Add files follow the UI's language at once. (Relabelling the
-/// standard items with the `menu.*` keys, as the Tauri app does, doesn't hold: SwiftUI puts its
-/// own words back whenever it updates the menus.)
-@MainActor
-enum MenuLanguage {
-    /// Whether `AppleLanguages` in the app's defaults was written here (and not by the user in
-    /// System Settings, whose choice is left alone).
-    private static let written = "bitspring.appleLanguagesWritten"
-
-    static func follow(_ preference: String) {
-        let defaults = UserDefaults.standard
-        if preference == UiLocale.auto {
-            guard defaults.bool(forKey: written) else { return }
-            defaults.removeObject(forKey: "AppleLanguages")
-            defaults.removeObject(forKey: written)
-        } else if let locale = UiLocale.all.first(where: { $0.code == preference }) {
-            defaults.set([locale.tag], forKey: "AppleLanguages")
-            defaults.set(true, forKey: written)
-        }
-    }
-}
 #endif
