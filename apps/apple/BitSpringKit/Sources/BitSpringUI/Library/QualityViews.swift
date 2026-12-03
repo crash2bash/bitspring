@@ -169,12 +169,15 @@ struct TrackMarks: View {
     /// A key that opens the report; else only shown (under a narrow row's title, inside its play
     /// key: the report is in the row's menu).
     var interactive = true
+    /// The badges one under the other (a narrow row at a large type size).
+    var stacked = false
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
     var body: some View {
         let checks = model.checks
-        HStack(spacing: 6) {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+        layout {
             if ripMiss(checks.rips[album.id], place) {
                 Text(s.t("rip.track"))
                     .modifier(BadgeLook(tone: .suspect))
@@ -466,7 +469,8 @@ struct SpectrumView: View {
     }
 
     private func draw(_ c: SpectrumChart, in context: inout GraphicsContext) {
-        let tick = Font.custom("Barlow-Regular", size: 10).monospacedDigit()
+        // (Fixed sizes: the chart is drawn to its geometry; it is read out as a whole.)
+        let tick = Font.custom("Barlow-Regular", fixedSize: 10).monospacedDigit()
         let pt = { (x: Double, y: Double) in CGPoint(x: x, y: y) }
         // The dB lines, labelled.
         for d in c.yTicks {
@@ -497,7 +501,7 @@ struct SpectrumView: View {
             ))
             context.stroke(trace, with: .color(Palette.porcelain), style: StrokeStyle(lineWidth: 1.3, lineJoin: .round))
         }
-        let label = Font.custom("Barlow-Regular", size: 10)
+        let label = Font.custom("Barlow-Regular", fixedSize: 10)
         if c.showsCd {
             let x = c.x(SpectrumChart.cdHz)
             var cd = Path()
@@ -513,7 +517,7 @@ struct SpectrumView: View {
             line.move(to: pt(x, c.padT))
             line.addLine(to: pt(x, c.padT + c.plotHeight))
             context.stroke(line, with: .color(color), lineWidth: 1.5)
-            let text = Text("\(s.kiloHertz(cut / 1000)) \(s.t("unit.khz"))").font(Font.custom("Barlow-SemiBold", size: 11)).foregroundStyle(color)
+            let text = Text("\(s.kiloHertz(cut / 1000)) \(s.t("unit.khz"))").font(Font.custom("Barlow-SemiBold", fixedSize: 11)).foregroundStyle(color)
             // (Near the right edge the label goes on the line's other side; on a plate of the
             // sheet's ground, so the noise floor under it doesn't run through it.)
             let resolved = context.resolve(text)

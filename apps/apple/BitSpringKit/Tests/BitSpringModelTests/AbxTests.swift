@@ -259,7 +259,7 @@ import Testing
         let (abx, player, backend) = await make(.none)
         abx.start(AbxRequest(kind: .files, a: "/m/a.flac", b: "/m/b.flac", title: "A"))
         await waitUntil { abx.view.ready }
-        #expect(abx.view.prepared?.offsetMs == 212)
+        #expect(abx.view.prepared?.offsetMs == 212 && abx.view.prepared?.rate == 96000)
         await abx.close().value
         await player.refresh()
         #expect(!player.status.active && backend.playFileCalls == 0)

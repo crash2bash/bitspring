@@ -212,27 +212,23 @@ struct TrackRow: View {
                             .lineLimit(1)
                         let sub = inAlbum ? (track.artist != nil && track.artist != track.albumArtist ? track.artist : nil) : s.list(track.artist.map(s.artistLabel), track.album)
                         let under = !wide && (showsDr || marks != nil)
-                        if (sub.map { !$0.isEmpty } ?? false) || under {
-                            HStack(spacing: 6) {
-                                if let sub, !sub.isEmpty {
-                                    Text(sub)
-                                        .font(BrandType.small)
-                                        .foregroundStyle(Palette.mist)
-                                        .lineLimit(1)
-                                        .layoutPriority(1)
+                        let hasSub = sub.map { !$0.isEmpty } ?? false
+                        if hasSub && under {
+                            // The figures beside the artist where they fit, else under it.
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 6) {
+                                    subLine(sub)
+                                    figures(under: under)
                                 }
-                                if under {
-                                    if showsDr, let dr = library.dynamics[track.path]?.dr {
-                                        Text(s.t("dyn.dr", ["n": s.num(Int(dr.rounded()))]))
-                                            .font(BrandType.figures)
-                                            .foregroundStyle(Palette.mist)
-                                            .fixedSize()
-                                    }
-                                    if let marks {
-                                        TrackMarks(track: track, place: marks.place, album: marks.album, interactive: false)
-                                    }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    subLine(sub)
+                                    figureLines
                                 }
                             }
+                        } else if hasSub {
+                            subLine(sub)
+                        } else if under {
+                            figureLines
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -293,6 +289,37 @@ struct TrackRow: View {
             .tint(Palette.raised)
         }
         .contextMenu { TrackActions(track: track, inAlbum: inAlbum, play: play) }
+    }
+}
+
+extension TrackRow {
+    private func subLine(_ text: String?) -> some View {
+        Text(text ?? "")
+            .font(BrandType.small)
+            .foregroundStyle(Palette.mist)
+            .lineLimit(1)
+    }
+
+    /// The figures on a line of their own, else (a large type size) one under the other.
+    private var figureLines: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { figures(under: true) }
+            VStack(alignment: .leading, spacing: 4) { figures(under: true, stacked: true) }
+        }
+    }
+
+    /// Under a narrow row's title: the DR figure and the checks' badges, whole.
+    @ViewBuilder private func figures(under: Bool, stacked: Bool = false) -> some View {
+        if showsDr, let dr = model.library.dynamics[track.path]?.dr {
+            Text(s.t("dyn.dr", ["n": s.num(Int(dr.rounded()))]))
+                .font(BrandType.figures)
+                .foregroundStyle(Palette.mist)
+                .fixedSize()
+        }
+        if let marks {
+            TrackMarks(track: track, place: marks.place, album: marks.album, interactive: false, stacked: stacked)
+                .fixedSize()
+        }
     }
 }
 

@@ -221,7 +221,8 @@ struct FakeChecks: Sendable {
             let f = AbxFilter(kind: "linear", taps: 1_048_576)
             return AbxPrepared(rate: 352_800, a: AbxSide(rate: 44_100, bits: 16, resampled: true, gainDb: -0.3), b: AbxSide(rate: 44_100, bits: 16, resampled: true, gainDb: -0.3, filter: f), likeness: 0.9999, seconds: min(seconds, 180), shortened: seconds > 180)
         case .files:
-            return AbxPrepared(rate: rate, a: AbxSide(rate: rate, bits: 24, gainDb: -0.8), b: AbxSide(rate: 44_100, bits: 16, resampled: true), offsetMs: 212, likeness: 0.92, seconds: seconds)
+            // (The hi-res edition against its CD: both at the hi-res file's rate.)
+            return AbxPrepared(rate: 96000, a: AbxSide(rate: 96000, bits: 24, gainDb: -0.8), b: AbxSide(rate: 44_100, bits: 16, resampled: true), offsetMs: 212, likeness: 0.92, seconds: seconds)
         }
     }
 }
