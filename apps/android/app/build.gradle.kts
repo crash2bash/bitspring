@@ -261,6 +261,8 @@ dependencies {
     implementation(libs.core.ktx)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.coil.compose)
+    "siteImplementation"(libs.coil.network.okhttp)
+    "forumImplementation"(libs.coil.network.okhttp)
     implementation(libs.haze)
     testImplementation(libs.junit)
 }

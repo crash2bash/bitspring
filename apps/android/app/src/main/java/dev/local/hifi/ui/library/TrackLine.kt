@@ -89,7 +89,7 @@ fun TrackLine(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.width(30.dp), contentAlignment = Alignment.CenterEnd) {
-                if (current) Ic(if (playing) R.drawable.ic_graphic_eq else R.drawable.ic_pause_fill, live.text, size = 16.dp, label = s.t("common.playing"))
+                if (current) Ic(if (playing) R.drawable.ic_graphic_eq else R.drawable.ic_pause_fill, live.text, size = 16.dp, label = s.t(if (playing) "common.playing" else "common.paused"))
                 else Text(tr.trackNumber?.let { s.num(it) } ?: "–", style = Type.figures, color = c.mistDim, textAlign = TextAlign.End)
             }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {

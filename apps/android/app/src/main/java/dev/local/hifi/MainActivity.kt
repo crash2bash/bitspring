@@ -143,7 +143,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        requestAccess()
+        // Restoring the activity (for example after a font-size change) should not repeat
+        // permission prompts already shown by this activity.
+        if (savedInstanceState == null) requestAccess()
     }
 
     /** No drawing until [app] has started (its time limit makes sure it does). */

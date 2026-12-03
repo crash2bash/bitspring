@@ -80,6 +80,8 @@ class StreamingState(
 
     /** What the lists were loaded for: another service or account, and they belong to the old one. */
     private var shownFor = ""
+    /** Only the current screen's latest request may update its results or error. */
+    private var catalogueRequestId = 0
 
     init {
         scope.launch {
@@ -108,7 +110,7 @@ class StreamingState(
         favorites = null
         lists = null
         open = null
-        error = null
+        clearCatalogueRequest()
         if (signedIn) loadTab()
     }
 
@@ -122,29 +124,44 @@ class StreamingState(
         tab = next
         settings.putString("stream.tab", next)
         open = null
+        clearCatalogueRequest()
         loadTab()
     }
 
-    private suspend fun <T> run(f: suspend () -> T): T? {
+    private fun clearCatalogueRequest() {
+        catalogueRequestId++
+        loading = false
+        error = null
+    }
+
+    private fun <T> launchCatalogueRequest(request: suspend () -> T, onSuccess: (T) -> Unit) {
+        val id = ++catalogueRequestId
         loading = true
         error = null
-        return try {
-            f()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            error = engineError(e)
-            null
-        } finally {
-            loading = false
+        scope.launch {
+            try {
+                val result = request()
+                if (id == catalogueRequestId) onSuccess(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (id == catalogueRequestId) error = engineError(e)
+            } finally {
+                if (id == catalogueRequestId) loading = false
+            }
         }
     }
 
     fun loadTab() {
+        if (!signedIn) return
         val svc = service
-        scope.launch {
-            if (tab == "favorites" && favorites == null) run { api.streamingFavorites(svc) }?.let { if (svc == service) favorites = it }
-            if (tab == "playlists" && lists == null) run { api.streamingPlaylists(svc) }?.let { if (svc == service) lists = it }
+        when (tab) {
+            "favorites" -> if (favorites == null) {
+                launchCatalogueRequest({ api.streamingFavorites(svc) }) { favorites = it }
+            }
+            "playlists" -> if (lists == null) {
+                launchCatalogueRequest({ api.streamingPlaylists(svc) }) { lists = it }
+            }
         }
     }
 
@@ -153,25 +170,33 @@ class StreamingState(
         if (q.isEmpty()) return
         open = null
         val svc = service
-        scope.launch { run { api.streamingSearch(svc, q) }?.let { if (svc == service) results = it } }
+        launchCatalogueRequest({ api.streamingSearch(svc, q) }) { results = it }
     }
 
     fun openAlbum(a: SAlbum) {
         val svc = service
-        scope.launch { run { api.streamingAlbum(svc, a.id) }?.let { open = StreamPage.AlbumPage(it.album, it.tracks) } }
+        launchCatalogueRequest({ api.streamingAlbum(svc, a.id) }) { page ->
+            val album = page.album.copy(cover = page.album.cover ?: a.cover)
+            open = StreamPage.AlbumPage(album, page.tracks)
+        }
     }
 
     fun openPlaylist(p: SPlaylist) {
         val svc = service
-        scope.launch {
-            run { api.streamingPlaylist(svc, p.id) }?.let {
-                open = StreamPage.PlaylistPage(p.copy(name = it.playlist.name.ifEmpty { p.name }, cover = it.playlist.cover ?: p.cover, owner = it.playlist.owner ?: p.owner, trackCount = it.tracks.size), it.tracks)
-            }
+        launchCatalogueRequest({ api.streamingPlaylist(svc, p.id) }) { page ->
+            val playlist = p.copy(
+                name = page.playlist.name.ifEmpty { p.name },
+                cover = page.playlist.cover ?: p.cover,
+                owner = page.playlist.owner ?: p.owner,
+                trackCount = page.tracks.size,
+            )
+            open = StreamPage.PlaylistPage(playlist, page.tracks)
         }
     }
 
     fun back() {
         open = null
+        clearCatalogueRequest()
     }
 
     // The queue knows streamed tracks by their uri: their names go to the labels first.
@@ -249,7 +274,7 @@ class StreamingState(
 
     fun importPlaylist(p: SPlaylist) {
         val svc = service
-        scope.launch { run { api.streamingImportPlaylist(svc, p.id) }?.let { note = it } }
+        launchCatalogueRequest({ api.streamingImportPlaylist(svc, p.id) }) { note = it }
     }
 
     companion object {

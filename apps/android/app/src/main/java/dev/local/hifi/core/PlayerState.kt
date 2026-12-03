@@ -184,6 +184,9 @@ class PlayerState(
         }
     }
 
+    private val canRestartQueueTrack: Boolean
+        get() = status.active && !status.finished && !testing && q.index in q.paths.indices
+
     /** Ask Android for the DAC again: the engine forgets the refusal, and what plays starts
      *  again where it was (as it was, paused or not), which brings up Android's question. With
      *  nothing playing, the next track asks. Not during the channel test, which is no track of
@@ -191,7 +194,7 @@ class PlayerState(
     fun askUsbAgain() {
         scope.launch {
             runCatching { api.usbAskAgain(selected) }
-            if (status.active && !testing && q.index >= 0) playIndexNow(q.index, status.position, status.paused)
+            if (canRestartQueueTrack) playIndexNow(q.index, status.position, status.paused)
             recheckUsbAccess()
         }
     }
@@ -228,7 +231,7 @@ class PlayerState(
     /** (The test signal is neither: the lamp and the halo stay neutral while it plays.) */
     val signal: SignalState by derivedStateOf { if (testing) SignalState.None else signalState(now, status) }
 
-    val playing: Boolean by derivedStateOf { status.active && !status.paused }
+    val playing: Boolean by derivedStateOf { status.playing }
 
     /** [status] without the position and what else moves at every poll ([steady]): for what
      *  only changes with the track or the state, so its readers aren't composed four times a
@@ -274,7 +277,7 @@ class PlayerState(
     fun positionAt(uptimeMs: Long): Double {
         waiting?.takeIf { !testing }?.let { return it.position }
         val s = status
-        val p = if (s.active && !s.paused) s.position + (uptimeMs - statusAt) / 1000.0 else s.position
+        val p = if (s.playing) s.position + (uptimeMs - statusAt) / 1000.0 else s.position
         return p.coerceIn(0.0, maxOf(s.duration, 0.0))
     }
 
@@ -499,7 +502,7 @@ class PlayerState(
     }
 
     private fun pollEvery(): Long =
-        if (loading || testing || advancing || (status.active && (!status.paused || status.buffering))) POLL_PLAYING else POLL_IDLE
+        if (loading || testing || advancing || status.playing || (status.active && status.buffering)) POLL_PLAYING else POLL_IDLE
 
     /** The state now (one at a time: asked for while one runs, another follows it at once). */
     fun pollNow() {
@@ -690,7 +693,7 @@ class PlayerState(
      * Something can be heard, or is about to be: a track playing (or buffering) or being
      * started. Not when paused, finished or with nothing loaded.
      */
-    val audible: Boolean get() = loading || advancing || (status.active && !status.paused && !status.finished)
+    val audible: Boolean get() = loading || advancing || status.playing
 
     /**
      * The session ends with no screen to come back to (the task swiped away, see
@@ -730,7 +733,7 @@ class PlayerState(
             waitingPlay(q, w)?.let { waitingMove(it) }
             return
         }
-        if (!status.active) {
+        if (!status.active || status.finished) {
             if (q.paths.isNotEmpty()) playIndexNow(maxOf(q.index, 0))
             return
         }
@@ -948,7 +951,7 @@ class PlayerState(
             if (mine != switches) return
         }
         // Same position, same pause state: switching outputs while paused stays paused.
-        if (status.active && !testing && q.index >= 0) playIndexNow(q.index, status.position, status.paused)
+        if (canRestartQueueTrack) playIndexNow(q.index, status.position, status.paused)
     }
 
     private var lastDop = dop
@@ -963,7 +966,7 @@ class PlayerState(
         lastDopDevice = selected
         if (dop == lastDop) return
         lastDop = dop
-        if (sameDevice && status.active && !testing && q.index >= 0 && (now?.signal?.dsdRate != null || dsp.dsdOut != null)) {
+        if (sameDevice && canRestartQueueTrack && (now?.signal?.dsdRate != null || dsp.dsdOut != null)) {
             val (i, at, paused) = Triple(q.index, status.position, status.paused)
             scope.launch { playIndexNow(i, at, paused) }
         }
@@ -1238,13 +1241,13 @@ class PlayerState(
     // ---- the phone remote ----------------------------------------------------------------------
 
     private suspend fun onRemote(c: RemoteCommand) {
-        // Out of sight the status is as old as the last look at it: look now.
-        if (!visible) runCatching { catchUp() }
+        // MediaSession may ask to resume as the track ends, before the last UI poll.
+        if (!visible || c.kind == "resume") runCatching { catchUp() }
         when (c.kind) {
             "toggle" -> togglePauseNow()
             // (The API's own: play and pause that say which, and stop.)
-            "resume" -> if (waiting != null || !status.active) togglePauseNow() else if (status.paused) runCatching { api.setPaused(false) }
-            "pause" -> if (status.active && !status.paused) runCatching { api.setPaused(true) }
+            "resume" -> if (waiting != null || !status.active || status.finished) togglePauseNow() else if (status.paused) runCatching { api.setPaused(false) }
+            "pause" -> if (status.playing) runCatching { api.setPaused(true) }
             "stop" -> {
                 runCatching { api.stop() }
                 showNow(null)

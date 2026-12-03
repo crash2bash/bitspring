@@ -28,6 +28,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.focus.onFocusChanged
@@ -118,6 +120,7 @@ fun FieldBox(
     height: Dp = 44.dp,
     keyboardType: KeyboardType = KeyboardType.Unspecified,
     onFocusLost: (() -> Unit)? = null,
+    inputLabel: String? = null,
 ) {
     val t = LocalTokens.current
     val c = t.colors
@@ -139,7 +142,8 @@ fun FieldBox(
                 keyboardOptions = KeyboardOptions(imeAction = imeAction, keyboardType = keyboardType),
                 keyboardActions = KeyboardActions(onAny = { onAction() }),
                 modifier = Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
-                    .then(if (onFocusLost != null) Modifier.leavesFocus(onFocusLost) else Modifier),
+                    .then(if (onFocusLost != null) Modifier.leavesFocus(onFocusLost) else Modifier)
+                    .then(if (inputLabel != null) Modifier.semantics { contentDescription = inputLabel } else Modifier),
             )
         }
         if (value.isNotEmpty() && clearLabel != null) {

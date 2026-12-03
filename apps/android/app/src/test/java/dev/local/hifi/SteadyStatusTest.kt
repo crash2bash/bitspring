@@ -3,7 +3,9 @@ package dev.local.hifi
 import dev.local.hifi.core.Status
 import dev.local.hifi.core.steady
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** What the player screen is composed from stays the same from poll to poll of a steady track. */
@@ -26,5 +28,15 @@ class SteadyStatusTest {
         // Clipping (a peak over −0.1 dB) is what the readout shows of the peak.
         assertNotEquals(playing.steady(), playing.copy(peakDb = 0.0).steady())
         assertEquals(playing.copy(peakDb = 0.0).steady(), playing.copy(peakDb = 0.4).steady())
+    }
+
+    @Test
+    fun aFinishedTrackStopsPlayingBeforeItsOutputIsReleased() {
+        val finished = playing.copy(position = playing.duration, finished = true)
+        assertTrue(playing.steady().playing)
+        assertFalse(playing.copy(paused = true).steady().playing)
+        assertFalse(finished.steady().playing)
+        assertFalse(Status().steady().playing)
+        assertTrue(finished.copy(position = 0.0, nowRev = 5, finished = false).steady().playing)
     }
 }

@@ -114,21 +114,24 @@ fun LibraryScreen(
     Column(modifier.fillMaxSize().closesSwipes(nav.swipes)) {
         // An open album or playlist has its own Back; the sections, search and filters belong to the lists.
         if (open == null && !playlistOpen) LibraryToolbar(nav, library, player)
-        val page = when {
-            nav.view == LibView.Playlists && open == null -> Page.Playlists
-            status != null && status.tracks == 0 && status.scanning == null -> Page.Empty
-            open != null -> Page.Album
-            nav.view == LibView.Tracks -> Page.Tracks
-            else -> Page.Browse
-        }
-        Crossfade(page to open?.id, animationSpec = tween(180), modifier = Modifier.weight(1f).fillMaxWidth(), label = "library") { (p, id) ->
-            when (p) {
-                Page.Playlists -> PlaylistsSection(playlists, library, player, nav, toasts)
-                Page.Empty -> EmptyLibrary(library)
-                // (By the id it was drawn for: the page fading out stays drawn.)
-                Page.Album -> library.albums.find { it.id == id }?.let { AlbumPage(it, library, player, nav, picker, checks) }
-                Page.Tracks -> TracksList(nav, player, picker)
-                Page.Browse -> Browse(nav, library, player)
+        val empty = status != null && status.tracks == 0 && status.scanning == null
+        // Switch the whole album page with the toolbar and list in the same frame.
+        if (open != null && !empty) {
+            AlbumPage(open, library, player, nav, picker, checks)
+        } else {
+            val page = when {
+                nav.view == LibView.Playlists && open == null -> Page.Playlists
+                empty -> Page.Empty
+                nav.view == LibView.Tracks -> Page.Tracks
+                else -> Page.Browse
+            }
+            Crossfade(page, animationSpec = tween(180), modifier = Modifier.weight(1f).fillMaxWidth(), label = "library") { section ->
+                when (section) {
+                    Page.Playlists -> PlaylistsSection(playlists, library, player, nav, toasts)
+                    Page.Empty -> EmptyLibrary(library)
+                    Page.Tracks -> TracksList(nav, player, picker)
+                    Page.Browse -> Browse(nav, library, player)
+                }
             }
         }
     }
@@ -137,7 +140,7 @@ fun LibraryScreen(
     }
 }
 
-private enum class Page { Playlists, Empty, Album, Tracks, Browse }
+private enum class Page { Playlists, Empty, Tracks, Browse }
 
 /** What to say when a list is empty: the search found nothing, nothing carries a heart yet, or nothing at all. */
 private fun nothingText(s: Strings, nav: LibraryNav): String = when {
@@ -194,7 +197,7 @@ private fun Browse(nav: LibraryNav, library: LibraryState, player: PlayerState) 
     val view = nav.view
     val shelf = nav.shelf
     // Which album plays, for its tile's "Playing".
-    val playingAlbum = player.shown?.let { library.albumOfPath[it.path] }
+    val playingAlbum = if (player.playing) player.now?.let { library.albumOfPath[it.path] } else null
     val favTracks by remember(marks, library) { derivedStateOf { favTracksIn(marks.tracks.filterValues { it.fav }.keys, library.albumOfPath) } }
     // Another section, artist, search, filter or order: the grid starts at its top (coming back
     // to the tab, or from an album, it stays where it was). Asked once the new list is there, and

@@ -68,6 +68,7 @@ import dev.local.hifi.ui.components.SwipeGroup
 import dev.local.hifi.ui.components.ToolChip
 import dev.local.hifi.ui.components.closesSwipes
 import dev.local.hifi.ui.library.AlbumTile
+import dev.local.hifi.ui.library.CoverArt
 import dev.local.hifi.ui.library.PillButton
 import dev.local.hifi.ui.library.PlaylistPickerState
 import dev.local.hifi.ui.library.TrackLine
@@ -75,7 +76,6 @@ import dev.local.hifi.ui.library.trackFormat
 import dev.local.hifi.ui.shell.LocalTabEvents
 import dev.local.hifi.ui.shell.OnTabReselected
 import dev.local.hifi.ui.shell.Tab
-import dev.local.hifi.ui.theme.BarlowSemiCondensed
 import dev.local.hifi.ui.theme.LocalTokens
 import dev.local.hifi.ui.theme.Look
 import dev.local.hifi.ui.theme.Type
@@ -86,9 +86,6 @@ import dev.local.hifi.ui.components.groupLabel
  * Search, Favourite albums and Playlists, the stream quality and the account with "Sign out";
  * signed out, what signing in means and the way to it. An album or playlist opens as a page over
  * the lists (Back or the tab again returns), whose tracks play through the normal queue.
- *
- * Covers are left out: the web view loaded them straight from the services, and this app makes
- * no network requests of its own, so the tiles show their initial as the library's do without art.
  */
 @Composable
 fun StreamingScreen(state: StreamingState, player: PlayerState, picker: PlaylistPickerState, modifier: Modifier = Modifier) {
@@ -180,14 +177,16 @@ private fun Toolbar(state: StreamingState, quality: String) {
         ScrollTabs(StreamingState.TABS.map { Segment(it, s.t("stream.$it")) }, state.tab, state::pickTab, Modifier.groupLabel(s.t("stream.section")))
         if (state.tab == "search") {
             val name = SERVICE_NAME[state.service] ?: state.service
+            val searchLabel = s.t("stream.searchIn", "service" to name)
             FieldBox(
                 state.query,
                 { state.query = it },
-                s.t("stream.searchIn", "service" to name),
+                searchLabel,
                 leading = R.drawable.ic_search,
                 clearLabel = s.t("lib.clearSearch"),
                 imeAction = ImeAction.Search,
                 onAction = state::search,
+                inputLabel = searchLabel,
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -285,19 +284,22 @@ private fun None(text: String) {
     Text(text, style = Type.body, color = LocalTokens.current.colors.mist, modifier = Modifier.padding(vertical = 16.dp))
 }
 
-/** A service's album as the library's tiles show albums (api.ts streamAlbumToLib), without its cover. */
+/** A service's album as the library's tiles show albums (api.ts streamAlbumToLib). */
 private fun SAlbum.toLib() = Album(
     id = id, title = title, artist = artist, year = year, genre = genre, tracks = emptyList(), duration = duration,
     maxRate = rate ?: 0, maxBits = bits, format = if (rate != null) "FLAC" else if (hiRes) "Hi-Res" else "FLAC", hiRes = hiRes,
-    hasCover = false, trackCount = trackCount,
+    hasCover = !cover.isNullOrBlank(), trackCount = trackCount,
 )
 
 @Composable
 private fun Tile(a: SAlbum, state: StreamingState) {
-    AlbumTile(a.toLib(), playing = false, favorite = false, favTracks = 0) { state.openAlbum(a) }
+    AlbumTile(a.toLib(), playing = false, favorite = false, favTracks = 0, cover = artworkUrl(a.cover)) { state.openAlbum(a) }
 }
 
-/** A playlist of the service: its initial for a cover, its name and length. */
+/** Catalogue artwork is a remote URL; local file and content models belong to the device library. */
+private fun artworkUrl(cover: String?) = cover?.takeIf { it.startsWith("https://", ignoreCase = true) }
+
+/** A playlist of the service: its artwork, name and length. */
 @Composable
 private fun PlaylistTile(p: SPlaylist, onOpen: () -> Unit) {
     val s = LocalStrings.current
@@ -306,7 +308,7 @@ private fun PlaylistTile(p: SPlaylist, onOpen: () -> Unit) {
     val shape = RoundedCornerShape(if (t.look == Look.Glass) 20.dp else 16.dp)
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen)) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(c.raised), contentAlignment = Alignment.Center) {
-            Text(p.name.take(1), fontFamily = BarlowSemiCondensed, fontSize = 48.sp, color = c.mistDim)
+            CoverArt(p.name, artworkUrl(p.cover), 48.sp)
         }
         Text(p.name, style = Type.label, color = c.on, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
         Text(s.tn("lib.nTracks", p.trackCount), style = Type.small, color = c.mist)
@@ -338,11 +340,12 @@ private fun LazyGridScope.trackRows(
     }
 }
 
-/** Back over the lists, and the page's head: its art (the initial), name, who, facts, and its four actions, two to a row. */
+/** Back over the lists, and the page's head: its artwork, name, who, facts, and its four actions, two to a row. */
 @Composable
 private fun PageHead(
     title: String,
     by: String?,
+    cover: String?,
     facts: List<String>,
     actions: List<Triple<String, Boolean, () -> Unit>>,
     onBack: () -> Unit,
@@ -361,7 +364,7 @@ private fun PageHead(
         Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.Top) {
             val shape = RoundedCornerShape(if (t.look == Look.Glass) 20.dp else 16.dp)
             Box(Modifier.size(112.dp).clip(shape).background(c.raised), contentAlignment = Alignment.Center) {
-                Text(title.take(1), fontFamily = BarlowSemiCondensed, fontSize = 40.sp, color = c.mistDim)
+                CoverArt(title, artworkUrl(cover), 40.sp)
             }
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
                 Text(title, style = Type.title, color = c.on)
@@ -388,7 +391,7 @@ private fun LazyGridScope.albumPage(state: StreamingState, page: StreamPage.Albu
     line("head") {
         val s = LocalStrings.current
         PageHead(
-            a.title, a.artist,
+            a.title, a.artist, a.cover,
             listOf(
                 s.list(a.year, a.genre, s.tn("lib.nTracks", tracks.size), if (a.duration > 0) s.longDuration(a.duration) else null),
                 s.streamFormat(a.bits, a.rate, a.hiRes),
@@ -412,7 +415,7 @@ private fun LazyGridScope.playlistPage(state: StreamingState, page: StreamPage.P
     line("head") {
         val s = LocalStrings.current
         PageHead(
-            p.name, p.owner,
+            p.name, p.owner, p.cover,
             listOf(s.tn("lib.nTracks", tracks.size)),
             listOf(
                 Triple(s.t("common.play"), tracks.isNotEmpty()) { state.play(tracks, 0) },

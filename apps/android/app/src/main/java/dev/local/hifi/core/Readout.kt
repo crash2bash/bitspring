@@ -41,7 +41,14 @@ fun signalState(now: NowPlaying?, status: Status): SignalState = when {
 
 /** [playerError]: the player's own error (a track that didn't start), shown before the engine's.
  *  [testing]: [now] is the channel test's stand-in (no file: no format, no rates, its own words). */
-fun Strings.readout(now: NowPlaying?, status: Status, deviceName: String, playerError: String? = null, testing: Boolean = false): Readout {
+fun Strings.readout(
+    now: NowPlaying?,
+    status: Status,
+    deviceName: String,
+    playerError: String? = null,
+    testing: Boolean = false,
+    restoredTitle: String? = null,
+): Readout {
     val signal = now?.signal
     val format = now?.takeIf { !testing }?.let { formatOf(it.path) }
     val layout = signal?.layout?.takeIf { it != "Stereo" }?.let { layoutName(it) }
@@ -100,6 +107,7 @@ fun Strings.readout(now: NowPlaying?, status: Status, deviceName: String, player
 
     val (tone, lamp) = when {
         error != null -> Tone.Alarm to t("lamp.error")
+        restoredTitle != null -> Tone.Off to t("signal.resumeReady")
         signal == null -> Tone.Off to t("lamp.noSignal")
         testing -> Tone.Ok to t("test.title")
         clipping -> Tone.Alarm to t("lamp.clipping")
@@ -127,6 +135,7 @@ fun Strings.readout(now: NowPlaying?, status: Status, deviceName: String, player
 
     val verdict = when {
         error != null -> error
+        restoredTitle != null -> t("signal.resumeHint")
         signal == null -> t("verdict.empty")
         testing -> t("verdict.test")
         status.crossfading -> sentences(t("verdict.crossfade"), if (exact) t("verdict.crossfadeAfter") else steady())
@@ -134,6 +143,7 @@ fun Strings.readout(now: NowPlaying?, status: Status, deviceName: String, player
     }
 
     val source = when {
+        restoredTitle != null -> restoredTitle
         signal == null -> t("source.waiting")
         testing -> t("source.test")
         signal.dsdRate != null -> t(

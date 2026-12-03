@@ -13,12 +13,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -36,9 +42,35 @@ import dev.local.hifi.ui.theme.Look
 import dev.local.hifi.ui.theme.Palette
 import dev.local.hifi.ui.theme.Type
 
+/** Draw the initial behind the artwork while loading or if no image is available. */
+@Composable
+internal fun CoverArt(title: String, model: Any?, initialSize: TextUnit) {
+    var loaded by remember(model) { mutableStateOf(false) }
+    if (!loaded) {
+        Text(
+            title.take(1), fontFamily = BarlowSemiCondensed, fontSize = initialSize,
+            color = LocalTokens.current.colors.mistDim, modifier = Modifier.clearAndSetSemantics {},
+        )
+    }
+    if (model != null) {
+        AsyncImage(
+            model = model, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+            onLoading = { loaded = false }, onSuccess = { loaded = true }, onError = { loaded = false },
+        )
+    }
+}
+
 /** An album in the grid (AlbumTile.svelte): cover, "Playing", title, artist, year and format, hearts. */
 @Composable
-fun AlbumTile(album: Album, playing: Boolean, favorite: Boolean, favTracks: Int, onOpen: (Album) -> Unit) {
+fun AlbumTile(
+    album: Album,
+    playing: Boolean,
+    favorite: Boolean,
+    favTracks: Int,
+    cover: Any? = if (album.hasCover) AlbumCover(album.id, small = true) else null,
+    onOpen: (Album) -> Unit,
+) {
     val s = LocalStrings.current
     val t = LocalTokens.current
     val c = t.colors
@@ -48,11 +80,7 @@ fun AlbumTile(album: Album, playing: Boolean, favorite: Boolean, favTracks: Int,
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = { onOpen(album) }),
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(c.raised), contentAlignment = Alignment.Center) {
-            Text(album.title.take(1), fontFamily = BarlowSemiCondensed, fontSize = 48.sp, color = c.mistDim)
-            if (album.hasCover) {
-                // The grid's small copy: a phone's tile is ~500 px; a full cover can be 4000.
-                AsyncImage(model = AlbumCover(album.id, small = true), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            }
+            CoverArt(album.title, cover, 48.sp)
             if (playing) {
                 Text(
                     s.t("common.playing"),

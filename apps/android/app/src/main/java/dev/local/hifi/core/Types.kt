@@ -161,7 +161,10 @@ data class Status(
     val crossfading: Boolean = false,
     val volumeDb: Double? = null,
     val level: Level? = null,
-)
+) {
+    // A finished track can still hold its output briefly, but it is no longer playing.
+    val playing: Boolean get() = active && !paused && !finished
+}
 
 // ---- the library (api.ts LibraryStatus, Album, LibTrack) ----
 

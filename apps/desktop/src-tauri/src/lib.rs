@@ -251,9 +251,8 @@ type CmdResult<T> = Result<T, UserError>;
 /// The app, for code that runs outside a command (system media controls).
 static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
-/// Hand a playback command (`toggle`, `next`, `prev`) to the window, which carries it out as
-/// its own buttons would — the path the phone remote takes. Used by the desktop media keys.
-#[cfg(desktop)]
+/// Hand a system media command to the UI, which handles it the same way as its own buttons.
+#[cfg(any(desktop, target_os = "android"))]
 pub(crate) fn remote_command(app: &tauri::AppHandle, kind: &str) {
     use tauri::Emitter;
     let _ = app.emit("remote", serde_json::json!({ "kind": kind }));

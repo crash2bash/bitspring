@@ -104,8 +104,9 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
     // position is read where it is shown (the seek bar and its times), not four times a second
     // for the whole screen.
     val status = player.steadyStatus
-    val readout = remember(now, status, player.deviceName, error, testing, s) {
-        s.readout(now, status, player.deviceName, error?.let { s.errorLine(it) }, testing)
+    val restoredTitle = if (now == null && !testing) shown?.title else null
+    val readout = remember(now, status, player.deviceName, error, testing, restoredTitle, s) {
+        s.readout(now, status, player.deviceName, error?.let { s.errorLine(it) }, testing, restoredTitle)
     }
     val lyricsOn = shown != null && !testing
     val segments = remember(s, lyricsOn) {

@@ -311,7 +311,7 @@ private fun EntryRow(
         if (editing || smart) null else SwipeAction(s.t("pl.removeShort"), R.drawable.ic_swipe_remove, SwipeAction.Tone.Danger, onRemove)
     }
     val off = !e.available
-    val label = if (current) "${s.t("common.playing")}: ${e.title}" else s.t("track.play", "title" to e.title)
+    val label = if (current) "${s.t(if (playing) "common.playing" else "common.paused")}: ${e.title}" else s.t("track.play", "title" to e.title)
     SwipeRow(swipes, right = right, left = left, onTap = if (editing || off) null else onPlay) {
         Row(
             Modifier.fillMaxWidth().height(TRACK_ROW_HEIGHT).semantics { if (!editing) contentDescription = label },
@@ -360,7 +360,7 @@ private fun EntryArt(cover: String?, current: Boolean, playing: Boolean, modifie
         }
         if (current) {
             Box(Modifier.fillMaxSize().background(Color(0x99121D23)), contentAlignment = Alignment.Center) {
-                Ic(if (playing) R.drawable.ic_graphic_eq else R.drawable.ic_pause_fill, live.text, size = 18.dp, label = s.t("common.playing"))
+                Ic(if (playing) R.drawable.ic_graphic_eq else R.drawable.ic_pause_fill, live.text, size = 18.dp, label = s.t(if (playing) "common.playing" else "common.paused"))
             }
         }
     }
