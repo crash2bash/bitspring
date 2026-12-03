@@ -359,7 +359,8 @@ private struct SortMenu: View {
         Menu {
             if library.view == .tracks {
                 Section(s.t("native.libSortTracks")) {
-                    ForEach(TrackSort.allCases.filter { $0 != .rating || library.ratingsShown }, id: \.self) { key in
+                    // (DR once something is measured: the column shows only then.)
+                    ForEach(TrackSort.allCases.filter { ($0 != .rating || library.ratingsShown) && ($0 != .dr || library.anyDynamics || library.trackSort == .dr) }, id: \.self) { key in
                         Button { library.sortTracks(by: key) } label: {
                             if key == library.trackSort {
                                 Label(s.t(key.labelKey), systemImage: library.trackAscending ? "chevron.up" : "chevron.down")

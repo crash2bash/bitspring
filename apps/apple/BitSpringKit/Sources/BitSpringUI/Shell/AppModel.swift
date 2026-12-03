@@ -54,6 +54,28 @@ public final class AppModel {
     public let lyrics: LyricsStore
     /// The tag editor open (a sheet), with what has been typed in it.
     public var tagEditor: TagEditor?
+    /// The quality check's and the rip check's findings, and the report open.
+    public let checks: AlbumChecks
+    /// The blind test, while one is open.
+    public let abx: AbxStore
+    /// A blind test asked for from a sheet: started once that sheet has gone (one sheet at a
+    /// time).
+    var pendingAbx: AbxRequest?
+
+    /// A blind test of the playing track (the processing sheet's two keys): asked for once the
+    /// sheet has gone.
+    func blindTest(_ kind: AbxRequest.Kind) {
+        guard let now = store.now, !store.testing else { return }
+        pendingAbx = AbxRequest(kind: kind, a: now.path, title: now.title)
+        sheet = nil
+    }
+
+    /// Start the blind test asked for from a sheet that has now closed.
+    func startPendingAbx() {
+        guard let request = pendingAbx else { return }
+        pendingAbx = nil
+        abx.start(request)
+    }
     /// The phone remote, a crash report waiting, updates, the online lyrics switch.
     public let settingsStore: SettingsStore
     /// The library's artwork, decoded at the sizes shown.
@@ -112,6 +134,8 @@ public final class AppModel {
         eq = EqStore(api: api, player: store)
         playlists = PlaylistStore(api: api, player: store)
         lyrics = LyricsStore(api: api)
+        checks = AlbumChecks(api: api, library: library)
+        abx = AbxStore(api: api, player: store)
         self.api = api
         settingsStore = SettingsStore(api: api, settings: settings, platform: platform)
         covers = CoverCache(api: api)
@@ -142,6 +166,7 @@ public final class AppModel {
         if scene == .remote { model.settingsStore.remoteFresh = true }
         model.prepareEqScene(scene)
         model.prepareLibraryScene(scene, library: backend.library)
+        model.prepareCheckScene(scene, library: backend.library)
         return model
     }
 
@@ -260,6 +285,72 @@ public final class AppModel {
             }
         default:
             break
+        }
+    }
+
+    /// The quality, rip and blind test scenes: the album open, a report shown, a check or a
+    /// test started (and a test answered through).
+    private func prepareCheckScene(_ scene: DemoScene, library all: FakeLibrary) {
+        func open(_ title: String) -> Album? {
+            guard let a = all.albums.first(where: { $0.title == title || $0.artist == title }) else { return nil }
+            library.openAlbum = a.id
+            return a
+        }
+        func show(_ title: String, track n: Int) {
+            guard let a = open(title) else { return }
+            let t = all.tracks[a.tracks[n]]
+            Task {
+                await checks.loadCached(a)
+                checks.shown = t
+            }
+        }
+        switch scene {
+        case .quality: _ = open("Polar Night Suite")
+        case .qualityGenuine: show("Small Hours", track: 3)
+        case .qualityUpsampled: show("Polar Night Suite", track: 0)
+        case .qualityLossy: show("Late Night Sessions", track: 1)
+        case .qualityUnclear: show("Зимние песни", track: 0)
+        case .checking:
+            if let a = open("Small Hours") { whenLoaded { self.checks.checkQuality(a) } }
+        case .rip: _ = open("Late Night Sessions")
+        case .ripVerified: _ = open("ليالي القاهرة")
+        case .ripUnknown: _ = open("The Long Corridors")
+        case .ripAsk:
+            checks.ripAsking = open("The Long Corridors")?.id
+        case .ripping, .ripOffline:
+            if let a = open("The Long Corridors") { whenLoaded { self.checks.checkRip(a) } }
+        case .abx, .abxFilters, .abxResult, .abxPreparing, .abxSame, .abxFiles:
+            // (The track the scene plays: the player hasn't asked the stand-in for it yet.)
+            guard store.queue.indices.contains(store.index) else { return }
+            let path = store.queue[store.index]
+            let title = all.tracks.first { $0.path == path }?.title ?? store.label(of: path)
+            let request: AbxRequest = switch scene {
+            case .abxFilters: AbxRequest(kind: .filters, a: path, title: title)
+            case .abxFiles:
+                AbxRequest(kind: .files, a: path, b: "/Users/listener/Music/CD rips/02 II. Adagio.flac", title: title, aName: "02 II. Adagio.flac (FLAC 24/96)", bName: "02 II. Adagio.flac")
+            default: AbxRequest(kind: .processing, a: path, title: title)
+            }
+            abx.start(request)
+            let answers = scene == .abxResult ? 16 : scene == .abxFilters ? 4 : 0
+            let listen: AbxWhich = scene == .abxFilters ? .x : .a
+            Task {
+                for _ in 0..<100 where !abx.view.ready { try? await Task.sleep(for: .milliseconds(50)) }
+                if listen != .a { abx.listen(listen) }
+                for i in 0..<answers {
+                    for _ in 0..<40 where abx.view.busy { try? await Task.sleep(for: .milliseconds(25)) }
+                    abx.answer(isA: i % 3 != 1)
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    /// `act` once the library's lists are in.
+    private func whenLoaded(_ act: @escaping @MainActor () -> Void) {
+        Task {
+            for _ in 0..<200 where library.albums.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
+            act()
         }
     }
 

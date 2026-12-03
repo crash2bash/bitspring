@@ -46,6 +46,16 @@ extension AppModel {
     public func handOver(_ urls: [URL]) {
         let files = urls.filter(\.isFileURL)
         guard !files.isEmpty else { return }
+        // Music handed over during a blind test: the test ends first (what it interrupted is
+        // left for the new music).
+        if abx.request != nil {
+            let abx = abx
+            Task {
+                await abx.close(resume: false).value
+                handOver(urls)
+            }
+            return
+        }
         #if os(macOS)
         // (Held until the app quits: see above. Outside a sandbox this grants nothing new.)
         for url in files { _ = url.startAccessingSecurityScopedResource() }

@@ -16,9 +16,12 @@ public struct PlayerCommands: Commands {
     public var body: some Commands {
         let s = model.strings
         let store = model.store
+        // (A blind test has the player and the keys: nothing here while it is open.)
+        let test = store.inBlindTest
         CommandGroup(replacing: .newItem) {
             Button(s.t("common.addFiles") + "…") { model.openFiles() }
                 .keyboardShortcut("o")
+                .disabled(test)
         }
         CommandMenu(s.t("settings.playback")) {
             Button(s.t(store.playing ? "common.pause" : "common.play")) {
@@ -27,17 +30,19 @@ public struct PlayerCommands: Commands {
                 if !TypingSpace.forward() { store.togglePause() }
             }
                 .keyboardShortcut(.space, modifiers: [])
-                .disabled(store.now == nil && store.queue.isEmpty)
+                .disabled(test || (store.now == nil && store.queue.isEmpty))
             Button(s.t("common.next")) { store.next() }
                 .keyboardShortcut(.rightArrow, modifiers: .command)
-                .disabled(!store.canNext)
+                .disabled(test || store.testing || !store.canNext)
             Button(s.t("common.prev")) { store.previous() }
                 .keyboardShortcut(.leftArrow, modifiers: .command)
-                .disabled(store.now == nil)
+                .disabled(test || store.testing || store.now == nil)
             Divider()
             Toggle(s.t("common.shuffle"), isOn: Binding(get: { store.shuffle }, set: { _ in store.toggleShuffle() }))
+                .disabled(test)
             // Says how it stands now; choosing it moves it on (off → whole queue → one track).
             Button(s.t("repeat.\(store.repeatMode)")) { store.cycleRepeat() }
+                .disabled(test)
             Divider()
             Button(s.t(store.isFavorite ? "fav.remove" : "fav.add")) { store.toggleFavorite() }
                 .disabled(!store.canMark)

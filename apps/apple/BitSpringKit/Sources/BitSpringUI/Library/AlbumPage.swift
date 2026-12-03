@@ -18,6 +18,10 @@ struct AlbumPage: View {
         let tracks = library.tracks(of: album)
         let parts = discs(tracks)
         let starts = parts.indices.map { i in parts[..<i].reduce(0) { $0 + $1.tracks.count } }
+        // (The DR figure on the rows once any track of the album is measured, as the web UI's
+        // column.)
+        let showsDr = tracks.contains { library.dynamics[$0.path]?.dr != nil }
+        ScrollViewReader { proxy in
         List {
             AlbumHead(album: album, cover: max(120, min(300, size.width - 32, size.height * 0.4)).rounded(.down))
                 .listRowBackground(Color.clear)
@@ -26,7 +30,7 @@ struct AlbumPage: View {
             ForEach(Array(parts.enumerated()), id: \.element.id) { i, disc in
                 Section {
                     ForEach(Array(disc.tracks.enumerated()), id: \.element.path) { k, track in
-                        TrackRow(track: track, inAlbum: true) { library.play(album, from: starts[i] + k) }
+                        TrackRow(track: track, inAlbum: true, showsDr: showsDr, marks: (album, starts[i] + k), wide: size.width >= 520) { library.play(album, from: starts[i] + k) }
                     }
                 } header: {
                     if parts.count > 1 {
@@ -41,7 +45,17 @@ struct AlbumPage: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 48)
+        // `-scrollTo checks` (screenshots): the head's foot (the checks' keys and findings) and
+        // the first tracks in view.
+        .task(id: album.id) {
+            guard model.sheet == nil, model.sheetScroll == "checks", let first = tracks.first else { return }
+            try? await Task.sleep(for: .milliseconds(900))
+            proxy.scrollTo(first.path, anchor: UnitPoint(x: 0.5, y: 0.55))
+        }
+        }
         .onGeometry({ $0.size }) { size = $0 }
+        // What earlier checks found shows as soon as the album opens.
+        .task(id: album.id) { await model.checks.loadCached(album) }
     }
 }
 
@@ -143,6 +157,9 @@ private struct AlbumHead: View {
             .minimumScaleFactor(0.75)
             .frame(maxWidth: 440)
             .padding(.top, 4)
+            AlbumCheckKeys(album: album)
+                .font(BrandType.label)
+            AlbumFileFacts(album: album)
         }
         .frame(maxWidth: .infinity)
     }
@@ -156,6 +173,14 @@ struct TrackRow: View {
     let track: LibTrack
     /// On its album's page: the number shows, the album doesn't.
     let inAlbum: Bool
+    /// The DR figure shows (some track of the list is measured).
+    var showsDr = false
+    /// On its album's page: the album and the track's place on it, for the checks' badges.
+    var marks: (album: Album, place: Int)?
+    /// The list has room: the DR figure and the verdict (a key that opens the report) at the
+    /// row's end. Narrow, they go under the title (the report from the row's menu), so the
+    /// title keeps its room.
+    var wide = true
     let play: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
@@ -186,16 +211,42 @@ struct TrackRow: View {
                             .foregroundStyle(current ? live.text : Palette.on)
                             .lineLimit(1)
                         let sub = inAlbum ? (track.artist != nil && track.artist != track.albumArtist ? track.artist : nil) : s.list(track.artist.map(s.artistLabel), track.album)
-                        if let sub, !sub.isEmpty {
-                            Text(sub)
-                                .font(BrandType.small)
-                                .foregroundStyle(Palette.mist)
-                                .lineLimit(1)
+                        let under = !wide && (showsDr || marks != nil)
+                        if (sub.map { !$0.isEmpty } ?? false) || under {
+                            HStack(spacing: 6) {
+                                if let sub, !sub.isEmpty {
+                                    Text(sub)
+                                        .font(BrandType.small)
+                                        .foregroundStyle(Palette.mist)
+                                        .lineLimit(1)
+                                        .layoutPriority(1)
+                                }
+                                if under {
+                                    if showsDr, let dr = library.dynamics[track.path]?.dr {
+                                        Text(s.t("dyn.dr", ["n": s.num(Int(dr.rounded()))]))
+                                            .font(BrandType.figures)
+                                            .foregroundStyle(Palette.mist)
+                                            .fixedSize()
+                                    }
+                                    if let marks {
+                                        TrackMarks(track: track, place: marks.place, album: marks.album, interactive: false)
+                                    }
+                                }
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if rating > 0 {
                         StarsShown(rating: rating)
+                    }
+                    if showsDr && wide {
+                        let measured = library.dynamics[track.path]
+                        Text(measured?.dr == nil ? "–" : s.t("dyn.dr", ["n": s.drFigure(measured)]))
+                            .font(BrandType.figures)
+                            .foregroundStyle(measured?.dr == nil ? Palette.mistDim : Palette.mist)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .help(s.t("dyn.help"))
                     }
                     Text(Format.clock(track.duration))
                         .font(BrandType.figures)
@@ -206,8 +257,15 @@ struct TrackRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(s.list(track.title, inAlbum ? nil : track.artist, inAlbum ? nil : track.album))
-            .accessibilityValue(s.list(current ? s.t(model.store.playing ? "common.playing" : "common.pause") : nil, rating > 0 ? s.t("rate.give", ["n": s.num(rating)]) : nil, Format.clock(track.duration)))
+            .accessibilityValue(s.list(
+                current ? s.t(model.store.playing ? "common.playing" : "common.pause") : nil, rating > 0 ? s.t("rate.give", ["n": s.num(rating)]) : nil,
+                showsDr && library.dynamics[track.path]?.dr != nil ? s.t("dyn.dr", ["n": s.drFigure(library.dynamics[track.path])]) : nil,
+                Format.clock(track.duration)
+            ))
             .accessibilityHint(s.t("track.play", ["title": track.title]))
+            if wide, let marks {
+                TrackMarks(track: track, place: marks.place, album: marks.album)
+            }
             HeartButton(path: track.path, title: track.title)
         }
         .listRowBackground(
@@ -279,6 +337,12 @@ struct TrackActions: View {
             }
         }
         Button { model.editTags([track]) } label: { Label(s.t("tags.edit"), systemImage: "tag") }
+        // The report when the track has one; else the check of this one track, then its report.
+        let checks = model.checks
+        Button { checks.checkTrack(track) } label: {
+            Label(s.t(checks.quality[track.path] != nil ? "q.dialog" : "q.check"), systemImage: "waveform.badge.magnifyingglass")
+        }
+        .disabled(checks.quality[track.path] == nil && checks.checking != nil)
         Divider()
         if !inAlbum, let album = library.album(track.albumId) {
             Button { library.open(album) } label: { Label(s.t("mini.openAlbum"), systemImage: "square.stack") }

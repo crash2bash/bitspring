@@ -33,6 +33,18 @@ struct LibrarySheets: ViewModifier {
                 TagEditorSheet(editor: editor)
                     .modifier(SheetEnvironment(model: model, strings: s))
             }
+            // A track's quality report; its "blind test against another file" starts once it
+            // has gone.
+            .sheet(item: Bindable(model.checks).shown, onDismiss: { model.startPendingAbx() }) { track in
+                QualitySheet(track: track)
+                    .modifier(SheetEnvironment(model: model, strings: s))
+            }
+            // The blind test: dismissed however (a swipe, Esc, the close key), the test ends and
+            // the player is given back.
+            .sheet(item: Binding(get: { model.abx.request }, set: { if $0 == nil { model.abx.close() } })) { _ in
+                AbxSheet()
+                    .modifier(SheetEnvironment(model: model, strings: s))
+            }
             // (Each panel on a view of its own: two on one view, and only one of them opens.)
             .background {
                 Color.clear.fileImporter(isPresented: $playlists.choosingFiles, allowedContentTypes: Self.importTypes, allowsMultipleSelection: true) { result in

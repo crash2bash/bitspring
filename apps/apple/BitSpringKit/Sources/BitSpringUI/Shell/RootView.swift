@@ -1,5 +1,8 @@
 import BitSpringModel
 import SwiftUI
+#if os(iOS)
+import AVFAudio
+#endif
 
 extension Strings {
     /// English from the app's dictionaries: what a view sees before the shell sets the language.
@@ -29,7 +32,8 @@ public struct RootView: View {
         Shell()
             // The picker, the rule editor, the tag editor and the playlists' panels: from any tab.
             .modifier(LibrarySheets())
-            .sheet(item: $model.sheet) { sheet in
+            // (A blind test asked for from the processing sheet starts once it has gone.)
+            .sheet(item: $model.sheet, onDismiss: { model.startPendingAbx() }) { sheet in
                 SheetContent(sheet: sheet)
                     .environment(model)
                     .environment(\.strings, strings)
@@ -58,6 +62,14 @@ public struct RootView: View {
             // The headphone hint: asked of the core whenever the output it could be for changes.
             .task(id: store.eqHintFor?.key) { await store.askEqHint() }
             .modifier(FileOpening(model: model))
+            #if os(iOS)
+            // A call or another app took the audio during a blind test: the test holds where it
+            // is, paused (its timer would otherwise start the music over into a silent output).
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
+                let began = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init) == .began
+                if began, model.abx.request != nil { model.abx.setPaused(true) }
+            }
+            #endif
             #if os(macOS)
             .modifier(PlayerKeys(store: store))
             .task(id: model.settings.string("language", UiLocale.auto)) {
@@ -211,7 +223,7 @@ struct PlayerKeys: ViewModifier {
             .focusable()
             .focusEffectDisabled()
             .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
-                guard press.modifiers.isEmpty, store.status.active else { return .ignored }
+                guard press.modifiers.isEmpty, store.status.active, !store.inBlindTest else { return .ignored }
                 let forward = press.key == .rightArrow
                 let at = store.position()
                 store.seek(forward ? min(at + 10, store.status.duration) : max(at - 10, 0))

@@ -57,6 +57,14 @@ struct EnhancersSheet: View {
                         HelpText(s.t("enh.losslessNote"))
                     }
                     .id("lossy")
+                    // "Do I hear it?", answered by listening: the playing track with and without.
+                    if let now = model.store.testing ? nil : model.store.now, canTestProcessing(path: now.path, eqName: model.store.eqName, settings: settings) {
+                        SettingsCard {
+                            CardButton(s.t("enh.abx")) { model.blindTest(.processing) }
+                            HelpText(s.t("enh.abxHelp"))
+                        }
+                        .id("abx")
+                    }
                     Footer(settings: settings)
                 }
                 }
@@ -177,6 +185,13 @@ private struct UpsamplingCard: View {
                 }
                 if let notice = FilterNotice(store.filterStepped, settings: settings) {
                     NoticeText(s.filterNoticeText(notice))
+                }
+                // The long filter against the standard one, blind: only while one plays this
+                // track (the test takes its rate and filter from what plays), and not while DSD
+                // output runs (the test plays PCM: it wouldn't be what is heard).
+                if let now = store.testing ? nil : store.now, canTestFilter(path: now.path, signal: now.signal) {
+                    CardButton(s.t("enh.abxFilter")) { model.blindTest(.filters) }
+                    HelpText(s.t("enh.abxFilterHelp"))
                 }
             }
         }

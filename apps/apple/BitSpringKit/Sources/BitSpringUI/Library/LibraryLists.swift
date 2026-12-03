@@ -144,6 +144,8 @@ private struct GroupRow: View {
 struct TrackList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    /// The list's own width: where the DR figure goes on its rows.
+    @State private var width: CGFloat = 400
 
     var body: some View {
         let library = model.library
@@ -162,7 +164,7 @@ struct TrackList: View {
                 }
             } else {
                 ForEach(tracks) { track in
-                    TrackRow(track: track, inAlbum: false) { play(track) }
+                    TrackRow(track: track, inAlbum: false, showsDr: library.anyDynamics, wide: width >= 520) { play(track) }
                 }
             }
         }
@@ -170,6 +172,7 @@ struct TrackList: View {
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.immediately)
         .environment(\.defaultMinListRowHeight, 52)
+        .onGeometry({ $0.size.width }) { width = $0 }
     }
 
     /// The list as it shows, from `track` on (found when tapped: thirty thousand rows carry no
