@@ -542,6 +542,7 @@ class PlayerState(
             if (devices.none { it.uid == selected } && !isNetworkUid(selected)) {
                 selectOutput((devices.find { it.isDefault } ?: devices.firstOrNull())?.uid ?: "")
             }
+            adoptLegacyDsp()
             // Settings kept for an output take its name as the list has it now (they may have
             // been stored while it was away, or it was renamed).
             var renamed = false
@@ -559,6 +560,20 @@ class PlayerState(
         } catch (e: Exception) {
             error = UiError("err.devices", cause = engineError(e))
         }
+    }
+
+    /** An update from a version with one set of processing settings for every output, which the
+     *  settings import couldn't give to an output at once (WebSettingsImport.LEGACY_DSP_KEY): they
+     *  become the picked output's as soon as it is in the list, as +page.svelte's `legacyDsp`. */
+    private suspend fun adoptLegacyDsp() {
+        val legacy = settings[WebSettingsImport.LEGACY_DSP_KEY] ?: return
+        if (devices.none { it.uid == selected }) return
+        settings.remove(WebSettingsImport.LEGACY_DSP_KEY)
+        // Settings of its own made meanwhile stay (the web page dropped the old ones at the first change).
+        if (dspByDevice.containsKey(selectedKey)) return
+        val next = runCatching { PlayerApi.json.decodeFromJsonElement(DspSettings.serializer(), legacy) }.getOrNull() ?: return
+        storeDsp(selectedKey, next)
+        if (dspPushed) applyDsp(dsp)
     }
 
     fun refreshDevicesSoon(search: Boolean = false) {

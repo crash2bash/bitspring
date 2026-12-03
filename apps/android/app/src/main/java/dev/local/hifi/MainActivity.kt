@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -101,8 +103,6 @@ class MainActivity : ComponentActivity() {
         // The app is dark in both looks: light status and navigation bar icons on every system.
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        // Before the model is made: which engine a debug build's screens run on.
-        if (debugExtras) AppViewModel.useFake = intent?.getStringExtra("backend") == "fake"
         current = WeakReference(this)
         // Debug and benchmark builds: the screen stays on while the app is in front, so a phone
         // left to automated checks doesn't lock between them. Never in a release build.
@@ -111,18 +111,41 @@ class MainActivity : ComponentActivity() {
         // and the music plays on (the screens' own Back handlers come first: a sheet, an album,
         // another tab).
         onBackPressedDispatcher.addCallback(this) { moveTaskToBack(true) }
-        // (Also when the system brings back a task whose process had ended: the extras are new.)
-        applyDebugExtras(intent)
+        val app = application as App
+        // The one start that takes the old web UI's settings over first (App.settleSettings):
+        // no frame until they are in, so the system's launch screen stays up rather than a
+        // screen in the wrong language or look. Every other start is ready by now.
+        if (!app.isStarted) holdFirstFrame(app)
+        // (Immediate: with the app started, this all runs here and now, inside onCreate.)
         lifecycleScope.launch {
-            // Ask the engine how it stands only while the app can be seen.
-            repeatOnLifecycle(Lifecycle.State.STARTED) { model.core.whileVisible() }
-        }
-        setContent {
-            CompositionLocalProvider(LocalGlassBlur provides blur) {
-                AppShell(model.player, model.core.library, model.settings, model.shell, model.dictionaries, model.core.updates, model.core.checks, model.core.crashes)
+            app.awaitStart()
+            // Before the model is made: which engine a debug build's screens run on.
+            if (debugExtras) AppViewModel.useFake = intent?.getStringExtra("backend") == "fake"
+            // (Also when the system brings back a task whose process had ended: the extras are new.)
+            applyDebugExtras(intent)
+            launch {
+                // Ask the engine how it stands only while the app can be seen.
+                repeatOnLifecycle(Lifecycle.State.STARTED) { model.core.whileVisible() }
+            }
+            setContent {
+                CompositionLocalProvider(LocalGlassBlur provides blur) {
+                    AppShell(model.player, model.core.library, model.settings, model.shell, model.dictionaries, model.core.updates, model.core.checks, model.core.crashes)
+                }
             }
         }
         requestAccess()
+    }
+
+    /** No drawing until [app] has started (its time limit makes sure it does). */
+    private fun holdFirstFrame(app: App) {
+        val content = findViewById<View>(android.R.id.content)
+        content.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!app.isStarted) return false
+                content.viewTreeObserver.removeOnPreDrawListener(this)
+                return true
+            }
+        })
     }
 
     override fun onDestroy() {
@@ -132,7 +155,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        applyDebugExtras(intent)
+        lifecycleScope.launch {
+            (application as App).awaitStart()
+            applyDebugExtras(intent)
+        }
     }
 
     /** The shared Music folder (and folder.jpg covers) needs the media permissions; the media

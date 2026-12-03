@@ -49,6 +49,10 @@ class UiSettings(private val file: File) {
         writes.trySend(JsonObject(values.toMap()))
     }
 
+    fun remove(key: String) {
+        if (values.remove(key) != null) writes.trySend(JsonObject(values.toMap()))
+    }
+
     fun string(key: String, fallback: String): String =
         (values[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: fallback
 

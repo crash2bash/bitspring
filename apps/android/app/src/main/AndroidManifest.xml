@@ -26,6 +26,9 @@
         android:localeConfig="@xml/locales_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.BitSpring">
+        <!-- The app's WebViews (the streaming sign-in, the one-time read of the old web UI's
+             settings) send Google no usage statistics, whatever the system's setting. -->
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

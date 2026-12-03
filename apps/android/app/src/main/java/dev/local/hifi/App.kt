@@ -8,10 +8,15 @@ import dev.local.hifi.core.CoreException
 import dev.local.hifi.core.FakeBackend
 import dev.local.hifi.core.Native
 import dev.local.hifi.core.RustBackend
+import dev.local.hifi.core.UiSettings
+import dev.local.hifi.core.WebSettingsImport
 import dev.local.hifi.ui.library.coverImageLoader
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -21,9 +26,17 @@ import java.io.StringWriter
  * and the [AppCore] every screen, the notification's keys and the phone remote share.
  */
 class App : Application(), SingletonImageLoader.Factory {
-    /** The app on the real engine. */
+    /** The app on the real engine: there once [awaitStart] returns (the screens wait for it). */
     lateinit var core: AppCore
         private set
+
+    private val started = CompletableDeferred<Unit>()
+
+    /** The UI settings are settled and [core] is made (at once, but for the one start that
+     *  takes the old web UI's settings over first: see [settleSettings]). */
+    val isStarted: Boolean get() = started.isCompleted
+
+    suspend fun awaitStart() = started.await()
 
     /** Why the engine didn't start (the error JSON), when it didn't (also in logcat). */
     var coreError: String? = null
@@ -56,7 +69,45 @@ class App : Application(), SingletonImageLoader.Factory {
             coreError = e.json
             Log.e(TAG, "the core did not start: ${e.json}")
         }
-        core = AppCore(this, backend)
+        settleSettings {
+            core = AppCore(this, backend)
+            started.complete(Unit)
+        }
+    }
+
+    /**
+     * The first start of this app where the web UI's app was (the same package, data folder and
+     * WebView profile): the settings that UI kept in the WebView's localStorage become this app's
+     * `ui-settings.json` before anything reads them, so the first screen already speaks the
+     * user's language and the first track already plays with his processing. Every other start
+     * (the file is there, or there never was a web UI here) goes on at once.
+     *
+     * The rest of the app waits for [then]: the screens hold their first frame (MainActivity),
+     * so the system's launch screen stays up meanwhile. The engine has started already and
+     * nothing of playback waits. It is given [IMPORT_TIMEOUT_MS] at most; whatever goes wrong
+     * counts as "no settings to take over". Either way the file is written, so the question is
+     * asked once only.
+     */
+    private fun settleSettings(then: () -> Unit) {
+        val file = File(filesDir, UiSettings.FILE_NAME)
+        if (file.exists()) return then()
+        fun write(values: Map<String, JsonElement>) {
+            runCatching {
+                val tmp = File(filesDir, file.name + ".tmp")
+                tmp.writeText(JsonObject(values).toString())
+                tmp.renameTo(file)
+            }
+        }
+        if (!File(dataDir, "app_webview").isDirectory) {
+            write(emptyMap())
+            return then()
+        }
+        WebStorageReader.read(this, IMPORT_TIMEOUT_MS) { local ->
+            val values = runCatching { WebSettingsImport.map(local.orEmpty()) }.getOrElse { emptyMap() }
+            Log.i(TAG, "web settings taken over: ${values.keys.sorted()}")
+            write(values)
+            then()
+        }
     }
 
     /** Coil for every image in the app, with the engine's artwork (covers through `cover_path`). */
@@ -87,5 +138,9 @@ class App : Application(), SingletonImageLoader.Factory {
 
     companion object {
         const val TAG = "BitSpring"
+
+        /** The longest the first start waits for the old settings (a cold WebView takes well
+         *  under a second on a phone; this is for one that hangs). */
+        private const val IMPORT_TIMEOUT_MS = 4_000L
     }
 }
