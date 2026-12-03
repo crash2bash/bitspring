@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The Mac's window (design/mock/mac-player.html over the web UI's glass look): the header
 /// across the top (its own tab pills switch the screen: no system tab view, sidebar or
-/// toolbar), the screen under it, the mini player along the bottom of the Library and the
+/// toolbar), the screen under it, the mini player floating over the foot of the Library and the
 /// Equalizer (with the queue in a popover), all over the backdrop made from the playing cover.
 struct MacShell: View {
     @Environment(AppModel.self) private var model
@@ -14,6 +14,8 @@ struct MacShell: View {
     @State private var ambient: CGImage?
     /// Where the glow under the record's keys stands (the player says).
     @State private var glow: CGPoint?
+    /// The header's popovers (Enhancers, the output).
+    @State private var popovers = MacPopovers()
 
     var body: some View {
         GeometryReader { geo in
@@ -24,27 +26,59 @@ struct MacShell: View {
                     MacHeader()
                     screen
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if model.store.now != nil && !onPlayer {
-                        MacMiniPlayer()
-                            .padding(.horizontal, 10)
-                            .padding(.bottom, 10)
-                    }
                 }
-                // Over the screen's bottom, as the web UI's notices float.
+                // The mini player floats over the foot of the Library and the Equalizer, the page
+                // fading out under it (mac-library.html `.mini`, `.fade`).
+                if mini {
+                    ZStack(alignment: .bottom) {
+                        MiniFade()
+                        MacMiniPlayer()
+                            .frame(maxWidth: 1500)
+                            .padding(.leading, 44)
+                            .padding(.trailing, 36)
+                            .padding(.bottom, 18)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .transition(.opacity)
+                }
+                // Over the screen's bottom (over the mini player where it floats), as the web
+                // UI's notices float.
                 Notices()
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, mini ? 18 + 62 + 10 : 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
             .environment(\.webViewport, viewport)
+            .environment(\.macPopovers, popovers)
             .onPreferenceChange(RecordGlowKey.self) { at in glow = at }
             .task(id: AmbientKey(cover: model.cover.map(ObjectIdentifier.init), width: (geo.size.width / 40).rounded(), height: (geo.size.height / 40).rounded())) {
                 await makeAmbient(for: geo.size)
             }
         }
         .coordinateSpace(.named(MacShell.space))
+        // The processing and the output are popovers under their keys on the Mac: asked for as
+        // a sheet (`-sheet enhancers`, a debug path), they open there instead.
+        .onChange(of: model.sheet, initial: true) { _, sheet in
+            switch sheet {
+            case .enhancers?:
+                model.sheet = nil
+                popovers.open = .enhancers
+            case .output?:
+                model.sheet = nil
+                popovers.open = .output
+            case .settings?:
+                model.sheet = nil
+                popovers.settings = true
+            default:
+                break
+            }
+        }
         .ignoresSafeArea()
         .background(WindowSetup())
+        .sheet(isPresented: $popovers.settings) {
+            MacSettingsSheet()
+                .popoverEnvironment(model, model.strings, popovers)
+        }
     }
 
     /// The window's own coordinates (the backdrop's glow is placed in them).
@@ -52,12 +86,15 @@ struct MacShell: View {
 
     private var onPlayer: Bool { [.player, .queue].contains(model.tab) }
 
+    /// The mini player shows: something plays, and the screen isn't Now Playing.
+    private var mini: Bool { model.store.now != nil && !onPlayer }
+
     @ViewBuilder private var screen: some View {
         Group {
             switch model.tab {
             case .player, .queue: MacNowPlaying()
-            case .library: MacLibraryFrame()
-            case .eq: EqualizerScreen()
+            case .library: MacLibrary()
+            case .eq: MacEqualizer()
             }
         }
         // A new screen settles in rather than cutting (glass.css `screen-in`: 220 ms).

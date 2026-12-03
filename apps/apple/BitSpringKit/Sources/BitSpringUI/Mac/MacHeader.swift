@@ -120,17 +120,19 @@ private struct KeyChrome: ViewModifier {
     }
 }
 
-/// "Enhancers" and what is on in words; opens the processing (a popover under the key in the
-/// web UI; a sheet until the Mac's popovers are built).
+/// "Enhancers" and what is on in words; opens the processing in a popover under the key
+/// (design/mock/mac-enhancers.html). A blind test asked for from it starts once it has gone.
 private struct EnhancersKey: View {
     let showsState: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @Environment(\.macPopovers) private var popovers
+    @Environment(\.webViewport) private var viewport
 
     var body: some View {
         let store = model.store
         let state = s.enhancerList(triggerStateKeys(store.dsp, eqName: store.eqName))
-        Button { model.sheet = .enhancers } label: {
+        Button { popovers?.open = popovers?.open == .enhancers ? nil : .enhancers } label: {
             Hovering { over in
                 HStack(alignment: .firstTextBaseline, spacing: 9) {
                     Text(s.t("enh.button"))
@@ -154,6 +156,24 @@ private struct EnhancersKey: View {
         .help(s.t("enh.dialog"))
         .accessibilityLabel(s.t("enh.button"))
         .accessibilityValue(state)
+        .popover(isPresented: Binding(get: { popovers?.open == .enhancers }, set: { if !$0, popovers?.open == .enhancers { popovers?.open = nil } }), arrowEdge: .bottom) {
+            MacEnhancersPopover(tallest: max(300, viewport.height - 90))
+                .popoverEnvironment(model, s, popovers)
+                .onDisappear { model.startPendingAbx() }
+        }
+    }
+}
+
+extension View {
+    /// What a popover's content needs from the window (a popover is a window of its own).
+    func popoverEnvironment(_ model: AppModel, _ s: Strings, _ popovers: MacPopovers?) -> some View {
+        environment(model)
+            .environment(\.strings, s)
+            .environment(\.macPopovers, popovers)
+            .environment(\.live, LiveColors(model.store.signal))
+            .environment(\.layoutDirection, s.locale.rtl ? .rightToLeft : .leftToRight)
+            .environment(\.locale, s.systemLocale)
+            .tint(Web.porcelain)
     }
 }
 
@@ -164,6 +184,8 @@ private struct OutputKey: View {
     let squeezed: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @Environment(\.macPopovers) private var popovers
+    @Environment(\.webViewport) private var viewport
 
     private static let chevron: [WebIcon.Layer] = [WebIcon.Layer(d: "M4 6l4 4 4-4", stroke: 1.5, cap: .round, join: .round)]
 
@@ -173,7 +195,7 @@ private struct OutputKey: View {
         let rate = s.liveRate(store.now, testing: store.testing) ?? device.flatMap { $0.nominalRate > 0 ? "\(s.khz($0.nominalRate)) \(s.t("unit.khz"))" : nil }
         let dot = store.signal != .none ? Web.live(store.signal) : device.map { $0.bitPerfectCapable ? Web.brass : Web.violet } ?? Web.brass
         let name = store.deviceName.isEmpty ? s.t("dev.choose") : s.deviceLabel(store.deviceName)
-        Button { model.sheet = .output } label: {
+        Button { popovers?.open = popovers?.open == .output ? nil : .output } label: {
             HStack(spacing: 9) {
                 Circle()
                     .fill(dot)
@@ -202,6 +224,12 @@ private struct OutputKey: View {
         .help(s.t("dev.dialog"))
         .accessibilityLabel(s.t("dev.dialog"))
         .accessibilityValue(s.list(name, rate))
+        // (Pointing at the key's leading part: the popover stays inside the window, as the
+        // design's.)
+        .popover(isPresented: Binding(get: { popovers?.open == .output }, set: { if !$0, popovers?.open == .output { popovers?.open = nil } }), attachmentAnchor: .point(UnitPoint(x: 0, y: 1)), arrowEdge: .bottom) {
+            MacOutputPopover(tallest: max(300, viewport.height - 90))
+                .popoverEnvironment(model, s, popovers)
+        }
     }
 }
 
@@ -233,6 +261,7 @@ private struct RoundHeaderKey: View {
 private struct SettingsKey: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @Environment(\.macPopovers) private var popovers
 
     /// The design's gear: a hub, a ring, and the teeth as a dashed ring.
     private static let gear: [WebIcon.Layer] = [
@@ -244,9 +273,10 @@ private struct SettingsKey: View {
     ]
 
     var body: some View {
-        RoundHeaderKey(icon: Self.gear, label: s.t("settings.label"), open: model.sheet == .settings) {
-            model.sheet = .settings
+        RoundHeaderKey(icon: Self.gear, label: s.t("settings.label"), open: popovers?.settings == true) {
+            popovers?.settings = true
         }
+        .keyboardShortcut(",", modifiers: .command)
     }
 }
 

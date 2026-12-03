@@ -351,7 +351,17 @@ public final class FakeBackend: Backend {
             : Device(uid: "builtin:speaker", key: "builtin:speaker", name: "Speaker", transport: "BuiltIn", channels: 2, rates: [48000], nominalRate: 48000, isDefault: false, bitPerfectCapable: false)
         // Headphones the correction profiles know, picked (the hint's scene).
         let airPods = Device(uid: "bt:airpods-pro", key: "bt:airpods-pro", name: "AirPods Pro", transport: "Bluetooth", channels: 2, rates: [48000], nominalRate: 48000, isDefault: true, bitPerfectCapable: false)
-        let outputs = [.headphones, .eqPick].contains(scene) ? [airPods, Device(uid: q7.uid, key: q7.key, name: q7.name, transport: q7.transport, channels: 2, rates: q7.rates, nominalRate: q7.nominalRate, isDefault: false, bitPerfectCapable: true, maxDop: 256), builtIn] : [q7, builtIn]
+        var outputs = [.headphones, .eqPick].contains(scene) ? [airPods, Device(uid: q7.uid, key: q7.key, name: q7.name, transport: q7.transport, channels: 2, rates: q7.rates, nominalRate: q7.nominalRate, isDefault: false, bitPerfectCapable: true, maxDop: 256), builtIn] : [q7, builtIn]
+        if design && platform == .mac && outputs[0].uid == q7.uid {
+            // The Mac design's outputs (mac-output.html): the Q7, the Mac's speakers (no
+            // bit-perfect), AirPods, and a network player.
+            outputs = [
+                q7,
+                Device(uid: "builtin:speakers", key: "builtin:speakers", name: "Mac Studio Speakers", transport: "BuiltIn", channels: 2, rates: [44100, 48000, 88200, 96000], nominalRate: 48000, isDefault: false, bitPerfectCapable: false),
+                Device(uid: airPods.uid, key: airPods.key, name: airPods.name, transport: airPods.transport, channels: 2, rates: airPods.rates, nominalRate: 48000, isDefault: false, bitPerfectCapable: false),
+                Device(uid: "upnp:wiim-living-room", key: "upnp:wiim-living-room", name: "Living Room (WiiM Pro)", transport: "Network", channels: 2, rates: [44100, 48000, 88200, 96000, 176400, 192000], nominalRate: 48000, isDefault: false, bitPerfectCapable: true, network: true, protocol: "UPnP"),
+            ]
+        }
         devices = outputs
 
         var direct = Signal(sourceRate: 192000, sourceBits: 24, deviceRate: 192000, dacBits: 32, transport: "Usb", bitPerfect: true)
@@ -420,8 +430,9 @@ public final class FakeBackend: Backend {
         // The library: the player's album among a dozen; none at all in the empty scene; half of
         // it found so far mid-scan. A phone's library is its app folder, always there; a Mac's
         // starts with none chosen.
-        // (The iPhone's design shows the design's own shelf: design/mock/iphone-library.html.)
-        let all = library ?? (design && platform == .iPhone
+        // (The design shows the design's own shelf: design/mock/iphone-library.html,
+        // mac-library.html.)
+        let all = library ?? (design
             ? FakeLibrary.design(root: root, playerPaths: paths, playerDurations: tracks.map(\.duration))
             : FakeLibrary.demo(root: root, playerPaths: paths, playerDurations: tracks.map(\.duration)))
         var status = LibraryStatus(folders: [all.root], fixed: platform == .iPhone ? [all.root] : [], revision: 1)
@@ -503,13 +514,24 @@ public final class FakeBackend: Backend {
             for t in s.shelf.library.tracks.prefix(total * 2 / 5) { s.checks.measure(t) }
         }
         Self.prepareChecks(scene, &s.checks, library: s.shelf.library)
+        // The Mac design's album page (mac-album.html): "Strings in Winter" checked, every track
+        // genuine, measured DR 13, 12, 13, 12, 13 (the album's loudness range 9 LU).
+        if design, let album = s.shelf.library.albums.first(where: { $0.title == "Strings in Winter" && $0.year == "2021" }) {
+            for (i, t) in album.tracks.map({ s.shelf.library.tracks[$0] }).enumerated() {
+                var report = FakeChecks.report(t, album: album.title)
+                report.verdict.kind = "genuine"
+                s.checks.cached[t.path] = report
+                s.checks.measured[t.path] = Dynamics(dr: i % 2 == 0 ? 13 : 12, lra: 7.5 - Double(i % 3), lufs: -21, peakDb: -0.6)
+                s.checks.rev += 1
+            }
+        }
         if scene == .remote {
             s.remote = Self.remoteOn(token: Self.demoToken)
         }
         if scene == .crash {
             s.crash = Self.demoCrash(platform)
         }
-        s.eq = FakeEq(state: Self.demoEq(scene, q7: q7.key))
+        s.eq = FakeEq(state: Self.demoEq(scene, q7: q7.key, design: design))
         // The mock's own preset.
         if web && scene == .processed, !s.eq.state.presets.isEmpty { s.eq.state.presets[0].preset.name = "Planar headphones" }
         // The design's processing is the upsampling alone.
@@ -1688,9 +1710,17 @@ extension FakeBackend {
     }
 
     /// The scene's EQ: presets kept and which plays on the Q7.
-    fileprivate static func demoEq(_ scene: DemoScene, q7: String) -> EqState {
+    fileprivate static func demoEq(_ scene: DemoScene, q7: String, design: Bool = false) -> EqState {
         var smile = EqTemplate.all[1].make("Living room")
         for (i, g) in [4.0, 3.0, 1.5, 0, -1, -1.5, 0, 2, 3.5, 5].enumerated() { smile.bands[i].gain = g }
+        if design {
+            // The Mac design's (mac-eq.html): its band 5 a peak at 500 Hz, −1.8 dB, Q 1.41; the
+            // preamp −4.4 dB, set by hand.
+            for (i, g) in [3.4, 2.5, 1.3, -0.2, -1.8, -2.1, -0.7, 1.0, 2.2, 3.4].enumerated() { smile.bands[i].gain = g }
+            smile.bands[4].q = 1.41
+            smile.autoPreamp = false
+            smile.preamp = -4.4
+        }
         var profile = FakeEq.profilePreset(name: "Sennheiser HD 650", source: "oratory1990")
         profile.name = "Sennheiser HD 650 (oratory1990)"
         var night = EqTemplate.all[3].make("Late night")

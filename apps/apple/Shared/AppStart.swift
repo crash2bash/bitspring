@@ -153,6 +153,7 @@ enum AppStart {
             }
             if let language = defaults.string(forKey: "language") { settings["language"] = .string(language) }
             if let view = defaults.string(forKey: "libview") { settings["lib.view"] = .string(view) }
+            if let sort = defaults.string(forKey: "libsort") { settings["lib.albumSort"] = .string(sort) }
             if defaults.object(forKey: "ratings") != nil { settings["ratings"] = .bool(defaults.bool(forKey: "ratings")) }
             let model = AppModel.demo(scene, settings: settings, version: version)
             if let sheet = defaults.string(forKey: "sheet") { model.sheet = AppSheet(rawValue: sheet) }

@@ -68,11 +68,13 @@ where.
 | `-face <cover\|signal\|lyrics>` | With `-demo`: the player's face. |
 | `-language <code>` | With `-demo`: the app's own language setting (`ru`, `ar`, ...). |
 | `-libview <albums\|artists\|tracks\|genres>`, `-search <text>` | With `-demo`: the library's section, and a search typed into it. |
+| `-libsort <artist\|title\|year\|added>` | With `-demo`: the albums' order. |
 | `-ratings YES` | With `-demo`: Settings › Star ratings on (the stars in the lists and on the player). |
 | `-album <title>` | That album's page open in the Library tab, once the library is in (with or without `-demo`). |
 | `-playlist <name>` | That playlist open in the Library's playlists (with or without `-demo`); `-rules YES` with it opens a smart playlist's rule editor. |
 | `-tags <album title>` | The tag editor open for that album, once the library is in (with or without `-demo`). |
-| `-sheet <output\|enhancers\|settings\|folders>` | A sheet open at the start (with or without `-demo`). |
+| `-sheet <output\|enhancers\|settings\|folders>` | A sheet open at the start (with or without `-demo`); on the Mac the output and Enhancers open as their popovers under the header's keys. |
+| `-eqBand <n>`, `-queuePopover YES` | Mac, debug builds: that band selected on the Equalizer; the mini player's queue open. |
 | `-scrollTo <part>` | With `-sheet`: the sheet full height, scrolled to that part (Enhancers: `upsampling`, `dsd`, `eq`, `crossfeed`, `level`, `lossy`; Settings: `playback`, `network`, `about`). Without a sheet, on the Equalizer tab (one column): `bands`, `ir`; on an album's page: `checks` (the head's foot, with the checks' keys and findings, and the first tracks). |
 | `-libraryFolder <path>` | Real core: that folder into the library (the Mac), unless it is there already. |
 | `-open <path>` | Real core: plays this file or folder at the start (repeatable: the queue, in order). On the Mac it needs `-output`. `-paused YES`: the first track loaded and held at its start (nothing is heard). |
@@ -113,6 +115,12 @@ orientation: one column when tall and narrow, the display beside the keys when w
 (a phone on its side), and the display beside the keys and the queue when wide and tall (the
 unfolded Duo, a Mac window), with the content width capped. One layout changes shape
 (`AnyLayout`), so the face, a scrub in progress and an open sheet survive a resize.
+
+The Mac has its own screens in the design's terms (`BitSpringUI/Mac`, design/mock/mac-*.html): one
+page at a time under the header (the shelf and the other sections under one bar, an artist's page, an
+album's and a playlist's in Now Playing's two columns), the Equalizer with the curve in a pane of glass,
+Enhancers and the output as popovers under their keys, its own Settings sheet, the mini player floating
+over the foot of the Library and the Equalizer. What follows is the iPhone's and the Duo's.
 
 The library the same way (`LibraryLayout`): where the Library tab has room (at least 700 wide and
 500 high: the unfolded Duo, a Mac window) the lists sit on the leading side and the album open
