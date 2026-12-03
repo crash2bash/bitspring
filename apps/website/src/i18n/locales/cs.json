@@ -74,7 +74,7 @@
   "faq.q3": "Proč hudební přehrávač potřebuje výhradní režim?",
   "faq.a3": "Ve sdíleném režimu systémový mixér převádí vše na jednu vzorkovací frekvenci a může změnit signál. Výhradní režim ho obchází: CoreAudio hog mode na Macu, WASAPI Exclusive na Windows, bit-perfect výstup přes USB na Androidu 14 a novějším. Dokud BitSpring drží DAC, ostatní aplikace přes něj hrát nemohou.",
   "faq.q4": "Je BitSpring opravdu zdarma?",
-  "faq.a4": "Ano. Nemá předplatné, reklamy, nákupy v aplikaci ani účet a nic neshromažďuje. Je open source pod licencí MIT; kód je na GitHubu.",
+  "faq.a4": "Ano. Nemá předplatné, reklamy, nákupy v aplikaci ani účet a nic neshromažďuje. Je open source pod licencí GPLv3; kód je na GitHubu.",
   "faq.q5": "Funguje na Androidu?",
   "faq.a5": "Ano, na Androidu 9 a novějším (64bitovém). APK si stáhněte na stránce stahování. S USB převodníkem na Androidu 14 nebo novějším je přehrávání bit-perfect. Starší verze Androidu nejprve posílají veškerý zvuk přes systémový mixér.",
   "faq.q6": "Můžu ekvalizérem korigovat svá sluchátka?",

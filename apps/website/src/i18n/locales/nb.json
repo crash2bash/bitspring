@@ -74,7 +74,7 @@
   "faq.q3": "Hvorfor trenger en musikkspiller eksklusiv modus?",
   "faq.a3": "I delt modus gjør systemmikseren om alt til én samplingsfrekvens og kan endre signalet. Eksklusiv modus går utenom den: CoreAudio hog mode på Mac, WASAPI Exclusive på Windows, bit-perfect utgang via USB på Android 14 og nyere. Mens BitSpring holder DAC-en, kan ikke andre apper spille gjennom den.",
   "faq.q4": "Er BitSpring virkelig gratis?",
-  "faq.a4": "Ja. Det finnes ikke abonnement, reklame, kjøp i appen eller konto, og appen samler ingenting. Den er åpen kildekode under MIT-lisensen; koden ligger på GitHub.",
+  "faq.a4": "Ja. Det finnes ikke abonnement, reklame, kjøp i appen eller konto, og appen samler ingenting. Den er åpen kildekode under GPLv3-lisensen; koden ligger på GitHub.",
   "faq.q5": "Fungerer den på Android?",
   "faq.a5": "Ja, på Android 9 og nyere (64-bit). Last ned APK-en på nedlastingssiden. Med en USB-DAC på Android 14 eller nyere er avspillingen bit-perfect. Eldre Android-versjoner sender først all lyd gjennom systemmikseren.",
   "faq.q6": "Kan jeg korrigere hodetelefonene mine med en equalizer?",

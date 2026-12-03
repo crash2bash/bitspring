@@ -2,7 +2,7 @@
 name = "bitspring-tauri-shim-macros"
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "GPL-3.0-only"
 description = "The #[command] attribute and generate_handler! of bitspring-tauri-shim"
 
 [lib]

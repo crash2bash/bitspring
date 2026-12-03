@@ -5,7 +5,7 @@ name = "bitspring-native"
 version = "0.27.0"
 description = "BitSpring's command layer without Tauri, for native app shells"
 edition = "2024"
-license = "MIT"
+license = "GPL-3.0-only"
 
 # The very same sources as the Tauri app (apps/desktop/src-tauri), compiled a second time
 # against crates/tauri-shim instead of Tauri: one command layer, two shells. The `native_shell`

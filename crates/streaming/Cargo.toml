@@ -2,7 +2,7 @@
 name = "hifi-streaming"
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "GPL-3.0-only"
 description = "Qobuz and TIDAL for the BitSpring player (builds outside the App Store only)"
 
 [dependencies]

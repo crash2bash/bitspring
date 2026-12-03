@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/crash2bash/bitspring/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/crash2bash/bitspring?style=flat-square&label=release&labelColor=16232a&color=c9a45c"></a>
   <img alt="macOS, Windows, Linux, Android" src="https://img.shields.io/badge/runs_on-macOS_%7C_Windows_%7C_Linux_%7C_Android-2b414c?style=flat-square&labelColor=16232a">
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/crash2bash/bitspring?style=flat-square&labelColor=16232a&color=2b414c"></a>
+  <a href="LICENSE"><img alt="GPLv3 license" src="https://img.shields.io/github/license/crash2bash/bitspring?style=flat-square&labelColor=16232a&color=2b414c"></a>
   <img alt="Written in Rust" src="https://img.shields.io/badge/engine-Rust-2b414c?style=flat-square&logo=rust&logoColor=e8edea&labelColor=16232a">
 </p>
 
@@ -116,5 +116,7 @@ npm run build:appstore        # Mac App Store build (sandboxed, no streaming or 
 
 ## License
 
-[MIT](LICENSE). Third-party libraries keep their own licenses (mostly MIT and Apache-2.0; the
-Symphonia decoders are MPL-2.0, the Opus decoder, libopus, BSD-3-Clause).
+BitSpring player is licensed under the [GNU General Public License, version 3 only](LICENSE).
+Versions already distributed under MIT may still be used under those terms. [NOTICE](NOTICE)
+preserves the original copyright and license notices. Third-party components retain their
+own licenses. The separate website source is licensed under [MIT](apps/website/LICENSE).
