@@ -98,6 +98,8 @@ fun LibraryScreen(
     val playlistOpen = nav.view == LibView.Playlists && open == null && playlists.open != null
     BackHandler(enabled = open != null) { nav.leaveAlbum() }
     BackHandler(enabled = playlistOpen) { playlists.leavePage() }
+    // (Registered after the page's: Back ends the editing first, as Done does, then leaves.)
+    BackHandler(enabled = playlistOpen && playlists.editing) { playlists.editing = false }
     OnTabReselected(Tab.Library, LocalTabEvents.current) {
         when {
             nav.album != null -> nav.leaveAlbum()
