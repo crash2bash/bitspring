@@ -32,6 +32,14 @@ import Foundation
 /// - `-output <name>`: the output to play on, by its name (or uid) as the list has it. On the
 ///   Mac `-open` needs it: with no such output, nothing plays (whatever output happens to be
 ///   picked may be someone's DAC).
+/// Debug builds, for checks on the real core (they log what they did as "BitSpring check:"):
+/// - `-checkAlbum <title>`: that album's page open and its quality checked (the command only:
+///   nothing is played); `-report <track title>` then opens that track's report.
+/// - `-abx <processing|filters>`: the blind test of what plays, as the processing sheet starts
+///   it; `-abxForce YES` lets the keys work on two identical sides (digital silence);
+///   `-abxTrials <n>`, `-abxAnswers <n>` (answered A, B, A, …), then `-abxEnd <close|tab|stay>`
+///   after `-abxEndAfter <seconds>` (default 2): closed, the tab switched (the test stays), or
+///   left open; the player's state is logged before the test, after it and at the end.
 /// `-AppleLanguages (ar)` sets the system language for the app, as for any app.
 @MainActor
 enum AppStart {
@@ -122,6 +130,9 @@ enum AppStart {
             openPlaylist(model)
             openTagEditor(model)
             model.start()
+            #if DEBUG
+            DebugChecks.run(model, loaded: Task {})
+            #endif
             return .ready(model, nil)
         }
         let folders = CoreFolders.standard(bundleIdentifier: foldersIdentifier)
@@ -147,6 +158,9 @@ enum AppStart {
                     if model.library.status?.folders.contains(folder) != true { await model.library.addFolder(folder) }
                 }
             }
+            #if DEBUG
+            DebugChecks.run(model, loaded: loaded)
+            #endif
             let opens = arguments(named: "-open")
             let output = defaults.string(forKey: "output")
             if !opens.isEmpty || output != nil {
@@ -171,3 +185,108 @@ enum AppStart {
         }
     }
 }
+
+#if DEBUG
+/// The debug launch arguments' checks (see ``AppStart``): driven through the stores, as a
+/// listener's taps would, with what happened written to the log.
+@MainActor
+enum DebugChecks {
+    static func log(_ text: String) {
+        NSLog("BitSpring check: %@", text)
+    }
+
+    /// The player in a line: what plays, where, paused or not; whether a test has it.
+    static func player(_ model: AppModel) -> String {
+        let s = model.store
+        let name = s.now.map { URL(filePath: $0.path).lastPathComponent } ?? "nothing"
+        return "now=\(name) index=\(s.index) active=\(s.status.active) paused=\(s.status.paused) position=\(String(format: "%.1f", s.position())) inTest=\(s.inBlindTest) tab=\(model.tab.rawValue)"
+    }
+
+    static func test(_ model: AppModel) -> String {
+        let v = model.abx.view
+        let result = v.result.map { "result=\($0.correct)/\($0.total) p=\($0.p)" } ?? "result=none"
+        return "open=\(model.abx.request != nil) prepared=\(v.prepared != nil) identical=\(v.prepared?.identical ?? false) ready=\(v.ready) done=\(v.done)/\(v.total) listening=\(v.listening.rawValue) paused=\(v.paused) error=\(v.error?.code ?? "none") \(result)"
+    }
+
+    static func run(_ model: AppModel, loaded: Task<Void, Never>) {
+        let d = UserDefaults.standard
+        if let title = d.string(forKey: "checkAlbum") {
+            Task { await checkAlbum(model, title: title, report: d.string(forKey: "report")) }
+        }
+        if let kind = d.string(forKey: "abx").flatMap(AbxRequest.Kind.init(rawValue:)) {
+            Task { await blindTest(model, kind: kind, loaded: loaded) }
+        }
+    }
+
+    private static func checkAlbum(_ model: AppModel, title: String, report: String?) async {
+        for _ in 0..<400 {
+            if model.library.albums.contains(where: { $0.title == title }) { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard let album = model.library.albums.first(where: { $0.title == title }) else { return log("no album \(title)") }
+        model.tab = .library
+        model.library.openAlbum = album.id
+        await model.checks.loadCached(album)
+        await model.checks.checkQuality(album).value
+        for t in model.library.tracks(of: album) {
+            let r = model.checks.quality[t.path]
+            let d = model.library.dynamics[t.path]
+            log("quality \(t.title): \(r?.verdict.kind ?? "none") cutoff=\(r?.cutoffHz.map { String($0) } ?? "-") wall=\(r?.wall ?? false) dr=\(d?.dr.map { String(format: "%.1f", $0) } ?? "-")")
+        }
+        if let e = model.checks.qualityError { log("quality error \(e.title): \(e.error.code) \(e.error.message ?? "")") }
+        log("album dynamics: \(model.library.albumDynamics[album.id].map { "dr=\($0.dr ?? -1) lra=\($0.lra ?? -1)" } ?? "none")")
+        if let name = report, let t = model.library.tracks(of: album).first(where: { $0.title == name }) {
+            model.checks.shown = t
+        }
+    }
+
+    private static func blindTest(_ model: AppModel, kind: AbxRequest.Kind, loaded: Task<Void, Never>) async {
+        let d = UserDefaults.standard
+        await loaded.value
+        for _ in 0..<300 {
+            if model.store.now != nil && model.store.status.active { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        try? await Task.sleep(for: .seconds(2))
+        guard let now = model.store.now else { return log("abx: nothing plays") }
+        log("before: \(player(model))")
+        model.abx.forceReady = d.bool(forKey: "abxForce")
+        model.abx.start(AbxRequest(kind: kind, a: now.path, title: now.title))
+        for _ in 0..<600 where model.abx.view.prepared == nil && model.abx.view.error == nil {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        log("prepared: \(test(model)) | \(player(model))")
+        if d.integer(forKey: "abxTrials") > 0 {
+            model.abx.setTrials(d.integer(forKey: "abxTrials"))
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        for which in [AbxWhich.x, .b, .a] {
+            model.abx.listen(which)
+            try? await Task.sleep(for: .milliseconds(600))
+        }
+        for i in 0..<d.integer(forKey: "abxAnswers") {
+            for _ in 0..<100 where model.abx.view.busy { try? await Task.sleep(for: .milliseconds(20)) }
+            model.abx.answer(isA: i % 2 == 0)
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        try? await Task.sleep(for: .milliseconds(500))
+        log("answered: \(test(model)) | \(player(model))")
+        let after = d.object(forKey: "abxEndAfter") == nil ? 2.0 : d.double(forKey: "abxEndAfter")
+        try? await Task.sleep(for: .seconds(after))
+        log("before the end: \(test(model)) | \(player(model))")
+        switch d.string(forKey: "abxEnd") ?? "stay" {
+        case "close":
+            await model.abx.close().value
+        case "tab":
+            model.tab = model.tab == .library ? .eq : .library
+            try? await Task.sleep(for: .seconds(1))
+            log("tab switched: \(test(model)) | \(player(model))")
+            await model.abx.close().value
+        default:
+            return
+        }
+        try? await Task.sleep(for: .seconds(2))
+        log("after: \(test(model)) | \(player(model))")
+    }
+}
+#endif
