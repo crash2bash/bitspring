@@ -72,6 +72,9 @@ private struct ImportMenu: View {
 struct PresetStrip: View {
     var inset: CGFloat = 16
     @Environment(AppModel.self) private var model
+    /// The safe area beyond the strip's trailing end (the folded Duo's system rail, a phone on
+    /// its side): the strip keeps out of it, so its tiles never run under the rail's keys.
+    @State private var trailingSafe: CGFloat = 0
 
     var body: some View {
         let eq = model.eq
@@ -91,6 +94,10 @@ struct PresetStrip: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             .scrollIndicators(.hidden)
+            // (A scroll view that meets the safe area's edge draws on into it: one point short
+            // of it, it stays inside.)
+            .padding(.trailing, trailingSafe > 0 ? 1 : 0)
+            .onGeometry({ $0.safeAreaInsets.trailing }) { trailingSafe = $0 }
             .task(id: editId) {
                 guard let editId else { return }
                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(editId, anchor: .center) }

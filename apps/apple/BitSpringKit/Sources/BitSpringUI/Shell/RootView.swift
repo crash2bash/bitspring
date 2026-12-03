@@ -96,6 +96,8 @@ struct Shell: View {
                     Tab(s.t(tab.labelKey), systemImage: tab.symbol, value: tab) {
                         TabRoot(tab: tab)
                     }
+                    // How many tracks the queue holds, as the web UI's tab says it.
+                    .badge(tab == .queue ? model.store.queue.count : 0)
                 }
             }
             .tabViewStyle(.sidebarAdaptable)
