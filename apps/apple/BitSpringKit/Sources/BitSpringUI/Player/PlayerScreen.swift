@@ -178,16 +178,6 @@ private struct CoverFace: View {
     }
 }
 
-/// The Lyrics face. The words come with the core's `lyrics` command in a later stage; until a
-/// track has some, it says so and how to add them.
-private struct LyricsFace: View {
-    @Environment(\.strings) private var s
-
-    var body: some View {
-        EmptyState(symbol: "quote.bubble", title: s.t("lyrics.none"), text: s.t("lyrics.noneHelp"))
-    }
-}
-
 extension AppModel {
     /// The readout of what plays now, in the UI language, with the player's own error first.
     var readout: Readout {
