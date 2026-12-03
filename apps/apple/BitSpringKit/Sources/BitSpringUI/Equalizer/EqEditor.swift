@@ -47,19 +47,27 @@ struct EditorHead: View {
 }
 
 /// The preset's name, edited in place: kept when the field is left or submitted (an empty name
-/// keeps the old).
+/// keeps the old). A name longer than the field runs to its end and back while the field isn't
+/// being typed in (Equalizer.svelte's `name-run`: a pause, about 40 points a second, a pause, back);
+/// with Reduce Motion it stays cut, as a field's text is.
 private struct PresetName: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var text = ""
     @FocusState private var focused: Bool
+    /// How much wider the name is than the field.
+    @State private var overflow: CGFloat = 0
+    @State private var fieldWidth: CGFloat = 0
+    @State private var nameWidth: CGFloat = 0
 
     var body: some View {
         let eq = model.eq
         let name = eq.draft?.name ?? ""
+        let running = overflow > 0.5 && !focused && !reduceMotion && fieldWidth > 0
         TextField(s.t("eq.name"), text: $text)
             .font(BrandType.title)
-            .foregroundStyle(Palette.on)
+            .foregroundStyle(running ? .clear : Palette.on)
             .textFieldStyle(.plain)
             // At the leading edge in every language, whatever script the name is in.
             .multilineTextAlignment(.leading)
@@ -67,6 +75,19 @@ private struct PresetName: View {
             .focused($focused)
             .lineLimit(1)
             .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
+            .onGeometry({ $0.size.width }) { fieldWidth = $0; measure() }
+            .background(alignment: .leading) {
+                // The name's own width, unseen.
+                Text(text)
+                    .font(BrandType.title)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .hidden()
+                    .onGeometry({ $0.size.width }) { nameWidth = $0; measure() }
+            }
+            .overlay(alignment: .leading) {
+                if running { NameRun(text: text, shift: overflow + 28, width: fieldWidth) }
+            }
             .accessibilityLabel(s.t("eq.name"))
             .onSubmit { eq.rename(text) }
             .onChange(of: focused) { _, now in
@@ -78,6 +99,54 @@ private struct PresetName: View {
             .onChange(of: name, initial: true) { _, now in
                 if !focused { text = now }
             }
+    }
+
+    private func measure() {
+        overflow = max(0, nameWidth - fieldWidth)
+    }
+}
+
+/// The name running inside the field: held at its start, slid until its end shows, held, back;
+/// its edges fading so the letters slide under them rather than being cut.
+private struct NameRun: View {
+    let text: String
+    /// How far it slides (the overflow and room for the end to come clear of the fade).
+    let shift: CGFloat
+    /// The field's width.
+    let width: CGFloat
+
+    var body: some View {
+        // About 40 points a second over the part of the round that moves, six seconds at least.
+        let round = max(6, 2 * shift / 40 / 0.64)
+        KeyframeAnimator(initialValue: CGFloat(0), repeating: true) { x in
+            Text(text)
+                .font(BrandType.title)
+                .foregroundStyle(Palette.on)
+                .lineLimit(1)
+                .fixedSize()
+                // (Starting where the field's own text does, the fade before it.)
+                .padding(.leading, 7)
+                .offset(x: -x)
+        } keyframes: { _ in
+            KeyframeTrack {
+                LinearKeyframe(0, duration: round * 0.18)
+                LinearKeyframe(shift, duration: round * 0.32, timingCurve: .easeInOut)
+                LinearKeyframe(shift, duration: round * 0.18)
+                LinearKeyframe(0, duration: round * 0.32, timingCurve: .easeInOut)
+            }
+        }
+        .frame(width: width + 7, alignment: .leading)
+        .clipped()
+        .mask {
+            HStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 7)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 28)
+            }
+        }
+        .padding(.leading, -7)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
