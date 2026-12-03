@@ -113,6 +113,7 @@ struct AlbumTile: View {
                             Image(systemName: favorite ? "heart.fill" : "heart").font(.system(size: 11, weight: .semibold))
                         }
                         .foregroundStyle(favorite ? Palette.on : Palette.mist)
+                        .help(s.sentences(favorite ? s.t("fav.album") : nil, favTracks > 0 ? s.t("fav.tracksIn", ["n": s.num(favTracks)]) : nil))
                     }
                 }
                 .font(BrandType.figures)
@@ -123,6 +124,8 @@ struct AlbumTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // (AlbumTile.svelte's tooltip: "Artist — Title".)
+        .help("\(s.artistLabel(album.artist)) — \(album.title)")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(s.list(album.title, s.artistLabel(album.artist)))
         .accessibilityValue(s.list(playing ? s.t("common.playing") : nil, album.year, s.albumBadge(album), favorite ? s.t("fav.album") : nil, favTracks > 0 ? s.t("fav.tracksIn", ["n": s.num(favTracks)]) : nil))

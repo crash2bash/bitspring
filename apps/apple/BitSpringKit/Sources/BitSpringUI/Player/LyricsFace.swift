@@ -130,6 +130,8 @@ private struct LyricsLines: View {
     @State private var active = -1
     /// The listener scrolled: the view leaves them be until then.
     @State private var handsOffUntil: ContinuousClock.Instant?
+    /// The line the keys scrolled to (the Mac's ↑ ↓, Page Up and Down, Home and End).
+    @State private var keyLine: Int?
     @State private var box = CGSize(width: 320, height: 400)
 
     var body: some View {
@@ -153,8 +155,10 @@ private struct LyricsLines: View {
                             }
                         } else if row.text.isEmpty {
                             Color.clear.frame(height: 18).accessibilityHidden(true)
+                                .id(i)
                         } else {
                             PlainLine(text: row.text)
+                                .id(i)
                         }
                     }
                     Color.clear.frame(height: box.height * 0.60)
@@ -173,6 +177,27 @@ private struct LyricsLines: View {
                 ], startPoint: .top, endPoint: .bottom)
             }
             .modifier(ListenerScroll { handsOff() })
+            #if os(macOS)
+            // The keyboard scrolls the words too (Lyrics.svelte's focusable region).
+            .focusable()
+            .onKeyPress(keys: [.upArrow, .downArrow, .pageUp, .pageDown, .home, .end]) { press in
+                guard press.modifiers.isEmpty, !rows.isEmpty else { return .ignored }
+                let from = keyLine ?? max(active, 0)
+                let to = switch press.key {
+                case .upArrow: from - 1
+                case .downArrow: from + 1
+                case .pageUp: from - 6
+                case .pageDown: from + 6
+                case .home: 0
+                default: rows.count - 1
+                }
+                keyLine = min(max(to, 0), rows.count - 1)
+                handsOff()
+                let anchor = lyrics.synced ? UnitPoint(x: 0.5, y: LyricsTiming.rest) : .top
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { proxy.scrollTo(keyLine, anchor: anchor) }
+                return .handled
+            }
+            #endif
             .onGeometry({ $0.size }) { box = $0 }
             .background {
                 if lyrics.synced { Follower(rows: rows) { active = $0 } }
@@ -187,6 +212,7 @@ private struct LyricsLines: View {
             // New words: from the top, at once, then to the line being sung.
             .task(id: lyrics) {
                 handsOffUntil = nil
+                keyLine = nil
                 proxy.scrollTo(0, anchor: .top)
                 try? await Task.sleep(for: .milliseconds(30))
                 follow(proxy, to: active, animated: false)
@@ -197,6 +223,7 @@ private struct LyricsLines: View {
                 try? await Task.sleep(until: until, clock: .continuous)
                 guard !Task.isCancelled else { return }
                 handsOffUntil = nil
+                keyLine = nil
                 follow(proxy, to: active, animated: true)
             }
         }

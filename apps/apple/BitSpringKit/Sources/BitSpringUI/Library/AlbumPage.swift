@@ -97,6 +97,7 @@ private struct AlbumHead: View {
                         .symbolEffect(.bounce, value: favorite)
                 }
                 .buttonStyle(.plain)
+                .help(s.t(favorite ? "fav.removeAlbum" : "fav.addAlbum"))
                 .accessibilityLabel(s.t(favorite ? "fav.removeAlbum" : "fav.addAlbum"))
                 .accessibilityAddTraits(favorite ? .isSelected : [])
             }
@@ -181,6 +182,8 @@ struct TrackListBox<Content: View, Actions: View>: View {
     let play: (String) -> Void
     /// The menu of the row with this id (the Mac's; the iPhone's rows carry their own).
     @ViewBuilder let actions: (String) -> Actions
+    /// Take the selected row out (the Mac's Delete key), where rows can be.
+    var delete: ((String) -> Void)?
     @ViewBuilder let content: Content
     #if os(macOS)
     @State private var selection: String?
@@ -193,6 +196,12 @@ struct TrackListBox<Content: View, Actions: View>: View {
                 if let id = ids.first { actions(id) }
             } primaryAction: { ids in
                 if let id = ids.first { play(id) }
+            }
+            .onDeleteCommand {
+                if let id = selection, let delete {
+                    selection = nil
+                    delete(id)
+                }
             }
         #else
         List { content }
@@ -566,6 +575,7 @@ struct HeartButton: View {
                 .symbolEffect(.bounce, value: on)
         }
         .buttonStyle(.plain)
+        .help(s.t(on ? "fav.remove" : "fav.add"))
         .accessibilityLabel(s.t(on ? "fav.removeNamed" : "fav.addNamed", ["title": title]))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
