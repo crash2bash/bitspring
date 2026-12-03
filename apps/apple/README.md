@@ -9,7 +9,9 @@ core); the two are kept side by side, type for type.
   - `BitSpringModel`: what the screens know, without SwiftUI: the core's types, `PlayerApi`,
     `PlayerStore` (queue, shuffle, repeat, polling, outputs), `LibraryStore` (the library's
     status, albums and tracks, its lists worked out off the main actor: `LibraryQuery`),
-    `MarksStore` (hearts and stars), `UiSettings`
+    `MarksStore` (hearts and stars), `PlaylistStore` (playlists, smart rules, the picker that
+    adds to one, import and export), `LyricsStore` and `LyricsTiming`, `TagEditor` (the tag
+    editor's fields and save), `UiSettings`
     (`ui-settings.json`, the web UI's keys), `Strings` (the shared translations), `Readout`
     (the signal card in words), `FakeBackend` and `FakeLibrary` (a stand-in core with demo
     scenes and a dozen albums; a big made-up library for timing).
@@ -58,16 +60,18 @@ where.
 
 | Argument | What it does |
 |---|---|
-| `-demo <scene>` | Starts on the stand-in core, which plays nothing and keeps settings in memory only. Scenes: `bitperfect` (192/24 FLAC to a USB DAC), `processed` (44.1/16 upsampled, with an equalizer), `dsd` (DSD128 as DoP), `lossy` (an MP3), `none` (nothing playing), `error` (the DAC unplugged mid-track), `advance` (the queue couldn't go on to the next track), `empty` (nothing playing, an empty library), `scanning` (the library mid-scan), `upsampled` (44.1 kHz upsampled through the long linear-phase filter), `dsdout` (PCM to DSD128, stepped down to the 5th-order modulator; DSD64 on the iPhone), `levelling` (levelling by album, the library mid-measurement), `convolution` (an impulse response loaded, crossfeed on), `crash` (a crash report waiting), `remote` (the phone remote on, its code shown: the Mac's), `headphones` (AirPods picked: the headphone hint); on the Equalizer tab: `eq` (a ten-band preset playing on the DAC, two more kept), `eqprofile` (a headphone profile from the catalogue playing), `eqbypass` (Compare on), `eqedit` (a band just moved, the preamp set by hand so the curve clips), `eqpick` (the hint taken up: the headphone picker open with the AirPods typed in), `eqimport` (pasted text that is no preset, and the core's refusal). Every scene but `empty` has the same dozen albums in its library. |
+| `-demo <scene>` | Starts on the stand-in core, which plays nothing and keeps settings in memory only. Scenes: `bitperfect` (192/24 FLAC to a USB DAC), `processed` (44.1/16 upsampled, with an equalizer), `dsd` (DSD128 as DoP), `lossy` (an MP3), `none` (nothing playing), `error` (the DAC unplugged mid-track), `advance` (the queue couldn't go on to the next track), `empty` (nothing playing, an empty library), `scanning` (the library mid-scan), `upsampled` (44.1 kHz upsampled through the long linear-phase filter), `dsdout` (PCM to DSD128, stepped down to the 5th-order modulator; DSD64 on the iPhone), `levelling` (levelling by album, the library mid-measurement), `convolution` (an impulse response loaded, crossfeed on), `crash` (a crash report waiting), `remote` (the phone remote on, its code shown: the Mac's), `headphones` (AirPods picked: the headphone hint); on the Equalizer tab: `eq` (a ten-band preset playing on the DAC, two more kept), `eqprofile` (a headphone profile from the catalogue playing), `eqbypass` (Compare on), `eqedit` (a band just moved, the preamp set by hand so the curve clips), `eqpick` (the hint taken up: the headphone picker open with the AirPods typed in), `eqimport` (pasted text that is no preset, and the core's refusal); in the Library: `playlists` (a playlist open, one of its files gone; a smart and an empty one beside it), `smartedit` (the rule editor), `pick` (the picker adding a track), `tags` (the tag editor for a compilation, its artists differing), `tagsone` (for one track); on the Lyrics face: `lyrics` (timed words following the music), `lyricsplain` (untimed), `lyricsnone` (none, the online lookup off), `lyricsoffline` (LRCLIB out of reach). Every scene but `empty` has the same dozen albums and three playlists. |
 | `-tab <player\|library\|eq\|queue>` | With `-demo`: the tab to start on. |
 | `-face <cover\|signal\|lyrics>` | With `-demo`: the player's face. |
 | `-language <code>` | With `-demo`: the app's own language setting (`ru`, `ar`, ...). |
 | `-libview <albums\|artists\|tracks\|genres>`, `-search <text>` | With `-demo`: the library's section, and a search typed into it. |
 | `-album <title>` | That album's page open in the Library tab, once the library is in (with or without `-demo`). |
+| `-playlist <name>` | That playlist open in the Library's playlists (with or without `-demo`); `-rules YES` with it opens a smart playlist's rule editor. |
+| `-tags <album title>` | The tag editor open for that album, once the library is in (with or without `-demo`). |
 | `-sheet <output\|enhancers\|settings\|folders>` | A sheet open at the start (with or without `-demo`). |
 | `-scrollTo <part>` | With `-sheet`: the sheet full height, scrolled to that part (Enhancers: `upsampling`, `dsd`, `eq`, `crossfeed`, `level`, `lossy`; Settings: `playback`, `network`, `about`). Without a sheet, on the Equalizer tab (one column): `bands`, `ir`. |
 | `-libraryFolder <path>` | Real core: that folder into the library (the Mac), unless it is there already. |
-| `-open <path>` | Real core: plays this file or folder at the start (repeatable: the queue, in order). On the Mac it needs `-output`. |
+| `-open <path>` | Real core: plays this file or folder at the start (repeatable: the queue, in order). On the Mac it needs `-output`. `-paused YES`: the first track loaded and held at its start (nothing is heard). |
 | `-output <name>` | Real core: the output to play on, by its name or uid as the list has it; no such output, nothing is opened. |
 | `-snapshot <prefix>` | Mac, debug builds: every few seconds each window (a sheet is one) drawn by the app itself into `<prefix>.<n>.png` and `<prefix>.<n>.layers.png`, for a Mac whose display is asleep or shared (the window server's captures come out blank then; glass and materials come out flat here). |
 | `-AppleLanguages (ar)` | The system language for the app, as for any app. |
@@ -118,6 +122,15 @@ picker live in `EqStore`, so a fold keeps them. On the curve a dot dragged moves
 the page still; a touch that starts away from the dots scrolls the page; two fingers pinch the
 selected band's Q; a double tap adds a band. The curve's maths (`EqMath`) is checked against
 numbers the engine computed (`Tests/BitSpringModelTests/Reference`).
+
+The playlists are the library's fifth section: the list on the leading side and the playlist open
+beside it where the library has room (as an album), pushed over the list elsewhere. What is open,
+a name being typed, the phone's Edit mode, a half-filled rule and the picker live in
+`PlaylistStore`; the tag editor's typing in `TagEditor`; so a fold keeps them. The picker, the rule
+editor, the paste sheet, the tag editor and the playlists' file panels hang on the whole app
+(`LibrarySheets`): they open from any tab. On the Lyrics face timed words follow the position
+(run on between polls by a moment at most), the sung line a third of the way down; a tap seeks;
+the listener's own scroll is left alone for four seconds; each line runs in its own direction.
 
 The processing sheet (Enhancers) is one column of cards, or two side by side where the sheet is
 at least 660 points wide (a Mac window, a large sheet); one layout whose column count changes

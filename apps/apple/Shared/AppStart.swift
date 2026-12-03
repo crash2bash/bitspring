@@ -21,10 +21,12 @@ import Foundation
 ///   crossfeed, level, lossy; Settings: playback, network, about); with no sheet, the Equalizer
 ///   tab at that part (bands, ir).
 /// - `-album <title>`: that album's page open (also on the real core, once the library is in).
-/// - `-playlist <name>`: that playlist open in the Library (also on the real core).
+/// - `-playlist <name>`: that playlist open in the Library (also on the real core); `-rules YES`
+///   with it opens a smart playlist's rule editor.
+/// - `-tags <album title>`: the tag editor open for that album (also on the real core).
 /// On the real core, for automated checks:
 /// - `-open <path>` (repeatable): plays those files (or folders) at the start, the queue made
-///   of them.
+///   of them; with `-paused YES` the first is loaded and held at its start (nothing is heard).
 /// - `-libraryFolder <path>`: that folder into the library (the Mac; once: a folder the library
 ///   has already is left as it is).
 /// - `-output <name>`: the output to play on, by its name (or uid) as the list has it. On the
@@ -65,14 +67,38 @@ enum AppStart {
         model.tab = .library
     }
 
-    /// `-playlist <name>`: that playlist open in the Library's playlists.
+    /// `-playlist <name>`: that playlist open in the Library's playlists; with `-rules`, a smart
+    /// one's rule editor open over it.
     static func openPlaylist(_ model: AppModel) {
-        guard let name = UserDefaults.standard.string(forKey: "playlist") else { return }
+        let defaults = UserDefaults.standard
+        guard let name = defaults.string(forKey: "playlist") else { return }
         model.tab = .library
         model.library.view = .playlists
         Task {
             await model.playlists.refresh()
-            if let p = model.playlists.lists.first(where: { $0.name == name }) { model.playlists.openId = p.id }
+            guard let p = model.playlists.lists.first(where: { $0.name == name }) else { return }
+            model.playlists.openId = p.id
+            if defaults.bool(forKey: "rules") {
+                // (The rules come with the playlist's page.)
+                for _ in 0..<100 where model.playlists.detail?.id != p.id {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                model.playlists.editSmart(defaultName: model.strings.t("sp.defaultName"))
+            }
+        }
+    }
+
+    /// `-tags <album title>`: the tag editor open for that album, once the library is in.
+    static func openTagEditor(_ model: AppModel) {
+        guard let title = UserDefaults.standard.string(forKey: "tags") else { return }
+        Task {
+            for _ in 0..<200 {
+                if let album = model.library.albums.first(where: { $0.title == title }) {
+                    model.editTags(model.library.tracks(of: album))
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
         }
     }
 
@@ -94,6 +120,7 @@ enum AppStart {
             if let search = defaults.string(forKey: "search") { model.library.query = search }
             openAlbum(model)
             openPlaylist(model)
+            openTagEditor(model)
             model.start()
             return .ready(model, nil)
         }
@@ -113,6 +140,7 @@ enum AppStart {
             let loaded = model.start()
             openAlbum(model)
             openPlaylist(model)
+            openTagEditor(model)
             if let folder = defaults.string(forKey: "libraryFolder") {
                 Task {
                     try? await model.library.refresh()
@@ -134,7 +162,7 @@ enum AppStart {
                         return
                     }
                     #endif
-                    if !opens.isEmpty { model.store.openPaths(opens) }
+                    if !opens.isEmpty { model.store.openPaths(opens, paused: defaults.bool(forKey: "paused")) }
                 }
             }
             return .ready(model, backend)
