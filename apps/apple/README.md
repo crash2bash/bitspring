@@ -58,14 +58,14 @@ where.
 
 | Argument | What it does |
 |---|---|
-| `-demo <scene>` | Starts on the stand-in core, which plays nothing and keeps settings in memory only. Scenes: `bitperfect` (192/24 FLAC to a USB DAC), `processed` (44.1/16 upsampled, with an equalizer), `dsd` (DSD128 as DoP), `lossy` (an MP3), `none` (nothing playing), `error` (the DAC unplugged mid-track), `advance` (the queue couldn't go on to the next track), `empty` (nothing playing, an empty library), `scanning` (the library mid-scan), `upsampled` (44.1 kHz upsampled through the long linear-phase filter), `dsdout` (PCM to DSD128, stepped down to the 5th-order modulator; DSD64 on the iPhone), `levelling` (levelling by album, the library mid-measurement), `convolution` (an impulse response loaded, crossfeed on), `crash` (a crash report waiting), `remote` (the phone remote on, its code shown: the Mac's), `headphones` (AirPods picked: the headphone hint). Every scene but `empty` has the same dozen albums in its library. |
+| `-demo <scene>` | Starts on the stand-in core, which plays nothing and keeps settings in memory only. Scenes: `bitperfect` (192/24 FLAC to a USB DAC), `processed` (44.1/16 upsampled, with an equalizer), `dsd` (DSD128 as DoP), `lossy` (an MP3), `none` (nothing playing), `error` (the DAC unplugged mid-track), `advance` (the queue couldn't go on to the next track), `empty` (nothing playing, an empty library), `scanning` (the library mid-scan), `upsampled` (44.1 kHz upsampled through the long linear-phase filter), `dsdout` (PCM to DSD128, stepped down to the 5th-order modulator; DSD64 on the iPhone), `levelling` (levelling by album, the library mid-measurement), `convolution` (an impulse response loaded, crossfeed on), `crash` (a crash report waiting), `remote` (the phone remote on, its code shown: the Mac's), `headphones` (AirPods picked: the headphone hint); on the Equalizer tab: `eq` (a ten-band preset playing on the DAC, two more kept), `eqprofile` (a headphone profile from the catalogue playing), `eqbypass` (Compare on), `eqedit` (a band just moved, the preamp set by hand so the curve clips), `eqpick` (the hint taken up: the headphone picker open with the AirPods typed in), `eqimport` (pasted text that is no preset, and the core's refusal). Every scene but `empty` has the same dozen albums in its library. |
 | `-tab <player\|library\|eq\|queue>` | With `-demo`: the tab to start on. |
 | `-face <cover\|signal\|lyrics>` | With `-demo`: the player's face. |
 | `-language <code>` | With `-demo`: the app's own language setting (`ru`, `ar`, ...). |
 | `-libview <albums\|artists\|tracks\|genres>`, `-search <text>` | With `-demo`: the library's section, and a search typed into it. |
 | `-album <title>` | That album's page open in the Library tab, once the library is in (with or without `-demo`). |
 | `-sheet <output\|enhancers\|settings\|folders>` | A sheet open at the start (with or without `-demo`). |
-| `-scrollTo <part>` | With `-sheet`: the sheet full height, scrolled to that part (Enhancers: `upsampling`, `dsd`, `eq`, `crossfeed`, `level`, `lossy`; Settings: `playback`, `network`, `about`). |
+| `-scrollTo <part>` | With `-sheet`: the sheet full height, scrolled to that part (Enhancers: `upsampling`, `dsd`, `eq`, `crossfeed`, `level`, `lossy`; Settings: `playback`, `network`, `about`). Without a sheet, on the Equalizer tab (one column): `bands`, `ir`. |
 | `-libraryFolder <path>` | Real core: that folder into the library (the Mac), unless it is there already. |
 | `-open <path>` | Real core: plays this file or folder at the start (repeatable: the queue, in order). On the Mac it needs `-output`. |
 | `-output <name>` | Real core: the output to play on, by its name or uid as the list has it; no such output, nothing is opened. |
@@ -108,6 +108,16 @@ beside them, the gutter on the window's midline on the iPhone (`Midline`); elsew
 the album pushed over the lists. The album open, the pages pushed, the search and the lists'
 settings live in `LibraryStore`, above every layout, so a fold or a resize keeps them; the lists
 stay the same views, so they keep their scroll.
+
+The equalizer the same way (`EqArrangement`): one column that scrolls (the presets, the curve at a
+usable height, the bands); the curve beside the rest where the space is wide and short (a phone on
+its side); the curve and the bands on the leading side, the presets and the convolution on the
+other where it is wide and tall (at least 700 by 420: the unfolded Duo, a Mac window), the gutter
+on the window's midline on the iPhone. The draft, the band selected, the undo steps and an open
+picker live in `EqStore`, so a fold keeps them. On the curve a dot dragged moves its band and holds
+the page still; a touch that starts away from the dots scrolls the page; two fingers pinch the
+selected band's Q; a double tap adds a band. The curve's maths (`EqMath`) is checked against
+numbers the engine computed (`Tests/BitSpringModelTests/Reference`).
 
 The processing sheet (Enhancers) is one column of cards, or two side by side where the sheet is
 at least 660 points wide (a Mac window, a large sheet); one layout whose column count changes
