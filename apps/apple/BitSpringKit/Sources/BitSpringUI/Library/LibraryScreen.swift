@@ -198,16 +198,25 @@ private struct LibraryLists: View {
 
     var body: some View {
         let library = model.library
-        switch route {
-        case .artist, .genre:
-            AlbumGrid(albums: library.albums(of: route!), bar: false)
-        case .album, .playlist, nil:
-            switch library.view {
-            case .albums: AlbumGrid(albums: library.shelf, bar: true)
-            case .artists: GroupList(groups: library.artistGroups, byGenre: false)
-            case .genres: GroupList(groups: library.genreGroups, byGenre: true)
-            case .tracks: TrackList()
-            case .playlists: PlaylistIndex()
+        ScrollViewReader { proxy in
+            Group {
+                switch route {
+                case .artist, .genre:
+                    AlbumGrid(albums: library.albums(of: route!), bar: false)
+                case .album, .playlist, nil:
+                    switch library.view {
+                    case .albums: AlbumGrid(albums: library.shelf, bar: true)
+                    case .artists: GroupList(groups: library.artistGroups, byGenre: false)
+                    case .genres: GroupList(groups: library.genreGroups, byGenre: true)
+                    case .tracks: TrackList()
+                    case .playlists: PlaylistIndex()
+                    }
+                }
+            }
+            // The Library's tab tapped again with nothing open: up to the top (``AppModel/tabAgain``).
+            .onChange(of: model.libraryHome) {
+                guard route == nil else { return }
+                withAnimation(.smooth) { proxy.scrollTo(LibraryBar.top, anchor: .top) }
             }
         }
     }
@@ -236,6 +245,9 @@ struct LibraryBar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
+    /// The top of a list, to scroll back to.
+    static let top = "library.top"
+
     var body: some View {
         @Bindable var library = model.library
         VStack(alignment: .leading, spacing: 10) {
@@ -263,6 +275,7 @@ struct LibraryBar: View {
             }
         }
         .padding(.vertical, 4)
+        .id(Self.top)
     }
 }
 

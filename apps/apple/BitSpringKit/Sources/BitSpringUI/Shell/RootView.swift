@@ -118,9 +118,12 @@ struct Shell: View {
     @Environment(\.strings) private var s
 
     var body: some View {
-        @Bindable var model = model
+        // (A tap on the tab already open takes it back to its start.)
+        let selection = Binding(get: { model.tab }, set: { tab in
+            if tab == model.tab { model.tabAgain(tab) } else { model.tab = tab }
+        })
         if #available(iOS 18, macOS 15, *) {
-            TabView(selection: $model.tab) {
+            TabView(selection: selection) {
                 ForEach(AppTab.allCases, id: \.self) { tab in
                     Tab(s.t(tab.labelKey), systemImage: tab.symbol, value: tab) {
                         TabRoot(tab: tab)
@@ -132,7 +135,7 @@ struct Shell: View {
             .tabViewStyle(.sidebarAdaptable)
             .modifier(MiniPlayerAccessory())
         } else {
-            TabView(selection: $model.tab) {
+            TabView(selection: selection) {
                 ForEach(AppTab.allCases, id: \.self) { tab in
                     TabRoot(tab: tab)
                         .tabItem { Label(s.t(tab.labelKey), systemImage: tab.symbol) }

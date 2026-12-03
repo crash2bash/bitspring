@@ -201,6 +201,25 @@ public final class AppModel {
         tab = .library
     }
 
+    /// The Library's tab tapped again with nothing open over or beside its lists: they scroll
+    /// up to their top.
+    var libraryHome = 0
+
+    /// A tap on the tab already open (the web UI's `tabAgain`): the Library goes back to its
+    /// start, one step at a time: out of the pages pushed over its lists (an artist's, the album
+    /// where there is no room beside them), then out of the album open beside them, then up to
+    /// its top. The other tabs have no start of their own (the web UI's neither).
+    func tabAgain(_ again: AppTab) {
+        guard again == .library else { return }
+        if !libraryPath.wrappedValue.isEmpty {
+            libraryPath.wrappedValue = []
+        } else if libraryWide, library.view != .playlists, library.openAlbum != nil {
+            library.openAlbum = nil
+        } else {
+            libraryHome += 1
+        }
+    }
+
     /// The library's navigation: the pages pushed over its lists, and (where there is no room
     /// beside them) the album or the playlist open, last.
     var libraryPath: Binding<[LibraryRoute]> {
