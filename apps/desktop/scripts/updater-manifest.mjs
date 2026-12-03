@@ -1,7 +1,7 @@
 // Writes latest.json for a release: the file every installed website build (Mac DMG, Windows,
-// Android APK, Linux AppImage) reads to learn about a new version. Upload it to the GitHub release next to the
-// installers; https://github.com/crash2bash/bitspring/releases/latest/download/latest.json then
-// always points at the newest one.
+// Android APK, Linux AppImage) can read to learn about a new version. Upload it to the
+// release next to the installers. The GitHub Latest URL is still used by older clients:
+// keep it on a release whose packages all match the announced version.
 //
 //   node scripts/updater-manifest.mjs --version 0.3.0 --notes notes.md \
 //     --mac-sig <BitSpring.app.tar.gz.sig> --win-sig <BitSpring-windows-setup.exe.sig> \
@@ -33,7 +33,19 @@ const base = args.base ?? `https://github.com/crash2bash/bitspring/releases/down
 // The repository was called hi-fi until 0.4.1, and those Android builds only download from an
 // address under that name. GitHub redirects it to bitspring, so their APK link keeps the old one.
 const androidBase = args.base ?? `https://github.com/crash2bash/hi-fi/releases/download/v${args.version}`;
-const sig = (p) => readFileSync(p, "utf8").trim();
+function sig(path, platform) {
+  const encoded = readFileSync(path, "utf8").trim();
+  const comment = Buffer.from(encoded, "base64").toString("utf8")
+    .split(/\r?\n/).find((line) => line.startsWith("trusted comment: "));
+  if (!comment) throw new Error(`${platform}: updater signature has no trusted comment`);
+  // Tauri checks this authenticated field when installing. changed_in only determines
+  // when an update is offered; it cannot make an old archive match a newer version.
+  const signedVersion = comment.split("\t").find((field) => field.startsWith("version:"))?.slice(8);
+  if (signedVersion !== undefined && signedVersion !== args.version) {
+    throw new Error(`${platform}: package was signed for ${signedVersion}; release is ${args.version}`);
+  }
+  return encoded;
+}
 // Only the "What's new" part of the release notes: the rest is install instructions.
 let notes = args.notes ? readFileSync(args.notes, "utf8") : "";
 const m = notes.match(/\*\*What's new\*\*\s*\n([\s\S]*?)(\n\s*\n|$)/);
@@ -63,7 +75,7 @@ if (changedKeys.size < Object.values(NAMES).flat().length) {
 const changedIn = (key) =>
   changedKeys.has(key) || !previous?.platforms?.[key] ? args.version : (previous.platforms[key].changed_in ?? previous.version);
 
-const mac = { signature: sig(args["mac-sig"]), url: `${base}/BitSpring-mac.app.tar.gz` };
+const mac = { signature: sig(args["mac-sig"], "macOS"), url: `${base}/BitSpring-mac.app.tar.gz` };
 const manifest = {
   version: args.version,
   notes,
@@ -72,7 +84,7 @@ const manifest = {
     // One universal app serves both Mac architectures.
     "darwin-aarch64": mac,
     "darwin-x86_64": mac,
-    "windows-x86_64": { signature: sig(args["win-sig"]), url: `${base}/BitSpring-windows-setup.exe` },
+    "windows-x86_64": { signature: sig(args["win-sig"], "Windows"), url: `${base}/BitSpring-windows-setup.exe` },
     // Read by our own Android updater (Tauri's has no Android); no signature field: Android
     // only installs an update signed with the same key as the installed app.
     "android-aarch64": { signature: "", url: `${androidBase}/BitSpring-android.apk` },
@@ -80,7 +92,7 @@ const manifest = {
 };
 // Linux from 0.18.4 on: the AppImage, signed like the others.
 if (args["linux-sig"]) {
-  manifest.platforms["linux-x86_64"] = { signature: sig(args["linux-sig"]), url: `${base}/BitSpring-linux.AppImage` };
+  manifest.platforms["linux-x86_64"] = { signature: sig(args["linux-sig"], "Linux"), url: `${base}/BitSpring-linux.AppImage` };
 }
 for (const [key, entry] of Object.entries(manifest.platforms)) {
   manifest.platforms[key] = { ...entry, changed_in: changedIn(key) };
