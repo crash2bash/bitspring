@@ -241,9 +241,19 @@ private fun TitleRow(player: PlayerState, onGoto: (LibraryGoto.Kind) -> Unit) {
  * Scrolls, and where more of it is hidden below (or above) its edge fades out: with large text
  * the signal card is taller than its place, and a line cut in half by the title under it looked
  * broken rather than like more to scroll to.
+ *
+ * The fade needs an offscreen layer (it cuts into what is drawn), and an offscreen layer is
+ * composited anew at every change inside it: the level meters' 25 ticks a second redrew the
+ * card's blur and shadow with it. So the layer is offscreen only while there is something to
+ * scroll (and so a fade to draw); otherwise the card draws as it would without it.
  */
 private fun Modifier.fadeWhereMore(scroll: ScrollState): Modifier =
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    graphicsLayer {
+        compositingStrategy = if (scroll.maxValue > 0) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+        // (An offscreen layer ends at its bounds, the card's shadow with it: so does this one,
+        // so the card looks the same either way.)
+        clip = true
+    }
         .drawWithContent {
             drawContent()
             val fade = 40.dp.toPx()
