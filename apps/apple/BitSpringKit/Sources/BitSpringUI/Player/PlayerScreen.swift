@@ -111,7 +111,14 @@ private struct DisplayColumn: View {
                 switch face {
                 case .cover: CoverFace(arrangement: arrangement)
                 case .signal: SignalFace()
-                case .lyrics: LyricsFace()
+                case .lyrics:
+                    // Under the words the signal in one line, as under the cover (the web UI keeps
+                    // its strip in view while the words are up).
+                    VStack(spacing: 14) {
+                        LyricsFace()
+                            .frame(maxHeight: .infinity)
+                        SignalStrip(readout: model.readout) { model.settings.pickFace(.signal) }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
