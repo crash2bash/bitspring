@@ -127,6 +127,8 @@ class MainActivity : ComponentActivity() {
         // (Immediate: with the app started, this all runs here and now, inside onCreate.)
         lifecycleScope.launch {
             app.awaitStart()
+            // (A task swiped away while music played comes back: the session is the user's again.)
+            app.core.screensBack()
             // Before the model is made: which engine a debug build's screens run on.
             if (debugExtras) AppViewModel.useFake = intent?.getStringExtra("backend") == "fake"
             // (Also when the system brings back a task whose process had ended: the extras are new.)

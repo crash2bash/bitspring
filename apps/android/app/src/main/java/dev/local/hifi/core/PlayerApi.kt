@@ -195,6 +195,9 @@ class PlayerApi(private val backend: Backend) {
     suspend fun seek(seconds: Double): Unit = run("seek") { put("seconds", seconds) }
     suspend fun stop(): Unit = run("stop")
 
+    /** See [Backend.releaseOutputs]. */
+    suspend fun releaseOutputs() = backend.releaseOutputs()
+
     /** How shuffle and repeat stand ("off" | "all" | "one"): the backend goes by them when a track ends. */
     suspend fun setPlayModes(shuffle: Boolean, repeat: String): Unit = run("set_play_modes") {
         put("shuffle", shuffle)

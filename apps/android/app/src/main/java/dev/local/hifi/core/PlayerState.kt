@@ -480,6 +480,26 @@ class PlayerState(
         showNow(null)
     }
 
+    /**
+     * Something can be heard, or is about to be: a track playing (or buffering) or being
+     * started. Not when paused, finished or with nothing loaded.
+     */
+    val audible: Boolean get() = loading || advancing || (status.active && !status.paused && !status.finished)
+
+    /**
+     * The session ends with no screen to come back to (the task swiped away, see
+     * AppCore.taskRemoved): playback stops, the DAC goes back to the system at once, and the queue
+     * is emptied. Emptied, not kept: the queue lives in this process only (neither the engine nor
+     * the screens save it), and Android may end the process at any moment now; a start that finds
+     * the old queue only when the process happened to survive would be one the user can't predict.
+     */
+    suspend fun endSession() {
+        setQueue(q.replace(emptyList()).copy(index = -1))
+        showNow(null)
+        runCatching { api.stop() }
+        runCatching { api.releaseOutputs() }
+    }
+
     fun togglePause() {
         scope.launch { togglePauseNow() }
     }

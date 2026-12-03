@@ -18,11 +18,15 @@ import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.UiSettings
 import dev.local.hifi.core.Updates
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 /**
@@ -30,7 +34,7 @@ import java.io.File
  * the player with its queue. Not the activity's: the notification's keys and the phone remote
  * reach it with no screen up, and a screen opened later finds it as it was left.
  */
-class AppCore(app: App, val backend: Backend) {
+class AppCore(private val app: App, val backend: Backend) {
     /** The app's own work runs on the main thread, as the web UI's did on its one thread:
      *  state changes in one order, and commands wait off it (PlayerApi moves them to IO). */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -65,6 +69,45 @@ class AppCore(app: App, val backend: Backend) {
         launch { library.whileVisible() }
     }
 
+    /** Watches what plays after the task was swiped away (see [taskRemoved]); null otherwise. */
+    private var away: Job? = null
+
+    /**
+     * The user swiped the app away from Recents (PlaybackService.onTaskRemoved: a session is on).
+     * Nothing heard (paused, finished, nothing loaded): the session ends now. Music playing goes
+     * on, with its notification and lock-screen controls, and ends the session when it stops for
+     * good: at once when nothing is loaded any more (the queue ran out: the core drops its player
+     * 5 s after the last track), after [AWAY_PAUSE_MS] when it stays paused (from the lock
+     * screen or headphones: time enough to resume there). Opening the app again stops the watch
+     * ([screensBack]).
+     */
+    fun taskRemoved() {
+        away?.cancel()
+        away = scope.launch {
+            // (Out of sight the status is only as fresh as the last event.)
+            player.refresh()
+            if (player.audible) {
+                Log.i(App.TAG, "task removed while playing: the music goes on")
+                while (true) {
+                    snapshotFlow { player.audible }.first { !it }
+                    if (!player.status.active) break
+                    val woke = withTimeoutOrNull(AWAY_PAUSE_MS) { snapshotFlow { player.audible || !player.status.active }.first { it } }
+                    if (woke == null || !player.status.active) break
+                }
+            }
+            Log.i(App.TAG, "session ended: nothing plays and the app was swiped away")
+            away = null
+            PlaybackService.end(app)
+            player.endSession()
+        }
+    }
+
+    /** The screens are up again (MainActivity): a session goes on as the user leaves it. */
+    fun screensBack() {
+        away?.cancel()
+        away = null
+    }
+
     /** A USB device came or went: whether the app may open the picked output's DAC is asked
      *  again (the player asks Android only when the answer can have changed). */
     private fun watchUsb(app: App) {
@@ -96,6 +139,9 @@ class AppCore(app: App, val backend: Backend) {
     }
 
     private companion object {
+        /** With the app swiped away, a pause this long ends the session (see [taskRemoved]). */
+        const val AWAY_PAUSE_MS = 10 * 60 * 1000L
+
         private var settings: UiSettings? = null
 
         /** One settings file per process, whichever engine a debug build runs on. */

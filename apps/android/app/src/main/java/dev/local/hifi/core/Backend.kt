@@ -17,6 +17,14 @@ interface Backend {
 
     /** What the engine announces by itself (a new track, a device plugged in, …). */
     val events: Flow<BackendEvent>
+
+    /**
+     * Give back at once what an output keeps for a while after a playback, for the next one (a
+     * USB DAC our own driver holds for 5 s): the session ended with no screen up, and the
+     * process may be frozen or ended before that time is up. Nothing else changes; a later
+     * playback opens the output anew. The stand-in holds nothing.
+     */
+    suspend fun releaseOutputs() {}
 }
 
 /** An event from the engine: its name and its payload as JSON. */

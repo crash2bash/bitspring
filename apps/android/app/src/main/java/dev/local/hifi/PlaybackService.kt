@@ -30,6 +30,11 @@ import android.util.Log
  * own USB driver plays on a DAC, the volume keys and the system's volume panel drive its volume
  * through the session (hardwareVolume / nativeSetVolume): the DAC's own where it has one, else
  * the player's software volume.
+ *
+ * The session ends with the user's leaving, as people expect of a music player: swiping the app
+ * away from Recents while nothing is heard (paused, finished, nothing loaded) stops playback and
+ * takes the controls away ([onTaskRemoved], [AppCore.taskRemoved]); while music plays it goes on,
+ * with the controls, until it stops for good.
  */
 class PlaybackService : Service() {
   companion object {
@@ -68,7 +73,21 @@ class PlaybackService : Service() {
     private var session: MediaSession? = null
     private var metadata: MediaMetadata? = null
     private var playing = false
-    private var running = false
+    /** The service while it runs (from its start to [onDestroy]): the one whose notification
+     *  [progress] and [update] refresh. Per instance, not a flag: a session ended and a new one
+     *  started at once make a new instance before the old one's [onDestroy] has run. */
+    private var running: PlaybackService? = null
+    /**
+     * A session is on: a track was announced ([update]) and nothing has ended it since ([clear]
+     * from Rust, [end] from the app). Without one, what Rust sends that only follows a session
+     * ([progress], [hardwareVolume]) leaves the media session alone: the queue thread reads the
+     * player, then a `stop` on another thread clears the session, then the queue thread's report
+     * of what it read is posted here. Made into a session, it would bring the lock-screen
+     * controls back with nothing behind them.
+     */
+    private var live = false
+    /** [update] asked for the service and it hasn't started yet (see [onStartCommand]). */
+    private var starting = false
     private val main = Handler(Looper.getMainLooper())
     /** Streams on our own USB driver running now (usually 0 or 1; counted, so the start of
      *  one and the stop of another can come in either order). */
@@ -110,13 +129,15 @@ class PlaybackService : Service() {
       main.removeCallbacks(toLocal)
       if (percent == VOLUME_FIXED) {
         hardwareVolume = VOLUME_FIXED
-        remote(session(ctx))
+        if (live) remote(session(ctx))
       } else if (percent < 0) {
         hardwareVolume = VOLUME_NONE
         main.postDelayed(toLocal, LOCAL_AFTER_MS)
       } else {
         hardwareVolume = percent.coerceAtMost(100)
-        remote(session(ctx))
+        // (A track's stream starts before Rust announces the track: the session made then
+        // takes the volume over, see [session].)
+        if (live) remote(session(ctx))
       }
     }
 
@@ -174,10 +195,20 @@ class PlaybackService : Service() {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { b.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
       }
       metadata = b.build()
+      live = true
       session(ctx).setMetadata(metadata)
-      if (!running) {
+      if (running == null && !starting) {
         val i = Intent(ctx, PlaybackService::class.java)
-        if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+        try {
+          if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+          starting = true
+        } catch (e: IllegalStateException) {
+          // Android 12+ refuses a foreground service started from the background, unless a
+          // media key, the notification or the lock screen asked: a track started from the
+          // phone remote or the local API after the session had ended. It plays on, without
+          // the notification, rather than bring the app down.
+          Log.w("BitSpring", "playback service not started: ${e.message}")
+        }
       } else {
         notifyNow(ctx)
       }
@@ -215,6 +246,8 @@ class PlaybackService : Service() {
 
     /** Position and play state; Android runs the clock on from here by itself. */
     @JvmStatic fun progress(ctx: Context, positionMs: Long, isPlaying: Boolean) = onMain {
+      // (A report from before the session ended, see [live].)
+      if (!live) return@onMain
       playing = isPlaying
       syncWakeLock(ctx)
       val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
@@ -224,14 +257,27 @@ class PlaybackService : Service() {
         .setState(if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, positionMs, if (isPlaying) 1f else 0f, SystemClock.elapsedRealtime())
         .build()
       session(ctx).setPlaybackState(state)
-      if (running) notifyNow(ctx)
+      if (running != null) notifyNow(ctx)
     }
 
-    /** Nothing loaded: remove the notification and stop being a foreground service. */
-    @JvmStatic fun clear(ctx: Context) = onMain {
+    /** Rust: nothing loaded. Remove the notification and stop being a foreground service. */
+    @JvmStatic fun clear(ctx: Context) = onMain { teardown(ctx) }
+
+    /** The app ends the session itself (AppCore, the task swiped away), at once and whatever
+     *  Rust is doing: the core's `stop` follows, and its [clear] then finds nothing left. */
+    @JvmStatic fun end(ctx: Context) = onMain { teardown(ctx) }
+
+    /** No session any more: the media session, the notification (with the service), the wake
+     *  lock. Twice is harmless: Rust's [clear] after [end], or a `stop` with nothing loaded. */
+    private fun teardown(ctx: Context) {
+      live = false
       playing = false
       syncWakeLock(ctx)
-      ctx.stopService(Intent(ctx, PlaybackService::class.java))
+      main.removeCallbacks(toLocal)
+      // (One still starting is stopped by its onStartCommand, once it is foreground as owed.)
+      if (!starting) ctx.stopService(Intent(ctx, PlaybackService::class.java))
+      // (Said now, not in onDestroy: an update right after this must start the service anew.)
+      running = null
       session?.isActive = false
       session?.release()
       session = null
@@ -272,7 +318,7 @@ class PlaybackService : Service() {
         .addAction(if (playing) action(ctx, android.R.drawable.ic_media_pause, ctx.getString(R.string.action_pause), ACTION_TOGGLE)
                    else action(ctx, android.R.drawable.ic_media_play, ctx.getString(R.string.action_play), ACTION_TOGGLE))
         .addAction(action(ctx, android.R.drawable.ic_media_next, ctx.getString(R.string.action_next), ACTION_NEXT))
-        .setStyle(Notification.MediaStyle().setMediaSession(session(ctx).sessionToken).setShowActionsInCompactView(0, 1, 2))
+        .setStyle(Notification.MediaStyle().setMediaSession(session?.sessionToken).setShowActionsInCompactView(0, 1, 2))
         .build()
     }
   }
@@ -285,17 +331,43 @@ class PlaybackService : Service() {
       ACTION_NEXT -> nativeCommand(CMD_NEXT, 0.0)
       ACTION_PREV -> nativeCommand(CMD_PREV, 0.0)
     }
-    if (!running) {
-      running = true
+    // A start by [update] owes Android a startForeground even when the session has ended
+    // meanwhile: a service stopped before it is foreground brings the app down.
+    val owed = starting
+    starting = false
+    if ((live || owed) && running !== this) {
+      running = this
       val n = build(this)
       if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
       else startForeground(NOTIFICATION_ID, n)
     }
+    if (!live) {
+      // The session ended while the service was starting, or a key of a notification already
+      // gone was pressed (the command went to Rust: Play starts a track, whose update starts
+      // the service again). Nothing to show.
+      if (running === this) {
+        running = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+      }
+      stopSelf()
+    }
     return START_NOT_STICKY
   }
 
+  /**
+   * The user swiped the app away from Recents (or cleared them all). Called only on a running
+   * service, so only with a session on. Music that plays goes on; a session where nothing is
+   * heard ends now (AppCore decides, from the player's state, and watches what plays on).
+   */
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    Log.i("BitSpring", "task removed (playing: $playing)")
+    val app = application as App
+    if (app.isStarted) app.core.taskRemoved() else teardown(this)
+    super.onTaskRemoved(rootIntent)
+  }
+
   override fun onDestroy() {
-    running = false
+    if (running === this) running = null
     // (Normally let go already: clear() stops the service.)
     wakeLock?.let {
       if (it.isHeld) {

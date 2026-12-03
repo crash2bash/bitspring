@@ -30,4 +30,8 @@ class RustBackend : Backend {
             throw BackendError(e.json)
         }
     }
+
+    // (The core's own exit step: it drops a player, there is none after `stop`, and gives the
+    // held DAC back now. The core goes on working; nothing in it is ended.)
+    override suspend fun releaseOutputs() = withContext(Dispatchers.IO) { Native.shutdown() }
 }
