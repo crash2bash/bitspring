@@ -61,6 +61,8 @@ private struct PresetName: View {
             .font(BrandType.title)
             .foregroundStyle(Palette.on)
             .textFieldStyle(.plain)
+            // At the leading edge in every language, whatever script the name is in.
+            .multilineTextAlignment(.leading)
             .submitLabel(.done)
             .focused($focused)
             .lineLimit(1)
@@ -191,9 +193,8 @@ struct EqShared: Transferable {
 }
 #endif
 
-/// Compare, the phase, and what the EQ does now. `compact`: one line (beside the curve).
+/// Compare, the phase, and what the EQ does now.
 struct EditorModes: View {
-    var compact = false
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
@@ -205,13 +206,11 @@ struct EditorModes: View {
                 HStack(spacing: 10) { compare(eq); phasePicker(eq, phase) }
                 VStack(alignment: .leading, spacing: 8) { compare(eq); phasePicker(eq, phase) }
             }
-            if !compact {
-                Text(status(eq, phase))
-                    .font(BrandType.small)
-                    .foregroundStyle(eq.heard ? (eq.bypass ? Palette.on : Palette.mist) : Palette.mistDim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.updatesFrequently)
-            }
+            Text(status(eq, phase))
+                .font(BrandType.small)
+                .foregroundStyle(eq.heard ? (eq.bypass ? Palette.on : Palette.mist) : Palette.mistDim)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.updatesFrequently)
         }
     }
 

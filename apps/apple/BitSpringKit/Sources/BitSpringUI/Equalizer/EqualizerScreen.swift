@@ -93,32 +93,41 @@ private struct NarrowEqualizer: View {
 
     var body: some View {
         let eq = model.eq
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                PresetsHead()
-                    .padding(.horizontal, 16)
-                PresetStrip()
-                if eq.draft != nil {
-                    Group {
-                        EditorHead()
-                        EditorModes()
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    PresetsHead()
+                        .padding(.horizontal, 16)
+                    PresetStrip()
+                    if eq.draft != nil {
+                        Group {
+                            EditorHead()
+                            EditorModes()
+                        }
+                        .padding(.horizontal, 16)
+                        EqCurve(height: EqArrangement.curveHeight(width: width - 24, wide: false))
+                            .padding(.horizontal, 12)
+                        Group {
+                            EditorStrip()
+                            BandList().id("bands")
+                            IrSection().id("ir")
+                        }
+                        .padding(.horizontal, 16)
                     }
-                    .padding(.horizontal, 16)
-                    EqCurve(height: EqArrangement.curveHeight(width: width - 24, wide: false))
-                        .padding(.horizontal, 12)
-                    Group {
-                        EditorStrip()
-                        BandList()
-                        IrSection()
-                    }
-                    .padding(.horizontal, 16)
                 }
+                .padding(.vertical, 8)
+                .frame(maxWidth: 720)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.vertical, 8)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
+            .scrollDismissesKeyboard(.interactively)
+            // A part to start at (`-scrollTo bands|ir` with no sheet: screenshots).
+            .task(id: eq.draft != nil) {
+                guard eq.draft != nil, model.sheet == nil, let part = model.sheetScroll else { return }
+                try? await Task.sleep(for: .milliseconds(500))
+                proxy.scrollTo(part, anchor: .top)
+                model.sheetScroll = nil
+            }
         }
-        .scrollDismissesKeyboard(.interactively)
     }
 }
 
@@ -130,18 +139,19 @@ private struct SideEqualizer: View {
 
     var body: some View {
         let eq = model.eq
-        let curveWidth = min(size.width * 0.55, size.height * 1.9)
+        // The playing track over the tab bar takes no room from the screen's safe area: the
+        // curve stops above it.
+        let overBar: CGFloat = MiniPlayerAccessory.inTabBar && model.store.now != nil ? 60 : 0
+        let height = max(150, size.height - 16 - overBar)
+        let curveWidth = min(size.width * 0.55, height * 2.2)
         HStack(alignment: .top, spacing: 16) {
-            // (In a scroll view of its own: the bars over the screen's bottom may cover the
-            // curve's foot, which can then be brought up. Its dots hold still under a finger.)
+            // (In a scroll view of its own, should the bars over the screen's bottom still cover
+            // its foot. Its dots hold still under a finger.)
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    if eq.draft != nil {
-                        EditorModes(compact: true)
-                        EqCurve(height: max(180, size.height - 64))
-                    }
+                if eq.draft != nil {
+                    EqCurve(height: height)
+                        .padding(.vertical, 8)
                 }
-                .padding(.vertical, 4)
             }
             .scrollIndicators(.hidden)
             .frame(width: curveWidth)
@@ -151,6 +161,7 @@ private struct SideEqualizer: View {
                     PresetStrip(inset: 0)
                     if eq.draft != nil {
                         EditorHead()
+                        EditorModes()
                         EditorStrip()
                         BandList()
                         IrSection()
