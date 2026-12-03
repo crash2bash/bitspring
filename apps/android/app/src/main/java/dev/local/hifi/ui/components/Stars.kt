@@ -3,6 +3,7 @@ package dev.local.hifi.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,7 +33,7 @@ private const val STAR = "M7 1.3l1.7 3.6 3.9.5-2.9 2.7.8 3.9L7 10.1 3.5 12l.8-3.
 
 /**
  * A track's rating: five stars (Stars.svelte). A tap on star N gives N; a tap on the star that is
- * the rating already takes the stars away. Each star is a finger's width; the stars not given are
+ * the rating already takes the stars away. Each star is a finger's width (48 dp); the stars not given are
  * plainly there, in the hairline colour, the given ones porcelain. Left to right in every
  * language, as a scale is.
  */
@@ -42,12 +43,15 @@ fun Stars(value: Int, label: String, onChange: (Int) -> Unit, modifier: Modifier
     val c = LocalTokens.current.colors
     val path = remember { PathParser().parsePathString(STAR).toPath() }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Row(modifier.semantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
+        // Each star a 48 dp square, a finger's width (a 36 dp pitch left each a target too small
+        // to hit reliably), the row moved back by the extra margin so the first star stays
+        // lined up with the words above it.
+        Row(modifier.offset(x = (-6).dp).semantics { contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
             for (n in 1..5) {
                 val lit = n <= value
                 val words = if (n == value) s.t("rate.clear") else s.t("rate.give", "n" to s.num(n))
                 Box(
-                    Modifier.size(36.dp, 40.dp).clip(RoundedCornerShape(8.dp))
+                    Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
                         .toggleable(n == value, role = Role.Button) { onChange(if (n == value) 0 else n) }
                         .semantics { contentDescription = words },
                     contentAlignment = Alignment.Center,

@@ -2,6 +2,7 @@ package dev.local.hifi.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,7 +27,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
@@ -58,7 +62,16 @@ fun <T> ScrollTabs(tabs: List<Segment<T>>, selected: T, onSelect: (T) -> Unit, m
         }
     }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    Box(modifier.fillMaxWidth().height(height).then(if (glass) Modifier.glass(outer, lift = false) else Modifier.clip(outer).background(c.control))) {
+    // The tabs' own side padding gives way first (down to [TIGHTEST_PAD]) when the names are too
+    // long for the row (large text, long words), so the row scrolls only when even that is not
+    // enough: a row cut at the edge ("Pl…") is the last resort, not the first.
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val labelsWidth = remember(tabs, measurer, density) {
+        with(density) { tabs.sumOf { measurer.measure(it.label, Type.label.copy(fontWeight = FontWeight.SemiBold), maxLines = 1).size.width }.toDp() }
+    }
+    BoxWithConstraints(modifier.fillMaxWidth().height(height).then(if (glass) Modifier.glass(outer, lift = false) else Modifier.clip(outer).background(c.control))) {
+        val pad = ((maxWidth - 8.dp - labelsWidth) / (2 * tabs.size.coerceAtLeast(1))).coerceIn(TIGHTEST_PAD, 14.dp)
         LazyRow(
             state = state,
             contentPadding = PaddingValues(4.dp),
@@ -88,7 +101,7 @@ fun <T> ScrollTabs(tabs: List<Segment<T>>, selected: T, onSelect: (T) -> Unit, m
                             },
                         )
                         .selectable(on, role = Role.Tab) { onSelect(s.value) }
-                        .padding(horizontal = 14.dp),
+                        .padding(horizontal = pad),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -106,3 +119,6 @@ fun <T> ScrollTabs(tabs: List<Segment<T>>, selected: T, onSelect: (T) -> Unit, m
         }
     }
 }
+
+/** The least side padding a tab keeps before the row scrolls instead. */
+private val TIGHTEST_PAD = 7.dp

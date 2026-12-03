@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
@@ -111,12 +112,15 @@ private fun MaterialItem(tab: Tab, on: Boolean, count: Int, onTab: (Tab) -> Unit
 @Composable
 private fun GlassDock(tabs: List<Tab>, current: Tab, queueCount: Int, onTab: (Tab) -> Unit, modifier: Modifier) {
     val main = tabs.filter { it != Tab.Queue }
+    // Larger text (the system's font size) makes the dock taller with it, so the icon and its
+    // name keep their room above and below.
+    val height = 64.dp + ((LocalDensity.current.fontScale - 1f).coerceAtLeast(0f) * 30f).dp
     Row(
         modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        GlassCapsule(main, current, onTab, Modifier.weight(1f).height(64.dp), vertical = false)
-        if (Tab.Queue in tabs) QueueCircle(current == Tab.Queue, queueCount, { onTab(Tab.Queue) }, 64.dp)
+        GlassCapsule(main, current, onTab, Modifier.weight(1f).height(height), vertical = false)
+        if (Tab.Queue in tabs) QueueCircle(current == Tab.Queue, queueCount, { onTab(Tab.Queue) }, height)
     }
 }
 
@@ -150,7 +154,6 @@ private fun GlassCapsule(tabs: List<Tab>, current: Tab, onTab: (Tab) -> Unit, mo
                 val on = tab == current
                 Column(
                     Modifier.then(if (vertical) Modifier.fillMaxWidth().height(step) else Modifier.width(step).fillMaxHeight())
-                        .clip(RoundedCornerShape(27.dp))
                         .selectable(selected = on, role = Role.Tab) { onTab(tab) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
@@ -160,7 +163,10 @@ private fun GlassCapsule(tabs: List<Tab>, current: Tab, onTab: (Tab) -> Unit, mo
                 }
             }
         }
-        if (vertical) Column(Modifier.selectableGroup()) { items() } else Row(Modifier.selectableGroup()) { items() }
+        // Rounded once, as the capsule's inside: a rounded clip of each tab of its own cut into
+        // a long name's letters at its corners ("Streamin" losing the g's tail).
+        val inside = Modifier.clip(RoundedCornerShape(27.dp)).selectableGroup()
+        if (vertical) Column(inside) { items() } else Row(inside) { items() }
     }
 }
 

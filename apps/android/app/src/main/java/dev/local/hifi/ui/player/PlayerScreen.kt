@@ -48,6 +48,14 @@ import dev.local.hifi.ui.theme.LocalTokens
 import dev.local.hifi.ui.theme.Look
 import dev.local.hifi.ui.theme.Type
 import dev.local.hifi.ui.theme.glass
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import dev.local.hifi.ui.components.groupLabel
 
 /** What the player shows above the title. */
 enum class Face(val id: String) { Cover("cover"), Signal("signal"), Lyrics("lyrics") }
@@ -93,13 +101,13 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
             ),
             selected = face,
             onSelect = settings::pickFace,
-            modifier = m,
+            modifier = m.groupLabel(s.t("np.faces")),
         )
     }
     val faceContent = @Composable { m: Modifier ->
         AnimatedContent(face, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, modifier = m, label = "face") { f ->
             when (f) {
-                Face.Signal -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                Face.Signal -> Column(Modifier.fillMaxSize().fadeWhereMore(rememberScrollState())) {
                     SignalCard(readout, player.playing, player::meter, notice = player.usbNoAccess?.let { name -> { UsbNoAccessNotice(name, player::askUsbAgain) } })
                 }
                 // (The test's stand-in has no album: its initial on the slate square, no link.)
@@ -214,3 +222,22 @@ private fun TitleRow(player: PlayerState, onGoto: (LibraryGoto.Kind) -> Unit) {
         }
     }
 }
+
+/**
+ * Scrolls, and where more of it is hidden below (or above) its edge fades out: with large text
+ * the signal card is taller than its place, and a line cut in half by the title under it looked
+ * broken rather than like more to scroll to.
+ */
+private fun Modifier.fadeWhereMore(scroll: ScrollState): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val fade = 40.dp.toPx()
+            if (scroll.canScrollForward) {
+                drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - fade, endY = size.height), blendMode = BlendMode.DstIn)
+            }
+            if (scroll.canScrollBackward) {
+                drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = 0f, endY = fade), blendMode = BlendMode.DstIn)
+            }
+        }
+        .verticalScroll(scroll)

@@ -43,6 +43,7 @@ import dev.local.hifi.ui.theme.Type
 import dev.local.hifi.ui.theme.glass
 import dev.local.hifi.ui.theme.toneColor
 import dev.local.hifi.ui.theme.toneDot
+import dev.local.hifi.ui.components.groupLabel
 
 /**
  * The Signal face: the lamp, the big rate and bit numbers, the file's own format, L/R meters,
@@ -56,7 +57,7 @@ fun SignalCard(readout: Readout, playing: Boolean, meter: suspend () -> List<Dou
     val glass = tokens.look == Look.Glass
     val shape = RoundedCornerShape(tokens.shapes.card)
     val surface = if (glass) Modifier.glass(shape) else Modifier.clip(shape).background(tokens.colors.panel)
-    Column(modifier.fillMaxWidth().then(surface).padding(if (glass) PaddingValues(16.dp) else PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 18.dp))) {
+    Column(modifier.fillMaxWidth().then(surface).groupLabel(LocalStrings.current.t("display.label")).padding(if (glass) PaddingValues(16.dp) else PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 18.dp))) {
         CardHead(readout, Modifier.padding(horizontal = if (glass) 6.dp else 0.dp).padding(top = if (glass) 2.dp else 0.dp))
         if (glass) {
             Column(
@@ -141,8 +142,11 @@ private fun Meters(playing: Boolean, meter: suspend () -> List<Double>) {
 /**
  * File → Engine → DAC → Headphones: brass cables where the signal goes through untouched,
  * violet dashes where it is changed. Each node gets the width its words need on one line when
- * the row allows it; otherwise its words wrap (never inside a word unless one is wider than its
- * share, and then hyphenated), the room going to the nodes that need it most.
+ * the row allows it; otherwise its words wrap between words, the room going to the nodes that
+ * need it most. When even that leaves a node narrower than its longest word (large text, a
+ * narrow screen), the chain goes on in a second row (File → Engine →, then DAC → Headphones)
+ * rather than breaking a word: a node is never cut inside a word, unless a single word is wider
+ * than the whole row, and then it is hyphenated.
  */
 @Composable
 private fun Chain(nodes: List<Pair<String, String>>, links: List<ChainLink>, modifier: Modifier = Modifier) {
@@ -161,36 +165,55 @@ private fun Chain(nodes: List<Pair<String, String>>, links: List<ChainLink>, mod
         modifier = modifier.fillMaxWidth(),
     ) { measurables, constraints ->
         val n = nodes.size
+        if (n == 0) return@Layout layout(constraints.maxWidth, 0) {}
         val cables = measurables.drop(n).map { it.measure(Constraints()) }
         val minGap = 6.dp.roundToPx()
-        val avail = (constraints.maxWidth - cables.sumOf { it.width + 2 * minGap }).coerceAtLeast(n)
+        val rowGap = 10.dp.roundToPx()
+        val full = constraints.maxWidth
         val nodeMeasurables = measurables.take(n)
         val most = nodeMeasurables.map { it.maxIntrinsicWidth(Constraints.Infinity) }
         val least = nodeMeasurables.map { it.minIntrinsicWidth(Constraints.Infinity) }
-        val widths = when {
-            most.sum() <= avail -> most
-            least.sum() <= avail -> {
-                val spare = avail - least.sum()
-                val want = most.zip(least).map { (a, b) -> a - b }
-                val wantAll = want.sum().coerceAtLeast(1)
-                least.mapIndexed { i, l -> (l + spare.toLong() * want[i] / wantAll).toInt() }
-            }
-            else -> List(n) { avail / n }
-        }
-        val placed = nodeMeasurables.mapIndexed { i, m -> m.measure(Constraints(maxWidth = widths[i])) }
-        val height = placed.maxOf { it.height }
-        val free = constraints.maxWidth - placed.sumOf { it.width } - cables.sumOf { it.width }
-        val gap = free.toFloat() / (2 * cables.size).coerceAtLeast(1)
-        layout(constraints.maxWidth, height) {
-            var x = 0f
-            placed.forEachIndexed { i, p ->
-                p.placeRelative(x.toInt(), (height - p.height) / 2)
-                x += p.width
-                if (i < cables.size) {
-                    x += gap
-                    cables[i].placeRelative(x.toInt(), (height - cables[i].height) / 2)
-                    x += cables[i].width + gap
+        /** The room the cable after node [i] takes, when there is one. */
+        fun cableRoom(i: Int) = cables.getOrNull(i)?.let { it.width + 2 * minGap } ?: 0
+        fun fits(row: List<Int>) = row.sumOf { least[it] + cableRoom(it) } <= full
+        // As few rows as keep every word whole, the nodes shared out evenly between them.
+        val rows = (1..n).asSequence()
+            .map { count -> (0 until n).toList().chunked((n + count - 1) / count) }
+            .firstOrNull { rows -> rows.all(::fits) }
+            ?: (0 until n).map { listOf(it) }
+        val placedRows = rows.map { row ->
+            val avail = (full - row.sumOf(::cableRoom)).coerceAtLeast(row.size)
+            val widths = when {
+                row.sumOf { most[it] } <= avail -> row.map { most[it] }
+                row.sumOf { least[it] } <= avail -> {
+                    val spare = avail - row.sumOf { least[it] }
+                    val want = row.map { most[it] - least[it] }
+                    val wantAll = want.sum().coerceAtLeast(1)
+                    row.mapIndexed { k, i -> (least[i] + spare.toLong() * want[k] / wantAll).toInt() }
                 }
+                else -> List(row.size) { avail / row.size }
+            }
+            row.mapIndexed { k, i -> i to nodeMeasurables[i].measure(Constraints(maxWidth = widths[k])) }
+        }
+        val heights = placedRows.map { r -> r.maxOf { it.second.height } }
+        layout(full, heights.sum() + rowGap * (rows.size - 1)) {
+            var y = 0
+            placedRows.forEachIndexed { r, row ->
+                val height = heights[r]
+                val rowCables = row.mapNotNull { (i, _) -> cables.getOrNull(i) }
+                val free = full - row.sumOf { it.second.width } - rowCables.sumOf { it.width }
+                val gap = free.toFloat() / (2 * rowCables.size).coerceAtLeast(1)
+                var x = 0f
+                row.forEach { (i, p) ->
+                    p.placeRelative(x.toInt(), y + (height - p.height) / 2)
+                    x += p.width
+                    cables.getOrNull(i)?.let { cable ->
+                        x += gap
+                        cable.placeRelative(x.toInt(), y + (height - cable.height) / 2)
+                        x += cable.width + gap
+                    }
+                }
+                y += height + rowGap
             }
         }
     }

@@ -29,14 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +51,7 @@ import dev.local.hifi.core.TEMPLATES
 import dev.local.hifi.core.errorText
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.i18n.Strings
+import dev.local.hifi.ui.components.aboveKeyboard
 import dev.local.hifi.ui.components.ChipText
 import dev.local.hifi.ui.components.Ic
 import dev.local.hifi.ui.components.ToolChip
@@ -71,6 +65,7 @@ import dev.local.hifi.ui.theme.Look
 import dev.local.hifi.ui.theme.Type
 import dev.local.hifi.ui.theme.glass
 import dev.local.hifi.ui.theme.liveColors
+import dev.local.hifi.ui.components.groupLabel
 
 /**
  * The Equalizer tab (Equalizer.svelte, its phone layout): the presets in a row above the editor,
@@ -94,17 +89,8 @@ fun EqualizerScreen(state: EqualizerState, player: PlayerState, landscape: Boole
     val curvePoints by remember { derivedStateOf { state.draft?.curve?.size ?: 0 } }
     val empty = state.eqs?.presets?.isEmpty() == true
 
-    // The keyboard covers the bottom of the page: what is typed into must stay above it. The page
-    // ends above the player bar and the tabs, so only the part of the keyboard higher than that
-    // shrinks it.
-    val density = LocalDensity.current
-    val view = LocalView.current
-    var gap by remember { mutableIntStateOf(0) }
-    val keyboard = (WindowInsets.ime.getBottom(density) - gap).coerceAtLeast(0)
     LazyColumn(
-        modifier.fillMaxSize()
-            .onGloballyPositioned { gap = view.height - it.boundsInWindow().bottom.toInt() }
-            .padding(bottom = with(density) { keyboard.toDp() }),
+        modifier.fillMaxSize().aboveKeyboard(),
         state = list,
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
@@ -185,7 +171,7 @@ private fun PresetStrip(state: EqualizerState) {
         val i = presets.indexOfFirst { it.id == editId }
         if (i >= 0) row.animateScrollToItem(i)
     }
-    LazyRow(state = row, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+    LazyRow(state = row, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp).groupLabel(LocalStrings.current.t("eq.presets"))) {
         items(presets, key = { it.id }) { p -> PresetTile(p, p.id == editId, p.id == editId && heard) { state.choose(p.id) } }
     }
 }
@@ -242,7 +228,9 @@ private fun EmptyEditor(state: EqualizerState, modifier: Modifier) {
     Column(modifier.fillMaxWidth().padding(top = 24.dp)) {
         Text(s.t("eq.emptyTitle"), style = Type.title, color = c.on)
         Text(s.t("eq.emptyText"), style = Type.body, color = c.mist, modifier = Modifier.padding(top = 10.dp))
-        FlowRow(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 12 dp between the rows: each chip's touch area (its 36 dp grown to 48) ends where the
+        // next row's begins, rather than both being cut to 44.
+        FlowRow(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TEMPLATES.forEach { (key, make) ->
                 ToolChip(onClick = { state.create(make(s.t("eq.tpl.$key"))) }) { ChipText(s.t("eq.tpl.$key"), on = false) }
             }

@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -326,7 +329,8 @@ private fun SortHeader(nav: LibraryNav, modifier: Modifier = Modifier) {
             textAlign = align,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { sortBy(k) }.padding(vertical = 10.dp),
+            // 48 dp tall: the row of headers is a row of targets, each a finger's height.
+            modifier = modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { sortBy(k) }.heightIn(min = 48.dp).wrapContentHeight(),
         )
     }
     Row(modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -335,7 +339,7 @@ private fun SortHeader(nav: LibraryNav, modifier: Modifier = Modifier) {
         Head(TrackSort.Duration, s.t("col.duration"), Modifier.padding(start = 8.dp).width(40.dp), TextAlign.End)
         val favOn = key == TrackSort.Fav
         Box(
-            Modifier.width(44.dp).height(40.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = s.t("col.fav")) { sortBy(TrackSort.Fav) },
+            Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = s.t("col.fav")) { sortBy(TrackSort.Fav) },
             contentAlignment = Alignment.Center,
         ) {
             Ic(if (favOn) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, if (favOn) c.on else c.mist, size = 14.dp, label = s.t("col.fav"))
