@@ -74,7 +74,7 @@
   "faq.q3": "Miksi musiikkisoitin tarvitsee yksinomaisen tilan?",
   "faq.a3": "Jaetussa tilassa järjestelmän mikseri muuntaa kaiken yhteen näytetaajuuteen ja voi muuttaa signaalia. Yksinomainen tila kiertää sen: Macissa CoreAudion hog mode, Windowsissa WASAPI Exclusive, Android 14:ssä ja uudemmissa bit-perfect-lähtö USB:n kautta. Kun BitSpring pitää DAC:tä hallussaan, muut sovellukset eivät voi soittaa sen kautta.",
   "faq.q4": "Onko BitSpring todella ilmainen?",
-  "faq.a4": "On. Siinä ei ole tilausta, mainoksia, sovelluksen sisäisiä ostoja eikä tiliä, eikä sovellus kerää mitään. Se on avointa lähdekoodia MIT-lisenssillä; koodi on GitHubissa.",
+  "faq.a4": "On. Siinä ei ole tilausta, mainoksia, sovelluksen sisäisiä ostoja eikä tiliä, eikä sovellus kerää mitään. Se on avointa lähdekoodia GPLv3-lisenssillä; koodi on GitHubissa.",
   "faq.q5": "Toimiiko se Androidilla?",
   "faq.a5": "Toimii, Android 9:ssä ja uudemmissa (64-bittinen). Lataa APK lataussivulta. USB-DAC:n kanssa Android 14:ssä tai uudemmassa toisto on bit-perfect. Vanhemmat Android-versiot ohjaavat kaiken äänen ensin järjestelmän mikserin läpi.",
   "faq.q6": "Voinko korjata kuulokkeideni ääntä taajuuskorjaimella?",

@@ -74,7 +74,7 @@
   "faq.q3": "Miért van szüksége egy zenelejátszónak exkluzív módra?",
   "faq.a3": "Megosztott módban a rendszerkeverő mindent egyetlen mintavételi frekvenciára alakít, és megváltoztathatja a jelet. Az exkluzív mód megkerüli: Macen a CoreAudio hog mode, Windowson a WASAPI Exclusive, Android 14-en és újabbon a bit-perfect USB-kimenet. Amíg a BitSpring foglalja a DAC-ot, más alkalmazások nem tudnak rajta keresztül lejátszani.",
   "faq.q4": "Tényleg ingyenes a BitSpring?",
-  "faq.a4": "Igen. Nincs előfizetés, reklám, alkalmazáson belüli vásárlás és fiók, és az alkalmazás semmit sem gyűjt. Nyílt forráskódú, MIT-licenc alatt; a kód a GitHubon van.",
+  "faq.a4": "Igen. Nincs előfizetés, reklám, alkalmazáson belüli vásárlás és fiók, és az alkalmazás semmit sem gyűjt. Nyílt forráskódú, GPLv3-licenc alatt; a kód a GitHubon van.",
   "faq.q5": "Működik Androidon?",
   "faq.a5": "Igen, Android 9-en és újabbon (64 bites). Az APK-t a letöltési oldalon találod. USB-s DAC-kal Android 14-en vagy újabbon a lejátszás bit-perfect. A régebbi Android-verziók minden hangot előbb a rendszerkeverőn vezetnek át.",
   "faq.q6": "Korrigálhatom a fejhallgatómat hangszínszabályzóval?",

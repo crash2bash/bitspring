@@ -74,7 +74,7 @@
   "faq.q3": "Müzik çalar neden özel moda ihtiyaç duyar?",
   "faq.a3": "Paylaşılan modda sistem mikseri her şeyi tek bir örnekleme hızına dönüştürür ve sinyali değiştirebilir. Özel mod mikseri atlar: Mac'te CoreAudio hog modu, Windows'ta WASAPI Exclusive, Android 14 ve sonrasında bit-perfect USB çıkışı. BitSpring DAC'ı kullanırken diğer uygulamalar onun üzerinden ses çalamaz.",
   "faq.q4": "BitSpring gerçekten ücretsiz mi?",
-  "faq.a4": "Evet. Abonelik, reklam, uygulama içi satın alma ve hesap yok; uygulama da hiçbir şey toplamaz. MIT lisansıyla açık kaynaklıdır; kodu GitHub'da.",
+  "faq.a4": "Evet. Abonelik, reklam, uygulama içi satın alma ve hesap yok; uygulama da hiçbir şey toplamaz. GPLv3 lisansıyla açık kaynaklıdır; kodu GitHub'da.",
   "faq.q5": "Android'de çalışıyor mu?",
   "faq.a5": "Evet, Android 9 ve sonrasında (64 bit). APK'yı indirme sayfasından al. Android 14 veya sonrasında USB DAC ile çalma bit-perfect olur. Daha eski Android sürümleri tüm sesi önce sistem mikserinden geçirir.",
   "faq.q6": "Kulaklığımı ekolayzırla düzeltebilir miyim?",

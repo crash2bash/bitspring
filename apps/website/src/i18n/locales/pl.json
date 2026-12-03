@@ -74,7 +74,7 @@
   "faq.q3": "Po co odtwarzaczowi muzyki tryb wyłączny?",
   "faq.a3": "W trybie współdzielonym systemowy mikser sprowadza wszystko do jednej częstotliwości próbkowania i może zmienić sygnał. Tryb wyłączny go omija: hog mode CoreAudio na Macu, WASAPI Exclusive na Windows, wyjście bit-perfect przez USB na Androidzie 14 i nowszym. Dopóki BitSpring trzyma DAC, inne aplikacje nie mogą przez niego grać.",
   "faq.q4": "Czy BitSpring jest naprawdę darmowy?",
-  "faq.a4": "Tak. Nie ma subskrypcji, reklam, zakupów w aplikacji ani konta, a aplikacja niczego nie zbiera. To open source na licencji MIT; kod jest na GitHubie.",
+  "faq.a4": "Tak. Nie ma subskrypcji, reklam, zakupów w aplikacji ani konta, a aplikacja niczego nie zbiera. To open source na licencji GPLv3; kod jest na GitHubie.",
   "faq.q5": "Czy działa na Androidzie?",
   "faq.a5": "Tak, na Androidzie 9 i nowszym (64-bitowym). Plik APK pobierzesz ze strony pobierania. Z przetwornikiem DAC na USB na Androidzie 14 lub nowszym odtwarzanie jest bit-perfect. Starsze wersje Androida najpierw przepuszczają cały dźwięk przez systemowy mikser.",
   "faq.q6": "Czy mogę skorygować słuchawki korektorem?",
