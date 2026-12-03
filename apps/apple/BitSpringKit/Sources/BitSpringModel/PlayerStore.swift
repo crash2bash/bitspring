@@ -985,10 +985,13 @@ public final class PlayerStore {
         followSignal()
     }
 
-    /// The track restarted with a step's settings: show its new signal path.
+    /// The track restarted with a step's settings: show its new signal path. (Unless newer
+    /// processing answered while this was on its way: its signal is the newer one. At start-up
+    /// the settings sent right after the step used to lose to this answer, when it came last.)
     private func followSignal() {
+        let seq = signalSeq
         Task {
-            guard let n = (try? await api.nowPlaying()) ?? nil, var cur = now, !testing, n.path == cur.path else { return }
+            guard let n = (try? await api.nowPlaying()) ?? nil, seq == signalSeq, var cur = now, !testing, n.path == cur.path else { return }
             cur.signal = n.signal
             now = cur
         }
