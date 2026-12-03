@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.player
 
+import androidx.compose.ui.graphics.graphicsLayer
 import dev.local.hifi.ui.components.CountCompositions
 import android.os.SystemClock
 import androidx.compose.animation.core.animateFloatAsState
@@ -114,7 +115,8 @@ fun SeekBar(
     val canSeek = enabled && duration > 0
     Column(modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.5f)) {
         Canvas(
-            Modifier.fillMaxWidth().height(if (glass) 22.dp else 28.dp)
+            // A layer of its own: the bar is drawn again up to every frame, and only it need be.
+            Modifier.graphicsLayer().fillMaxWidth().height(if (glass) 22.dp else 28.dp)
                 // The D-pad (a TV remote): left and right move by [KEY_STEP_S] as the bar is
                 // drawn (mirrored right to left), up and down leave it.
                 .onKeyEvent { e ->

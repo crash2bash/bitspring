@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.player
 
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -91,7 +92,9 @@ fun LevelMeters(playing: Boolean, meter: suspend () -> List<Double>, modifier: M
     }
     // A level meter reads left to right in every language, like a scale.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // A layer of their own, with no glass in it: 25 redraws a second (and the figures beside
+        // them) leave the signal card and its blurred pane as they were drawn.
+        Column(modifier.graphicsLayer(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MeterRow("L", 0, ballistics, frame)
             MeterRow("R", 1, ballistics, frame)
         }

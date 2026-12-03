@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.shell
 
+import androidx.compose.ui.graphics.graphicsLayer
 import dev.local.hifi.ui.components.CountCompositions
 import android.os.SystemClock
 import androidx.annotation.DrawableRes
@@ -119,7 +120,8 @@ fun MiniPlayer(player: PlayerState, onOpen: () -> Unit, onGoto: (LibraryGoto.Kin
                 }
             }
         }
-        Canvas(Modifier.fillMaxWidth().height(2.dp).align(Alignment.BottomCenter).padding(horizontal = 18.dp)) {
+        // A layer of its own: its few redraws a second leave the glass pane (and its blur) as drawn.
+        Canvas(Modifier.graphicsLayer().fillMaxWidth().height(2.dp).align(Alignment.BottomCenter).padding(horizontal = 18.dp)) {
             val d = player.status.duration
             val f = if (d > 0) (player.positionAt(clock) / d).toFloat().coerceIn(0f, 1f) else 0f
             drawLine(c.track, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), size.height, StrokeCap.Round)
