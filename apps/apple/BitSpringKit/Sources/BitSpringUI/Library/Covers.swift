@@ -97,6 +97,9 @@ struct AlbumCover: View {
     /// The grid's small copy (tiles), or the whole picture (the album's page).
     var small = true
     var corner: CGFloat = 14
+    /// What VoiceOver calls it ("Cover of …", the web UI's alt text) where it stands on its own
+    /// (the album's page); elsewhere it is the row's or the tile's picture, not read.
+    var label: String?
     @Environment(AppModel.self) private var model
     @Environment(\.displayScale) private var scale
     @State private var loaded: CGImage?
@@ -123,7 +126,10 @@ struct AlbumCover: View {
         }
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label ?? "")
+        .accessibilityAddTraits(.isImage)
+        .accessibilityHidden(label == nil)
         .task(id: album.hasCover ? key : "") {
             guard album.hasCover, image == nil else { return }
             let got = await model.covers.load(album.id, small: small, pixels: px)

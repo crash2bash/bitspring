@@ -222,6 +222,19 @@ struct PlaylistPicker: View {
                 Section {
                     if playlists.pickNaming {
                         HStack(spacing: 10) {
+                            // Back to the playlists (none to go back to: naming is all there is).
+                            if !(playlists.pickLists?.isEmpty ?? true) {
+                                Button { playlists.pickNaming = false } label: {
+                                    Image(systemName: "chevron.backward")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(Palette.on)
+                                        .frame(width: 36, height: 36)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help(s.t("lib.back"))
+                                .accessibilityLabel(s.t("lib.back"))
+                            }
                             TextField(s.t("pl.name"), text: $playlists.pickName)
                                 .font(BrandType.bodyLarge)
                                 .textFieldStyle(.roundedBorder)

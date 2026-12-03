@@ -72,7 +72,7 @@ private struct LibraryDestination: View {
                 } else {
                     Color.clear
                 }
-            case .artist, .genre:
+            case .artist, .genre, .all:
                 LibraryPage(route: route)
             case .playlist:
                 PlaylistPage(filter: "")
@@ -94,7 +94,7 @@ private struct LibraryDestination: View {
     /// An artist's or a genre's page.
     private var grouped: Bool {
         switch route {
-        case .artist, .genre: true
+        case .artist, .genre, .all: true
         case .album, .playlist: false
         }
     }
@@ -103,6 +103,7 @@ private struct LibraryDestination: View {
         switch route {
         case .artist(let name): s.artistLabel(name)
         case .genre(let name): s.groupLabel(name)
+        case .all(let byGenre): s.t(byGenre ? "lib.allGenres" : "lib.allArtists")
         case .album, .playlist: ""
         }
     }
@@ -201,7 +202,7 @@ private struct LibraryLists: View {
         ScrollViewReader { proxy in
             Group {
                 switch route {
-                case .artist, .genre:
+                case .artist, .genre, .all:
                     AlbumGrid(albums: library.albums(of: route!), bar: false)
                 case .album, .playlist, nil:
                     switch library.view {

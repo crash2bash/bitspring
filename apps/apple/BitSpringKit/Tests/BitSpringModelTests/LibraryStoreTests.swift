@@ -193,6 +193,9 @@ func makeLibrary(_ scene: DemoScene = .none, settings: UiSettings = UiSettings(v
         #expect(store.genreGroups.last?.name == noGenre)
         #expect(store.genreGroups.last?.albums.map(\.title) == ["Basement Demos"])
         #expect(store.albums(of: .genre("Jazz")).count == 4)
+        // "All artists", "All genres": every album the lists show.
+        #expect(store.albums(of: .all(byGenre: false)).map(\.id) == store.shelf.map(\.id))
+        #expect(store.albums(of: .all(byGenre: true)).count == store.albums.count)
         // An artist's page from anywhere.
         store.showArtist("Ada Kerr")
         #expect(store.view == .artists)

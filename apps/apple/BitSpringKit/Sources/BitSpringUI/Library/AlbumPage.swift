@@ -77,7 +77,7 @@ private struct AlbumHead: View {
         let library = model.library
         let favorite = library.marks.isAlbumFavorite(album.id)
         VStack(spacing: 14) {
-            AlbumCover(album: album, side: cover, small: false, corner: cover > 200 ? 20 : 14)
+            AlbumCover(album: album, side: cover, small: false, corner: cover > 200 ? 20 : 14, label: s.t("common.cover", ["album": album.title]))
             .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
             .frame(maxWidth: .infinity)
             .padding(.bottom, 4)

@@ -25,10 +25,12 @@ struct GroupList: View {
                         .listRowSeparator(.hidden)
                 }
             } else if byGenre {
+                AllRow(byGenre: true)
                 ForEach(groups) { group in
                     GroupRow(group: group, route: .genre(group.name))
                 }
             } else {
+                AllRow(byGenre: false)
                 ForEach(library.artistSections) { section in
                     Section {
                         ForEach(section.groups) { group in
@@ -87,6 +89,40 @@ private struct IndexShown: ViewModifier {
         #else
         content
         #endif
+    }
+}
+
+/// "All artists", "All genres" (the first entry of Library.svelte's index): every album the
+/// lists show, and how many.
+private struct AllRow: View {
+    let byGenre: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let count = model.library.shelf.count
+        NavigationLink(value: LibraryRoute.all(byGenre: byGenre)) {
+            HStack(spacing: 12) {
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(size: 17))
+                    .foregroundStyle(Palette.mist)
+                    .frame(width: 40, height: 40)
+                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text(s.t(byGenre ? "lib.allGenres" : "lib.allArtists"))
+                    .font(BrandType.bodyLarge)
+                    .foregroundStyle(Palette.on)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(s.num(count))
+                    .font(BrandType.figures)
+                    .foregroundStyle(Palette.mistDim)
+            }
+            .frame(minHeight: 48)
+        }
+        .listRowBackground(Color.clear)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(s.t(byGenre ? "lib.allGenres" : "lib.allArtists"))
+        .accessibilityValue(s.tn("lib.nAlbums", Double(count)))
     }
 }
 

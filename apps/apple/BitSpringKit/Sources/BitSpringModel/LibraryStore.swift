@@ -6,6 +6,9 @@ import Observation
 public enum LibraryRoute: Hashable, Sendable {
     case artist(String)
     case genre(String)
+    /// "All artists" or "All genres" (Library.svelte's first entry of the index): every album the
+    /// lists show, the search and the filters applied.
+    case all(byGenre: Bool)
     case album(String)
     /// A playlist's page (its id): pushed over the playlists where there is no room beside them.
     case playlist(String)
@@ -271,7 +274,7 @@ public final class LibraryStore {
             case .artist(let name): next.albums.contains { $0.artist == name }
             case .genre(let name): next.albums.contains { ($0.genre ?? noGenre) == name }
             case .album(let id): next.albumById[id] != nil
-            case .playlist: true
+            case .all, .playlist: true
             }
         }
         favTracksIn = BitSpringModel.favTracksIn(marks.snapshot.favTracks, albumOfPath: next.albumOfPath)
@@ -427,6 +430,7 @@ public final class LibraryStore {
         switch route {
         case .artist(let name): artistGroups.first { $0.name == name }?.albums ?? []
         case .genre(let name): genreGroups.first { $0.name == name }?.albums ?? []
+        case .all: shelf
         case .album, .playlist: []
         }
     }
