@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.27.0",
+    "name": "BitSpring 0.27.0 for Android",
+    "date": "2026-12-03T14:10:35Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.27.0",
+    "notes": "- The Android player now uses Jetpack Compose. Choose Material or Glass in Settings. System Back returns from an album to the same place in your library.\n- BitSpring remembers the queue, track and position between sessions. Press Play to resume. After the last track, Play starts it again, including from the lock screen or notification.\n- Your library, playlists, favourites, equalizer presets and settings carry over when you install over the previous GitHub APK. Android interface strings are available in 24 languages.\n- Qobuz and TIDAL display album art and let you retry a failed search. Signal shows the source bit depth of ALAC tracks. The output picker lets you request USB DAC access again.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.26.1",
     "name": "BitSpring 0.26.1",
     "date": "2026-12-02T18:50:53Z",
