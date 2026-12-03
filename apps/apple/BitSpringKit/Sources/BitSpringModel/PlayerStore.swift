@@ -43,6 +43,10 @@ public final class PlayerStore {
     /// The channel test plays (the output sheet's "Check left and right channels"): `now` is the
     /// test, not a track; the keys that move through the queue wait for it to end.
     public private(set) var testing = false
+    /// A blind test has the player (``AbxStore``): nothing is shown as playing, the queue stands
+    /// still, and what comes from outside (the system's media keys, the phone remote) only
+    /// pauses, resumes or seeks the test's sound.
+    public private(set) var inBlindTest = false
 
     // MARK: The queue
 
@@ -97,7 +101,7 @@ public final class PlayerStore {
     public var playing: Bool { status.active && !status.paused }
 
     /// The playing track can carry the listener's heart (a file, not a streaming track).
-    public var canMark: Bool { !testing && markable(now?.path) }
+    public var canMark: Bool { !testing && !inBlindTest && markable(now?.path) }
     public var isFavorite: Bool { canMark && marks.isFavorite(now!.path) }
 
     /// The track's length as the screens show it: the core's while it plays, else the track's own.
@@ -1040,6 +1044,27 @@ public final class PlayerStore {
         }
     }
 
+    // MARK: The blind test
+
+    /// What a blind test would interrupt: the queue's track playing (or paused) now, and where.
+    public func interruption() -> Interrupted? {
+        let i = q.index
+        guard status.active, !status.finished, !testing, q.paths.indices.contains(i) else { return nil }
+        return Interrupted(path: q.paths[i], index: i, position: position(), paused: status.paused)
+    }
+
+    /// A blind test takes the player (`true`) or gives it back.
+    public func handOver(_ on: Bool) {
+        inBlindTest = on
+        pollNow()
+    }
+
+    /// Play on what a blind test interrupted, from where it was, paused if it was.
+    @discardableResult
+    public func resume(_ was: Interrupted) -> Task<Void, Never> {
+        Task { await playIndexNow(was.index, startAt: was.position, paused: was.paused) }
+    }
+
     /// The app couldn't hand the core what was picked for processing (a picked impulse
     /// response it couldn't copy): said as a refusal of the core's is.
     public func failedToApply(_ message: String) {
@@ -1134,6 +1159,19 @@ public final class PlayerStore {
     private func onRemote(_ c: RemoteCommand) async {
         // Out of sight the status is as old as the last look at it: look now.
         if !visible { try? await catchUp() }
+        // The test's sound only pauses, resumes and seeks: a track started from outside would
+        // take the player from it.
+        if inBlindTest {
+            switch c.kind {
+            case "toggle": try? await api.setPaused(!status.paused)
+            case "resume": try? await api.setPaused(false)
+            case "pause", "stop": try? await api.setPaused(true)
+            case "seek": if let secs = c.secs { try? await api.seek(secs) }
+            default: break
+            }
+            pollNow()
+            return
+        }
         switch c.kind {
         case "toggle": await togglePauseNow()
         // (The API's own: play and pause that say which, and stop.)

@@ -107,6 +107,17 @@ public final class LibraryStore {
     /// A folder change the core refused, worded by the screen.
     public private(set) var error: EngineError?
 
+    // MARK: Dynamics
+
+    /// What was measured of each track's dynamics (DR, loudness range), by path: by the quality
+    /// check and by levelling's measurement, fetched only when the core says something new was
+    /// measured (`dynamics` with the `rev` last seen, as Library.svelte asks).
+    public private(set) var dynamics: [String: Dynamics] = [:]
+    /// The albums measured whole, by id: their DR and loudness range.
+    public private(set) var albumDynamics: [String: Dynamics] = [:]
+    /// Some track has its DR: the figure shows on the rows and the DR order is offered.
+    public private(set) var anyDynamics = false
+
     // MARK: Where the screens are
 
     /// The pages pushed over the section's list (an artist's albums, a genre's).
@@ -168,6 +179,8 @@ public final class LibraryStore {
     }
 
     @ObservationIgnored private var revision: Int64 = -1
+    @ObservationIgnored private var dynamicsRev: Int64?
+    @ObservationIgnored private var ticks = 0
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var busy = false
     @ObservationIgnored private var again = false
@@ -220,6 +233,13 @@ public final class LibraryStore {
     public func refresh() async throws {
         let s = try await api.libraryStatus()
         status = s
+        // (Albums may have regrouped: their figures are worked out again.)
+        if s.revision != revision { dynamicsRev = nil }
+        // What was measured meanwhile (a background measurement stores a track every moment or
+        // so): every few looks while a scan runs, else at every look; only fetched when
+        // something changed.
+        if s.scanning == nil || ticks % 4 == 0 || dynamicsRev == nil { await loadDynamics() }
+        ticks += 1
         guard s.revision != revision else {
             applyGoto()
             return
@@ -262,6 +282,20 @@ public final class LibraryStore {
     @concurrent
     nonisolated private static func makeIndex(albums: [Album], tracks: [LibTrack], order: TextOrder, unknownLabel: String) async -> LibraryIndex {
         LibraryIndex(albums: albums, tracks: tracks, order: order, unknownLabel: unknownLabel)
+    }
+
+    /// Fetch the dynamics again if anything new was measured (after a quality check too).
+    public func loadDynamics() async {
+        // (A core without the command: the figures simply stay away.)
+        guard let d = try? await api.dynamics(dynamicsRev) else { return }
+        dynamicsRev = d.rev
+        guard let tracks = d.tracks else { return }
+        dynamics = tracks
+        albumDynamics = d.albums ?? [:]
+        anyDynamics = tracks.values.contains { $0.dr != nil }
+        if trackSort == .dr {
+            if view == .tracks { computeTracks() } else { tracksStale = true }
+        }
     }
 
     // MARK: Working out the lists
@@ -307,8 +341,9 @@ public final class LibraryStore {
         tracksJob?.cancel()
         tracksStale = false
         let (index, filter, sort, ascending, marks) = (index, filter, trackSort, trackAscending, marks.snapshot)
+        let dr = sort == .dr ? dynamics.compactMapValues(\.dr) : [:]
         tracksJob = Task {
-            guard let out = await Self.trackList(index, filter, sort, ascending, marks), !Task.isCancelled else { return }
+            guard let out = await Self.trackList(index, filter, sort, ascending, marks, dr), !Task.isCancelled else { return }
             shownTracks = out
             tracksReady = true
         }
@@ -334,10 +369,10 @@ public final class LibraryStore {
     }
 
     @concurrent
-    nonisolated private static func trackList(_ index: LibraryIndex, _ filter: LibFilter, _ sort: TrackSort, _ ascending: Bool, _ marks: MarkSnapshot) async -> [LibTrack]? {
+    nonisolated private static func trackList(_ index: LibraryIndex, _ filter: LibFilter, _ sort: TrackSort, _ ascending: Bool, _ marks: MarkSnapshot, _ dr: [String: Double]) async -> [LibTrack]? {
         let rows = visibleTracks(index, filter, marks: marks)
         guard !Task.isCancelled else { return nil }
-        return BitSpringModel.sortTracks(rows, sort, ascending: ascending, marks: marks).map(\.track)
+        return BitSpringModel.sortTracks(rows, sort, ascending: ascending, marks: marks, dr: dr).map(\.track)
     }
 
     /// The track list's order, picked: the same again turns it round (TrackTable's headers).

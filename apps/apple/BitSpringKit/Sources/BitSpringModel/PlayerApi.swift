@@ -138,6 +138,66 @@ public struct PlayerApi: Sendable {
     /// Write what was measured into the library files' tags (ReplayGain), or stop doing so.
     public func loudnessWriteTags(_ start: Bool) async throws { try await backend.call("loudness_write_tags", ["start": start]) }
 
+    private struct Rev: Encodable {
+        let rev: Int64?
+    }
+
+    /// The dynamics measured so far (DR, loudness range) by track and by album; nothing in them
+    /// when nothing changed since `rev` (nil: everything).
+    public func dynamics(_ rev: Int64?) async throws -> DynamicsUpdate { try await backend.call("dynamics", Rev(rev: rev)) }
+
+    // MARK: The quality check and the rip check
+
+    /// What is known already of `paths` (nil where a file hasn't been checked, or changed).
+    public func qualityCached(_ paths: [String]) async throws -> [QualityReport?] {
+        try await backend.call("quality_cached", ["paths": paths])
+    }
+
+    /// Check one track (the whole file is decoded: seconds); the same pass measures its dynamics.
+    public func qualityCheck(_ path: String) async throws -> QualityReport {
+        try await backend.call("quality_check", ["path": path])
+    }
+
+    /// An earlier rip check of the album whose tracks are `paths` (in disc order), if its files
+    /// are as they were.
+    public func ripCached(_ paths: [String]) async throws -> RipResult? {
+        try await backend.call("rip_cached", ["paths": paths])
+    }
+
+    /// (done, total) tracks read by the rip check that runs now; nil: none runs.
+    public func ripProgress() async throws -> [Int]? { try await backend.call("rip_progress") }
+
+    /// Read the album, then ask the CUETools Database once (the one thing that goes online).
+    public func ripCheck(_ paths: [String]) async throws -> RipResult {
+        try await backend.call("rip_check", ["paths": paths])
+    }
+
+    // MARK: The blind test
+
+    private struct AbxStart: Encodable {
+        let kind: String
+        let a: String
+        let b: String?
+        let deviceUid: String
+        let exclusive: Bool
+        let trials: Int
+    }
+
+    /// Prepare a test on output `deviceUid` (seconds: both are decoded whole) and play A.
+    public func abxStart(_ kind: AbxRequest.Kind, a: String, b: String?, deviceUid: String, exclusive: Bool, trials: Int) async throws -> AbxInfo {
+        try await backend.call("abx_start", AbxStart(kind: kind.rawValue, a: a, b: b, deviceUid: deviceUid, exclusive: exclusive, trials: trials))
+    }
+
+    public func abxListen(_ which: AbxWhich) async throws { try await backend.call("abx_listen", ["which": which.rawValue]) }
+
+    /// How many trials (before the first answer only): answers the count that holds.
+    public func abxSetTrials(_ n: Int) async throws -> Int { try await backend.call("abx_set_trials", ["trials": n]) }
+
+    public func abxAnswer(isA: Bool) async throws -> AbxProgress { try await backend.call("abx_answer", ["isA": isA]) }
+    public func abxAgain() async throws { try await backend.call("abx_again") }
+    /// The test's sound stops; the prepared tracks are let go.
+    public func abxStop() async throws { try await backend.call("abx_stop") }
+
     // MARK: The equalizer
 
     public func eqState() async throws -> EqState { try await backend.call("eq_state") }

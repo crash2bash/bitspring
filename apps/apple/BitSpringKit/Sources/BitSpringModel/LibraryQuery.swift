@@ -15,10 +15,10 @@ public enum AlbumSort: String, CaseIterable, Sendable {
     case artist, title, year, added
 }
 
-/// The track list's orders (`lib.trackSort`): TrackTable's columns. (The web UI's "dr" comes
-/// with the loudness measurements' stage.)
+/// The track list's orders (`lib.trackSort`): TrackTable's columns. (`dr` is offered once
+/// something has been measured: the column shows only then.)
 public enum TrackSort: String, CaseIterable, Sendable {
-    case number, title, artist, album, year, duration, format, rating, fav
+    case number, title, artist, album, year, duration, format, dr, rating, fav
 
     /// The column's name (`col.*`).
     public var labelKey: String { "col.\(rawValue)" }
@@ -290,8 +290,9 @@ public func visibleTracks(_ index: LibraryIndex, _ filter: LibFilter, marks: Mar
 }
 
 /// TrackTable's order: by `key`, ascending or not; tracks with nothing in a text column
-/// (untagged) last whichever way; ties in album order (album, disc, number, file).
-public func sortTracks(_ rows: [LibraryIndex.TrackRow], _ key: TrackSort, ascending: Bool, marks: MarkSnapshot) -> [LibraryIndex.TrackRow] {
+/// (untagged, or not measured for `dr`) last whichever way; ties in album order (album, disc,
+/// number, file). `dr`: each measured track's DR figure, by path.
+public func sortTracks(_ rows: [LibraryIndex.TrackRow], _ key: TrackSort, ascending: Bool, marks: MarkSnapshot, dr: [String: Double] = [:]) -> [LibraryIndex.TrackRow] {
     let dir = ascending ? 1 : -1
     let by: (LibraryIndex.TrackRow, LibraryIndex.TrackRow) -> Int = switch key {
     case .number: { a, b in cmp(a.track.trackNumber ?? 999, b.track.trackNumber ?? 999) }
@@ -307,6 +308,7 @@ public func sortTracks(_ rows: [LibraryIndex.TrackRow], _ key: TrackSort, ascend
             let c = cmp(a.track.bits ?? 0, b.track.bits ?? 0)
             return c != 0 ? c : cmp(a.track.sampleRate, b.track.sampleRate)
         }
+    case .dr: { a, b in cmp(dr[a.track.path] ?? 0, dr[b.track.path] ?? 0) }
     case .rating: { a, b in cmp(marks.rating(a.track.path), marks.rating(b.track.path)) }
     // (Favourites together, then in album order.)
     case .fav: { _, _ in 0 }
@@ -316,6 +318,7 @@ public func sortTracks(_ rows: [LibraryIndex.TrackRow], _ key: TrackSort, ascend
     case .artist: { !$0.artistOf.isEmpty }
     case .album: { !($0.track.album ?? "").isEmpty }
     case .year: { !($0.track.year ?? "").isEmpty }
+    case .dr: { dr[$0.track.path] != nil }
     case .rating: { marks.rating($0.track.path) != 0 }
     case .fav: { marks.favTracks.contains($0.track.path) }
     default: nil
