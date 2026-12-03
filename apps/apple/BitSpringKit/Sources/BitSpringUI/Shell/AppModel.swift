@@ -115,7 +115,7 @@ public final class AppModel {
 
     /// The app on the stand-in core, in `scene`, with settings in memory only (`-demo`, previews).
     public static func demo(_ scene: DemoScene, settings: [String: JSONValue] = [:], version: String = "0.0.0", platform: Platform = .current) -> AppModel {
-        AppModel(
+        let model = AppModel(
             backend: FakeBackend(scene: scene, platform: platform),
             // The scene's processing, under what the caller gave.
             settings: UiSettings(values: settings.merging(scene.uiSettings(platform: platform)) { given, _ in given }),
@@ -124,6 +124,9 @@ public final class AppModel {
             demo: scene,
             platform: platform
         )
+        // The remote as just switched on in Settings: its code shown large there.
+        if scene == .remote { model.settingsStore.remoteFresh = true }
+        return model
     }
 
     /// The UI language: the one picked in Settings (`language`), else the system's for this app.

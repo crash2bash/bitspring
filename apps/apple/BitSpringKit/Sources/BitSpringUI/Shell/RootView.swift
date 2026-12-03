@@ -139,15 +139,18 @@ struct TabChrome: ViewModifier {
         content
             .toolbar { HeaderItems() }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 8) {
-                    Notices()
+                if tab != .player, !MiniPlayerAccessory.inTabBar, model.store.now != nil {
+                    MiniPlayer(placement: .inset)
                         .padding(.horizontal, 12)
-                    if tab != .player, !MiniPlayerAccessory.inTabBar, model.store.now != nil {
-                        MiniPlayer(placement: .inset)
-                            .padding(.horizontal, 12)
-                    }
+                        .padding(.bottom, 8)
                 }
-                .padding(.bottom, 8)
+            }
+            // Over the screen's bottom, as the web UI's notices float: the screen keeps its
+            // arrangement (a notice taking room from the player would make it wide and short).
+            .overlay(alignment: .bottom) {
+                Notices()
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
             }
             .background { Backdrop(picture: model.ambient, signal: model.store.signal) }
     }

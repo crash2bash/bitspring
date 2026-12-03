@@ -281,6 +281,7 @@ private struct LanguageList: View {
             }
         }
         .scrollContentBackground(.hidden)
+        .background(Palette.sheet)
         .navigationTitle(s.t("settings.language"))
     }
 }
@@ -343,6 +344,7 @@ private struct LicencesPage: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .background(Palette.sheet)
         .navigationTitle(s.t("native.licences"))
     }
 }
