@@ -72,6 +72,49 @@ public enum DemoScene: String, CaseIterable, Sendable {
     case tags
     /// The tag editor for one track.
     case tagsOne = "tagsone"
+    /// The quality check: "Polar Night Suite" open, checked (upsampled), the library measured.
+    case quality
+    /// One track's quality report open: a genuine hi-res file.
+    case qualityGenuine = "qgenuine"
+    /// An upsampled one: the wall at the CD's limit.
+    case qualityUpsampled = "qupsampled"
+    /// A lossless file made from an MP3: the wall at 16 kHz, clipping.
+    case qualityLossy = "qlossy"
+    /// One that can't be told: the highs fading gradually low.
+    case qualityUnclear = "qunclear"
+    /// An album's check under way ("Small Hours"): its progress.
+    case checking
+    /// The track list by DR, the whole library measured.
+    case dynamics
+    /// The rip check found one track of "Late Night Sessions" differing.
+    case rip
+    /// A rip verified, another pressing ("ليالي القاهرة").
+    case ripVerified = "ripverified"
+    /// A disc the database doesn't know yet ("The Long Corridors"): offered again.
+    case ripUnknown = "ripunknown"
+    /// "Verify the rip" pressed: the question before going online.
+    case ripAsk = "ripask"
+    /// A rip check reading the album.
+    case ripping
+    /// A rip check that couldn't reach the database.
+    case ripOffline = "ripoffline"
+    /// The blind test of the equalizer playing, its first trial (the trial count to choose).
+    case abx
+    /// The long filter against the standard one, a few trials in.
+    case abxFilters = "abxfilters"
+    /// A blind test's result: a difference heard.
+    case abxResult = "abxresult"
+    /// A blind test being prepared.
+    case abxPreparing = "abxprep"
+    /// Two sides that are the same audio.
+    case abxSame = "abxsame"
+    /// Two files of the same music (the Mac's "Blind test against another file").
+    case abxFiles = "abxfiles"
+
+    /// The quality check's and the rip check's scenes, in the Library.
+    public static let checkScenes: [DemoScene] = [.quality, .qualityGenuine, .qualityUpsampled, .qualityLossy, .qualityUnclear, .checking, .dynamics, .rip, .ripVerified, .ripUnknown, .ripAsk, .ripping, .ripOffline]
+    /// The blind test's scenes, over the player.
+    public static let abxScenes: [DemoScene] = [.abx, .abxFilters, .abxResult, .abxPreparing, .abxSame, .abxFiles]
 
     /// The UI settings the scene starts with (the processing kept for the Q7), as the web UI
     /// keeps them: what the screens then send to the stand-in, as to the core.
@@ -83,6 +126,9 @@ public enum DemoScene: String, CaseIterable, Sendable {
         if [.pick, .tags, .tagsOne].contains(self) { return ["screen": .string("library")] }
         if [.lyrics, .lyricsPlain, .lyricsNone].contains(self) { return ["screen": .string("player"), "lyrics": .bool(true)] }
         if self == .lyricsOffline { return ["screen": .string("player"), "lyrics": .bool(true), "lyricsOnline": .bool(true)] }
+        if self == .dynamics { return ["screen": .string("library"), "lib.view": .string("tracks"), "lib.trackSort": .string("dr"), "lib.trackAsc": .bool(false)] }
+        if Self.checkScenes.contains(self) { return ["screen": .string("library"), "lib.view": .string("albums")] }
+        if Self.abxScenes.contains(self) { return ["screen": .string("player")] }
         var dsp = DspSettings()
         switch self {
         case .upsampled:
@@ -173,6 +219,10 @@ public final class FakeBackend: Backend {
         var announce: [String] = []
         /// `lyrics` lookups that went online, for tests.
         var onlineLookups = 0
+        /// The quality check, the dynamics, the rip check and the blind test.
+        var checks = FakeChecks()
+        /// The checks answer at once (tests).
+        var quick = false
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -263,8 +313,10 @@ public final class FakeBackend: Backend {
         let start: Int
         switch scene {
         case .bitPerfect, .error, .scanning, .crash, .remote, .headphones, .eq, .eqProfile, .eqBypass, .eqEdit, .eqPick, .eqImport,
-             .playlists, .smartEdit, .pick, .lyrics, .tags, .tagsOne: start = 0
-        case .processed, .upsampled, .dsdOut, .levelling, .convolution, .lyricsPlain: start = 1
+             .playlists, .smartEdit, .pick, .lyrics, .tags, .tagsOne, .quality, .qualityGenuine, .qualityUpsampled, .qualityLossy,
+             .qualityUnclear, .checking, .dynamics, .rip, .ripVerified, .ripUnknown, .ripAsk, .ripping, .ripOffline: start = 0
+        case .processed, .upsampled, .dsdOut, .levelling, .convolution, .lyricsPlain, .abx, .abxFilters, .abxResult, .abxPreparing,
+             .abxSame, .abxFiles: start = 1
         case .lossy, .advance, .lyricsNone, .lyricsOffline: start = 2
         case .dsd: start = 4
         case .none, .libraryEmpty: start = 0
@@ -308,7 +360,10 @@ public final class FakeBackend: Backend {
         if scene == .levelling {
             let total = s.shelf.library.tracks.count
             s.loudness = LoudnessStatus(analysed: total * 2 / 5, tracks: total, running: [total * 2 / 5, total])
+            // What the measurement has done so far: those tracks' dynamics.
+            for t in s.shelf.library.tracks.prefix(total * 2 / 5) { s.checks.measure(t) }
         }
+        Self.prepareChecks(scene, &s.checks, library: s.shelf.library)
         if scene == .remote {
             s.remote = Self.remoteOn(token: Self.demoToken)
         }
@@ -401,6 +456,7 @@ public final class FakeBackend: Backend {
 
     public func invoke(_ command: String, argsJSON: String) async throws -> Data {
         let args = (try? JSONDecoder().decode([String: JSONValue].self, from: Data(argsJSON.utf8))) ?? [:]
+        try await takeItsTime(command, args)
         let (answer, announced) = try state.withLock { s -> (Data, [String]) in
             let a = try answer(command, args, &s)
             defer { s.announce = [] }
@@ -409,6 +465,42 @@ public final class FakeBackend: Backend {
         for name in announced { announce(name) }
         return answer
     }
+
+    /// The checks take a moment, as the core's do: a quality check a little under a second per
+    /// file (held for good past the `checking` scene's limit), a rip check reading its tracks,
+    /// a blind test preparing its two (forever in the `abxprep` scene). Tests make them instant.
+    public var quick: Bool {
+        get { state.withLock { $0.quick } }
+        set { state.withLock { $0.quick = newValue } }
+    }
+
+    private func takeItsTime(_ command: String, _ args: [String: JSONValue]) async throws {
+        guard !quick else { return }
+        switch command {
+        case "quality_check":
+            let held = state.withLock { s in
+                s.checks.qualityCalls += 1
+                return s.checks.qualityCalls > s.checks.qualityLimit
+            }
+            try await Task.sleep(for: held ? .seconds(3600) : .milliseconds(700))
+        case "rip_check":
+            var count = 0
+            if case .array(let items) = args["paths"] { count = items.count }
+            let n = count
+            state.withLock {
+                $0.checks.ripStarted = .now
+                $0.checks.ripTotal = n
+            }
+            try await Task.sleep(for: scene == .ripping ? .seconds(3600) : .milliseconds(600 * n + 300))
+        case "abx_start":
+            try await Task.sleep(for: scene == .abxPreparing ? .seconds(3600) : .milliseconds(900))
+        default:
+            break
+        }
+    }
+
+    /// The database lookups the rip check made, for tests.
+    public var ripLookups: Int { state.withLock { $0.checks.lookups } }
 
     /// How many `lyrics` lookups were allowed online, for tests.
     public var onlineLookups: Int { state.withLock { $0.onlineLookups } }
@@ -421,7 +513,7 @@ public final class FakeBackend: Backend {
     }
 
     private func position(_ s: State) -> Double {
-        guard !s.paused, s.now != nil else { return s.position }
+        guard !s.paused, s.now != nil || s.checks.abx != nil else { return s.position }
         let d = s.since.duration(to: .now)
         return s.position + Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
     }
@@ -484,10 +576,17 @@ public final class FakeBackend: Backend {
     private func status(_ s: inout State) -> Status {
         advanceIfDone(&s)
         var st = Status()
-        st.active = s.now != nil
-        st.position = min(position(s), s.now?.duration ?? 0)
-        st.duration = s.now?.duration ?? 0
+        // (A blind test plays out of the queue, with nothing shown as playing.)
+        let length = s.now?.duration ?? s.checks.abx?.prepared.seconds ?? 0
+        st.active = s.now != nil || s.checks.abx != nil
+        st.position = min(position(s), length)
+        st.duration = length
         st.paused = s.paused
+        if s.checks.abx != nil && s.now == nil {
+            st.finished = position(s) >= length
+            st.nowRev = s.rev
+            return st
+        }
         // (The channel test, out of the queue, is finished when it ends.)
         st.finished = s.now != nil && (s.paused || s.index == nil) && position(s) >= (s.now?.duration ?? 0)
         st.peakDb = s.now != nil && !s.paused ? -6 : nil
@@ -709,6 +808,10 @@ public final class FakeBackend: Backend {
             return try json.encode(FakeLyrics.of(path, title: title, online: online))
         case "edit_tags":
             return try editTags(args, &s)
+        case "quality_cached", "quality_check", "dynamics", "rip_cached", "rip_progress", "rip_check":
+            return try checksAnswer(command, args, &s)
+        case "abx_start", "abx_listen", "abx_set_trials", "abx_answer", "abx_again", "abx_stop":
+            return try abxAnswer(command, args, &s)
         case "library_status":
             return try json.encode(s.shelf.status)
         case "library_albums":
@@ -749,6 +852,172 @@ public final class FakeBackend: Backend {
             var at: String?
             if case .string(let p) = args["path"] { at = p }
             return try json.encode(Self.subfolders(of: at, s.shelf))
+        default:
+            throw CoreError.other("\(command): not in the stand-in backend")
+        }
+    }
+
+    // MARK: The quality check, the dynamics and the rip check
+
+    /// The checks' state each scene starts with: reports kept from earlier checks, the library
+    /// measured, rip checks done, the database out of reach.
+    private static func prepareChecks(_ scene: DemoScene, _ c: inout FakeChecks, library: FakeLibrary) {
+        func album(_ title: String) -> (Album, [LibTrack])? {
+            library.albums.first { $0.title == title || $0.artist == title }.map { a in (a, a.tracks.map { library.tracks[$0] }) }
+        }
+        func keep(_ title: String) {
+            guard let (a, tracks) = album(title) else { return }
+            for t in tracks { c.cached[t.path] = FakeChecks.report(t, album: a.title) }
+        }
+        func ripped(_ title: String) {
+            guard let (a, tracks) = album(title), let first = tracks.first else { return }
+            c.rips[first.path] = FakeChecks.rip(album: a.title, tracks: tracks)
+        }
+        switch scene {
+        case .quality, .qualityGenuine, .qualityUpsampled, .qualityLossy, .qualityUnclear, .dynamics:
+            for t in library.tracks { c.measure(t) }
+            for a in ["Polar Night Suite", "Small Hours", "Late Night Sessions", "Зимние песни"] { keep(a) }
+        case .checking:
+            // Two tracks get through; the rest are held, so the progress stays to be seen.
+            c.qualityLimit = 2
+        case .rip:
+            ripped("Late Night Sessions")
+            for t in library.tracks { c.measure(t) }
+            keep("Late Night Sessions")
+        case .ripVerified:
+            ripped("ليالي القاهرة")
+        case .ripUnknown:
+            ripped("The Long Corridors")
+        case .ripOffline:
+            c.offline = true
+        default:
+            break
+        }
+    }
+
+    private func checksAnswer(_ command: String, _ args: [String: JSONValue], _ s: inout State) throws -> Data {
+        let json = JSONEncoder()
+        let library = s.shelf.library
+        func paths() -> [String] {
+            if case .array(let items) = args["paths"] { return items.compactMap { if case .string(let p) = $0 { p } else { nil } } }
+            return []
+        }
+        func libTrack(_ path: String) -> (LibTrack, String)? {
+            guard let t = library.tracks.first(where: { $0.path == path }) else { return nil }
+            return (t, library.albums.first { $0.id == t.albumId }?.title ?? "")
+        }
+        switch command {
+        case "quality_cached":
+            return try json.encode(paths().map { s.checks.cached[$0] })
+        case "quality_check":
+            guard case .string(let path) = args["path"], let (track, album) = libTrack(path) else {
+                throw CoreError.other("couldn't open the file")
+            }
+            let report = s.checks.cached[path] ?? FakeChecks.report(track, album: album)
+            s.checks.cached[path] = report
+            s.checks.measure(track)
+            return try json.encode(report)
+        case "dynamics":
+            var rev: Int64?
+            if case .number(let n) = args["rev"] { rev = Int64(n) }
+            return try json.encode(s.checks.dynamicsAnswer(rev, library: library))
+        case "rip_cached":
+            return try json.encode(paths().first.flatMap { s.checks.rips[$0] })
+        case "rip_progress":
+            guard let start = s.checks.ripStarted, s.checks.ripTotal > 0 else { return Data("null".utf8) }
+            let d = start.duration(to: .now)
+            let done = min(s.checks.ripTotal, Int(Double(d.components.seconds) / 0.6))
+            return try json.encode([done, s.checks.ripTotal])
+        case "rip_check":
+            // (Reached once the stand-in has "read" the album: see `invoke`.)
+            let list = paths()
+            s.checks.ripStarted = nil
+            s.checks.ripTotal = 0
+            guard let first = list.first, let (_, album) = libTrack(first) else { throw CoreError.other("rip_check: arguments") }
+            let tracks = list.compactMap { libTrack($0)?.0 }
+            let result = FakeChecks.rip(album: album, tracks: tracks)
+            if result.kind == "checked" {
+                s.checks.lookups += 1
+                if s.checks.offline {
+                    throw CoreError(json: Data(#"{"code":"serviceUnreachable","service":"CUETools Database","detail":"The Internet connection appears to be offline."}"#.utf8))
+                }
+            }
+            s.checks.rips[first] = result
+            return try json.encode(result)
+        default:
+            throw CoreError.other("\(command): not in the stand-in backend")
+        }
+    }
+
+    // MARK: The blind test
+
+    private func abxAnswer(_ command: String, _ args: [String: JSONValue], _ s: inout State) throws -> Data {
+        let json = JSONEncoder()
+        switch command {
+        case "abx_start":
+            guard case .string(let kindName) = args["kind"], let kind = AbxRequest.Kind(rawValue: kindName), case .string(let a) = args["a"] else {
+                throw CoreError.other("abx_start: arguments")
+            }
+            if a.hasPrefix("qobuz:") || a.hasPrefix("tidal:") { throw CoreError(json: Data(#"{"code":"abxNotFile"}"#.utf8)) }
+            var trials = 16
+            if case .number(let n) = args["trials"] { trials = min(40, max(5, Int(n))) }
+            let t = track(a, s)
+            var prepared = FakeChecks.prepare(kind, seconds: t.duration, rate: Int(t.signal.sourceRate))
+            if scene == .abxSame { prepared.identical = true }
+            // What was playing ends here: nothing is shown as playing while the test runs.
+            s.now = nil
+            s.index = nil
+            s.rev += 1
+            var session = FakeChecks.Session(request: kind, prepared: prepared, total: trials, xIsA: true, random: SeededRandom(seed: 11))
+            session.xIsA = session.coin()
+            s.checks.abx = session
+            s.paused = prepared.identical
+            setPosition(0, &s)
+            return try json.encode(AbxInfo(prepared: prepared, trials: trials))
+        case "abx_listen":
+            guard case .string(let w) = args["which"], let which = AbxWhich(rawValue: w), var session = s.checks.abx else { return Data("null".utf8) }
+            session.listening = which
+            s.checks.abx = session
+            // From the start again once the music has run out; else on from where it is.
+            if position(s) >= session.prepared.seconds { setPosition(0, &s) }
+            if s.paused {
+                setPosition(position(s), &s)
+                s.paused = false
+            }
+            return Data("null".utf8)
+        case "abx_set_trials":
+            var n = 16
+            if case .number(let v) = args["trials"] { n = Int(v) }
+            guard var session = s.checks.abx else { return try json.encode(n) }
+            if session.answers.isEmpty { session.total = min(40, max(5, n)) }
+            s.checks.abx = session
+            return try json.encode(session.total)
+        case "abx_answer":
+            guard case .bool(let isA) = args["isA"], var session = s.checks.abx else { return try json.encode(AbxProgress(done: 0, total: 0)) }
+            if session.answers.count < session.total {
+                // The result scene's listener hears it: all right but two.
+                let xIsA = scene == .abxResult ? ([3, 9].contains(session.answers.count) ? !isA : isA) : session.xIsA
+                session.answers.append(AbxTrial(xIsA: xIsA, saidA: isA))
+                session.xIsA = session.coin()
+            }
+            s.checks.abx = session
+            return try json.encode(AbxProgress(done: session.answers.count, total: session.total, result: session.result))
+        case "abx_again":
+            guard var session = s.checks.abx else { return Data("null".utf8) }
+            session.answers = []
+            session.xIsA = session.coin()
+            session.listening = .a
+            s.checks.abx = session
+            setPosition(0, &s)
+            s.paused = false
+            return Data("null".utf8)
+        case "abx_stop":
+            if s.checks.abx != nil {
+                s.checks.abx = nil
+                s.paused = false
+                setPosition(0, &s)
+            }
+            return Data("null".utf8)
         default:
             throw CoreError.other("\(command): not in the stand-in backend")
         }
@@ -1185,7 +1454,7 @@ extension FakeBackend {
         func stored(_ id: String, _ p: EqPreset) -> StoredPreset { StoredPreset(id: id, preset: p, updated: 1_764_700_000) }
         let kept = [stored("eq1", smile), stored("eq2", profile), stored("eq3", night)]
         switch scene {
-        case .processed:
+        case .processed, .abx, .abxFilters, .abxResult, .abxPreparing, .abxSame, .abxFiles:
             var hd650 = FakeEq.profilePreset(name: "HD 650", source: "oratory1990")
             hd650.name = "HD 650"
             return EqState(presets: [stored("eq1", hd650)], activeId: "eq1", perDevice: true, devices: [q7: .preset("eq1")], last: [q7: "eq1"])
