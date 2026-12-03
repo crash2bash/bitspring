@@ -438,10 +438,17 @@ public final class PlayerStore {
 
     @ObservationIgnored private var lastOutputError: EngineError?
 
-    /// The state now, before acting on it (tests, the remote with no screen up).
+    /// The state now, before acting on it (tests, the remote with no screen up). The track too,
+    /// when another look (the poll the start-up's settings set off) is fetching it right now.
     public func refresh() async {
         try? await catchUp()
+        for _ in 0..<200 where fetchingNow > 0 {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
     }
+
+    /// Looks that are fetching the track now.
+    @ObservationIgnored private var fetchingNow = 0
 
     /// Fetch the status; when the core has moved on to another track by itself, show it.
     private func catchUp() async throws {
@@ -454,6 +461,8 @@ public final class PlayerStore {
         knownRev = s.nowRev
         nowStale = false
         let seq = signalSeq
+        fetchingNow += 1
+        defer { fetchingNow -= 1 }
         var n = try await api.nowPlaying()
         // New processing answered while this was on its way: its signal is the newer one.
         if seq != signalSeq, let cur = now, n?.path == cur.path { n?.signal = cur.signal }
