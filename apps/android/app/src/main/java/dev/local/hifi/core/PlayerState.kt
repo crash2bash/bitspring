@@ -377,6 +377,16 @@ class PlayerState(
         scope.launch { playIndexNow(i) }
     }
 
+    /** Queue track [i] again from [startAt], paused or not: what a blind test interrupted. */
+    suspend fun resumeAt(i: Int, startAt: Double, paused: Boolean) = playIndexNow(i, startAt, paused)
+
+    /** What plays now from the queue, as a blind test interrupts it (null: nothing of the queue plays). */
+    fun interruption(): Interrupted? {
+        val s = status
+        val i = q.index
+        return if (s.active && !s.finished && !testing && i >= 0 && i < q.paths.size) Interrupted(q.paths[i], i, s.position, s.paused) else null
+    }
+
     /** Replace the queue with [paths] and play from [start] (library "Play"). With shuffle on, the rest follows in a random order. */
     fun playPaths(paths: List<String>, start: Int) {
         scope.launch { playPathsNow(paths, start) }
@@ -944,4 +954,6 @@ class PlayerState(
 /** What a command's failure was, as the engine says it (`{"code": ...}`), else its text. */
 fun engineError(e: Throwable): EngineError =
     (e as? BackendError)?.let { runCatching { PlayerApi.json.decodeFromString(EngineError.serializer(), it.json) }.getOrNull() }
-        ?: EngineError(code = "other", message = (e as? BackendError)?.json ?: e.message ?: e.toString())
+        // A command that fails with plain text (quality_check's `Result<_, String>`) answers it as
+        // a JSON string: the text without its quotes.
+        ?: EngineError(code = "other", message = (e as? BackendError)?.json?.let { j -> runCatching { PlayerApi.json.decodeFromString<String>(j) }.getOrDefault(j) } ?: e.message ?: e.toString())

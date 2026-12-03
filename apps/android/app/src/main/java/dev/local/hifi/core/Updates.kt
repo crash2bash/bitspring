@@ -1,6 +1,7 @@
 package dev.local.hifi.core
 
 import androidx.compose.runtime.getValue
+import dev.local.hifi.BuildConfig
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
@@ -11,8 +12,12 @@ import kotlinx.coroutines.launch
 /**
  * Updates for the builds from the website, as updates.svelte.ts keeps them: checked quietly a
  * little after start and once a day, and when asked in Settings. Store builds answer
- * `enabled: false` and Settings shows none of it. (Installing is the update notice's, which
- * isn't in this app yet: Settings says a newer version exists.)
+ * `enabled: false` and Settings shows none of it. Installing is the update notice's: the APK is
+ * downloaded with its progress and handed to Android's installer.
+ *
+ * Debug builds never install anything: `update_check` answers `enabled: false` there, and
+ * [install] does nothing unless [pretend] is set (`--es update ok|notAllowed|failed`), which shows
+ * a made-up update and a made-up download, so the screens can be looked at.
  */
 class Updates(private val api: PlayerApi, private val scope: CoroutineScope) {
     var enabled by mutableStateOf(false)
@@ -27,12 +32,26 @@ class Updates(private val api: PlayerApi, private val scope: CoroutineScope) {
     /** A check asked for found nothing newer (for the line in Settings). */
     var upToDate by mutableStateOf(false)
         private set
-    /** Why a check asked for failed (a quiet one stays quiet). */
+    /** Why a check asked for, or the install, failed (a quiet check stays quiet). */
     var error by mutableStateOf<EngineError?>(null)
         private set
+    var installing by mutableStateOf(false)
+        private set
+    /** 0…1 while downloading, or null while the size isn't known. */
+    var progress by mutableStateOf<Double?>(null)
+        private set
+    /** "Later" for this version, until the app starts again. */
+    var dismissed by mutableStateOf<String?>(null)
+
+    /** Debug builds: the pretend update ("ok", "notAllowed", "failed"), null for none. */
+    var pretend by mutableStateOf<String?>(null)
+        private set
+
+    /** The update notice is up: an update found and not put off with "Later". */
+    val noticeShown: Boolean get() = update?.let { it.version != dismissed } == true
 
     fun check(manual: Boolean = false) {
-        if (checking) return
+        if (checking || installing || pretend != null) return
         checking = true
         upToDate = false
         if (manual) error = null
@@ -43,6 +62,7 @@ class Updates(private val api: PlayerApi, private val scope: CoroutineScope) {
                 current = r.current
                 update = r.update
                 upToDate = manual && r.update == null
+                if (manual && r.update != null) dismissed = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -51,6 +71,79 @@ class Updates(private val api: PlayerApi, private val scope: CoroutineScope) {
             } finally {
                 checking = false
             }
+        }
+    }
+
+    /** Download the update and hand it to Android's installer (which asks the user to confirm).
+     *  Android may first need this app allowed to install apps: the core opens that setting and
+     *  answers `installNotAllowed`, whose words say to press the button again. */
+    fun install() {
+        if (installing) return
+        // (Never the real installer in a debug build: its package must not replace anything.)
+        if (BuildConfig.DEBUG && pretend == null) return
+        installing = true
+        error = null
+        progress = null
+        scope.launch {
+            val watch = launch {
+                while (true) {
+                    delay(250)
+                    val p = if (pretend != null) pretendProgress() else runCatching { api.updateProgress() }.getOrNull()
+                    if (p != null && p.size == 2) progress = if (p[1] > 0) minOf(1.0, p[0].toDouble() / p[1]) else null
+                }
+            }
+            try {
+                if (pretend != null) pretendInstall() else api.updateInstall()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = engineError(e)
+            } finally {
+                watch.cancel()
+                installing = false
+                progress = null
+            }
+        }
+    }
+
+    // ---- debug builds: a pretend update ----
+
+    private var pretendStarted = 0L
+
+    /** Show [kind]'s pretend update: "ok" downloads and ends as if the installer had opened,
+     *  "notAllowed" ends as Android's refusal would, "failed" as a broken download; "-" takes it away. */
+    fun pretend(kind: String) {
+        if (!BuildConfig.DEBUG) return
+        if (kind == "-") {
+            pretend = null
+            update = null
+            return
+        }
+        pretend = kind
+        enabled = true
+        if (current.isEmpty()) current = BuildConfig.VERSION_NAME
+        dismissed = null
+        error = null
+        update = UpdateInfo(
+            version = "0.27.0",
+            notes = "## What's new\n\n- **Quality check** on the phone: a spectrum per track\n- Blind test (`ABX`) of the processing\n* Streaming from Qobuz and TIDAL\n\nFixes:\n- The crash notice keeps the report",
+            date = null,
+        )
+    }
+
+    /** Four seconds of a pretend 24 MB download, its size known after the first half second. */
+    private fun pretendProgress(): List<Long> {
+        val ms = System.currentTimeMillis() - pretendStarted
+        val total = 24_000_000L
+        return if (ms < 500) listOf(0L, 0L) else listOf(minOf(total, total * (ms - 500) / 3500), total)
+    }
+
+    private suspend fun pretendInstall() {
+        pretendStarted = System.currentTimeMillis()
+        delay(if (pretend == "notAllowed") 300 else 4_200)
+        when (pretend) {
+            "notAllowed" -> throw BackendError("""{"code":"installNotAllowed"}""")
+            "failed" -> throw BackendError("""{"code":"updateFailed","detail":"the download was cut off"}""")
         }
     }
 
@@ -64,4 +157,13 @@ class Updates(private val api: PlayerApi, private val scope: CoroutineScope) {
             }
         }
     }
+}
+
+/** Release notes as plain lines (they are written in Markdown on GitHub): updates.svelte.ts plainNotes. */
+fun plainNotes(notes: String?): List<String> {
+    if (notes == null) return emptyList()
+    return notes.split("\n")
+        .map { it.replace("**", "").replace(Regex("^\\s*[-*]\\s+"), "• ").replace("`", "").trim() }
+        .filter { it.isNotEmpty() }
+        .take(12)
 }

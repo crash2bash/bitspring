@@ -28,6 +28,15 @@ class LibraryState(val api: PlayerApi, private val scope: CoroutineScope, privat
     var albumOfPath by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
+    /** The dynamics measured so far (DR, loudness range), by track path and by album id: with the
+     *  quality check and with volume levelling's measuring. */
+    var dynamics by mutableStateOf<Map<String, Dynamics>>(emptyMap())
+        private set
+    var albumDynamics by mutableStateOf<Map<String, Dynamics>>(emptyMap())
+        private set
+    private var dynamicsRev: Long? = null
+    private var ticks = 0
+
     /** Why the folder picker's choice couldn't be added (the engine's error). */
     var pickError by mutableStateOf<EngineError?>(null)
         private set
@@ -92,6 +101,11 @@ class LibraryState(val api: PlayerApi, private val scope: CoroutineScope, privat
     private suspend fun refresh() {
         val s = api.libraryStatus()
         status = s
+        // What was measured meanwhile (a background analysis stores a track every moment or so):
+        // looked at every few seconds while a scan runs, else at every turn; only fetched when
+        // something changed.
+        if (s.revision != revision) dynamicsRev = null
+        if (s.scanning == null || ticks++ % 4 == 0 || dynamicsRev == null) loadDynamics()
         if (s.revision == revision) return
         revision = s.revision
         val a = api.libraryAlbums()
@@ -101,6 +115,17 @@ class LibraryState(val api: PlayerApi, private val scope: CoroutineScope, privat
         albumOfPath = t.associate { it.path to it.albumId }
         // The queue names tracks by their files; a CUE track's file is its whole album.
         labels.remember(t.filter { "#cue:" in it.path })
+    }
+
+    /** Fetch the dynamics again, if anything new was measured (after a quality check too). */
+    suspend fun loadDynamics() {
+        // (An older backend, or the stand-in without it: the figures simply stay away.)
+        val d = runCatching { api.dynamics(dynamicsRev) }.getOrNull() ?: return
+        dynamicsRev = d.rev
+        if (d.tracks != null) {
+            dynamics = d.tracks
+            albumDynamics = d.albums.orEmpty()
+        }
     }
 
     /** The tracks of [album], in play order. */

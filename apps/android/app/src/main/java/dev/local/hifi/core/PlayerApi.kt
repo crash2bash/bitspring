@@ -298,6 +298,82 @@ class PlayerApi(private val backend: Backend) {
         put("online", online)
     }
 
+    // ---- the quality check, the rip check, the dynamics ----
+
+    /** Results of earlier checks, one per path (null: not checked, or checked by older rules). */
+    suspend fun qualityCached(paths: List<String>): List<QualityReport?> = call("quality_cached") { putJsonArray("paths") { paths.forEach { add(it) } } }
+
+    /** Check one track (decodes the whole file); measures its dynamics on the way, where nobody has yet. */
+    suspend fun qualityCheck(path: String): QualityReport = call("quality_check") { put("path", path) }
+
+    /** The album's earlier rip check, if its files are as they were then. */
+    suspend fun ripCached(paths: List<String>): RipResult? = call("rip_cached") { putJsonArray("paths") { paths.forEach { add(it) } } }
+
+    /** [done, total] tracks read by the rip check that runs now; null: none runs. */
+    suspend fun ripProgress(): List<Int>? = call("rip_progress")
+
+    /** Read the whole album, then ask the CUETools database once (the one thing here that goes online). */
+    suspend fun ripCheck(paths: List<String>): RipResult = call("rip_check") { putJsonArray("paths") { paths.forEach { add(it) } } }
+
+    /** The dynamics measured so far, unless nothing changed since [rev]. */
+    suspend fun dynamics(rev: Long?): DynamicsUpdate = call("dynamics") { put("rev", rev) }
+
+    // ---- the blind test ----
+
+    suspend fun abxStart(kind: String, a: String, deviceUid: String, exclusive: Boolean, trials: Int): AbxInfo = call("abx_start") {
+        put("kind", kind)
+        put("a", a)
+        put("b", null as String?)
+        put("deviceUid", deviceUid)
+        put("exclusive", exclusive)
+        put("trials", trials)
+    }
+
+    suspend fun abxListen(which: Char): Unit = run("abx_listen") { put("which", which.toString()) }
+    suspend fun abxSetTrials(trials: Int): Int = call("abx_set_trials") { put("trials", trials) }
+    suspend fun abxAnswer(isA: Boolean): AbxProgress = call("abx_answer") { put("isA", isA) }
+    suspend fun abxAgain(): Unit = run("abx_again")
+    suspend fun abxStop(): Unit = run("abx_stop")
+
+    // ---- crash reports and updates ----
+
+    /** The error reports of earlier runs, kept on this device (null: none). */
+    suspend fun crashReport(): String? = call("crash_report")
+    suspend fun crashDismiss(): Unit = run("crash_dismiss")
+
+    /** Download the update and hand it to Android's installer (never in a debug build: see Updates). */
+    suspend fun updateInstall(): Unit = run("update_install")
+    /** [done, total] bytes of the download. */
+    suspend fun updateProgress(): List<Long> = call("update_progress")
+
+    // ---- Qobuz and TIDAL ----
+
+    suspend fun streamingSetQuality(quality: String): Unit = run("streaming_set_quality") { put("quality", quality) }
+    /** Blocks until the sign-in page sends its answer (or is closed): see `streaming-login`. */
+    suspend fun streamingLogin(service: String): List<StreamingAccount> = call("streaming_login") { put("service", service) }
+    suspend fun streamingLogout(service: String): Unit = run("streaming_logout") { put("service", service) }
+    suspend fun streamingSearch(service: String, query: String): SearchResult = call("streaming_search") {
+        put("service", service)
+        put("query", query)
+    }
+    suspend fun streamingAlbum(service: String, id: String): SAlbumPage = call("streaming_album") {
+        put("service", service)
+        put("id", id)
+    }
+    suspend fun streamingFavorites(service: String): List<SAlbum> = call("streaming_favorites") { put("service", service) }
+    suspend fun streamingPlaylists(service: String): List<SPlaylist> = call("streaming_playlists") { put("service", service) }
+    suspend fun streamingPlaylist(service: String, id: String): SPlaylistPage = call("streaming_playlist") {
+        put("service", service)
+        put("id", id)
+    }
+    /** A copy of the service's playlist among the user's own. */
+    suspend fun streamingImportPlaylist(service: String, id: String): Imported = call("streaming_import_playlist") {
+        put("service", service)
+        put("id", id)
+    }
+    /** Where the sign-in page went (an address starting with the event's `redirect`), or null: closed. */
+    suspend fun streamingLoginResult(url: String?): Unit = run("streaming_login_result") { put("url", url) }
+
     private fun JsonObjectBuilder.putSmart(smart: SmartRules?) {
         if (smart == null) put("smart", null as String?)
         else put("smart", json.encodeToJsonElement(SmartRules.serializer(), smart))

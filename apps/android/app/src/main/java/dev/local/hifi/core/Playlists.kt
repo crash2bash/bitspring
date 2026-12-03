@@ -54,6 +54,8 @@ data class StreamingStatus(
     /** This build has the services at all. */
     val available: Boolean = false,
     val accounts: List<StreamingAccount> = emptyList(),
+    /** "max" | "hires96" | "cd" */
+    val quality: String = "max",
 )
 
 /** The services' names as they write them (api.ts SERVICE_NAME). */
