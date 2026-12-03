@@ -33,7 +33,7 @@ struct TitleRow: View {
                 CoverThumb(image: store.now == nil ? nil : model.cover, size: 52)
             }
             .buttonStyle(.plain)
-            .disabled(store.now == nil)
+            .disabled(store.now == nil || store.testing)
             .accessibilityLabel(s.t("np.openAlbum"))
             .accessibilityHidden(store.now == nil)
             VStack(alignment: .leading, spacing: 2) {
@@ -42,7 +42,8 @@ struct TitleRow: View {
                         .font(BrandType.title)
                         .foregroundStyle(Palette.on)
                         .lineLimit(1)
-                    let sub = [now.artist, now.album].compactMap { $0 }.joined(separator: " · ")
+                    // (The untagged artist in the UI's language; the channel test's line as it is.)
+                    let sub = [now.artist.map { store.testing ? $0 : s.artistLabel($0) }, now.album].compactMap { $0 }.joined(separator: " · ")
                     if !sub.isEmpty {
                         Text(sub)
                             .font(BrandType.body)
@@ -72,7 +73,8 @@ struct TitleRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
-            .contextMenu { if store.now != nil { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
+            // (Not for the channel test: it is no track of the library.)
+            .contextMenu { if store.now != nil && !store.testing { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
             if store.now != nil {
                 let fav = store.isFavorite
                 Button { store.toggleFavorite() } label: {
@@ -86,6 +88,7 @@ struct TitleRow: View {
                 .glassPane(in: Circle(), interactive: true)
                 .disabled(!store.canMark)
                 .accessibilityLabel(s.t(fav ? "fav.remove" : "fav.add"))
+                .help(keyHint(s.t(fav ? "fav.remove" : "fav.add"), "F"))
             }
         }
     }
@@ -140,7 +143,8 @@ struct SeekBar: View {
                         }
                     }
                 )
-                .disabled(store.now == nil)
+                // (Nothing to seek in: nothing loaded, or the channel test.)
+                .disabled(store.now == nil || store.testing)
                 .accessibilityLabel(s.t("remote.position"))
                 .accessibilityValue("\(Format.clock(position)) / \(Format.clock(duration))")
                 HStack {
@@ -171,22 +175,38 @@ struct Transport: View {
             HStack(spacing: 0) {
                 // (While the channel test plays, the keys that move through the queue wait.)
                 RoundKey(symbol: "shuffle", label: s.t("common.shuffle"), size: 48, on: store.shuffle, enabled: !store.testing) { store.toggleShuffle() }
+                    .help(keyHint(s.t("common.shuffle"), "S"))
                 Spacer(minLength: 4)
                 RoundKey(symbol: "backward.end.fill", label: s.t("common.prev"), size: 60, enabled: store.now != nil && !store.testing) { store.previous() }
+                    .help(keyHint(s.t("common.prev"), "⌘←"))
                 Spacer(minLength: 4)
-                PlayKey(playing: store.playing, enabled: store.now != nil || !store.queue.isEmpty, live: live.live) { store.togglePause() }
+                // (A track being started: the key waits for it.)
+                PlayKey(playing: store.playing, enabled: !store.loading && (store.now != nil || !store.queue.isEmpty), live: live.live) { store.togglePause() }
                     .accessibilityLabel(s.t(store.playing ? "common.pause" : "common.play"))
+                    .help(keyHint(s.t(store.playing ? "common.pause" : "common.play"), s.t("keys.space")))
                 Spacer(minLength: 4)
                 RoundKey(symbol: "forward.end.fill", label: s.t("common.next"), size: 60, enabled: store.canNext && !store.testing) { store.next() }
+                    .help(keyHint(s.t("common.next"), "⌘→"))
                 Spacer(minLength: 4)
                 RoundKey(
                     symbol: store.repeatMode == "one" ? "repeat.1" : "repeat",
                     label: s.t("repeat.\(store.repeatMode)"), size: 48, on: store.repeatMode != "off", enabled: !store.testing
                 ) { store.cycleRepeat() }
+                .help(keyHint(s.t("repeat.\(store.repeatMode)"), "R"))
             }
         }
         .environment(\.layoutDirection, .leftToRight)
     }
+}
+
+/// A key's name with its shortcut, as the web UI's tooltips say it ("Shuffle (S)"); the key's
+/// name alone where there is no keyboard to speak of (the iPhone).
+func keyHint(_ label: String, _ keys: String) -> String {
+    #if os(macOS)
+    "\(label) (\(keys))"
+    #else
+    label
+    #endif
 }
 
 /// A round key of glass: shuffle and repeat (lit while on), previous and next.

@@ -2,6 +2,8 @@ import BitSpringModel
 import SwiftUI
 #if os(iOS)
 import AVFAudio
+#elseif os(macOS)
+import AppKit
 #endif
 
 extension Strings {
@@ -71,7 +73,7 @@ public struct RootView: View {
             }
             #endif
             #if os(macOS)
-            .modifier(PlayerKeys(store: store))
+            .modifier(PlayerKeys(model: model))
             .task(id: model.settings.string("language", UiLocale.auto)) {
                 // (Not in the stand-in's demo: its language is for the screens only.)
                 if model.demo == nil { MenuLanguage.follow(model.settings.string("language", UiLocale.auto)) }
@@ -213,13 +215,18 @@ struct SheetContent: View {
 }
 
 #if os(macOS)
-/// The web UI's keys (+page.svelte's onKey) that aren't in the menus: → and ← move 10 seconds.
-/// (Space, ⌘→ and ⌘← are the Playback menu's own: see ``PlayerCommands``.)
+/// The web UI's keys (+page.svelte's onKey) that aren't in the menus: → and ← move 10 seconds;
+/// L the lyrics (and the player), F the heart, S shuffle, R repeat, by the letter or by the key's
+/// place (any keyboard layout), never while typing, with a modifier, held down, or while a sheet
+/// or a blind test has the keys. (Space, ⌘→ and ⌘← are the Playback menu's own: see
+/// ``PlayerCommands``.)
 struct PlayerKeys: ViewModifier {
-    let store: PlayerStore
+    let model: AppModel
+    private var store: PlayerStore { model.store }
 
     func body(content: Content) -> some View {
         content
+            .background(LetterKeys(model: model))
             .focusable()
             .focusEffectDisabled()
             .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
@@ -229,6 +236,65 @@ struct PlayerKeys: ViewModifier {
                 store.seek(forward ? min(at + 10, store.status.duration) : max(at - 10, 0))
                 return .handled
             }
+    }
+}
+#endif
+
+#if os(macOS)
+/// The letter keys, from the window's events (a focused list or grid would take them first).
+private struct LetterKeys: NSViewRepresentable {
+    let model: AppModel
+
+    final class Coordinator {
+        var monitor: Any?
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let model = model
+        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty, !event.isARepeat,
+                  !(NSApp.keyWindow?.firstResponder is NSTextView),
+                  NSApp.keyWindow?.attachedSheet == nil
+            else { return event }
+            let chars = (event.charactersIgnoringModifiers ?? "").lowercased()
+            // A Latin letter as typed; any other by the key's place (L 37, F 3, S 1, R 15).
+            let latin = chars.count == 1 && chars.unicodeScalars.allSatisfy { ("a"..."z").contains($0) }
+            let letter: Character? = latin ? chars.first : [37: "l", 3: "f", 1: "s", 15: "r"][event.keyCode]
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard let letter, model.abx.request == nil, model.sheet == nil else { return false }
+                return LetterKeys.press(letter, model)
+            }
+            return handled ? nil : event
+        }
+        return NSView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    @MainActor
+    static func press(_ letter: Character, _ model: AppModel) -> Bool {
+        let store = model.store
+        switch letter {
+        case "l":
+            guard store.now != nil, !store.testing else { return false }
+            model.settings.put("lyrics", !model.settings.bool("lyrics", false))
+            model.tab = .player
+        case "f":
+            guard store.canMark else { return false }
+            store.toggleFavorite()
+        case "s":
+            store.toggleShuffle()
+        case "r":
+            store.cycleRepeat()
+        default:
+            return false
+        }
+        return true
     }
 }
 #endif

@@ -128,10 +128,13 @@ private struct FacePicker: View {
     @Environment(\.strings) private var s
 
     var body: some View {
-        Picker(s.t("np.faces"), selection: Binding(get: { face }, set: { model.settings.pickFace($0) })) {
+        // (No lyrics to show with nothing playing, or for the channel test: as the web UI's tab.)
+        let noLyrics = model.store.now == nil || model.store.testing
+        Picker(s.t("np.faces"), selection: Binding(get: { face }, set: { if !(noLyrics && $0 == .lyrics) { model.settings.pickFace($0) } })) {
             Text(s.t("np.face.cover")).tag(Face.cover)
             Text(s.t("np.face.signal")).tag(Face.signal)
             Text(s.t("np.face.lyrics")).tag(Face.lyrics)
+                .selectionDisabled(noLyrics)
         }
         .pickerStyle(.segmented)
         .labelsHidden()

@@ -29,7 +29,7 @@ struct MiniPlayer: View {
                                 .foregroundStyle(Palette.on)
                                 .lineLimit(1)
                             if !compact, let artist = now.artist {
-                                Text(artist)
+                                Text(store.testing ? artist : s.artistLabel(artist))
                                     .font(BrandType.caption)
                                     .foregroundStyle(Palette.mist)
                                     .lineLimit(1)
@@ -40,7 +40,7 @@ struct MiniPlayer: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(s.list(now.title, now.artist))
+                .accessibilityLabel(s.list(now.title, now.artist.map { store.testing ? $0 : s.artistLabel($0) }))
                 .accessibilityHint(s.t("mini.openPlayer"))
                 // The playing track's album or artist in the library.
                 .contextMenu { GoToLibrary(openAlbum: "mini.openAlbum", openArtist: "mini.openArtist") }
@@ -48,7 +48,8 @@ struct MiniPlayer: View {
                 // The keys keep their tape direction in right-to-left languages.
                 HStack(spacing: 2) {
                     if !compact {
-                        MiniKey(symbol: "backward.end.fill", label: s.t("common.prev"), enabled: true) { store.previous() }
+                        // (While the channel test plays, the keys that move through the queue wait.)
+                        MiniKey(symbol: "backward.end.fill", label: s.t("common.prev"), enabled: !store.testing) { store.previous() }
                     }
                     Button { store.togglePause() } label: {
                         Image(systemName: store.playing ? "pause.fill" : "play.fill")
@@ -61,7 +62,8 @@ struct MiniPlayer: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(s.t(store.playing ? "common.pause" : "common.play"))
-                    MiniKey(symbol: "forward.end.fill", label: s.t("common.next"), enabled: store.canNext) { store.next() }
+                    .disabled(store.loading)
+                    MiniKey(symbol: "forward.end.fill", label: s.t("common.next"), enabled: store.canNext && !store.testing) { store.next() }
                 }
                 .environment(\.layoutDirection, .leftToRight)
             }

@@ -30,7 +30,7 @@ public struct PlayerCommands: Commands {
                 if !TypingSpace.forward() { store.togglePause() }
             }
                 .keyboardShortcut(.space, modifiers: [])
-                .disabled(test || (store.now == nil && store.queue.isEmpty))
+                .disabled(test || store.loading || (store.now == nil && store.queue.isEmpty))
             Button(s.t("common.next")) { store.next() }
                 .keyboardShortcut(.rightArrow, modifiers: .command)
                 .disabled(test || store.testing || !store.canNext)
