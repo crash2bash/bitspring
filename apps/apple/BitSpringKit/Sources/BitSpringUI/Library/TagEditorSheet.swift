@@ -92,13 +92,12 @@ struct TagEditorSheet: View {
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity)
-                    .background(Palette.sheet)
+                    .sheetGround(presentation: false)
                     .accessibilityElement(children: .combine)
                 }
             }
         }
-        .background(Palette.sheet)
-        .presentationBackground(Palette.sheet)
+        .sheetGround()
         // Not swiped away while files are being written.
         .interactiveDismissDisabled(editor.isSaving)
         #if os(macOS)

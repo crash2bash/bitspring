@@ -119,12 +119,25 @@ private struct AlbumHead: View {
             .font(BrandType.small)
             .multilineTextAlignment(.center)
             HStack(spacing: 10) {
+                #if os(iOS)
+                // The design's main key (design/mock mac-album.html `.btn.main`): porcelain, the
+                // words in ink; not glass.
+                Button { library.play(album) } label: {
+                    Label(s.t("common.play"), systemImage: "play.fill")
+                        .foregroundStyle(Look.ink)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Capsule().fill(Look.porcelain))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(PressScale(scale: 0.96))
+                #else
                 Button { library.play(album) } label: {
                     Label(s.t("common.play"), systemImage: "play.fill")
                         .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .glassButton(prominent: true)
                 .tint(Palette.porcelain.opacity(0.35))
+                #endif
                 Button { library.shuffle(album) } label: {
                     Label(s.t("common.shuffle"), systemImage: "shuffle")
                         .frame(maxWidth: .infinity, minHeight: 36)
@@ -307,7 +320,7 @@ struct TrackRow: View {
         #endif
         .listRowBackground(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(current ? Palette.well : .clear)
+                .fill(current ? Palette.current : .clear)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
         )

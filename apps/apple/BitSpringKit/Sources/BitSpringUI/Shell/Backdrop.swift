@@ -12,6 +12,9 @@ import SwiftUI
 struct Backdrop: View {
     let picture: CGImage?
     let signal: SignalState
+    /// Where the signal's glow stands, in the window (the play key's middle); nil: low on the
+    /// screen, behind the mini player.
+    var glow: CGPoint?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -42,13 +45,44 @@ struct Backdrop: View {
                     stops: [.init(color: .clear, location: 0.45), .init(color: Color(hex: 0x050910, opacity: 0.6), location: 1)],
                     startPoint: .top, endPoint: .bottom
                 )
+                #if os(iOS)
+                // The design's glow (`.ambient::after`): an ellipse of 300 × 190 round the play
+                // key in the signal's colour at 30 %, gone by 72 % of it; cross-faded on a change.
+                let frame = geo.frame(in: .global)
+                let at = glow.map { CGPoint(x: $0.x - frame.minX, y: $0.y - frame.minY) } ?? CGPoint(x: geo.size.width / 2, y: geo.size.height * 0.84)
+                ForEach([SignalState.bitPerfect, .processed], id: \.self) { tone in
+                    EllipseGlow(centre: at, rx: 300, ry: 190, colour: Look.live(tone))
+                        .opacity(signal == tone ? 1 : 0)
+                }
+                #else
                 Halo(color: LiveColors(signal).live, strength: signal == .none ? 0 : signal == .bitPerfect ? 0.30 : 0.32)
+                #endif
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.64), value: picture.map(ObjectIdentifier.init))
         .animation(reduceMotion ? nil : .easeInOut(duration: 1.6), value: signal)
         .ignoresSafeArea()
         .accessibilityHidden(true)
+    }
+}
+
+/// Where a screen wants the backdrop's glow (the play key's middle, in the window's space).
+struct GlowAnchorKey: PreferenceKey {
+    static let defaultValue: CGPoint? = nil
+    static func reduce(value: inout CGPoint?, nextValue: () -> CGPoint?) {
+        value = nextValue() ?? value
+    }
+}
+
+extension View {
+    /// Asks for the backdrop's glow under this view's middle.
+    func glowAnchor(_ on: Bool = true) -> some View {
+        background {
+            GeometryReader { geo in
+                let f = geo.frame(in: .global)
+                Color.clear.preference(key: GlowAnchorKey.self, value: on ? CGPoint(x: f.midX, y: f.midY) : nil)
+            }
+        }
     }
 }
 

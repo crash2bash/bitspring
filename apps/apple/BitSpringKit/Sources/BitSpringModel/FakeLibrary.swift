@@ -12,6 +12,8 @@ public struct FakeLibrary: Sendable {
     public var tracks: [LibTrack]
     /// Each album's artwork colours (centre, edge), by id; an album without is missing here.
     var covers: [String: (UInt32, UInt32)]
+    /// Albums whose artwork is a picture of the design's (Resources/DemoCovers), by id: its file.
+    var art: [String: String] = [:]
     /// The folder its files are in: the library folder that holds them.
     public var root: String
 
@@ -33,6 +35,8 @@ public struct FakeLibrary: Sendable {
         var paths: [String]? = nil
         /// Per track, where the album mixes formats: (format, rate, bits).
         var formats: [(String, Int, Int?)]? = nil
+        /// The design's artwork for it: a picture in Resources/DemoCovers, by name.
+        var art: String? = nil
     }
 
     /// The engine's album id: FNV-1a of "artist\u{1f}title" in lower case, as 16 hex digits.
@@ -51,7 +55,9 @@ public struct FakeLibrary: Sendable {
         var albums: [Album] = []
         var tracks: [LibTrack] = []
         var covers: [String: (UInt32, UInt32)] = [:]
+        var art: [String: String] = [:]
         for (n, spec) in specs.enumerated() {
+            let picture = spec.art.flatMap { Bundle.module.url(forResource: $0, withExtension: "jpg", subdirectory: "DemoCovers")?.path(percentEncoded: false) }
             let id = albumId(artist: spec.artist, title: spec.title)
             let folder = "\(root)/\(spec.artist)/\(spec.title.replacingOccurrences(of: "/", with: "-"))"
             var indices: [Int] = []
@@ -68,7 +74,7 @@ public struct FakeLibrary: Sendable {
                     tracks.append(LibTrack(
                         path: path, title: title, artist: trackArtist ?? spec.artist, albumArtist: spec.artist, album: spec.title,
                         genre: spec.genre, year: spec.year, trackNumber: i + 1, discNumber: spec.discs.count > 1 ? d + 1 : nil,
-                        duration: secs, sampleRate: rate, bits: bits, format: format, lossless: lossless, hasCover: spec.cover != nil,
+                        duration: secs, sampleRate: rate, bits: bits, format: format, lossless: lossless, hasCover: spec.cover != nil || picture != nil,
                         size: Int64(secs * Double(rate) * 6), mtime: 1_700_000_000 + Int64(n) * 86_400, albumId: id,
                         hiRes: lossless && (rate > 48000 || (bits ?? 0) > 16)
                     ))
@@ -80,11 +86,12 @@ public struct FakeLibrary: Sendable {
             albums.append(Album(
                 id: id, title: spec.title, artist: spec.artist, year: spec.year, genre: spec.genre, tracks: indices,
                 duration: own.reduce(0) { $0 + $1.duration }, maxRate: best?.sampleRate ?? spec.rate, maxBits: best?.bits,
-                format: best?.format ?? spec.format, hiRes: own.contains(where: \.hiRes), hasCover: spec.cover != nil
+                format: best?.format ?? spec.format, hiRes: own.contains(where: \.hiRes), hasCover: spec.cover != nil || picture != nil
             ))
             if let cover = spec.cover { covers[id] = cover }
+            if let picture { art[id] = picture }
         }
-        return FakeLibrary(albums: albums, tracks: tracks, covers: covers, root: root)
+        return FakeLibrary(albums: albums, tracks: tracks, covers: covers, art: art, root: root)
     }
 
     /// A dozen albums: the player's demo album, a two-disc one, a compilation, hi-res and CD
@@ -92,8 +99,50 @@ public struct FakeLibrary: Sendable {
     /// one without artwork. `playerPaths`: the demo album's five files, as the player has them.
     /// `playerDurations`: their lengths where the player has its own (the Mac's design content).
     public static func demo(root: String, playerPaths: [String], playerDurations: [Double]? = nil) -> FakeLibrary {
+        make(demoSpecs(playerPaths: playerPaths, playerDurations: playerDurations), root: root)
+    }
+
+    /// The phone's design (design/mock/iphone-library.html, mac-library.html): its ten albums
+    /// with its artwork, the newest first in the "recently added" order as the mock shows them
+    /// (Paper Moons, Signal Path, Strings in Winter, which plays, Surround Sessions, ...), after
+    /// the demo's own dozen (so the playlists and the other scenes still find their tracks).
+    /// `playerPaths`, `playerDurations`: the design's four tracks of "Strings in Winter" (2021).
+    public static func design(root: String, playerPaths: [String], playerDurations: [Double]) -> FakeLibrary {
+        let t = { (titles: [String]) in titles.enumerated().map { ($0.element, String?.none, Double(190 + ($0.offset * 53) % 230)) } }
+        let shown: [Spec] = [
+            Spec(artist: "Ada Marlow", title: "Paper Moons", year: "2017", genre: "Jazz", rate: 48000, bits: 24, format: "FLAC", cover: nil,
+                 discs: [t(["Lanterns", "Paper Moons", "Night Market", "Slow Tide", "Origami"])], art: "design-paper-moons"),
+            Spec(artist: "Echo Field", title: "Signal Path", year: "2020", genre: "Electronic", rate: 44100, bits: nil, format: "MP3", cover: nil,
+                 discs: [t(["Carrier", "Signal Path", "Phase", "Return"])], art: "design-signal-path"),
+            Spec(artist: "Halvorsen Quartet", title: "Strings in Winter", year: "2021", genre: "Classical", rate: 192000, bits: 24, format: "FLAC", cover: nil,
+                 // (A fifth track the queue doesn't hold: the Mac's album page shows five.)
+                 discs: [zip(["I. Allegro", "II. Adagio", "III. Scherzo", "IV. Finale"], playerDurations).map { ($0, String?.none, $1) } + [("Encore: Vinterlys", nil, 206)]],
+                 paths: playerPaths, formats: [("FLAC", 192000, 24), ("FLAC", 44100, 16), ("MP3", 44100, nil), ("FLAC", 96000, 24), ("FLAC", 192000, 24)],
+                 art: "strings-in-winter-design"),
+            Spec(artist: "Halvorsen Quartet", title: "Surround Sessions", year: "2023", genre: "Classical", rate: 96000, bits: 24, format: "FLAC", cover: nil,
+                 discs: [t(["Front", "Centre", "Rear", "Height"])], art: "design-surround-sessions"),
+            Spec(artist: "Nordlys Ensemble", title: "Quiet Harbour", year: "2019", genre: "Ambient", rate: 44100, bits: 16, format: "FLAC", cover: nil,
+                 discs: [t(["Moorings", "Fog Bell", "Low Light", "Harbour"])], art: "design-quiet-harbour"),
+            Spec(artist: "Fennel", title: "City Rain", year: "2015", genre: "Rock", rate: 44100, bits: 16, format: "FLAC", cover: nil,
+                 discs: [t(["Umbrellas", "City Rain", "Neon", "Puddles"])], art: "design-city-rain"),
+            Spec(artist: "Clara Voss", title: "Glasshouse", year: "2022", genre: "Classical", rate: 96000, bits: 24, format: "FLAC", cover: nil,
+                 discs: [t(["Panes", "Glasshouse", "Ferns"])], art: "design-glasshouse"),
+            Spec(artist: "Ada Marlow", title: "Low Tide", year: "2012", genre: "Jazz", rate: 44100, bits: 16, format: "FLAC", cover: nil,
+                 discs: [t(["Low Tide", "Shells", "Breakwater"])], art: "design-low-tide"),
+            Spec(artist: "Echo Field", title: "After Hours", year: "2018", genre: "Electronic", rate: 48000, bits: 24, format: "FLAC", cover: nil,
+                 discs: [t(["After Hours", "Night Bus", "Static"])], art: "design-after-hours"),
+            Spec(artist: "Ada Marlow", title: "Paper Moons II", year: "2019", genre: "Jazz", rate: 48000, bits: 24, format: "FLAC", cover: nil,
+                 discs: [t(["Kites", "Paper Moons II", "Fold"])], art: "design-paper-moons"),
+        ]
+        // (The demo's own "Strings in Winter" is the design's here: one album by that id.)
+        let own = demoSpecs(playerPaths: [], playerDurations: nil).filter { $0.title != "Strings in Winter" }
+        return make(own + shown.reversed(), root: root)
+    }
+
+    /// The demo's dozen albums.
+    static func demoSpecs(playerPaths: [String], playerDurations: [Double]?) -> [Spec] {
         let t = { (titles: [String]) in titles.enumerated().map { ($0.element, String?.none, Double(180 + ($0.offset * 47) % 220)) } }
-        return make([
+        return [
             Spec(artist: "Halvorsen Quartet", title: "Strings in Winter", year: "2019", genre: "Classical", rate: 192000, bits: 24, format: "FLAC",
                  cover: (0xE6EEFF, 0x172850),
                  discs: [[("I. Allegro", nil, 251), ("II. Adagio", nil, 438), ("III. Scherzo", nil, 296), ("IV. Finale", nil, 342), ("V. Coda", nil, 205)].enumerated().map { i, t in
@@ -129,7 +178,7 @@ public struct FakeLibrary: Sendable {
                  discs: [t(["Suite No. 1: Prélude", "Suite No. 1: Allemande", "Suite No. 2: Prélude", "Suite No. 10: Gigue"])]),
             Spec(artist: "Ørjan Åsheim", title: "Fjord Light", year: "2022", genre: "Folk", rate: 96000, bits: 24, format: "FLAC",
                  cover: (0x8AF0D8, 0x003C3C), discs: [t(["Ålesund", "Øya", "Lys"])]),
-        ], root: root)
+        ]
     }
 
     /// A big library of made-up albums (for timing the lists): `albums` albums of
@@ -157,9 +206,11 @@ public struct FakeLibrary: Sendable {
         return make(specs, root: "/Music")
     }
 
-    /// The file of an album's artwork: made once per process as a PNG in the temporary folder
-    /// (a radial light in the album's colours), or nil for an album without.
+    /// The file of an album's artwork: the design's picture where it has one, else made once per
+    /// process as a PNG in the temporary folder (a radial light in the album's colours), or nil
+    /// for an album without.
     func coverFile(_ id: String) -> String? {
+        if let picture = art[id] { return picture }
         guard let colors = covers[id] else { return nil }
         return FakeCovers.file(id: id, colors: colors)
     }

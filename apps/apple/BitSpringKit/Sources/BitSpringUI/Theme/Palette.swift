@@ -13,6 +13,27 @@ public enum Palette {
     /// Solid dark for marks on light fills.
     public static let ink = Color(hex: 0x121D23)
 
+    // The iPhone's in the design's terms (design/mock/iphone-*.html, ``Look``); the Mac's as
+    // they were (its window draws from Mac/WebTokens.swift).
+    #if os(iOS)
+    /// The backdrop's own colour, under everything (the design's --ground).
+    public static let ground = Look.ground
+    /// Text and icons (--porcelain).
+    public static let on = Look.porcelain
+    /// Secondary text (--mist).
+    public static let mist = Look.mist
+    /// The dim digits with nothing playing, disabled text (--mist-dim).
+    public static let mistDim = Look.mistDim
+    /// Hairlines (--edge).
+    public static let outline = Color.white.opacity(0.13)
+    /// The unlit meter segments, the seek bar's unplayed part.
+    public static let track = Look.track
+    /// The lit meter segments.
+    public static let played = Look.lit
+    /// The instrument screen set into the signal card (and the equalizer's curve): dark and
+    /// recessed (the design's `.display`).
+    public static let well = Color(hex: 0x03070C, opacity: 0.78)
+    #else
     /// The backdrop's own colour, under everything (glass.css `.ambient`).
     public static let ground = Color(hex: 0x091015)
     /// Text and icons.
@@ -29,6 +50,14 @@ public enum Palette {
     public static let played = Color(hex: 0xF1F4F2)
     /// The instrument screen set into the signal card: dark and recessed.
     public static let well = Color(hex: 0x030710, opacity: 0.58)
+    #endif
+    #if os(iOS)
+    /// The row that plays (or is picked) in a list: the design's `.row.now`, white 7 %.
+    public static let current = Color.white.opacity(0.07)
+    #else
+    /// The row that plays (or is picked) in a list.
+    public static let current = Color(hex: 0x030710, opacity: 0.58)
+    #endif
     /// A sheet's own ground: solid, as on Android (a sheet covering most of the screen reads
     /// better opaque than blurred).
     public static let sheet = Color(hex: 0x111925)
@@ -47,8 +76,14 @@ public struct LiveColors: Sendable, Hashable {
 
     public init(_ signal: SignalState) {
         switch signal {
+        #if os(iOS)
+        // (The design writes in the signal's own colour: the state, the sentence, the row playing.)
+        case .bitPerfect: (live, text) = (Palette.brass, Palette.brass)
+        case .processed: (live, text) = (Palette.violet, Color(hex: 0xA294F0))
+        #else
         case .bitPerfect: (live, text) = (Palette.brass, Color(hex: 0xE3C486))
         case .processed: (live, text) = (Palette.violet, Color(hex: 0xB4A8F2))
+        #endif
         case .none: (live, text) = (Palette.porcelain, Palette.porcelain)
         }
     }

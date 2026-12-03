@@ -19,7 +19,7 @@ struct AlbumGrid: View {
         let library = model.library
         let (columns, side) = Self.columns(width)
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: TileLook.barGap) {
                 if bar { LibraryBar() }
                 if albums.isEmpty {
                     // (Nothing said before the first lists are worked out.)
@@ -30,7 +30,7 @@ struct AlbumGrid: View {
                             .padding(.vertical, 16)
                     }
                 } else if side > 0 {
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(side), spacing: Self.spacing, alignment: .top), count: columns), alignment: .leading, spacing: 22) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(side), spacing: Self.spacing, alignment: .top), count: columns), alignment: .leading, spacing: TileLook.rowGap) {
                         ForEach(albums) { album in
                             AlbumTile(album: album, side: side)
                         }
@@ -60,6 +60,38 @@ struct AlbumGrid: View {
     }
 }
 
+/// A tile's terms: the phone's design (design/mock iphone-library.html `.tile`: the art's radius
+/// 10 with a deep shadow and a hairline, the title 14.5 semibold 10 under it, the artist 13.5,
+/// the year and the quality 12; rows 20 apart), the Mac's as they were.
+enum TileLook {
+    #if os(iOS)
+    static let corner: CGFloat = 10
+    static let rowGap: CGFloat = 20
+    static let title = Look.font(.semibold, 14.5, .subheadline)
+    static let artist = Look.font(.regular, 13.5, .footnote)
+    static let facts = Look.font(.regular, 12, .caption, num: true)
+    static let playing = Look.font(.medium, 12, .caption)
+    /// Under the art (the column's spacing of 2 comes on top).
+    static let titleGap: CGFloat = 8
+    static let shadow = (radius: CGFloat(15), y: CGFloat(14), opacity: 0.42)
+    /// The playing album's title in the signal's colour (`.tile.now b`).
+    static let titleLive = true
+    /// Between the sections' bar and the first tiles.
+    static let barGap: CGFloat = 8
+    #else
+    static let corner: CGFloat = 14
+    static let rowGap: CGFloat = 22
+    static let title = BrandType.label
+    static let artist = BrandType.small
+    static let facts = BrandType.figures
+    static let playing = BrandType.smallMedium
+    static let titleGap: CGFloat = 6
+    static let shadow = (radius: CGFloat(10), y: CGFloat(6), opacity: 0.4)
+    static let titleLive = false
+    static let barGap: CGFloat = 14
+    #endif
+}
+
 /// An album in the grid (AlbumTile.svelte): the cover with "Playing" on the album that plays,
 /// the title, the artist, the year and the quality mark, and the hearts (a filled heart: the
 /// album is a favourite; a number: that many of its tracks are). A tap opens the album; a long
@@ -78,26 +110,31 @@ struct AlbumTile: View {
         let favTracks = library.favTracksIn[album.id] ?? 0
         Button { library.open(album) } label: {
             VStack(alignment: .leading, spacing: 2) {
-                AlbumCover(album: album, side: side)
+                AlbumCover(album: album, side: side, corner: TileLook.corner)
+                    .overlay {
+                        #if os(iOS)
+                        RoundedRectangle(cornerRadius: TileLook.corner, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1)
+                        #endif
+                    }
                     .overlay(alignment: .bottomLeading) {
                         if playing {
                             Text(s.t("common.playing"))
-                                .font(BrandType.smallMedium)
+                                .font(TileLook.playing)
                                 .foregroundStyle(live.text)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2)
-                                .background(Color(hex: 0x0E181C, opacity: 0.85), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .background(Color(hex: 0x090E12, opacity: 0.82), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                                 .padding(8)
                         }
                     }
-                    .shadow(color: .black.opacity(0.4), radius: 10, y: 6)
-                    .padding(.bottom, 6)
+                    .shadow(color: .black.opacity(TileLook.shadow.opacity), radius: TileLook.shadow.radius, y: TileLook.shadow.y)
+                    .padding(.bottom, TileLook.titleGap)
                 Text(album.title)
-                    .font(BrandType.label)
-                    .foregroundStyle(Palette.on)
+                    .font(TileLook.title)
+                    .foregroundStyle(playing && TileLook.titleLive ? live.text : Palette.on)
                     .lineLimit(1)
                 Text(s.artistLabel(album.artist))
-                    .font(BrandType.small)
+                    .font(TileLook.artist)
                     .foregroundStyle(Palette.mist)
                     .lineLimit(1)
                 HStack(spacing: 8) {
@@ -116,7 +153,7 @@ struct AlbumTile: View {
                         .help(s.sentences(favorite ? s.t("fav.album") : nil, favTracks > 0 ? s.t("fav.tracksIn", ["n": s.num(favTracks)]) : nil))
                     }
                 }
-                .font(BrandType.figures)
+                .font(TileLook.facts)
                 .lineLimit(1)
                 .padding(.top, 1)
             }

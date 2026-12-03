@@ -37,7 +37,8 @@ struct LibraryScreen: View {
                 LibraryDestination(route: route)
             }
             .modifier(LibrarySearch(shown: [nil, .loading].contains(LibraryEmptiness(library: library, platform: model.platform))))
-            .toolbar { LibraryTools() }
+        // (The header's wordmark at the leading end: the orders and the folders are on the
+        // count's line, under the sections.)
         #endif
     }
 }
@@ -99,7 +100,7 @@ private struct LibraryDestination: View {
         // (An artist's name large over its albums: the header leaves the bar little room.)
         .navigationBarTitleDisplayMode(title.isEmpty ? .inline : .large)
         #endif
-        .modifier(TabChrome(tab: .library))
+        .modifier(TabChrome(tab: .library, wordmark: false))
     }
 
     /// An artist's or a genre's page.
@@ -266,12 +267,28 @@ struct LibraryBar: View {
             // The five sections side by side where their names fit, else a menu that shows the
             // one chosen (Russian and German names don't fit a phone's width).
             ViewThatFits(in: .horizontal) {
+                #if os(iOS)
+                SectionPicker(style: .glass)
+                #endif
                 SectionPicker(style: .segmented)
                 SectionPicker(style: .menu)
             }
             HStack(spacing: 10) {
                 LibraryCount()
                 Spacer(minLength: 8)
+                #if os(iOS)
+                // (On the phone the header's wordmark has the bar's leading end: the orders and
+                // the folders are here.)
+                if library.view != .playlists { SortMenu(iconOnly: true) }
+                Button { model.sheet = .folders } label: {
+                    PathIcon(layers: DesignIcon.folder, side: 19)
+                        .foregroundStyle(Palette.mist)
+                        .frame(width: 44, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(s.t("lib.foldersDialog"))
+                #endif
                 if library.view == .tracks {
                     Button {
                         library.shuffle(library.shownTracks)
@@ -293,7 +310,7 @@ struct LibraryBar: View {
 
 /// The library's sections, as segments or as a menu.
 private struct SectionPicker: View {
-    enum Style { case segmented, menu }
+    enum Style { case glass, segmented, menu }
     let style: Style
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
@@ -306,6 +323,15 @@ private struct SectionPicker: View {
             }
         }
         switch style {
+        case .glass:
+            // The design's switch on the system's glass (design/mock iphone-library.html `.lbar
+            // .tabs`: 14, 7 by 13), the five sharing the width.
+            GlassSegments(
+                label: s.t("lib.section"),
+                items: LibView.allCases.map { ($0, s.t("lib.\($0.rawValue)")) },
+                selection: $library.view,
+                fontSize: 14, padV: 7, padH: 13, fill: true
+            )
         case .segmented:
             picker
                 .pickerStyle(.segmented)
@@ -390,6 +416,9 @@ private struct LibraryTools: ToolbarContent {
 /// The orders (the albums', or the tracks' over the track list) and the filters (hi-res only,
 /// favourites only), as the web UI's toolbar has them.
 struct SortMenu: View {
+    /// The design's lines alone, quiet (on the phone's count line), rather than the toolbar's
+    /// labelled symbol.
+    var iconOnly = false
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
@@ -425,7 +454,18 @@ struct SortMenu: View {
                 }
             }
         } label: {
-            Label(s.t("native.libSortFilter"), systemImage: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            if iconOnly {
+                PathIcon(layers: DesignIcon.sort, side: 19)
+                    .foregroundStyle(filtered ? Palette.on : Palette.mist)
+                    .frame(width: 44, height: 32)
+                    .overlay(alignment: .topTrailing) {
+                        if filtered { Circle().fill(Palette.on).frame(width: 5, height: 5).padding(.top, 5).padding(.trailing, 9) }
+                    }
+                    .contentShape(Rectangle())
+                    .accessibilityLabel(s.t("native.libSortFilter"))
+            } else {
+                Label(s.t("native.libSortFilter"), systemImage: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            }
         }
         .help(s.t("native.libSortFilter"))
     }

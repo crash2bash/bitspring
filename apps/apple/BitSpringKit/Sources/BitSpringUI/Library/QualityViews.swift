@@ -304,8 +304,7 @@ struct ToolSheetFrame<Content: View>: View {
                     }
                 }
         }
-        .background(Palette.sheet)
-        .presentationBackground(Palette.sheet)
+        .sheetGround()
         #if os(macOS)
         .frame(minWidth: 520, idealWidth: 640, minHeight: 520, idealHeight: 700)
         #endif

@@ -1,11 +1,11 @@
 import BitSpringModel
 import SwiftUI
 
-/// What plays, on every tab but the player: the cover (a tap opens its album), the title (the
-/// player) and the artist (the artist's page), as the web UI's mini player has them; on the Mac
-/// the signal in words; the keys; and a thin line of how far the track has got, in the signal's
-/// colour. In the tab bar's accessory the system draws the glass around it; set above a screen
-/// it is a pane of its own.
+/// What plays, on every tab but the player (design/mock iphone-library.html `.pmini`): the cover
+/// in a circle (a tap opens its album), the title (the player) and the artist (the artist's
+/// page), the play key (the design's ring in the signal's colour) and next; and, set above a
+/// screen, a thin line of how far the track has got, in the signal's colour. In the tab bar's
+/// accessory the system draws the glass around it; set above a screen it is a pane of its own.
 struct MiniPlayer: View {
     enum Placement { case accessory, inset }
 
@@ -20,19 +20,21 @@ struct MiniPlayer: View {
     var body: some View {
         let store = model.store
         if let now = store.now {
-            HStack(spacing: 10) {
+            let art: CGFloat = placement == .accessory ? (compact ? 28 : 36) : 40
+            HStack(spacing: 12) {
                 // The cover: the album in the library (not the channel test's).
                 Button { model.goToLibrary(.album) } label: {
-                    CoverThumb(image: model.cover, size: placement == .accessory ? 32 : 44, corner: placement == .accessory ? 8 : 10)
+                    CoverThumb(image: model.cover, size: art, corner: art / 2)
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .disabled(store.testing)
                 .help(s.t("mini.openAlbum"))
                 .accessibilityLabel(now.album.map { s.t("mini.openAlbumNamed", ["album": $0]) } ?? s.t("mini.openAlbum"))
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 1) {
                     Button { model.tab = .player } label: {
                         Text(now.title)
-                            .font(BrandType.label)
+                            .font(Look.font(.semibold, 14.5, .subheadline))
                             .foregroundStyle(Palette.on)
                             .lineLimit(1)
                     }
@@ -42,13 +44,13 @@ struct MiniPlayer: View {
                     if !compact, let artist = now.artist {
                         if store.testing {
                             Text(artist)
-                                .font(BrandType.caption)
+                                .font(Look.font(.regular, 12.5, .caption))
                                 .foregroundStyle(Palette.mist)
                                 .lineLimit(1)
                         } else {
                             Button { model.goToLibrary(.artist) } label: {
                                 Text(s.artistLabel(artist))
-                                    .font(BrandType.caption)
+                                    .font(Look.font(.regular, 12.5, .caption))
                                     .foregroundStyle(Palette.mist)
                                     .lineLimit(1)
                             }
@@ -70,34 +72,23 @@ struct MiniPlayer: View {
 
                 // The keys keep their tape direction in right-to-left languages.
                 HStack(spacing: 2) {
+                    SignalPlayKey(playing: store.playing, enabled: !store.loading, signal: store.signal, side: compact ? 32 : 38, icon: compact ? 11 : 13) { store.togglePause() }
+                        .frame(width: 44, height: 44)
+                        .accessibilityLabel(s.t(store.playing ? "common.pause" : "common.play"))
+                        .help(keyHint(s.t(store.playing ? "common.pause" : "common.play"), s.t("keys.space")))
                     if !compact {
                         // (While the channel test plays, the keys that move through the queue wait.)
-                        MiniKey(symbol: "backward.end.fill", label: s.t("common.prev"), enabled: !store.testing) { store.previous() }
-                            .help(keyHint(s.t("common.prev"), "⌘←"))
+                        BareKey(icon: DesignIcon.next, side: 44, iconSide: 17, colour: Palette.on, enabled: store.canNext && !store.testing, label: s.t("common.next")) { store.next() }
+                            .help(keyHint(s.t("common.next"), "⌘→"))
                     }
-                    Button { store.togglePause() } label: {
-                        Image(systemName: store.playing ? "pause.fill" : "play.fill")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(Palette.ink)
-                            .frame(width: 40, height: 40)
-                            .background(live.live, in: Circle())
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(s.t(store.playing ? "common.pause" : "common.play"))
-                    .help(keyHint(s.t(store.playing ? "common.pause" : "common.play"), s.t("keys.space")))
-                    .disabled(store.loading)
-                    MiniKey(symbol: "forward.end.fill", label: s.t("common.next"), enabled: store.canNext && !store.testing) { store.next() }
-                        .help(keyHint(s.t("common.next"), "⌘→"))
                 }
                 .environment(\.layoutDirection, .leftToRight)
             }
-            .padding(.leading, placement == .accessory ? 8 : 10)
-            .padding(.trailing, placement == .accessory ? 4 : 6)
-            .padding(.vertical, placement == .accessory ? 0 : 8)
+            .padding(.leading, placement == .accessory ? 6 : 8)
+            .padding(.trailing, placement == .accessory ? 2 : 4)
+            .padding(.vertical, placement == .accessory ? 0 : 6)
             .overlay(alignment: .bottom) {
-                if placement == .inset { Progress(store: store, color: live.live).padding(.horizontal, 18) }
+                if placement == .inset { Progress(store: store, color: live.live).padding(.horizontal, 20) }
             }
             .modifier(InsetGlass(active: placement == .inset))
         }
@@ -155,31 +146,10 @@ private struct InsetGlass: ViewModifier {
 
     func body(content: Content) -> some View {
         if active {
-            content.glassPane(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            content.glassPane(in: Capsule())
         } else {
             content
         }
-    }
-}
-
-private struct MiniKey: View {
-    let symbol: String
-    let label: String
-    let enabled: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Palette.on)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.38)
-        .accessibilityLabel(label)
     }
 }
 

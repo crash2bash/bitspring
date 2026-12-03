@@ -70,8 +70,7 @@ struct HeadphonePicker: View {
             try? await Task.sleep(for: .milliseconds(350))
             searching = true
         }
-        .background(Palette.sheet)
-        .presentationBackground(Palette.sheet)
+        .sheetGround()
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, s.locale.rtl ? .rightToLeft : .leftToRight)
         .environment(\.locale, s.systemLocale)
@@ -339,7 +338,7 @@ private struct Measures: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Palette.sheet)
+        .sheetGround(presentation: false)
         .navigationTitle(model.name)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

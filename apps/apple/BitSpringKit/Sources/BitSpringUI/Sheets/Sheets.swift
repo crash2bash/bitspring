@@ -34,8 +34,7 @@ struct SheetFrame<Content: View>: View {
                     }
                 }
         }
-        .background(Palette.sheet)
-        .presentationBackground(Palette.sheet)
+        .sheetGround()
         .presentationDetents([.medium, .large], selection: $detent)
         .task {
             guard model.sheetScroll != nil else { return }

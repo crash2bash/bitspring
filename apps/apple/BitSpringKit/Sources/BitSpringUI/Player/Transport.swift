@@ -1,104 +1,128 @@
 import BitSpringModel
 import SwiftUI
 
-/// Cover thumbnail, title, "artist · album" and the heart; with nothing playing, what to do;
-/// with a track that couldn't start, its name and why.
+/// The title block's sizes: the phone's (design/mock iphone-signal.html `.pfoot .what`) and the
+/// unfolded Duo's (duo-open.html `.duo .what`).
+enum TitleStyle: Equatable {
+    /// One column: a small cover beside the title on the Signal and Lyrics faces.
+    case phone(thumb: Bool)
+    /// Beside the record (the unfolded Duo): the lyrics key beside the heart.
+    case duo
+
+    var title: CGFloat { self == .duo ? 30 : 26 }
+    var artist: CGFloat { self == .duo ? 17 : 15.5 }
+    var album: CGFloat { self == .duo ? 15 : 14 }
+}
+
+/// What plays (`.what`): the title (Barlow Semi Condensed 600), the artist (porcelain) and
+/// "album, year" (mist), each name a link to its page in the library; a small cover beside it
+/// where the face isn't the cover (a tap opens the album); the heart at its end, a bare icon.
+/// With nothing playing, what to do and Add files; with a track that couldn't start, its name
+/// and why.
 struct TitleRow: View {
+    var style = TitleStyle.phone(thumb: false)
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
-    @Environment(\.dynamicTypeSize) private var typeSize
-
     var body: some View {
         let store = model.store
-        VStack(alignment: .leading, spacing: 10) {
-            row(store)
-            // Nothing to play at all: the way to some, under the hint.
-            if store.now == nil && store.queue.isEmpty {
-                AddFilesButton()
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Palette.on)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 40)
-                    .glassPane(in: Capsule(), interactive: true)
-                    .padding(.leading, 64)
+        let duo = style == .duo
+        HStack(alignment: duo ? .top : .center, spacing: duo ? 16 : 13) {
+            if case .phone(true) = style, store.now != nil {
+                Button { model.goToLibrary(.album) } label: {
+                    CoverThumb(image: model.cover, size: 54, corner: 10)
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.4), radius: 9, y: 8)
+                }
+                .buttonStyle(.plain)
+                .disabled(store.testing)
+                .accessibilityLabel(s.t("np.openAlbum"))
+            }
+            words(store)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if store.now != nil {
+                HStack(spacing: 0) {
+                    if duo {
+                        let lyrics = model.settings.bool("lyrics", false)
+                        BareKey(icon: DesignIcon.lyrics, side: 44, iconSide: 21, colour: Look.mist, on: lyrics, enabled: !store.testing, label: s.t(lyrics ? "lyrics.hide" : "lyrics.show")) {
+                            model.settings.put("lyrics", !lyrics)
+                        }
+                    }
+                    let fav = store.isFavorite
+                    BareKey(icon: fav ? DesignIcon.heartOn : DesignIcon.heart, side: 44, iconSide: 21, colour: fav ? Look.porcelain : Look.mist, enabled: store.canMark, label: s.t(fav ? "fav.remove" : "fav.add")) {
+                        store.toggleFavorite()
+                    }
+                    .help(keyHint(s.t(fav ? "fav.remove" : "fav.add"), "F"))
+                }
+                // (The icons' own edge in line with the column's, as the mock's 21-point heart.)
+                .padding(.trailing, -11)
+                .padding(.top, duo ? -8 : 0)
             }
         }
     }
 
-    private func row(_ store: PlayerStore) -> some View {
-        HStack(spacing: 12) {
-            // The cover opens the album in the library (the web UI's cover button).
-            Button { model.goToLibrary(.album) } label: {
-                CoverThumb(image: store.now == nil ? nil : model.cover, size: 52)
-            }
-            .buttonStyle(.plain)
-            .disabled(store.now == nil || store.testing)
-            .accessibilityLabel(s.t("np.openAlbum"))
-            .accessibilityHidden(store.now == nil)
-            VStack(alignment: .leading, spacing: 2) {
-                if let now = store.now {
-                    Text(now.title)
-                        .font(BrandType.title)
-                        .foregroundStyle(Palette.on)
-                        .lineLimit(1)
-                    NowLinks(now: now, testing: store.testing)
-                    // The stars of what plays, where they are switched on (the web UI's
-                    // `np-stars`: the one place a phone has for them).
-                    if model.library.ratingsShown && store.canMark {
-                        StarsPicker(path: now.path, title: now.title)
-                            .padding(.top, 2)
-                    }
-                } else if let error = store.error, store.queue.indices.contains(store.index) {
-                    Text(store.label(of: store.queue[store.index]))
-                        .font(BrandType.title)
-                        .foregroundStyle(Palette.on)
-                        .lineLimit(1)
-                    Text(s.errorLine(error))
-                        .font(BrandType.body)
-                        .foregroundStyle(Palette.alarm)
-                        .lineLimit(2)
-                } else {
-                    Text(s.t("np.idle"))
-                        .font(BrandType.title)
-                        .foregroundStyle(Palette.on)
-                        .lineLimit(1)
-                    Text(s.sentences(s.t(model.platform == .mac ? "np.hint" : "np.hintIos"), s.t("np.promise")))
-                        .font(BrandType.body)
-                        .foregroundStyle(Palette.mist)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
+    @ViewBuilder private func words(_ store: PlayerStore) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let now = store.now {
+                Text(now.title)
+                    .font(Look.font(.displaySemibold, style.title, .title))
+                    .foregroundStyle(Look.porcelain)
+                    .lineLimit(style == .duo ? 3 : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+                NowLinks(now: now, testing: store.testing, style: style)
+                if model.library.ratingsShown && store.canMark {
+                    StarsPicker(path: now.path, title: now.title)
+                        .padding(.top, 2)
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: store.now == nil ? .combine : .contain)
-            // (Not for the channel test: it is no track of the library.)
-            .contextMenu { if store.now != nil && !store.testing { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
-            if store.now != nil {
-                let fav = store.isFavorite
-                Button { store.toggleFavorite() } label: {
-                    Image(systemName: fav ? "heart.fill" : "heart")
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(Palette.on)
-                        .frame(width: 48, height: 48)
-                        .contentShape(Circle())
+            } else if let error = store.error, store.queue.indices.contains(store.index) {
+                Text(store.label(of: store.queue[store.index]))
+                    .font(Look.font(.displaySemibold, style.title, .title))
+                    .foregroundStyle(Look.porcelain)
+                    .lineLimit(2)
+                Text(s.errorLine(error))
+                    .font(Look.font(.regular, style.album, .subheadline))
+                    .foregroundStyle(Look.alarm)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 3)
+            } else {
+                Text(s.t("np.idle"))
+                    .font(Look.font(.displaySemibold, style.title, .title))
+                    .foregroundStyle(Look.mist)
+                    .lineLimit(2)
+                Text(s.sentences(s.t(model.platform == .mac ? "np.hint" : "np.hintIos"), s.t("np.promise")))
+                    .font(Look.font(.regular, style.album, .subheadline))
+                    .foregroundStyle(Look.mist)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+                // Nothing to play at all: the way to some.
+                if store.queue.isEmpty {
+                    AddFilesButton()
+                        .buttonStyle(.plain)
+                        .font(Look.font(.semibold, 15, .subheadline))
+                        .foregroundStyle(Look.ink)
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: 40)
+                        .background(Capsule().fill(Look.porcelain))
+                        .contentShape(Capsule())
+                        .padding(.top, 12)
                 }
-                .buttonStyle(.plain)
-                .glassPane(in: Circle(), interactive: true)
-                .disabled(!store.canMark)
-                .accessibilityLabel(s.t(fav ? "fav.remove" : "fav.add"))
-                .help(keyHint(s.t(fav ? "fav.remove" : "fav.add"), "F"))
             }
         }
+        .accessibilityElement(children: store.now == nil ? .combine : .contain)
+        // (Not for the channel test: it is no track of the library.)
+        .contextMenu { if store.now != nil && !store.testing { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
     }
 }
 
-/// Under the title: the artist and the album, each a link to its page in the library (the web
-/// UI's `goToLibrary`); on the Mac, as the web UI's desktop layout, the artist on a line of its
-/// own and the album with its year under it. The channel test's line as it is, no links.
+/// Under the title: the artist on a line of its own (porcelain) and "album, year" under it
+/// (mist), each a link to its page in the library (the web UI's `goToLibrary`). The channel
+/// test's line as it is, no links.
 private struct NowLinks: View {
     let now: NowPlaying
     let testing: Bool
+    let style: TitleStyle
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -107,24 +131,21 @@ private struct NowLinks: View {
         // (The untagged artist in the UI's language.)
         let artist = now.artist.map { testing ? $0 : s.artistLabel($0) }
         Group {
-            if model.platform == .mac {
-                if let artist { link(artist, .artist, "np.openArtist") }
-                if let album = now.album {
-                    HStack(spacing: 0) {
-                        link(album, .album, "np.openAlbum")
-                        if let year = now.year, !year.isEmpty { Text(s.t("list.sep") + year) }
-                    }
-                }
-            } else if artist != nil || now.album != nil {
-                HStack(spacing: 0) {
-                    if let artist { link(artist, .artist, "np.openArtist") }
-                    if artist != nil && now.album != nil { Text(" · ").accessibilityHidden(true) }
-                    if let album = now.album { link(album, .album, "np.openAlbum") }
-                }
+            if let artist {
+                link(artist, .artist, "np.openArtist")
+                    .font(Look.font(.regular, style.artist, .body))
+                    .foregroundStyle(Look.porcelain)
+                    .padding(.top, style == .duo ? 5 : 3)
+            }
+            if let album = now.album {
+                // (One text, the year with it: two side by side put the year on the wrong side
+                // of the album's name in a right-to-left language.)
+                link(now.year.map { $0.isEmpty ? album : album + s.t("list.sep") + $0 } ?? album, .album, "np.openAlbum")
+                .font(Look.font(.regular, style.album, .subheadline))
+                .foregroundStyle(Look.mist)
+                .padding(.top, 1)
             }
         }
-        .font(BrandType.body)
-        .foregroundStyle(Palette.mist)
         .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
     }
 
@@ -205,83 +226,137 @@ struct GoToLibrary: View {
     }
 }
 
-/// Where the track is, and the way to move in it: the system's slider (glass on iOS 26), with
-/// the time under it following the thumb while it is dragged. A timeline: it runs left to right
-/// in every language (Apple's guidance for playback), its times too.
+/// Where the track is (`.seek`): the bar (4 points, white 14 %), what has played in porcelain
+/// and the knob (12) at its end, the times (13, mist) under it on the phone and either side of
+/// it beside the record; dragged or tapped anywhere along it to move, the time following the
+/// knob. A timeline: it runs left to right in every language (Apple's guidance for playback),
+/// its times too.
 struct SeekBar: View {
+    /// The times either side of the bar (the unfolded Duo), rather than under it.
+    var beside = false
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
-    /// Where the thumb is while it is being dragged; nil otherwise.
+    /// Where the knob is while it is being dragged; nil otherwise.
     @State private var scrub: Double?
 
     var body: some View {
         let store = model.store
         let duration = store.duration
-        // A quarter of a second while playing moves the thumb smoothly enough on any width.
+        let enabled = store.now != nil && !store.testing && duration > 0
+        // A quarter of a second while playing moves the knob smoothly enough on any width.
         TimelineView(.periodic(from: .now, by: store.playing && scrub == nil ? 0.25 : 3600)) { _ in
-            let position = scrub ?? store.position()
-            VStack(spacing: 2) {
-                Slider(
-                    value: Binding(get: { min(scrub ?? position, max(duration, 0.1)) }, set: { scrub = $0 }),
-                    in: 0...max(duration, 0.1),
-                    onEditingChanged: { editing in
-                        if !editing, let at = scrub {
-                            store.seek(at)
-                            scrub = nil
+            let position = scrub ?? (store.now == nil ? 0 : store.position())
+            let f = duration > 0 ? min(max(position / duration, 0), 1) : 0
+            let now = Text(store.now == nil ? "–:––" : Format.clock(position)).foregroundStyle(scrub == nil ? Look.mist : Look.porcelain)
+            let total = Text(store.now == nil ? "–:––" : Format.clock(duration)).foregroundStyle(Look.mist)
+            Group {
+                if beside {
+                    HStack(spacing: 12) {
+                        now
+                        bar(f, enabled: enabled, duration: duration)
+                        total
+                    }
+                } else {
+                    VStack(spacing: 8) {
+                        bar(f, enabled: enabled, duration: duration)
+                        HStack {
+                            now
+                            Spacer()
+                            total
                         }
                     }
-                )
-                // (Nothing to seek in: nothing loaded, or the channel test.)
-                .disabled(store.now == nil || store.testing)
-                .accessibilityLabel(s.t("remote.position"))
-                .accessibilityValue("\(Format.clock(position)) / \(Format.clock(duration))")
-                HStack {
-                    Text(store.now == nil ? "–:––" : Format.clock(position))
-                        .foregroundStyle(scrub == nil ? Palette.mist : Palette.on)
-                    Spacer()
-                    Text(store.now == nil ? "–:––" : Format.clock(duration))
-                        .foregroundStyle(Palette.mist)
                 }
-                .font(BrandType.figures)
-                .accessibilityHidden(true)
             }
-            .environment(\.layoutDirection, .leftToRight)
+            .font(Look.font(.regular, 13, .footnote, num: true))
+            .lineLimit(1)
         }
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(s.t("remote.position"))
+        .accessibilityValue("\(Format.clock(store.now == nil ? 0 : store.position())) / \(Format.clock(duration))")
+        .accessibilityAdjustableAction { direction in
+            guard enabled else { return }
+            let at = store.position()
+            store.seek(direction == .increment ? min(at + 10, duration) : max(at - 10, 0))
+        }
+    }
+
+    private func bar(_ f: Double, enabled: Bool, duration: Double) -> some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(Look.track).frame(height: 4)
+                Capsule().fill(Look.porcelain).frame(width: w * f, height: 4)
+                if enabled {
+                    Circle()
+                        .fill(Look.porcelain)
+                        .frame(width: 12, height: 12)
+                        .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+                        .scaleEffect(scrub == nil ? 1 : 1.3)
+                        .offset(x: w * f - 6)
+                }
+            }
+            .frame(width: w, height: geo.size.height)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                guard enabled, w > 0 else { return }
+                scrub = min(max(g.location.x / w, 0), 1) * duration
+            }.onEnded { _ in
+                if let at = scrub { model.store.seek(at) }
+                scrub = nil
+            })
+        }
+        // (A touch along the bar finds it: 28 points tall, the bar 4.)
+        .frame(height: 28)
+        .padding(.vertical, -12)
+        .animation(.easeOut(duration: 0.12), value: scrub == nil)
     }
 }
 
-/// The five keys under the seek bar: shuffle, previous, play/pause, next, repeat. They keep
-/// their tape direction in right-to-left languages.
+/// The transport's sizes: the phone's (`.pfoot .transport`) and beside the record (`.duo`).
+struct TransportMetrics: Equatable {
+    var quiet: CGFloat
+    var quietIcon: CGFloat
+    var big: CGFloat
+    var bigIcon: CGFloat
+    var play: CGFloat
+    var playIcon: CGFloat
+
+    static let phone = TransportMetrics(quiet: 44, quietIcon: 19, big: 52, bigIcon: 23, play: 76, playIcon: 24)
+    static let duo = TransportMetrics(quiet: 44, quietIcon: 17, big: 50, bigIcon: 21, play: 68, playIcon: 22)
+}
+
+/// The five keys under the seek bar (`.transport`): shuffle and repeat bare icons in mist (lit
+/// porcelain with a dot under them while on), previous and next bare icons in porcelain, and
+/// play: a ring in the signal's colour. Spread across the width; they keep their tape direction
+/// in right-to-left languages.
 struct Transport: View {
+    var metrics = TransportMetrics.phone
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
-    @Environment(\.live) private var live
 
     var body: some View {
         let store = model.store
-        GlassGroup(spacing: 12) {
-            HStack(spacing: 0) {
-                // (While the channel test plays, the keys that move through the queue wait.)
-                RoundKey(symbol: "shuffle", label: s.t("common.shuffle"), size: 48, on: store.shuffle, enabled: !store.testing) { store.toggleShuffle() }
-                    .help(keyHint(s.t("common.shuffle"), "S"))
-                Spacer(minLength: 4)
-                RoundKey(symbol: "backward.end.fill", label: s.t("common.prev"), size: 60, enabled: store.now != nil && !store.testing) { store.previous() }
-                    .help(keyHint(s.t("common.prev"), "⌘←"))
-                Spacer(minLength: 4)
-                // (A track being started: the key waits for it.)
-                PlayKey(playing: store.playing, enabled: !store.loading && (store.now != nil || !store.queue.isEmpty), live: live.live) { store.togglePause() }
-                    .accessibilityLabel(s.t(store.playing ? "common.pause" : "common.play"))
-                    .help(keyHint(s.t(store.playing ? "common.pause" : "common.play"), s.t("keys.space")))
-                Spacer(minLength: 4)
-                RoundKey(symbol: "forward.end.fill", label: s.t("common.next"), size: 60, enabled: store.canNext && !store.testing) { store.next() }
-                    .help(keyHint(s.t("common.next"), "⌘→"))
-                Spacer(minLength: 4)
-                RoundKey(
-                    symbol: store.repeatMode == "one" ? "repeat.1" : "repeat",
-                    label: s.t("repeat.\(store.repeatMode)"), size: 48, on: store.repeatMode != "off", enabled: !store.testing
-                ) { store.cycleRepeat() }
+        let m = metrics
+        HStack(spacing: 0) {
+            // (While the channel test plays, the keys that move through the queue wait.)
+            BareKey(icon: DesignIcon.shuffle, side: m.quiet, iconSide: m.quietIcon, colour: Look.mist, on: store.shuffle, enabled: !store.testing, label: s.t("common.shuffle")) { store.toggleShuffle() }
+                .help(keyHint(s.t("common.shuffle"), "S"))
+            Spacer(minLength: 0)
+            BareKey(icon: DesignIcon.previous, side: m.big, iconSide: m.bigIcon, colour: Look.porcelain, enabled: store.now != nil && !store.testing, label: s.t("common.prev")) { store.previous() }
+                .help(keyHint(s.t("common.prev"), "⌘←"))
+            Spacer(minLength: 0)
+            // (A track being started: the key waits for it.)
+            SignalPlayKey(playing: store.playing, enabled: !store.loading && (store.now != nil || !store.queue.isEmpty), signal: store.signal, side: m.play, icon: m.playIcon) { store.togglePause() }
+                .accessibilityLabel(s.t(store.playing ? "common.pause" : "common.play"))
+                .help(keyHint(s.t(store.playing ? "common.pause" : "common.play"), s.t("keys.space")))
+                .glowAnchor()
+            Spacer(minLength: 0)
+            BareKey(icon: DesignIcon.next, side: m.big, iconSide: m.bigIcon, colour: Look.porcelain, enabled: store.canNext && !store.testing, label: s.t("common.next")) { store.next() }
+                .help(keyHint(s.t("common.next"), "⌘→"))
+            Spacer(minLength: 0)
+            BareKey(icon: store.repeatMode == "one" ? DesignIcon.repeatOne : DesignIcon.repeatAll, side: m.quiet, iconSide: m.quietIcon, colour: Look.mist, on: store.repeatMode != "off", enabled: !store.testing, label: s.t("repeat.\(store.repeatMode)")) { store.cycleRepeat() }
                 .help(keyHint(s.t("repeat.\(store.repeatMode)"), "R"))
-            }
         }
         .environment(\.layoutDirection, .leftToRight)
     }
@@ -297,58 +372,3 @@ func keyHint(_ label: String, _ keys: String) -> String {
     #endif
 }
 
-/// A round key of glass: shuffle and repeat (lit while on), previous and next.
-private struct RoundKey: View {
-    let symbol: String
-    let label: String
-    let size: CGFloat
-    var on = false
-    var enabled = true
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: size * 0.38, weight: .semibold))
-                .foregroundStyle(on || size > 50 ? Palette.on : Palette.mist)
-                .frame(width: size, height: size)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .glassPane(in: Circle(), interactive: true, tint: on ? Palette.porcelain.opacity(0.22) : nil)
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.38)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
-/// Play and pause: a large disc of glass tinted with the signal's colour (brass untouched,
-/// violet processed, porcelain with nothing playing), with a glow of the same colour.
-private struct PlayKey: View {
-    let playing: Bool
-    let enabled: Bool
-    let live: Color
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: playing ? "pause.fill" : "play.fill")
-                .font(.system(size: 34, weight: .bold))
-                .foregroundStyle(live.towardWhite(0.45))
-                .frame(width: 84, height: 84)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .background {
-            Circle()
-                .fill(RadialGradient(colors: [live.opacity(0.32), live.opacity(0.18), .clear], center: .center, startRadius: 30, endRadius: 78))
-                .frame(width: 156, height: 156)
-                .allowsHitTesting(false)
-        }
-        .glassPane(in: Circle(), interactive: true, tint: live.opacity(0.42))
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.38)
-        .animation(.easeInOut(duration: 0.6), value: live)
-    }
-}

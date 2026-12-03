@@ -164,7 +164,7 @@ private struct PlaylistIndexRow: View {
         .buttonStyle(.plain)
         .listRowBackground(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(selected ? Palette.well : .clear)
+                .fill(selected ? Palette.current : .clear)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
         )
@@ -680,7 +680,7 @@ private struct PlaylistRow: View {
         }
         .listRowBackground(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(current ? Palette.well : .clear)
+                .fill(current ? Palette.current : .clear)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
         )

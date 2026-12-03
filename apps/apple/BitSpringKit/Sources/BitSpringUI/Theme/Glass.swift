@@ -36,6 +36,30 @@ extension View {
     }
 }
 
+extension View {
+    /// A sheet's ground. On the iPhone (iOS 26 and later) the system's own sheet, of glass at
+    /// its partial heights; elsewhere (the Mac, before iOS 26) the solid ground, as on Android.
+    /// `presentation`: the sheet itself (not a page pushed inside it).
+    @ViewBuilder
+    func sheetGround(presentation: Bool = true) -> some View {
+        #if os(iOS)
+        if #available(iOS 26, *) {
+            self
+        } else if presentation {
+            background(Palette.sheet).presentationBackground(Palette.sheet)
+        } else {
+            background(Palette.sheet)
+        }
+        #else
+        if presentation {
+            background(Palette.sheet).presentationBackground(Palette.sheet)
+        } else {
+            background(Palette.sheet)
+        }
+        #endif
+    }
+}
+
 /// Glass shapes near each other, drawn as one: they blend into each other where they meet and
 /// share one sampling of what's behind them (the transport row, the header's capsules).
 public struct GlassGroup<Content: View>: View {

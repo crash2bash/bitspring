@@ -420,13 +420,16 @@ public final class FakeBackend: Backend {
         // The library: the player's album among a dozen; none at all in the empty scene; half of
         // it found so far mid-scan. A phone's library is its app folder, always there; a Mac's
         // starts with none chosen.
-        let all = library ?? FakeLibrary.demo(root: root, playerPaths: paths, playerDurations: tracks.map(\.duration))
+        // (The iPhone's design shows the design's own shelf: design/mock/iphone-library.html.)
+        let all = library ?? (design && platform == .iPhone
+            ? FakeLibrary.design(root: root, playerPaths: paths, playerDurations: tracks.map(\.duration))
+            : FakeLibrary.demo(root: root, playerPaths: paths, playerDurations: tracks.map(\.duration)))
         var status = LibraryStatus(folders: [all.root], fixed: platform == .iPhone ? [all.root] : [], revision: 1)
         if scene == .libraryEmpty && platform == .mac { status.folders = [] }
         if scene == .scanning { status.scanning = [57, 140] }
         var shelf = Shelf(all: scene == .libraryEmpty ? .empty : all, status: status)
         if scene == .scanning {
-            shelf.all = FakeLibrary(albums: Array(all.albums.prefix(7)), tracks: all.tracks, covers: all.covers, root: all.root)
+            shelf.all = FakeLibrary(albums: Array(all.albums.prefix(7)), tracks: all.tracks, covers: all.covers, art: all.art, root: all.root)
         }
         Self.reshelve(&shelf)
 
@@ -589,7 +592,7 @@ public final class FakeBackend: Backend {
             b.trackCount = tracks.count
             return b
         }
-        shelf.library = FakeLibrary(albums: albums, tracks: kept.map { shelf.all.tracks[$0] }, covers: shelf.all.covers, root: shelf.all.root)
+        shelf.library = FakeLibrary(albums: albums, tracks: kept.map { shelf.all.tracks[$0] }, covers: shelf.all.covers, art: shelf.all.art, root: shelf.all.root)
         shelf.status.albums = albums.count
         shelf.status.tracks = kept.count
     }

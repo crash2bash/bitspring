@@ -54,159 +54,331 @@ enum PlayerArrangement: Equatable {
 }
 
 /// The Player tab: what plays, how it reaches the DAC, and the keys.
+/// - Tall (an upright phone, the folded Duo: design/mock iphone-signal.html, iphone-cover.html):
+///   one column 16 in from the edges: the faces' switch 14 under the header, the face, then the
+///   title block, the seek bar 18 under it and the transport 14 under that, 14 over the tab bar.
+/// - Wide and short (a phone on its side): the switch and the face on the leading side, the
+///   title, the seek bar and the keys beside it.
+/// - Wide and tall (the unfolded Duo: duo-open.html): the Mac's two columns, the gutter on the
+///   window's midline so the fold falls in it: the record (the cover, the seek bar and the keys)
+///   on the leading side; the title, the signal card and the queue (or the words) on the other.
 struct PlayerScreen: View {
     @Environment(\.layoutDirection) private var direction
 
     var body: some View {
         GeometryReader { geo in
             let arrangement = PlayerArrangement(size: geo.size)
-            let split = arrangement == .wideTall ? midline(geo) : nil
-            // One layout that changes shape, so the views in it (the face, a scrub in progress,
-            // the queue's scroll) stay the same views when the arrangement changes.
-            let layout = switch arrangement {
-            case .tall: AnyLayout(VStackLayout(spacing: 14))
-            case .wideShort: AnyLayout(HStackLayout(alignment: .center, spacing: 24))
-            case .wideTall:
-                if let split {
-                    AnyLayout(MidlineColumns(split: split, gap: 40, inset: 20, widest: [600, 480]))
-                } else {
-                    AnyLayout(HStackLayout(alignment: .top, spacing: 40))
+            Group {
+                switch arrangement {
+                case .tall: TallPlayer()
+                case .wideShort: WideShortPlayer()
+                case .wideTall: WideTallPlayer(split: midline(geo), size: geo.size)
                 }
             }
-            layout {
-                DisplayColumn(arrangement: arrangement)
-                    .frame(maxWidth: arrangement == .wideTall ? 600 : .infinity, maxHeight: .infinity)
-                ControlsColumn(arrangement: arrangement)
-                    .frame(maxWidth: arrangement == .wideTall ? 480 : .infinity, maxHeight: arrangement == .tall ? nil : .infinity)
-            }
-            .padding(.horizontal, split != nil ? 0 : arrangement == .tall ? 16 : 20)
-            .padding(.top, arrangement == .tall ? 4 : 8)
-            .padding(.bottom, arrangement == .tall ? 8 : 12)
-            .frame(maxWidth: split != nil ? .infinity : PlayerArrangement.maxContentWidth)
             .frame(width: geo.size.width, height: geo.size.height)
         }
     }
 
     /// Wide and tall on the iPhone (the unfolded Duo): the gutter on the window's midline, so
-    /// neither column lies across the fold (see ``Midline``). (The Mac's window has a sidebar
-    /// and no fold: its columns stay as they are.)
+    /// neither column lies across the fold (see ``Midline``).
     private func midline(_ geo: GeometryProxy) -> CGFloat? {
-        Midline.split(geo, direction: direction, least: MidlineColumns.narrowest + 20 + 20)
+        Midline.split(geo, direction: direction, least: MidlineColumns.narrowest + 28)
     }
 }
 
-/// The faces (cover, signal, lyrics) and the one picked.
-private struct DisplayColumn: View {
-    let arrangement: PlayerArrangement
+/// The face picked, as the web UI keeps it.
+private struct CurrentFace {
+    @MainActor static func of(_ model: AppModel) -> Face {
+        model.settings.face(hasTrack: model.store.now != nil)
+    }
+}
+
+/// One column (`.phone`).
+private struct TallPlayer: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let face = CurrentFace.of(model)
+        VStack(spacing: 0) {
+            // (The mock's 14 under its 38-point keys: the system's keys are 44 and sit lower,
+            // so the switch keeps the mock's place, 112 from the top.)
+            FaceSwitch(face: face)
+                .padding(.top, -4)
+            FaceView(face: face)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            TitleRow(style: .phone(thumb: face != .cover))
+            SeekBar()
+                .padding(.top, 18)
+            Transport()
+                .padding(.top, 14)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: face)
+    }
+}
+
+/// A phone on its side: the switch and the face, the title and the keys beside them.
+private struct WideShortPlayer: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let face = CurrentFace.of(model)
+        HStack(alignment: .center, spacing: 28) {
+            VStack(spacing: 10) {
+                FaceSwitch(face: face)
+                FaceView(face: face)
+                    .frame(maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity)
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                TitleRow(style: .phone(thumb: face != .cover))
+                SeekBar()
+                    .padding(.top, 16)
+                Transport(metrics: .duo)
+                    .padding(.top, 10)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+    }
+}
+
+/// The unfolded Duo (`.duo .dmain`): two columns of 427 and 352 a gutter of 40 apart in the
+/// mock's window, each as wide as its side of the fold allows.
+private struct WideTallPlayer: View {
+    let split: CGFloat?
+    let size: CGSize
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let layout = split.map { AnyLayout(MidlineColumns(split: $0, gap: 40, inset: 28, widest: [480, 480])) } ?? AnyLayout(HStackLayout(alignment: .top, spacing: 40))
+        layout {
+            Record()
+                .frame(maxWidth: split == nil ? 480 : .infinity, maxHeight: .infinity, alignment: .top)
+            Proof()
+                .frame(maxWidth: split == nil ? 480 : .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .padding(.horizontal, split == nil ? 28 : 0)
+        .padding(.top, 8)
+        .padding(.bottom, 24)
+        .frame(maxWidth: split == nil ? 1040 : .infinity)
+    }
+}
+
+/// The record beside the proof: the cover as large as the column and the height leave it, the
+/// seek bar 20 under it with the times either side, the keys 16 under that (13 in from the
+/// column's sides).
+private struct Record: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
     var body: some View {
         let store = model.store
-        let face = model.settings.face(hasTrack: store.now != nil)
-        VStack(spacing: 12) {
-            FacePicker(face: face)
-                .padding(.horizontal, arrangement == .tall ? 28 : 0)
-            Group {
-                switch face {
-                case .cover: CoverFace(arrangement: arrangement)
-                case .signal: SignalFace()
-                case .lyrics:
-                    // Under the words the signal in one line, as under the cover (the web UI keeps
-                    // its strip in view while the words are up).
-                    VStack(spacing: 14) {
-                        LyricsFace()
-                            .frame(maxHeight: .infinity)
-                        SignalStrip(readout: model.readout) { model.settings.pickFace(.signal) }
-                    }
+        GeometryReader { geo in
+            let side = max(120, min(geo.size.width, geo.size.height - (20 + 28 + 16 + 68), 400))
+            VStack(spacing: 0) {
+                Button { model.goToLibrary(.album) } label: {
+                    BigCover(image: store.now == nil ? nil : model.cover, side: side, corner: 14)
                 }
+                .buttonStyle(.plain)
+                .disabled(store.now == nil || store.testing)
+                .accessibilityLabel(s.t("common.cover", ["album": store.now?.album ?? store.now?.title ?? ""]))
+                .accessibilityHint(s.t("np.openAlbum"))
+                .accessibilityHidden(store.now == nil)
+                .contextMenu { if store.now != nil && !store.testing { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
+                SeekBar(beside: true)
+                    .padding(.top, 20)
+                    .padding(.horizontal, 13)
+                Transport(metrics: .duo)
+                    .padding(.top, 16)
+                    .padding(.horizontal, 13)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .transition(.opacity)
+            .frame(width: geo.size.width)
         }
-        .animation(.easeInOut(duration: 0.18), value: face)
     }
 }
 
-/// Cover, Signal, Lyrics: the system's segmented control (glass on iOS 26 and macOS 26).
-private struct FacePicker: View {
+/// The proof beside the record: the title, the signal card 16 under it (the meters under the
+/// readout) and the queue 14 under that, taking the rest and scrolling in itself; with the
+/// lyrics on, the words in the queue's place.
+private struct Proof: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let store = model.store
+        let lyrics = model.settings.bool("lyrics", false) && store.now != nil && !store.testing
+        VStack(alignment: .leading, spacing: 0) {
+            TitleRow(style: .duo)
+            SignalFace(metrics: .duo, centred: false)
+                .padding(.top, 16)
+                .fixedSize(horizontal: false, vertical: true)
+            Group {
+                if lyrics {
+                    LyricsFace()
+                } else {
+                    QueueList(embedded: true)
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .padding(.top, 14)
+        }
+    }
+}
+
+/// The face picked, filling the space between the switch and the title.
+private struct FaceView: View {
+    let face: Face
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Group {
+            switch face {
+            case .cover: CoverFace()
+            case .signal: SignalFace(metrics: .phone, centred: true)
+            case .lyrics:
+                // Under the words the signal in one line, as on the cover (the web UI keeps its
+                // strip in view while the words are up).
+                VStack(spacing: 12) {
+                    LyricsFace()
+                        .frame(maxHeight: .infinity)
+                    SignalChip(readout: model.readout) { model.settings.pickFace(.signal) }
+                }
+                .padding(.top, 12)
+                .padding(.bottom, 16)
+            }
+        }
+        .transition(.opacity)
+    }
+}
+
+/// Cover, Signal, Lyrics (`.faces`): the design's switch on the system's glass, 14.5 medium, the
+/// chosen face lit. (No lyrics to show with nothing playing, or for the channel test: as the web
+/// UI's tab.)
+private struct FaceSwitch: View {
     let face: Face
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
     var body: some View {
-        // (No lyrics to show with nothing playing, or for the channel test: as the web UI's tab.)
-        let noLyrics = model.store.now == nil || model.store.testing
-        Picker(s.t("np.faces"), selection: Binding(get: { face }, set: { if !(noLyrics && $0 == .lyrics) { model.settings.pickFace($0) } })) {
-            Text(s.t("np.face.cover")).tag(Face.cover)
-            Text(s.t("np.face.signal")).tag(Face.signal)
-            Text(s.t("np.face.lyrics")).tag(Face.lyrics)
-                .selectionDisabled(noLyrics)
+        ViewThatFits(in: .horizontal) {
+            segments(padH: 20)
+            segments(padH: 12)
+            segments(padH: 6)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.large)
-        .frame(maxWidth: 420)
+    }
+
+    private func segments(padH: CGFloat) -> some View {
+        let noLyrics = model.store.now == nil || model.store.testing
+        return GlassSegments(
+            label: s.t("np.faces"),
+            items: [(Face.cover, s.t("np.face.cover")), (.signal, s.t("np.face.signal")), (.lyrics, s.t("np.face.lyrics"))],
+            selection: Binding(get: { face }, set: { model.settings.pickFace($0) }),
+            disabled: noLyrics ? [.lyrics] : [],
+            padH: padH
+        )
+        .fixedSize()
     }
 }
 
-/// The Signal face: the readout card at the top of its space. Where the space is short of the
-/// whole card, the card leaves out whole parts (see ``SignalCard``) rather than being cut or
-/// scrolled; it is measured again whenever the space changes (a fold, a turn, a window dragged).
+/// The Signal face: the card in the middle of its space (on the phone; at its top beside the
+/// record). Where the space is short of the whole card, the card leaves out whole parts (see
+/// ``SignalCard``) rather than being cut; at the largest text sizes it scrolls. It is measured
+/// again whenever the space changes (a fold, a turn).
 private struct SignalFace: View {
+    let metrics: CardMetrics
+    let centred: Bool
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let readout = model.readout
         // A new track, the channel test, or the signal changed by new processing: the chain's
-        // cables light up again (the web UI's `sweepKey`).
+        // lines light up again (the web UI's `sweepKey`).
         var sweep = Hasher()
         sweep.combine(model.store.now?.rev)
         sweep.combine(model.store.now?.signal)
         let key = sweep.finalize()
         return ViewThatFits(in: .vertical) {
-            SignalCard(readout: readout, parts: 3, sweep: key)
-            SignalCard(readout: readout, parts: 2, sweep: key)
-            SignalCard(readout: readout, parts: 1, sweep: key)
-            SignalCard(readout: readout, parts: 0, sweep: key)
+            SignalCard(readout: readout, parts: 3, sweep: key, metrics: metrics)
+            SignalCard(readout: readout, parts: 2, sweep: key, metrics: metrics)
+            SignalCard(readout: readout, parts: 1, sweep: key, metrics: metrics)
+            SignalCard(readout: readout, parts: 0, sweep: key, metrics: metrics)
+            // (The largest text sizes: the whole card, scrolled.)
+            ScrollView {
+                SignalCard(readout: readout, parts: 3, sweep: key, metrics: metrics)
+            }
+            .scrollIndicators(.hidden)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+        .padding(.vertical, centred ? 12 : 0)
+        .frame(maxHeight: centred ? .infinity : nil, alignment: centred ? .center : .top)
     }
 }
 
-/// The Cover face: the artwork as large as the space allows (a tap opens its album), and under
-/// it the signal in one line, which opens the Signal face.
+/// The Cover face (`.pbody.cov`): the artwork as large as the width allows (a tap opens its
+/// album), 10 under the switch, and on its lower edge the signal in one line on a chip of glass,
+/// which opens the Signal face.
 private struct CoverFace: View {
-    let arrangement: PlayerArrangement
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
     var body: some View {
-        VStack(spacing: 14) {
-            GeometryReader { geo in
-                let side = max(0, min(geo.size.width, geo.size.height))
-                let store = model.store
-                // The cover opens its album in the library (the web UI's cover button), but not
-                // the channel test's.
+        GeometryReader { geo in
+            let side = max(0, min(geo.size.width - 12, geo.size.height - 20))
+            let store = model.store
+            // The error's reason on the chip, unless the title says it (a track that couldn't
+            // start): with nothing loaded an output's error is said nowhere else.
+            let titleSays = store.now == nil && store.error != nil && store.queue.indices.contains(store.index)
+            VStack(spacing: 0) {
                 Button { model.goToLibrary(.album) } label: {
-                    CoverThumb(image: model.cover, size: side, corner: 28)
+                    BigCover(image: store.now == nil ? nil : model.cover, side: side, corner: 18)
                 }
                 .buttonStyle(.plain)
                 .disabled(store.now == nil || store.testing)
-                .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
                 .help(s.t("np.openAlbum"))
                 .accessibilityLabel(s.t("common.cover", ["album": store.now?.album ?? store.now?.title ?? ""]))
                 .accessibilityHint(s.t("np.openAlbum"))
                 .accessibilityHidden(store.now == nil || store.testing)
                 .contextMenu { if store.now != nil { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
-                .frame(width: geo.size.width, height: geo.size.height)
+                .overlay(alignment: .bottom) {
+                    SignalChip(readout: model.readout, showsError: !titleSays, overArt: store.now != nil) { model.settings.pickFace(.signal) }
+                        .padding(10)
+                }
             }
-            // The error's reason in the strip, unless the title row already says it (a track
-            // that couldn't start): with nothing loaded an output's error is said nowhere else.
-            let store = model.store
-            let titleSays = store.now == nil && store.error != nil && store.queue.indices.contains(store.index)
-            SignalStrip(readout: model.readout, showsError: !titleSays) { model.settings.pickFace(.signal) }
+            .padding(.top, 10)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
+    }
+}
+
+/// The playing album's artwork (a deep shadow and a hairline), or with nothing playing the
+/// empty cover: quiet glass's colour with the same edge.
+struct BigCover: View {
+    let image: CGImage?
+    let side: CGFloat
+    let corner: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        ZStack {
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+            } else {
+                Color.white.opacity(0.05)
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        .shadow(color: .black.opacity(image == nil ? 0.25 : 0.5), radius: 30, y: 30)
+        .contentShape(shape)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -218,28 +390,6 @@ extension AppModel {
             now: store.now, status: store.status, deviceName: store.deviceName,
             playerError: store.error.map(s.errorLine), testing: store.testing, strings: s, platform: platform
         )
-    }
-}
-
-/// The keys' side: the title row, where the track is, the transport, and (wide and tall) the
-/// queue under them.
-private struct ControlsColumn: View {
-    let arrangement: PlayerArrangement
-
-    var body: some View {
-        VStack(spacing: 14) {
-            if arrangement == .wideShort { Spacer(minLength: 0) }
-            TitleRow()
-            SeekBar()
-            Transport()
-                .padding(.bottom, arrangement == .tall ? 4 : 0)
-            if arrangement == .wideTall {
-                QueueList(embedded: true)
-                    .frame(maxHeight: .infinity)
-                    .padding(.top, 8)
-            }
-            if arrangement == .wideShort { Spacer(minLength: 0) }
-        }
     }
 }
 

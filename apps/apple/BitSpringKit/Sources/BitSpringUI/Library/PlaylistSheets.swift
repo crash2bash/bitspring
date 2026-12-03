@@ -192,8 +192,7 @@ private struct PlaylistSheetFrame<Content: View, Tools: ToolbarContent>: View {
                 #endif
                 .toolbar { tools }
         }
-        .background(Palette.sheet)
-        .presentationBackground(Palette.sheet)
+        .sheetGround()
         #if os(macOS)
         .frame(minWidth: 480, idealWidth: 560, minHeight: 440, idealHeight: 560)
         #endif

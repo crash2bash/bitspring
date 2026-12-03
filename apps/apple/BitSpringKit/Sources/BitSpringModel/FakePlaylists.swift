@@ -414,9 +414,9 @@ extension FakeLibrary {
             return Album(
                 id: id, title: first.album ?? "", artist: first.albumArtist ?? first.artist ?? unknownArtist, year: first.year, genre: first.genre, tracks: idx,
                 duration: own.reduce(0) { $0 + $1.duration }, maxRate: best?.sampleRate ?? 0, maxBits: best?.bits,
-                format: best?.format ?? "", hiRes: own.contains(where: \.hiRes), hasCover: colours[id] != nil
+                format: best?.format ?? "", hiRes: own.contains(where: \.hiRes), hasCover: colours[id] != nil || art[id] != nil
             )
         }
-        return FakeLibrary(albums: albums, tracks: out, covers: colours, root: root)
+        return FakeLibrary(albums: albums, tracks: out, covers: colours, art: art, root: root)
     }
 }

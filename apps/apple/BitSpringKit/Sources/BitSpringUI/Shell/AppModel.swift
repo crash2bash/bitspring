@@ -160,6 +160,8 @@ public final class AppModel {
         let backend = FakeBackend(scene: scene, platform: platform, options: options)
         var own = scene.uiSettings(platform: platform)
         if options.content == .design, let dsp = designProcessing(upsampling: scene == .processed) { own["dspByDevice"] = dsp }
+        // (The phone's design shows its shelf in the order the mock has it: the newest first.)
+        if options.content == .design && platform == .iPhone && own["lib.albumSort"] == nil { own["lib.albumSort"] = .string("added") }
         let model = AppModel(
             backend: backend,
             // The scene's processing, under what the caller gave.
@@ -192,8 +194,8 @@ public final class AppModel {
         return try? JSONDecoder().decode(JSONValue.self, from: data)
     }
 
-    /// How the demo starts beyond its scene. On the Mac the player's scenes play the content of
-    /// its design mock (design/mock/mac-player.html), so the window compares with it
+    /// How the demo starts beyond its scene. The player's scenes play the content of the design
+    /// mocks (design/mock/mac-player.html, iphone-signal.html), so the screens compare with them
     /// (`-demoContent native|web|design` says otherwise: `web` is the web UI's mock backend's
     /// album). Debug launch arguments for those screenshots:
     /// `-demoTitle <text>` (the track's title), `-demoPaused YES`, `-demoAt <seconds>`,
@@ -201,7 +203,8 @@ public final class AppModel {
     static func demoOptions(_ scene: DemoScene, platform: Platform) -> DemoOptions {
         let d = UserDefaults.standard
         let mock: [DemoScene] = [.bitPerfect, .processed, .none, .error, .idleError]
-        var options = DemoOptions(content: platform == .mac && mock.contains(scene) ? .design : .native)
+        // (Both platforms' player scenes: the iPhone's mocks show the same album on the same DAC.)
+        var options = DemoOptions(content: mock.contains(scene) ? .design : .native)
         if let content = d.string(forKey: "demoContent").flatMap(DemoContent.init(rawValue:)) { options.content = content }
         #if DEBUG
         options.title = d.string(forKey: "demoTitle")

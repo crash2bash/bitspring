@@ -2,6 +2,7 @@ import BitSpringModel
 import SwiftUI
 #if os(iOS)
 import AVFAudio
+import UIKit
 #elseif os(macOS)
 import AppKit
 #endif
@@ -26,6 +27,9 @@ public struct RootView: View {
     public init(model: AppModel) {
         self.model = model
         BrandFonts.register()
+        #if os(iOS)
+        NavigationLook.apply()
+        #endif
     }
 
     public var body: some View {
@@ -131,8 +135,10 @@ struct Shell: View {
         if #available(iOS 18, macOS 15, *) {
             TabView(selection: selection) {
                 ForEach(AppTab.allCases, id: \.self) { tab in
-                    Tab(s.t(tab.labelKey), systemImage: tab.symbol, value: tab) {
+                    Tab(value: tab) {
                         TabRoot(tab: tab)
+                    } label: {
+                        Label { Text(s.t(tab.labelKey)) } icon: { TabIcon(tab: tab) }
                     }
                     // How many tracks the queue holds, as the web UI's tab says it.
                     .badge(tab == .queue ? model.store.queue.count : 0)
@@ -151,6 +157,58 @@ struct Shell: View {
         }
     }
 }
+
+/// A tab's icon: the design's thin-stroke drawing as a template image (the tab bar takes
+/// pictures), the system's symbol on the Mac.
+private struct TabIcon: View {
+    let tab: AppTab
+
+    var body: some View {
+        #if os(iOS)
+        Image(uiImage: TabIcons.image(tab))
+        #else
+        Image(systemName: tab.symbol)
+        #endif
+    }
+}
+
+#if os(iOS)
+/// The design's icons as template pictures, drawn once: the tab bar's, and the header's (bars
+/// take pictures: a drawn view in a toolbar item kept the window's layout from following the Duo
+/// unfolding).
+@MainActor
+enum TabIcons {
+    private static var made: [String: UIImage] = [:]
+
+    static func image(_ tab: AppTab) -> UIImage {
+        image(DesignIcon.tab(tab), key: "tab.\(tab.rawValue)", side: 22)
+    }
+
+    static func image(_ layers: [DesignIcon.Layer], key: String, side: CGFloat, box: CGFloat = 20) -> UIImage {
+        if let done = made[key] { return done }
+        let image = DesignIcon.image(layers, side: side, box: box)
+        made[key] = image
+        return image
+    }
+}
+
+/// The navigation bars' titles in the design's type: the large title in Barlow Semi Condensed
+/// 32 (design/mock iphone-library.html `.ltitle`), the inline one in Barlow 600, both growing
+/// with Dynamic Type.
+@MainActor
+enum NavigationLook {
+    static func apply() {
+        let bar = UINavigationBar.appearance()
+        let colour = UIColor(red: 0xE8 / 255, green: 0xED / 255, blue: 0xEA / 255, alpha: 1)
+        if let large = UIFont(name: "BarlowSemiCondensed-SemiBold", size: 32) {
+            bar.largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: large), .foregroundColor: colour]
+        }
+        if let inline = UIFont(name: "Barlow-SemiBold", size: 17) {
+            bar.titleTextAttributes = [.font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: inline), .foregroundColor: colour]
+        }
+    }
+}
+#endif
 
 /// One tab: its screen in a navigation stack (for the toolbar and the title), over the backdrop.
 /// The library's stack holds its pages (an artist's, an album where there is no room beside the
@@ -192,7 +250,11 @@ struct TabRoot: View {
 /// backdrop.
 struct TabChrome: ViewModifier {
     let tab: AppTab
+    /// The wordmark in the header (a tab's own page; a pushed one has its back key there).
+    var wordmark = true
     @Environment(AppModel.self) private var model
+    /// Where the screen wants the backdrop's glow (the play key's middle, in the window).
+    @State private var glow: CGPoint?
 
     func body(content: Content) -> some View {
         #if os(macOS)
@@ -206,12 +268,23 @@ struct TabChrome: ViewModifier {
 
     private func chrome(_ content: Content) -> some View {
         content
-            .toolbar { HeaderItems() }
+            .toolbar { HeaderItems(wordmark: wordmark) }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if tab != .player, !MiniPlayerAccessory.inTabBar, model.store.now != nil {
                     MiniPlayer(placement: .inset)
                         .padding(.horizontal, 12)
                         .padding(.bottom, 8)
+                }
+            }
+            // The content fading out under the mini player and the tab bar (design/mock
+            // iphone-library.html `.pfade`: to the ground at 94 % by 55 % of 210 points).
+            .overlay(alignment: .bottom) {
+                if tab != .player, model.store.now != nil {
+                    LinearGradient(stops: [.init(color: Palette.ground.opacity(0), location: 0), .init(color: Palette.ground.opacity(0.94), location: 0.55), .init(color: Palette.ground.opacity(0.94), location: 1)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 210)
+                        .ignoresSafeArea(edges: .bottom)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
             // Over the screen's bottom, as the web UI's notices float: the screen keeps its
@@ -221,7 +294,10 @@ struct TabChrome: ViewModifier {
                     .padding(.horizontal, 12)
                     .padding(.bottom, 8)
             }
-            .background { Backdrop(picture: model.ambient, signal: model.store.signal) }
+            // The signal's glow under the play key where a screen has one (the player), else low
+            // on the screen, behind the mini player (design/mock `.ambient::after`).
+            .onPreferenceChange(GlowAnchorKey.self) { glow = $0 }
+            .background { Backdrop(picture: model.ambient, signal: model.store.signal, glow: glow) }
     }
 }
 

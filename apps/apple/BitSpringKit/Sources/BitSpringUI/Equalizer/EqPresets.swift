@@ -441,8 +441,7 @@ private struct PasteSheet: View {
                 }
             }
         }
-        .background(Palette.sheet)
-        .presentationBackground(Palette.sheet)
+        .sheetGround()
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, s.locale.rtl ? .rightToLeft : .leftToRight)
         #if os(macOS)

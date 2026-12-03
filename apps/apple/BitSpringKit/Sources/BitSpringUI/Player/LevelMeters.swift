@@ -1,17 +1,27 @@
 import BitSpringModel
 import SwiftUI
 
-/// L and R level meters, 30 segments from −60 dB. They ask the core for the level once per
-/// 40 ms while music plays, and keep going after a stop only until they have fallen back to rest.
+/// L and R level meters (design/mock `.meters`): 30 segments from −60 dB, 2.5 apart, lit to the
+/// level, the held peak in the signal's colour (red within 1 dB of full scale), the figure beside
+/// each, and the scale under them. They ask the core for the level once per 40 ms while music
+/// plays, and keep going after a stop only until they have fallen back to rest.
 struct LevelMeters: View {
     @Environment(AppModel.self) private var model
     @State private var meters = MeterState()
+    /// The label's and the figure's columns at the reader's text size.
+    @ScaledMetric(relativeTo: .caption) private var labelWidth: CGFloat = 12
+    @ScaledMetric(relativeTo: .caption) private var figureWidth: CGFloat = 30
 
     var body: some View {
         let playing = model.store.playing
-        VStack(spacing: 8) {
-            MeterRow(name: "L", channel: 0, meters: meters)
-            MeterRow(name: "R", channel: 1, meters: meters)
+        let peak = Look.live(model.store.signal)
+        VStack(spacing: 7) {
+            MeterRow(name: "L", channel: 0, meters: meters, peak: peak, labelWidth: labelWidth, figureWidth: figureWidth)
+            MeterRow(name: "R", channel: 1, meters: meters, peak: peak, labelWidth: labelWidth, figureWidth: figureWidth)
+            MeterScale()
+                .padding(.leading, labelWidth + 9)
+                .padding(.trailing, figureWidth + 9)
+                .padding(.top, -1)
         }
         // A level meter reads left to right in every language, like a scale.
         .environment(\.layoutDirection, .leftToRight)
@@ -39,36 +49,55 @@ private struct MeterRow: View {
     let name: String
     let channel: Int
     let meters: MeterState
-    /// The figure's column, as wide as "−60" at the reader's text size.
-    @ScaledMetric(relativeTo: .caption) private var figureWidth: CGFloat = 30
+    let peak: Color
+    let labelWidth: CGFloat
+    let figureWidth: CGFloat
 
     var body: some View {
-        HStack(spacing: 10) {
-            Text(name)
-                .font(BrandType.caption)
-                .foregroundStyle(Palette.mist)
-                .fixedSize()
+        HStack(spacing: 9) {
+            Text(verbatim: name)
+                .font(Look.font(.regular, 12, .caption))
+                .foregroundStyle(Look.mistDim)
+                .frame(width: labelWidth, alignment: .leading)
             Canvas { context, size in
                 let b = meters.ballistics
-                let gap: CGFloat = 3
-                let segments = MeterBallistics.segments
-                let w = (size.width - gap * CGFloat(segments - 1)) / CGFloat(segments)
+                let gap: CGFloat = 2.5
+                let n = MeterBallistics.segments
+                let w = (size.width - gap * CGFloat(n - 1)) / CGFloat(n)
                 let hold = b.holdSegment(channel)
-                for i in 0..<segments {
+                for i in 0..<n {
                     let db = MeterBallistics.segmentDb(i)
-                    let lit = b.level[channel] >= db - 0.01 || i == hold
-                    let color = !lit ? Palette.track : db > -1 ? Palette.alarm : Palette.played
+                    let lit = b.level[channel] >= db - 0.01
+                    let color: Color = db > -1 && (lit || i == hold) ? Look.alarm : i == hold ? peak : lit ? Look.lit : Look.unlit
                     let rect = CGRect(x: CGFloat(i) * (w + gap), y: 0, width: w, height: size.height)
-                    context.fill(RoundedRectangle(cornerRadius: 1).path(in: rect), with: .color(color))
+                    context.fill(RoundedRectangle(cornerRadius: 1.5).path(in: rect), with: .color(color))
                 }
             }
             .frame(height: 11)
             Text(meters.ballistics.figure(channel))
-                .font(BrandType.figures)
-                .foregroundStyle(Palette.mist)
+                .font(Look.font(.regular, 12, .caption, num: true))
+                .foregroundStyle(Look.mist)
                 .lineLimit(1)
                 .fixedSize()
                 .frame(minWidth: figureWidth, alignment: .trailing)
+        }
+    }
+}
+
+/// −60 … 0 under the meters (10.5, mist-dim), spread evenly from end to end as the design sets
+/// them (`.scale`: space-between).
+private struct MeterScale: View {
+    private static let marks = ["−60", "−40", "−20", "−12", "−6", "0"]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(Self.marks.enumerated()), id: \.offset) { i, mark in
+                if i > 0 { Spacer(minLength: 2) }
+                Text(verbatim: mark)
+                    .font(Look.font(.regular, 10.5, .caption2, num: true))
+                    .foregroundStyle(Look.mistDim)
+                    .fixedSize()
+            }
         }
     }
 }
