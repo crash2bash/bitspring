@@ -3,11 +3,11 @@ package dev.local.hifi.ui.shell
 import dev.local.hifi.ui.components.CountCompositions
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -247,9 +248,15 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
             ToastHost(shell.toasts, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
         }
     }
+    // The player bar takes its room, or gives it up, in the very frame its tab changes or a track
+    // first loads; only the bar itself fades in. The screen above is laid out once, in its final
+    // size: AnimatedVisibility kept the room for the length of the fade-out, so the Player tab
+    // came up shorter and its title, seek bar and keys dropped by the bar's height a moment later.
     val mini = @Composable {
-        AnimatedVisibility(shell.tab != Tab.Player && player.now != null, enter = fadeIn(), exit = fadeOut()) {
-            MiniPlayer(player, onOpen = { shell.open(Tab.Player) }, onGoto = goTo, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
+        if (shell.tab != Tab.Player && player.now != null) {
+            val shown = remember { Animatable(0f) }
+            LaunchedEffect(Unit) { shown.animateTo(1f, spring(stiffness = Spring.StiffnessMediumLow)) }
+            MiniPlayer(player, onOpen = { shell.open(Tab.Player) }, onGoto = goTo, Modifier.graphicsLayer { alpha = shown.value }.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
         }
     }
 

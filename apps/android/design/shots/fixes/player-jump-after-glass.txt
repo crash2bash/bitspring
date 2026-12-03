@@ -1,0 +1,34 @@
+frame   0 t=0.000000 key y=None
+frame   1 t=0.010667 key y=None
+frame   2 t=0.109233 key y=None
+frame   3 t=0.342811 key y=None
+frame   4 t=0.360211 key y=None
+frame   5 t=0.649922 key y=None
+frame   6 t=0.673667 key y=None
+frame   7 t=0.875889 key y=None
+frame   8 t=0.921556 key y=None
+frame   9 t=1.147489 key y=None
+frame  10 t=1.309289 key y=None
+frame  11 t=1.378922 key y=None
+frame  12 t=1.409789 key y=None
+frame  13 t=1.448211 key y=None
+frame  14 t=1.495789 key y=None
+frame  15 t=1.538411 key y=None
+frame  16 t=1.733489 key y=(1855, 2077)  <- changed
+frame  17 t=1.743344 key y=(1855, 2077)
+frame  18 t=1.845156 key y=(1855, 2077)
+frame  19 t=1.886989 key y=(1855, 2077)
+frame  20 t=1.899267 key y=(1855, 2077)
+frame  21 t=1.929378 key y=(1855, 2077)
+frame  22 t=1.940489 key y=(1855, 2077)
+frame  23 t=1.966956 key y=(1855, 2077)
+frame  24 t=1.985767 key y=(1855, 2077)
+frame  25 t=2.011289 key y=(1855, 2077)
+frame  26 t=2.037544 key y=(1855, 2077)
+frame  27 t=2.068533 key y=(1855, 2077)
+frame  28 t=2.090956 key y=(1855, 2077)
+frame  29 t=2.117822 key y=(1855, 2077)
+frame  30 t=2.133389 key y=(1855, 2077)
+frame  31 t=2.171922 key y=(1855, 2077)
+frame  32 t=2.398344 key y=(1855, 2077)
+frame  33 t=2.509511 key y=(1855, 2077)
