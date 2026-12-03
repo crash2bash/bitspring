@@ -306,10 +306,13 @@ func makeLibrary(_ scene: DemoScene = .none, settings: UiSettings = UiSettings(v
         #expect(store.hiResOnly)
         store.view = .artists
         #expect(settings.string("lib.view", "") == "artists")
-        // The web UI's sections this app doesn't have yet read as albums.
+        // The web UI's fifth section opens as it was left; one this app doesn't know reads as albums.
         let later = UiSettings(values: ["lib.view": .string("playlists")])
         let (other, _) = try await makeLibrary(settings: later)
-        #expect(other.view == .albums)
+        #expect(other.view == .playlists)
+        let unknown = UiSettings(values: ["lib.view": .string("streaming")])
+        let (third, _) = try await makeLibrary(settings: unknown)
+        #expect(third.view == .albums)
     }
 
     @Test func playsAlbums() async throws {

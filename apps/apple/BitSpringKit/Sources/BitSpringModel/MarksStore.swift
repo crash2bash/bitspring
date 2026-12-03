@@ -22,6 +22,10 @@ public func markable(_ path: String?) -> Bool {
 public final class MarksStore {
     public private(set) var tracks: [String: Mark] = [:]
     public private(set) var albums: [String: AlbumMark] = [:]
+    /// Bumped whenever the core has the marks as shown (a change confirmed, or all of them
+    /// fetched): what depends on the core's own copy (a smart playlist of favourites) asks again
+    /// then.
+    public private(set) var confirmed = 0
 
     @ObservationIgnored private let api: PlayerApi
     /// The core's revision we show (see `Marks.rev`).
@@ -55,6 +59,7 @@ public final class MarksStore {
         rev = all.rev
         tracks = all.tracks
         albums = all.albums
+        confirmed += 1
     }
 
     /// Wait for the core's word on a change shown already. Its revision is the one after ours
@@ -66,6 +71,7 @@ public final class MarksStore {
             let r = try? await change(api)
             if let r, r == rev || r == rev + 1 {
                 rev = r
+                confirmed += 1
             } else {
                 await load()
             }

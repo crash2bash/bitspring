@@ -7,6 +7,8 @@ public enum LibraryRoute: Hashable, Sendable {
     case artist(String)
     case genre(String)
     case album(String)
+    /// A playlist's page (its id): pushed over the playlists where there is no room beside them.
+    case playlist(String)
 }
 
 /// The library as Library.svelte keeps it (Android's LibraryState and LibraryNav): its status
@@ -111,6 +113,9 @@ public final class LibraryStore {
     public var browse: [LibraryRoute] = []
     /// The album open (its id): beside the lists where there is room, pushed over them where not.
     public var openAlbum: String?
+    /// A track of the album open whose tags were just written: after the rescan its album may
+    /// have a new id (a new title or artist), and the page follows it there.
+    public var followPath: String?
 
     public let player: PlayerStore
     public var marks: MarksStore { player.marks }
@@ -232,13 +237,21 @@ public final class LibraryStore {
         index = next
         // The queue names tracks by their files; a CUE track's file is its whole album.
         if !next.cueTitles.isEmpty { player.remember(labels: next.cueTitles) }
-        // An album gone (its files removed, or regrouped by new tags): its page closes.
-        if let open = openAlbum, next.albumById[open] == nil { openAlbum = nil }
+        // Tags just edited on the album open: the page follows its tracks to the album they make
+        // now (a new title or artist is another album, with another id). Otherwise an album gone
+        // (its files removed) closes.
+        if openAlbum != nil, let moved = followPath.flatMap({ next.albumOfPath[$0] }) {
+            openAlbum = moved
+        } else if let open = openAlbum, next.albumById[open] == nil {
+            openAlbum = nil
+        }
+        followPath = nil
         browse = browse.filter { route in
             switch route {
             case .artist(let name): next.albums.contains { $0.artist == name }
             case .genre(let name): next.albums.contains { ($0.genre ?? noGenre) == name }
             case .album(let id): next.albumById[id] != nil
+            case .playlist: true
             }
         }
         favTracksIn = BitSpringModel.favTracksIn(marks.snapshot.favTracks, albumOfPath: next.albumOfPath)
@@ -368,6 +381,9 @@ public final class LibraryStore {
 
     public func album(_ id: String) -> Album? { index.albumById[id] }
 
+    /// The library's track at `path`, if it is one.
+    public func track(_ path: String) -> LibTrack? { index.trackOfPath[path].map { index.tracks[$0] } }
+
     /// The tracks of `album`, in play order.
     public func tracks(of album: Album) -> [LibTrack] { index.tracks(of: album) }
 
@@ -376,7 +392,7 @@ public final class LibraryStore {
         switch route {
         case .artist(let name): artistGroups.first { $0.name == name }?.albums ?? []
         case .genre(let name): genreGroups.first { $0.name == name }?.albums ?? []
-        case .album: []
+        case .album, .playlist: []
         }
     }
 

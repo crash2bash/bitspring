@@ -5,10 +5,9 @@ import Foundation
 // orders, the artist and genre groups. Plain functions over plain data, so they run off the
 // main actor and in unit tests.
 
-/// The library's sections (`lib.view` in the UI settings). The web UI's fifth, playlists, comes
-/// with the playlists' own stage; a saved "playlists" reads as albums until then.
+/// The library's sections (`lib.view` in the UI settings), in the web UI's order.
 public enum LibView: String, CaseIterable, Sendable {
-    case albums, artists, tracks, genres
+    case albums, artists, tracks, genres, playlists
 }
 
 /// The album grid's orders (`lib.albumSort`).
@@ -107,6 +106,8 @@ public struct LibraryIndex: Sendable {
     public let trackRows: [TrackRow]
     /// Each track's album, by path.
     public let albumOfPath: [String: String]
+    /// Each track's place in ``tracks``, by path.
+    public let trackOfPath: [String: Int]
     public let albumById: [String: Album]
     /// The titles of tracks the queue can't name by their files (a CUE sheet's tracks: the
     /// file is the whole album), by path.
@@ -126,9 +127,12 @@ public struct LibraryIndex: Sendable {
         var albumOfPath: [String: String] = [:]
         albumOfPath.reserveCapacity(tracks.count)
         var cueTitles: [String: String] = [:]
-        for t in tracks {
+        var trackOfPath: [String: Int] = [:]
+        trackOfPath.reserveCapacity(tracks.count)
+        for (i, t) in tracks.enumerated() {
             added[t.albumId] = max(added[t.albumId] ?? 0, t.mtime)
             albumOfPath[t.path] = t.albumId
+            trackOfPath[t.path] = i
             if t.path.contains("#cue:") { cueTitles[t.path] = t.title }
             texts.insert(t.title)
             texts.insert(t.artistOf)
@@ -162,6 +166,7 @@ public struct LibraryIndex: Sendable {
             )
         }
         self.albumOfPath = albumOfPath
+        self.trackOfPath = trackOfPath
         self.cueTitles = cueTitles
         albumById = Dictionary(albums.map { ($0.id, $0) }) { first, _ in first }
     }

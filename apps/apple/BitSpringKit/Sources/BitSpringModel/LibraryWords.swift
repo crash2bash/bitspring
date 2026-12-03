@@ -54,4 +54,9 @@ extension Strings {
     public func libraryCount(_ view: LibView, albums: Int, tracks: Int) -> String {
         view == .tracks ? tn("lib.nTracks", Double(tracks)) : tn("lib.nAlbums", Double(albums))
     }
+
+    /// The count in the playlists' section: the library's albums, as the web UI says it there.
+    public func libraryCount(_ status: LibraryStatus?) -> String {
+        tn("lib.nAlbums", Double(status?.albums ?? 0))
+    }
 }

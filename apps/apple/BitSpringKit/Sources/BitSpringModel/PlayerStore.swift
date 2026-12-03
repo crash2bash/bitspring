@@ -233,6 +233,34 @@ public final class PlayerStore {
         labels.merge(more) { _, new in new }
     }
 
+    /// Tags written into files this run (the tag editor), by path: the core keeps what it read
+    /// when a track started, so the playing track's title, artist and album are shown as edited
+    /// until it starts again (and its queue row is named by the new title).
+    @ObservationIgnored private var retagged: [String: TagEdit] = [:]
+
+    /// The tag editor wrote `edits`: what plays, and the queue, follow them.
+    public func followTags(_ edits: [(String, TagEdit)]) {
+        for (path, edit) in edits {
+            var kept = retagged[path] ?? TagEdit()
+            if let v = edit.title { kept.title = v }
+            if let v = edit.artist { kept.artist = v }
+            if let v = edit.album { kept.album = v }
+            retagged[path] = kept
+            if let title = edit.title, !title.isEmpty { labels[path] = title }
+        }
+        if let now { self.now = retagged(now) }
+    }
+
+    /// `n` with the tags edited this run in place of those the core read.
+    private func retagged(_ n: NowPlaying) -> NowPlaying {
+        guard let e = retagged[n.path] else { return n }
+        var out = n
+        if let v = e.title { out.title = v.isEmpty ? Format.trackName(n.path) : v }
+        if let v = e.artist { out.artist = v.isEmpty ? nil : v }
+        if let v = e.album { out.album = v.isEmpty ? nil : v }
+        return out
+    }
+
     /// What the page did once, at its start: the outputs and the picked one's processing (with
     /// a step down the core took while no screen saw it), fades and crossfade, the marks, the
     /// play modes, and from then on the core's events. Returns when the first answers are in
@@ -435,6 +463,7 @@ public final class PlayerStore {
 
     private func showNow(_ next: NowPlaying?) {
         let had = now != nil
+        let next = next.map(retagged)
         now = next
         // The track's own title from its tags, for its queue row from now on.
         // (A file without a title in its tags is named after its file by the core: left to the

@@ -412,6 +412,174 @@ public struct PlayerApi: Sendable {
     public func coverPath(_ id: String, small: Bool) async throws -> String? {
         try await backend.call("cover_path", CoverPath(id: id, small: small))
     }
+
+    private struct EditPair: Encodable {
+        let path: String
+        let edit: TagEdit
+
+        // A tuple on the Rust side: `[path, edit]`.
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.unkeyedContainer()
+            try c.encode(path)
+            try c.encode(edit)
+        }
+    }
+
+    /// Tags written into library files, each its own change, then a rescan (the library's
+    /// `library` event follows). Answers the files that failed and why: those are left as they
+    /// were.
+    public func editTags(_ edits: [(String, TagEdit)]) async throws -> [TagFailure] {
+        try await backend.call("edit_tags", ["edits": edits.map { EditPair(path: $0.0, edit: $0.1) }])
+    }
+
+    // MARK: Lyrics
+
+    private struct LyricsArgs: Encodable {
+        let path: String
+        let title: String
+        let artist: String?
+        let album: String?
+        let duration: Double?
+        let online: Bool
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(path, forKey: .path)
+            try c.encode(title, forKey: .title)
+            try c.encode(artist, forKey: .artist)
+            try c.encode(album, forKey: .album)
+            try c.encode(duration, forKey: .duration)
+            try c.encode(online, forKey: .online)
+        }
+
+        enum Key: String, CodingKey { case path, title, artist, album, duration, online }
+    }
+
+    /// The track's lyrics: an .lrc beside it, else its tags, else (with `online`) LRCLIB's for
+    /// its title, artist, album and length. Nil: none (or a song without words).
+    public func lyrics(path: String, title: String, artist: String?, album: String?, duration: Double?, online: Bool) async throws -> Lyrics? {
+        try await backend.call("lyrics", LyricsArgs(path: path, title: title, artist: artist, album: album, duration: duration, online: online))
+    }
+
+    // MARK: Playlists
+
+    /// Every playlist, the one changed last first.
+    public func playlists() async throws -> [PlaylistSummary] { try await backend.call("playlists_list") }
+
+    /// A playlist's entries, each found or not (missing ones looked for again in the library
+    /// first); a smart one's picked now.
+    public func playlist(_ id: String) async throws -> PlaylistDetail { try await backend.call("playlist_get", ["id": id]) }
+
+    private struct Create: Encodable {
+        let name: String
+        let entries: [PlaylistEntry]
+        let smart: SmartRules?
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(entries, forKey: .entries)
+            try c.encode(smart, forKey: .smart)
+        }
+
+        enum Key: String, CodingKey { case name, entries, smart }
+    }
+
+    /// A new playlist (its name made unique by the core: "Jazz 2"); with `smart`, its rules.
+    @discardableResult
+    public func playlistCreate(_ name: String, entries: [PlaylistEntry], smart: SmartRules? = nil) async throws -> PlaylistSummary {
+        try await backend.call("playlist_create", Create(name: name, entries: entries, smart: smart))
+    }
+
+    private struct Update: Encodable {
+        let id: String
+        let name: String?
+        let entries: [PlaylistEntry]?
+        let smart: SmartRules?
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(entries, forKey: .entries)
+            try c.encode(smart, forKey: .smart)
+        }
+
+        enum Key: String, CodingKey { case id, name, entries, smart }
+    }
+
+    /// Rename, replace the entries (a reorder, a removal) or a smart playlist's rules; nil
+    /// leaves that as it is.
+    @discardableResult
+    public func playlistUpdate(_ id: String, name: String? = nil, entries: [PlaylistEntry]? = nil, smart: SmartRules? = nil) async throws -> PlaylistSummary {
+        try await backend.call("playlist_update", Update(id: id, name: name, entries: entries, smart: smart))
+    }
+
+    private struct Add: Encodable {
+        let id: String
+        let entries: [PlaylistEntry]
+    }
+
+    /// Adds what the playlist doesn't hold yet (a track is in a playlist once).
+    @discardableResult
+    public func playlistAdd(_ id: String, entries: [PlaylistEntry]) async throws -> PlaylistSummary {
+        try await backend.call("playlist_add", Add(id: id, entries: entries))
+    }
+
+    /// The ids of the playlists (not smart ones) that hold this file or stream.
+    public func playlistsWith(_ uri: String) async throws -> [String] { try await backend.call("playlists_with", ["uri": uri]) }
+
+    private struct RemoveUri: Encodable {
+        let id: String
+        let uri: String
+    }
+
+    /// Takes `uri` out of a playlist (every time it is there).
+    @discardableResult
+    public func playlistRemoveUri(_ id: String, uri: String) async throws -> PlaylistSummary {
+        try await backend.call("playlist_remove_uri", RemoveUri(id: id, uri: uri))
+    }
+
+    public func playlistDelete(_ id: String) async throws { try await backend.call("playlist_delete", ["id": id]) }
+
+    /// A playlist file of any kind the core reads (M3U, PLS, XSPF, WPL, iTunes XML, CSV, Apple
+    /// Music text…): one playlist, or several from an iTunes library.
+    public func playlistImportFile(_ path: String) async throws -> [Imported] {
+        try await backend.call("playlist_import_file", ["path": path])
+    }
+
+    private struct ImportPasted: Encodable {
+        let text: String
+        let name: String
+    }
+
+    /// Pasted text: "Artist - Title" lines, file paths, or a playlist file's contents; `name`
+    /// for one the text doesn't name.
+    public func playlistImportText(_ text: String, name: String) async throws -> [Imported] {
+        try await backend.call("playlist_import_text", ImportPasted(text: text, name: name))
+    }
+
+    private struct ExportArgs: Encodable {
+        let id: String
+        let path: String?
+        let format: String?
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(path, forKey: .path)
+            try c.encode(format, forKey: .format)
+        }
+
+        enum Key: String, CodingKey { case id, path, format }
+    }
+
+    /// The playlist written to `path` (its extension is the format), or with no path in
+    /// `format` to the app's export folder (iPhone: the folder Files shows; a computer:
+    /// Downloads). Answers where it went.
+    public func playlistExport(_ id: String, path: String?, format: PlaylistFormat? = nil) async throws -> String {
+        try await backend.call("playlist_export", ExportArgs(id: id, path: path, format: format?.rawValue))
+    }
 }
 
 /// What a command's failure was, as the core says it (`{"code": ...}`), else its text.
