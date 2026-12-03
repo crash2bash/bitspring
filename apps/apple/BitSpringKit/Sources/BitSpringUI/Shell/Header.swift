@@ -7,7 +7,6 @@ import SwiftUI
 struct HeaderItems: ToolbarContent {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
-    @Environment(\.live) private var live
 
     /// At the trailing end: on the iPhone the primary action's place, on the Mac the toolbar's
     /// own (a primary action sits at its leading end there).
@@ -57,22 +56,42 @@ struct HeaderItems: ToolbarContent {
         ToolbarItem(placement: Self.placement) {
             let store = model.store
             let on = !activeProcessing(store.dsp, eqName: store.eqName).isEmpty
+            let state = s.enhancerList(triggerStateKeys(store.dsp, eqName: store.eqName))
             Button { model.sheet = .enhancers } label: {
-                Text(s.t("enh.button"))
-                    .font(BrandType.labelLarge)
-                    .foregroundStyle(on ? LiveColors(.processed).text : Palette.on)
+                HStack(spacing: 8) {
+                    Text(s.t("enh.button"))
+                        .font(BrandType.labelLarge)
+                        .foregroundStyle(on ? LiveColors(.processed).text : Palette.on)
+                    // What is on, in words, where the window is a desktop's (the web UI's
+                    // `.state`, which a phone's header has no room for).
+                    if model.tabWidth > 700 {
+                        Text(state)
+                            .font(BrandType.label)
+                            .foregroundStyle(Palette.mist)
+                            .lineLimit(1)
+                            .frame(maxWidth: 220, alignment: .leading)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
             }
-            .accessibilityValue(s.enhancerList(triggerStateKeys(store.dsp, eqName: store.eqName)))
+            .help(s.t("enh.dialog"))
+            .accessibilityValue(state)
         }
     }
 
     private var output: some ToolbarContent {
         ToolbarItem(placement: Self.placement) {
+            let store = model.store
+            let device = store.device
+            // What the output runs at for the track loaded, else the list's rate; left out on the
+            // narrowest screens (the folded Duo's outer one, an iPhone), as the web UI's header.
+            let rate = model.tabWidth > 420 ? s.liveRate(store.now, testing: store.testing) ?? device.flatMap { $0.nominalRate > 0 ? "\(s.khz($0.nominalRate)) \(s.t("unit.khz"))" : nil } : nil
             Button { model.sheet = .output } label: {
-                OutputLabel(name: model.store.deviceName, dot: live.live)
+                OutputLabel(name: store.deviceName, rate: rate, warn: device.map { !$0.bitPerfectCapable } ?? false)
             }
+            .help(s.t("dev.dialog"))
             .accessibilityLabel(s.t("dev.dialog"))
-            .accessibilityValue(model.store.deviceName.isEmpty ? s.t("dev.choose") : s.deviceLabel(model.store.deviceName))
+            .accessibilityValue(s.list(store.deviceName.isEmpty ? s.t("dev.choose") : s.deviceLabel(store.deviceName), rate))
         }
     }
 
@@ -95,21 +114,33 @@ struct HeaderItems: ToolbarContent {
     }
 }
 
-/// The output's name with the signal's dot and a chevron: what the picker opens from.
+/// The output's name with its dot (brass; violet where the output can't play bit-perfect, as
+/// DevicePicker.svelte's), the rate it runs at, and a chevron: what the picker opens from.
 private struct OutputLabel: View {
     let name: String
-    let dot: Color
+    let rate: String?
+    let warn: Bool
     @Environment(\.strings) private var s
 
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(dot).frame(width: 8, height: 8)
+            Circle()
+                .fill(warn ? Palette.violet : Palette.brass)
+                .frame(width: 8, height: 8)
+                .shadow(color: warn ? .clear : Palette.brass.opacity(0.6), radius: 3)
             Text(name.isEmpty ? s.t("dev.choose") : s.deviceLabel(name))
                 .font(BrandType.labelLarge)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: 180, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
+            if let rate {
+                Text(rate)
+                    .font(BrandType.figures)
+                    .foregroundStyle(Palette.mist)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
             Image(systemName: "chevron.down")
                 .font(.caption.weight(.semibold))
         }

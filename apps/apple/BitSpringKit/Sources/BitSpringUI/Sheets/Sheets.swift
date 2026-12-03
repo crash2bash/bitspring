@@ -81,6 +81,9 @@ struct OutputSheet: View {
             List {
                 Section {
                     ForEach(local) { row($0) }
+                } header: {
+                    // (The list's name, as DevicePicker.svelte's listbox has it.)
+                    Text(s.t("dev.list")).font(BrandType.section).foregroundStyle(Palette.mist).textCase(nil)
                 } footer: {
                     if model.platform == .iPhone && current?.network != true {
                         Text(s.t("dev.iosNote")).font(BrandType.small).foregroundStyle(Palette.mist)

@@ -166,6 +166,9 @@ struct TabRoot: View {
         .onGeometry({ LibraryLayout.isWide($0.size) }) { wide in
             if tab == .library { model.libraryWide = wide }
         }
+        .onGeometry({ $0.size.width.rounded() }) { width in
+            if width > 0 { model.tabWidth = width }
+        }
     }
 
     @ViewBuilder private var screen: some View {

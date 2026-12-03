@@ -116,6 +116,10 @@ public final class AppModel {
     /// Library tab is given, see ``LibraryLayout``): an album opens beside the lists, not over them.
     var libraryWide = false
 
+    /// The width a tab's screen is given: the header leaves out what a narrow one has no room
+    /// for (the web UI's header follows the window's width the same way).
+    var tabWidth: CGFloat = 0
+
     /// The playing track's artwork, and the backdrop picture made from it.
     public private(set) var cover: CGImage?
     public private(set) var ambient: CGImage?
