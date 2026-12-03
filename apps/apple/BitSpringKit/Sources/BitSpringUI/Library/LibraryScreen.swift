@@ -75,7 +75,10 @@ private struct LibraryDestination: View {
             case .artist, .genre, .all:
                 LibraryPage(route: route)
             case .playlist:
-                PlaylistPage(filter: "")
+                // The library's search over its entries, as beside the list (the web UI's field
+                // stays over an open playlist and finds in it).
+                PlaylistPage(filter: model.library.query)
+                    .modifier(LibrarySearch(shown: true))
             }
         }
         .navigationTitle(title)

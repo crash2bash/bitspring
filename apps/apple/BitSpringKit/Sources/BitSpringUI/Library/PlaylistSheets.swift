@@ -10,8 +10,6 @@ import UniformTypeIdentifiers
 struct LibrarySheets: ViewModifier {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
-    @State private var document: PlaylistFile?
-    @State private var saving = false
 
     func body(content: Content) -> some View {
         @Bindable var playlists = model.playlists
@@ -52,50 +50,7 @@ struct LibrarySheets: ViewModifier {
                     importFiles(urls)
                 }
             }
-            // The text first, written by the core; then the panel that saves it.
-            .task(id: playlists.exporting) {
-                guard let format = playlists.exporting else { return }
-                do {
-                    let folder = FileManager.default.temporaryDirectory.appending(path: "Exported playlists", directoryHint: .isDirectory)
-                    let url = try await playlists.exportFile(format, into: folder)
-                    document = PlaylistFile(text: try String(contentsOf: url, encoding: .utf8))
-                    saving = true
-                } catch {
-                    playlists.failed(error.localizedDescription)
-                    playlists.exporting = nil
-                }
-            }
-            .background {
-                Color.clear.fileExporter(isPresented: $saving, document: document, contentType: playlists.exporting.map(PlaylistFile.type) ?? .plainText, defaultFilename: playlists.exporting.map { playlists.exportName($0) }) { result in
-                    switch result {
-                    case .success(let url):
-                        #if os(macOS)
-                        // Written again by the core where it went: a file below the playlist is
-                        // named relative to it, so a folder of music and its playlist can move
-                        // as a whole (the web UI hands the core the path the same way).
-                        let scoped = url.startAccessingSecurityScopedResource()
-                        Task {
-                            await playlists.export(to: url.path(percentEncoded: false))
-                            if scoped { url.stopAccessingSecurityScopedResource() }
-                        }
-                        #else
-                        // (The Files app's places aren't paths anyone reads: its name.)
-                        playlists.exported(to: url.lastPathComponent)
-                        #endif
-                    case .failure(let error):
-                        playlists.failed(error.localizedDescription)
-                    }
-                    playlists.exporting = nil
-                    document = nil
-                }
-            }
-            .onChange(of: saving) { _, now in
-                // (Cancelled: the panel closes without a result.)
-                if !now && document != nil {
-                    playlists.exporting = nil
-                    document = nil
-                }
-            }
+            .modifier(PlaylistSavePanel())
     }
 
     /// What the core reads: M3U, PLS, XSPF, WPL and ZPL, iTunes and Music XML, CSV and TSV, text.
@@ -115,6 +70,63 @@ struct LibrarySheets: ViewModifier {
             await playlists.importFiles(urls.map { $0.path(percentEncoded: false) })
             for url in scoped { url.stopAccessingSecurityScopedResource() }
         }
+    }
+}
+
+/// The Mac's save panel for an export: the text written by the core first, then the panel that
+/// saves it, then the core writes it again where it went. (The iPhone's export goes into the
+/// app's folder in Files, as the web UI's: ``PlaylistStore/exportToFiles(_:)``.)
+private struct PlaylistSavePanel: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @State private var document: PlaylistFile?
+    @State private var saving = false
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        @Bindable var playlists = model.playlists
+        content
+            // The text first, written by the core; then the panel that saves it.
+            .task(id: playlists.exporting) {
+                guard let format = playlists.exporting else { return }
+                do {
+                    let folder = FileManager.default.temporaryDirectory.appending(path: "Exported playlists", directoryHint: .isDirectory)
+                    let url = try await playlists.exportFile(format, into: folder)
+                    document = PlaylistFile(text: try String(contentsOf: url, encoding: .utf8))
+                    saving = true
+                } catch {
+                    playlists.failed(error.localizedDescription)
+                    playlists.exporting = nil
+                }
+            }
+            .background {
+                Color.clear.fileExporter(isPresented: $saving, document: document, contentType: playlists.exporting.map(PlaylistFile.type) ?? .plainText, defaultFilename: playlists.exporting.map { playlists.exportName($0) }) { result in
+                    switch result {
+                    case .success(let url):
+                        // Written again by the core where it went: a file below the playlist is
+                        // named relative to it, so a folder of music and its playlist can move
+                        // as a whole (the web UI hands the core the path the same way).
+                        let scoped = url.startAccessingSecurityScopedResource()
+                        Task {
+                            await playlists.export(to: url.path(percentEncoded: false))
+                            if scoped { url.stopAccessingSecurityScopedResource() }
+                        }
+                    case .failure(let error):
+                        playlists.failed(error.localizedDescription)
+                    }
+                    playlists.exporting = nil
+                    document = nil
+                }
+            }
+            .onChange(of: saving) { _, now in
+                // (Cancelled: the panel closes without a result.)
+                if !now && document != nil {
+                    playlists.exporting = nil
+                    document = nil
+                }
+            }
+        #else
+        content
+        #endif
     }
 }
 

@@ -536,7 +536,8 @@ public final class PlaylistStore {
         }
     }
 
-    /// iPhone: the open playlist written by the core into the app's folder in Files.
+    /// iPhone: the open playlist written by the core into the app's folder in Files (where the
+    /// web UI's iPhone export goes), said with its name.
     public func exportToFiles(_ format: PlaylistFormat) async {
         guard let id = openId else { return }
         do {
@@ -546,12 +547,6 @@ public final class PlaylistStore {
         } catch {
             self.error = engineError(error)
         }
-    }
-
-    /// The save panel wrote the file (iPhone: the document picker): where, in words.
-    public func exported(to place: String) {
-        note = .saved(place)
-        error = nil
     }
 
     public func failed(_ message: String) {

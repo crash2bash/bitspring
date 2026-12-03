@@ -546,8 +546,8 @@ private struct PlaylistKeys: View {
     }
 }
 
-/// Export: each format to a file (the save panel; on the iPhone the document picker), and on
-/// the iPhone the file to share.
+/// Export: each format to a file (the Mac's save panel; on the iPhone, as the web UI's, into the
+/// app's folder in Files, "Saved to Files → BitSpring: …"), and on the iPhone the file to share.
 private struct ExportMenu: View {
     let enabled: Bool
     @Environment(AppModel.self) private var model
@@ -557,7 +557,13 @@ private struct ExportMenu: View {
         let playlists = model.playlists
         Menu {
             ForEach(PlaylistFormat.allCases, id: \.self) { f in
-                Button { playlists.exporting = f } label: {
+                Button {
+                    #if os(macOS)
+                    playlists.exporting = f
+                    #else
+                    Task { await playlists.exportToFiles(f) }
+                    #endif
+                } label: {
                     Text(f.rawValue.uppercased())
                     Text(s.t("pl.fmt.\(f.rawValue)"))
                 }
