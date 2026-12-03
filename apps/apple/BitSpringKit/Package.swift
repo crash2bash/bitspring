@@ -48,7 +48,8 @@ let package = Package(
             // Barlow and Barlow Semi Condensed (SIL Open Font License, the licences beside them).
             resources: [.copy("Resources/Fonts")]
         ),
-        .testTarget(name: "BitSpringCoreTests", dependencies: ["BitSpringCore"]),
+        // (The model too: the playlists', lyrics' and tags' types are checked against the core.)
+        .testTarget(name: "BitSpringCoreTests", dependencies: ["BitSpringCore", "BitSpringModel"]),
         // (Reference/: the engine's numbers the curve is checked against, read by path, and the
         // Rust that made them.)
         .testTarget(name: "BitSpringModelTests", dependencies: ["BitSpringModel"], exclude: ["Reference"]),

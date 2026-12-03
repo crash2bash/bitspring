@@ -53,12 +53,36 @@ public enum DemoScene: String, CaseIterable, Sendable {
     case eqPick = "eqpick"
     /// Text pasted that is no preset: the paste sheet with the core's refusal.
     case eqImport = "eqimport"
+    /// The Library's playlists: "Late night" open (a track of it whose file is gone), a smart
+    /// one and an empty one beside it.
+    case playlists
+    /// The smart playlist open with its rule editor.
+    case smartEdit = "smartedit"
+    /// The picker that adds a track to a playlist, over the album it is on.
+    case pick
+    /// The Lyrics face with timed words following the first track.
+    case lyrics
+    /// The Lyrics face with untimed words (the second track's tags).
+    case lyricsPlain = "lyricsplain"
+    /// The Lyrics face for a track without any, the online lookup off.
+    case lyricsNone = "lyricsnone"
+    /// The Lyrics face for a track whose online lookup can't reach LRCLIB.
+    case lyricsOffline = "lyricsoffline"
+    /// The tag editor for a whole album, its artists differing (a compilation).
+    case tags
+    /// The tag editor for one track.
+    case tagsOne = "tagsone"
 
     /// The UI settings the scene starts with (the processing kept for the Q7), as the web UI
     /// keeps them: what the screens then send to the stand-in, as to the core.
     public func uiSettings(platform: Platform = .current) -> [String: JSONValue] {
         // The equalizer's scenes start on its tab.
         if [.eq, .eqProfile, .eqBypass, .eqEdit, .eqPick, .eqImport].contains(self) { return ["screen": .string("eq")] }
+        // The playlists' and the tag editor's in the Library, the lyrics' on their face.
+        if [.playlists, .smartEdit].contains(self) { return ["screen": .string("library"), "lib.view": .string("playlists")] }
+        if [.pick, .tags, .tagsOne].contains(self) { return ["screen": .string("library")] }
+        if [.lyrics, .lyricsPlain, .lyricsNone].contains(self) { return ["screen": .string("player"), "lyrics": .bool(true)] }
+        if self == .lyricsOffline { return ["screen": .string("player"), "lyrics": .bool(true), "lyricsOnline": .bool(true)] }
         var dsp = DspSettings()
         switch self {
         case .upsampled:
@@ -144,6 +168,11 @@ public final class FakeBackend: Backend {
         var channelTests = 0
         /// `eq_save` calls that wrote to disk (`persist`), for tests.
         var eqWrites = 0
+        var playlists = FakePlaylists()
+        /// Events to send once the command is answered (outside the lock).
+        var announce: [String] = []
+        /// `lyrics` lookups that went online, for tests.
+        var onlineLookups = 0
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -233,9 +262,10 @@ public final class FakeBackend: Backend {
         var s = State(queue: paths, shelf: shelf)
         let start: Int
         switch scene {
-        case .bitPerfect, .error, .scanning, .crash, .remote, .headphones, .eq, .eqProfile, .eqBypass, .eqEdit, .eqPick, .eqImport: start = 0
-        case .processed, .upsampled, .dsdOut, .levelling, .convolution: start = 1
-        case .lossy, .advance: start = 2
+        case .bitPerfect, .error, .scanning, .crash, .remote, .headphones, .eq, .eqProfile, .eqBypass, .eqEdit, .eqPick, .eqImport,
+             .playlists, .smartEdit, .pick, .lyrics, .tags, .tagsOne: start = 0
+        case .processed, .upsampled, .dsdOut, .levelling, .convolution, .lyricsPlain: start = 1
+        case .lossy, .advance, .lyricsNone, .lyricsOffline: start = 2
         case .dsd: start = 4
         case .none, .libraryEmpty: start = 0
         }
@@ -243,6 +273,8 @@ public final class FakeBackend: Backend {
         if !idle {
             s.index = start
             s.position = [0: 74.0, 1: 95.0, 2: 40.0, 4: 31.0][start] ?? 0
+            // The words a little way in: a line lit, some sung, the rest to come.
+            if scene == .lyrics { s.position = 52 }
         }
         if scene == .error {
             s.paused = true
@@ -284,6 +316,7 @@ public final class FakeBackend: Backend {
             s.crash = Self.demoCrash(platform)
         }
         s.eq = FakeEq(state: Self.demoEq(scene, q7: q7.key))
+        if scene != .libraryEmpty { s.playlists = FakePlaylists(demo: all) }
         if var now = s.now {
             now.signal = Self.withEq(now.signal, s.eq.state, key: outputs[0].key)
             s.now = now
@@ -368,8 +401,17 @@ public final class FakeBackend: Backend {
 
     public func invoke(_ command: String, argsJSON: String) async throws -> Data {
         let args = (try? JSONDecoder().decode([String: JSONValue].self, from: Data(argsJSON.utf8))) ?? [:]
-        return try state.withLock { try answer(command, args, &$0) }
+        let (answer, announced) = try state.withLock { s -> (Data, [String]) in
+            let a = try answer(command, args, &s)
+            defer { s.announce = [] }
+            return (a, s.announce)
+        }
+        for name in announced { announce(name) }
+        return answer
     }
+
+    /// How many `lyrics` lookups were allowed online, for tests.
+    public var onlineLookups: Int { state.withLock { $0.onlineLookups } }
 
     private static func nowPlaying(_ t: Track, device: Device, rev: Int64, cover: String? = coverDataURL) -> NowPlaying {
         NowPlaying(
@@ -654,6 +696,19 @@ public final class FakeBackend: Backend {
         // Taken and forgotten: the stand-in has no output volume.
         case "output_volume", "set_output_volume":
             return Data("null".utf8)
+        case "playlists_list", "playlist_get", "playlist_create", "playlist_update", "playlist_add", "playlists_with",
+             "playlist_remove_uri", "playlist_delete", "playlist_import_file", "playlist_import_text", "playlist_export":
+            return try playlistAnswer(command, args, &s)
+        case "lyrics":
+            guard case .string(let path) = args["path"] else { throw CoreError.other("lyrics: arguments") }
+            var online = false
+            if case .bool(let b) = args["online"] { online = b }
+            if online { s.onlineLookups += 1 }
+            // By the demo album's own titles (an edited title doesn't change the file's .lrc).
+            let title = tracks.first { $0.path == path }?.title ?? ""
+            return try json.encode(FakeLyrics.of(path, title: title, online: online))
+        case "edit_tags":
+            return try editTags(args, &s)
         case "library_status":
             return try json.encode(s.shelf.status)
         case "library_albums":
@@ -860,6 +915,117 @@ public final class FakeBackend: Backend {
         guard CGImageDestinationFinalize(destination) else { return nil }
         return "data:image/png;base64," + (data as Data).base64EncodedString()
     }()
+}
+
+// MARK: Playlists and tags (playlists.rs's and library.rs's commands, on FakePlaylists)
+
+extension FakeBackend {
+    /// The arguments' `key` read as `T`.
+    private static func arg<T: Decodable>(_ args: [String: JSONValue], _ key: String, as: T.Type = T.self) throws -> T {
+        try JSONDecoder().decode(T.self, from: JSONEncoder().encode(args[key] ?? .null))
+    }
+
+    private func playlistAnswer(_ command: String, _ args: [String: JSONValue], _ s: inout State) throws -> Data {
+        let json = JSONEncoder()
+        let library = s.shelf.library
+        let marks = s.marks
+        func string(_ key: String) -> String? {
+            if case .string(let v) = args[key] { return v }
+            return nil
+        }
+        switch command {
+        case "playlists_list":
+            return try json.encode(s.playlists.list(library, marks))
+        case "playlist_get":
+            return try json.encode(s.playlists.detail(string("id") ?? "", library, marks))
+        case "playlist_create":
+            let entries = try Self.arg(args, "entries", as: [PlaylistEntry]?.self) ?? []
+            let smart = try Self.arg(args, "smart", as: SmartRules?.self)
+            let p = s.playlists.add(string("name") ?? "", FakePlaylists.enrich(entries, library), smart: smart)
+            return try json.encode(s.playlists.summary(p, library, marks))
+        case "playlist_update":
+            let p = try s.playlists.update(
+                string("id") ?? "", name: string("name"),
+                entries: try Self.arg(args, "entries", as: [PlaylistEntry]?.self),
+                smart: try Self.arg(args, "smart", as: SmartRules?.self)
+            )
+            return try json.encode(s.playlists.summary(p, library, marks))
+        case "playlist_add":
+            let entries = try Self.arg(args, "entries", as: [PlaylistEntry].self)
+            let p = try s.playlists.addEntries(string("id") ?? "", FakePlaylists.enrich(entries, library))
+            return try json.encode(s.playlists.summary(p, library, marks))
+        case "playlists_with":
+            return try json.encode(s.playlists.holding(string("uri") ?? ""))
+        case "playlist_remove_uri":
+            let p = try s.playlists.removeUri(string("id") ?? "", string("uri") ?? "")
+            return try json.encode(s.playlists.summary(p, library, marks))
+        case "playlist_delete":
+            s.playlists.delete(string("id") ?? "")
+            return Data("null".utf8)
+        case "playlist_import_text":
+            return try json.encode(s.playlists.importText(string("text") ?? "", name: string("name") ?? "", library))
+        case "playlist_import_file":
+            let path = string("path") ?? ""
+            guard let data = FileManager.default.contents(atPath: path) else {
+                throw FakePlaylists.error("playlistUnreadable", detail: "No such file or directory (os error 2)")
+            }
+            let url = URL(filePath: path)
+            return try json.encode(s.playlists.importText(String(decoding: data, as: UTF8.self), name: url.deletingPathExtension().lastPathComponent, library, base: url.deletingLastPathComponent().path(percentEncoded: false)))
+        case "playlist_export":
+            let id = string("id") ?? ""
+            let dest: URL
+            if let path = string("path") {
+                dest = URL(filePath: path)
+            } else {
+                let name = s.playlists.stored.first { $0.id == id }?.name ?? "Playlist"
+                dest = FileManager.default.temporaryDirectory.appending(path: "\(name).\(string("format") ?? "m3u8")")
+            }
+            guard let format = PlaylistFormat(rawValue: dest.pathExtension.lowercased() == "m3u" ? "m3u8" : dest.pathExtension.lowercased()) else {
+                throw FakePlaylists.error("playlistFormat")
+            }
+            let text = try s.playlists.export(id, format: format, library, marks)
+            do {
+                try Data(text.utf8).write(to: dest)
+            } catch {
+                throw FakePlaylists.error("writeFailed", detail: error.localizedDescription)
+            }
+            return try json.encode(dest.path(percentEncoded: false))
+        default:
+            throw CoreError.other("no such command: \(command)")
+        }
+    }
+
+    /// One `[path, edit]` of `edit_tags`.
+    private struct EditPair: Decodable {
+        let path: String
+        let edit: TagEdit
+
+        init(from decoder: any Decoder) throws {
+            var c = try decoder.unkeyedContainer()
+            path = try c.decode(String.self)
+            edit = try c.decode(TagEdit.self)
+        }
+    }
+
+    /// Tags written into the stand-in's library (in memory), then "rescanned": its revision moves
+    /// and the screens hear of it.
+    private func editTags(_ args: [String: JSONValue], _ s: inout State) throws -> Data {
+        let edits = try Self.arg(args, "edits", as: [EditPair].self)
+        var failed: [TagFailure] = []
+        for e in edits {
+            if !s.shelf.all.tracks.contains(where: { $0.path == e.path }) {
+                failed.append(TagFailure(path: e.path, error: "not in the library"))
+            } else if !FakeLibrary.canEdit(e.path) {
+                failed.append(TagFailure(path: e.path, error: "tags of this kind of file can't be edited"))
+            } else {
+                s.shelf.all = s.shelf.all.editing(e.path, e.edit)
+            }
+        }
+        s.shelf.status.revision += 1
+        Self.reshelve(&s.shelf)
+        s.announce.append("library")
+        return try JSONEncoder().encode(failed)
+    }
 }
 
 // MARK: The equalizer (eq.rs's commands, on FakeEq)

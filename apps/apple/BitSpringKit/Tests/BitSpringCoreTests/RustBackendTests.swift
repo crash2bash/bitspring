@@ -14,8 +14,11 @@ import Testing
 @MainActor
 enum Core {
     /// Folders of its own, under the temporary folder.
+    /// Everything the core under test keeps or reads: its folders, and the silent music some
+    /// tests make (`music`).
+    nonisolated static let root = FileManager.default.temporaryDirectory.appending(path: "bitspring-core-tests-\(UUID().uuidString)")
+
     static let folders: CoreFolders = {
-        let root = FileManager.default.temporaryDirectory.appending(path: "bitspring-core-tests-\(UUID().uuidString)")
         func dir(_ name: String) -> URL {
             let url = root.appending(path: name, directoryHint: .isDirectory)
             try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -80,8 +83,8 @@ func firstEvent(named name: String, in stream: AsyncStream<CoreEvent>, within se
         let core = await Core.backend
 
         let library: LibraryStatus = try await core.call("library_status")
-        #expect(library.folders.isEmpty, "a fresh data folder has no music folders")
-        #expect(library.tracks == 0)
+        // (The playlists' tests add a folder of silent files of their own, under the same root.)
+        #expect(library.folders.allSatisfy { $0.hasPrefix(Core.root.path(percentEncoded: false)) }, "a fresh data folder has no music folders of the user's")
 
         let locales: [String] = try await core.call("system_locales")
         #expect(!locales.isEmpty)
