@@ -15,11 +15,19 @@ import kotlinx.coroutines.launch
  * `enabled: false` and Settings shows none of it. Installing is the update notice's: the APK is
  * downloaded with its progress and handed to Android's installer.
  *
- * Debug builds never install anything: `update_check` answers `enabled: false` there, and
- * [install] does nothing unless [pretend] is set (`--es update ok|notAllowed|failed`), which shows
- * a made-up update and a made-up download, so the screens can be looked at.
+ * Only the website's release build ([BuildConfig.UPDATES]) asks or installs anything: the core
+ * is built for release in every build type and would say `enabled` in the website's debug and
+ * benchmark builds too, whose package must never be replaced by the published APK. Elsewhere no
+ * request is made and Settings shows no update row, but in a debug build [pretend] (`--es update
+ * ok|notAllowed|failed`) shows a made-up update and a made-up download, so the screens can be
+ * looked at; it never reaches the real `update_install`.
  */
-class Updates(private val api: PlayerApi, private val scope: CoroutineScope) {
+class Updates(
+    private val api: PlayerApi,
+    private val scope: CoroutineScope,
+    /** This build may check for and install updates ([BuildConfig.UPDATES]; tests say). */
+    private val allowed: Boolean = BuildConfig.UPDATES,
+) {
     var enabled by mutableStateOf(false)
         private set
     /** The version the core reports; empty until the first check. */
@@ -51,7 +59,7 @@ class Updates(private val api: PlayerApi, private val scope: CoroutineScope) {
     val noticeShown: Boolean get() = update?.let { it.version != dismissed } == true
 
     fun check(manual: Boolean = false) {
-        if (checking || installing || pretend != null) return
+        if (!allowed || checking || installing || pretend != null) return
         checking = true
         upToDate = false
         if (manual) error = null
@@ -79,21 +87,23 @@ class Updates(private val api: PlayerApi, private val scope: CoroutineScope) {
      *  answers `installNotAllowed`, whose words say to press the button again. */
     fun install() {
         if (installing) return
-        // (Never the real installer in a debug build: its package must not replace anything.)
-        if (BuildConfig.DEBUG && pretend == null) return
+        // (Never the real installer outside the website's release build: see the class.)
+        if (!allowed && pretend == null) return
         installing = true
         error = null
         progress = null
+        val pretending = pretend != null
         scope.launch {
             val watch = launch {
                 while (true) {
                     delay(250)
-                    val p = if (pretend != null) pretendProgress() else runCatching { api.updateProgress() }.getOrNull()
+                    val p = if (pretending) pretendProgress() else runCatching { api.updateProgress() }.getOrNull()
                     if (p != null && p.size == 2) progress = if (p[1] > 0) minOf(1.0, p[0].toDouble() / p[1]) else null
                 }
             }
             try {
-                if (pretend != null) pretendInstall() else api.updateInstall()
+                // (Decided once, here: a pretend update taken away mid-way doesn't become real.)
+                if (pretending) pretendInstall() else api.updateInstall()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -147,8 +157,10 @@ class Updates(private val api: PlayerApi, private val scope: CoroutineScope) {
         }
     }
 
-    /** First a little after start, then daily, for as long as the process lives. */
+    /** First a little after start, then daily, for as long as the process lives (the website's
+     *  release build only). */
     fun start() {
+        if (!allowed) return
         scope.launch {
             delay(8_000)
             while (true) {

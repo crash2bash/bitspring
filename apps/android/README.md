@@ -25,7 +25,10 @@ Rust features (`bitspring-android`'s `streaming` and `updater`) and the manifest
 
 The screens never ask which flavor they are in: they show the Streaming tab when the core's
 `streaming_status` says `available`, and the update row and notice when `update_check` says
-`enabled`, as the web UI did. The Kotlin namespace is `dev.local.hifi` in every flavor (the JNI
+`enabled`, as the web UI did. One exception: updates are asked for and installed only in the
+`site` flavor's `release` build (`BuildConfig.UPDATES`). The core is built in the release profile
+for every build type, so it says `enabled` in the website's debug and benchmark builds too, and
+those must never fetch or install the published APK. The Kotlin namespace is `dev.local.hifi` in every flavor (the JNI
 names Rust exports depend on it).
 
 Build types, for every flavor:

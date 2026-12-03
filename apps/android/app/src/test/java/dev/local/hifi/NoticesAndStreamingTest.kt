@@ -112,7 +112,7 @@ class NoticesAndStreamingTest {
         val status = play.streamingStatus()
         assertEquals(listOf(Tab.Player, Tab.Library, Tab.Equalizer, Tab.Queue), shownTabs(status))
         assertEquals(emptyList<String>(), status.signedIn())
-        val updates = coroutineScope { Updates(play, this).also { it.check(manual = true) } }
+        val updates = coroutineScope { Updates(play, this, allowed = true).also { it.check(manual = true) } }
         assertFalse(updates.enabled)
         assertNull(updates.update)
         assertFalse(updates.noticeShown)
@@ -126,8 +126,74 @@ class NoticesAndStreamingTest {
             ),
         )
         assertEquals(Tab.entries.toList(), shownTabs(site.streamingStatus()))
-        val siteUpdates = coroutineScope { Updates(site, this).also { it.check(manual = true) } }
+        val siteUpdates = coroutineScope { Updates(site, this, allowed = true).also { it.check(manual = true) } }
         assertTrue(siteUpdates.enabled)
         assertTrue(siteUpdates.noticeShown)
+    }
+
+    /** The website's debug and benchmark builds: their core says `enabled` (it is built for
+     *  release), but nothing is asked or installed, and no update row shows. */
+    @Test
+    fun aBuildWithoutUpdatesAsksAndInstallsNothing() = runBlocking {
+        val asked = mutableListOf<String>()
+        val site = PlayerApi(object : Backend {
+            override suspend fun invoke(command: String, argsJson: String): String {
+                asked += command
+                return """{"enabled":true,"current":"0.26.1","update":{"version":"0.27.0","notes":null,"date":null}}"""
+            }
+            override val events = emptyFlow<BackendEvent>()
+        })
+        val updates = coroutineScope {
+            Updates(site, this, allowed = false).also {
+                it.start()
+                it.check(manual = true)
+                it.install()
+            }
+        }
+        assertEquals(emptyList<String>(), asked)
+        assertFalse(updates.enabled)
+        assertFalse(updates.installing)
+        assertFalse(updates.noticeShown)
+    }
+
+    /** The website's debug and benchmark builds: their core says `enabled` (it is built for
+     *  release), but nothing is asked or installed, and no update row shows. */
+    @Test
+    fun aBuildWithoutUpdatesAsksAndInstallsNothing() = runBlocking {
+        val asked = mutableListOf<String>()
+        val site = PlayerApi(object : Backend {
+            override suspend fun invoke(command: String, argsJson: String): String {
+                asked += command
+                return """{"enabled":true,"current":"0.26.1","update":{"version":"0.27.0","notes":null,"date":null}}"""
+            }
+            override val events = emptyFlow<BackendEvent>()
+        })
+        val updates = coroutineScope {
+            Updates(site, this, allowed = false).also {
+                it.start()
+                it.check(manual = true)
+                it.install()
+            }
+        }
+        assertEquals(emptyList<String>(), asked)
+        assertFalse(updates.enabled)
+        assertFalse(updates.installing)
+        assertFalse(updates.noticeShown)
+    }
+
+    @Test
+    fun theSignInClearsOnlyTheOriginsItVisited() {
+        val web = "http://tauri.localhost"
+        assertEquals("https://login.tidal.com", signInOrigin("https://login.tidal.com/authorize?client_id=x&redirect_uri=y", web))
+        assertEquals("https://www.qobuz.com", signInOrigin("HTTPS://WWW.Qobuz.com/signin/oauth", web))
+        assertEquals("http://localhost:44893", signInOrigin("http://localhost:44893/d99e?code_autorisation=abc", web))
+        // The old web UI's storage, which the settings import reads, stays.
+        assertNull(signInOrigin("http://tauri.localhost/", web))
+        assertNull(signInOrigin("http://tauri.localhost/index.html?x=1", web))
+        // No origin of its own: nothing to clear.
+        assertNull(signInOrigin("data:text/html;charset=utf-8,%3Ch2%3E", web))
+        assertNull(signInOrigin("about:blank", web))
+        assertNull(signInOrigin(null, web))
+        assertNull(signInOrigin("not a url at all", web))
     }
 }

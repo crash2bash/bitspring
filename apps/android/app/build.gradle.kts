@@ -1,3 +1,4 @@
+import com.android.build.api.variant.BuildConfigField
 import groovy.json.JsonSlurper
 import javax.inject.Inject
 import org.gradle.api.services.BuildService
@@ -218,6 +219,13 @@ androidComponents {
             usesService(cargoBuilds)
         }
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildRust, BuildRust::outputDir)
+        // Self-update for the website's release build only. The core is built in the release
+        // profile for every build type, so its `update_check` says `enabled` in the website's
+        // debug and benchmark builds too; those must never fetch or install the real APK.
+        variant.buildConfigFields?.put(
+            "UPDATES",
+            BuildConfigField("boolean", (flavor == "site" && variant.buildType == "release").toString(), "whether the app may check for and install updates"),
+        )
     }
 }
 
