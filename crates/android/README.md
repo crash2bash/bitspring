@@ -104,11 +104,14 @@ Application's class loader, with the signatures in those two Rust files.
 ## Building
 
 ```sh
-crates/android/build.sh <debug|release> <jniLibs dir> [--no-default-features] [abi ...]
+crates/android/build.sh <debug|release> <jniLibs dir> [--no-default-features] [--features <list>] [abi ...]
 ```
 
-Writes `<jniLibs dir>/<abi>/libbitspring.so`, `arm64-v8a` when no ABI is named.
-`--no-default-features` is the Google Play variant (no Qobuz/TIDAL, no APK updater). It uses
+Writes `<jniLibs dir>/<abi>/libbitspring.so`, `arm64-v8a` when no ABI is named. The features
+are `streaming` (Qobuz, TIDAL) and `updater` (the APK updater), both on by default. The app's
+store flavors (`apps/android/README.md`) each pass theirs: the website one
+`--no-default-features --features streaming,updater`, Google Play `--no-default-features`
+(neither), 4PDA `--no-default-features --features streaming`. It uses
 `cargo-ndk` (`cargo install cargo-ndk`), API level 28 (the app's minSdk), `ANDROID_HOME`
 (default `~/Library/Android/sdk`) and `ANDROID_NDK_HOME` (default its `ndk/27.2.12479018`).
 `build.rs` links with `-z max-page-size=16384`: Android 15+ devices with 16 KB pages load the
