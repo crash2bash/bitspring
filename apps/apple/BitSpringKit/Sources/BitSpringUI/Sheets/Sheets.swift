@@ -1,8 +1,7 @@
 import BitSpringModel
 import SwiftUI
 
-/// A sheet's frame: its title, a close button, and a solid ground (a sheet covering most of the
-/// screen reads better solid than blurred, as Android found). Half height first on the iPhone,
+/// A sheet's title and close control. Half height first on the iPhone,
 /// a fixed size on the Mac. `path`: the pages pushed inside it (a sheet that walks into folders).
 /// `wide`: a sheet whose content can use two columns asks for a page's size where the system
 /// gives sheets more than a phone's width (a regular-width window), and for a wider window on
@@ -82,7 +81,7 @@ struct OutputSheet: View {
                     ForEach(local) { row($0) }
                 } header: {
                     // (The list's name, as DevicePicker.svelte's listbox has it.)
-                    Text(s.t("dev.list")).font(BrandType.section).foregroundStyle(Palette.mist).textCase(nil)
+                    Text(s.t("dev.list")).font(BrandType.section).foregroundStyle(Palette.on).textCase(nil)
                 } footer: {
                     if model.platform == .iPhone && current?.network != true {
                         Text(s.t("dev.iosNote")).font(BrandType.small).foregroundStyle(Palette.mist)
@@ -121,6 +120,8 @@ struct OutputSheet: View {
                         }
                         .toggleStyle(.switch)
                         .tint(Palette.porcelain)
+                        .frame(minHeight: 44)
+                        .modifier(OutputRowGround())
                     }
                 }
                 // Left and right, in that order: a tone in each ear, past every processing.
@@ -135,8 +136,12 @@ struct OutputSheet: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(current == nil)
+                    .modifier(OutputRowGround())
                 }
             }
+            #if os(iOS)
+            .listStyle(.plain)
+            #endif
             // Read again while open (a DAC plugged in or out shows up). On the Mac, network
             // players answer a few seconds after a search: every three seconds while open.
             .task {
@@ -156,6 +161,7 @@ struct OutputSheet: View {
             model.store.pickDevice(device.uid)
             model.sheet = nil
         }
+        .modifier(OutputRowGround())
     }
 
     private func option(_ title: String, _ help: String) -> some View {
@@ -163,6 +169,18 @@ struct OutputSheet: View {
             Text(title).font(BrandType.bodyLarge).foregroundStyle(Palette.on)
             Text(help).font(BrandType.body).foregroundStyle(Palette.mist)
         }
+    }
+}
+
+private struct OutputRowGround: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(Look.rule)
+        #else
+        content
+        #endif
     }
 }
 
@@ -215,15 +233,24 @@ private struct DeviceRow: View {
     var body: some View {
         Button(action: pick) {
             HStack(spacing: 14) {
+                #if os(iOS)
+                Circle()
+                    .fill(picked ? dot : Palette.mistDim.opacity(0.4))
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                #else
                 Image(systemName: picked ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 20))
                     .foregroundStyle(picked ? Palette.on : Palette.mist)
+                #endif
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Text(device.isDefault ? s.t("dev.default", ["name": s.deviceLabel(device.name)]) : s.deviceLabel(device.name))
                             .font(BrandType.bodyLarge)
                             .foregroundStyle(Palette.on)
+                        #if os(macOS)
                         if picked { Circle().fill(dot).frame(width: 8, height: 8) }
+                        #endif
                     }
                     Text(details)
                         .font(BrandType.body)

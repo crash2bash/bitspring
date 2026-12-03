@@ -158,27 +158,32 @@ private struct WideShortPlayer: View {
 
     var body: some View {
         let face = CurrentFace.of(model)
-        HStack(alignment: .center, spacing: 28) {
-            VStack(spacing: 10) {
+        HStack(alignment: .center, spacing: 24) {
+            VStack(spacing: 4) {
                 FaceSwitch(face: face, pill: flow.pill)
-                FaceView(face: face, flow: flow)
+                FaceView(face: face, flow: flow, compact: true)
                     .frame(maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity)
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                TitleRow(style: .phone(thumb: face != .cover))
-                SeekBar()
-                    .padding(.top, 16)
-                Transport(metrics: .duo)
-                    .padding(.top, 10)
-                Spacer(minLength: 0)
+            ViewThatFits(in: .vertical) {
+                controls(face)
+                    .fixedSize(horizontal: false, vertical: true)
+                ScrollView { controls(face) }
+                    .defaultScrollAnchor(.center)
             }
             .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
         .animation(Motion.moving(Motion.content, reduceMotion), value: face)
+    }
+
+    private func controls(_ face: Face) -> some View {
+        VStack(spacing: 8) {
+            TitleRow(style: .phone(thumb: face != .cover))
+            SeekBar()
+            Transport(metrics: .duo)
+        }
     }
 }
 
@@ -270,6 +275,7 @@ private struct Proof: View {
 private struct FaceView: View {
     let face: Face
     let flow: FaceFlow
+    var compact = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -283,7 +289,7 @@ private struct FaceView: View {
         Group {
             switch face {
             case .cover: CoverFace()
-            case .signal: SignalFace(metrics: .phone, centred: true)
+            case .signal: SignalFace(metrics: compact ? .landscape : .phone, centred: true)
             case .lyrics:
                 // Under the words the signal in one line, as on the cover (the web UI keeps its
                 // strip in view while the words are up).
@@ -349,17 +355,19 @@ private struct SignalFace: View {
         sweep.combine(model.store.now?.signal)
         let key = sweep.finalize()
         return ViewThatFits(in: .vertical) {
-            SignalCard(readout: readout, parts: 3, sweep: key, metrics: metrics)
-            SignalCard(readout: readout, parts: 2, sweep: key, metrics: metrics)
-            SignalCard(readout: readout, parts: 1, sweep: key, metrics: metrics)
-            SignalCard(readout: readout, parts: 0, sweep: key, metrics: metrics)
-            // (The largest text sizes: the whole card, scrolled.)
-            ScrollView {
+            if !metrics.compact {
                 SignalCard(readout: readout, parts: 3, sweep: key, metrics: metrics)
+                SignalCard(readout: readout, parts: 2, sweep: key, metrics: metrics)
+                SignalCard(readout: readout, parts: 1, sweep: key, metrics: metrics)
+            }
+            SignalCard(readout: readout, parts: 0, sweep: key, metrics: metrics)
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                SignalCard(readout: readout, parts: metrics.compact ? 0 : 3, sweep: key, metrics: metrics)
             }
             .scrollIndicators(.hidden)
         }
-        .padding(.vertical, centred ? 12 : 0)
+        .padding(.vertical, centred && !metrics.compact ? 12 : 0)
         .frame(maxHeight: centred ? .infinity : nil, alignment: centred ? .center : .top)
     }
 }
@@ -403,8 +411,8 @@ private struct CoverFace: View {
 
 /// A horizontal swipe on the cover: the next track (to the leading side) or the one before,
 /// the cover following the finger. Let go past a third of its width (or flicked), it carries
-/// on out of sight while the track changes and the cover comes back from the other side, in
-/// `Motion.content`; short of that it settles back. With no track that way it gives a little
+/// out as the next cover comes in from the other side in `Motion.content`; short of that it
+/// settles back. With no track that way it gives a little
 /// and no more. Under Reduce Motion it doesn't move: the track changes and the cover cross-fades.
 private struct CoverSwipe: ViewModifier {
     let width: CGFloat
@@ -415,41 +423,83 @@ private struct CoverSwipe: ViewModifier {
     @State private var dx: CGFloat = 0
     @State private var horizontal: Bool?
     @State private var turns = 0
+    @State private var flight: Flight?
+
+    private struct Flight {
+        let album: Album?
+        let outgoing: CGImage?
+        let direction: CGFloat
+    }
 
     func body(content: Content) -> some View {
         let store = model.store
         let active = store.now != nil && !store.testing
         content
-            .offset(x: dx)
-            .opacity(1 - min(abs(dx) / max(width * 0.8, 1), 1))
-            // (Over the cover's own tap: a drag that goes sideways takes the touch from it.)
-            .highPriorityGesture(DragGesture(minimumDistance: 12).onChanged { g in
-                guard active else { return }
-                let x = g.translation.width
-                if horizontal == nil { horizontal = abs(x) > abs(g.translation.height) * 1.2 }
+            .opacity(flight == nil ? 1 : 0)
+            .offset(x: flight == nil ? dx : 0)
+            .overlay {
+                if let flight {
+                    ZStack {
+                        if let album = flight.album {
+                            AlbumCover(album: album, side: width, corner: 18)
+                                .offset(x: dx - flight.direction * width)
+                        } else {
+                            BigCover(image: flight.outgoing, side: width, corner: 18)
+                                .offset(x: dx - flight.direction * width)
+                        }
+                        BigCover(image: flight.outgoing, side: width, corner: 18)
+                            .offset(x: dx)
+                    }
+                    .clipped()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+            .highPriorityGesture(DragGesture(minimumDistance: 12).onChanged { gesture in
+                guard active, flight == nil else { return }
+                let x = gesture.translation.width
+                if horizontal == nil { horizontal = abs(x) > abs(gesture.translation.height) * 1.2 }
                 guard horizontal == true, !reduceMotion else { return }
-                Moves.underFinger { dx = can(way(x)) ? x : x * Moves.edgeGive }
-            }.onEnded { g in
+                let limit = width * 0.5
+                let offset = target(way(x)) == nil ? x * Moves.edgeGive : x
+                Moves.underFinger { dx = min(limit, max(-limit, offset)) }
+            }.onEnded { gesture in
                 defer { horizontal = nil }
-                guard active, horizontal == true else { return }
-                let x = g.translation.width
-                let speed = g.velocity.width
-                let w = way(x)
-                let goes = can(w) && (abs(x) > width * Moves.pageCommit || (abs(speed) > Moves.flick && speed.sign == x.sign))
-                guard goes else {
+                guard active, flight == nil, horizontal == true else { return }
+                let x = gesture.translation.width
+                let speed = gesture.velocity.width
+                let direction = way(x)
+                guard let index = target(direction),
+                      abs(x) > width * Moves.pageCommit || (abs(speed) > Moves.flick && speed.sign == x.sign)
+                else {
                     withAnimation(Motion.content) { dx = 0 }
                     return
                 }
                 turns += 1
-                turn?.heading(w)
-                go(w)
-                guard !reduceMotion else { return }
-                let out: CGFloat = x < 0 ? -1 : 1
+                turn?.heading(direction)
+                guard !reduceMotion else {
+                    store.playIndex(index)
+                    return
+                }
+                let library = model.library
+                let incomingAlbum = library.track(store.queue[index]).flatMap { library.album($0.albumId) }
+                let playingAlbum = store.now.flatMap { library.track($0.path)?.albumId }
+                let album = incomingAlbum?.id == playingAlbum ? nil : incomingAlbum
+                let travel: CGFloat = x < 0 ? -1 : 1
+                Moves.underFinger {
+                    flight = Flight(album: album, outgoing: model.cover, direction: travel)
+                }
+                let advancing = store.playIndex(index)
                 withAnimation(Motion.content, completionCriteria: .logicallyComplete) {
-                    dx = out * width * 0.8
+                    dx = travel * width
                 } completion: {
-                    Moves.underFinger { dx = -out * Motion.travel * 3 }
-                    withAnimation(Motion.content) { dx = 0 }
+                    Task { @MainActor in
+                        await advancing.value
+                        Moves.underFinger {
+                            dx = 0
+                            flight = nil
+                        }
+                    }
                 }
             })
             .sensoryFeedback(.impact(weight: .light), trigger: turns)
@@ -461,20 +511,14 @@ private struct CoverSwipe: ViewModifier {
         return leading ? 1 : -1
     }
 
-    private func can(_ way: CGFloat) -> Bool {
+    private func target(_ way: CGFloat) -> Int? {
         let store = model.store
-        if way > 0 { return store.canNext }
-        return store.index > 0 || (store.repeatMode == "all" && store.queue.count > 1)
-    }
-
-    /// The track that way (back always goes to the track before, never to this one's start).
-    private func go(_ way: CGFloat) {
-        let store = model.store
-        if way > 0 {
-            store.next()
-        } else {
-            store.playIndex(store.index > 0 ? store.index - 1 : store.queue.count - 1)
-        }
+        if way > 0, !store.canNext { return nil }
+        let index = store.index + (way > 0 ? 1 : -1)
+        if store.queue.indices.contains(index) { return index }
+        guard store.repeatMode == "all", !store.queue.isEmpty else { return nil }
+        if way > 0 { return 0 }
+        return store.queue.count > 1 ? store.queue.count - 1 : nil
     }
 }
 

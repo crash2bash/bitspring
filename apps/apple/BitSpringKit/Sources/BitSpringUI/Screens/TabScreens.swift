@@ -18,10 +18,8 @@ struct QueueScreen: View {
 
 /// The queue (`.next`): plain rows on the backdrop, no glass: the number (13, mist-dim), the name
 /// (15) and the length (13, mist), a hairline between rows, the one playing on a faint plate in
-/// the signal's colour. A tap plays it (on the
-/// Mac a double click or Return; a click selects, Delete takes it out, its menu from the
-/// selection: ``TrackListBox``), a swipe takes it out, a drag moves it. `embedded`: beside the player (wide windows), under the
-/// keys, with no empty state of its own.
+/// the signal's colour. A tap plays it, a swipe takes it out, a drag moves it. The embedded
+/// list sits beside the player and has no placeholder when empty.
 struct QueueList: View {
     let embedded: Bool
     @Environment(AppModel.self) private var model
@@ -70,13 +68,7 @@ struct QueueList: View {
             }
         } else {
             let all = entries
-            TrackListBox { id in
-                if let entry = all.first(where: { $0.id == id }) { play(entry) }
-            } actions: { id in
-                if let entry = all.first(where: { $0.id == id }) { actions(entry) }
-            } delete: { id in
-                if let entry = all.first(where: { $0.id == id }) { remove(entry) }
-            } content: {
+            List {
                 // (Over the list, not in the toolbar: the header's keys fill a phone's.)
                 heading(all)
                     .listRowBackground(Color.clear)
@@ -103,11 +95,6 @@ struct QueueList: View {
         store.playIndex(entry.position)
     }
 
-    /// The entry taken out, the rows under it closing up.
-    private func remove(_ entry: Entry) {
-        withAnimation(rowMotion) { model.store.remove(at: entry.position) }
-    }
-
     /// "Queue" (beside the player: on the tab the bar's large title says it), how many tracks
     /// and how long, and the keys: save to a playlist, Add files (the tab), Clear.
     private func heading(_ all: [Entry]) -> some View {
@@ -123,13 +110,13 @@ struct QueueList: View {
             Text(s.list(s.tn("lib.nTracks", Double(all.count)), total.map { s.longDuration($0) }))
                 .font(Look.font(.regular, 13, .footnote))
                 .foregroundStyle(Look.mistDim)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            BareKey(icon: [DesignIcon.Layer(d: "M3.5 5.5h9M3.5 10h9M3.5 14.5h5.5M14.5 11v6M11.5 14h6")], side: 40, iconSide: 18, colour: Look.mist, label: s.t("pl.saveQueue")) {
+            BareKey(icon: [DesignIcon.Layer(d: "M3.5 5.5h9M3.5 10h9M3.5 14.5h5.5M14.5 11v6M11.5 14h6")], side: 44, iconSide: 18, colour: Look.mist, label: s.t("pl.saveQueue")) {
                 model.saveQueue()
             }
             if !embedded {
-                BareKey(icon: [DesignIcon.Layer(d: "M10 4v12M4 10h12")], side: 40, iconSide: 17, colour: Look.mist, label: s.t("common.addFiles")) {
+                BareKey(icon: [DesignIcon.Layer(d: "M10 4v12M4 10h12")], side: 44, iconSide: 17, colour: Look.mist, label: s.t("common.addFiles")) {
                     model.openFiles()
                 }
             }
@@ -137,7 +124,7 @@ struct QueueList: View {
                 .buttonStyle(.plain)
                 .font(Look.font(.regular, 13, .footnote))
                 .foregroundStyle(Look.mist)
-                .frame(minWidth: 44, minHeight: 40)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
     }
@@ -149,25 +136,11 @@ struct QueueList: View {
         return nil
     }
 
-    /// An entry's menu (the Mac's, from the list's selection): play it, add it to a playlist,
-    /// take it out.
-    @ViewBuilder private func actions(_ entry: Entry) -> some View {
-        let name = model.store.label(of: entry.path)
-        Button { play(entry) } label: { Label(s.t("common.play"), systemImage: "play.fill") }
-        Button { model.playlists.pick([model.queueEntry(entry.path)], title: name) } label: {
-            Label(s.t("pl.add"), systemImage: "text.badge.plus")
-        }
-        Divider()
-        Button(role: .destructive) { remove(entry) } label: {
-            Label(s.t("queue.remove", ["name": name]), systemImage: "trash")
-        }
-    }
-
     private func row(_ entry: Entry, current: Bool, playing: Bool) -> some View {
         let name = model.store.label(of: entry.path)
         // (The web UI's tooltip: "Artist — Title", else the file's path.)
         let artist = model.library.track(entry.path)?.artist
-        return RowPlay { play(entry) } label: {
+        return Button { play(entry) } label: {
             HStack(spacing: 12) {
                 Text(s.num(entry.position + 1))
                     .font(Look.font(.regular, 13, .footnote, num: true))
@@ -189,6 +162,8 @@ struct QueueList: View {
             .frame(minHeight: embedded ? 38 : 44)
             .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .contentShape(.dragPreview, RoundedRectangle(cornerRadius: 9, style: .continuous))
         .help(artist.map { "\($0) — \(name)" } ?? Format.filePath(entry.path))
         .listRowBackground(
             ZStack(alignment: .top) {
@@ -225,6 +200,12 @@ struct QueueList: View {
         }
         .accessibilityActions {
             Button(s.t("pl.add")) { model.playlists.pick([model.queueEntry(entry.path)], title: name) }
+            if entry.position > 0 {
+                Button(s.t("pl.up")) { model.store.move(from: [entry.position], to: entry.position - 1) }
+            }
+            if entry.position < model.store.queue.count - 1 {
+                Button(s.t("pl.down")) { model.store.move(from: [entry.position], to: entry.position + 2) }
+            }
         }
     }
 }

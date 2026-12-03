@@ -67,45 +67,6 @@ private struct ImportMenu: View {
     }
 }
 
-/// The presets side by side, the one shown marked (a phone, a phone on its side): a tap plays
-/// it on the picked output.
-struct PresetStrip: View {
-    var inset: CGFloat = 16
-    @Environment(AppModel.self) private var model
-    /// The safe area beyond the strip's trailing end (the folded Duo's system rail, a phone on
-    /// its side): the strip keeps out of it, so its tiles never run under the rail's keys.
-    @State private var trailingSafe: CGFloat = 0
-
-    var body: some View {
-        let eq = model.eq
-        let presets = eq.eqs?.presets ?? []
-        let editId = eq.editId
-        let heard = eq.heard
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 8) {
-                    ForEach(presets) { p in
-                        PresetTile(name: p.name, meta: p.preset, selected: p.id == editId, live: p.id == editId && heard) { eq.choose(p.id) }
-                            .frame(minWidth: 140, maxWidth: 230)
-                            .id(p.id)
-                    }
-                }
-                .padding(.horizontal, inset)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            .scrollIndicators(.hidden)
-            // (A scroll view that meets the safe area's edge draws on into it: one point short
-            // of it, it stays inside.)
-            .padding(.trailing, trailingSafe > 0 ? 1 : 0)
-            .onGeometry({ $0.safeAreaInsets.trailing }) { trailingSafe = $0 }
-            .task(id: editId) {
-                guard let editId else { return }
-                withAnimation(Motion.content) { proxy.scrollTo(editId, anchor: .center) }
-            }
-        }
-    }
-}
-
 /// The presets one under another (a wide window's side), and the backup of them all.
 struct PresetList: View {
     @Environment(AppModel.self) private var model
@@ -162,10 +123,11 @@ private struct PresetTile: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(selected ? Color.white.opacity(0.14) : Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(selected ? Palette.porcelain.opacity(0.55) : .clear, lineWidth: 1)
+            .background(selected ? Palette.current : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(alignment: .bottom) {
+                if !selected {
+                    Rectangle().fill(Look.rule).frame(height: 1).allowsHitTesting(false)
+                }
             }
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }

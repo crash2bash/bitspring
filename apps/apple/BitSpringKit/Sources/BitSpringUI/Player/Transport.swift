@@ -61,7 +61,7 @@ struct TitleRow: View {
                         }
                         .sensoryFeedback(.selection, trigger: lyrics)
                     }
-                    HeartKey(store: store)
+                    PlayerHeartKey(store: store)
                 }
                 // (The icons' own edge in line with the column's, as the mock's 21-point heart.)
                 .padding(.trailing, -11)
@@ -142,7 +142,7 @@ private struct WordsKey: Hashable {
 /// The heart at the title's end: filled with a pop that swells to `Moves.popScale` and settles
 /// in `Motion.control` (no wobble), and a light success in the hand; emptied with a light tap.
 /// (The pop answers the hand: a track that comes already loved shows its heart quietly.)
-private struct HeartKey: View {
+private struct PlayerHeartKey: View {
     let store: PlayerStore
     @Environment(\.strings) private var s
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

@@ -36,6 +36,10 @@ struct FoldersSheet: View {
                     }
                     ForEach(status.folders, id: \.self) { path in
                         FolderRow(path: path, status: status, held: held[path], skipInside: { trail = [path] })
+                            #if os(iOS)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparatorTint(Look.rule)
+                            #endif
                     }
                     if status.folders.isEmpty {
                         Text(s.t("lib.noFolders"))
@@ -94,6 +98,9 @@ struct FoldersSheet: View {
                     .font(BrandType.small)
                 }
             }
+            #if os(iOS)
+            .listStyle(.plain)
+            #endif
             .navigationDestination(for: String.self) { path in
                 SkipPicker(path: path, trail: $trail)
             }

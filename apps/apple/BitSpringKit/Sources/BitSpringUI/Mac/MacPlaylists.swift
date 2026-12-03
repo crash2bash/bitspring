@@ -250,6 +250,16 @@ private struct PlaylistMenu: View {
             Label(s.t("pl.export"), systemImage: "square.and.arrow.up")
         }
         .disabled(empty)
+        if model.streaming.available, let detail, detail.smart == nil, detail.entries.contains(where: { !$0.available }) {
+            ForEach(model.streaming.signedInServices, id: \.self) { service in
+                Button {
+                    playlists.findMissing(on: service)
+                } label: {
+                    Label(s.t("pl.findMissing", ["service": serviceName(service)]), systemImage: "magnifyingglass")
+                }
+                .disabled(playlists.busy)
+            }
+        }
         if detail?.smart != nil {
             Button { playlists.editSmart(defaultName: s.t("sp.defaultName")) } label: { Label(s.t("sp.edit"), systemImage: "slider.horizontal.3") }
         }
@@ -293,6 +303,18 @@ private struct PlaylistProof: View {
                     PlaylistHead()
                     if playlists.hasMessages {
                         PlaylistMessages().padding(.top, 14)
+                    }
+                    if let found = playlists.foundOn {
+                        let service = serviceName(found.service)
+                        let result = found.found > 0
+                            ? s.tn("pl.foundOn", Double(found.found), ["service": service, "missing": s.num(found.missing)])
+                            : s.t("pl.foundNone", ["service": service])
+                        HStack {
+                            Text(result).font(Web.font(.regular, 14)).foregroundStyle(Web.mist)
+                            Spacer()
+                            Button(s.t("pl.hide")) { playlists.foundOn = nil }
+                        }
+                        .padding(.top, 14)
                     }
                     if let undo = playlists.undo, undo.id == detail?.id {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -345,7 +367,7 @@ private struct PlaylistProof: View {
                         }
                     }
                     // An entry moved, put in or taken out finds its place.
-                    .animation(Motion.content, value: rows.map(\.id))
+                    .modifier(MacRowChanges(ids: rows.map(\.id), animate: term.isEmpty))
                 }
                 .frame(width: width > 0 ? width : nil, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)

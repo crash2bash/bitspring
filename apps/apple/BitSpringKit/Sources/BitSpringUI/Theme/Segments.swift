@@ -25,9 +25,6 @@ struct GlassSegments<Value: Hashable>: View {
     /// Where the pill stands, in segments from the first (1.5: halfway between the second and
     /// the third), while something else moves it (a drag on the faces); nil: on the choice.
     var position: CGFloat?
-    /// Told of a choice once the pill has got there (the library's sections: the lists change
-    /// after the pill, which they each carry, so it is seen to flow).
-    var arrived: ((Value) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Each segment's frame in the row, for the pill.
     @State private var frames: [Int: CGRect] = [:]
@@ -46,11 +43,7 @@ struct GlassSegments<Value: Hashable>: View {
                 Button {
                     guard !off, item.value != selection else { return }
                     let value = item.value
-                    withAnimation(Motion.moving(Motion.control, reduceMotion), completionCriteria: .logicallyComplete) {
-                        selection = value
-                    } completion: {
-                        arrived?(value)
-                    }
+                    withAnimation(Motion.moving(Motion.control, reduceMotion)) { selection = value }
                 } label: {
                     Text(item.title)
                         .font(Look.font(.medium, fontSize, .subheadline))
@@ -70,7 +63,14 @@ struct GlassSegments<Value: Hashable>: View {
                 .accessibilityAddTraits(i == chosen ? .isSelected : [])
             }
         }
-        .background(alignment: .topLeading) { pill(at) }
+        .background {
+            GeometryReader { _ in
+                ZStack(alignment: .topLeading) { pill(at) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .environment(\.layoutDirection, .leftToRight)
+            .allowsHitTesting(false)
+        }
         .coordinateSpace(.named(segmentsSpace))
         .padding(3)
         .modifier(GlassCapsule())
@@ -87,7 +87,7 @@ struct GlassSegments<Value: Hashable>: View {
             ZStack(alignment: .topLeading) {
                 ForEach(Array(frames.keys.sorted()), id: \.self) { i in
                     if let f = frames[i] {
-                        PillGlass()
+                        SegmentSelectionGlass()
                             .frame(width: f.width, height: f.height)
                             .offset(x: f.minX, y: f.minY)
                             .opacity(abs(at - CGFloat(i)) < 0.5 ? 1 : 0)
@@ -96,7 +96,7 @@ struct GlassSegments<Value: Hashable>: View {
             }
             .animation(Motion.fade, value: at)
         } else if let f = frame(at) {
-            PillGlass()
+            SegmentSelectionGlass()
                 .frame(width: f.width, height: f.height)
                 .offset(x: f.minX, y: f.minY)
         }
@@ -119,7 +119,7 @@ struct GlassSegments<Value: Hashable>: View {
 
 /// The chosen segment's pill: the system's glass, lit as the design's pill is (white 14 %, a
 /// line of light along its top), answering a touch; before iOS 26 the design's pill as drawn.
-struct PillGlass: View {
+struct SegmentSelectionGlass: View {
     var tint = Look.pill
 
     var body: some View {

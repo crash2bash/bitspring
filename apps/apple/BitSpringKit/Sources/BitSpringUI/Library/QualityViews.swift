@@ -6,81 +6,13 @@ import UniformTypeIdentifiers
 // dynamics): the two checks' keys with their progress, the strip of findings under the album's
 // head, a track's verdict badge, and the quality report (QualityDialog.svelte) with its spectrum.
 
-/// "Check quality" (until every track is checked and measured) and "Verify the rip" (an album
-/// that looks like a CD rip, not checked yet or unknown to the database), each with its progress
-/// while it runs.
-struct AlbumCheckKeys: View {
-    let album: Album
-    @Environment(AppModel.self) private var model
-    @Environment(\.strings) private var s
-
-    var body: some View {
-        let checks = model.checks
-        let tracks = model.library.tracks(of: album)
-        let rip = checks.rips[album.id]
-        let offersRip = ripOffer(fit: ripFit(tracks), rip)
-        let offersCheck = !checks.checked(album)
-        if offersCheck || offersRip {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { keys(offersCheck, offersRip) }
-                VStack(spacing: 8) { keys(offersCheck, offersRip) }
-            }
-            .frame(maxWidth: 440)
-        }
-    }
-
-    @ViewBuilder private func keys(_ check: Bool, _ rip: Bool) -> some View {
-        let checks = model.checks
-        if check {
-            let running = checks.checking?.album == album.id ? checks.checking : nil
-            key(running.map { s.t("q.checking", ["done": s.num($0.done), "total": s.num($0.total)]) } ?? s.t("q.check"),
-                symbol: "waveform.badge.magnifyingglass", progress: running) {
-                checks.checkQuality(album)
-            }
-            .disabled(checks.checking != nil)
-        }
-        if rip {
-            let running = checks.ripping?.album == album.id ? checks.ripping : nil
-            key(running.map { s.t("rip.reading", ["done": s.num($0.done), "total": s.num($0.total)]) } ?? s.t("rip.check"),
-                symbol: "opticaldisc", progress: running) {
-                checks.ripAsking = album.id
-            }
-            .disabled(checks.ripping != nil || checks.ripAsking == album.id)
-        }
-    }
-
-    private func key(_ title: String, symbol: String, progress: CheckProgress?, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                if let progress {
-                    ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
-                        .progressViewStyle(.circular)
-                        .controlSize(.small)
-                        .tint(Palette.porcelain)
-                } else {
-                    Image(systemName: symbol)
-                }
-                Text(title)
-                    .monospacedDigit()
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-            }
-            .font(BrandType.label)
-            .frame(maxWidth: .infinity, minHeight: 36)
-        }
-        .glassButton()
-        .foregroundStyle(Palette.on)
-    }
-}
-
 /// The strip under the album's head: the rip check's question before it goes online, a check
 /// that failed, the findings ("Rip: verified…", "Quality: Upsampled (5), …", "Dynamic range:
-/// DR 9, loudness range 7 LU"), and the album's own folder with "Don't show this folder".
+/// DR 9, loudness range 7 LU") and either check’s progress.
 struct AlbumFileFacts: View {
     let album: Album
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
-    @State private var hiding = false
 
     var body: some View {
         let checks = model.checks
@@ -92,9 +24,9 @@ struct AlbumFileFacts: View {
         let asking = checks.ripAsking == album.id
         let ripError = checks.ripError?.album == album.id ? checks.ripError?.error : nil
         let qualityError = checks.qualityError?.album == album.id ? checks.qualityError : nil
-        let folders = model.library.status?.folders ?? []
-        let folder = FolderPlace.albumFolder(tracks.map(\.path), folders: folders)
-        if asking || ripError != nil || qualityError != nil || rip != nil || !quality.isEmpty || !dynamics.isEmpty || folder != nil {
+        let checking = checks.checking?.album == album.id ? checks.checking : nil
+        let ripping = checks.ripping?.album == album.id ? checks.ripping : nil
+        if asking || ripError != nil || qualityError != nil || rip != nil || !quality.isEmpty || !dynamics.isEmpty || checking != nil || ripping != nil {
             VStack(alignment: .leading, spacing: 10) {
                 if asking {
                     VStack(alignment: .leading, spacing: 8) {
@@ -132,43 +64,20 @@ struct AlbumFileFacts: View {
                         .help(s.t("dyn.help"))
                         .accessibilityHint(s.t("dyn.help"))
                 }
-                if let folder {
-                    // Where the album is, and a way to leave that folder out of the library.
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 10) { folderLine(folder, folders: folders) }
-                        VStack(spacing: 2) { folderLine(folder, folders: folders) }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .confirmationDialog(s.t("lib.hideFolderAsk", ["name": FolderPlace.name(folder)]), isPresented: $hiding, titleVisibility: .visible) {
-                        Button(s.t("lib.skip"), role: .destructive) {
-                            let library = model.library
-                            Task {
-                                await library.skipFolder(folder)
-                                library.openAlbum = nil
-                            }
-                        }
-                        Button(s.t("pl.cancel"), role: .cancel) {}
-                    }
-                }
+                if let checking { progress(checking, key: "q.checking") }
+                if let ripping { progress(ripping, key: "rip.reading") }
             }
-            .frame(maxWidth: 520, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    @ViewBuilder private func folderLine(_ folder: String, folders: [String]) -> some View {
-        Text(FolderPlace.label(folder, folders: folders, platform: model.platform))
-            .font(BrandType.small)
-            .foregroundStyle(Palette.mistDim)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .help(folder)
-        Button(s.t("lib.hideFolder")) { hiding = true }
-            .buttonStyle(.plain)
-            .font(BrandType.smallMedium)
-            .foregroundStyle(Palette.mist)
-            .frame(minHeight: 44)
-            .fixedSize()
+    private func progress(_ progress: CheckProgress, key: String) -> some View {
+        ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1))) {
+            Text(s.t(key, ["done": s.num(progress.done), "total": s.num(progress.total)]))
+                .font(BrandType.small)
+                .foregroundStyle(Palette.mist)
+        }
+        .tint(Palette.porcelain)
     }
 
     private func alarm(_ text: String) -> some View {
@@ -179,7 +88,7 @@ struct AlbumFileFacts: View {
         }
         .font(BrandType.body)
         .foregroundStyle(Palette.alarm)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
@@ -187,11 +96,9 @@ struct AlbumFileFacts: View {
     private func fact(_ name: String, _ text: String, bad: Bool = false) -> some View {
         let head = Text(name).font(BrandType.smallMedium).foregroundStyle(bad ? Palette.alarm : Palette.on)
         let body = Text(text).font(BrandType.small).foregroundStyle(bad ? Palette.alarm : Palette.mist)
-        // (Centred under the album's head, as its facts are.)
         return Text("\(head) \(body)")
-            .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -339,6 +246,10 @@ struct QualitySheet: View {
                         VerdictBox(report: report)
                         if !report.spectrum.isEmpty {
                             SpectrumView(report: report)
+                                #if os(iOS)
+                                .padding(8)
+                                .background(Palette.well, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                #endif
                         }
                         Facts(report: report, dynamics: model.library.dynamics[track.path])
                         Text(s.t("q.note"))

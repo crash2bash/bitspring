@@ -92,25 +92,36 @@ private struct EqHintNotice: View {
 
     var body: some View {
         NoticePanel(title: s.t("eqHint.text", ["model": headphones])) {
-            HStack(spacing: 8) {
-                Button {
-                    // It has done its job: whatever is picked (or not), it isn't offered here again.
-                    model.store.dismissEqHint(model.store.selectedKey)
-                    model.eqPick = headphones
-                    model.sheet = nil
-                    model.tab = .eq
-                } label: {
-                    Text(s.t("eqHint.pick")).foregroundStyle(Palette.ink)
+            Group {
+                #if os(iOS)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { actions }
+                    VStack(alignment: .leading, spacing: 8) { actions }
                 }
-                .glassButton(prominent: true)
-                Button(s.t("eqHint.dismiss")) { model.store.dismissEqHint(model.store.selectedKey) }
-                    .glassButton()
+                #else
+                HStack(spacing: 8) { actions }
+                #endif
             }
             .font(BrandType.labelLarge)
             .tint(Palette.porcelain)
         }
         .accessibilityLabel(s.t("eq.hpTitle"))
     }
+
+    @ViewBuilder private var actions: some View {
+        Button {
+            model.store.dismissEqHint(model.store.selectedKey)
+            model.eqPick = headphones
+            model.sheet = nil
+            model.tab = .eq
+        } label: {
+            Text(s.t("eqHint.pick")).foregroundStyle(Palette.ink)
+        }
+        .glassButton(prominent: true)
+        Button(s.t("eqHint.dismiss")) { model.store.dismissEqHint(model.store.selectedKey) }
+            .glassButton()
+    }
+
 }
 
 /// A report of an earlier run's error, kept on this device (CrashNotice.svelte): what it holds

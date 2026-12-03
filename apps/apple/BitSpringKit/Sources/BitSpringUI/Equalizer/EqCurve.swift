@@ -33,6 +33,9 @@ struct EqCurve: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// How many times a dragged band's gain has crossed 0 dB (for the tick in the hand).
     @State private var zeroCrossings = 0
+    @Environment(\.equalizerBandKeys) private var sharedKeys
+    @State private var localKeys = BandKeys()
+    private var keys: BandKeys { sharedKeys ?? localKeys }
 
     private static let space = "eqCurve"
 
@@ -52,17 +55,19 @@ struct EqCurve: View {
                 .accessibilityLabel(s.t("eq.editorLabel"))
                 .accessibilityHint(s.t(model.platform == .mac ? "eq.editorHelp" : "native.eqEditorHelpTouch"))
             if width > 0 {
-                ForEach(draft.bands.indices, id: \.self) { i in
-                    let b = draft.bands[i]
-                    let at = CGPoint(x: sc.x(min(EqMath.hi, max(EqMath.lo, b.freq))), y: sc.y(EqMath.nodeDb(b)))
-                    BandDot(index: i, channels: b.channels, enabled: b.enabled, selected: eq.selectedBand == i, dragging: drag?.index == i, dim: dim)
-                        .position(at)
-                        .gesture(dragDot(i, sc))
-                        .accessibilityHidden(true)
-                        // A new band's dot grows from nothing; a removed one shrinks away.
-                        .transition(Motion.reducedTransition(reduceMotion, .scale(scale: 0.01).combined(with: .opacity)))
-                    BandAccessibility(index: i, band: b)
-                        .position(at)
+                // Each dot keyed by its band, not its place: a band taken out of the middle is
+                // the dot that shrinks away, and the later ones stay where they are.
+                ForEach(keys.of(draft, id: eq.editId), id: \.key) { _, i in
+                    let band = draft.bands[i]
+                    let at = CGPoint(x: sc.x(min(EqMath.hi, max(EqMath.lo, band.freq))), y: sc.y(EqMath.nodeDb(band)))
+                    ZStack {
+                        BandDot(index: i, channels: band.channels, enabled: band.enabled, selected: eq.selectedBand == i, dragging: drag?.index == i, dim: dim)
+                            .gesture(dragDot(i, sc))
+                            .accessibilityHidden(true)
+                        BandAccessibility(index: i, band: band, keys: keys)
+                    }
+                    .transition(Motion.reducedTransition(reduceMotion, .scale(scale: 0.01).combined(with: .opacity)))
+                    .position(at)
                 }
             }
         }
@@ -144,7 +149,7 @@ struct EqCurve: View {
     }
 
     /// The web's keys on the selected band.
-    private func key(_ press: KeyPress) -> KeyPress.Result {
+    private func key(_ press: SwiftUI.KeyPress) -> SwiftUI.KeyPress.Result {
         let eq = model.eq
         if press.modifiers.contains(.command), press.characters.lowercased() == "z" {
             if press.modifiers.contains(.shift) { eq.redo() } else { eq.undo() }
@@ -172,7 +177,7 @@ struct EqCurve: View {
         case .pageUp, .pageDown:
             eq.patchBand(i) { $0.q = EqMath.steppedQ($0.q, up: press.key == .pageUp) }
         case .delete, .deleteForward:
-            eq.removeBand(i)
+            keys.remove(i, from: eq)
         default:
             switch press.characters {
             case "]": eq.patchBand(i) { $0.q = EqMath.steppedQ($0.q, up: true) }
@@ -182,6 +187,65 @@ struct EqCurve: View {
         }
         return .handled
     }
+}
+
+/// A key for each band of the preset shown, held in the view layer (the preset's stored shape
+/// has none): kept while the bands are edited in place, the removed band's key going with it and
+/// a new key for a band added (worked out from the difference between the bands before and
+/// after), place by place for another preset. So a band's dot and row stay the same view through a
+/// removal, an undo or a band added before it.
+@MainActor
+final class BandKeys {
+    private var bands: [EqBand] = []
+    private var presetID: String?
+    private var keys: [Int] = []
+    private var next = 0
+
+    /// Each band's key and its place.
+    func of(_ preset: EqPreset, id: String?) -> [(key: Int, index: Int)] {
+        let now = preset.bands
+        if presetID != id {
+            // Another preset: the dots move to its bands place by place (the curve morphs).
+            keys = Array(keys.prefix(now.count)) + fresh(max(0, now.count - keys.count))
+        } else if now.count != bands.count {
+            var moved = keys
+            for change in now.difference(from: bands) {
+                switch change {
+                case .remove(let offset, _, _):
+                    if moved.indices.contains(offset) { moved.remove(at: offset) }
+                case .insert(let offset, _, _):
+                    moved.insert(newKey(), at: min(offset, moved.count))
+                }
+            }
+            keys = moved.count == now.count ? moved : fresh(now.count)
+        }
+        // (Same count: the bands edited in place keep their keys.)
+        bands = now
+        presetID = id
+        return keys.enumerated().map { ($0.element, $0.offset) }
+    }
+
+    /// The explicit index also disambiguates removal of a band with identical settings.
+    func remove(_ index: Int, from eq: EqStore) {
+        guard let preset = eq.draft, preset.bands.indices.contains(index) else { return }
+        _ = of(preset, id: eq.editId)
+        keys.remove(at: index)
+        bands.remove(at: index)
+        eq.removeBand(index)
+    }
+
+    private func newKey() -> Int {
+        next += 1
+        return next
+    }
+
+    private func fresh(_ count: Int) -> [Int] {
+        (0..<count).map { _ in newKey() }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var equalizerBandKeys: BandKeys?
 }
 
 /// Which band's dot is being dragged, and where on it the finger took it.
@@ -294,11 +358,28 @@ private struct CurvePlot: View {
                 ctx.draw(Text("\(db > 0 ? "+" : "−")\(s.num(abs(db)))").font(BrandType.figures).foregroundStyle(Palette.mistDim), at: CGPoint(x: 4, y: top ? y + 2 : y - 2), anchor: top ? .topLeading : .bottomLeading)
             }
         }
-        for f in EqMath.labelHz {
-            let anchor: UnitPoint = f == EqMath.lo ? .bottomLeading : f == EqMath.hi ? .bottomTrailing : .bottom
-            let x = f == EqMath.lo ? 4 : f == EqMath.hi ? sc.width - 4 : sc.x(f)
-            ctx.draw(Text(s.hertzTick(f)).font(BrandType.figures).foregroundStyle(Palette.mistDim), at: CGPoint(x: x, y: sc.height - 4), anchor: anchor)
+        let labels = EqMath.labelHz.map { frequency in
+            (
+                frequency,
+                ctx.resolve(Text(s.hertzTick(frequency)).font(BrandType.figures).foregroundStyle(Palette.mistDim))
+            )
         }
+        guard let first = labels.first, let last = labels.last else { return }
+        let measure = CGSize(width: sc.width, height: 40)
+        let y = sc.height - 4
+        let left: CGFloat = 4
+        let right = sc.width - 4
+        let end = right - last.1.measure(in: measure).width - 4
+        var next = left + first.1.measure(in: measure).width + 4
+        ctx.draw(first.1, at: CGPoint(x: left, y: y), anchor: .bottomLeading)
+        for (frequency, label) in labels.dropFirst().dropLast() {
+            let x = sc.x(frequency)
+            let half = label.measure(in: measure).width / 2
+            guard x - half >= next, x + half <= end else { continue }
+            ctx.draw(label, at: CGPoint(x: x, y: y), anchor: .bottom)
+            next = x + half + 4
+        }
+        ctx.draw(last.1, at: CGPoint(x: right, y: y), anchor: .bottomTrailing)
     }
 
     /// A line of numbers on a dark plate: riding above the finger at `above` (the dragged dot's
@@ -374,6 +455,7 @@ private struct BandDot: View {
 private struct BandAccessibility: View {
     let index: Int
     let band: EqBand
+    let keys: BandKeys
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
@@ -391,7 +473,7 @@ private struct BandAccessibility: View {
                     eq.selectedBand = index
                     eq.patchBand(index) { $0.freq = EqMath.steppedF($0.freq, up: direction == .increment, big: true) }
                 }
-                .accessibilityAction(named: s.t("eq.removeBand", ["n": s.num(index + 1)])) { eq.removeBand(index) }
+                .accessibilityAction(named: s.t("eq.removeBand", ["n": s.num(index + 1)])) { keys.remove(index, from: eq) }
             Color.clear
                 .frame(width: 44, height: 22)
                 .accessibilityElement()

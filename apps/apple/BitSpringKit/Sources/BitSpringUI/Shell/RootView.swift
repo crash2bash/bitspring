@@ -136,14 +136,12 @@ struct Shell: View {
         })
         if #available(iOS 18, macOS 15, *) {
             TabView(selection: selection) {
-                ForEach(AppTab.allCases, id: \.self) { tab in
+                ForEach(AppTab.phoneTabs, id: \.self) { tab in
                     Tab(value: tab) {
                         TabRoot(tab: tab)
                     } label: {
                         Label { Text(s.t(tab.labelKey)) } icon: { TabIcon(tab: tab) }
                     }
-                    // How many tracks the queue holds, as the web UI's tab says it.
-                    .badge(tab == .queue ? model.store.queue.count : 0)
                 }
             }
             .tabViewStyle(.sidebarAdaptable)
@@ -153,7 +151,7 @@ struct Shell: View {
             .onChange(of: model.store.now?.rev) { turn.heading(1) }
         } else {
             TabView(selection: selection) {
-                ForEach(AppTab.allCases, id: \.self) { tab in
+                ForEach(AppTab.phoneTabs, id: \.self) { tab in
                     TabRoot(tab: tab)
                         .tabItem { Label(s.t(tab.labelKey), systemImage: tab.symbol) }
                         .tag(tab)
@@ -245,7 +243,7 @@ struct TabRoot: View {
     @ViewBuilder private var screen: some View {
         switch tab {
         case .player: PlayerScreen()
-        case .library: LibraryScreen()
+        case .library, .streaming: LibraryScreen()
         case .eq: EqualizerScreen()
         case .queue: QueueScreen()
         }
@@ -273,6 +271,7 @@ struct TabChrome: ViewModifier {
         #endif
     }
 
+    #if os(iOS)
     private func chrome(_ content: Content) -> some View {
         content
             .toolbar { HeaderItems(wordmark: wordmark) }
@@ -319,6 +318,7 @@ struct TabChrome: ViewModifier {
                 LaunchMoment.shared.go()
             }
     }
+    #endif
 }
 
 /// On the tabs other than the player, the playing track in the tab bar's own accessory slot
@@ -407,10 +407,11 @@ private struct LetterKeys: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let model = model
-        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty, !event.isARepeat,
-                  !(NSApp.keyWindow?.firstResponder is NSTextView),
-                  NSApp.keyWindow?.attachedSheet == nil
+        let view = NSView()
+        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak view] event in
+            guard let window = view?.window, event.window === window,
+                  event.modifierFlags.intersection([.command, .control, .option]).isEmpty, !event.isARepeat,
+                  !(window.firstResponder is NSTextView), window.attachedSheet == nil
             else { return event }
             let chars = (event.charactersIgnoringModifiers ?? "").lowercased()
             // A Latin letter as typed; any other by the key's place (L 37, F 3, S 1, R 15).
@@ -422,7 +423,7 @@ private struct LetterKeys: NSViewRepresentable {
             }
             return handled ? nil : event
         }
-        return NSView()
+        return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}

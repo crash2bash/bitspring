@@ -45,6 +45,7 @@ public final class StreamingStore {
     /// The album or playlist open over the lists.
     public var open: StreamPage?
     public private(set) var loading = false
+    public private(set) var importing = false
     public var error: EngineError?
     /// What an import made ("is now in Library → Playlists"), until hidden.
     public var note: Imported?
@@ -67,7 +68,10 @@ public final class StreamingStore {
     @ObservationIgnored private let api: PlayerApi
     @ObservationIgnored private let settings: UiSettings
     /// What the lists were loaded for: another service or account, and they are the old one's.
-    @ObservationIgnored private var shownFor = ""
+    @ObservationIgnored private var shownFor: CatalogueAccount?
+    @ObservationIgnored private var catalogueTask: Task<Void, Never>?
+    @ObservationIgnored private var catalogueRequest = 0
+    @ObservationIgnored private var loadingTab: StreamTab?
     @ObservationIgnored private var events: Task<Void, Never>?
 
     public init(api: PlayerApi, settings: UiSettings, player: PlayerStore) {
@@ -79,7 +83,8 @@ public final class StreamingStore {
     }
 
     /// The core's sign-in pages from now on, and the status. Once, at the start.
-    public func load() {
+    @discardableResult
+    public func load() -> Task<Void, Never> {
         if events == nil {
             events = Task { [weak self, api] in
                 for await event in api.events where event.name == "streaming-login" {
@@ -88,10 +93,11 @@ public final class StreamingStore {
                 }
             }
         }
-        Task { await refresh() }
+        return Task { await refresh() }
     }
 
     private func showLogin(_ page: LoginPage) {
+        guard signingIn else { return }
         login = page
     }
 
@@ -102,11 +108,18 @@ public final class StreamingStore {
         follow()
     }
 
-    /// Another service or sign-in: what was shown goes, and the section loads for the new one.
+    private struct CatalogueAccount: Equatable {
+        let service: String
+        let signedIn: Bool
+        let user: String?
+    }
+
+    /// Another service or account: remove its lists and invalidate any late responses.
     private func follow() {
-        let key = "\(service)|\(signedIn)"
+        let key = CatalogueAccount(service: service, signedIn: signedIn, user: account?.user)
         guard key != shownFor else { return }
         shownFor = key
+        cancelCatalogueRequest()
         results = nil
         favorites = nil
         lists = nil
@@ -116,76 +129,109 @@ public final class StreamingStore {
     }
 
     public func pickService(_ next: String) {
-        guard streamingServices.contains(next), next != service else { return }
+        guard streamingServices.contains(next), next != service, !signingIn else { return }
         service = next
         settings.put("stream.service", next)
         follow()
     }
 
     public func pickTab(_ next: StreamTab) {
+        cancelCatalogueRequest()
         tab = next
         settings.put("stream.tab", next.rawValue)
         open = nil
+        error = nil
         loadTab()
     }
 
-    @discardableResult
-    private func run<T: Sendable>(_ f: @escaping @Sendable (PlayerApi) async throws -> T) async -> T? {
-        loading = true
-        error = nil
-        defer { loading = false }
-        do {
-            return try await f(api)
-        } catch {
-            self.error = engineError(error)
-            return nil
-        }
+    private func cancelCatalogueRequest() {
+        catalogueRequest += 1
+        catalogueTask?.cancel()
+        catalogueTask = nil
+        loadingTab = nil
+        loading = false
     }
 
-    /// The section's list, if it isn't in yet.
+    @discardableResult
+    private func read<T: Sendable>(
+        _ operation: @escaping @Sendable (PlayerApi) async throws -> T,
+        apply: @escaping @MainActor (T) -> Void
+    ) -> Task<Void, Never> {
+        cancelCatalogueRequest()
+        loading = true
+        error = nil
+        let request = catalogueRequest
+        let task = Task {
+            do {
+                let result = try await operation(api)
+                guard request == catalogueRequest else { return }
+                apply(result)
+            } catch {
+                guard request == catalogueRequest else { return }
+                self.error = engineError(error)
+            }
+            loading = false
+            loadingTab = nil
+            catalogueTask = nil
+        }
+        catalogueTask = task
+        return task
+    }
+
+    /// Load the current section once, sharing a request already running for it.
     @discardableResult
     public func loadTab() -> Task<Void, Never> {
+        guard signedIn else { return Task {} }
+        if loadingTab == tab, let catalogueTask { return catalogueTask }
         let svc = service
-        return Task {
-            if tab == .favorites, favorites == nil, let got = await run({ try await $0.streamingFavorites(svc) }), svc == service { favorites = got }
-            if tab == .playlists, lists == nil, let got = await run({ try await $0.streamingPlaylists(svc) }), svc == service { lists = got }
+        let task: Task<Void, Never>
+        switch tab {
+        case .favorites where favorites == nil:
+            task = read({ try await $0.streamingFavorites(svc) }) { self.favorites = $0 }
+        case .playlists where lists == nil:
+            task = read({ try await $0.streamingPlaylists(svc) }) { self.lists = $0 }
+        default:
+            return Task {}
         }
+        loadingTab = tab
+        return task
     }
 
     @discardableResult
     public func search() -> Task<Void, Never> {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return Task {} }
+        guard !q.isEmpty, signedIn else { return Task {} }
         open = nil
+        results = nil
         let svc = service
-        return Task {
-            if let got = await run({ try await $0.streamingSearch(svc, q) }), svc == service { results = got }
+        return read({ try await $0.streamingSearch(svc, q) }) { self.results = $0 }
+    }
+
+    @discardableResult
+    public func openAlbum(_ album: SAlbum) -> Task<Void, Never> {
+        guard signedIn else { return Task {} }
+        let svc = service
+        return read({ try await $0.streamingAlbum(svc, album.id) }) { page in
+            self.open = .album(page.album, page.tracks)
         }
     }
 
     @discardableResult
-    public func openAlbum(_ a: SAlbum) -> Task<Void, Never> {
+    public func openPlaylist(_ playlist: SPlaylist) -> Task<Void, Never> {
+        guard signedIn else { return Task {} }
         let svc = service
-        return Task {
-            if let page = await run({ try await $0.streamingAlbum(svc, a.id) }), svc == service { open = .album(page.album, page.tracks) }
-        }
-    }
-
-    @discardableResult
-    public func openPlaylist(_ p: SPlaylist) -> Task<Void, Never> {
-        let svc = service
-        return Task {
-            guard let page = await run({ try await $0.streamingPlaylist(svc, p.id) }), svc == service else { return }
-            var shown = p
+        return read({ try await $0.streamingPlaylist(svc, playlist.id) }) { page in
+            var shown = playlist
             if !page.playlist.name.isEmpty { shown.name = page.playlist.name }
-            shown.cover = page.playlist.cover ?? p.cover
-            shown.owner = page.playlist.owner ?? p.owner
+            shown.cover = page.playlist.cover ?? playlist.cover
+            shown.owner = page.playlist.owner ?? playlist.owner
             shown.trackCount = page.tracks.count
-            open = .playlist(shown, page.tracks)
+            self.open = .playlist(shown, page.tracks)
         }
     }
 
     public func back() {
+        cancelCatalogueRequest()
         open = nil
     }
 
@@ -197,23 +243,27 @@ public final class StreamingStore {
 
     @discardableResult
     public func play(_ list: [STrack], from i: Int = 0) -> Task<Void, Never> {
-        guard !list.isEmpty else { return Task {} }
-        remember(list)
-        return player.playPaths(list.map(\.uri), start: i)
+        guard list.indices.contains(i), list[i].streamable else { return Task {} }
+        let playable = list.filter(\.streamable)
+        let start = list.prefix(i).filter(\.streamable).count
+        remember(playable)
+        return player.playPaths(playable.map(\.uri), start: start)
     }
 
     @discardableResult
     public func shuffle(_ list: [STrack]) -> Task<Void, Never> {
-        guard !list.isEmpty else { return Task {} }
-        remember(list)
-        return player.playShuffled(list.map(\.uri))
+        let playable = list.filter(\.streamable)
+        guard !playable.isEmpty else { return Task {} }
+        remember(playable)
+        return player.playShuffled(playable.map(\.uri))
     }
 
     @discardableResult
     public func enqueue(_ list: [STrack]) -> Task<Void, Never> {
-        guard !list.isEmpty else { return Task {} }
-        remember(list)
-        return player.enqueue(list.map(\.uri))
+        let playable = list.filter(\.streamable)
+        guard !playable.isEmpty else { return Task {} }
+        remember(playable)
+        return player.enqueue(playable.map(\.uri))
     }
 
     // MARK: Signing in and out
@@ -230,6 +280,7 @@ public final class StreamingStore {
         return Task {
             do {
                 _ = try await api.streamingLogin(svc)
+                shownFor = nil
             } catch {
                 let e = engineError(error)
                 if e.code != "signInCancelled" { self.error = e }
@@ -271,11 +322,17 @@ public final class StreamingStore {
     /// A copy of the service's playlist in the app's own playlists.
     @discardableResult
     public func importPlaylist(_ p: SPlaylist, then done: (@MainActor () -> Void)? = nil) -> Task<Void, Never> {
+        guard !importing else { return Task {} }
         let svc = service
+        importing = true
+        error = nil
         return Task {
-            if let made = await run({ try await $0.streamingImportPlaylist(svc, p.id) }) {
-                note = made
+            defer { importing = false }
+            do {
+                note = try await api.streamingImportPlaylist(svc, p.id)
                 done?()
+            } catch {
+                if service == svc { self.error = engineError(error) }
             }
         }
     }

@@ -128,56 +128,53 @@ private struct MacSeek: View {
         let duration = store.duration
         let enabled = store.now != nil && !store.testing && duration > 0
         let track = store.now?.rev
-        TimelineView(.periodic(from: .now, by: store.playing && scrub == nil ? 0.25 : 3600)) { _ in
-            let position = scrub ?? (store.now == nil ? 0 : store.position())
-            let f = duration > 0 ? min(max(position / duration, 0), 1) : 0
-            let held = scrub != nil
-            let thick = enabled && (over || held)
-            HStack(spacing: 12) {
-                Text(Format.clock(position))
-                    .foregroundStyle(held ? Web.porcelain : Web.mist)
-                    .contentTransition(.numericText(value: position))
-                    // (Counting as it is dragged, and to the new track's start; not every tick.)
-                    .animation(held ? Motion.control : nil, value: Format.clock(position))
-                    .animation(MacMotion.or(Motion.content, reduceMotion), value: track)
-                GeometryReader { geo in
-                    let w = geo.size.width
-                    let bar = thick ? MacMotion.seekThick : MacMotion.seekThin
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.14)).frame(height: bar)
-                        Capsule().fill(Web.porcelain).frame(width: w * f, height: bar)
-                        if enabled {
-                            Circle()
-                                .fill(Web.porcelain)
-                                .frame(width: 12, height: 12)
-                                .boxShadows(Circle(), [.outer(0, 1, 4, 0, .black.opacity(0.5))])
-                                .scaleEffect(reduceMotion ? 1 : held ? MacMotion.knobHeld : thick ? MacMotion.knobHover : 1)
-                                .offset(x: w * f - 6)
-                        }
+        // The playing status already supplies a new position every quarter second.
+        let position = scrub ?? (store.now == nil ? 0 : store.position())
+        let f = duration > 0 ? min(max(position / duration, 0), 1) : 0
+        let held = scrub != nil
+        let thick = enabled && (over || held)
+        HStack(spacing: 12) {
+            Text(Format.clock(position))
+                .foregroundStyle(held ? Web.porcelain : Web.mist)
+                .contentTransition(held || reduceMotion ? .identity : .numericText(value: position))
+                .animation(MacMotion.or(Motion.content, reduceMotion), value: track)
+            GeometryReader { geo in
+                let w = geo.size.width
+                let bar = thick ? MacMotion.seekThick : MacMotion.seekThin
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.14)).frame(height: bar)
+                    Capsule().fill(Web.porcelain).frame(width: w * f, height: bar)
+                    if enabled {
+                        Circle()
+                            .fill(Web.porcelain)
+                            .frame(width: 12, height: 12)
+                            .boxShadows(Circle(), [.outer(0, 1, 4, 0, .black.opacity(0.5))])
+                            .scaleEffect(reduceMotion ? 1 : held ? MacMotion.knobHeld : thick ? MacMotion.knobHover : 1)
+                            .offset(x: w * f - 6)
                     }
-                    .frame(width: w, height: geo.size.height)
-                    .animation(MacMotion.or(Motion.press, reduceMotion), value: thick)
-                    .animation(MacMotion.or(Motion.press, reduceMotion), value: held)
-                    .animation(MacMotion.or(Motion.content, reduceMotion), value: track)
-                    .contentShape(Rectangle())
-                    .onHover { over = $0 }
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                        guard enabled, w > 0 else { return }
-                        scrub = min(max(g.location.x / w, 0), 1) * duration
-                    }.onEnded { _ in
-                        if let at = scrub { store.seek(at) }
-                        scrub = nil
-                    })
                 }
-                Text(Format.clock(duration))
-                    .foregroundStyle(Web.mist)
-                    .contentTransition(.numericText(value: duration))
-                    .animation(MacMotion.or(Motion.content, reduceMotion), value: track)
+                .frame(width: w, height: geo.size.height)
+                .animation(MacMotion.or(Motion.press, reduceMotion), value: thick)
+                .animation(MacMotion.or(Motion.press, reduceMotion), value: held)
+                .animation(MacMotion.or(Motion.content, reduceMotion), value: track)
+                .contentShape(Rectangle())
+                .onHover { over = $0 }
+                .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                    guard enabled, w > 0 else { return }
+                    scrub = min(max(g.location.x / w, 0), 1) * duration
+                }.onEnded { _ in
+                    if let at = scrub { store.seek(at) }
+                    scrub = nil
+                })
             }
-            .font(Web.font(.regular, 13, num: true))
-            .lineLimit(1)
-            .frame(height: 16)
+            Text(Format.clock(duration))
+                .foregroundStyle(Web.mist)
+                .contentTransition(.numericText(value: duration))
+                .animation(MacMotion.or(Motion.content, reduceMotion), value: track)
         }
+        .font(Web.font(.regular, 13, num: true))
+        .lineLimit(1)
+        .frame(height: 16)
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(s.t("display.scrub"))
@@ -214,7 +211,7 @@ private struct MacTransport: View {
             QuietKey(icon: WebIcon.Design.next, size: 46, iconSize: 21, colour: Web.porcelain, enabled: store.canNext && !store.testing, label: s.t("common.next"), answer: .nudge(MacMotion.nudge)) { store.next() }
                 .help(keyHint(s.t("common.next"), "⌘→"))
             Spacer(minLength: 0)
-            QuietKey(icon: store.repeatMode == "one" ? WebIcon.Design.repeatOne : WebIcon.Design.repeatAll, size: 40, iconSize: 17, colour: Web.mist, on: store.repeatMode != "off", enabled: !store.testing, label: s.t("repeat.\(store.repeatMode)"), answer: .turn) { store.cycleRepeat() }
+            QuietKey(icon: store.repeatMode == "one" ? WebIcon.Design.repeatOne : WebIcon.Design.repeatAll, size: 40, iconSize: 17, colour: Web.mist, on: store.repeatMode != "off", enabled: !store.testing, label: s.t("repeat.\(store.repeatMode)"), answer: .nudge(2)) { store.cycleRepeat() }
                 .help(keyHint(s.t("repeat.\(store.repeatMode)"), "R"))
         }
         .padding(.horizontal, 6)
@@ -228,8 +225,6 @@ enum MacKeyAnswer {
     case none
     /// Previous and next: the icon nudges that many points its own way and back.
     case nudge(CGFloat)
-    /// Repeat: the icon turns once.
-    case turn
     /// Shuffle: its arrows cross (the icon flips through itself).
     case cross
 }
@@ -284,10 +279,6 @@ struct QuietKey: View {
             icon
         case .nudge(let by):
             icon.macNudge(by, trigger: uses)
-        case .turn:
-            icon
-                .rotationEffect(.degrees(reduceMotion ? 0 : Double(uses) * 360))
-                .animation(Motion.content, value: uses)
         case .cross:
             // (Flipped through itself the arrows cross; the mark is its own mirror, so it is put
             // back the right way up at once, unseen.)
@@ -425,6 +416,7 @@ private struct MacTitle: View {
                         link(store.testing ? artist : s.artistLabel(artist), .artist, "np.openArtist")
                             .font(Web.font(.regular, 17))
                             .foregroundStyle(Web.porcelain)
+                            .lineLimit(1)
                             .frame(height: 20)
                             .padding(.top, 5)
                     }
@@ -435,6 +427,7 @@ private struct MacTitle: View {
                         }
                         .font(Web.font(.regular, 15))
                         .foregroundStyle(Web.mist)
+                        .lineLimit(1)
                         .frame(height: 18)
                         .padding(.top, 1)
                     }

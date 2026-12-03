@@ -2,11 +2,10 @@ import BitSpringModel
 import SwiftUI
 
 /// Albums as a grid of covers (the web UI's shelf), built as they scroll into sight: as many
-/// columns as fit tiles of at least 150 points, two at the least. `bar`: the sections and the
-/// count over it (the section's own grid; an artist's or a genre's page has none).
+/// columns as fit tiles of at least 150 points, two at the least.
 struct AlbumGrid: View {
     let albums: [Album]
-    let bar: Bool
+    var route: LibraryRoute?
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     @State private var width: CGFloat = 0
@@ -20,7 +19,8 @@ struct AlbumGrid: View {
         let (columns, side) = Self.columns(width)
         ScrollView {
             VStack(alignment: .leading, spacing: TileLook.barGap) {
-                if bar { LibraryBar() }
+                Color.clear.frame(height: 0).id(LibraryBar.top)
+                if route != nil { GroupAlbumKeys(albums: albums) }
                 if albums.isEmpty {
                     // (Nothing said before the first lists are worked out.)
                     if library.albumsReady {
@@ -57,6 +57,42 @@ struct AlbumGrid: View {
         guard room > 0 else { return (2, 0) }
         let n = max(2, Int((room + spacing) / (narrowest + spacing)))
         return (n, ((room - spacing * CGFloat(n - 1)) / CGFloat(n)).rounded(.down))
+    }
+}
+
+/// The shelf of an artist or genre and the controls for the displayed records.
+struct GroupAlbumShelf: View {
+    let route: LibraryRoute
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        AlbumGrid(albums: model.library.albums(of: route), route: route)
+    }
+}
+
+private struct GroupAlbumKeys: View {
+    let albums: [Album]
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        LibraryDetailKeys(
+            play: { model.library.play(model.library.tracks(of: albums)) },
+            shuffle: { model.library.shuffle(model.library.tracks(of: albums)) },
+            canPlay: !albums.isEmpty
+        ) {
+            Button {
+                model.library.enqueue(model.library.tracks(of: albums))
+            } label: {
+                Label(s.t("lib.enqueue"), systemImage: "text.append")
+            }
+            .disabled(albums.isEmpty)
+            Button { model.sheet = .folders } label: {
+                Label(s.t("lib.foldersDialog"), systemImage: "folder")
+            }
+        }
+        .frame(maxWidth: 440, alignment: .leading)
+        .padding(.bottom, 6)
     }
 }
 

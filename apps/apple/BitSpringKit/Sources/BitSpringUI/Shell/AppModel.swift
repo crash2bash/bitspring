@@ -8,7 +8,9 @@ import SwiftUI
 /// The app's sections, the Tauri app's and Android's. `rawValue` is the web UI's `screen` value,
 /// kept under `screen` in ui-settings.json.
 public enum AppTab: String, CaseIterable, Hashable, Sendable {
-    case player, library, eq, queue
+    case player, library, eq, queue, streaming
+
+    static let phoneTabs: [AppTab] = [.player, .library, .eq, .queue]
 
     var labelKey: String { "tab.\(rawValue)" }
 
@@ -18,6 +20,7 @@ public enum AppTab: String, CaseIterable, Hashable, Sendable {
         case .library: "square.grid.2x2"
         case .eq: "slider.vertical.3"
         case .queue: "music.note.list"
+        case .streaming: "antenna.radiowaves.left.and.right"
         }
     }
 }
@@ -50,6 +53,7 @@ public final class AppModel {
     public let eq: EqStore
     /// The playlists: the list, the one open, the rule editor, the picker that adds to one.
     public let playlists: PlaylistStore
+    public let streaming: StreamingStore
     /// The playing track's lyrics, and those found this run.
     public let lyrics: LyricsStore
     /// The tag editor open (a sheet), with what has been typed in it.
@@ -137,6 +141,7 @@ public final class AppModel {
         library = LibraryStore(api: api, settings: settings, player: store, strings: Strings(locale: locale, dictionaries: dictionaries))
         eq = EqStore(api: api, player: store)
         playlists = PlaylistStore(api: api, player: store)
+        streaming = StreamingStore(api: api, settings: settings, player: store)
         lyrics = LyricsStore(api: api)
         checks = AlbumChecks(api: api, library: library)
         abx = AbxStore(api: api, player: store)
@@ -148,7 +153,8 @@ public final class AppModel {
         self.demo = demo
         self.version = version
         self.systemTags = systemTags
-        self.tab = AppTab(rawValue: settings.string("screen", AppTab.player.rawValue)) ?? .player
+        let savedTab = AppTab(rawValue: settings.string("screen", AppTab.player.rawValue)) ?? .player
+        self.tab = savedTab == .streaming && platform != .mac ? .library : savedTab
         if let fake = backend as? FakeBackend {
             store.adoptQueue(fake.sampleQueue, at: fake.startIndex)
         }
@@ -236,6 +242,14 @@ public final class AppModel {
         library.load()
         playlists.load()
         settingsStore.load()
+        if platform == .mac {
+            let streamLoaded = streaming.load()
+            Task {
+                await streamLoaded.value
+                if tab == .streaming && !streaming.available { tab = .library }
+                if streaming.available, let demo { await prepareStreamingScene(demo) }
+            }
+        }
         return store.load()
     }
 
@@ -246,6 +260,34 @@ public final class AppModel {
         tab = .library
     }
 
+    private func prepareStreamingScene(_ scene: DemoScene) async {
+        switch scene {
+        case .streamSearch, .streamAlbum, .streamTidal, .streamOffline:
+            streaming.query = scene == .streamTidal || scene == .streamOffline ? "Ocean" : "Nordlys"
+            await streaming.search().value
+            if scene == .streamAlbum, let album = streaming.results?.albums.first {
+                await streaming.openAlbum(album).value
+            }
+        case .streamPlaylist, .streamImport:
+            await streaming.loadTab().value
+            if let playlist = streaming.lists?.first {
+                await streaming.openPlaylist(playlist).value
+                if scene == .streamImport { await streaming.importPlaylist(playlist).value }
+            }
+        case .streamFind:
+            playlists.openId = "pl1"
+            await playlists.refresh()
+            await playlists.findMissing(on: "qobuz").value
+        case .signIn, .signInClosed, .signInSelf:
+            streaming.signIn()
+        default:
+            break
+        }
+    }
+
+    /// The Streaming tab tapped again scrolls back to the top after closing any detail page.
+    var streamingHome = 0
+
     /// The Library's tab tapped again with nothing open over or beside its lists: they scroll
     /// up to their top.
     var libraryHome = 0
@@ -255,6 +297,10 @@ public final class AppModel {
     /// where there is no room beside them), then out of the album open beside them, then up to
     /// its top. The other tabs have no start of their own (the web UI's neither).
     func tabAgain(_ again: AppTab) {
+        if again == .streaming {
+            if streaming.open != nil { streaming.back() } else { streamingHome += 1 }
+            return
+        }
         guard again == .library else { return }
         if !libraryPath.wrappedValue.isEmpty {
             libraryPath.wrappedValue = []
@@ -443,8 +489,15 @@ public final class AppModel {
             ambient = nil
             return
         }
+        let remote = URL(string: cover).flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
+        let serviceCover: CGImage?
+        if let remote {
+            serviceCover = await covers.loadRemote(remote, pixels: 1024)
+        } else {
+            serviceCover = nil
+        }
         let made = await Task.detached(priority: .userInitiated) { () -> SendableImages in
-            let image = CoverArt.image(from: cover)
+            let image = remote == nil ? CoverArt.image(from: cover) : serviceCover
             return SendableImages(cover: image, ambient: image.flatMap(Ambient.picture))
         }.value
         // (Another track may have come meanwhile: its own call shows its own.)

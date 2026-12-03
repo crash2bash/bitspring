@@ -29,6 +29,27 @@ private func until(_ what: () -> Bool) async {
     for _ in 0..<300 where !what() { try? await Task.sleep(for: .milliseconds(20)) }
 }
 
+/// The core may finish a catalogue command after the view has switched sections.
+private actor DelayedStreamAlbum: Backend {
+    let backend = FakeBackend(scene: .streamSearch, platform: .mac)
+    private var pending: CheckedContinuation<Void, Never>?
+
+    nonisolated var events: AsyncStream<CoreEvent> { backend.events }
+    var waiting: Bool { pending != nil }
+
+    func invoke(_ command: String, argsJSON: String) async throws -> Data {
+        if command == "streaming_album" {
+            await withCheckedContinuation { pending = $0 }
+        }
+        return try await backend.invoke(command, argsJSON: argsJSON)
+    }
+
+    func finish() {
+        defer { pending = nil }
+        pending?.resume()
+    }
+}
+
 @MainActor
 @Suite struct StreamingStoreTests {
     @Test func signedOutOnTheMac() async {
@@ -76,6 +97,51 @@ private func until(_ what: () -> Bool) async {
         // As the web UI's library: a service's track carries no heart of ours.
         #expect(!markable(tracks[0].uri))
         #expect(tracks[0].asLibTrack.format == "FLAC" && tracks[0].entry.isrc == tracks[0].isrc)
+    }
+
+    @Test func switchingSectionsClearsASlowAlbumRequest() async throws {
+        let backend = DelayedStreamAlbum()
+        let settings = UiSettings(values: [:])
+        let api = PlayerApi(backend: backend)
+        let player = PlayerStore(api: api, settings: settings, platform: .mac)
+        let store = StreamingStore(api: api, settings: settings, player: player)
+        await store.load().value
+        store.query = "Nordlys"
+        await store.search().value
+        let album = try #require(store.results?.albums.first)
+        let request = store.openAlbum(album)
+
+        for _ in 0..<200 {
+            if await backend.waiting { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        guard await backend.waiting else {
+            request.cancel()
+            Issue.record("The album request did not reach the backend")
+            return
+        }
+        store.pickTab(.favorites)
+        await store.loadTab().value
+        await backend.finish()
+        await request.value
+
+        #expect(store.open == nil)
+        #expect(store.favorites?.isEmpty == false)
+        #expect(!store.loading)
+    }
+
+    @Test func playingSkipsUnavailableTracksAndKeepsTheSelectedStart() async throws {
+        let (store, player, _, _) = await makeStreaming(.streamSearch)
+        store.query = "Nordlys"
+        await store.search().value
+        let album = try #require(store.results?.albums.first)
+        await store.openAlbum(album).value
+        var tracks = try #require(store.open?.tracks)
+        tracks[0].streamable = false
+        tracks[2].streamable = false
+        await store.play(tracks, from: 3).value
+        #expect(player.queue == tracks.filter(\.streamable).map(\.uri))
+        #expect(player.now?.path == tracks[3].uri)
     }
 
     @Test func sectionsAndServicesAreKept() async {

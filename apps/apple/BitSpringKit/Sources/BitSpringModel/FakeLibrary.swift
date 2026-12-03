@@ -106,7 +106,7 @@ public struct FakeLibrary: Sendable {
     /// with its artwork, the newest first in the "recently added" order as the mock shows them
     /// (Paper Moons, Signal Path, Strings in Winter, which plays, Surround Sessions, ...), after
     /// the demo's own dozen (so the playlists and the other scenes still find their tracks).
-    /// `playerPaths`, `playerDurations`: the design's four tracks of "Strings in Winter" (2021).
+    /// `playerPaths`, `playerDurations`: the design's five tracks of "Strings in Winter" (2021).
     public static func design(root: String, playerPaths: [String], playerDurations: [Double]) -> FakeLibrary {
         let t = { (titles: [String]) in titles.enumerated().map { ($0.element, String?.none, Double(190 + ($0.offset * 53) % 230)) } }
         let shown: [Spec] = [
@@ -115,8 +115,8 @@ public struct FakeLibrary: Sendable {
             Spec(artist: "Echo Field", title: "Signal Path", year: "2020", genre: "Electronic", rate: 44100, bits: nil, format: "MP3", cover: nil,
                  discs: [t(["Carrier", "Signal Path", "Phase", "Return"])], art: "design-signal-path"),
             Spec(artist: "Halvorsen Quartet", title: "Strings in Winter", year: "2021", genre: "Classical", rate: 192000, bits: 24, format: "FLAC", cover: nil,
-                 // (A fifth track the queue doesn't hold: the Mac's album page shows five.)
-                 discs: [zip(["I. Allegro", "II. Adagio", "III. Scherzo", "IV. Finale"], playerDurations).map { ($0, String?.none, $1) } + [("Encore: Vinterlys", nil, 206)]],
+                 // (The five the player's queue holds: the Mac's album page shows five.)
+                 discs: [zip(["I. Allegro", "II. Adagio", "III. Scherzo", "IV. Finale", "Encore: Vinterlys"], playerDurations).map { ($0, String?.none, $1) }],
                  paths: playerPaths, formats: [("FLAC", 192000, 24), ("FLAC", 44100, 16), ("MP3", 44100, nil), ("FLAC", 96000, 24), ("FLAC", 192000, 24)],
                  art: "strings-in-winter-design"),
             Spec(artist: "Halvorsen Quartet", title: "Surround Sessions", year: "2023", genre: "Classical", rate: 96000, bits: 24, format: "FLAC", cover: nil,

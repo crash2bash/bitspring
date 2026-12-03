@@ -61,7 +61,7 @@ struct MacQueueList: View {
                             }
                         }
                         .animation(MacMotion.or(Motion.content, reduceMotion), value: store.index)
-                        .animation(MacMotion.or(Motion.content, reduceMotion), value: all.map(\.id))
+                        .modifier(MacRowChanges(ids: all.map(\.id)))
                     }
                     .scrollIndicators(.automatic)
                     .focusable()

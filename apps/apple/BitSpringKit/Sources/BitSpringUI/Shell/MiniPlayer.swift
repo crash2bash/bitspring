@@ -73,9 +73,6 @@ struct MiniPlayer: View {
                 .onTapGesture { openPlayer() }
                 // The playing track's album or artist in the library.
                 .contextMenu { GoToLibrary(openAlbum: "mini.openAlbum", openArtist: "mini.openArtist") }
-                #if os(macOS)
-                MiniSignal(now: now)
-                #endif
 
                 // The keys keep their tape direction in right-to-left languages.
                 HStack(spacing: 2) {
@@ -101,35 +98,6 @@ struct MiniPlayer: View {
         }
     }
 }
-
-#if os(macOS)
-/// The signal in words beside the keys (the web UI's `mini-sig`, which a desktop window shows):
-/// a dot and "Bit-perfect, 192 kHz" in brass, "Processing, …" in violet. Left out where the bar
-/// is short of room for it.
-private struct MiniSignal: View {
-    let now: NowPlaying
-    @Environment(AppModel.self) private var model
-    @Environment(\.strings) private var s
-
-    var body: some View {
-        let store = model.store
-        let exact = store.signal == .bitPerfect
-        let colors = LiveColors(exact ? .bitPerfect : .processed)
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 7) {
-                Circle().fill(colors.live).frame(width: 7, height: 7)
-                Text(s.miniSignal(now, exact: exact))
-                    .font(BrandType.small)
-                    .foregroundStyle(colors.text)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .accessibilityElement(children: .combine)
-            Color.clear.frame(width: 0, height: 0)
-        }
-    }
-}
-#endif
 
 extension EnvironmentValues {
     @Entry var miniPlayerCompact = false

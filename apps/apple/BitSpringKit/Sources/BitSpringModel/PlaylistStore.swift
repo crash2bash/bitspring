@@ -581,11 +581,13 @@ public final class PlaylistStore {
             defer { busy = false }
             do {
                 let n = try await api.streamingFindMissing(playlist: id, service: service)
-                foundOn = FoundOnService(service: service, found: n, missing: missing)
-                error = nil
+                if openId == id {
+                    foundOn = FoundOnService(service: service, found: n, missing: missing)
+                    error = nil
+                }
                 await refresh()
             } catch {
-                self.error = engineError(error)
+                if openId == id { self.error = engineError(error) }
             }
         }
     }

@@ -62,11 +62,10 @@ private struct HeaderTabs: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
-    private static let tabs: [AppTab] = [.player, .library, .eq]
-
     var body: some View {
         let current = model.tab == .queue ? AppTab.player : model.tab
-        GlassPills(items: Self.tabs.map { ($0, s.t($0 == .player ? "nav.player" : $0 == .library ? "nav.library" : "nav.eq")) }, selection: current, label: s.t("nav.screens"), size: 14, font: .medium, pad: EdgeInsets(top: 6, leading: 15, bottom: 6, trailing: 15), again: { model.tabAgain($0) }) { tab in
+        let tabs: [AppTab] = model.streaming.available ? [.player, .library, .streaming, .eq] : [.player, .library, .eq]
+        GlassPills(items: tabs.map { ($0, s.t("nav.\($0.rawValue)")) }, selection: current, label: s.t("nav.screens"), size: 14, font: .medium, pad: EdgeInsets(top: 6, leading: 15, bottom: 6, trailing: 15), again: { model.tabAgain($0) }) { tab in
             model.tab = tab
         }
     }
@@ -121,7 +120,9 @@ private struct EnhancersKey: View {
         .help(s.t("enh.dialog"))
         .accessibilityLabel(s.t("enh.button"))
         .accessibilityValue(state)
-        .popover(isPresented: Binding(get: { popovers?.open == .enhancers }, set: { if !$0, popovers?.open == .enhancers { popovers?.open = nil } }), arrowEdge: .bottom) {
+        // Its caption grows toward the tabs when an enhancer turns on. Anchor
+        // to the edge next to the output key so the open popover stays put.
+        .popover(isPresented: Binding(get: { popovers?.open == .enhancers }, set: { if !$0, popovers?.open == .enhancers { popovers?.open = nil } }), attachmentAnchor: .point(.bottomTrailing), arrowEdge: .bottom) {
             MacEnhancersPopover(tallest: max(300, viewport.height - 90))
                 .popoverEnvironment(model, s, popovers)
                 .onDisappear { model.startPendingAbx() }

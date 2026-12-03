@@ -427,7 +427,6 @@ struct CheckMarks: View {
 struct MacTrackTable: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
     @State private var outer: CGFloat = 0
     @State private var selected: String?
@@ -439,6 +438,7 @@ struct MacTrackTable: View {
     var body: some View {
         let library = model.library
         let tracks = library.shownTracks
+        let paths = tracks.map(\.path)
         let cells: [TrackCell] = [.number, .title, .artist, .album, .format] + (library.anyDynamics ? [.dr] : []) + [.time] + (library.ratingsShown ? [.rating] : []) + [.heart]
         let cols = TrackCols(cells, width: width > 0 ? width : outer)
         let now = model.store.now?.path
@@ -477,13 +477,13 @@ struct MacTrackTable: View {
                         }
                         .frame(width: width > 0 ? width : nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .animation(sorting ? MacMotion.or(Motion.content, reduceMotion) : nil, value: tracks.prefix(40).map(\.path))
+                        .modifier(MacRowChanges(ids: paths, animate: sorting))
                     }
                     .contentMargins(.bottom, macFootRoom, for: .scrollContent)
                     .softTopEdge()
                     .visibleWidth($width)
                     .scrollerInMargin()
-                    .modifier(RowKeys(ids: tracks.map(\.path), selected: $selected, focus: $focused, scroller: scroller) { path in
+                    .modifier(RowKeys(ids: paths, selected: $selected, focus: $focused, scroller: scroller) { path in
                         if let t = library.track(path) { play(t) }
                     })
                     .onChange(of: model.libraryHome) {
@@ -493,7 +493,7 @@ struct MacTrackTable: View {
             }
         }
         .onGeometry({ $0.size.width }) { outer = $0 }
-        .onChange(of: library.shownTracks.prefix(40).map(\.path)) { sorting = false }
+        .onChange(of: paths) { sorting = false }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(s.t("lib.tracks"))
     }

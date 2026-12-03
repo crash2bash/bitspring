@@ -13,6 +13,13 @@ struct CardMetrics: Equatable {
     var chainName: CGFloat
     var chainDetail: CGFloat
 
+    var compact = false
+
+    static let landscape = CardMetrics(
+        radius: 20, padding: EdgeInsets(top: 9, leading: 12, bottom: 10, trailing: 12),
+        displayRadius: 12, displayPadding: EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12),
+        rate: 36, chainGap: 7, chainName: 12.5, chainDetail: 11.5, compact: true
+    )
     static let phone = CardMetrics(
         radius: 26, padding: EdgeInsets(top: 14, leading: 16, bottom: 15, trailing: 16),
         displayRadius: 16, displayPadding: EdgeInsets(top: 14, leading: 16, bottom: 12, trailing: 16),
@@ -50,7 +57,7 @@ struct SignalCard: View {
         VStack(alignment: .leading, spacing: 0) {
             StateLine(readout: readout, colour: colour)
             InsetDisplay(readout: readout, showsFile: parts >= 1, metrics: metrics)
-                .padding(.top, 11)
+                .padding(.top, metrics.compact ? 6 : 11)
             if parts >= 2, let chain = readout.chain {
                 ChainView(nodes: chain, links: readout.links, colour: colour, sweep: sweep, metrics: metrics)
                     .padding(.top, 15)
@@ -127,8 +134,8 @@ private struct InsetDisplay: View {
                     .foregroundStyle(Look.mist)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            LevelMeters()
-                .padding(.top, 8)
+            LevelMeters(compact: metrics.compact)
+                .padding(.top, metrics.compact ? 2 : 8)
         }
         .padding(metrics.displayPadding)
         .frame(maxWidth: .infinity, alignment: .leading)

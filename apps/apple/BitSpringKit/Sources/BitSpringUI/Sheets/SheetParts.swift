@@ -5,7 +5,7 @@ import SwiftUI
 // a list of choices with their descriptions, a switch with its help, the small print. System
 // controls throughout, in the app's type.
 
-/// A group of settings: its name, then what is in it, on a raised panel of the sheet.
+/// A sheet section with a heading and controls.
 struct SettingsCard<Content: View>: View {
     var title: String?
     @ViewBuilder let content: Content
@@ -21,8 +21,16 @@ struct SettingsCard<Content: View>: View {
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(iOS)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Look.rule).frame(height: 1).allowsHitTesting(false)
+        }
+        #else
         .padding(16)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        #endif
     }
 }
 
@@ -105,7 +113,7 @@ struct ChoiceRow<Value: Hashable>: View {
                             .lineLimit(2)
                             .minimumScaleFactor(0.85)
                             .padding(.horizontal, 4)
-                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                             #if os(iOS)
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ChoiceRowSpace.name)) } action: { frames[i] = $0 }
                             #else
@@ -118,14 +126,25 @@ struct ChoiceRow<Value: Hashable>: View {
                 }
             }
             #if os(iOS)
-            .background(alignment: .topLeading) { pill }
+            .background {
+                GeometryReader { _ in
+                    ZStack(alignment: .topLeading) { pill }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+                .environment(\.layoutDirection, .leftToRight)
+                .allowsHitTesting(false)
+            }
             .coordinateSpace(.named(ChoiceRowSpace.name))
             .animation(Motion.moving(Motion.control, reduceMotion), value: selection)
             .sensoryFeedback(.selection, trigger: selection)
             #endif
             .padding(3)
+            #if os(iOS)
+            .modifier(GlassCapsule(interactive: false))
+            #else
             .background(Color.black.opacity(0.28), in: Capsule())
             .overlay(Capsule().stroke(Palette.outline, lineWidth: 0.5))
+            #endif
             .accessibilityElement(children: .contain)
             .accessibilityLabel(label)
         }
@@ -146,7 +165,7 @@ extension ChoiceRow {
             ZStack(alignment: .topLeading) {
                 ForEach(Array(frames.keys.sorted()), id: \.self) { i in
                     if let f = frames[i] {
-                        PillGlass(tint: Color.white.opacity(0.16))
+                        SegmentSelectionGlass(tint: Color.white.opacity(0.16))
                             .frame(width: f.width, height: f.height)
                             .offset(x: f.minX, y: f.minY)
                             .opacity(i == chosen ? 1 : 0)
@@ -154,7 +173,7 @@ extension ChoiceRow {
                 }
             }
         } else if let chosen, let f = frames[chosen] {
-            PillGlass(tint: Color.white.opacity(0.16))
+            SegmentSelectionGlass(tint: Color.white.opacity(0.16))
                 .frame(width: f.width, height: f.height)
                 .offset(x: f.minX, y: f.minY)
         }

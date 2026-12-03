@@ -143,6 +143,7 @@ enum DesignIcon {
         case .library: library
         case .eq: equalizer
         case .queue: queue
+        case .streaming: player
         }
     }
 

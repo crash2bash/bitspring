@@ -13,9 +13,6 @@ struct GroupList: View {
     var body: some View {
         let library = model.library
         List {
-            LibraryBar()
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             if groups.isEmpty {
                 if library.albumsReady {
                     Text(nothingText(s, library))
@@ -25,12 +22,12 @@ struct GroupList: View {
                         .listRowSeparator(.hidden)
                 }
             } else if byGenre {
-                AllRow(byGenre: true)
+                AllRow(byGenre: true).id(LibraryBar.top)
                 ForEach(groups) { group in
                     GroupRow(group: group, route: .genre(group.name))
                 }
             } else {
-                AllRow(byGenre: false)
+                AllRow(byGenre: false).id(LibraryBar.top)
                 ForEach(library.artistSections) { section in
                     Section {
                         ForEach(section.groups) { group in
@@ -120,6 +117,7 @@ private struct AllRow: View {
             .frame(minHeight: 48)
         }
         .listRowBackground(Color.clear)
+        .listRowSeparatorTint(Look.rule)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(s.t(byGenre ? "lib.allGenres" : "lib.allArtists"))
         .accessibilityValue(s.tn("lib.nAlbums", Double(count)))
@@ -152,6 +150,7 @@ private struct GroupRow: View {
             .frame(minHeight: 48)
         }
         .listRowBackground(Color.clear)
+        .listRowSeparatorTint(Look.rule)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(s.groupLabel(group.name))
         .accessibilityValue(s.tn("lib.nAlbums", Double(group.albums.count)))
@@ -186,16 +185,7 @@ struct TrackList: View {
     var body: some View {
         let library = model.library
         let tracks = library.shownTracks
-        TrackListBox { path in
-            if let track = library.track(path) { play(track) }
-        } actions: { path in
-            if let track = library.track(path) {
-                TrackActions(track: track, inAlbum: false) { play(track) }
-            }
-        } content: {
-            LibraryBar()
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+        List {
             if tracks.isEmpty {
                 if library.tracksReady {
                     Text(nothingText(s, library))
@@ -207,6 +197,7 @@ struct TrackList: View {
             } else {
                 ForEach(tracks) { track in
                     TrackRow(track: track, inAlbum: false, showsDr: library.anyDynamics, wide: width >= 520) { play(track) }
+                        .id(track.path == tracks.first?.path ? LibraryBar.top : track.path)
                 }
             }
         }

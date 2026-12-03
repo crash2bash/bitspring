@@ -239,7 +239,7 @@ struct PlaylistPicker: View {
                                     Image(systemName: "chevron.backward")
                                         .font(.system(size: 15, weight: .semibold))
                                         .foregroundStyle(Palette.on)
-                                        .frame(width: 36, height: 36)
+                                        .frame(width: model.platform == .mac ? 36 : 44, height: model.platform == .mac ? 36 : 44)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -331,6 +331,9 @@ struct PlaylistPicker: View {
         .buttonStyle(.plain)
         .disabled(playlists.pickingBusy)
         .listRowBackground(Color.clear)
+        #if os(iOS)
+        .listRowSeparatorTint(Look.rule)
+        #endif
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(s.t(here ? "pl.removeFrom" : "pl.addTo", ["name": p.name]))
         .accessibilityValue(s.tn("lib.nTracks", Double(p.count)))

@@ -13,7 +13,7 @@ core); the two are kept side by side, type for type.
     adds to one, import and export), `LyricsStore` and `LyricsTiming`, `TagEditor` (the tag
     editor's fields and save), `AlbumChecks` (the quality and rip checks' findings), `AbxStore`
     (the blind test), `StreamingStore` (Qobuz and TIDAL as Streaming.svelte has them, and
-    `SignInRule`, the sign-in page's rule; no screens yet), `UiSettings`
+    `SignInRule`, the sign-in window's rule), `UiSettings`
     (`ui-settings.json`, the web UI's keys), `WebSettingsImport` (the Tauri app's settings,
     once), `Strings` (the shared translations), `Readout`
     (the signal card in words), `FakeBackend` and `FakeLibrary` (a stand-in core with demo
@@ -122,42 +122,29 @@ album's and a playlist's in Now Playing's two columns), the Equalizer with the c
 Enhancers and the output as popovers under their keys, its own Settings sheet, the mini player floating
 over the foot of the Library and the Equalizer. What follows is the iPhone's and the Duo's.
 
-The library the same way (`LibraryLayout`): where the Library tab has room (at least 700 wide and
-500 high: the unfolded Duo, a Mac window) the lists sit on the leading side and the album open
-beside them, the gutter on the window's midline on the iPhone (`Midline`); elsewhere one column,
-the album pushed over the lists. The album open, the pages pushed, the search and the lists'
-settings live in `LibraryStore`, above every layout, so a fold or a resize keeps them; the lists
-stay the same views, so they keep their scroll.
+The Library keeps its section switch and action menu above the results. An album or playlist
+opens on one scrolling page on a phone. With enough room (at least 700 points wide and more than
+500 high), its cover and playback controls sit on the leading side, with the details and tracks
+on the other. The gutter follows the Duo's fold (`Midline`). The open page, search, and filters
+live in the stores. Folding keeps the same selection and preserves the Library list underneath.
 
-The equalizer the same way (`EqArrangement`): one column that scrolls (the presets, the curve at a
-usable height, the bands); the curve beside the rest where the space is wide and short (a phone on
-its side); the curve and the bands on the leading side, the presets and the convolution on the
-other where it is wide and tall (at least 700 by 420: the unfolded Duo, a Mac window), the gutter
-on the window's midline on the iPhone. The draft, the band selected, the undo steps and an open
-picker live in `EqStore`, so a fold keeps them. On the curve a dot dragged moves its band and holds
-the page still; a touch that starts away from the dots scrolls the page; two fingers pinch the
-selected band's Q; a double tap adds a band. The curve's maths (`EqMath`) is checked against
-numbers the engine computed (`Tests/BitSpringModelTests/Reference`).
+The Equalizer puts the output switch, preset name, tools, Compare, and phase above the curve.
+The selected band has an editor just below the curve, with a disclosure for all bands. Presets,
+headphones, and convolution sit below on a phone or across the fold on the open Duo. In wide,
+short space the curve stays beside the scrolling controls. The draft, selection, undo history,
+and picker live in `EqStore`. Drag a dot to move its band, pinch to change its Q, or double tap
+to add a band. `EqMath` is checked against engine results in `Tests/BitSpringModelTests/Reference`.
 
-The playlists are the library's fifth section: the list on the leading side and the playlist open
-beside it where the library has room (as an album), pushed over the list elsewhere. What is open,
-a name being typed, the phone's Edit mode, a half-filled rule and the picker live in
-`PlaylistStore`; the tag editor's typing in `TagEditor`; so a fold keeps them. The picker, the rule
-editor, the paste sheet, the tag editor and the playlists' file panels hang on the whole app
-(`LibrarySheets`): they open from any tab. On the Lyrics face timed words follow the position
-(run on between polls by a moment at most), the sung line a third of the way down; a tap seeks;
-the listener's own scroll is left alone for four seconds; each line runs in its own direction.
+Playlists can be reordered or have tracks removed from the detail page. The playlist name,
+Edit mode, partial smart rules, and picker live in `PlaylistStore`. Tag edits live in
+`TagEditor`. The picker, rule editor, paste sheet, tag editor, and file panels can open from
+any tab (`LibrarySheets`). On the Lyrics face, timed words follow the position, and a tap
+seeks. The app gives the listener four seconds after a manual scroll before resuming follow.
 
-The quality check, dynamics and the rip check live on an album's page, under its keys: "Check
-quality" (three tracks at a time, its progress in the key, until every track is checked and
-measured) and "Verify the rip" (for an album that looks like a CD rip: 16-bit 44.1 kHz stereo
-lossless; asked before it goes online), then the findings in a strip ("Rip:", "Quality:", "Dynamic
-range:") and the album's own folder with "Don't show this folder". Each track's verdict is a badge
-and its DR a figure: at the row's end where the list is at least 520 wide (the badge opens the
-report), under the title on a phone (the report from the row's menu, which also checks one track).
-The report (QualityDialog.svelte) draws the spectrum in a `Canvas` at the width it gets, its labels
-at fixed sizes. What was found lives in `AlbumChecks` and the dynamics in `LibraryStore` (fetched
-only when the core's `rev` moves), so a fold, a resize or another album keeps them.
+The album's More menu contains Check quality, Verify the rip, and the option to exclude the
+album's folder. The page shows progress and findings with the album facts. A track's menu
+opens its quality report, whose spectrum is drawn in a dark display. The results live in
+`AlbumChecks`, with the dynamic-range measurements in `LibraryStore`.
 
 The blind test (AbxDialog.svelte) is a sheet hung on the whole app, its state in `AbxStore`: the
 processing sheet's two keys (the processing, the long filter) start it once that sheet has gone,
@@ -169,9 +156,21 @@ it interrupted from where it was, paused if it was. A fold, a switch of tab or t
 the background keep the test; a call or another app taking the audio pauses it. Keys on the Mac
 (and with a keyboard): A, B and X by letter or place, 1 and 2 to answer, Space to pause.
 
-The processing sheet (Enhancers) is one column of cards, or two side by side where the sheet is
-at least 660 points wide (a Mac window, a large sheet); one layout whose column count changes
-(`CardColumns`), so the cards, a choice being sent and the scroll survive a resize.
+The iPhone presents Enhancers in a system sheet with hairlines between sections and glass
+segments. The sections use two columns where the sheet is at least 660 points wide
+(`CardColumns`). A pending choice and the scroll position survive a resize.
+
+## Streaming on Mac
+
+The Streaming tab appears when the core reports that Qobuz and TIDAL are available. The Mac App
+Store core and the iPhone core do not expose it. Each service has its own sign-in and catalogue.
+The site build can search, play, queue and save service playlists, and look up missing entries
+from a local playlist on a signed-in service.
+
+The silent Mac demo includes scenes for catalogue and account states:
+`streaming`, `streamsearch`, `streamalbum`, `streamfav`, `streamlists`, `streamplaylist`,
+`streamimport`, `streamtidal`, `streamexpired`, `streamoffline`, `streamfind`, `streamplaying`,
+`signin`, `signinclosed` and `signinself`. The sign-in scenes use a local fixture.
 
 ## Settings from the Tauri app
 

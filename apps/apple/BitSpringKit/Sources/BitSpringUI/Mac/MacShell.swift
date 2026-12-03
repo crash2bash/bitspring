@@ -85,6 +85,7 @@ struct MacShell: View {
         }
         .ignoresSafeArea()
         .background(WindowSetup())
+        .macStreamingLogin(model.streaming)
         .sheet(isPresented: $popovers.settings) {
             MacSettingsSheet()
                 .popoverEnvironment(model, model.strings, popovers)
@@ -104,6 +105,8 @@ struct MacShell: View {
             switch model.tab {
             case .player, .queue: MacNowPlaying()
             case .library: MacLibrary()
+            case .streaming:
+                if model.streaming.available { MacStreaming() } else { MacLibrary() }
             case .eq: MacEqualizer()
             }
         }

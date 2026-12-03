@@ -142,19 +142,7 @@ private struct ListenKeys: View {
             ForEach([AbxWhich.a, .x, .b], id: \.self) { which in
                 let on = abx.view.listening == which
                 Button { abx.listen(which) } label: {
-                    Text(which.letter)
-                        .font(.custom("BarlowSemiCondensed-SemiBold", size: 40, relativeTo: .largeTitle))
-                        .foregroundStyle(on ? Palette.ink : which == .x ? Palette.on : Palette.mist)
-                        .frame(maxWidth: .infinity, minHeight: 92)
-                        .background(
-                            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                .fill(on ? Palette.porcelain : Color.white.opacity(which == .x ? 0.12 : 0.06))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                .stroke(which == .x ? Palette.porcelain.opacity(0.6) : Palette.outline, style: StrokeStyle(lineWidth: 1, dash: which == .x && !on ? [5, 4] : []))
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    keyFace(which, on: on)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(s.t("abx.listen", ["which": which.letter]))
@@ -164,6 +152,38 @@ private struct ListenKeys: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(s.t("abx.listenTo"))
+    }
+
+    private func keyFace(_ which: AbxWhich, on: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let caption = Text(which.letter)
+            .font(Look.font(.displaySemibold, 40, .largeTitle))
+            .foregroundStyle(on ? Palette.ink : which == .x ? Palette.on : Palette.mist)
+            .frame(maxWidth: .infinity, minHeight: model.platform == .mac ? 92 : 82)
+        return Group {
+            #if os(iOS)
+            if on {
+                caption.background(Palette.porcelain, in: shape)
+            } else {
+                caption.glassPane(in: shape, interactive: true)
+                    .overlay {
+                        if which == .x {
+                            shape.strokeBorder(Palette.porcelain.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                        }
+                    }
+            }
+            #else
+            caption
+                .background(on ? Palette.porcelain : Color.white.opacity(which == .x ? 0.12 : 0.06), in: shape)
+                .overlay {
+                    shape.stroke(
+                        which == .x ? Palette.porcelain.opacity(0.6) : Palette.outline,
+                        style: StrokeStyle(lineWidth: 1, dash: which == .x && !on ? [5, 4] : [])
+                    )
+                }
+            #endif
+        }
+        .contentShape(shape)
     }
 }
 
@@ -392,9 +412,10 @@ private struct KeyMonitor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         let abx = abx
-        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
-                  !(NSApp.keyWindow?.firstResponder is NSTextView)
+        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak view] event in
+            guard let window = view?.window, event.window === window,
+                  event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+                  !(window.firstResponder is NSTextView)
             else { return event }
             let chars = (event.charactersIgnoringModifiers ?? "").lowercased()
             let handled = MainActor.assumeIsolated {

@@ -927,5 +927,10 @@
   "sp.f.rating": "التقييم (نجوم)",
   "sp.sort.rating": "الأعلى تقييمًا أولًا",
   "sp.sort.favorited": "أحدث المفضّلة أولًا",
-  "fav.tracksIn": "المقاطع المفضّلة: {n}"
+  "fav.tracksIn": "المقاطع المفضّلة: {n}",
+  "native.libDisc": "القرص {n}",
+  "native.libPickAlbum": "اختر ألبومًا لعرض مقاطعه.",
+  "native.libSortTracks": "ترتيب المقاطع",
+  "native.libSortFilter": "الترتيب والتصفية",
+  "native.more": "المزيد"
 }

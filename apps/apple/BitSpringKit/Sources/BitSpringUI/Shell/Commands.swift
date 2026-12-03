@@ -27,14 +27,18 @@ public struct PlayerCommands: Commands {
             Button(s.t(store.playing ? "common.pause" : "common.play")) {
                 // Space typed into a text field (the library's search) is a space, not the
                 // play key: the menu's shortcut reaches the menu before the field.
-                if !TypingSpace.forward() { store.togglePause() }
+                if !MacStreamingLogin.shared.forwardShortcut(), !TypingSpace.forward() { store.togglePause() }
             }
                 .keyboardShortcut(.space, modifiers: [])
                 .disabled(test || store.loading || (store.now == nil && store.queue.isEmpty))
-            Button(s.t("common.next")) { store.next() }
+            Button(s.t("common.next")) {
+                if !MacStreamingLogin.shared.forwardShortcut() { store.next() }
+            }
                 .keyboardShortcut(.rightArrow, modifiers: .command)
                 .disabled(test || store.testing || !store.canNext)
-            Button(s.t("common.prev")) { store.previous() }
+            Button(s.t("common.prev")) {
+                if !MacStreamingLogin.shared.forwardShortcut() { store.previous() }
+            }
                 .keyboardShortcut(.leftArrow, modifiers: .command)
                 .disabled(test || store.testing || store.now == nil)
             Divider()

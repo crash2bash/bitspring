@@ -17,10 +17,8 @@ struct PlaylistIndex: View {
         let wide = model.libraryWide
         let shown = filtered(playlists.lists)
         List {
-            LibraryBar()
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             PlaylistActions()
+                .id(LibraryBar.top)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             // The messages show on the page; with no page in sight, here.
@@ -52,20 +50,13 @@ struct PlaylistIndex: View {
         .environment(\.defaultMinListRowHeight, 52)
         // The page came up: the list as it is now.
         .task { await playlists.refresh() }
-        // Where the page shows beside the list, it shows a playlist from the start (the web UI's
-        // first one), as an album page shows what was open.
-        // (Again when the one open is deleted: the web UI opens the first.)
-        .task(id: "\(wide && playlists.loaded) \(playlists.openId == nil) \(playlists.lists.count)") {
-            if wide, playlists.loaded, playlists.openId == nil, let first = playlists.lists.first { playlists.openId = first.id }
-        }
+
     }
 
     /// The playlists whose names hold what is typed in the library's search.
     private func filtered(_ lists: [PlaylistSummary]) -> [PlaylistSummary] {
         let q = model.library.query.trimmingCharacters(in: .whitespaces)
-        // Beside the page the search goes through the playlist open (as in the web UI); alone,
-        // through the names.
-        guard !q.isEmpty, !model.libraryWide else { return lists }
+        guard !q.isEmpty else { return lists }
         return lists.filter { $0.name.localizedStandardContains(q) }
     }
 }
@@ -162,6 +153,9 @@ private struct PlaylistIndexRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Look.rule).frame(height: 1).allowsHitTesting(false)
+        }
         .listRowBackground(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(selected ? Palette.current : .clear)
@@ -196,16 +190,14 @@ private struct NoPlaylists: View {
     }
 }
 
-/// Beside the list: the playlist open, or (none at all) what playlists are.
+/// Beside the list with no playlist selected: the empty state or an invitation to open one.
 struct PlaylistPane: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
 
     var body: some View {
         let playlists = model.playlists
-        if let id = playlists.openId {
-            PlaylistPage(filter: model.library.query)
-                .id(id)
-        } else if playlists.loaded && playlists.lists.isEmpty {
+        if playlists.loaded && playlists.lists.isEmpty {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if playlists.hasMessages { PlaylistMessages() }
@@ -214,8 +206,8 @@ struct PlaylistPane: View {
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .padding(16)
             }
-        } else {
-            Color.clear
+        } else if playlists.loaded {
+            EmptyState(symbol: "music.note.list", title: s.t("lib.playlists"), text: "")
         }
     }
 }
@@ -314,8 +306,10 @@ private struct Message<Content: View>: View {
 /// it shows above the page (beside the list): only the entries it finds, and nothing moves.
 struct PlaylistPage: View {
     let filter: String
+    var spread = false
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @Environment(\.layoutDirection) private var direction
 
     /// An entry's identity: what it is and which time it is in the list, so a row stays the same
     /// row when the list is reordered.
@@ -336,6 +330,29 @@ struct PlaylistPage: View {
     }
 
     var body: some View {
+        GeometryReader { geo in
+            if spread, let split = Midline.split(geo, direction: direction, least: MidlineColumns.narrowest) {
+                MidlineColumns(split: split, gap: 32, inset: 20, widest: [420, 620]) {
+                    ScrollView {
+                        VStack(spacing: 22) {
+                            PlaylistMosaic(side: min(420, split - 36, max(140, geo.size.height - 190)))
+                            PlaylistKeys()
+                        }
+                        .padding(.vertical, 20)
+                        .padding(.horizontal, 3)
+                        .frame(maxWidth: .infinity)
+                    }
+                    entries(coverSide: nil)
+                }
+            } else {
+                let coverShare = geo.size.height < 620 ? 0.34 : 0.43
+                let side = max(1, min(340, geo.size.width - 52, max(140, geo.size.height * coverShare)))
+                entries(coverSide: side)
+            }
+        }
+    }
+
+    private func entries(coverSide: CGFloat?) -> some View {
         let playlists = model.playlists
         let detail = playlists.detail
         let term = filter.trimmingCharacters(in: .whitespaces)
@@ -344,16 +361,31 @@ struct PlaylistPage: View {
             "\(r.entry.title) \(r.entry.artist ?? "") \(r.entry.album ?? "")".localizedStandardContains(term)
         }
         let movable = detail?.smart == nil && term.isEmpty
-        let smart = detail?.smart != nil
-        TrackListBox { id in
-            if let row = rows.first(where: { $0.id == id }), row.entry.available { playlists.play(from: row.position) }
-        } actions: { id in
-            if let row = rows.first(where: { $0.id == id }) { PlaylistEntryActions(row: row, smart: smart) }
-        } content: {
-            PlaylistHead()
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+        return List {
+            VStack(alignment: .leading, spacing: 18) {
+                if let coverSide {
+                    PlaylistMosaic(side: coverSide)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    Button {
+                        playlists.openId = nil
+                    } label: {
+                        Label(s.t("lib.back"), systemImage: "chevron.backward")
+                            .font(BrandType.label)
+                            .foregroundStyle(Palette.mist)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                PlaylistHead()
+                if coverSide != nil { PlaylistKeys() }
+            }
+            .frame(maxWidth: 580, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 16, trailing: 20))
             if playlists.hasMessages {
                 PlaylistMessages()
                     .listRowBackground(Color.clear)
@@ -422,7 +454,7 @@ private struct PlaylistHead: View {
         VStack(alignment: .leading, spacing: 10) {
             if playlists.renaming {
                 TextField(s.t("pl.name"), text: $playlists.newName)
-                    .font(BrandType.title)
+                    .font(Look.font(.displaySemibold, 36, .largeTitle))
                     .textFieldStyle(.roundedBorder)
                     .focused($naming)
                     .submitLabel(.done)
@@ -446,7 +478,7 @@ private struct PlaylistHead: View {
                                 .accessibilityLabel(s.t("sp.title"))
                         }
                         Text(name)
-                            .font(BrandType.heading)
+                            .font(Look.font(.displaySemibold, 36, .largeTitle))
                             .foregroundStyle(Palette.on)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -468,10 +500,63 @@ private struct PlaylistHead: View {
                 .font(BrandType.small)
                 .foregroundStyle(Palette.mist)
             }
-            PlaylistKeys()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
+
+private struct PlaylistMosaic: View {
+    let side: CGFloat
+    @Environment(AppModel.self) private var model
+
+    private var albums: [Album] {
+        let library = model.library
+        var result: [Album] = []
+        var seen = Set<String>()
+        for entry in model.playlists.detail?.entries ?? [] {
+            guard let path = entry.uri, let track = library.track(path),
+                  let album = library.album(track.albumId), album.hasCover, seen.insert(album.id).inserted
+            else { continue }
+            result.append(album)
+            if result.count == 4 { break }
+        }
+        return result
+    }
+
+    var body: some View {
+        let albums = albums
+        let smart = model.playlists.detail?.smart != nil
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        Group {
+            if albums.count > 1 {
+                let half = side / 2
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(half), spacing: 0), count: 2), spacing: 0) {
+                    ForEach(albums) { album in
+                        AlbumCover(album: album, side: half, corner: 0)
+                    }
+                    ForEach(albums.count..<4, id: \.self) { _ in
+                        Palette.raised.frame(width: half, height: half)
+                    }
+                }
+            } else if let first = albums.first {
+                AlbumCover(album: first, side: side, small: false, corner: 0)
+            } else {
+                ZStack {
+                    Palette.raised
+                    Image(systemName: smart ? "sparkles" : "music.note.list")
+                        .font(.system(size: side * 0.22, weight: .light))
+                        .foregroundStyle(Palette.mist)
+                }
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.white.opacity(0.08), lineWidth: 1) }
+        .shadow(color: .black.opacity(0.5), radius: 20, y: 12)
+        .accessibilityHidden(true)
+    }
+
+
 }
 
 /// Play, Shuffle, Add to queue; Export, Edit rules, Delete.
@@ -483,65 +568,31 @@ private struct PlaylistKeys: View {
         let playlists = model.playlists
         let detail = playlists.detail
         let playable = detail?.anyPlayable ?? false
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Button { playlists.play() } label: {
-                    Label(s.t("common.play"), systemImage: "play.fill")
-                        .frame(maxWidth: .infinity, minHeight: 36)
+        return LibraryDetailKeys(play: { playlists.play() }, shuffle: { playlists.shuffle() }, canPlay: playable) {
+            Button { playlists.enqueue() } label: { Label(s.t("lib.enqueue"), systemImage: "text.append") }
+                .disabled(!playable)
+            ExportMenu(enabled: !(detail?.entries.isEmpty ?? true))
+            if detail?.smart != nil {
+                Button { playlists.editSmart(defaultName: s.t("sp.defaultName")) } label: {
+                    Label(s.t("sp.edit"), systemImage: "slider.horizontal.3")
                 }
-                .glassButton(prominent: true)
-                .tint(Palette.porcelain.opacity(0.35))
-                Button { playlists.shuffle() } label: {
-                    Label(s.t("common.shuffle"), systemImage: "shuffle")
-                        .frame(maxWidth: .infinity, minHeight: 36)
+            } else if !(detail?.entries.isEmpty ?? true) {
+                #if os(iOS)
+                Button { playlists.editing.toggle() } label: {
+                    Label(s.t(playlists.editing ? "pl.editDone" : "pl.edit"), systemImage: "pencil")
                 }
-                .glassButton()
-                Button { playlists.enqueue() } label: {
-                    Label(s.t("lib.enqueue"), systemImage: "text.append")
-                        .labelStyle(.iconOnly)
-                        .frame(minWidth: 36, minHeight: 36)
-                }
-                .glassButton()
-                .help(s.t("lib.enqueue"))
-                .accessibilityLabel(s.t("lib.enqueue"))
+                #endif
             }
-            .font(BrandType.labelLarge)
-            .foregroundStyle(Palette.on)
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
-            .disabled(!playable)
-            .frame(maxWidth: 440)
-            HStack(spacing: 10) {
-                ExportMenu(enabled: !(detail?.entries.isEmpty ?? true))
-                if detail?.smart != nil {
-                    Button { playlists.editSmart(defaultName: s.t("sp.defaultName")) } label: {
-                        Label(s.t("sp.edit"), systemImage: "slider.horizontal.3")
-                            .frame(minHeight: 32)
-                    }
-                    .glassButton()
-                } else if !(detail?.entries.isEmpty ?? true) {
-                    #if os(iOS)
-                    Button { playlists.editing.toggle() } label: {
-                        Text(s.t(playlists.editing ? "pl.editDone" : "pl.edit"))
-                            .foregroundStyle(playlists.editing ? Palette.ink : Palette.on)
-                            .frame(minHeight: 32)
-                    }
-                    .glassButton(prominent: playlists.editing)
-                    .accessibilityAddTraits(playlists.editing ? .isSelected : [])
-                    #endif
-                }
-                Spacer(minLength: 0)
-                Button(role: .destructive) { playlists.delete() } label: {
-                    Text(s.t(playlists.confirmDelete ? "pl.deleteConfirm" : "pl.delete"))
-                        .foregroundStyle(playlists.confirmDelete ? Palette.alarm : Palette.mist)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            Button {
+                playlists.newName = detail?.name ?? ""
+                playlists.renaming = true
+            } label: {
+                Label(s.t("pl.rename"), systemImage: "pencil.line")
             }
-            .font(BrandType.label)
-            .foregroundStyle(Palette.on)
-            .lineLimit(1)
+            Divider()
+            Button(role: .destructive) { playlists.delete() } label: {
+                Label(s.t(playlists.confirmDelete ? "pl.deleteConfirm" : "pl.delete"), systemImage: "trash")
+            }
         }
     }
 }
@@ -577,7 +628,6 @@ private struct ExportMenu: View {
             Label(s.t("pl.export"), systemImage: "square.and.arrow.up")
                 .frame(minHeight: 32)
         }
-        .glassButton()
         .disabled(!enabled)
         .help(s.t("pl.export"))
     }
@@ -624,7 +674,7 @@ private struct PlaylistRow: View {
         let track = e.uri.flatMap(library.track)
         let album = track.flatMap { library.album($0.albumId) }
         let fav = e.uri.map { library.marks.isFavorite($0) } ?? false
-        RowPlay(enabled: e.available) { playlists.play(from: row.position) } label: {
+        PlaylistEntryPlay(available: e.available, play: { playlists.play(from: row.position) }) {
             HStack(spacing: 12) {
                 ZStack {
                     if let album {
@@ -678,6 +728,9 @@ private struct PlaylistRow: View {
             .frame(minHeight: 50)
             .contentShape(Rectangle())
         }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Look.rule).frame(height: 1).allowsHitTesting(false)
+        }
         .listRowBackground(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(current ? Palette.current : .clear)
@@ -725,10 +778,19 @@ private struct PlaylistRow: View {
                 .accessibilityLabel(s.t("pl.removeEntry", ["title": e.title]))
             }
         }
-        #if os(iOS)
-        // (The Mac's from the list's selection: see ``TrackListBox``.)
         .contextMenu { PlaylistEntryActions(row: row, smart: smart) }
-        #endif
+    }
+}
+
+private struct PlaylistEntryPlay<Label: View>: View {
+    let available: Bool
+    let play: () -> Void
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        Button(action: play) { label }
+            .buttonStyle(.plain)
+            .disabled(!available)
     }
 }
 

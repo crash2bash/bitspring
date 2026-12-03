@@ -248,8 +248,8 @@ final class MacTrackTravel {
 struct MacTrackChange: Transition {
     static func both(_ travel: MacTrackTravel, _ reduceMotion: Bool) -> some Transition {
         AsymmetricTransition(
-            insertion: MacTrackChange(travel: travel, reduceMotion: reduceMotion).animation(MacMotion.or(Motion.content, reduceMotion)),
-            removal: MacTrackChange(travel: travel, reduceMotion: reduceMotion).animation(MacMotion.or(Motion.press, reduceMotion))
+            insertion: MacTrackChange(travel: travel, reduceMotion: reduceMotion).animation(MacMotion.or(Motion.control, reduceMotion).delay(0.12)),
+            removal: MacTrackChange(travel: travel, reduceMotion: reduceMotion).animation(.easeOut(duration: 0.12))
         )
     }
 

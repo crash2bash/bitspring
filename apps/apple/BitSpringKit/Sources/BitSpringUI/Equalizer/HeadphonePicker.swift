@@ -100,6 +100,9 @@ struct HeadphonePicker: View {
                         .buttonStyle(.plain)
                         .disabled(busy)
                         .listRowBackground(KeyRow(on: keyed && i == active))
+                        #if os(iOS)
+                        .listRowSeparatorTint(Look.rule)
+                        #endif
                 }
             } header: {
                 status(q)

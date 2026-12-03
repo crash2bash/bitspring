@@ -207,8 +207,8 @@ public enum DemoContent: String, Sendable {
     /// peaks. For comparing the Mac app with screenshots of the web UI on the same content.
     case web
     /// The Mac's Now Playing design (apps/apple/design/mock/mac-player.html): the native album on
-    /// the FiiO Q7 as it shows it: "Strings in Winter" (2021), its first four tracks (4:11, 7:18,
-    /// 5:02, 6:40), the mock's artwork; processed means the first track a 44.1 kHz / 16-bit FLAC
+    /// the FiiO Q7 as it shows it: "Strings in Winter" (2021), its five tracks (4:11, 7:18,
+    /// 5:02, 6:40, and the encore's 3:26: the album page's), the mock's artwork; processed means the first track a 44.1 kHz / 16-bit FLAC
     /// upsampled to 176.4 kHz, linear phase, 64k (the screens send that processing, as the
     /// `upsampled` scene's), no equalizer.
     case design
@@ -415,6 +415,8 @@ public final class FakeBackend: Backend {
                 Track(path: "\(folder)/02 II. Adagio.flac", title: "II. Adagio", duration: 438, signal: processed, year: "2021"),
                 Track(path: "\(folder)/03 III. Scherzo.mp3", title: "III. Scherzo", duration: 302, signal: lossy, year: "2021"),
                 Track(path: "\(folder)/04 IV. Finale.flac", title: "IV. Finale", duration: 400, signal: finale, year: "2021"),
+                // (The album's fifth: the album page and the queue hold the same five tracks.)
+                Track(path: "\(folder)/05 Encore Vinterlys.flac", title: "Encore: Vinterlys", duration: 206, signal: direct, year: "2021"),
             ]
         } else {
             tracks = [

@@ -167,100 +167,30 @@ extension View {
     }
 }
 
-/// L and R: 30 segments from −60 dB (gaps of 2.5), lit to the level, the held peak in the
-/// signal's colour (red within 1 dB of full scale), the figure beside each, and the scale under
-/// them. They ask the core once per 40 ms while music plays, and only until they have fallen
-/// back to rest after it stops; between two answers they are drawn up to 60 times a second (the
-/// release eased across the 40 ms, the attack at once), so they fall smoothly rather than in
-/// 25 steps a second, and the drawing stops with them.
+/// The labels and scale stay in the SwiftUI layout. Only the native meter surface
+/// redraws when a segment, peak, or decibel figure changes.
 struct MacMeters: View {
     @Environment(AppModel.self) private var model
-    @State private var meters = MacMeterFrames()
-    @State private var running = false
 
     var body: some View {
-        let playing = model.store.playing
-        let peak = Web.live(model.store.signal)
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !running)) { time in
-            VStack(spacing: 7) {
-                row("L", 0, peak, time.date)
-                row("R", 1, peak, time.date)
-                MeterScale()
-                    .padding(.leading, 21)
-                    .padding(.trailing, 39)
-                    .padding(.top, -1)
-            }
-        }
-        // A level meter reads left to right in every language, like a scale.
-        .environment(\.layoutDirection, .leftToRight)
-        .accessibilityHidden(true)
-        .task(id: playing) {
-            let start = ContinuousClock.now
-            running = playing || !meters.now.atRest
-            while playing || !meters.now.atRest {
-                let peaks = playing ? await model.store.meter() : []
-                let ms = start.duration(to: .now).components
-                meters.step(peaks, nowMs: ms.seconds * 1000 + ms.attoseconds / 1_000_000_000_000_000)
-                do { try await Task.sleep(for: MeterBallistics.frame) } catch { return }
-            }
-            // (One last frame drawn at rest, then the timeline stops.)
-            try? await Task.sleep(for: MeterBallistics.frame)
-            running = false
-        }
-    }
-
-    private func row(_ name: String, _ channel: Int, _ peak: Color, _ date: Date) -> some View {
-        let b = meters.now
-        let level = meters.level(channel, at: date)
-        return HStack(spacing: 9) {
-            Text(verbatim: name)
+        VStack(spacing: 6) {
+            HStack(spacing: 9) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(verbatim: "L").frame(height: 14)
+                    Text(verbatim: "R").frame(height: 14)
+                }
                 .font(Web.font(.regular, 12))
                 .foregroundStyle(Web.mockMistDim)
                 .frame(width: 12, alignment: .leading)
-            Canvas { context, size in
-                let gap: CGFloat = 2.5
-                let n = MeterBallistics.segments
-                let w = (size.width - gap * CGFloat(n - 1)) / CGFloat(n)
-                let hold = b.holdSegment(channel)
-                for i in 0..<n {
-                    let db = MeterBallistics.segmentDb(i)
-                    let lit = level >= db - 0.01
-                    let color: Color = db > -1 && (lit || i == hold) ? Web.alarm : i == hold ? peak : lit ? Color(hex: 0xDFE6E3) : .white.opacity(0.10)
-                    let rect = CGRect(x: CGFloat(i) * (w + gap), y: 0, width: w, height: size.height)
-                    context.fill(RoundedRectangle(cornerRadius: 1.5, style: .circular).path(in: rect), with: .color(color))
-                }
+                MacMeterDisplay(store: model.store, playing: model.store.playing, signal: model.store.signal)
+                    .frame(height: 35)
             }
-            .frame(height: 11)
-            Text(b.figure(channel))
-                .font(Web.font(.regular, 12, num: true))
-                .foregroundStyle(Web.mist)
-                .frame(width: 30, alignment: .trailing)
+            MeterScale()
+                .padding(.leading, 21)
+                .padding(.trailing, 39)
         }
-        .lineLimit(1)
-        .frame(height: 14)
-    }
-}
-
-/// The meters' ballistics, stepped by each answer from the core and read by every frame drawn
-/// (not observed: the timeline redraws them): the level between two steps eased from the last
-/// to the new where it falls, the new at once where it rises.
-@MainActor
-final class MacMeterFrames {
-    private(set) var now = MeterBallistics()
-    private var before = MeterBallistics()
-    private var steppedAt = Date.distantPast
-
-    func step(_ peaks: [Double], nowMs: Int64) {
-        before = now
-        now.step(peaks, nowMs: nowMs)
-        steppedAt = Date()
-    }
-
-    func level(_ channel: Int, at date: Date) -> Double {
-        let from = before.level[channel], to = now.level[channel]
-        guard to < from else { return to }
-        let k = min(1, max(0, date.timeIntervalSince(steppedAt) / 0.04))
-        return from + (to - from) * k
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityHidden(true)
     }
 }
 

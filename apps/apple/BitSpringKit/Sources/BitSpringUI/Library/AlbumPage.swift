@@ -1,250 +1,275 @@
 import BitSpringModel
 import SwiftUI
 
-/// An album's page (Library.svelte's open album): the cover large, the title with the album's
-/// heart, the artist (to the artist's page), the facts and the format line as the web UI words
-/// them, Play, Shuffle and Add to queue; then the tracks, by disc where there are several, the
-/// one playing in the signal's colour.
+/// The record and its tracks share a page. With room across the fold, each gets its own column.
 struct AlbumPage: View {
     let album: Album
+    var spread = false
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
-    /// The page's own size: the cover leaves room for the tracks on a short screen (the folded
-    /// Duo, a phone on its side).
-    @State private var size = CGSize(width: 402, height: 800)
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var hiding: String?
 
     var body: some View {
+        GeometryReader { geo in
+            let split = spread ? Midline.split(geo, direction: direction, least: MidlineColumns.narrowest) : nil
+            let tracks = model.library.tracks(of: album)
+            if let split {
+                MidlineColumns(split: split, gap: 32, inset: 20, widest: [420, 620]) {
+                    ScrollView {
+                        VStack(spacing: 22) {
+                            cover(side: min(420, split - 36, max(150, geo.size.height - 190)))
+                            keys(tracks: tracks)
+                        }
+                        .padding(.vertical, 20)
+                        .padding(.horizontal, 3)
+                        .frame(maxWidth: .infinity)
+                    }
+                    trackList(tracks, width: geo.size.width - split - 36, coverSide: nil)
+                }
+            } else {
+                let coverShare = geo.size.height < 620 || typeSize.isAccessibilitySize ? 0.36 : 0.48
+                let side = max(1, min(340, geo.size.width - 52, max(150, geo.size.height * coverShare)))
+                trackList(tracks, width: geo.size.width, coverSide: side)
+            }
+        }
+        .task(id: album.id) { await model.checks.loadCached(album) }
+        .confirmationDialog(
+            s.t("lib.hideFolderAsk", ["name": hiding.map(FolderPlace.name) ?? ""]),
+            isPresented: Binding(get: { hiding != nil }, set: { if !$0 { hiding = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button(s.t("lib.skip"), role: .destructive) {
+                guard let folder = hiding else { return }
+                hiding = nil
+                Task {
+                    await model.library.skipFolder(folder)
+                    if model.library.openAlbum == album.id { model.library.openAlbum = nil }
+                }
+            }
+            Button(s.t("pl.cancel"), role: .cancel) { hiding = nil }
+        }
+    }
+
+    private func trackList(_ tracks: [LibTrack], width: CGFloat, coverSide: CGFloat?) -> some View {
         let library = model.library
-        let tracks = library.tracks(of: album)
         let parts = discs(tracks)
         let starts = parts.indices.map { i in parts[..<i].reduce(0) { $0 + $1.tracks.count } }
-        // (The DR figure on the rows once any track of the album is measured, as the web UI's
-        // column.)
         let showsDr = tracks.contains { library.dynamics[$0.path]?.dr != nil }
-        let flat = parts.flatMap(\.tracks)
-        ScrollViewReader { proxy in
-        TrackListBox { path in
-            if let i = flat.firstIndex(where: { $0.path == path }) { library.play(album, from: i) }
-        } actions: { path in
-            if let i = flat.firstIndex(where: { $0.path == path }) {
-                TrackActions(track: flat[i], inAlbum: true) { library.play(album, from: i) }
-            }
-        } content: {
-            AlbumHead(album: album, cover: max(120, min(300, size.width - 32, size.height * 0.4)).rounded(.down))
+        return ScrollViewReader { proxy in
+            List {
+                VStack(alignment: .leading, spacing: 18) {
+                    if let coverSide {
+                        cover(side: coverSide).frame(maxWidth: .infinity)
+                    } else {
+                        Button {
+                            library.openAlbum = nil
+                        } label: {
+                            Label(s.t("lib.back"), systemImage: "chevron.backward")
+                                .font(BrandType.label)
+                                .foregroundStyle(Palette.mist)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    AlbumInfo(album: album)
+                    if coverSide != nil {
+                        keys(tracks: tracks)
+                    }
+                }
+                .frame(maxWidth: 580, alignment: .leading)
+                .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 12, trailing: 16))
-            ForEach(Array(parts.enumerated()), id: \.element.id) { i, disc in
-                Section {
-                    ForEach(Array(disc.tracks.enumerated()), id: \.element.path) { k, track in
-                        TrackRow(track: track, inAlbum: true, showsDr: showsDr, marks: (album, starts[i] + k), wide: size.width >= 520) { library.play(album, from: starts[i] + k) }
-                    }
-                } header: {
-                    if parts.count > 1 {
-                        Text(s.t("native.libDisc", ["n": s.num(disc.number ?? i + 1)]))
-                            .font(BrandType.section)
-                            .foregroundStyle(Palette.mist)
-                            .textCase(nil)
+                .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 16, trailing: 20))
+
+                ForEach(Array(parts.enumerated()), id: \.element.id) { i, disc in
+                    Section {
+                        ForEach(Array(disc.tracks.enumerated()), id: \.element.path) { k, track in
+                            TrackRow(track: track, inAlbum: true, showsDr: showsDr, marks: (album, starts[i] + k), wide: width >= 520) {
+                                library.play(album, from: starts[i] + k)
+                            }
+                        }
+                    } header: {
+                        if parts.count > 1 {
+                            Text(s.t("native.libDisc", ["n": s.num(disc.number ?? i + 1)]))
+                                .font(BrandType.section)
+                                .foregroundStyle(Palette.mist)
+                                .textCase(nil)
+                                .accessibilityAddTraits(.isHeader)
+                        }
                     }
                 }
             }
+            .listStyle(.plain)
+            #if os(iOS)
+            .listSectionSpacing(.compact)
+            #endif
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 48)
+            .task(id: album.id) {
+                guard model.sheet == nil, model.sheetScroll == "checks", let first = tracks.first else { return }
+                do {
+                    try await Task.sleep(for: .milliseconds(900))
+                    proxy.scrollTo(first.path, anchor: UnitPoint(x: 0.5, y: 0.55))
+                } catch {}
+            }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .environment(\.defaultMinListRowHeight, 48)
-        // `-scrollTo checks` (screenshots): the head's foot (the checks' keys and findings) and
-        // the first tracks in view.
-        .task(id: album.id) {
-            guard model.sheet == nil, model.sheetScroll == "checks", let first = tracks.first else { return }
-            try? await Task.sleep(for: .milliseconds(900))
-            proxy.scrollTo(first.path, anchor: UnitPoint(x: 0.5, y: 0.55))
+    }
+
+    private func cover(side: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return AlbumCover(album: album, side: side, small: false, corner: 14, label: s.t("common.cover", ["album": album.title]))
+            .overlay { shape.strokeBorder(.white.opacity(0.08), lineWidth: 1) }
+            .shadow(color: .black.opacity(0.5), radius: 20, y: 12)
+    }
+
+    private func keys(tracks: [LibTrack]) -> some View {
+        let library = model.library
+        return LibraryDetailKeys(
+            play: { library.play(album) },
+            shuffle: { library.shuffle(album) },
+            canPlay: !tracks.isEmpty
+        ) {
+            Button { library.enqueue(album) } label: { Label(s.t("lib.enqueue"), systemImage: "text.append") }
+            Button {
+                model.playlists.pick(tracks.map(PlaylistEntry.init(track:)), title: album.title, subtitle: s.tn("lib.nTracks", Double(album.trackCount)))
+            } label: { Label(s.t("pl.add"), systemImage: "text.badge.plus") }
+            Button { model.editTags(tracks) } label: { Label(s.t("tags.edit"), systemImage: "tag") }
+            Divider()
+            let checks = model.checks
+            if !checks.checked(album) {
+                Button { checks.checkQuality(album) } label: {
+                    Label(s.t("q.check"), systemImage: "waveform.badge.magnifyingglass")
+                }
+                .disabled(checks.checking != nil)
+            }
+            if ripOffer(fit: ripFit(tracks), checks.rips[album.id]) {
+                Button { checks.ripAsking = album.id } label: { Label(s.t("rip.check"), systemImage: "opticaldisc") }
+                    .disabled(checks.ripping != nil || checks.ripAsking == album.id)
+            }
+            let favorite = library.marks.isAlbumFavorite(album.id)
+            Button { library.marks.setAlbumFavorite(album.id, !favorite) } label: {
+                Label(s.t(favorite ? "fav.removeAlbum" : "fav.addAlbum"), systemImage: favorite ? "heart.slash" : "heart")
+            }
+            Button { library.showArtist(album.artist) } label: { Label(s.t("mini.openArtist"), systemImage: "music.mic") }
+            let folders = library.status?.folders ?? []
+            if let folder = FolderPlace.albumFolder(tracks.map(\.path), folders: folders) {
+                Divider()
+                Button { hiding = folder } label: { Label(s.t("lib.hideFolder"), systemImage: "eye.slash") }
+                    .help(FolderPlace.label(folder, folders: folders, platform: model.platform))
+            }
         }
-        }
-        .onGeometry({ $0.size }) { size = $0 }
-        // What earlier checks found shows as soon as the album opens.
-        .task(id: album.id) { await model.checks.loadCached(album) }
     }
 }
 
-/// The album's head: cover, title and heart, artist, facts, format, and the three keys.
-private struct AlbumHead: View {
+private struct AlbumInfo: View {
     let album: Album
-    let cover: CGFloat
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
     var body: some View {
         let library = model.library
         let favorite = library.marks.isAlbumFavorite(album.id)
-        VStack(spacing: 14) {
-            AlbumCover(album: album, side: cover, small: false, corner: cover > 200 ? 20 : 14, label: s.t("common.cover", ["album": album.title]))
-            .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
-            .frame(maxWidth: .infinity)
-            .padding(.bottom, 4)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top, spacing: 8) {
                 Text(album.title)
-                    .font(BrandType.heading)
+                    .font(Look.font(.displaySemibold, 36, .largeTitle))
                     .foregroundStyle(Palette.on)
-                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
-                Button { library.marks.setAlbumFavorite(album.id, !favorite) } label: {
+                Button {
+                    library.marks.setAlbumFavorite(album.id, !favorite)
+                } label: {
                     Image(systemName: favorite ? "heart.fill" : "heart")
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(favorite ? Palette.on : Palette.mist)
+                        .font(.system(size: 17, weight: .medium))
                         .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                        .symbolEffect(.bounce, value: favorite)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(s.t(favorite ? "fav.removeAlbum" : "fav.addAlbum"))
+                .foregroundStyle(favorite ? Palette.on : Palette.mist)
                 .accessibilityLabel(s.t(favorite ? "fav.removeAlbum" : "fav.addAlbum"))
                 .accessibilityAddTraits(favorite ? .isSelected : [])
             }
-            .frame(maxWidth: .infinity)
-            Button { library.showArtist(album.artist) } label: {
+            Button {
+                library.showArtist(album.artist)
+            } label: {
                 Text(s.artistLabel(album.artist))
-                    .font(BrandType.labelLarge)
-                    .foregroundStyle(Palette.on.opacity(0.9))
-                    .frame(minHeight: 32)
+                    .font(Look.font(.medium, 17, .body))
+                    .foregroundStyle(Palette.on)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityHint(s.t("mini.openArtist"))
-            VStack(spacing: 4) {
-                Text(s.albumFacts(album))
-                    .foregroundStyle(Palette.mist)
-                Text(s.albumFormat(album))
-                    .foregroundStyle(album.hiRes ? Palette.porcelain : Palette.mist)
-            }
-            .font(BrandType.small)
-            .multilineTextAlignment(.center)
-            HStack(spacing: 10) {
-                #if os(iOS)
-                // The design's main key (design/mock mac-album.html `.btn.main`): porcelain, the
-                // words in ink; not glass.
-                Button { library.play(album) } label: {
+            Text(s.list(s.albumFacts(album), s.albumFormat(album)))
+                .font(Look.font(.regular, 13.5, .footnote))
+                .foregroundStyle(Palette.mist)
+                .fixedSize(horizontal: false, vertical: true)
+            AlbumFileFacts(album: album)
+                .padding(.top, 3)
+        }
+    }
+}
+
+/// The common Play, Shuffle and More controls on an album or playlist detail.
+struct LibraryDetailKeys<Actions: View>: View {
+    let play: () -> Void
+    let shuffle: () -> Void
+    let canPlay: Bool
+    @ViewBuilder let actions: Actions
+    @Environment(\.strings) private var s
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 10))
+        GlassGroup(spacing: 10) {
+            layout {
+                Button(action: play) {
                     Label(s.t("common.play"), systemImage: "play.fill")
-                        .foregroundStyle(Look.ink)
+                        .foregroundStyle(Palette.ink)
                         .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(Capsule().fill(Look.porcelain))
+                        .background(Palette.porcelain, in: Capsule())
                         .contentShape(Capsule())
                 }
                 .buttonStyle(SinkPress())
-                #else
-                Button { library.play(album) } label: {
-                    Label(s.t("common.play"), systemImage: "play.fill")
-                        .frame(maxWidth: .infinity, minHeight: 36)
+                .disabled(!canPlay)
+                .opacity(canPlay ? 1 : 0.42)
+                Button(action: shuffle) {
+                    Text(s.t("common.shuffle"))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .modifier(GlassCapsule())
+                        .contentShape(Capsule())
                 }
-                .glassButton(prominent: true)
-                .tint(Palette.porcelain.opacity(0.35))
-                #endif
-                Button { library.shuffle(album) } label: {
-                    Label(s.t("common.shuffle"), systemImage: "shuffle")
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                }
-                .glassButton()
-                Button { library.enqueue(album) } label: {
-                    Label(s.t("lib.enqueue"), systemImage: "text.append")
-                        .labelStyle(.iconOnly)
-                        .frame(minWidth: 36, minHeight: 36)
-                }
-                .glassButton()
-                .help(s.t("lib.enqueue"))
-                .accessibilityLabel(s.t("lib.enqueue"))
-                // Add to playlist and Edit tags, in a menu (five keys don't fit a phone).
+                .buttonStyle(.plain)
+                .disabled(!canPlay)
+                .opacity(canPlay ? 1 : 0.42)
                 Menu {
-                    Button {
-                        model.playlists.pick(library.tracks(of: album).map(PlaylistEntry.init(track:)), title: album.title, subtitle: s.tn("lib.nTracks", Double(album.trackCount)))
-                    } label: {
-                        Label(s.t("pl.add"), systemImage: "text.badge.plus")
-                    }
-                    Button { model.editTags(library.tracks(of: album)) } label: {
-                        Label(s.t("tags.edit"), systemImage: "tag")
-                    }
+                    actions
                 } label: {
                     Label(s.t("native.more"), systemImage: "ellipsis")
                         .labelStyle(.iconOnly)
-                        .frame(minWidth: 36, minHeight: 36)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .modifier(GlassCapsule())
+                        .contentShape(Capsule())
                 }
                 .menuIndicator(.hidden)
-                .glassButton()
-                .help(s.t("native.more"))
+                .buttonStyle(.plain)
                 .accessibilityLabel(s.t("native.more"))
             }
-            .font(BrandType.labelLarge)
+            .font(Look.font(.medium, 14.5, .subheadline))
             .foregroundStyle(Palette.on)
-            // (One line: "Перемешать" shrinks a little rather than break.)
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
-            .frame(maxWidth: 440)
-            .padding(.top, 4)
-            AlbumCheckKeys(album: album)
-                .font(BrandType.label)
-            AlbumFileFacts(album: album)
         }
-        .frame(maxWidth: .infinity)
     }
 }
 
-/// A list of tracks as each platform has one. On the Mac, as TrackTable.svelte on a desktop: a
-/// click selects a row, a double click or Return plays it (the list around it), the number's key
-/// plays at once, and the row's menu comes from the selection. On the iPhone, as the web UI on a
-/// touch screen: a tap plays, and each row has its own menu (a long press).
-struct TrackListBox<Content: View, Actions: View>: View {
-    /// Play the row with this id.
-    let play: (String) -> Void
-    /// The menu of the row with this id (the Mac's; the iPhone's rows carry their own).
-    @ViewBuilder let actions: (String) -> Actions
-    /// Take the selected row out (the Mac's Delete key), where rows can be.
-    var delete: ((String) -> Void)?
-    @ViewBuilder let content: Content
-    #if os(macOS)
-    @State private var selection: String?
-    #endif
-
-    var body: some View {
-        #if os(macOS)
-        List(selection: $selection) { content }
-            .contextMenu(forSelectionType: String.self) { ids in
-                if let id = ids.first { actions(id) }
-            } primaryAction: { ids in
-                if let id = ids.first { play(id) }
-            }
-            .onDeleteCommand {
-                if let id = selection, let delete {
-                    selection = nil
-                    delete(id)
-                }
-            }
-        #else
-        List { content }
-        #endif
-    }
-}
-
-/// What plays a row: on the iPhone a key over the row (a tap plays); on the Mac nothing over it,
-/// the list's double click or Return plays it (``TrackListBox``), and VoiceOver's action.
-struct RowPlay<Content: View>: View {
-    var enabled = true
-    let play: () -> Void
-    @ViewBuilder let label: Content
-
-    var body: some View {
-        #if os(macOS)
-        label.accessibilityAction { if enabled { play() } }
-        #else
-        Button(action: play) { label }
-            .buttonStyle(.plain)
-            .disabled(!enabled)
-        #endif
-    }
-}
-
-/// A track in a list (the album's page, the track list): its number (or what plays, in the
-/// signal's colour), title, (in the track list) artist and album, stars where they are switched
-/// on, length, and the heart. A tap plays it with the list around it (on the Mac a double click:
-/// see ``TrackListBox``); a swipe marks it (leading) or queues it (trailing); a long press offers
-/// all of that, the stars, and its album and artist.
+/// A track with its number, title, figures and favorite control. The row plays on tap.
 struct TrackRow: View {
     let track: LibTrack
     /// On its album's page: the album doesn't show (it is the page's).
@@ -261,8 +286,7 @@ struct TrackRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     @Environment(\.live) private var live
-    /// The pointer is over the row (the Mac): the number turns into the play key.
-    @State private var hovering = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let library = model.library
@@ -270,20 +294,6 @@ struct TrackRow: View {
         let fav = library.marks.isFavorite(track.path)
         let rating = library.ratingsShown ? library.marks.rating(track.path) : 0
         HStack(spacing: 10) {
-            #if os(macOS)
-            // The number is a key of its own that plays (TrackTable.svelte's `play-row`); the rest
-            // of the row selects, and plays on a double click or Return.
-            HStack(spacing: 12) {
-                lead(current: current)
-                texts(current: current, rating: rating)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(s.list(track.title, inAlbum ? nil : track.artist, inAlbum ? nil : track.album))
-                    .accessibilityValue(accessibilityValue(current: current, rating: rating))
-                    .accessibilityAction { play() }
-            }
-            .frame(minHeight: 30)
-            .contentShape(Rectangle())
-            #else
             Button(action: play) {
                 HStack(spacing: 12) {
                     lead(current: current)
@@ -296,28 +306,14 @@ struct TrackRow: View {
             .accessibilityLabel(s.list(track.title, inAlbum ? nil : track.artist, inAlbum ? nil : track.album))
             .accessibilityValue(accessibilityValue(current: current, rating: rating))
             .accessibilityHint(s.t("track.play", ["title": track.title]))
-            #endif
-            if wide, let marks {
+            if wide, !typeSize.isAccessibilitySize, let marks {
                 TrackMarks(track: track, place: marks.place, album: marks.album)
             }
-            #if os(macOS)
-            // Add to playlist, at the row's end (TrackTable.svelte's `actions`: AddToPlaylist's "+").
-            Button { model.playlists.pick([PlaylistEntry(track: track)], title: track.title, subtitle: track.artist) } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(hovering ? Palette.on : Palette.mist)
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(s.t("pl.add"))
-            .accessibilityLabel(s.t("pl.add"))
-            #endif
             HeartButton(path: track.path, title: track.title)
         }
-        #if os(macOS)
-        .onHover { hovering = $0 }
-        #endif
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Look.rule).frame(height: 1).allowsHitTesting(false)
+        }
         .listRowBackground(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(current ? Palette.current : .clear)
@@ -342,17 +338,13 @@ struct TrackRow: View {
             }
             .tint(Palette.raised)
         }
-        #if os(iOS)
-        // (The Mac's from the list's selection: see ``TrackListBox``.)
         .contextMenu { TrackActions(track: track, inAlbum: inAlbum, play: play) }
-        #endif
     }
 
-    /// What plays (in the signal's colour), or the track's number on its album. On the Mac the
-    /// number is the key that plays the row, a ▶ while the pointer is over the row.
-    @ViewBuilder private func lead(current: Bool) -> some View {
+    /// The playing signal or the track's number.
+    private func lead(current: Bool) -> some View {
         let number = Text(track.trackNumber.map { s.num($0) } ?? "–")
-        Group {
+        return Group {
             if current {
                 // The level moving while music plays, still while it waits.
                 Image(systemName: model.store.playing ? "waveform" : "pause.fill")
@@ -363,23 +355,7 @@ struct TrackRow: View {
                     #endif
                     .accessibilityLabel(s.t("common.playing"))
             } else {
-                #if os(macOS)
-                Button(action: play) {
-                    ZStack {
-                        number.opacity(hovering ? 0 : 1)
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(Palette.on)
-                            .opacity(hovering ? 1 : 0)
-                    }
-                    .frame(minWidth: 22, minHeight: 22)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(s.t("track.play", ["title": track.title]))
-                #else
                 number
-                #endif
             }
         }
         .font(BrandType.figures)
@@ -404,16 +380,17 @@ struct TrackRow: View {
                 Text(track.title)
                     .font(BrandType.bodyLarge)
                     .foregroundStyle(current ? live.text : Palette.on)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
                 let sub = inAlbum ? (track.artist != nil && track.artist != track.albumArtist ? track.artist : nil) : s.list(track.artist.map(s.artistLabel), track.album)
-                let under = !wide && (showsDr || marks != nil)
+                let under = (!wide || typeSize.isAccessibilitySize) && (showsDr || marks != nil)
                 let hasSub = sub.map { !$0.isEmpty } ?? false
                 if hasSub && under {
                     // The figures beside the artist where they fit, else under it.
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 6) {
                             subLine(sub)
-                            figures(under: under)
+                            figures()
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             subLine(sub)
@@ -432,14 +409,14 @@ struct TrackRow: View {
             }
             // The format, where the row has room (TrackTable.svelte's column): hi-res
             // brighter, lossy dimmer.
-            if wide {
+            if wide && !typeSize.isAccessibilitySize {
                 Text(s.trackFormat(track))
                     .font(BrandType.figures)
                     .foregroundStyle(track.hiRes ? Palette.porcelain : track.lossless ? Palette.mist : Palette.mistDim)
                     .lineLimit(1)
                     .fixedSize()
             }
-            if showsDr && wide {
+            if showsDr && wide && !typeSize.isAccessibilitySize {
                 let measured = library.dynamics[track.path]
                 Text(measured?.dr == nil ? "–" : s.t("dyn.dr", ["n": s.drFigure(measured)]))
                     .font(BrandType.figures)
@@ -466,18 +443,24 @@ extension TrackRow {
     /// The figures on a line of their own, else (a large type size) one under the other.
     private var figureLines: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) { figures(under: true) }
-            VStack(alignment: .leading, spacing: 4) { figures(under: true, stacked: true) }
+            HStack(spacing: 6) { figures() }
+            VStack(alignment: .leading, spacing: 4) { figures(stacked: true) }
         }
     }
 
     /// Under a narrow row's title: the DR figure and the checks' badges, whole.
-    @ViewBuilder private func figures(under: Bool, stacked: Bool = false) -> some View {
-        if showsDr, let dr = model.library.dynamics[track.path]?.dr {
+    @ViewBuilder private func figures(stacked: Bool = false) -> some View {
+        let dr = showsDr ? model.library.dynamics[track.path]?.dr : nil
+        if let dr {
             Text(s.t("dyn.dr", ["n": s.num(Int(dr.rounded()))]))
                 .font(BrandType.figures)
                 .foregroundStyle(Palette.mist)
                 .fixedSize()
+        } else if inAlbum {
+            Text(s.trackFormat(track))
+                .font(BrandType.figures)
+                .foregroundStyle(Palette.mist)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
         }
         if let marks {
             TrackMarks(track: track, place: marks.place, album: marks.album, interactive: false, stacked: stacked)

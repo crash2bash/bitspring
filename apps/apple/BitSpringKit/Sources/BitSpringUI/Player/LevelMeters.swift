@@ -7,6 +7,7 @@ import SwiftUI
 /// plays, and draw every frame of the display (120 a second where it has them), the ballistics
 /// moved on by the time each frame took, until they have fallen back to rest.
 struct LevelMeters: View {
+    var compact = false
     @Environment(AppModel.self) private var model
     @State private var meters = FrameMeters()
     /// The label's and the figure's columns at the reader's text size.
@@ -18,7 +19,7 @@ struct LevelMeters: View {
         let peak = Look.live(model.store.signal)
         TimelineView(.animation(minimumInterval: nil, paused: !playing && meters.resting)) { context in
             let b = meters.frame(at: context.date)
-            VStack(spacing: 7) {
+            VStack(spacing: compact ? 3 : 7) {
                 MeterRow(name: "L", channel: 0, ballistics: b, peak: peak, labelWidth: labelWidth, figureWidth: figureWidth)
                 MeterRow(name: "R", channel: 1, ballistics: b, peak: peak, labelWidth: labelWidth, figureWidth: figureWidth)
                 MeterScale()

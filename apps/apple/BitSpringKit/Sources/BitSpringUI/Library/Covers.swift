@@ -71,6 +71,33 @@ public final class CoverCache: @unchecked Sendable {
         // Scrolled away while the core looked: no decoding for nobody.
         guard !Task.isCancelled else { return nil }
         guard let image = Self.decode(path, pixels: pixels) else { return nil }
+        return keep(image, id: id, pixels: pixels)
+    }
+
+    /// Service covers share the library's decoded-image cache. Failed downloads can be retried.
+    @concurrent
+    func loadRemote(_ url: URL, pixels: Int, allowDemoFile: Bool = false) async -> CGImage? {
+        let id = Self.remoteKey(url)
+        if let done = cached(id, pixels: pixels) { return done }
+        let image: CGImage?
+        if allowDemoFile, url.isFileURL {
+            image = Self.decode(url.path, pixels: pixels)
+        } else {
+            guard url.scheme?.lowercased() == "https",
+                  let (file, response) = try? await URLSession.shared.download(from: url),
+                  let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  !Task.isCancelled
+            else { return nil }
+            image = Self.decode(file.path, pixels: pixels)
+        }
+        guard !Task.isCancelled, let image else { return nil }
+        return keep(image, id: id, pixels: pixels)
+    }
+
+    static func remoteKey(_ url: URL) -> String { "stream-cover:" + url.absoluteString }
+
+    private func keep(_ image: CGImage, id: String, pixels: Int) -> CGImage {
         images.setObject(Picture(image), forKey: key(id, pixels), cost: image.bytesPerRow * image.height)
         return image
     }

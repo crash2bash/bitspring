@@ -1,8 +1,5 @@
 import BitSpringModel
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
 
 /// How the equalizer is laid out in the space its tab is given, never by device or orientation
 /// (the web UI's phone layout is a width up to 700 or a height up to 500):
@@ -44,6 +41,8 @@ struct EqualizerScreen: View {
     @Environment(\.layoutDirection) private var direction
     @State private var size = CGSize.zero
     @State private var split: CGFloat?
+    @State private var bandsExpanded = false
+    @State private var bandKeys = BandKeys()
 
     var body: some View {
         let eq = model.eq
@@ -62,9 +61,9 @@ struct EqualizerScreen: View {
                 }
             } else {
                 switch arrangement {
-                case .narrow: NarrowEqualizer(width: size.width)
-                case .side: SideEqualizer(size: size)
-                case .wide: WideEqualizer(size: size, split: split)
+                case .narrow: NarrowEqualizer(width: size.width, bandsExpanded: $bandsExpanded)
+                case .side: SideEqualizer(size: size, bandsExpanded: $bandsExpanded)
+                case .wide: WideEqualizer(size: size, split: split, bandsExpanded: $bandsExpanded)
                 }
             }
         }
@@ -75,6 +74,7 @@ struct EqualizerScreen: View {
         .onGeometry({ [direction] geo in
             Midline.split(geo, direction: direction, least: MidlineColumns.narrowest + 16)
         }) { split = $0 }
+        .environment(\.equalizerBandKeys, bandKeys)
         .safeAreaInset(edge: .bottom, spacing: 0) { EqMessages() }
         .task { await eq.open().value }
         // Another output picked, or the state changed: its own preset.
@@ -86,149 +86,93 @@ struct EqualizerScreen: View {
             model.eqPick = nil
         }
         .modifier(EqSheets())
-        #if os(macOS)
-        .background(EqUndoKeys(eq: eq))
-        #endif
     }
 }
 
-#if os(macOS)
-/// ⌘Z and ⇧⌘Z anywhere on the Equalizer screen (Equalizer.svelte's window keys), not only on
-/// the focused curve; never while typing (a field has its own undo) or while a sheet is up.
-private struct EqUndoKeys: NSViewRepresentable {
-    let eq: EqStore
-
-    final class Coordinator {
-        var monitor: Any?
-        deinit {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NSView {
-        let eq = eq
-        let view = NSView()
-        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak view] event in
-            let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
-            guard mods == .command || mods == [.command, .shift],
-                  event.charactersIgnoringModifiers?.lowercased() == "z" || event.keyCode == 6,
-                  let window = view?.window, event.window === window, window.attachedSheet == nil,
-                  !(window.firstResponder is NSTextView)
-            else { return event }
-            MainActor.assumeIsolated {
-                if mods.contains(.shift) { eq.redo() } else { eq.undo() }
-            }
-            return nil
-        }
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {}
-}
-#endif
-
-/// An upright phone, the folded Duo: one page that scrolls.
+/// One column, with the instrument before the presets and accessories.
 private struct NarrowEqualizer: View {
     let width: CGFloat
+    @Binding var bandsExpanded: Bool
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let eq = model.eq
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    PresetsHead()
-                        .padding(.horizontal, 16)
-                    PresetStrip()
+                VStack(alignment: .leading, spacing: 14) {
                     if eq.draft != nil {
-                        Group {
-                            EditorHead()
-                            EditorModes()
-                        }
-                        .padding(.horizontal, 16)
-                        EqCurve(height: EqArrangement.curveHeight(width: width - 24, wide: false))
-                            .padding(.horizontal, 12)
-                        Group {
-                            EditorStrip()
-                            BandList().id("bands")
-                            IrSection().id("ir")
-                        }
-                        .padding(.horizontal, 16)
+                        EditorHead()
+                        EditorModes()
+                        CurveInstrument(height: EqArrangement.curveHeight(width: width - 40, wide: false))
+                        SelectedBandPanel()
+                        EditorStrip()
+                        BandDisclosure(expanded: $bandsExpanded).id("bands")
                     }
+                    PresetColumn()
                 }
-                .padding(.vertical, 8)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
-            .modifier(BandRowInView(proxy: proxy))
-            // A part to start at (`-scrollTo bands|ir` with no sheet: screenshots).
             .task(id: eq.draft != nil) {
                 guard eq.draft != nil, model.sheet == nil, let part = model.sheetScroll else { return }
-                try? await Task.sleep(for: .milliseconds(500))
-                proxy.scrollTo(part, anchor: .top)
-                model.sheetScroll = nil
+                if part == "bands" { bandsExpanded = true }
+                do {
+                    try await Task.sleep(for: .milliseconds(500))
+                    proxy.scrollTo(part, anchor: .top)
+                    model.sheetScroll = nil
+                } catch {}
             }
         }
     }
 }
 
-/// A phone on its side: the curve on the leading side, as tall as the space; the rest scrolls
-/// beside it.
+/// A phone on its side: the instrument holds still while its controls scroll beside it.
 private struct SideEqualizer: View {
     let size: CGSize
+    @Binding var bandsExpanded: Bool
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let eq = model.eq
-        // The playing track over the tab bar takes no room from the screen's safe area: the
-        // curve stops above it.
         let overBar: CGFloat = MiniPlayerAccessory.inTabBar && model.store.now != nil ? 60 : 0
-        let height = max(150, size.height - 16 - overBar)
+        let height = max(130, size.height - 30 - overBar)
         let curveWidth = min(size.width * 0.55, height * 2.2)
         HStack(alignment: .top, spacing: 16) {
-            // (In a scroll view of its own, should the bars over the screen's bottom still cover
-            // its foot. Its dots hold still under a finger.)
             ScrollView {
                 if eq.draft != nil {
-                    EqCurve(height: height)
+                    CurveInstrument(height: height)
                         .padding(.vertical, 8)
                 }
             }
             .scrollIndicators(.hidden)
             .frame(width: curveWidth)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        PresetsHead()
-                        PresetStrip(inset: 0)
-                        if eq.draft != nil {
-                            EditorHead()
-                            EditorModes()
-                            EditorStrip()
-                            BandList()
-                            IrSection()
-                        }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if eq.draft != nil {
+                        EditorHead()
+                        EditorModes()
+                        SelectedBandPanel()
+                        EditorStrip()
+                        BandDisclosure(expanded: $bandsExpanded)
                     }
-                    .padding(.vertical, 8)
-                    .frame(minWidth: 0, maxWidth: .infinity)
+                    PresetColumn()
                 }
-                .scrollDismissesKeyboard(.interactively)
-                .modifier(BandRowInView(proxy: proxy))
+                .padding(.vertical, 8)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .padding(.horizontal, 16)
     }
 }
 
-/// The unfolded Duo, a Mac window: the curve and the bands on the leading side; the presets,
-/// the headphones and the convolution on the other, the gutter on the window's midline on the
-/// iPhone.
+/// The open Duo: the editor and the preset column sit on either side of the fold.
 private struct WideEqualizer: View {
     let size: CGSize
     let split: CGFloat?
+    @Binding var bandsExpanded: Bool
     @Environment(AppModel.self) private var model
 
     static let editorWidest: CGFloat = 720
@@ -240,31 +184,25 @@ private struct WideEqualizer: View {
             ?? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
         let editorWidth = split.map { max(0, min($0 - 32, Self.editorWidest)) } ?? min(max(size.width - Self.presetsWidest - 64, 300), Self.editorWidest)
         layout {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if eq.draft != nil {
-                            EditorHead(inline: true)
-                            EditorModes()
-                            EqCurve(height: EqArrangement.curveHeight(width: editorWidth, wide: true))
-                            EditorStrip()
-                            BandList()
-                        }
-                    }
-                    .padding(.vertical, 8)
-                    .frame(minWidth: 0, maxWidth: .infinity)
-                }
-                .modifier(BandRowInView(proxy: proxy))
-            }
-            .frame(minWidth: 0, maxWidth: split == nil ? Self.editorWidest : .infinity)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    PresetsHead()
-                    PresetList()
-                    IrSection()
+                    if eq.draft != nil {
+                        EditorHead()
+                        EditorModes()
+                        CurveInstrument(height: EqArrangement.curveHeight(width: editorWidth - 16, wide: true))
+                        SelectedBandPanel()
+                        EditorStrip()
+                        BandDisclosure(expanded: $bandsExpanded)
+                    }
                 }
                 .padding(.vertical, 8)
                 .frame(minWidth: 0, maxWidth: .infinity)
+            }
+            .frame(minWidth: 0, maxWidth: split == nil ? Self.editorWidest : .infinity)
+            ScrollView {
+                PresetColumn()
+                    .padding(.vertical, 8)
+                    .frame(minWidth: 0, maxWidth: .infinity)
             }
             .frame(minWidth: 0, maxWidth: split == nil ? Self.presetsWidest : .infinity)
         }
@@ -272,6 +210,48 @@ private struct WideEqualizer: View {
         .padding(.horizontal, split == nil ? 20 : 0)
         .frame(maxWidth: split == nil ? Self.editorWidest + Self.presetsWidest + 64 : .infinity)
         .frame(maxWidth: .infinity)
+    }
+}
+
+private struct CurveInstrument: View {
+    let height: CGFloat
+
+    var body: some View {
+        EqCurve(height: height)
+            .padding(8)
+            .glassPane(in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+    }
+}
+
+private struct PresetColumn: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Divider().overlay(Look.rule)
+            PresetsHead()
+            PresetList()
+            Divider().overlay(Look.rule)
+            Text(s.t("dev.headphones"))
+                .font(BrandType.section)
+                .foregroundStyle(Palette.on)
+                .accessibilityAddTraits(.isHeader)
+            Button {
+                model.eq.picking = ""
+            } label: {
+                Label(s.t("eq.importHeadphones"), systemImage: "headphones")
+                    .font(BrandType.label)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .modifier(GlassCapsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Palette.on)
+            Divider().overlay(Look.rule)
+            IrSection().id("ir")
+        }
     }
 }
 

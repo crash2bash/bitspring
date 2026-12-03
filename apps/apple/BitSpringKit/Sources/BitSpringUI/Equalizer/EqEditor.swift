@@ -6,11 +6,8 @@ import SwiftUI
 // preamp, balance and scale, the bands with the selected one's precise editor. System controls
 // in porcelain: brass and violet are the signal's, and in this screen only the curve shows them.
 
-/// The switch for this output, whose EQ it is, the preset's name, and the tools: beside the
-/// name where the column is wide (`inline`), under it elsewhere. (Decided by the caller, never by
-/// measuring: the name is being typed into, and a field rebuilt mid-word loses it.)
+/// The switch for this output, whose EQ it is, the preset name, and its tools.
 struct EditorHead: View {
-    var inline = false
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
@@ -37,11 +34,8 @@ struct EditorHead: View {
                         .accessibilityHidden(true)
                 }
             }
-            let layout = inline ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            layout {
-                PresetName()
-                EditorTools()
-            }
+            PresetName()
+            EditorTools()
         }
     }
 }
@@ -518,27 +512,62 @@ struct NumberField: View {
 
 // MARK: The bands
 
-/// The bands, each in a row: a tap selects one (and opens its precise editor), as a dot on the
-/// curve does. "Add band" after them.
-struct BandList: View {
+/// The currently selected band stays within reach directly under the curve.
+struct SelectedBandPanel: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.strings) private var s
-
-    static func rowId(_ i: Int) -> String { "eq.band.\(i)" }
 
     var body: some View {
         let eq = model.eq
-        let bands = eq.draft?.bands ?? []
+        if let index = eq.selectedBand, let band = eq.draft?.bands[safe: index] {
+            BandRow(index: index, band: band, selected: true, showEditor: true)
+                .padding(6)
+                .id(index)
+        }
+    }
+}
+
+/// The complete band list is available below the selected band.
+struct BandDisclosure: View {
+    @Binding var expanded: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            BandList()
+                .padding(.top, 7)
+        } label: {
+            Text(s.tn("eq.bandsCount", Double(model.eq.draft?.bands.count ?? 0)))
+                .font(BrandType.section)
+                .foregroundStyle(Palette.on)
+                .frame(minHeight: 44)
+        }
+        .tint(Palette.on)
+    }
+}
+
+private struct BandList: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+    @Environment(\.equalizerBandKeys) private var sharedKeys
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var localKeys = BandKeys()
+
+    var body: some View {
+        let eq = model.eq
+        let draft = eq.draft ?? EqPreset()
         let selected = eq.selectedBand
+        let keys = sharedKeys ?? localKeys
         VStack(alignment: .leading, spacing: 4) {
-            if bands.isEmpty {
+            if draft.bands.isEmpty {
                 HelpText(s.t(model.platform == .mac ? "eq.noBands" : "native.eqNoBandsTouch"))
                     .padding(.vertical, 6)
             }
-            // A band is its place in the preset (the web's rows are keyed by index too).
-            ForEach(bands.indices, id: \.self) { i in
-                BandRow(index: i, band: bands[i], selected: selected == i)
-                    .id(BandList.rowId(i))
+            ForEach(keys.of(draft, id: eq.editId), id: \.key) { _, i in
+                BandRow(index: i, band: draft.bands[i], selected: selected == i, showEditor: false)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(Look.rule).frame(height: 1).allowsHitTesting(false)
+                    }
             }
             Button {
                 eq.addBand()
@@ -546,7 +575,7 @@ struct BandList: View {
                 Label(s.t("eq.addBand"), systemImage: "plus")
                     .font(BrandType.labelLarge)
                     .padding(.horizontal, 14)
-                    .frame(minHeight: 40)
+                    .frame(minHeight: 44)
                     .overlay(Capsule().strokeBorder(Palette.outline, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
                     .contentShape(Capsule())
             }
@@ -554,27 +583,7 @@ struct BandList: View {
             .foregroundStyle(Palette.on)
             .padding(.top, 6)
         }
-    }
-}
-
-/// The selected band's row brought into view, as little as it takes (Equalizer.svelte's
-/// `scrollIntoView({ block: "nearest" })`), once no dot is held: on the scroll view the rows are
-/// in, inside the reader `proxy` is of.
-struct BandRowInView: ViewModifier {
-    let proxy: ScrollViewProxy
-    @Environment(AppModel.self) private var model
-
-    private struct Want: Equatable {
-        let band: Int?
-        let held: Bool
-    }
-
-    func body(content: Content) -> some View {
-        let eq = model.eq
-        content.onChange(of: Want(band: eq.selectedBand, held: eq.dotHeld)) { _, want in
-            guard let band = want.band, !want.held else { return }
-            withAnimation(Motion.content) { proxy.scrollTo(BandList.rowId(band)) }
-        }
+        .animation(Motion.moving(Motion.control, reduceMotion), value: draft.bands.count)
     }
 }
 
@@ -583,10 +592,9 @@ private struct BandRow: View {
     let index: Int
     let band: EqBand
     let selected: Bool
+    let showEditor: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
-    @Environment(\.dynamicTypeSize) private var typeSize
-
     var body: some View {
         let eq = model.eq
         VStack(alignment: .leading, spacing: 10) {
@@ -597,7 +605,7 @@ private struct BandRow: View {
                     Image(systemName: band.enabled ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 20))
                         .foregroundStyle(band.enabled ? Palette.on : Palette.mist)
-                        .frame(width: 32, height: 40)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -617,9 +625,8 @@ private struct BandRow: View {
                 .accessibilityLabel(s.bandLabel(band, index))
                 .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
             }
-            if selected {
+            if selected, showEditor {
                 BandEditor(index: index, band: band)
-                    .padding(.leading, typeSize.isAccessibilitySize ? 0 : 42)
                     .padding(.bottom, 6)
             }
         }
@@ -650,7 +657,7 @@ private struct BandRow: View {
         .font(BrandType.figures)
         .foregroundStyle(Palette.mist)
         .lineLimit(1)
-        .frame(minHeight: 40)
+        .frame(minHeight: 44)
     }
 }
 
@@ -659,6 +666,7 @@ private struct BandRow: View {
 private struct BandEditor: View {
     let index: Int
     let band: EqBand
+    @Environment(\.equalizerBandKeys) private var keys
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
@@ -713,7 +721,9 @@ private struct BandEditor: View {
                     eq.patchBand(index) { $0.q = EqMath.steppedQ($0.q, up: up) }
                 }
             }
-            Button(role: .destructive) { eq.removeBand(index) } label: {
+            Button(role: .destructive) {
+                if let keys { keys.remove(index, from: eq) } else { eq.removeBand(index) }
+            } label: {
                 Label(s.t("eq.removeBand", ["n": s.num(index + 1)]), systemImage: "minus.circle")
                     .font(BrandType.label)
                     .frame(minHeight: 36)

@@ -471,18 +471,21 @@ struct PopFrame<Content: View>: View {
     let width: CGFloat
     var tallest: CGFloat = 640
     @ViewBuilder let content: Content
-    @State private var height: CGFloat = 0
-
     var body: some View {
-        ScrollView {
-            content
-                .padding(EdgeInsets(top: 16, leading: 18, bottom: 18, trailing: 18))
-                .frame(width: width, alignment: .leading)
-                .onGeometry({ $0.size.height }) { height = $0 }
+        ViewThatFits(in: .vertical) {
+            padded.fixedSize(horizontal: false, vertical: true)
+            ScrollView { padded }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: tallest)
         }
-        .scrollIndicators(height > tallest ? .automatic : .never)
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: width, height: height > 0 ? min(height, tallest) : nil)
+        .frame(width: width)
+        .frame(maxHeight: tallest, alignment: .top)
+    }
+
+    private var padded: some View {
+        content
+            .padding(EdgeInsets(top: 16, leading: 18, bottom: 18, trailing: 18))
+            .frame(width: width, alignment: .leading)
     }
 }
 
