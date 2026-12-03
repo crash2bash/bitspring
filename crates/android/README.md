@@ -65,8 +65,10 @@ which the Tauri app turned into `None`, as `null` does here.) `App.kt`'s `system
   `invoke` from inside it and wait. An exception thrown there is logged to logcat and cleared:
   it does not reach the Rust thread. Each Rust thread is attached to the VM on its first event
   and stays attached.
-- No Rust panic crosses JNI: the command layer catches its own, the glue runs under
-  `catch_unwind` and reports a panic as a `CoreException`.
+- No Rust panic crosses JNI: the glue runs under `catch_unwind` and reports a panic of its
+  own as a `CoreException`. A command that panics is caught in the command layer, which logs
+  it and ends the process (the crash report is already written): a lock it held would stay
+  poisoned and every later command would fail.
 
 ## ProGuard / R8
 

@@ -2,7 +2,9 @@
 //!
 //! Nothing here may unwind into Java: every entry point runs its work under `catch_unwind`
 //! and turns whatever went wrong into a `CoreException` (a Rust panic crossing JNI would abort
-//! the process). The command layer catches its own panics too; this is for the glue's.
+//! the process). This is for the glue's own panics: a command that panics is caught in the
+//! command layer (`native::invoke`), which then ends the process on purpose, because a lock the
+//! command held would stay poisoned.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
