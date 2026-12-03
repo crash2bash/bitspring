@@ -12,8 +12,10 @@ core); the two are kept side by side, type for type.
     `MarksStore` (hearts and stars), `PlaylistStore` (playlists, smart rules, the picker that
     adds to one, import and export), `LyricsStore` and `LyricsTiming`, `TagEditor` (the tag
     editor's fields and save), `AlbumChecks` (the quality and rip checks' findings), `AbxStore`
-    (the blind test), `UiSettings`
-    (`ui-settings.json`, the web UI's keys), `Strings` (the shared translations), `Readout`
+    (the blind test), `StreamingStore` (Qobuz and TIDAL as Streaming.svelte has them, and
+    `SignInRule`, the sign-in page's rule; no screens yet), `UiSettings`
+    (`ui-settings.json`, the web UI's keys), `WebSettingsImport` (the Tauri app's settings,
+    once), `Strings` (the shared translations), `Readout`
     (the signal card in words), `FakeBackend` and `FakeLibrary` (a stand-in core with demo
     scenes and a dozen albums; a big made-up library for timing).
   - `BitSpringUI`: the shell, the Player, the Library, the sheets and Settings, shared by both

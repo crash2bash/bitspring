@@ -205,6 +205,9 @@ private let everyKey: [String: String] = [
         #expect(library.view == .tracks && library.albumSort == .year && library.trackSort == .duration && !library.trackAscending)
         #expect(library.hiResOnly && library.favOnly && library.ratingsShown)
         #expect(SettingsStore(api: api, settings: settings).lyricsOnline)
+
+        let streaming = StreamingStore(api: api, settings: settings, player: player)
+        #expect(streaming.service == "tidal" && streaming.tab == .playlists)
     }
 
     @Test func theTauriOriginIsPickedAmongOthers() throws {

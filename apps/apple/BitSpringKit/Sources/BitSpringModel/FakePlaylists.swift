@@ -84,10 +84,11 @@ struct FakePlaylists: Sendable {
         stored.map { summary($0, library, marks) }.sorted { $0.updated > $1.updated }
     }
 
-    func detail(_ id: String, _ library: FakeLibrary, _ marks: Marks) throws -> PlaylistDetail {
+    func detail(_ id: String, _ library: FakeLibrary, _ marks: Marks, streaming: Bool = false) throws -> PlaylistDetail {
         guard let p = stored.first(where: { $0.id == id }) else { throw Self.error("playlistNotFound") }
         let known = Set(library.tracks.map(\.path))
-        let entries = resolved(p, library, marks).map { DetailEntry($0, available: $0.uri.map { known.contains($0) } ?? false) }
+        // (A service's track plays where the build has the services: the Mac's, as playlists.rs.)
+        let entries = resolved(p, library, marks).map { e in DetailEntry(e, available: e.uri.map { serviceOf($0) != nil ? streaming : known.contains($0) } ?? false) }
         return PlaylistDetail(id: p.id, name: p.name, entries: entries, smart: p.smart)
     }
 

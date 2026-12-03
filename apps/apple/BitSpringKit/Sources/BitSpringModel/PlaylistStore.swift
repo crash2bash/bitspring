@@ -11,6 +11,22 @@ public enum PlaylistNote: Sendable, Hashable {
     case savedFiles(String)
 }
 
+/// What "Find missing on {service}" found (Playlists.svelte's note after `findMissing`): worded
+/// by the screen, `pl.foundOn` (so many of the missing entries, on that service) or
+/// `pl.foundNone` (none).
+public struct FoundOnService: Sendable, Hashable {
+    public var service: String
+    public var found: Int
+    /// How many entries were missing before.
+    public var missing: Int
+
+    public init(service: String, found: Int, missing: Int) {
+        self.service = service
+        self.found = found
+        self.missing = missing
+    }
+}
+
 /// The short line the picker leaves behind for a moment (picker.svelte.ts's `say`).
 public enum PlaylistSaid: Sendable, Hashable {
     case added(String)
@@ -121,6 +137,7 @@ public final class PlaylistStore {
             guard openId != oldValue else { return }
             renaming = false
             editing = false
+            foundOn = nil
             undo = nil
             confirmDelete = false
             if detail?.id != openId { detail = nil }
@@ -134,6 +151,8 @@ public final class PlaylistStore {
     /// The last command's failure.
     public var error: EngineError?
     public var note: PlaylistNote?
+    /// What the last "Find missing on {service}" found, until hidden or another playlist opens.
+    public var foundOn: FoundOnService?
     /// What the last import found.
     public var report: [Imported]?
     /// Something to say over the page: an import's report, a failure, where an export went.
@@ -282,7 +301,7 @@ public final class PlaylistStore {
     }
 
     /// Waits until the playlist open is fetched (tests).
-    func detailSettled() async {
+    public func detailSettled() async {
         await detailTask?.value
         if detail?.id != openId { await fetchDetail() }
     }
@@ -546,6 +565,28 @@ public final class PlaylistStore {
             error = nil
         } catch {
             self.error = engineError(error)
+        }
+    }
+
+    /// "Find missing on {service}" (Playlists.svelte's `findMissing`): the open playlist's
+    /// entries that can't play looked up on a streaming service signed in to, those found put in
+    /// their place; then the page again.
+    @discardableResult
+    public func findMissing(on service: String) -> Task<Void, Never> {
+        guard let detail, !busy else { return Task {} }
+        let missing = detail.entries.filter { !$0.available }.count
+        busy = true
+        let id = detail.id
+        return Task {
+            defer { busy = false }
+            do {
+                let n = try await api.streamingFindMissing(playlist: id, service: service)
+                foundOn = FoundOnService(service: service, found: n, missing: missing)
+                error = nil
+                await refresh()
+            } catch {
+                self.error = engineError(error)
+            }
         }
     }
 

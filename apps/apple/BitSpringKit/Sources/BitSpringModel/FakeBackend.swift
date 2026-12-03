@@ -113,6 +113,40 @@ public enum DemoScene: String, CaseIterable, Sendable {
     /// Two files of the same music (the Mac's "Blind test against another file").
     case abxFiles = "abxfiles"
 
+    /// Streaming (the Mac's): Qobuz and TIDAL signed out.
+    case streaming
+    /// Signed in to Qobuz, a search's albums and tracks.
+    case streamSearch = "streamsearch"
+    /// A Qobuz album open.
+    case streamAlbum = "streamalbum"
+    /// The favourite albums.
+    case streamFavorites = "streamfav"
+    /// The account's playlists.
+    case streamPlaylists = "streamlists"
+    /// A service playlist open (with "Save to my playlists").
+    case streamPlaylist = "streamplaylist"
+    /// A service playlist just saved into the app's playlists.
+    case streamImport = "streamimport"
+    /// Both services signed in, TIDAL picked.
+    case streamTidal = "streamtidal"
+    /// The Qobuz sign-in has expired: the favourites can't be fetched.
+    case streamExpired = "streamexpired"
+    /// TIDAL out of reach: a search fails.
+    case streamOffline = "streamoffline"
+    /// A local playlist with a file gone, "Find missing on Qobuz" pressed.
+    case streamFind = "streamfind"
+    /// A Qobuz track playing (the player and the signal card), the queue of its album.
+    case streamPlaying = "streamplaying"
+    /// "Sign in to Qobuz" pressed: the sign-in window, which the page completes.
+    case signIn = "signin"
+    /// The sign-in window closed by the listener: cancelled.
+    case signInClosed = "signinclosed"
+    /// A sign-in the service finishes by itself (Qobuz's loopback): the window goes.
+    case signInSelf = "signinself"
+
+    /// The streaming scenes (the Mac's; on the iPhone the stand-in, as the core, has no services).
+    public static let streamScenes: [DemoScene] = [.streaming, .streamSearch, .streamAlbum, .streamFavorites, .streamPlaylists, .streamPlaylist, .streamImport, .streamTidal, .streamExpired, .streamOffline, .signIn, .signInClosed, .signInSelf]
+
     /// The quality check's and the rip check's scenes, in the Library.
     public static let checkScenes: [DemoScene] = [.quality, .qualityGenuine, .qualityUpsampled, .qualityLossy, .qualityUnclear, .checking, .dynamics, .rip, .ripVerified, .ripUnknown, .ripAsk, .ripping, .ripOffline]
     /// The blind test's scenes, over the player.
@@ -131,6 +165,12 @@ public enum DemoScene: String, CaseIterable, Sendable {
         if self == .dynamics { return ["screen": .string("library"), "lib.view": .string("tracks"), "lib.trackSort": .string("dr"), "lib.trackAsc": .bool(false)] }
         if Self.checkScenes.contains(self) { return ["screen": .string("library"), "lib.view": .string("albums")] }
         if Self.abxScenes.contains(self) { return ["screen": .string("player")] }
+        if self == .streamFind { return ["screen": .string("library"), "lib.view": .string("playlists")] }
+        if self == .streamPlaying { return ["screen": .string("player")] }
+        if Self.streamScenes.contains(self) {
+            let tab = [.streamFavorites, .streamExpired].contains(self) ? "favorites" : [.streamPlaylists, .streamPlaylist, .streamImport].contains(self) ? "playlists" : "search"
+            return ["screen": .string("streaming"), "stream.tab": .string(tab), "stream.service": .string([.streamTidal, .streamOffline].contains(self) ? "tidal" : "qobuz")]
+        }
         var dsp = DspSettings()
         switch self {
         case .upsampled:
@@ -227,6 +267,10 @@ public final class FakeBackend: Backend {
         var quick = false
         /// Commands that fail, as the core's can (tests).
         var refused: Set<String> = []
+        /// Qobuz and TIDAL (the Mac's).
+        var streaming: FakeStreaming
+        /// A sign-in waiting for its page's answer.
+        var loginWaiting: CheckedContinuation<String?, Never>?
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -313,12 +357,15 @@ public final class FakeBackend: Backend {
         }
         Self.reshelve(&shelf)
 
-        var s = State(queue: paths, shelf: shelf)
+        var s = State(queue: paths, shelf: shelf, streaming: FakeStreaming(scene: scene))
         let start: Int
         switch scene {
         case .bitPerfect, .error, .scanning, .crash, .remote, .headphones, .eq, .eqProfile, .eqBypass, .eqEdit, .eqPick, .eqImport,
              .playlists, .smartEdit, .pick, .lyrics, .tags, .tagsOne, .quality, .qualityGenuine, .qualityUpsampled, .qualityLossy,
-             .qualityUnclear, .checking, .dynamics, .rip, .ripVerified, .ripUnknown, .ripAsk, .ripping, .ripOffline: start = 0
+             .qualityUnclear, .checking, .dynamics, .rip, .ripVerified, .ripUnknown, .ripAsk, .ripping, .ripOffline,
+             .streaming, .streamSearch, .streamAlbum, .streamFavorites, .streamPlaylists, .streamPlaylist, .streamImport, .streamTidal,
+             .streamExpired, .streamOffline, .streamFind, .signIn, .signInClosed, .signInSelf: start = 0
+        case .streamPlaying: start = 1
         case .processed, .upsampled, .dsdOut, .levelling, .convolution, .lyricsPlain, .abx, .abxFilters, .abxResult, .abxPreparing,
              .abxSame, .abxFiles: start = 1
         case .lossy, .advance, .lyricsNone, .lyricsOffline: start = 2
@@ -343,11 +390,17 @@ public final class FakeBackend: Backend {
             s.rev = 2
             s.advanceError = AdvanceError(name: "III. Scherzo", error: EngineError(code: "formatRefused"))
         }
-        sampleQueue = idle ? [] : paths
+        // A Qobuz album's tracks in the queue, the second playing (the Mac's).
+        let streamQueue = scene == .streamPlaying && platform == .mac ? s.streaming.albumTracks["0060254711"] ?? [] : []
+        sampleQueue = idle ? [] : streamQueue.isEmpty ? paths : streamQueue.map(\.uri)
         startIndex = idle ? -1 : start
         if idle { s.queue = [] }
+        if !streamQueue.isEmpty {
+            s.queue = sampleQueue
+            s.position = 128
+        }
         if !idle && scene != .advance {
-            s.now = Self.nowPlaying(tracks[start], device: outputs[0], rev: s.rev)
+            s.now = Self.nowPlaying(streamQueue.isEmpty ? tracks[start] : Self.streamTrack(streamQueue[start], tracks[0].signal), device: outputs[0], rev: s.rev, cover: streamQueue.isEmpty ? Self.coverDataURL : streamQueue[start].cover)
         }
         // The upsampled and DSD scenes play the album's 44.1 kHz FLAC as it is, before the screens
         // send its processing (the Adagio's own upsampling and EQ are the `processed` scene's).
@@ -461,6 +514,23 @@ public final class FakeBackend: Backend {
 
     public func invoke(_ command: String, argsJSON: String) async throws -> Data {
         let args = (try? JSONDecoder().decode([String: JSONValue].self, from: Data(argsJSON.utf8))) ?? [:]
+        if command == "streaming_login" { return try JSONEncoder().encode(try await login(args)) }
+        if command == "streaming_login_result" {
+            let url: String? = if case .string(let u) = args["url"] { u } else { nil }
+            state.withLock { s in
+                s.loginWaiting?.resume(returning: url)
+                s.loginWaiting = nil
+            }
+            return Data("null".utf8)
+        }
+        if command.hasPrefix("streaming_") {
+            if state.withLock({ $0.refused.contains(command) }) { throw FakeEq.error("other", detail: "\(command) refused") }
+            let mac = platform == .mac
+            return try state.withLock { s in
+                let known = Set(s.shelf.library.tracks.map(\.path))
+                return try s.streaming.answer(command, args, playlists: &s.playlists, known: known, available: mac)
+            }
+        }
         // A blind test's start and stop are counted, as the core counts them: a start that a stop
         // overtook while it was being prepared leaves what plays alone.
         let ticket = command == "abx_start" || command == "abx_stop" ? state.withLock { s -> Int in
@@ -477,6 +547,34 @@ public final class FakeBackend: Backend {
         }
         for name in announced { announce(name) }
         return answer
+    }
+
+    /// `streaming_login`: the sign-in page announced (`streaming-login`), then a wait for its
+    /// answer (`streaming_login_result`), or, where the scene says so, the service finishing by
+    /// itself after a moment. An earlier sign-in still waiting is answered as closed.
+    private func login(_ args: [String: JSONValue]) async throws -> [StreamingAccount] {
+        guard platform == .mac else { throw FakeStreaming.off }
+        guard case .string(let service)? = args["service"], streamingServices.contains(service) else { throw CoreError.other("unknown service") }
+        let (page, mode) = state.withLock { ($0.streaming.loginPage(service), $0.streaming.signIn) }
+        let payload = String(decoding: (try? JSONEncoder().encode(page)) ?? Data(), as: UTF8.self)
+        let url: String? = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
+            state.withLock { s in
+                s.loginWaiting?.resume(returning: nil)
+                s.loginWaiting = done
+            }
+            hub.send(CoreEvent(name: "streaming-login", payloadJSON: payload))
+            if mode == .byItself {
+                Task { [state] in
+                    try? await Task.sleep(for: .seconds(3))
+                    state.withLock { s in
+                        s.loginWaiting?.resume(returning: FakeStreaming.redirect + "?code=loopback")
+                        s.loginWaiting = nil
+                    }
+                }
+            }
+        }
+        guard let url, url.hasPrefix(FakeStreaming.redirect) else { throw CoreError(json: Data(#"{"code":"signInCancelled"}"#.utf8)) }
+        return state.withLock { $0.streaming.finishLogin(service) }
     }
 
     /// The checks take a moment, as the core's do: a quality check a little under a second per
@@ -547,6 +645,7 @@ public final class FakeBackend: Backend {
     /// untouched), else a file of 4 seconds (a file opened in a test), named after itself.
     private func track(_ path: String, _ s: State) -> Track {
         if let t = tracks.first(where: { $0.path == path }) { return t }
+        if let t = s.streaming.track(path) { return Self.streamTrack(t, tracks[0].signal) }
         if let l = s.shelf.all.tracks.first(where: { $0.path == path }) {
             var signal = tracks[0].signal
             signal.sourceRate = l.sampleRate
@@ -565,13 +664,28 @@ public final class FakeBackend: Backend {
         return Track(path: path, title: name, duration: 4, signal: tracks[0].signal)
     }
 
+    /// A service's track as the core plays it: FLAC at its own rate, untouched.
+    private static func streamTrack(_ t: STrack, _ base: Signal) -> Track {
+        var signal = base
+        signal.sourceRate = t.rate ?? 44100
+        signal.sourceBits = t.bits ?? 16
+        signal.deviceRate = Double(t.rate ?? 44100)
+        return Track(path: t.uri, title: t.title, duration: t.duration, signal: signal, artist: t.artist ?? "", album: t.album ?? "", year: t.year)
+    }
+
+    /// The names of the queue's entries of a service (the screens remember them as they queue
+    /// them; the demo's queue starts with them).
+    public var streamLabels: [String: String] {
+        state.withLock { s in Dictionary(s.queue.compactMap { uri in s.streaming.track(uri).map { (uri, $0.title) } }) { a, _ in a } }
+    }
+
     private func start(_ i: Int, at: Double, paused: Bool, _ s: inout State) {
         let t = track(s.queue[i], s)
         s.rev += 1
         s.index = i
         // A library album's own artwork, else the demo album's.
         let id = s.shelf.all.tracks.first { $0.path == t.path }?.albumId
-        let cover = id.map { s.shelf.all.coverFile($0).map { URL(filePath: $0).absoluteString } } ?? Self.coverDataURL
+        let cover = s.streaming.track(t.path).map { $0.cover } ?? id.map { s.shelf.all.coverFile($0).map { URL(filePath: $0).absoluteString } } ?? Self.coverDataURL
         s.now = Self.nowPlaying(t, device: devices[0], rev: s.rev, cover: tracks.contains { $0.path == t.path } ? Self.coverDataURL : cover)
         if let dsp = s.dsp[devices[0].uid] { s.now!.signal = processed(t.signal, dsp) }
         s.now!.signal = Self.withEq(s.now!.signal, s.eq.state, key: devices[0].key)
@@ -668,6 +782,11 @@ public final class FakeBackend: Backend {
             }
             guard s.queue.indices.contains(i) else { throw CoreError.other("not in the queue: \(path)") }
             s.playFiles += 1
+            // A service's track: only while signed in (and on the Mac, the only build with them).
+            if let svc = serviceOf(path) {
+                guard platform == .mac else { throw FakeStreaming.off }
+                guard s.streaming.accounts[svc]?.signedIn == true else { throw FakeStreaming.error("signInNeeded", service: svc) }
+            }
             // A file that isn't audio: the decoder's refusal.
             if path.lowercased().contains("broken") { throw CoreError.other("unsupported feature: core (probe): no suitable format reader found") }
             var at = 0.0
@@ -1228,7 +1347,7 @@ extension FakeBackend {
         case "playlists_list":
             return try json.encode(s.playlists.list(library, marks))
         case "playlist_get":
-            return try json.encode(s.playlists.detail(string("id") ?? "", library, marks))
+            return try json.encode(s.playlists.detail(string("id") ?? "", library, marks, streaming: platform == .mac))
         case "playlist_create":
             let entries = try Self.arg(args, "entries", as: [PlaylistEntry]?.self) ?? []
             let smart = try Self.arg(args, "smart", as: SmartRules?.self)
