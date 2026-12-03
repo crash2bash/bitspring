@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { DEFAULT_LOCALE, LOCALES, localeUrl, type Locale } from "./locales";
 import { releasesHtml } from "./releases";
+import downloads from "../downloads.json";
 
 type Dict = Record<string, string>;
 
@@ -106,6 +107,9 @@ export function renderPage(template: string, locale: Locale, opts: { site: strin
   for (const k of Object.keys(fallback)) if (RUNTIME_KEYS.test(k)) runtime[k] = t(k);
 
   const blocks: Record<string, string> = {
+    ...Object.fromEntries(Object.entries(downloads).map(([key, file]) => [
+      `version-${key}`, ` · <bdi>${escapeHtml(file.version)}</bdi>`,
+    ])),
     alternates: [
       ...LOCALES.map((l) => `<link rel="alternate" hreflang="${l.tag}" href="${abs(opts.site, url(l))}" />`),
       `<link rel="alternate" hreflang="x-default" href="${abs(opts.site, url(DEFAULT_LOCALE))}" />`,

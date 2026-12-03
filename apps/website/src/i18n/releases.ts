@@ -10,6 +10,7 @@ import type { Locale } from "./locales";
 interface Release {
   version: string;
   name: string;
+  platforms?: string[];
   /** ISO time the release was published. */
   date: string;
   url: string;
@@ -74,8 +75,9 @@ export function releasesHtml(locale: Locale, t: (key: string) => string): string
 
   const release = (r: Release) => {
     const oldName = r.name.startsWith("Hifi ") ? `<span class="rel-was">${escapeHtml(t("releases.as_hifi"))}</span>` : "";
+    const platforms = r.platforms?.length ? `<bdi class="rel-platforms">${r.platforms.map(escapeHtml).join(" · ")}</bdi>` : "";
     return `<li class="rel" id="v${r.version}">
-            <h3 class="rel-version"><a href="#v${r.version}">${r.version}</a>${oldName}</h3>
+            <h3 class="rel-version"><a href="#v${r.version}">${r.version}</a>${platforms}${oldName}</h3>
             <div class="rel-notes" lang="en" dir="ltr">${notesHtml(r.notes)}</div>
             <a class="rel-files" href="${escapeHtml(r.url)}" rel="noopener">${escapeHtml(t("releases.files"))}</a>
           </li>`;
