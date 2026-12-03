@@ -4,6 +4,10 @@ import android.os.SystemClock
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.horizontalDrag
@@ -36,6 +40,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -99,9 +108,25 @@ fun SeekBar(
     val label = s.t("display.scrub")
     val glass = tokens.look == Look.Glass
 
+    val interaction = remember { MutableInteractionSource() }
+    val canSeek = enabled && duration > 0
     Column(modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.5f)) {
         Canvas(
             Modifier.fillMaxWidth().height(if (glass) 22.dp else 28.dp)
+                // The D-pad (a TV remote): left and right move by [KEY_STEP_S] as the bar is
+                // drawn (mirrored right to left), up and down leave it.
+                .onKeyEvent { e ->
+                    if (!canSeek || e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    val dir = when (e.key) {
+                        Key.DirectionRight -> 1
+                        Key.DirectionLeft -> -1
+                        else -> return@onKeyEvent false
+                    } * (if (rtl) -1 else 1)
+                    onSeek((position(SystemClock.uptimeMillis()) + dir * KEY_STEP_S).coerceIn(0.0, duration))
+                    true
+                }
+                .indication(interaction, LocalIndication.current)
+                .focusable(canSeek, interaction)
                 .semantics {
                     contentDescription = label
                     progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
@@ -137,6 +162,9 @@ fun SeekBar(
         }
     }
 }
+
+/** How far a D-pad press moves the place, in seconds. */
+private const val KEY_STEP_S = 10.0
 
 /** Material: the played part waves, a bar marks the place, then the rest of the track and its end. */
 private fun DrawScope.drawWavyTrack(f: Float, phase: Float, amplitude: Float, played: Color, track: Color, stop: Color) {

@@ -2,6 +2,7 @@ package dev.local.hifi.ui.theme
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
@@ -114,6 +115,8 @@ fun BitSpringTheme(look: Look, signal: SignalState, content: @Composable () -> U
         CompositionLocalProvider(
             LocalTokens provides tokens,
             LocalLive provides LiveColors(live, text, onLive),
+            // A ring around what the D-pad or a keyboard has (see FocusRing).
+            LocalIndication provides focusRing(tokens.colors.on),
             content = content,
         )
     }
