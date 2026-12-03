@@ -7,7 +7,13 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.CacheDrawModifierNode
+import androidx.compose.ui.draw.CacheDrawScope
+import androidx.compose.ui.draw.DrawResult
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.node.DelegatingNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.unit.DpOffset
@@ -122,36 +128,65 @@ fun Modifier.glass(shape: Shape, tint: GlassTint = GlassTint.Clear, lift: Boolea
  * light along the bottom (CSS: a border plus two inset shadows). One gradient stroke per pane,
  * drawn as a rounded rectangle where the shape is one: path strokes on every pane cost the GPU
  * a few milliseconds a frame.
+ *
+ * A modifier node of its own (not `drawWithCache` with a lambda made at each call): an element
+ * that compares equal as long as its shape and colours do, so a pane composed again with the
+ * same rim keeps its drawing, and its layer (with the blur under it) isn't drawn again for it.
  */
 fun Modifier.glassEdge(shape: Shape, tint: GlassTint = GlassTint.Clear, edge: Color = Edge, highlight: Color = Highlight): Modifier =
-    drawWithCache {
-        val h = size.height
-        val side = if (tint == GlassTint.Lit) Color.Transparent else edge
-        val top = if (tint == GlassTint.Lit) Color.White.copy(alpha = 0.55f) else highlight
-        val rim = Brush.verticalGradient(
-            0f to top,
-            minOf(0.5f, 10.dp.toPx() / h) to side,
-            maxOf(0.5f, 1f - 6.dp.toPx() / h) to side,
-            1f to lerp(side, Color.White, 0.10f).copy(alpha = side.alpha + 0.07f),
-        )
-        val width = 1.dp.toPx()
-        val outline = shape.createOutline(size, layoutDirection, this)
-        val path = if (outline is Outline.Rounded && !outline.roundRect.isSimple) Path().apply { addOutline(outline) } else null
-        val r = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius ?: CornerRadius.Zero
-        onDrawWithContent {
-            drawContent()
-            when {
-                path != null -> drawPath(path, rim, style = Stroke(width))
-                else -> drawRoundRect(
-                    rim, Offset(width / 2, width / 2), Size(size.width - width, size.height - width),
-                    CornerRadius(maxOf(0f, r.x - width / 2), maxOf(0f, r.y - width / 2)), style = Stroke(width),
-                )
-            }
-        }
-    }
+    this then GlassEdgeElement(shape, tint, edge, highlight)
 
 /** The well's edge: shade along its top inside (recessed), light along its bottom outside. */
-private fun Modifier.wellEdge(shape: Shape): Modifier = drawWithCache {
+private fun Modifier.wellEdge(shape: Shape): Modifier = this then GlassEdgeElement(shape, GlassTint.Well, Color.Unspecified, Color.Unspecified)
+
+private data class GlassEdgeElement(val shape: Shape, val tint: GlassTint, val edge: Color, val highlight: Color) : ModifierNodeElement<GlassEdgeNode>() {
+    override fun create() = GlassEdgeNode(this)
+
+    override fun update(node: GlassEdgeNode) = node.update(this)
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "glassEdge"
+        properties["tint"] = tint
+    }
+}
+
+private class GlassEdgeNode(private var rim: GlassEdgeElement) : DelegatingNode() {
+    private val cache = delegate(CacheDrawModifierNode { if (rim.tint == GlassTint.Well) wellRim(rim.shape) else glassRim(rim) })
+
+    fun update(next: GlassEdgeElement) {
+        if (next == rim) return
+        rim = next
+        cache.invalidateDrawCache()
+    }
+}
+
+private fun CacheDrawScope.glassRim(e: GlassEdgeElement): DrawResult {
+    val h = size.height
+    val side = if (e.tint == GlassTint.Lit) Color.Transparent else e.edge
+    val top = if (e.tint == GlassTint.Lit) Color.White.copy(alpha = 0.55f) else e.highlight
+    val rim = Brush.verticalGradient(
+        0f to top,
+        minOf(0.5f, 10.dp.toPx() / h) to side,
+        maxOf(0.5f, 1f - 6.dp.toPx() / h) to side,
+        1f to lerp(side, Color.White, 0.10f).copy(alpha = side.alpha + 0.07f),
+    )
+    val width = 1.dp.toPx()
+    val outline = e.shape.createOutline(size, layoutDirection, this)
+    val path = if (outline is Outline.Rounded && !outline.roundRect.isSimple) Path().apply { addOutline(outline) } else null
+    val r = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius ?: CornerRadius.Zero
+    return onDrawWithContent {
+        drawContent()
+        when {
+            path != null -> drawPath(path, rim, style = Stroke(width))
+            else -> drawRoundRect(
+                rim, Offset(width / 2, width / 2), Size(size.width - width, size.height - width),
+                CornerRadius(maxOf(0f, r.x - width / 2), maxOf(0f, r.y - width / 2)), style = Stroke(width),
+            )
+        }
+    }
+}
+
+private fun CacheDrawScope.wellRim(shape: Shape): DrawResult {
     val h = size.height
     val rim = Brush.verticalGradient(
         0f to Color.Black.copy(alpha = 0.6f),
@@ -161,7 +196,7 @@ private fun Modifier.wellEdge(shape: Shape): Modifier = drawWithCache {
     )
     val width = 1.5.dp.toPx()
     val r = ((shape.createOutline(size, layoutDirection, this) as? Outline.Rounded)?.roundRect?.topLeftCornerRadius) ?: CornerRadius.Zero
-    onDrawWithContent {
+    return onDrawWithContent {
         drawContent()
         drawRoundRect(rim, Offset(width / 2, width / 2), Size(size.width - width, size.height - width), CornerRadius(r.x - width / 2, r.y - width / 2), style = Stroke(width))
     }
