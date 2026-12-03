@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.player
 
+import dev.local.hifi.ui.components.CountCompositions
 import android.os.SystemClock
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -80,6 +81,7 @@ fun SeekBar(
     onSeek: (Double) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    CountCompositions("SeekBar")
     val tokens = LocalTokens.current
     val c = tokens.colors
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl

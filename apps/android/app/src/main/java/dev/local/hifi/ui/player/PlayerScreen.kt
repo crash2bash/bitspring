@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.player
 
+import dev.local.hifi.ui.components.CountCompositions
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -85,6 +86,7 @@ fun UiSettings.pickFace(f: Face) {
 /** The Player tab: what plays, how it reaches the DAC, and the keys. */
 @Composable
 fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, modifier: Modifier = Modifier, onGoto: (LibraryGoto.Kind) -> Unit = {}) {
+    CountCompositions("PlayerScreen")
     val s = LocalStrings.current
     val now = player.now
     val testing = player.testing
@@ -167,6 +169,7 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
 /** Cover thumbnail, title, "artist · album" and the heart; with nothing playing, what to do. */
 @Composable
 private fun TitleRow(player: PlayerState, onGoto: (LibraryGoto.Kind) -> Unit) {
+    CountCompositions("TitleRow")
     val s = LocalStrings.current
     val t = LocalTokens.current
     val c = t.colors

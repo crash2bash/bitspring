@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.shell
 
+import dev.local.hifi.ui.components.CountCompositions
 import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
@@ -54,6 +55,7 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun MiniPlayer(player: PlayerState, onOpen: () -> Unit, onGoto: (LibraryGoto.Kind) -> Unit, modifier: Modifier = Modifier) {
+    CountCompositions("MiniPlayer")
     val now = player.now ?: return
     val t = LocalTokens.current
     val c = t.colors

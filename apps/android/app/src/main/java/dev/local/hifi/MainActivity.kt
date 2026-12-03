@@ -304,6 +304,10 @@ class MainActivity : ComponentActivity() {
             streaming.pretendLogin(if (v == "-") null else dev.local.hifi.ui.streaming.LoginPage(SIGN_IN_TEST_PAGE, SIGN_IN_TEST_REDIRECT))
         }
         if (x.getString("crashReload") == "true") core.crashes.load()
+        when (x.getString("recomp")) {
+            "reset" -> dev.local.hifi.ui.components.Recompositions.reset()
+            "dump" -> android.util.Log.i(App.TAG, "recompositions: ${dev.local.hifi.ui.components.Recompositions.dump()}")
+        }
         x.getString("importFail")?.toIntOrNull()?.let { n ->
             val note = java.io.File(filesDir, App.FORCE_IMPORT_FAILURE_FILE)
             if (n > 0) note.writeText(n.toString()) else note.delete()
@@ -366,7 +370,8 @@ class MainActivity : ComponentActivity() {
      * (ok|notAllowed|failed: a pretend update to install, with a pretend download that ends as
      * that; "-" takes it away: the real installer is never called), crashReload (true: the
      * crash report read again, after one was planted in the app's folder), importFail (n: the
-     * next n starts' reads of the old web UI's settings time out, as on a slow phone; 0 clears it).
+     * next n starts' reads of the old web UI's settings time out, as on a slow phone; 0 clears it),
+     * recomp (reset|dump: the debug build's counts of the player's compositions, dump to logcat).
      * Streaming (with tab streaming): streamService (qobuz|tidal), streamTab (search|favorites|
      * playlists), streamQuery (typed in the search and searched), signInTest (true: the sign-in
      * screen opens at a local test page that sends itself on to a made-up redirect address, as if

@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.player
 
+import dev.local.hifi.ui.components.CountCompositions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
@@ -76,6 +77,7 @@ fun CoverArt(now: NowPlaying?, modifier: Modifier = Modifier, corner: Dp = 12.dp
  */
 @Composable
 fun CoverFace(now: NowPlaying?, readout: Readout, onOpenSignal: () -> Unit, modifier: Modifier = Modifier, onOpenAlbum: () -> Unit = {}, linked: Boolean = true) {
+    CountCompositions("CoverFace")
     val s = LocalStrings.current
     val glass = LocalTokens.current.look == Look.Glass
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {

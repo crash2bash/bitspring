@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.player
 
+import dev.local.hifi.ui.components.CountCompositions
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -53,6 +54,7 @@ import dev.local.hifi.ui.components.groupLabel
  */
 @Composable
 fun SignalCard(readout: Readout, playing: Boolean, meter: suspend () -> List<Double>, modifier: Modifier = Modifier, notice: (@Composable () -> Unit)? = null) {
+    CountCompositions("SignalCard")
     val tokens = LocalTokens.current
     val glass = tokens.look == Look.Glass
     val shape = RoundedCornerShape(tokens.shapes.card)

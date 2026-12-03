@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.shell
 
+import dev.local.hifi.ui.components.CountCompositions
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -191,6 +192,7 @@ fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, s
 
 @Composable
 private fun Main(player: PlayerState, library: LibraryState, settings: UiSettings, shell: ShellState, checks: AlbumChecks, updates: Updates, crashes: CrashReports) {
+    CountCompositions("Main")
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // The Streaming tab only where the build has the services (never in store builds).
     val streaming = shell.streaming.status?.available == true

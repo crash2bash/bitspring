@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.player
 
+import dev.local.hifi.ui.components.CountCompositions
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -70,6 +71,7 @@ fun Transport(
     onRepeat: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    CountCompositions("Transport")
     val s = LocalStrings.current
     // The keys keep their tape direction in right-to-left languages.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
