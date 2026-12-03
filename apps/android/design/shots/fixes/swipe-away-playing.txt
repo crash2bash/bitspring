@@ -1,0 +1,80 @@
+### playing IV. Finale (0:48, the queue's last track), before the swipe
+09:13:19
+== dumpsys media_session (our sessions)
+    BitSpring dev.local.hifi.native/BitSpring/8 (userId=0)
+      active=true
+      state=PlaybackState {state=PLAYING(3), position=0, buffered position=0, speed=1.0, updated=963224, actions=822, custom actions=[], active item id=-1, error=null}
+      metadata: size=5, description=IV. Finale, Halvorsen Quartet, Strings in Winter
+sessions of the app: 1
+== dumpsys activity services dev.local.hifi.native
+  * ServiceRecord{d171a0d u0 dev.local.hifi.native/dev.local.hifi.PlaybackService c:dev.local.hifi.native}
+    isForeground=true foregroundId=1 types=0x00000002 foregroundNoti=Notification(channel=playback shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE|NO_DISMISS color=0x00000000 category=transport actions=3 vis=PUBLIC)
+    startRequested=true delayedStop=false stopIfKilled=true callStart=true lastStartId=1
+== dumpsys notification (the app's)
+    NotificationRecord(0x0bcc0aa0: pkg=dev.local.hifi.native user=UserHandle{0} id=1 tag=null importance=2 key=0|dev.local.hifi.native|1|null|10208: Notification(channel=playback shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE|NO_DISMISS color=0x00000000 category=transport actions=3 vis=PUBLIC))
+notifications of the app: 1
+== process
+5272
+  *APP* UID 10208 ProcessRecord{9f02308 5272:dev.local.hifi.native/u0a208}
+    curProcState=2 mRepProcState=2 setProcState=2 lastStateTime=-32s105ms
+== foreground services (Active apps)
+  * ServiceRecord{d171a0d u0 dev.local.hifi.native/dev.local.hifi.PlaybackService c:dev.local.hifi.native}
+
+### 4 s after the swipe
+09:13:26
+== dumpsys media_session (our sessions)
+    BitSpring dev.local.hifi.native/BitSpring/8 (userId=0)
+      active=true
+      state=PlaybackState {state=PLAYING(3), position=0, buffered position=0, speed=1.0, updated=963224, actions=822, custom actions=[], active item id=-1, error=null}
+      metadata: size=5, description=IV. Finale, Halvorsen Quartet, Strings in Winter
+sessions of the app: 1
+== dumpsys activity services dev.local.hifi.native
+  * ServiceRecord{d171a0d u0 dev.local.hifi.native/dev.local.hifi.PlaybackService c:dev.local.hifi.native}
+    isForeground=true foregroundId=1 types=0x00000002 foregroundNoti=Notification(channel=playback shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE|NO_DISMISS color=0x00000000 category=transport actions=3 vis=PUBLIC)
+    startRequested=true delayedStop=false stopIfKilled=true callStart=true lastStartId=1
+== dumpsys notification (the app's)
+    NotificationRecord(0x0bcc0aa0: pkg=dev.local.hifi.native user=UserHandle{0} id=1 tag=null importance=2 key=0|dev.local.hifi.native|1|null|10208: Notification(channel=playback shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE|NO_DISMISS color=0x00000000 category=transport actions=3 vis=PUBLIC))
+notifications of the app: 1
+== process
+5272
+  *APP* UID 10208 ProcessRecord{9f02308 5272:dev.local.hifi.native/u0a208}
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-39s371ms
+== foreground services (Active apps)
+  * ServiceRecord{d171a0d u0 dev.local.hifi.native/dev.local.hifi.PlaybackService c:dev.local.hifi.native}
+
+### logcat from the swipe on
+12-03 09:13:22.967  5272  5272 I BitSpring: task removed (playing: true)
+12-03 09:13:22.975  1100  1100 I TopTaskTracker: onTaskRemoved: taskId=311
+12-03 09:13:22.975  1100  1100 I TopTaskTracker: onTaskRemoved: taskId=311
+12-03 09:13:22.997  5272  5272 I BitSpring: task removed while playing: the music goes on
+12-03 09:13:27.231   566  2517 D MediaSessionService: onSessionPlaybackStateChanged: record=dev.local.hifi.native/BitSpring/8 (userId=0) playbackState=PlaybackState {state=PLAYING(3), position=22644, buffered position=0, speed=1.0, updated=986774, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:13:30.361   566   846 D MediaSessionService: onSessionPlaybackStateChanged: record=dev.local.hifi.native/BitSpring/8 (userId=0) playbackState=PlaybackState {state=PLAYING(3), position=24729, buffered position=0, speed=1.0, updated=989904, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:13:33.163   566  1551 D MediaSessionService: onSessionPlaybackStateChanged: record=dev.local.hifi.native/BitSpring/8 (userId=0) playbackState=PlaybackState {state=PLAYING(3), position=26523, buffered position=0, speed=1.0, updated=992706, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:13:36.187   566  1554 D MediaSessionService: onSessionPlaybackStateChanged: record=dev.local.hifi.native/BitSpring/8 (userId=0) playbackState=PlaybackState {state=PLAYING(3), position=28537, buffered position=0, speed=1.0, updated=995730, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:13:39.989   566  1554 D MediaSessionService: onSessionPlaybackStateChanged: record=dev.local.hifi.native/BitSpring/8 (userId=0) playbackState=PlaybackState {state=PLAYING(3), position=31325, buffered position=0, speed=1.0, updated=999532, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:13:42.998   566  1551 D MediaSessionService: onSessionPlaybackStateChanged: record=dev.local.hifi.native/BitSpring/8 (userId=0) playbackState=PlaybackState {state=PLAYING(3), position=33274, buffered position=0, speed=1.0, updated=1002542, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:13:46.820   566  1554 D MediaSessionService: onSessionPlaybackStateChanged: record=dev.local.hifi.native/BitSpring/8 (userId=0) playbackState=PlaybackState {state=PLAYING(3), position=36085, buffered position=0, speed=1.0, updated=1006363, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:13:50.461   566  1551 D MediaSessionService: onSessionPlaybackStateChanged: record=dev.local.hifi.native/BitSpring/8 (userId=0) playbackState=PlaybackState {state=PLAYING(3), position=38692, buffered position=0, speed=1.0, updated=1010004, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:13:53.599   566  2522 D MediaSessionService: onSessionPlaybackStateChanged: record=dev.local.hifi.native/BitSpring/8 (userId=0) playbackState=PlaybackState {state=PLAYING(3), position=40822, buffered position=0, speed=1.0, updated=1013142, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:13:56.898   566  1551 D MediaSessionService: onSessionPlaybackStateChanged: record=dev.local.hifi.native/BitSpring/8 (userId=0) playbackState=PlaybackState {state=PLAYING(3), position=43089, buffered position=0, speed=1.0, updated=1016441, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:13:59.947   566  1551 D MediaSessionService: onSessionPlaybackStateChanged: record=dev.local.hifi.native/BitSpring/8 (userId=0) playbackState=PlaybackState {state=PLAYING(3), position=45129, buffered position=0, speed=1.0, updated=1019490, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:14:03.302   566  2522 D MediaSessionService: onSessionPlaybackStateChanged: record=dev.local.hifi.native/BitSpring/8 (userId=0) playbackState=PlaybackState {state=PLAYING(3), position=47460, buffered position=0, speed=1.0, updated=1022844, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:14:03.955   566  2522 D MediaSessionService: onSessionPlaybackStateChanged: record=dev.local.hifi.native/BitSpring/8 (userId=0) playbackState=PlaybackState {state=PAUSED(2), position=48000, buffered position=0, speed=0.0, updated=1023498, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:14:09.029  5272  5272 I BitSpring: session ended: nothing plays and the app was swiped away
+12-03 09:14:09.041   566  2522 D MediaSessionService: onSessionActiveStateChanged: record=dev.local.hifi.native/BitSpring/8 (userId=0) playbackState=PlaybackState {state=PAUSED(2), position=48000, buffered position=0, speed=0.0, updated=1023498, actions=822, custom actions=[], active item id=-1, error=null}
+12-03 09:14:09.042   566  2522 I MediaSessionStack: removeSession | record: dev.local.hifi.native/BitSpring/8 (userId=0)
+12-03 09:14:09.044   566  2522 D MediaSessionService: destroySessionLocked: record=dev.local.hifi.native/BitSpring/8 (userId=0)
+
+### after the last track ended (the queue ran out)
+09:14:15
+== dumpsys media_session (our sessions)
+sessions of the app: 0
+== dumpsys activity services dev.local.hifi.native
+  (nothing)
+== dumpsys notification (the app's)
+notifications of the app: 0
+== process
+5272
+  *APP* UID 10208 ProcessRecord{9f02308 5272:dev.local.hifi.native/u0a208}
+    curProcState=19 mRepProcState=19 setProcState=19 lastStateTime=-5s954ms
+== foreground services (Active apps)

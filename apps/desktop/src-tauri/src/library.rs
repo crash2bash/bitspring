@@ -372,17 +372,7 @@ impl Library {
             None => (path, false),
         };
         let not_found = || Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()).unwrap();
-        if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit()) {
-            return not_found();
-        }
-        let cached = covers_dir(app).and_then(|d| ["jpg", "png"].iter().map(|e| d.join(format!("{id}.{e}"))).find(|p| p.is_file()));
-        let file = cached.or_else(|| {
-            let g = self.0.lock().unwrap();
-            let album = g.albums.iter().find(|a| a.id == id)?;
-            album.tracks.iter().find_map(|&i| folder_image(Path::new(&g.tracks[i].path)))
-        });
-        let Some(file) = file else { return not_found() };
-        let served = if small { small_cover(app, id, &file).unwrap_or(file) } else { file };
+        let Some(served) = self.cover_file(app, id, small) else { return not_found() };
         match std::fs::read(&served) {
             Ok(bytes) => Response::builder()
                 .header("Content-Type", if served.extension().is_some_and(|e| e == "png") { "image/png" } else { "image/jpeg" })
@@ -391,6 +381,21 @@ impl Library {
                 .unwrap(),
             Err(_) => not_found(),
         }
+    }
+
+    /// The file `cover://localhost/<id>[/small]` serves (`small`: the grid's copy, made now if
+    /// it isn't yet), or None for an album without a cover.
+    pub fn cover_file(&self, app: &AppHandle, id: &str, small: bool) -> Option<PathBuf> {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let cached = covers_dir(app).and_then(|d| ["jpg", "png"].iter().map(|e| d.join(format!("{id}.{e}"))).find(|p| p.is_file()));
+        let file = cached.or_else(|| {
+            let g = self.0.lock().unwrap();
+            let album = g.albums.iter().find(|a| a.id == id)?;
+            album.tracks.iter().find_map(|&i| folder_image(Path::new(&g.tracks[i].path)))
+        })?;
+        Some(if small { small_cover(app, id, &file).unwrap_or(file) } else { file })
     }
 }
 

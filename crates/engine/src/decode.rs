@@ -1236,7 +1236,7 @@ fn open(source: Box<dyn MediaSource>, hint: &Hint, expected_frames: Option<usize
         None => trim,
     };
     let expected = trim.keep.or(num_frames).or(expected_frames).unwrap_or(0);
-    let mut track = Track::new(sample_rate, channels, params.bits_per_sample, lossy, meta, expected);
+    let mut track = Track::new(sample_rate, channels, crate::library::source_bit_depth(&params), lossy, meta, expected);
     // Where the file says its speakers are (a WAVE channel mask, FLAC's layouts).
     if let Some(symphonia::core::audio::Channels::Positioned(p)) = &params.channels {
         let layout = crate::channels::from_mask(p.bits());

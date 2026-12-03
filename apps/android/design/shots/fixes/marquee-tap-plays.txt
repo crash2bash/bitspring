@@ -1,0 +1,2 @@
+Tap on the running title of row 2 of the Tracks list (query 'Long Road', 1-second tracks), 0.8 s later:
+      metadata: size=4, description=Harbour Avenue And The Long Road Home To The Sea (Extended Version 2), The Extraordinarily Long Named Band Of Gentlemen, An Album Of Many Long Titles For Measuring

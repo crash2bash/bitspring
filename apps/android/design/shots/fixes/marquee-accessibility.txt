@@ -1,0 +1,11 @@
+uiautomator dump of the Tracks list (query 'Long Road'), the title nodes:
+  Long Road
+  Midnight Velvet And The Long Road Home To The Sea (Extended Version 1)
+  Harbour Avenue And The Long Road Home To The Sea (Extended Version 2)
+  Silver Midnight And The Long Road Home To The Sea (Extended Version 3)
+  Lanterns Morning And The Long Road Home To The Sea (Extended Version 4)
+  Distant Paper And The Long Road Home To The Sea (Extended Version 5)
+  Thunder Harbour And The Long Road Home To The Sea (Extended Version 6)
+  Velvet Glass And The Long Road Home To The Sea (Extended Version 7)
+  Morning Kingdoms And The Long Road Home To The Sea (Extended Version 8)
+titles read more than once: none

@@ -1,0 +1,5 @@
+frame   0 differing pixels (1 in 7 sampled) in rows 560-1800: 0
+frame   1 differing pixels (1 in 7 sampled) in rows 560-1800: 4
+frame   2 differing pixels (1 in 7 sampled) in rows 560-1800: 4
+frame   3 differing pixels (1 in 7 sampled) in rows 560-1800: 850
+frame   4 differing pixels (1 in 7 sampled) in rows 560-1800: 860

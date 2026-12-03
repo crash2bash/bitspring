@@ -10,6 +10,8 @@ fn main() {
     if matches!(os.as_str(), "ios" | "android" | "macos" | "windows" | "linux") {
         println!("cargo:rustc-cfg=system_media");
     }
+    // `native_shell`: the same sources built without Tauri (crates/app-native), never here.
+    println!("cargo::rustc-check-cfg=cfg(native_shell)");
     // Android 15+ devices with 16 KB memory pages load only libraries aligned to them, and
     // Google Play rejects apps targeting Android 15+ without it. NDK 27 still links at 4 KB.
     if os == "android" {

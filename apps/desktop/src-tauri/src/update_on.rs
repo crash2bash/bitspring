@@ -147,8 +147,8 @@ mod platform {
     use std::io::{Read, Write};
     use std::time::Duration;
 
-    /// The same manifest Tauri's updater reads on the desktop.
-    const MANIFEST: &str = "https://github.com/crash2bash/bitspring/releases/latest/download/latest.json";
+    /// The website publishes the latest Android APK independently of desktop releases.
+    const MANIFEST: &str = "https://bitspring.app/updates/android.json";
     const PLATFORM: &str = "android-aarch64";
     /// More than any APK of ours will ever be; stops a runaway download.
     const MAX_APK: u64 = 300 * 1024 * 1024;

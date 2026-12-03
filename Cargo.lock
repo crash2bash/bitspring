@@ -363,6 +363,63 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitspring-android"
+version = "0.1.0"
+dependencies = [
+ "bitspring-native",
+ "hifi-engine",
+ "jni 0.21.1",
+ "ndk-context",
+ "serde_json",
+]
+
+[[package]]
+name = "bitspring-native"
+version = "0.27.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "bitspring-tauri-shim",
+ "block2",
+ "hifi-engine",
+ "hifi-streaming",
+ "image",
+ "jni 0.21.1",
+ "log",
+ "ndk-context",
+ "objc2",
+ "objc2-foundation",
+ "objc2-media-player",
+ "qrcode",
+ "serde",
+ "serde_json",
+ "sys-locale",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
+name = "bitspring-tauri-shim"
+version = "0.1.0"
+dependencies = [
+ "bitspring-tauri-shim-macros",
+ "http",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "bitspring-tauri-shim-macros"
+version = "0.1.0"
+dependencies = [
+ "heck 0.5.0",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1791,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "hifi-desktop"
-version = "0.26.1"
+version = "0.27.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",

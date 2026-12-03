@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merged over src/main/AndroidManifest.xml in the website flavor only (see build.gradle.kts). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Updates (the core's `updater` feature, this flavor's alone): hand the downloaded APK to
+         the system installer (Updater.kt). Google Play forbids it, and 4PDA posts each version
+         itself. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+</manifest>

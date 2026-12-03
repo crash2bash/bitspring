@@ -1,0 +1,59 @@
+[package]
+name = "bitspring-native"
+# The app's version: update_on.rs names it in its User-Agent (keep it with
+# apps/desktop/src-tauri/Cargo.toml).
+version = "0.27.0"
+description = "BitSpring's command layer without Tauri, for native app shells"
+edition = "2024"
+license = "MIT"
+
+# The very same sources as the Tauri app (apps/desktop/src-tauri), compiled a second time
+# against crates/tauri-shim instead of Tauri: one command layer, two shells. The `native_shell`
+# cfg (build.rs) marks what differs; `native.rs` is the door the native UI comes through.
+[lib]
+name = "bitspring_native"
+path = "../../apps/desktop/src-tauri/src/lib.rs"
+crate-type = ["rlib"]
+# Those files' own unit tests already run in the Tauri build (hifi-desktop); this package's
+# tests are in tests/.
+test = false
+doctest = false
+
+[dependencies]
+# `use tauri::...` in the sources finds the shim.
+tauri = { package = "bitspring-tauri-shim", path = "../tauri-shim" }
+# From here on as in apps/desktop/src-tauri/Cargo.toml (same versions), less Tauri's plugins.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+hifi-engine = { version = "0.1.0", path = "../engine" }
+anyhow = "1.0.104"
+base64 = "0.23.1"
+sys-locale = "0.3"
+ureq = "3"
+
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSData", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue"] }
+objc2-media-player = { version = "0.3", default-features = false, features = ["std", "block2", "MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+log = "0.4"
+ndk-context = "0.1"
+
+# As in the Tauri app: Qobuz and TIDAL, and updating from GitHub Releases, on by default; the
+# store builds go without both (`--no-default-features`). Here the updater exists on Android
+# only (the APK updater in update_on.rs): a native Mac app would update another way.
+[features]
+default = ["streaming", "updater"]
+streaming = ["dep:hifi-streaming"]
+updater = []
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+hifi-streaming = { path = "../streaming", optional = true }
+
+[dev-dependencies]
+tempfile = "3"

@@ -9,7 +9,7 @@ use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
-use symphonia::core::codecs::audio::AudioCodecId;
+use symphonia::core::codecs::audio::{AudioCodecId, AudioCodecParameters};
 use symphonia::core::codecs::audio::well_known::{
     CODEC_ID_AAC, CODEC_ID_ALAC, CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3, CODEC_ID_OPUS, CODEC_ID_VORBIS,
 };
@@ -115,9 +115,7 @@ pub fn scan_file(path: &Path) -> Result<(TrackInfo, Option<Cover>)> {
     let track = format.default_track(TrackType::Audio).ok_or_else(|| anyhow!("no audio track"))?;
     let audio = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(|| anyhow!("no audio params"))?;
     let sample_rate = audio.sample_rate.unwrap_or(0);
-    let bits = audio.bits_per_sample.or_else(|| {
-        (audio.codec == CODEC_ID_ALAC).then(|| alac_bit_depth(audio.extra_data.as_deref()?)).flatten()
-    });
+    let bits = source_bit_depth(audio);
     // Opus' length counts its encoder delay, which playback cuts (see `decode::open`).
     let delay = if audio.codec == CODEC_ID_OPUS { crate::opus::delay(track.delay, audio) as u64 } else { 0 };
     let duration = match (track.num_frames, sample_rate) {
@@ -198,10 +196,19 @@ fn scan_dsd(path: &Path, size: u64, mtime: u64) -> Result<(TrackInfo, Option<Cov
     Ok((info, meta.cover))
 }
 
+/// Source precision for both the library index and the playing track.
+pub(crate) fn source_bit_depth(audio: &AudioCodecParameters) -> Option<u32> {
+    match (audio.bits_per_sample, audio.codec) {
+        (None, CODEC_ID_ALAC) => alac_bit_depth(audio.extra_data.as_deref()?),
+        (bits, _) => bits,
+    }
+}
+
 /// Bit depth from an ALAC magic cookie (Apple's ALACSpecificConfig: frameLength u32,
-/// compatibleVersion u8, bitDepth u8, …), optionally wrapped in an `alac` atom header.
+/// compatibleVersion u8, bitDepth u8, …), optionally preceded by `frma` and `alac` atom headers.
 /// Symphonia parses this too but doesn't expose it before decoding.
 fn alac_bit_depth(cookie: &[u8]) -> Option<u32> {
+    let cookie = if cookie.get(4..8) == Some(b"frma") { cookie.get(12..)? } else { cookie };
     let config = match cookie.get(4..8) {
         Some(b"alac") => cookie.get(12..)?,
         _ => cookie,
@@ -630,6 +637,9 @@ mod tests {
         wrapped.extend_from_slice(&[0, 0, 0, 0]);
         wrapped.extend_from_slice(&[0, 0, 16, 0, 0, 16, 40, 10, 14, 2]);
         assert_eq!(alac_bit_depth(&wrapped), Some(16));
+        let mut with_format = b"\x00\x00\x00\x0cfrmaalac".to_vec();
+        with_format.extend_from_slice(&wrapped);
+        assert_eq!(alac_bit_depth(&with_format), Some(16));
         assert_eq!(alac_bit_depth(&[1, 2]), None);
     }
 

@@ -24,6 +24,9 @@ mod library;
 mod loudness;
 mod lyrics;
 mod marks;
+/// The door for a native UI (Jetpack Compose, SwiftUI) in the build without Tauri.
+#[cfg(native_shell)]
+pub mod native;
 #[cfg(target_os = "linux")]
 mod pad;
 mod playlists;
@@ -38,8 +41,9 @@ mod upsampling;
 #[cfg_attr(not(all(feature = "streaming", not(target_os = "ios"))), path = "stream_off.rs")]
 mod stream;
 /// Updating from GitHub Releases: the real thing in website builds, nothing in App Store ones.
-#[cfg_attr(all(feature = "updater", not(target_os = "ios")), path = "update_on.rs")]
-#[cfg_attr(not(all(feature = "updater", not(target_os = "ios"))), path = "update_off.rs")]
+/// Without Tauri only Android's (its own) updater is there: the desktop one is Tauri's plugin.
+#[cfg_attr(all(feature = "updater", not(target_os = "ios"), any(not(native_shell), target_os = "android")), path = "update_on.rs")]
+#[cfg_attr(not(all(feature = "updater", not(target_os = "ios"), any(not(native_shell), target_os = "android"))), path = "update_off.rs")]
 mod update;
 /// The system's player (lock screen, notification, Control Center, media keys) and the remote
 /// controls that come from it, per OS. `cfg(system_media)` (set in build.rs) where there is one.
@@ -247,9 +251,8 @@ type CmdResult<T> = Result<T, UserError>;
 /// The app, for code that runs outside a command (system media controls).
 static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
-/// Hand a playback command (`toggle`, `next`, `prev`) to the window, which carries it out as
-/// its own buttons would — the path the phone remote takes. Used by the desktop media keys.
-#[cfg(desktop)]
+/// Hand a system media command to the UI, which handles it the same way as its own buttons.
+#[cfg(any(desktop, target_os = "android"))]
 pub(crate) fn remote_command(app: &tauri::AppHandle, kind: &str) {
     use tauri::Emitter;
     let _ = app.emit("remote", serde_json::json!({ "kind": kind }));
@@ -624,18 +627,18 @@ fn system_locales() -> Vec<String> {
 /// (with the app name filled in) whenever the language changes. Elsewhere there is no menu bar.
 #[tauri::command]
 fn set_menu_labels(app: tauri::AppHandle, labels: std::collections::HashMap<String, String>) -> CmdResult<()> {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(native_shell)))]
     {
         let menu = mac_menu(&app, &labels).map_err(err)?;
         app.set_menu(menu).map_err(err)?;
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(not(target_os = "macos"), native_shell))]
     let _ = (app, labels);
     Ok(())
 }
 
 /// The standard app, Edit, View and Window menus (as Tauri's default one), with our labels.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(native_shell)))]
 fn mac_menu(app: &tauri::AppHandle, labels: &std::collections::HashMap<String, String>) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{AboutMetadata, Menu, PredefinedMenuItem as P, Submenu};
     let l = |k: &str| labels.get(k).map(String::as_str);
@@ -1841,7 +1844,7 @@ fn apply_eq(state: &AppState) -> CmdResult<Option<SignalDto>> {
 
 /// iPhone: let the page run under the status bar and home indicator (it pads itself with
 /// env(safe-area-inset-*)), and keep the page itself still — only its panels scroll.
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", not(native_shell)))]
 fn ios_edge_to_edge(webview: *mut std::ffi::c_void) {
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
@@ -1862,142 +1865,122 @@ fn ios_edge_to_edge(webview: *mut std::ffi::c_void) {
     }
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        // The website link in Settings opens in the browser (capabilities allow bitspring.app only).
-        .plugin(tauri_plugin_opener::init());
-    #[cfg(all(feature = "updater", desktop))]
-    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
-    builder
-        .manage(AppState::default())
-        .setup(|app| {
-            use tauri::Manager;
-            // Android: `log` messages to logcat (elsewhere nothing collects them).
-            #[cfg(target_os = "android")]
-            android_media::init_logging();
-            // Android: what our USB Audio driver learns of a DAC model (rates, DoP), so the
-            // output list has them before the DAC is first opened at the next plug-in.
-            #[cfg(target_os = "android")]
-            if let Ok(dir) = app.path().app_data_dir() {
-                hifi_engine::android_out::remember_dacs_in(dir.join("usb-dacs.json"));
+/// Everything the app sets up at launch short of its windows, once `AppState` is managed: the
+/// same for the Tauri app (`run`'s setup) and for a native UI (`native::start`).
+fn start_up(app: &tauri::AppHandle) -> std::io::Result<()> {
+    use tauri::Manager;
+    // Android: `log` messages to logcat (elsewhere nothing collects them).
+    #[cfg(target_os = "android")]
+    android_media::init_logging();
+    // Android: what our USB Audio driver learns of a DAC model (rates, DoP), so the
+    // output list has them before the DAC is first opened at the next plug-in.
+    #[cfg(target_os = "android")]
+    if let Ok(dir) = app.path().app_data_dir() {
+        hifi_engine::android_out::remember_dacs_in(dir.join("usb-dacs.json"));
+    }
+    // First: whatever breaks from here on leaves a report (on this device only).
+    crash::install(app);
+    // (Before the library: its first scan looks the favourite albums up when it ends.)
+    app.manage(marks::Marks::load(app));
+    let lib = library::Library::load(app);
+    app.manage(lib);
+    app.manage(playlists::Playlists::default());
+    app.manage(quality::Quality::load(app));
+    app.manage(loudness::Loudness::load(app));
+    app.manage(remote::Remote::load(app));
+    app.manage(abx::Abx::default());
+    app.manage(ripcheck::RipCheck::load(app));
+    *app.state::<AppState>().eq.lock().unwrap() = eq::EqStore::load(app);
+    stream::init(app);
+    let _ = APP.set(app.clone());
+    #[cfg(system_media)]
+    media::install(app);
+    #[cfg(target_os = "linux")]
+    pad::install(app);
+    let handle = app.clone();
+    std::thread::Builder::new().name("hifi-queue".into()).spawn(move || {
+        use tauri::Emitter;
+        let mut ended: Option<std::time::Instant> = None;
+        let mut load_checked = std::time::Instant::now();
+        let mut told = Pulse::default();
+        // Since when what is loaded has sat paused holding its output, and whether it
+        // was asked to let go of it in this pause yet (see PAUSE_RELEASE).
+        let mut paused_since: Option<std::time::Instant> = None;
+        let mut release_asked = false;
+        loop {
+            std::thread::sleep(Duration::from_millis(40));
+            let state = handle.state::<AppState>();
+            if load_checked.elapsed() >= STEP_CHECK_EVERY {
+                load_checked = std::time::Instant::now();
+                step_down(&state);
             }
-            // First: whatever breaks from here on leaves a report (on this device only).
-            crash::install(app.handle());
-            // (Before the library: its first scan looks the favourite albums up when it ends.)
-            app.manage(marks::Marks::load(app.handle()));
-            let lib = library::Library::load(app.handle());
-            app.manage(lib);
-            app.manage(playlists::Playlists::default());
-            app.manage(quality::Quality::load(app.handle()));
-            app.manage(loudness::Loudness::load(app.handle()));
-            app.manage(remote::Remote::load(app.handle()));
-            app.manage(abx::Abx::default());
-            app.manage(ripcheck::RipCheck::load(app.handle()));
-            *app.state::<AppState>().eq.lock().unwrap() = eq::EqStore::load(app.handle());
-            stream::init(app.handle());
-            // Android: the main window is made here rather than from the config (see
-            // tauri.android.conf.json), so a streaming sign-in can run in it.
-            #[cfg(target_os = "android")]
+            // (Only Android's own USB driver gives its output back.)
+            if cfg!(target_os = "android") {
+                match paused_holding(&state) {
+                    Some(true) => {
+                        let since = *paused_since.get_or_insert_with(std::time::Instant::now);
+                        if !release_asked && since.elapsed() >= PAUSE_RELEASE {
+                            release_asked = release_paused_output(&state).is_some();
+                        }
+                    }
+                    Some(false) => {
+                        paused_since = None;
+                        release_asked = false;
+                    }
+                    // A track is starting: the pause goes on as far as we know.
+                    None => {}
+                }
+            }
+            follow_queue(&state);
+            if advance(&state) {
+                let since = *ended.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() >= RELEASE_AFTER {
+                    release_if_still_finished(&state);
+                    ended = None;
+                }
+            } else {
+                ended = None;
+            }
+            if let Some(now) = pulse(&state)
+                && now != told
             {
-                let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned();
-                if let Some(config) = config {
-                    let builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
-                    #[cfg(feature = "streaming")]
-                    let builder = builder.on_navigation(|u| stream::main_navigation(u));
-                    builder.build()?;
-                }
+                told = now;
+                let _ = handle.emit("player", ());
             }
-            #[cfg(target_os = "ios")]
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.with_webview(|wv| ios_edge_to_edge(wv.inner()));
-            }
-            let _ = APP.set(app.handle().clone());
             #[cfg(system_media)]
-            media::install(app.handle());
-            #[cfg(target_os = "linux")]
-            pad::install(app.handle());
-            let handle = app.handle().clone();
-            std::thread::Builder::new().name("hifi-queue".into()).spawn(move || {
-                use tauri::Emitter;
-                let mut ended: Option<std::time::Instant> = None;
-                let mut load_checked = std::time::Instant::now();
-                let mut told = Pulse::default();
-                // Since when what is loaded has sat paused holding its output, and whether it
-                // was asked to let go of it in this pause yet (see PAUSE_RELEASE).
-                let mut paused_since: Option<std::time::Instant> = None;
-                let mut release_asked = false;
-                loop {
-                    std::thread::sleep(Duration::from_millis(40));
-                    let state = handle.state::<AppState>();
-                    if load_checked.elapsed() >= STEP_CHECK_EVERY {
-                        load_checked = std::time::Instant::now();
-                        step_down(&state);
-                    }
-                    // (Only Android's own USB driver gives its output back.)
-                    if cfg!(target_os = "android") {
-                        match paused_holding(&state) {
-                            Some(true) => {
-                                let since = *paused_since.get_or_insert_with(std::time::Instant::now);
-                                if !release_asked && since.elapsed() >= PAUSE_RELEASE {
-                                    release_asked = release_paused_output(&state).is_some();
-                                }
-                            }
-                            Some(false) => {
-                                paused_since = None;
-                                release_asked = false;
-                            }
-                            // A track is starting: the pause goes on as far as we know.
-                            None => {}
-                        }
-                    }
-                    follow_queue(&state);
-                    if advance(&state) {
-                        let since = *ended.get_or_insert_with(std::time::Instant::now);
-                        if since.elapsed() >= RELEASE_AFTER {
-                            release_if_still_finished(&state);
-                            ended = None;
-                        }
-                    } else {
-                        ended = None;
-                    }
-                    if let Some(now) = pulse(&state)
-                        && now != told
-                    {
-                        told = now;
-                        let _ = handle.emit("player", ());
-                    }
-                    #[cfg(system_media)]
-                    {
-                        let rev = state.media_rev.load(Ordering::Acquire);
-                        let resume_at = *state.resume_at.lock().unwrap();
-                        let now = state
-                            .player
-                            .lock()
-                            .unwrap()
-                            .as_ref()
-                            .map(|p| (resume_at.unwrap_or_else(|| p.position_secs()), p.is_paused() || p.is_finished()));
-                        if let Some((position, paused)) = now {
-                            media::sync(&handle, rev, position, paused);
-                        }
-                    }
+            {
+                let rev = state.media_rev.load(Ordering::Acquire);
+                let resume_at = *state.resume_at.lock().unwrap();
+                let now = state
+                    .player
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|p| (resume_at.unwrap_or_else(|| p.position_secs()), p.is_paused() || p.is_finished()));
+                if let Some((position, paused)) = now {
+                    media::sync(&handle, rev, position, paused);
                 }
-            })?;
-            Ok(())
-        })
-        // Album art for the library grid: cover://localhost/<album id>[/small]. Off the thread
-        // that asks (the Mac's main thread): reading a cover, or making its small copy the first
-        // time, would stall the window.
-        .register_asynchronous_uri_scheme_protocol("cover", |ctx, request, responder| {
-            use tauri::Manager;
-            let app = ctx.app_handle().clone();
-            let path = request.uri().path().to_owned();
-            tauri::async_runtime::spawn_blocking(move || {
-                responder.respond(app.state::<library::Library>().cover_response(&app, &path));
-            });
-        })
-        .invoke_handler(tauri::generate_handler![
+            }
+        }
+    })?;
+    Ok(())
+}
+
+/// Release the DAC (hog mode, rate, format) before the process goes away.
+fn shut_down(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    drop(app.state::<AppState>().player.lock().unwrap().take());
+    // (Android: the DAC our own driver keeps for the next playback goes back to
+    // the system now; its release timer dies with the process.)
+    outputs::release_outputs_now();
+}
+
+/// Every command the UI can call, in one list for both shells: `with_commands!([m])` is
+/// `m![list_devices, ...]`, and `with_commands!([m] a, b)` adds a shell's own commands. `run`
+/// hands it to `tauri::generate_handler`, the build without Tauri to the shim's (native.rs).
+macro_rules! with_commands {
+    ([$($m:tt)*] $($extra:tt)*) => {
+        $($m)*![
             list_devices,
             system_locales,
             set_menu_labels,
@@ -2094,18 +2077,65 @@ pub fn run() {
             stream::streaming_playlists,
             stream::streaming_playlist,
             stream::streaming_import_playlist,
-            stream::streaming_find_missing
-        ])
+            stream::streaming_find_missing,
+            $($extra)*
+        ]
+    };
+}
+#[cfg(native_shell)]
+pub(crate) use with_commands;
+
+#[cfg(not(native_shell))]
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        // The website link in Settings opens in the browser (capabilities allow bitspring.app only).
+        .plugin(tauri_plugin_opener::init());
+    #[cfg(all(feature = "updater", desktop))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
+        .manage(AppState::default())
+        .setup(|app| {
+            start_up(app.handle())?;
+            // Android: the main window is made here rather than from the config (see
+            // tauri.android.conf.json), so a streaming sign-in can run in it.
+            #[cfg(target_os = "android")]
+            {
+                let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned();
+                if let Some(config) = config {
+                    let builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+                    #[cfg(feature = "streaming")]
+                    let builder = builder.on_navigation(|u| stream::main_navigation(u));
+                    builder.build()?;
+                }
+            }
+            #[cfg(target_os = "ios")]
+            {
+                use tauri::Manager;
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.with_webview(|wv| ios_edge_to_edge(wv.inner()));
+                }
+            }
+            Ok(())
+        })
+        // Album art for the library grid: cover://localhost/<album id>[/small]. Off the thread
+        // that asks (the Mac's main thread): reading a cover, or making its small copy the first
+        // time, would stall the window.
+        .register_asynchronous_uri_scheme_protocol("cover", |ctx, request, responder| {
+            use tauri::Manager;
+            let app = ctx.app_handle().clone();
+            let path = request.uri().path().to_owned();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(app.state::<library::Library>().cover_response(&app, &path));
+            });
+        })
+        .invoke_handler(with_commands!([tauri::generate_handler]))
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            // Release the DAC (hog mode, rate, format) before the process goes away.
             if let tauri::RunEvent::Exit = event {
-                use tauri::Manager;
-                drop(app.state::<AppState>().player.lock().unwrap().take());
-                // (Android: the DAC our own driver keeps for the next playback goes back to
-                // the system now; its release timer dies with the process.)
-                outputs::release_outputs_now();
+                shut_down(app);
             }
         });
 }

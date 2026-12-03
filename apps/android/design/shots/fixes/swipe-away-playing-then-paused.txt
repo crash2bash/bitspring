@@ -1,0 +1,104 @@
+### played III. Scherzo and swiped the app away while it played (logcat):
+12-03 09:16:36.427  5272  5272 I BitSpring: task removed (playing: true)
+12-03 09:16:36.465  5272  5272 I BitSpring: task removed while playing: the music goes on
+09:16:47
+== dumpsys media_session (our sessions)
+    BitSpring dev.local.hifi.native/BitSpring/9 (userId=0)
+      active=true
+      state=PlaybackState {state=PLAYING(3), position=36066, buffered position=0, speed=1.0, updated=1185625, actions=822, custom actions=[], active item id=-1, error=null}
+      metadata: size=5, description=IV. Finale, Halvorsen Quartet, Strings in Winter
+sessions of the app: 1
+== dumpsys activity services dev.local.hifi.native
+  * ServiceRecord{32827b2 u0 dev.local.hifi.native/dev.local.hifi.PlaybackService c:dev.local.hifi.native}
+    isForeground=true foregroundId=1 types=0x00000002 foregroundNoti=Notification(channel=playback shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE|NO_DISMISS color=0x00000000 category=transport actions=3 vis=PUBLIC)
+    startRequested=true delayedStop=false stopIfKilled=true callStart=true lastStartId=1
+== dumpsys notification (the app's)
+    NotificationRecord(0x0b3059c3: pkg=dev.local.hifi.native user=UserHandle{0} id=1 tag=null importance=2 key=0|dev.local.hifi.native|1|null|10208: Notification(channel=playback shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE|NO_DISMISS color=0x00000000 category=transport actions=3 vis=PUBLIC))
+notifications of the app: 1
+== process
+5272
+  *APP* UID 10208 ProcessRecord{9f02308 5272:dev.local.hifi.native/u0a208}
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-2m20s205ms
+== foreground services (Active apps)
+  * ServiceRecord{32827b2 u0 dev.local.hifi.native/dev.local.hifi.PlaybackService c:dev.local.hifi.native}
+
+### then paused with the media key (as from the lock screen or headphones)
+09:16:50
+== dumpsys media_session (our sessions)
+    BitSpring dev.local.hifi.native/BitSpring/9 (userId=0)
+      active=true
+      state=PlaybackState {state=PAUSED(2), position=37449, buffered position=0, speed=0.0, updated=1187041, actions=822, custom actions=[], active item id=-1, error=null}
+      metadata: size=5, description=IV. Finale, Halvorsen Quartet, Strings in Winter
+sessions of the app: 1
+== dumpsys activity services dev.local.hifi.native
+  * ServiceRecord{32827b2 u0 dev.local.hifi.native/dev.local.hifi.PlaybackService c:dev.local.hifi.native}
+    isForeground=true foregroundId=1 types=0x00000002 foregroundNoti=Notification(channel=playback shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=NO_CLEAR|FOREGROUND_SERVICE color=0x00000000 category=transport actions=3 vis=PUBLIC)
+    startRequested=true delayedStop=false stopIfKilled=true callStart=true lastStartId=1
+== dumpsys notification (the app's)
+    NotificationRecord(0x05ba10a5: pkg=dev.local.hifi.native user=UserHandle{0} id=1 tag=null importance=2 key=0|dev.local.hifi.native|1|null|10208: Notification(channel=playback shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=NO_CLEAR|FOREGROUND_SERVICE color=0x00000000 category=transport actions=3 vis=PUBLIC))
+notifications of the app: 1
+== process
+5272
+  *APP* UID 10208 ProcessRecord{9f02308 5272:dev.local.hifi.native/u0a208}
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-2m23s796ms
+== foreground services (Active apps)
+  * ServiceRecord{32827b2 u0 dev.local.hifi.native/dev.local.hifi.PlaybackService c:dev.local.hifi.native}
+
+### resumed with the media key
+09:16:54
+== dumpsys media_session (our sessions)
+    BitSpring dev.local.hifi.native/BitSpring/9 (userId=0)
+      active=true
+      state=PlaybackState {state=PLAYING(3), position=38916, buffered position=0, speed=1.0, updated=1193125, actions=822, custom actions=[], active item id=-1, error=null}
+      metadata: size=5, description=IV. Finale, Halvorsen Quartet, Strings in Winter
+sessions of the app: 1
+== dumpsys activity services dev.local.hifi.native
+  * ServiceRecord{32827b2 u0 dev.local.hifi.native/dev.local.hifi.PlaybackService c:dev.local.hifi.native}
+    isForeground=true foregroundId=1 types=0x00000002 foregroundNoti=Notification(channel=playback shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE|NO_DISMISS color=0x00000000 category=transport actions=3 vis=PUBLIC)
+    startRequested=true delayedStop=false stopIfKilled=true callStart=true lastStartId=1
+== dumpsys notification (the app's)
+    NotificationRecord(0x054c7cf6: pkg=dev.local.hifi.native user=UserHandle{0} id=1 tag=null importance=2 key=0|dev.local.hifi.native|1|null|10208: Notification(channel=playback shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE|NO_DISMISS color=0x00000000 category=transport actions=3 vis=PUBLIC))
+notifications of the app: 1
+== process
+5272
+  *APP* UID 10208 ProcessRecord{9f02308 5272:dev.local.hifi.native/u0a208}
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-2m27s463ms
+== foreground services (Active apps)
+  * ServiceRecord{32827b2 u0 dev.local.hifi.native/dev.local.hifi.PlaybackService c:dev.local.hifi.native}
+
+### paused again, then left alone (the session ends after 10 minutes of pause)
+09:16:57
+== dumpsys media_session (our sessions)
+    BitSpring dev.local.hifi.native/BitSpring/9 (userId=0)
+      active=true
+      state=PlaybackState {state=PAUSED(2), position=39936, buffered position=0, speed=0.0, updated=1194239, actions=822, custom actions=[], active item id=-1, error=null}
+      metadata: size=5, description=IV. Finale, Halvorsen Quartet, Strings in Winter
+sessions of the app: 1
+== dumpsys activity services dev.local.hifi.native
+  * ServiceRecord{32827b2 u0 dev.local.hifi.native/dev.local.hifi.PlaybackService c:dev.local.hifi.native}
+    isForeground=true foregroundId=1 types=0x00000002 foregroundNoti=Notification(channel=playback shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=NO_CLEAR|FOREGROUND_SERVICE color=0x00000000 category=transport actions=3 vis=PUBLIC)
+    startRequested=true delayedStop=false stopIfKilled=true callStart=true lastStartId=1
+== dumpsys notification (the app's)
+    NotificationRecord(0x02a45d94: pkg=dev.local.hifi.native user=UserHandle{0} id=1 tag=null importance=2 key=0|dev.local.hifi.native|1|null|10208: Notification(channel=playback shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=NO_CLEAR|FOREGROUND_SERVICE color=0x00000000 category=transport actions=3 vis=PUBLIC))
+notifications of the app: 1
+== process
+5272
+  *APP* UID 10208 ProcessRecord{9f02308 5272:dev.local.hifi.native/u0a208}
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-2m29s956ms
+== foreground services (Active apps)
+  * ServiceRecord{32827b2 u0 dev.local.hifi.native/dev.local.hifi.PlaybackService c:dev.local.hifi.native}
+
+### the pause has lasted 10 minutes (logcat, then state)
+12-03 09:26:54.852  5272  5272 I BitSpring: session ended: nothing plays and the app was swiped away
+09:26:58
+== dumpsys media_session (our sessions)
+sessions of the app: 0
+== dumpsys activity services dev.local.hifi.native
+  (nothing)
+== dumpsys notification (the app's)
+notifications of the app: 0
+== process
+5272
+  *APP* UID 10208 ProcessRecord{9f02308 5272:dev.local.hifi.native/u0a208}
+    curProcState=19 mRepProcState=19 setProcState=19 lastStateTime=-3s83ms
+== foreground services (Active apps)
