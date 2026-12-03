@@ -158,11 +158,17 @@ private struct SignalFace: View {
 
     var body: some View {
         let readout = model.readout
-        ViewThatFits(in: .vertical) {
-            SignalCard(readout: readout, parts: 3)
-            SignalCard(readout: readout, parts: 2)
-            SignalCard(readout: readout, parts: 1)
-            SignalCard(readout: readout, parts: 0)
+        // A new track, the channel test, or the signal changed by new processing: the chain's
+        // cables light up again (the web UI's `sweepKey`).
+        var sweep = Hasher()
+        sweep.combine(model.store.now?.rev)
+        sweep.combine(model.store.now?.signal)
+        let key = sweep.finalize()
+        return ViewThatFits(in: .vertical) {
+            SignalCard(readout: readout, parts: 3, sweep: key)
+            SignalCard(readout: readout, parts: 2, sweep: key)
+            SignalCard(readout: readout, parts: 1, sweep: key)
+            SignalCard(readout: readout, parts: 0, sweep: key)
         }
         .frame(maxHeight: .infinity, alignment: .top)
     }

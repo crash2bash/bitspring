@@ -14,6 +14,8 @@ struct SignalCard: View {
     /// How many of the parts that may give way are shown: 3 all of them, 2 without the sentence,
     /// 1 without the chain too, 0 without the file line either.
     var parts = Self.allParts
+    /// Changes with each new track or signal: the chain's cables light up again.
+    var sweep = 0
 
     static let allParts = 3
 
@@ -44,7 +46,7 @@ struct SignalCard: View {
             .padding(.top, 12)
             .padding(.bottom, parts >= 2 ? 14 : 0)
             if parts >= 2, let chain = readout.chain {
-                ChainView(nodes: chain, links: readout.links)
+                ChainView(nodes: chain, links: readout.links, sweep: sweep)
                     .padding(.horizontal, 6)
                     .padding(.bottom, parts >= 3 ? 10 : 0)
             }
@@ -133,6 +135,7 @@ private struct Numbers: View {
 private struct ChainView: View {
     let nodes: [ChainNode]
     let links: [String?]
+    let sweep: Int
     /// The size the small text has at the reader's text size (as BrandType.small grows).
     @ScaledMetric(relativeTo: .footnote) private var textSize: CGFloat = 13
 
@@ -152,8 +155,8 @@ private struct ChainView: View {
                 .accessibilityElement(children: .combine)
                 .layoutValue(key: LongestWord.self, value: longestWord(node))
             }
-            ForEach(Array(links.enumerated()), id: \.offset) { _, altered in
-                Cable(altered: altered != nil)
+            ForEach(Array(links.enumerated()), id: \.offset) { i, altered in
+                Cable(altered: altered != nil, index: i, sweep: sweep)
             }
         }
     }
@@ -175,9 +178,15 @@ private struct LongestWord: LayoutValueKey {
     static let defaultValue: CGFloat? = nil
 }
 
-/// One link of the chain: a brass bar, or violet dashes.
+/// One link of the chain: a brass bar, or violet dashes. When the chain shows and with each new
+/// track or signal the cables light up one after another from the file's end (Display.svelte's
+/// `light-up`: 420 ms each, 160 ms apart); with Reduce Motion they are simply there.
 private struct Cable: View {
     let altered: Bool
+    let index: Int
+    let sweep: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lit = true
 
     var body: some View {
         Canvas { context, size in
@@ -193,7 +202,21 @@ private struct Cable: View {
             }
         }
         .frame(width: 16, height: 3)
+        // (From the leading end: the signal's direction in a right-to-left language too.)
+        .scaleEffect(x: lit ? 1 : 0, anchor: .leading)
+        .opacity(lit ? 1 : 0.2)
         .accessibilityHidden(true)
+        .task(id: sweep) {
+            guard !reduceMotion else {
+                lit = true
+                return
+            }
+            var dark = Transaction()
+            dark.disablesAnimations = true
+            withTransaction(dark) { lit = false }
+            try? await Task.sleep(for: .milliseconds(16))
+            withAnimation(.timingCurve(0.2, 0.7, 0.2, 1, duration: 0.42).delay(Double(index) * 0.16)) { lit = true }
+        }
     }
 }
 
