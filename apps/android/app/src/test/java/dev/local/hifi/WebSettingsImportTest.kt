@@ -4,6 +4,7 @@ import dev.local.hifi.core.DSP_DEFAULTS
 import dev.local.hifi.core.DspEntry
 import dev.local.hifi.core.DspSettings
 import dev.local.hifi.core.PlayerApi
+import dev.local.hifi.core.WebImportTries
 import dev.local.hifi.core.WebSettingsImport
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -149,5 +150,34 @@ class WebSettingsImportTest {
         assertNull(defaults["dspByDevice"])
         assertNull(defaults[WebSettingsImport.LEGACY_DSP_KEY])
         assertNull(defaults["dsp"])
+    }
+
+    @Test
+    fun aFailedReadIsTriedAgainAtTheNextStartsThenGivenUp() {
+        // A true first start reads; a start with settings and nothing owed doesn't; an import
+        // still owed reads even though the app has saved settings meanwhile.
+        assertTrue(WebImportTries.needed(settingsExist = false, owed = false))
+        assertFalse(WebImportTries.needed(settingsExist = true, owed = false))
+        assertTrue(WebImportTries.needed(settingsExist = true, owed = true))
+        // Three starts try: the first two failures are counted, the third gives up.
+        assertEquals(1, WebImportTries.afterFailure(0))
+        assertEquals(2, WebImportTries.afterFailure(1))
+        assertNull(WebImportTries.afterFailure(2))
+        assertNull(WebImportTries.afterFailure(7))
+        // A counter that can't be read was still written after a failure.
+        assertEquals(2, WebImportTries.count("2\n"))
+        assertEquals(1, WebImportTries.count("garbage"))
+        assertEquals(1, WebImportTries.count(null))
+    }
+
+    @Test
+    fun aLateImportGoesOverWhatTheAppSavedOnItsDefaults() {
+        val saved = mapOf("device" to JsonPrimitive("android:3"), "exclusive" to JsonPrimitive(true), "fades" to JsonPrimitive(false))
+        val imported = WebSettingsImport.map(tester)
+        val merged = WebImportTries.merge(saved, imported)
+        assertEquals(JsonPrimitive("de"), merged["language"])
+        assertEquals(JsonPrimitive("android:2"), merged["device"])
+        // What the old settings don't have stays as the app saved it.
+        assertEquals(JsonPrimitive(false), merged["fades"])
     }
 }

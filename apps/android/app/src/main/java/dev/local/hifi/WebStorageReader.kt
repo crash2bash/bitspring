@@ -44,9 +44,10 @@ object WebStorageReader {
     private const val READ = "(function(){var o={};for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);o[k]=localStorage.getItem(k);}return JSON.stringify(o);})()"
 
     /**
-     * On the main thread. [done] runs once, on the main thread: with the entries, or with null
-     * when there is nothing to be had (no WebView on this system, a crash of its renderer, no
-     * answer within [timeoutMs]). The WebView is destroyed before [done] runs.
+     * On the main thread. [done] runs once, on the main thread: with the entries (empty when the
+     * profile holds none), or with null when the read failed (no WebView on this system just
+     * now, a crash of its renderer, no answer within [timeoutMs]): worth trying again another
+     * time. The WebView is destroyed before [done] runs.
      */
     @SuppressLint("SetJavaScriptEnabled")
     fun read(context: Context, timeoutMs: Long, done: (Map<String, String>?) -> Unit) {
@@ -113,7 +114,7 @@ object WebStorageReader {
             v.loadUrl(PAGE)
         } catch (e: Throwable) {
             // No WebView installed or being updated (MissingWebViewPackageException), or a
-            // profile another process holds: nothing to import.
+            // profile another process holds: nothing to be had this time.
             finish(null, "no web view: ${e.javaClass.simpleName}")
         }
     }

@@ -7,8 +7,10 @@ import android.util.Log
 import dev.local.hifi.core.CoreException
 import dev.local.hifi.core.FakeBackend
 import dev.local.hifi.core.Native
+import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.RustBackend
 import dev.local.hifi.core.UiSettings
+import dev.local.hifi.core.WebImportTries
 import dev.local.hifi.core.WebSettingsImport
 import dev.local.hifi.ui.library.coverImageLoader
 import coil3.ImageLoader
@@ -84,13 +86,17 @@ class App : Application(), SingletonImageLoader.Factory {
      *
      * The rest of the app waits for [then]: the screens hold their first frame (MainActivity),
      * so the system's launch screen stays up meanwhile. The engine has started already and
-     * nothing of playback waits. It is given [IMPORT_TIMEOUT_MS] at most; whatever goes wrong
-     * counts as "no settings to take over". Either way the file is written, so the question is
-     * asked once only.
+     * nothing of playback waits. It is given [IMPORT_TIMEOUT_MS] at most.
+     *
+     * A profile that answers (with settings or without) settles it: the file is written and the
+     * question is never asked again. A read that fails (no answer in time, no WebView just now)
+     * writes nothing and is tried again at the next start, up to [WebImportTries.TRIES] starts
+     * (counted in [WebImportTries.COUNTER_FILE]): an upgrader on a slow phone keeps his settings.
      */
     private fun settleSettings(then: () -> Unit) {
         val file = File(filesDir, UiSettings.FILE_NAME)
-        if (file.exists()) return then()
+        val counter = File(filesDir, WebImportTries.COUNTER_FILE)
+        if (!WebImportTries.needed(file.exists(), counter.exists())) return then()
         fun write(values: Map<String, JsonElement>) {
             runCatching {
                 val tmp = File(filesDir, file.name + ".tmp")
@@ -98,16 +104,47 @@ class App : Application(), SingletonImageLoader.Factory {
                 tmp.renameTo(file)
             }
         }
+        // What the app saved while the import was owed (nothing on a true first start).
+        fun saved(): Map<String, JsonElement> =
+            runCatching { PlayerApi.json.parseToJsonElement(file.readText()) as JsonObject }.getOrNull() ?: emptyMap()
         if (!File(dataDir, "app_webview").isDirectory) {
-            write(emptyMap())
+            if (!file.exists()) write(emptyMap())
+            counter.delete()
             return then()
         }
-        WebStorageReader.read(this, IMPORT_TIMEOUT_MS) { local ->
-            val values = runCatching { WebSettingsImport.map(local.orEmpty()) }.getOrElse { emptyMap() }
-            Log.i(TAG, "web settings taken over: ${values.keys.sorted()}")
-            write(values)
+        WebStorageReader.read(this, if (forceImportFailure()) 1L else IMPORT_TIMEOUT_MS) { local ->
+            if (local == null) {
+                val failed = if (counter.exists()) WebImportTries.count(runCatching { counter.readText() }.getOrNull()) else 0
+                val next = WebImportTries.afterFailure(failed)
+                if (next != null) {
+                    runCatching { counter.writeText(next.toString()) }
+                    Log.w(TAG, "web settings not read (try $next of ${WebImportTries.TRIES}): tried again at the next start")
+                } else {
+                    if (!file.exists()) write(emptyMap())
+                    counter.delete()
+                    Log.w(TAG, "web settings not read after ${WebImportTries.TRIES} starts: given up")
+                }
+            } else {
+                val values = runCatching { WebSettingsImport.map(local) }.getOrElse { emptyMap() }
+                Log.i(TAG, "web settings taken over: ${values.keys.sorted()}")
+                write(WebImportTries.merge(saved(), values))
+                counter.delete()
+            }
             then()
         }
+    }
+
+    /**
+     * Debug and benchmark builds: make this start's read of the old settings time out, to see a
+     * failed import retried. `--es importFail <n>` (MainActivity) leaves a note that the next n
+     * starts fail; each start that fails takes one off.
+     */
+    private fun forceImportFailure(): Boolean {
+        if (!BuildConfig.DEBUG && BuildConfig.BUILD_TYPE != "benchmark") return false
+        val note = File(filesDir, FORCE_IMPORT_FAILURE_FILE)
+        val left = runCatching { note.readText().trim().toInt() }.getOrNull() ?: return false
+        if (left <= 1) note.delete() else runCatching { note.writeText((left - 1).toString()) }
+        return left >= 1
     }
 
     /** Coil for every image in the app, with the engine's artwork (covers through `cover_path`). */
@@ -142,5 +179,8 @@ class App : Application(), SingletonImageLoader.Factory {
         /** The longest the first start waits for the old settings (a cold WebView takes well
          *  under a second on a phone; this is for one that hangs). */
         private const val IMPORT_TIMEOUT_MS = 4_000L
+
+        /** Debug and benchmark builds: how many coming starts' imports are made to time out. */
+        const val FORCE_IMPORT_FAILURE_FILE = "debug-import-fail"
     }
 }

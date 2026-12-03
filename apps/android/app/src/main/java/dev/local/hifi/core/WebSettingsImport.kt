@@ -100,8 +100,7 @@ object WebSettingsImport {
         return code.takeIf { c -> LOCALES.any { it.code == c } }
     }
 
-    /** Each output's processing; an entry this app can't read is left out, not the lot (the
-     *  player reads the map whole and would drop every entry for one bad one). */
+    /** Each output's processing; an entry this app can't read is left out, not the lot. */
     private fun dspByDevice(text: String?): JsonObject? {
         val o = text?.let(::parse) as? JsonObject ?: return null
         return JsonObject(o.filterValues { e -> runCatching { PlayerApi.json.decodeFromJsonElement(DspEntry.serializer(), e) }.isSuccess })
@@ -131,4 +130,37 @@ object WebSettingsImport {
             out[LEGACY_DSP_KEY] = asJson
         }
     }
+}
+
+/**
+ * When the first start takes the web UI's settings over, and what a failed read leaves behind.
+ * "Failed" is a read that didn't answer (a WebView that hung past the time-box, crashed or isn't
+ * there at the moment); a profile that answers with nothing stored is a read, not a failure.
+ *
+ * A failed read writes no `ui-settings.json` of its own and counts the try in a small file beside
+ * it ([COUNTER_FILE]); while that file is there the import is still owed, even if the app has
+ * written settings meanwhile (it runs on its defaults then, and saves what changes). The next
+ * start tries again; after [TRIES] failed starts the app gives up and goes on with what it has.
+ */
+object WebImportTries {
+    /** Beside `ui-settings.json`: how many starts have failed to read the old settings. */
+    const val COUNTER_FILE = "ui-settings.import-tries"
+
+    /** Starts that try before the app stops asking. */
+    const val TRIES = 3
+
+    /** Whether this start reads the web profile: no settings yet, or an import still owed. */
+    fun needed(settingsExist: Boolean, owed: Boolean): Boolean = !settingsExist || owed
+
+    /** A read failed after [failedBefore] earlier failures: the count to keep, or null when
+     *  that was the last try (the settings are written as they are and the counter goes). */
+    fun afterFailure(failedBefore: Int): Int? = (failedBefore.coerceAtLeast(0) + 1).takeIf { it < TRIES }
+
+    /** The settings after a read that worked: what the app saved while the import was owed,
+     *  with the old settings over it (they are the user's own choices; the app ran on defaults). */
+    fun merge(saved: Map<String, JsonElement>, imported: Map<String, JsonElement>): Map<String, JsonElement> = saved + imported
+
+    /** The counter file's text as a count (unreadable counts as one failure: it was written
+     *  after one). */
+    fun count(text: String?): Int = text?.trim()?.toIntOrNull() ?: 1
 }
