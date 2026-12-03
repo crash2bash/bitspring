@@ -176,7 +176,11 @@ private struct CoverFace: View {
                     .contextMenu { if model.store.now != nil { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
                     .frame(width: geo.size.width, height: geo.size.height)
             }
-            SignalStrip(readout: model.readout, showsError: model.store.now != nil) { model.settings.pickFace(.signal) }
+            // The error's reason in the strip, unless the title row already says it (a track
+            // that couldn't start): with nothing loaded an output's error is said nowhere else.
+            let store = model.store
+            let titleSays = store.now == nil && store.error != nil && store.queue.indices.contains(store.index)
+            SignalStrip(readout: model.readout, showsError: !titleSays) { model.settings.pickFace(.signal) }
         }
     }
 }

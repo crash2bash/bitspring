@@ -257,7 +257,7 @@ private struct ChainLayout: Layout {
 /// the full readout.
 struct SignalStrip: View {
     let readout: Readout
-    /// Say the error here too (the title row doesn't when a track is loaded).
+    /// Say the error's reason here (unless the title row says it: a track that couldn't start).
     var showsError = true
     let open: () -> Void
     @Environment(\.strings) private var s
@@ -295,7 +295,7 @@ struct SignalStrip: View {
         }
         .buttonStyle(.plain)
         .glassPane(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true)
-        .accessibilityLabel(s.list(readout.lamp, readout.rates))
+        .accessibilityLabel(s.list(readout.lamp, readout.rates ?? (readout.tone == .alarm && showsError ? readout.verdict : nil)))
         .accessibilityHint(s.t("np.openSignal"))
     }
 }

@@ -19,6 +19,8 @@ public enum DemoScene: String, CaseIterable, Sendable {
     case none
     /// The output failed: the DAC was unplugged while a track played.
     case error
+    /// The output failed with nothing loaded: the DAC unplugged after the queue was cleared.
+    case idleError = "idleerror"
     /// The queue couldn't go on to the next track: the DAC refused its format.
     case advance
     /// Nothing playing and nothing in the library: what the Library says to do first.
@@ -319,9 +321,9 @@ public final class FakeBackend: Backend {
              .abxSame, .abxFiles: start = 1
         case .lossy, .advance, .lyricsNone, .lyricsOffline: start = 2
         case .dsd: start = 4
-        case .none, .libraryEmpty: start = 0
+        case .none, .libraryEmpty, .idleError: start = 0
         }
-        let idle = scene == .none || scene == .libraryEmpty
+        let idle = scene == .none || scene == .libraryEmpty || scene == .idleError
         if !idle {
             s.index = start
             s.position = [0: 74.0, 1: 95.0, 2: 40.0, 4: 31.0][start] ?? 0
@@ -332,6 +334,7 @@ public final class FakeBackend: Backend {
             s.paused = true
             s.error = EngineError(code: "deviceUnplugged")
         }
+        if scene == .idleError { s.error = EngineError(code: "deviceUnplugged") }
         if scene == .advance {
             // The core stopped at the track it couldn't open: nothing loaded, the queue on it.
             s.index = 2
