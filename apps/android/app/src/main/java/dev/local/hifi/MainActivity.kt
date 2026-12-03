@@ -340,7 +340,8 @@ class MainActivity : ComponentActivity() {
      * (the website flavor's; the Play and 4PDA flavors' are app.bitspring.player.native).
      * Extras: backend (fake: the stand-in engine, at a cold start only), look (material|glass),
      * language (auto|en|ru|ar|…), tab (player|library|eq|queue), face (cover|signal|lyrics),
-     * signal (bitperfect|processed|lossy|none|empty: the stand-in only), settings (true|false),
+     * signal (bitperfect|processed|lossy|none|empty: the stand-in only), fakeDac (the stand-in's DAC
+     * name, e.g. "USB-Audio - FiiO Q7"; shown from the next `signal`), settings (true|false),
      * sheet (output|enhancers|none), blur (true|false: the no-blur fallback's fill), paneBlur (true|false:
      * the glass panes' blur on or left out entirely, nothing in its place, to measure its cost),
      * blurScale (0 < s <= 1: the resolution the panes blur the backdrop at, 1 = full; the build's
@@ -398,6 +399,7 @@ class MainActivity : ComponentActivity() {
         x.getString("language")?.let { settings.putString("language", it) }
         x.getString("face")?.let { f -> Face.entries.find { it.id == f }?.let(settings::pickFace) }
         model.fake?.let { fake ->
+            x.getString("fakeDac")?.let { fake.dacName = it }
             x.getString("signal")?.let { s ->
                 fake.demo(s)
                 if (s == "empty") player.adoptQueue(emptyList(), -1)

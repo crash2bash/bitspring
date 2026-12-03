@@ -41,10 +41,14 @@ class FakeBackend(coverDir: File) : Backend {
 
     private val cover: String = writeCover(coverDir)
 
-    private val q7 = Device(
+    /** The DAC's name as the screens get it (the debug build's `--es fakeDac …`: a long one, as
+     *  Android names a USB DAC, "USB-Audio - FiiO Q7"). */
+    var dacName = "FiiO Q7"
+
+    private val q7 get() = Device(
         uid = "android:usb:1",
         key = "android:usb:FiiO Q7",
-        name = "FiiO Q7",
+        name = dacName,
         transport = "Usb",
         channels = 2,
         rates = listOf(44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0, 352800.0, 384000.0, 705600.0, 768000.0),
