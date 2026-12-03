@@ -62,6 +62,8 @@ let nativeStrings: [String: String] = [
     "native.eqNoBandsTouch": "No bands yet. Double-tap the graph where you want one, or add one below.",
     "native.eqEditorHelpTouch": "Drag a point to change its frequency and gain; pinch to change the selected band's Q. Double-tap the graph to add a band.",
     "native.eqShare": "Share…",
+    // The playlists: a playlist's file in the share sheet (the web UI saves it to a folder).
+    "native.share": "Share…",
 ]
 
 /// A UI language with its dictionary: what the screens translate with.

@@ -74,6 +74,8 @@ private struct LibraryDestination: View {
                 }
             case .artist, .genre:
                 LibraryPage(route: route)
+            case .playlist:
+                PlaylistPage(filter: "")
             }
         }
         .navigationTitle(title)
@@ -88,7 +90,7 @@ private struct LibraryDestination: View {
         switch route {
         case .artist(let name): s.artistLabel(name)
         case .genre(let name): s.groupLabel(name)
-        case .album: ""
+        case .album, .playlist: ""
         }
     }
 }
@@ -115,8 +117,14 @@ struct LibraryPage: View {
                 LibraryLists(route: route)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if wide {
-                    AlbumPane()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Group {
+                        if route == nil && library.view == .playlists {
+                            PlaylistPane()
+                        } else {
+                            AlbumPane()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -180,12 +188,13 @@ private struct LibraryLists: View {
         switch route {
         case .artist, .genre:
             AlbumGrid(albums: library.albums(of: route!), bar: false)
-        case .album, nil:
+        case .album, .playlist, nil:
             switch library.view {
             case .albums: AlbumGrid(albums: library.shelf, bar: true)
             case .artists: GroupList(groups: library.artistGroups, byGenre: false)
             case .genres: GroupList(groups: library.genreGroups, byGenre: true)
             case .tracks: TrackList()
+            case .playlists: PlaylistIndex()
             }
         }
     }
@@ -217,14 +226,12 @@ struct LibraryBar: View {
     var body: some View {
         @Bindable var library = model.library
         VStack(alignment: .leading, spacing: 10) {
-            Picker(s.t("lib.section"), selection: $library.view) {
-                ForEach(LibView.allCases, id: \.self) { view in
-                    Text(s.t("lib.\(view.rawValue)")).tag(view)
-                }
+            // The five sections side by side where their names fit, else a menu that shows the
+            // one chosen (Russian and German names don't fit a phone's width).
+            ViewThatFits(in: .horizontal) {
+                SectionPicker(style: .segmented)
+                SectionPicker(style: .menu)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.large)
             HStack(spacing: 10) {
                 LibraryCount()
                 Spacer(minLength: 8)
@@ -246,6 +253,38 @@ struct LibraryBar: View {
     }
 }
 
+/// The library's sections, as segments or as a menu.
+private struct SectionPicker: View {
+    enum Style { case segmented, menu }
+    let style: Style
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        @Bindable var library = model.library
+        let picker = Picker(s.t("lib.section"), selection: $library.view) {
+            ForEach(LibView.allCases, id: \.self) { view in
+                Text(s.t("lib.\(view.rawValue)")).tag(view)
+            }
+        }
+        switch style {
+        case .segmented:
+            picker
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.large)
+        case .menu:
+            picker
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .tint(Palette.on)
+                .font(BrandType.labelLarge)
+                .frame(minHeight: 44, alignment: .leading)
+                .accessibilityLabel(s.t("lib.section"))
+        }
+    }
+}
+
 /// "13 albums", "Scanning 57 of 140": what the lists hold, or how far a scan has got. A tap
 /// opens the folders.
 private struct LibraryCount: View {
@@ -262,6 +301,8 @@ private struct LibraryCount: View {
                         .controlSize(.small)
                         .tint(Palette.porcelain)
                     Text(s.t("lib.scanning", ["done": s.num(p.done), "total": s.num(p.total)]))
+                } else if library.view == .playlists {
+                    Text(s.libraryCount(library.status))
                 } else if library.status != nil {
                     Text(s.libraryCount(library.view, albums: library.shelf.count, tracks: library.shownTracks.count))
                 }
@@ -291,8 +332,11 @@ private struct LibraryTools: ToolbarContent {
     }
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: Self.placement) {
-            SortMenu()
+        // (The playlists have no orders or filters of their own, as in the web UI.)
+        if model.library.view != .playlists {
+            ToolbarItem(placement: Self.placement) {
+                SortMenu()
+            }
         }
         ToolbarItem(placement: Self.placement) {
             Button { model.sheet = .folders } label: {

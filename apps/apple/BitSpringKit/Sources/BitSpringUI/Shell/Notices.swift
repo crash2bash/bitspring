@@ -13,11 +13,42 @@ struct Notices: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if model.settingsStore.crashReport != nil {
-            CrashNotice()
-        } else if let hint = model.store.eqHint {
-            EqHintNotice(headphones: hint)
+        VStack(spacing: 8) {
+            if let said = model.playlists.said {
+                SaidNotice(said: said)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if model.settingsStore.crashReport != nil {
+                CrashNotice()
+            } else if let hint = model.store.eqHint {
+                EqHintNotice(headphones: hint)
+            }
         }
+        .animation(.easeOut(duration: 0.2), value: model.playlists.said)
+    }
+}
+
+/// What the playlist picker just did ("Added to “Late night”"), for a moment (picker.svelte.ts's
+/// `say`).
+private struct SaidNotice: View {
+    let said: PlaylistSaid
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let (key, name) = said.words
+        Text(s.t(key, ["name": name]))
+            .font(BrandType.labelLarge)
+            .foregroundStyle(Palette.on)
+            .lineLimit(2)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .glassPane(in: Capsule())
+            .accessibilityAddTraits(.isStaticText)
+            .onAppear {
+                #if os(iOS)
+                UIAccessibility.post(notification: .announcement, argument: s.t(key, ["name": name]))
+                #endif
+            }
     }
 }
 

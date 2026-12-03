@@ -11,7 +11,8 @@ import Foundation
 /// - `-demo <scene>`: bitperfect, processed, dsd, lossy, none, error, advance, empty (an empty
 ///   library), scanning (the library mid-scan), upsampled, dsdout, levelling, convolution, crash,
 ///   remote, headphones (processing at work, the notices, the remote), eq, eqprofile, eqbypass,
-///   eqedit, eqpick, eqimport (the Equalizer tab: see `DemoScene`).
+///   eqedit, eqpick, eqimport (the Equalizer tab), playlists, smartedit, pick, tags, tagsone (the
+///   Library), lyrics, lyricsplain, lyricsnone, lyricsoffline (the Lyrics face): see `DemoScene`.
 /// With `-demo` only, the screen to start on (nothing is saved):
 /// - `-tab <player|library|eq|queue>`, `-face <cover|signal|lyrics>`, `-language <code>` (a
 ///   code of UiLocale.all), `-libview <albums|artists|tracks|genres>`, `-search <text>`.
@@ -20,6 +21,7 @@ import Foundation
 ///   crossfeed, level, lossy; Settings: playback, network, about); with no sheet, the Equalizer
 ///   tab at that part (bands, ir).
 /// - `-album <title>`: that album's page open (also on the real core, once the library is in).
+/// - `-playlist <name>`: that playlist open in the Library (also on the real core).
 /// On the real core, for automated checks:
 /// - `-open <path>` (repeatable): plays those files (or folders) at the start, the queue made
 ///   of them.
@@ -63,6 +65,17 @@ enum AppStart {
         model.tab = .library
     }
 
+    /// `-playlist <name>`: that playlist open in the Library's playlists.
+    static func openPlaylist(_ model: AppModel) {
+        guard let name = UserDefaults.standard.string(forKey: "playlist") else { return }
+        model.tab = .library
+        model.library.view = .playlists
+        Task {
+            await model.playlists.refresh()
+            if let p = model.playlists.lists.first(where: { $0.name == name }) { model.playlists.openId = p.id }
+        }
+    }
+
     static func start() -> Started {
         let defaults = UserDefaults.standard
         if let name = defaults.string(forKey: "demo") {
@@ -80,6 +93,7 @@ enum AppStart {
             model.sheetScroll = defaults.string(forKey: "scrollTo")
             if let search = defaults.string(forKey: "search") { model.library.query = search }
             openAlbum(model)
+            openPlaylist(model)
             model.start()
             return .ready(model, nil)
         }
@@ -98,6 +112,7 @@ enum AppStart {
             model.sheetScroll = defaults.string(forKey: "scrollTo")
             let loaded = model.start()
             openAlbum(model)
+            openPlaylist(model)
             if let folder = defaults.string(forKey: "libraryFolder") {
                 Task {
                     try? await model.library.refresh()

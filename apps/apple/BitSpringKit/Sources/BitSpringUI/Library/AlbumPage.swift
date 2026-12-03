@@ -116,6 +116,24 @@ private struct AlbumHead: View {
                 .glassButton()
                 .help(s.t("lib.enqueue"))
                 .accessibilityLabel(s.t("lib.enqueue"))
+                Button {
+                    model.playlists.pick(library.tracks(of: album).map(PlaylistEntry.init(track:)), title: album.title, subtitle: s.tn("lib.nTracks", Double(album.trackCount)))
+                } label: {
+                    Label(s.t("pl.add"), systemImage: "text.badge.plus")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 36, minHeight: 36)
+                }
+                .glassButton()
+                .help(s.t("pl.add"))
+                .accessibilityLabel(s.t("pl.add"))
+                Button { model.editTags(library.tracks(of: album)) } label: {
+                    Label(s.t("tags.edit"), systemImage: "tag")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 36, minHeight: 36)
+                }
+                .glassButton()
+                .help(s.t("tags.edit"))
+                .accessibilityLabel(s.t("tags.edit"))
             }
             .font(BrandType.labelLarge)
             .foregroundStyle(Palette.on)
@@ -204,6 +222,10 @@ struct TrackRow: View {
                 Label(s.t(fav ? "swipe.unfav" : "swipe.fav"), systemImage: fav ? "heart.slash" : "heart")
             }
             .tint(Palette.slate)
+            Button { model.playlists.pick([PlaylistEntry(track: track)], title: track.title, subtitle: track.artist) } label: {
+                Label(s.t("swipe.playlist"), systemImage: "text.badge.plus")
+            }
+            .tint(Palette.raised)
         }
         .swipeActions(edge: .trailing) {
             Button { library.enqueue([track]) } label: {
@@ -229,6 +251,9 @@ struct TrackActions: View {
         let fav = library.marks.isFavorite(track.path)
         Button(action: play) { Label(s.t("common.play"), systemImage: "play.fill") }
         Button { library.enqueue([track]) } label: { Label(s.t("lib.enqueue"), systemImage: "text.append") }
+        Button { model.playlists.pick([PlaylistEntry(track: track)], title: track.title, subtitle: track.artist) } label: {
+            Label(s.t("pl.add"), systemImage: "text.badge.plus")
+        }
         Divider()
         Button { library.marks.setFavorite(track.path, !fav) } label: {
             Label(s.t(fav ? "fav.remove" : "fav.add"), systemImage: fav ? "heart.slash" : "heart")
@@ -252,6 +277,7 @@ struct TrackActions: View {
                 Label(s.t("col.rating"), systemImage: "star")
             }
         }
+        Button { model.editTags([track]) } label: { Label(s.t("tags.edit"), systemImage: "tag") }
         Divider()
         if !inAlbum, let album = library.album(track.albumId) {
             Button { library.open(album) } label: { Label(s.t("mini.openAlbum"), systemImage: "square.stack") }

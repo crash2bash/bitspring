@@ -106,6 +106,11 @@ struct GoToLibrary: View {
         if model.store.now?.artist != nil {
             Button { model.goToLibrary(.artist) } label: { Label(s.t(openArtist), systemImage: "music.mic") }
         }
+        if let now = model.store.now, !model.store.testing {
+            Button {
+                model.playlists.pick([PlaylistEntry(uri: now.path, title: now.title, artist: now.artist, album: now.album, duration: now.duration > 0 ? now.duration : nil)], title: now.title, subtitle: now.artist)
+            } label: { Label(s.t("pl.add"), systemImage: "text.badge.plus") }
+        }
     }
 }
 

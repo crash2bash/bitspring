@@ -19,6 +19,12 @@ struct QueueScreen: View {
                     AddFilesButton()
                 }
                 if !model.store.queue.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { model.saveQueue() } label: {
+                            Label(s.t("pl.saveQueue"), systemImage: "text.badge.plus")
+                        }
+                        .help(s.t("pl.saveQueue"))
+                    }
                     ToolbarItem(placement: .cancellationAction) {
                         Button(s.t("queue.clear")) { model.store.clearQueue() }
                             .font(BrandType.labelLarge)
@@ -116,6 +122,16 @@ struct QueueList: View {
                 Image(systemName: "trash")
             }
             .accessibilityLabel(s.t("queue.remove", ["name": name]))
+        }
+        .contextMenu {
+            Button { model.store.playIndex(entry.position) } label: { Label(s.t("common.play"), systemImage: "play.fill") }
+            Button { model.playlists.pick([model.queueEntry(entry.path)], title: name) } label: {
+                Label(s.t("pl.add"), systemImage: "text.badge.plus")
+            }
+            Divider()
+            Button(role: .destructive) { model.store.remove(at: entry.position) } label: {
+                Label(s.t("queue.remove", ["name": name]), systemImage: "trash")
+            }
         }
     }
 }

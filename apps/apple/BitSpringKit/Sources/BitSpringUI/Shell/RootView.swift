@@ -27,6 +27,8 @@ public struct RootView: View {
         let strings = model.strings
         let store = model.store
         Shell()
+            // The picker, the rule editor, the tag editor and the playlists' panels: from any tab.
+            .modifier(LibrarySheets())
             .sheet(item: $model.sheet) { sheet in
                 SheetContent(sheet: sheet)
                     .environment(model)

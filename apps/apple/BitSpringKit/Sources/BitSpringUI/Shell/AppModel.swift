@@ -48,6 +48,12 @@ public final class AppModel {
     public let library: LibraryStore
     /// The Equalizer tab's editor, the headphone picker and the paste sheet.
     public let eq: EqStore
+    /// The playlists: the list, the one open, the rule editor, the picker that adds to one.
+    public let playlists: PlaylistStore
+    /// The playing track's lyrics, and those found this run.
+    public let lyrics: LyricsStore
+    /// The tag editor open (a sheet), with what has been typed in it.
+    public var tagEditor: TagEditor?
     /// The phone remote, a crash report waiting, updates, the online lyrics switch.
     public let settingsStore: SettingsStore
     /// The library's artwork, decoded at the sizes shown.
@@ -94,6 +100,7 @@ public final class AppModel {
     @ObservationIgnored private var coverKey: String?
 
     @ObservationIgnored private var stringsCache: [String: Strings] = [:]
+    @ObservationIgnored private let api: PlayerApi
 
     public init(backend: any Backend, settings: UiSettings, dictionaries: Dictionaries, version: String, demo: DemoScene? = nil, platform: Platform = .current, systemTags: [String] = Locale.preferredLanguages) {
         self.settings = settings
@@ -103,6 +110,9 @@ public final class AppModel {
         let locale = UiLocale.resolve(settings.string("language", UiLocale.auto), systemTags: systemTags)
         library = LibraryStore(api: api, settings: settings, player: store, strings: Strings(locale: locale, dictionaries: dictionaries))
         eq = EqStore(api: api, player: store)
+        playlists = PlaylistStore(api: api, player: store)
+        lyrics = LyricsStore(api: api)
+        self.api = api
         settingsStore = SettingsStore(api: api, settings: settings, platform: platform)
         covers = CoverCache(api: api)
         self.dictionaries = dictionaries
@@ -118,8 +128,9 @@ public final class AppModel {
 
     /// The app on the stand-in core, in `scene`, with settings in memory only (`-demo`, previews).
     public static func demo(_ scene: DemoScene, settings: [String: JSONValue] = [:], version: String = "0.0.0", platform: Platform = .current) -> AppModel {
+        let backend = FakeBackend(scene: scene, platform: platform)
         let model = AppModel(
-            backend: FakeBackend(scene: scene, platform: platform),
+            backend: backend,
             // The scene's processing, under what the caller gave.
             settings: UiSettings(values: settings.merging(scene.uiSettings(platform: platform)) { given, _ in given }),
             dictionaries: Dictionaries.locate(),
@@ -130,6 +141,7 @@ public final class AppModel {
         // The remote as just switched on in Settings: its code shown large there.
         if scene == .remote { model.settingsStore.remoteFresh = true }
         model.prepareEqScene(scene)
+        model.prepareLibraryScene(scene, library: backend.library)
         return model
     }
 
@@ -152,6 +164,7 @@ public final class AppModel {
     @discardableResult
     public func start() -> Task<Void, Never> {
         library.load()
+        playlists.load()
         settingsStore.load()
         return store.load()
     }
@@ -164,25 +177,106 @@ public final class AppModel {
     }
 
     /// The library's navigation: the pages pushed over its lists, and (where there is no room
-    /// beside them) the album open, last.
+    /// beside them) the album or the playlist open, last.
     var libraryPath: Binding<[LibraryRoute]> {
         Binding(
             get: { [self] in
-                library.browse + (libraryWide ? [] : library.openAlbum.map { [LibraryRoute.album($0)] } ?? [])
+                library.browse + (libraryWide ? [] : openRoute.map { [$0] } ?? [])
             },
             set: { [self] routes in
                 var rest = routes
                 if !libraryWide {
-                    if case .album(let id)? = rest.last {
+                    switch rest.last {
+                    case .album(let id)?:
                         library.openAlbum = id
                         rest.removeLast()
-                    } else {
-                        library.openAlbum = nil
+                    case .playlist(let id)?:
+                        playlists.openId = id
+                        rest.removeLast()
+                    default:
+                        if library.view == .playlists { playlists.openId = nil } else { library.openAlbum = nil }
                     }
                 }
-                library.browse = rest.filter { if case .album = $0 { false } else { true } }
+                library.browse = rest.filter {
+                    switch $0 {
+                    case .album, .playlist: false
+                    default: true
+                    }
+                }
             }
         )
+    }
+
+    /// What the library has open beside its lists (or over them): in the playlists' section the
+    /// playlist, elsewhere the album.
+    var openRoute: LibraryRoute? {
+        if library.view == .playlists { return playlists.openId.map(LibraryRoute.playlist) }
+        return library.openAlbum.map(LibraryRoute.album)
+    }
+
+    // MARK: Playlists
+
+    /// A queue entry as a playlist line: its name as the queue shows it (the core fills in the
+    /// rest from the library), +page.svelte's `queueEntries`.
+    func queueEntry(_ path: String) -> PlaylistEntry {
+        PlaylistEntry(uri: path, title: store.label(of: path))
+    }
+
+    /// The whole queue into a playlist (the picker: an existing one, or a new one).
+    func saveQueue() {
+        let entries = store.queue.map(queueEntry)
+        playlists.pick(entries, title: strings.t("pl.saveQueue"), subtitle: strings.tn("lib.nTracks", Double(entries.count)))
+    }
+
+    /// The playlists', lyrics' and tag editor's scenes: what is open at the start.
+    private func prepareLibraryScene(_ scene: DemoScene, library all: FakeLibrary) {
+        let late = all.albums.first { $0.title == "Late Night Sessions" }
+        let tracksOf = { (a: Album) in a.tracks.map { all.tracks[$0] } }
+        switch scene {
+        case .playlists:
+            playlists.openId = "pl1"
+        case .smartEdit:
+            playlists.openId = "pl2"
+            playlists.smartEdit = SmartDraft(id: "pl2", name: "Hi-res jazz", rules: SmartRules(
+                matchAll: true,
+                rules: [SmartRule(field: "genre", op: "contains", value: "jazz"), SmartRule(field: "hiRes", op: "isTrue"), SmartRule(field: "year", op: "greater", value: "2010")],
+                sort: "added", limit: 50
+            ))
+        case .pick:
+            if let late {
+                library.openAlbum = late.id
+                let t = tracksOf(late)[2]
+                playlists.pick([PlaylistEntry(track: t)], title: t.title, subtitle: t.artist)
+            }
+        case .tags:
+            if let late {
+                library.openAlbum = late.id
+                editTags(tracksOf(late))
+            }
+        case .tagsOne:
+            if let late {
+                library.openAlbum = late.id
+                editTags([tracksOf(late)[0]])
+            }
+        default:
+            break
+        }
+    }
+
+    // MARK: Tags
+
+    /// The tag editor for `tracks` (an album's, or one track): what it writes, the library then
+    /// shows (following an open album to its new id), the player too, and lyrics are looked up
+    /// again.
+    func editTags(_ tracks: [LibTrack]) {
+        guard !tracks.isEmpty else { return }
+        tagEditor = TagEditor(tracks: tracks, api: api) { [weak self] edits in
+            guard let self else { return }
+            if let first = edits.first?.0, library.openAlbum != nil { library.followPath = first }
+            store.followTags(edits)
+            lyrics.forget(edits.map(\.0))
+            library.turn()
+        }
     }
 
     /// Show `cover` (the playing track's): decoded, and its backdrop made, off the main actor.
