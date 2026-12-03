@@ -49,7 +49,9 @@ let package = Package(
             resources: [.copy("Resources/Fonts")]
         ),
         .testTarget(name: "BitSpringCoreTests", dependencies: ["BitSpringCore"]),
-        .testTarget(name: "BitSpringModelTests", dependencies: ["BitSpringModel"]),
+        // (Reference/: the engine's numbers the curve is checked against, read by path, and the
+        // Rust that made them.)
+        .testTarget(name: "BitSpringModelTests", dependencies: ["BitSpringModel"], exclude: ["Reference"]),
     ],
     swiftLanguageModes: [.v6]
 )

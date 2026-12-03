@@ -317,7 +317,7 @@ func makeSceneStore(_ scene: DemoScene, platform: Platform = .iPhone, settings e
     }
 
     @Test func theEqualizerPlayingOnAnOutput() {
-        let state = EqState(presets: [EqPresetName(id: "p1", name: "HD 650")], activeId: "p1", enabled: true, perDevice: false, devices: ["usb:q7": DeviceEq(mode: "off")])
+        let state = EqState(presets: [StoredPreset(id: "p1", preset: EqPreset(name: "HD 650"))], activeId: "p1", enabled: true, perDevice: false, devices: ["usb:q7": DeviceEq(mode: "off")])
         // An earlier version's one EQ plays on outputs without a binding of their own.
         #expect(state.presetName(on: "speaker") == "HD 650")
         #expect(state.presetName(on: "usb:q7") == nil)
