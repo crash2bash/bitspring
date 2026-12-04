@@ -74,7 +74,7 @@
   "faq.q3": "Perché un lettore musicale ha bisogno della modalità esclusiva?",
   "faq.a3": "In modalità condivisa il mixer di sistema porta tutto a un’unica frequenza di campionamento e può alterare il segnale. La modalità esclusiva lo aggira: hog mode di CoreAudio su Mac, WASAPI Exclusive su Windows, uscita USB bit-perfect su Android 14 o successivo. Finché BitSpring occupa il DAC, le altre app non possono usarlo per riprodurre audio.",
   "faq.q4": "BitSpring è davvero gratuito?",
-  "faq.a4": "Sì. Niente abbonamento, pubblicità, acquisti in-app o account, e l’app non raccoglie nulla. È open source con licenza MIT; il codice è su GitHub.",
+  "faq.a4": "Sì. Niente abbonamento, pubblicità, acquisti in-app o account, e l’app non raccoglie nulla. È open source con licenza GPLv3; il codice è su GitHub.",
   "faq.q5": "Funziona su Android?",
   "faq.a5": "Sì, su Android 9 o successivo (64 bit). Scarica l’APK dalla pagina di download. Con un DAC USB su Android 14 o successivo la riproduzione è bit-perfect. Le versioni precedenti di Android fanno passare prima tutto l’audio dal mixer di sistema.",
   "faq.q6": "Posso correggere le mie cuffie con un equalizzatore?",

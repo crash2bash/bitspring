@@ -2,10 +2,10 @@
 name = "bitspring-native"
 # The app's version: update_on.rs names it in its User-Agent (keep it with
 # apps/desktop/src-tauri/Cargo.toml).
-version = "0.27.0"
+version = "0.27.1"
 description = "BitSpring's command layer without Tauri, for native app shells"
 edition = "2024"
-license = "MIT"
+license = "GPL-3.0-only"
 
 # The very same sources as the Tauri app (apps/desktop/src-tauri), compiled a second time
 # against crates/tauri-shim instead of Tauri: one command layer, two shells. The `native_shell`

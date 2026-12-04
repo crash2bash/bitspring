@@ -3,7 +3,7 @@ name = "bitspring-android"
 description = "libbitspring.so: the JNI glue between the Android app (Jetpack Compose) and the command layer"
 version.workspace = true
 edition.workspace = true
-license = "MIT"
+license = "GPL-3.0-only"
 publish = false
 
 # The library the Android app loads (`System.loadLibrary("bitspring")`). Only the JNI glue lives

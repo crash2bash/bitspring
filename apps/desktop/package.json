@@ -1,6 +1,6 @@
 {
   "name": "desktop",
-  "version": "0.27.0",
+  "version": "0.27.1",
   "description": "",
   "type": "module",
   "scripts": {
@@ -15,7 +15,7 @@
     "build:appstore": "tauri build --config src-tauri/tauri.appstore.conf.json -- --no-default-features",
     "build:msstore": "tauri build --no-bundle --config src-tauri/tauri.msstore.conf.json -- --no-default-features && node scripts/msstore-pack.mjs --exe ../../target/release/hifi-desktop.exe --arch x64 --out ../../target/msstore"
   },
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "dependencies": {
     "@fontsource/barlow": "^5.3.0",
     "@fontsource/barlow-semi-condensed": "^5.3.0",

@@ -69,7 +69,7 @@ function structuredData(
         image: abs(site, "/og.png"),
         screenshot: abs(site, "/screens/player-classic.webp"),
         isAccessibleForFree: true,
-        license: "https://opensource.org/licenses/MIT",
+        license: "https://www.gnu.org/licenses/gpl-3.0.html",
         offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
         sameAs: ["https://github.com/crash2bash/bitspring"],
       },

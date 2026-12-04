@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.27.1",
+    "name": "BitSpring 0.27.1",
+    "date": "2026-12-03T18:09:44Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.27.1",
+    "notes": "- Website installs of BitSpring can update to 0.27.1 from the shared feed used by older Android and desktop releases.\n- New macOS, Windows and Linux website builds have their own update feeds on bitspring.app. Android continues to use the Android feed.\n- The update manifest generator checks the signed package version before announcing it.",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux",
+      "Android"
+    ]
+  },
+  {
     "version": "0.27.0",
     "name": "BitSpring 0.27.0 for Android",
     "date": "2026-12-03T14:10:35Z",

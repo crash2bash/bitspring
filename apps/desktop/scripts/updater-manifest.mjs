@@ -1,7 +1,7 @@
 // Writes latest.json for a release: the file every installed website build (Mac DMG, Windows,
-// Android APK, Linux AppImage) reads to learn about a new version. Upload it to the GitHub release next to the
-// installers; https://github.com/crash2bash/bitspring/releases/latest/download/latest.json then
-// always points at the newest one.
+// Android APK, Linux AppImage) can read to learn about a new version. Upload it to the
+// release next to the installers. The GitHub Latest URL is still used by older clients:
+// keep it on a release whose packages all match the announced version.
 //
 //   node scripts/updater-manifest.mjs --version 0.3.0 --notes notes.md \
 //     --mac-sig <BitSpring.app.tar.gz.sig> --win-sig <BitSpring-windows-setup.exe.sig> \
@@ -22,72 +22,124 @@
 //   BitSpring-android.apk      the release-signed APK (Android checks the signing key itself)
 //   BitSpring-linux.AppImage   the AppImage (it replaces itself on update; .deb installs don't update)
 // --base overrides the download address (for testing against a local server).
+//
+// Keep the Tauri migration build on the website's /updates/darwin.json. Pin the first
+// macOS 14+ Swift release separately, under /updates/darwin-swift.json, with:
+//   node scripts/updater-manifest.mjs --version VERSION --mac-swift-sig BitSpring-mac-swift.app.tar.gz.sig
+// The Swift archive has a distinct name and target so neither darwin.json nor GitHub Latest
+// needs to advertise it to clients that predate the macOS version check.
 import { readFileSync } from "node:fs";
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
 );
-for (const k of ["version", "mac-sig", "win-sig"]) if (!args[k]) throw new Error(`--${k} is required`);
+const swift = Object.hasOwn(args, "mac-swift-sig");
+const required = swift ? ["version", "mac-swift-sig"] : ["version", "mac-sig", "win-sig"];
+for (const k of required) if (!args[k]) throw new Error(`--${k} is required`);
+if (swift && ["mac-sig", "win-sig", "linux-sig", "changed", "previous"].some((key) => Object.hasOwn(args, key))) {
+  throw new Error("--mac-swift-sig generates a separate macOS migration manifest");
+}
 
 const base = args.base ?? `https://github.com/crash2bash/bitspring/releases/download/v${args.version}`;
+const swiftArchive = "BitSpring-mac-swift.app.tar.gz";
 // The repository was called hi-fi until 0.4.1, and those Android builds only download from an
 // address under that name. GitHub redirects it to bitspring, so their APK link keeps the old one.
 const androidBase = args.base ?? `https://github.com/crash2bash/hi-fi/releases/download/v${args.version}`;
-const sig = (p) => readFileSync(p, "utf8").trim();
+function sig(path, platform, swiftOnly = false) {
+  const encoded = readFileSync(path, "utf8").trim();
+  const comment = Buffer.from(encoded, "base64").toString("utf8")
+    .split(/\r?\n/).find((line) => line.startsWith("trusted comment: "));
+  if (!comment) throw new Error(`${platform}: updater signature has no trusted comment`);
+  // Tauri checks this authenticated field when installing. changed_in only determines
+  // when an update is offered; it cannot make an old archive match a newer version.
+  const fields = comment.split("\t");
+  const signedVersion = fields.find((field) => field.startsWith("version:"))?.slice(8);
+  const signedFile = fields.find((field) => field.startsWith("file:"))?.slice(5);
+  if (signedVersion !== undefined && signedVersion !== args.version) {
+    throw new Error(`${platform}: package was signed for ${signedVersion}; release is ${args.version}`);
+  }
+  if (swiftOnly && (signedFile !== swiftArchive || signedVersion === undefined)) {
+    throw new Error(`Sign ${swiftArchive} with --app-version ${args.version}`);
+  }
+  if (!swiftOnly && signedFile === swiftArchive) {
+    throw new Error("The Swift archive can only be used with --mac-swift-sig");
+  }
+  return encoded;
+}
 // Only the "What's new" part of the release notes: the rest is install instructions.
 let notes = args.notes ? readFileSync(args.notes, "utf8") : "";
 const m = notes.match(/\*\*What's new\*\*\s*\n([\s\S]*?)(\n\s*\n|$)/);
 if (m) notes = m[1].trim();
 
-// Which platform keys each --changed name stands for.
-const NAMES = {
-  mac: ["darwin-aarch64", "darwin-x86_64"],
-  windows: ["windows-x86_64"],
-  linux: ["linux-x86_64"],
-  android: ["android-aarch64"],
-};
-const changed = (args.changed ?? Object.keys(NAMES).join(",")).split(",").map((n) => n.trim()).filter(Boolean);
-for (const n of changed) if (!NAMES[n]) throw new Error(`--changed: unknown platform ${n} (${Object.keys(NAMES).join(", ")})`);
-const changedKeys = new Set(changed.flatMap((n) => NAMES[n]));
-let previous = null;
-if (changedKeys.size < Object.values(NAMES).flat().length) {
-  previous = args.previous
-    ? JSON.parse(readFileSync(args.previous, "utf8"))
-    : await fetch("https://github.com/crash2bash/bitspring/releases/latest/download/latest.json").then((r) => {
-        if (!r.ok) throw new Error(`previous latest.json: HTTP ${r.status}`);
-        return r.json();
-      });
-  if (previous.version === args.version) throw new Error("--previous is this very release: give the one before it");
-}
-/** The last version that changed `key`: this one, or the previous release's word for it. */
-const changedIn = (key) =>
-  changedKeys.has(key) || !previous?.platforms?.[key] ? args.version : (previous.platforms[key].changed_in ?? previous.version);
+const pubDate = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+const version = args.version;
 
-const mac = { signature: sig(args["mac-sig"]), url: `${base}/BitSpring-mac.app.tar.gz` };
-const manifest = {
-  version: args.version,
-  notes,
-  pub_date: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
-  platforms: {
-    // One universal app serves both Mac architectures.
-    "darwin-aarch64": mac,
-    "darwin-x86_64": mac,
-    "windows-x86_64": { signature: sig(args["win-sig"]), url: `${base}/BitSpring-windows-setup.exe` },
-    // Read by our own Android updater (Tauri's has no Android); no signature field: Android
-    // only installs an update signed with the same key as the installed app.
-    "android-aarch64": { signature: "", url: `${androidBase}/BitSpring-android.apk` },
-  },
-};
-// Linux from 0.18.4 on: the AppImage, signed like the others.
-if (args["linux-sig"]) {
-  manifest.platforms["linux-x86_64"] = { signature: sig(args["linux-sig"]), url: `${base}/BitSpring-linux.AppImage` };
+if (swift) {
+  const signature = sig(args["mac-swift-sig"], "macOS Swift", true);
+  const manifest = {
+    version,
+    notes,
+    pub_date: pubDate,
+    platforms: {
+      "darwin-swift": { signature, url: `${base}/${swiftArchive}`, changed_in: version },
+    },
+  };
+  process.stdout.write(JSON.stringify(manifest, null, 2) + "\n");
+} else {
+  process.stdout.write(JSON.stringify(await sharedManifest(), null, 2) + "\n");
 }
-for (const [key, entry] of Object.entries(manifest.platforms)) {
-  manifest.platforms[key] = { ...entry, changed_in: changedIn(key) };
+
+async function sharedManifest() {
+  // Which platform keys each --changed name stands for.
+  const NAMES = {
+    mac: ["darwin-aarch64", "darwin-x86_64"],
+    windows: ["windows-x86_64"],
+    linux: ["linux-x86_64"],
+    android: ["android-aarch64"],
+  };
+  const changed = (args.changed ?? Object.keys(NAMES).join(",")).split(",").map((n) => n.trim()).filter(Boolean);
+  for (const n of changed) if (!NAMES[n]) throw new Error(`--changed: unknown platform ${n} (${Object.keys(NAMES).join(", ")})`);
+  const changedKeys = new Set(changed.flatMap((n) => NAMES[n]));
+  let previous = null;
+  if (changedKeys.size < Object.values(NAMES).flat().length) {
+    previous = args.previous
+      ? JSON.parse(readFileSync(args.previous, "utf8"))
+      : await fetch("https://github.com/crash2bash/bitspring/releases/latest/download/latest.json").then((r) => {
+          if (!r.ok) throw new Error(`previous latest.json: HTTP ${r.status}`);
+          return r.json();
+        });
+    if (previous.version === args.version) throw new Error("--previous is this very release: give the one before it");
+  }
+  /** The last version that changed `key`: this one, or the previous release's word for it. */
+  const changedIn = (key) =>
+    changedKeys.has(key) || !previous?.platforms?.[key] ? args.version : (previous.platforms[key].changed_in ?? previous.version);
+
+  const mac = { signature: sig(args["mac-sig"], "macOS"), url: `${base}/BitSpring-mac.app.tar.gz` };
+  const manifest = {
+    version,
+    notes,
+    pub_date: pubDate,
+    platforms: {
+      // One universal app serves both Mac architectures.
+      "darwin-aarch64": mac,
+      "darwin-x86_64": mac,
+      "windows-x86_64": { signature: sig(args["win-sig"], "Windows"), url: `${base}/BitSpring-windows-setup.exe` },
+      // Read by our own Android updater (Tauri's has no Android); no signature field: Android
+      // only installs an update signed with the same key as the installed app.
+      "android-aarch64": { signature: "", url: `${androidBase}/BitSpring-android.apk` },
+    },
+  };
+  // Linux from 0.18.4 on: the AppImage, signed like the others.
+  if (args["linux-sig"]) {
+    manifest.platforms["linux-x86_64"] = { signature: sig(args["linux-sig"], "Linux"), url: `${base}/BitSpring-linux.AppImage` };
+  }
+  for (const [key, entry] of Object.entries(manifest.platforms)) {
+    manifest.platforms[key] = { ...entry, changed_in: changedIn(key) };
+  }
+  // BitSpring 0.26.1 reads Update.target (OS only) for changed_in, while Tauri
+  // selects the signed installer by OS and architecture. Supply both keys.
+  for (const [os, key] of [["darwin", "darwin-aarch64"], ["windows", "windows-x86_64"], ["linux", "linux-x86_64"]]) {
+    if (manifest.platforms[key]) manifest.platforms[os] = manifest.platforms[key];
+  }
+  return manifest;
 }
-// BitSpring 0.26.1 reads Update.target (OS only) for changed_in, while Tauri
-// selects the signed installer by OS and architecture. Supply both keys.
-for (const [os, key] of [["darwin", "darwin-aarch64"], ["windows", "windows-x86_64"], ["linux", "linux-x86_64"]]) {
-  if (manifest.platforms[key]) manifest.platforms[os] = manifest.platforms[key];
-}
-process.stdout.write(JSON.stringify(manifest, null, 2) + "\n");

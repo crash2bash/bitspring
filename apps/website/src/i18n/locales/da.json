@@ -74,7 +74,7 @@
   "faq.q3": "Hvorfor har en musikafspiller brug for eksklusiv tilstand?",
   "faq.a3": "I delt tilstand konverterer systemmixeren alt til én samplerate og kan ændre signalet. Eksklusiv tilstand går uden om den: CoreAudio hog mode på Mac, WASAPI Exclusive på Windows, bit-perfect output via USB på Android 14 og nyere. Mens BitSpring har fat i DAC'en, kan andre apps ikke afspille gennem den.",
   "faq.q4": "Er BitSpring virkelig gratis?",
-  "faq.a4": "Ja. Der er intet abonnement, ingen reklamer, ingen køb i appen og ingen konto, og appen indsamler intet. Den er open source under MIT-licensen; koden ligger på GitHub.",
+  "faq.a4": "Ja. Der er intet abonnement, ingen reklamer, ingen køb i appen og ingen konto, og appen indsamler intet. Den er open source under GPLv3-licensen; koden ligger på GitHub.",
   "faq.q5": "Virker den på Android?",
   "faq.a5": "Ja, på Android 9 og nyere (64-bit). Hent APK-filen på downloadsiden. Med en USB-DAC på Android 14 eller nyere er afspilningen bit-perfect. Ældre Android-versioner sender først al lyd gennem systemmixeren.",
   "faq.q6": "Kan jeg korrigere mine hovedtelefoner med en equalizer?",

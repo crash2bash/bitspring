@@ -74,7 +74,7 @@
   "faq.q3": "音樂播放器為什麼需要獨占模式？",
   "faq.a3": "在共用模式下，系統混音器會把所有聲音轉成同一個取樣率，也可能改變訊號。獨占模式會繞過混音器：Mac 上是 CoreAudio hog 模式，Windows 上是 WASAPI Exclusive，Android 14 以上版本則是 bit-perfect USB 輸出。BitSpring 佔用 DAC 時，其他 App 無法透過它播放聲音。",
   "faq.q4": "BitSpring 真的免費嗎？",
-  "faq.a4": "是的。沒有訂閱、沒有廣告、沒有 App 內購買，也不需要帳號，而且 App 不會收集任何資料。它以 MIT 授權開放原始碼，程式碼放在 GitHub 上。",
+  "faq.a4": "是的。沒有訂閱、沒有廣告、沒有 App 內購買，也不需要帳號，而且 App 不會收集任何資料。它以 GPLv3 授權開放原始碼，程式碼放在 GitHub 上。",
   "faq.q5": "可以在 Android 上使用嗎？",
   "faq.a5": "可以，支援 Android 9 以上版本（64 位元）。APK 可在下載頁面取得。在 Android 14 以上版本搭配 USB DAC 時，播放就是 bit-perfect。較舊的 Android 版本會先讓所有聲音經過系統混音器。",
   "faq.q6": "可以用等化器校正耳機嗎？",

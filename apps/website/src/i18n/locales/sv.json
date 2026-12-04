@@ -74,7 +74,7 @@
   "faq.q3": "Varför behöver en musikspelare exklusivt läge?",
   "faq.a3": "I delat läge räknar systemmixern om allt till en enda samplingsfrekvens och kan ändra signalen. Exklusivt läge går förbi den: hog mode i CoreAudio på Mac, WASAPI Exclusive på Windows, bit-perfect USB-utgång på Android 14 eller senare. Så länge BitSpring håller DAC:en kan andra appar inte spela genom den.",
   "faq.q4": "Är BitSpring verkligen gratis?",
-  "faq.a4": "Ja. Ingen prenumeration, ingen reklam, inga köp i appen och inget konto, och appen samlar inte in något. Den är öppen källkod under MIT-licensen; koden finns på GitHub.",
+  "faq.a4": "Ja. Ingen prenumeration, ingen reklam, inga köp i appen och inget konto, och appen samlar inte in något. Den är öppen källkod under GPLv3-licensen; koden finns på GitHub.",
   "faq.q5": "Fungerar den på Android?",
   "faq.a5": "Ja, på Android 9 eller senare (64-bitars). Hämta APK-filen på nedladdningssidan. Med en USB-DAC på Android 14 eller senare är uppspelningen bit-perfect. Äldre Android-versioner skickar först allt ljud genom systemmixern.",
   "faq.q6": "Kan jag korrigera mina hörlurar med en equalizer?",

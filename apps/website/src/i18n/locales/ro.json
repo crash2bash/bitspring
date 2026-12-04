@@ -74,7 +74,7 @@
   "faq.q3": "De ce are nevoie un player muzical de modul exclusiv?",
   "faq.a3": "În modul partajat, mixerul sistemului aduce totul la o singură frecvență de eșantionare și poate modifica semnalul. Modul exclusiv îl ocolește: CoreAudio hog mode pe Mac, WASAPI Exclusive pe Windows, ieșirea bit-perfect prin USB pe Android 14 sau mai nou. Cât timp BitSpring ține DAC-ul, alte aplicații nu pot reda prin el.",
   "faq.q4": "BitSpring este chiar gratuit?",
-  "faq.a4": "Da. Nu are abonament, reclame, achiziții în aplicație sau cont, iar aplicația nu colectează nimic. Este open source sub licența MIT; codul este pe GitHub.",
+  "faq.a4": "Da. Nu are abonament, reclame, achiziții în aplicație sau cont, iar aplicația nu colectează nimic. Este open source sub licența GPLv3; codul este pe GitHub.",
   "faq.q5": "Funcționează pe Android?",
   "faq.a5": "Da, pe Android 9 sau mai nou (64 de biți). Descarcă APK-ul de pe pagina de descărcare. Cu un DAC USB pe Android 14 sau mai nou, redarea este bit-perfect. Versiunile mai vechi de Android trec mai întâi tot sunetul prin mixerul sistemului.",
   "faq.q6": "Pot corecta căștile cu un egalizator?",
