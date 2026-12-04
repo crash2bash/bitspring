@@ -54,6 +54,7 @@ release build of the core takes a few minutes, and each switch to another flavor
 |---|---|---|
 | Website APK | `./gradlew :app:assembleSiteRelease` | `apk/site/release/app-site-release-unsigned.apk` |
 | Google Play bundle | `./gradlew :app:bundlePlayRelease` | `bundle/playRelease/app-play-release.aab` |
+| F-Droid candidate APK | `./gradlew :app:assemblePlayRelease` | `apk/play/release/app-play-release-unsigned.apk` |
 | 4PDA APK | `./gradlew :app:assembleForumRelease` | `apk/forum/release/app-forum-release-unsigned.apk` |
 | All three releases | `./gradlew :app:assembleSiteRelease :app:assembleForumRelease :app:bundlePlayRelease` | as above |
 | Debug build | `./gradlew :app:assembleDebug` (= `assembleSiteDebug`) | `apk/site/debug/app-site-debug.apk` |
@@ -61,9 +62,10 @@ release build of the core takes a few minutes, and each switch to another flavor
 | Another flavor's debug build | `./gradlew :app:assemblePlayDebug` / `assembleForumDebug` | `apk/<flavor>/debug/app-<flavor>-debug.apk` |
 | Unit tests | `./gradlew :app:testDebugUnitTest` (= `testSiteDebugUnitTest`) | `app/build/reports/tests/` |
 
-`assembleDebug`, `assembleBenchmark` and `testDebugUnitTest` are kept on the `site` flavor for
-the everyday loop; `assembleRelease` builds all three flavors' APKs (the Play one is for a look
-only: Play takes the bundle). `-Prust.profile=debug` builds a quick, unoptimised core.
+`assembleDebug`, `assembleBenchmark` and `testDebugUnitTest` use the `site` flavor.
+`assembleRelease` builds APKs for all three flavors. Use the AAB for Google Play and the
+`play` APK for F-Droid. The Android build needs no Node.js or npm setup.
+`-Prust.profile=debug` builds a quick, unoptimised core.
 
 R8's mapping for each release is `app/build/outputs/mapping/<variant>Release/mapping.txt`
 (Play Console takes it for readable crash reports).

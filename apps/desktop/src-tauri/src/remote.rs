@@ -182,9 +182,9 @@ fn handle(app: &AppHandle, token: &str, conn: &mut TcpStream, stop: &AtomicBool)
         }
         ("GET", p) if p.starts_with("/fonts/") => {
             let font: &[u8] = match p {
-                "/fonts/barlow-400.woff2" => include_bytes!("../../node_modules/@fontsource/barlow/files/barlow-latin-400-normal.woff2"),
-                "/fonts/barlow-600.woff2" => include_bytes!("../../node_modules/@fontsource/barlow/files/barlow-latin-600-normal.woff2"),
-                "/fonts/barlow-sc-600.woff2" => include_bytes!("../../node_modules/@fontsource/barlow-semi-condensed/files/barlow-semi-condensed-latin-600-normal.woff2"),
+                "/fonts/barlow-400.woff2" => include_bytes!("remote_fonts/barlow-latin-400-normal.woff2"),
+                "/fonts/barlow-600.woff2" => include_bytes!("remote_fonts/barlow-latin-600-normal.woff2"),
+                "/fonts/barlow-sc-600.woff2" => include_bytes!("remote_fonts/barlow-semi-condensed-latin-600-normal.woff2"),
                 _ => return Ok(http::respond(conn, "404 Not Found", "text/plain", &[], b"")?),
             };
             return Ok(http::respond(conn, "200 OK", "font/woff2", &[("Cache-Control", "max-age=604800")], font)?);

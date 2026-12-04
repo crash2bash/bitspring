@@ -1,0 +1,1 @@
+First F-Droid release. The native Android app includes USB DAC playback, an offline library, and playback queue and position restoration.
