@@ -92,20 +92,22 @@ public struct PlayerApi: Sendable {
     private struct SetDsp: Encodable {
         let deviceUid: String
         let settings: DspSettings
+        let dop: Bool?
 
         func encode(to encoder: any Encoder) throws {
             try settings.encode(to: encoder)
             var c = encoder.container(keyedBy: Key.self)
             try c.encode(deviceUid, forKey: .deviceUid)
+            try c.encodeIfPresent(dop, forKey: .dop)
         }
 
-        enum Key: String, CodingKey { case deviceUid }
+        enum Key: String, CodingKey { case deviceUid, dop }
     }
 
     /// The processing of output `deviceUid`: kept for it, and what plays there continues in
     /// place with it (only if it plays there).
-    public func setDsp(_ deviceUid: String, _ settings: DspSettings) async throws -> DspResult {
-        try await backend.call("set_dsp", SetDsp(deviceUid: deviceUid, settings: settings))
+    public func setDsp(_ deviceUid: String, _ settings: DspSettings, dop: Bool? = nil) async throws -> DspResult {
+        try await backend.call("set_dsp", SetDsp(deviceUid: deviceUid, settings: settings, dop: dop))
     }
 
     /// A network player's own volume (0...100), or nil.

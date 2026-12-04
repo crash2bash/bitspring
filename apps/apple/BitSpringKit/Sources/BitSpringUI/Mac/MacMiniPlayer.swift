@@ -67,22 +67,24 @@ struct MacMiniPlayer: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contextMenu { GoToLibrary(openAlbum: "mini.openAlbum", openArtist: "mini.openArtist") }
                 // (Where the pane is short of room, the words give way first.)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(exact ? Web.brass : Web.violet)
-                            .frame(width: 7, height: 7)
-                            .boxShadows(Circle(), [.outer(0, 0, 8, 0, (exact ? Web.brass : Web.violet).opacity(0.7))])
-                        Text(s.miniSignal(now, exact: exact))
-                            .font(Web.font(.regular, 13))
-                            .foregroundStyle(exact ? Web.brass : Web.violet)
-                            .fixedSize()
+                if let live = store.liveNow {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(exact ? Web.brass : Web.violet)
+                                .frame(width: 7, height: 7)
+                                .boxShadows(Circle(), [.outer(0, 0, 8, 0, (exact ? Web.brass : Web.violet).opacity(0.7))])
+                            Text(s.miniSignal(live, exact: exact))
+                                .font(Web.font(.regular, 13))
+                                .foregroundStyle(exact ? Web.brass : Web.violet)
+                                .fixedSize()
+                        }
+                        .padding(.trailing, 10)
+                        Color.clear.frame(width: 0, height: 0)
                     }
-                    .padding(.trailing, 10)
-                    Color.clear.frame(width: 0, height: 0)
+                    .accessibilityElement(children: .combine)
+                    .animation(Motion.signal, value: store.signal)
                 }
-                .accessibilityElement(children: .combine)
-                .animation(Motion.signal, value: store.signal)
                 HStack(spacing: 6) {
                     QuietKey(icon: WebIcon.Mock.previous, size: 34, iconSize: 17, colour: Web.porcelain, enabled: !store.testing, label: s.t("common.prev"), answer: .nudge(-MacMotion.nudge)) { store.previous() }
                         .help(keyHint(s.t("common.prev"), "⌘←"))

@@ -13,9 +13,11 @@ public enum SignalState: Sendable, Hashable {
 
     /// As the web page's `signalState`: bit-perfect when the DAC gets the file's own samples.
     public init(now: NowPlaying?, status: Status) {
-        if now == nil {
+        guard status.hasLiveSignal, let now else {
             self = .none
-        } else if now!.signal.bitPerfect && status.volumeDb == nil {
+            return
+        }
+        if now.signal.bitPerfect && status.volumeDb == nil {
             self = .bitPerfect
         } else {
             self = .processed
@@ -53,7 +55,7 @@ public struct Readout: Sendable, Hashable {
     /// `playerError`: the player's own error (a track that didn't start), shown before the core's.
     /// `testing`: what plays is the channel test, not a track.
     public init(now: NowPlaying?, status: Status, deviceName: String, playerError: String? = nil, testing: Bool = false, strings s: Strings, platform: Platform = .current) {
-        let signal = now?.signal
+        let signal = (status.hasLiveSignal || testing) ? now?.signal : nil
         let format = now.flatMap { Format.formatOf($0.path) }
         let layout = signal.flatMap { $0.layout == "Stereo" ? nil : s.layoutName($0.layout) }
 

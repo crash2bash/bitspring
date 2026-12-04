@@ -134,10 +134,11 @@ private struct SideEqualizer: View {
     let size: CGSize
     @Binding var bandsExpanded: Bool
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let eq = model.eq
-        let overBar: CGFloat = MiniPlayerAccessory.inTabBar && model.store.now != nil ? 60 : 0
+        let overBar: CGFloat = MiniPlayerAccessory.inTabBar(at: dynamicTypeSize) && model.store.now != nil ? 60 : 0
         let height = max(130, size.height - 30 - overBar)
         let curveWidth = min(size.width * 0.55, height * 2.2)
         HStack(alignment: .top, spacing: 16) {

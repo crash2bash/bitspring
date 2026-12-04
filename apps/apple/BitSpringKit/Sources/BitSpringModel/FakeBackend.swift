@@ -278,7 +278,7 @@ public final class FakeBackend: Backend {
         var dsdStep: DsdStep?
         /// What the screens asked for, for tests: `play_file` calls, `set_dsp` calls in order.
         var playFiles = 0
-        var dspSent: [(uid: String, settings: DspSettings)] = []
+        var dspSent: [(uid: String, settings: DspSettings, dop: Bool?)] = []
         var shelf: Shelf
         /// Library commands answered, for tests (`library_albums` fetches).
         var albumFetches = 0
@@ -551,8 +551,8 @@ public final class FakeBackend: Backend {
     /// How many tracks the screens started themselves (`play_file`), for tests.
     public var playFileCalls: Int { state.withLock { $0.playFiles } }
 
-    /// Every `set_dsp` so far, in order: the output's uid and the settings, for tests.
-    public var dspSent: [(uid: String, settings: DspSettings)] { state.withLock { $0.dspSent } }
+    /// Every `set_dsp` so far, in order, for tests.
+    public var dspSent: [(uid: String, settings: DspSettings, dop: Bool?)] { state.withLock { $0.dspSent } }
 
     /// `set_fades` and `set_crossfade` as sent, in order, for tests.
     public var fadesSent: [Bool] { state.withLock { $0.fadesSent } }
@@ -968,7 +968,8 @@ public final class FakeBackend: Backend {
             if let ir = settings.convolution, ir.lowercased().contains("broken") {
                 throw CoreError(json: Data(#"{"code":"irUnreadable","detail":"not a WAV, FLAC or AIFF file"}"#.utf8))
             }
-            s.dspSent.append((uid, settings))
+            let dop: Bool? = if case .bool(let value) = args["dop"] { value } else { nil }
+            s.dspSent.append((uid, settings, dop))
             s.dsp[uid] = settings
             // A track playing on that output continues with the new chain.
             var answer = DspResult(signal: nil, convolution: nil)

@@ -158,7 +158,8 @@ private struct OutputKey: View {
     var body: some View {
         let store = model.store
         let device = store.device
-        let rate = s.liveRate(store.now, testing: store.testing) ?? device.flatMap { $0.nominalRate > 0 ? "\(s.khz($0.nominalRate)) \(s.t("unit.khz"))" : nil }
+        let nominalRate = device.flatMap { $0.nominalRate > 0 ? "\(s.khz($0.nominalRate)) \(s.t("unit.khz"))" : nil }
+        let rate = store.status.finished ? nil : s.liveRate(store.liveNow, testing: store.testing) ?? nominalRate
         let dot = store.signal != .none ? Web.live(store.signal) : device.map { $0.bitPerfectCapable ? Web.brass : Web.violet } ?? Web.brass
         let name = store.deviceName.isEmpty ? s.t("dev.choose") : s.deviceLabel(store.deviceName)
         Button { popovers?.open = popovers?.open == .output ? nil : .output } label: {

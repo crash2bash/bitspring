@@ -93,12 +93,13 @@ public final class PlayerStore {
     }
 
     /// The name to show for the output: the one playing, else the one picked.
-    public var deviceName: String { now?.deviceName ?? device?.name ?? "" }
+    public var deviceName: String { (testing ? now : liveNow)?.deviceName ?? device?.name ?? "" }
 
     // MARK: What the screens read
 
     public var signal: SignalState { SignalState(now: now, status: status) }
-    public var playing: Bool { status.active && !status.paused }
+    public var liveNow: NowPlaying? { status.hasLiveSignal ? now : nil }
+    public var playing: Bool { status.hasLiveSignal && !status.paused }
 
     /// The playing track can carry the listener's heart (a file, not a streaming track).
     public var canMark: Bool { !testing && !inBlindTest && markable(now?.path) }
@@ -392,7 +393,7 @@ public final class PlayerStore {
     }
 
     private var pollEvery: Duration {
-        loading || testing || (status.active && (!status.paused || status.buffering)) ? Self.pollPlaying : Self.pollIdle
+        loading || testing || (status.hasLiveSignal && (!status.paused || status.buffering)) ? Self.pollPlaying : Self.pollIdle
     }
 
     /// The state now (one at a time: asked for while one runs, another follows it at once).
@@ -453,8 +454,11 @@ public final class PlayerStore {
     /// Fetch the status; when the core has moved on to another track by itself, show it.
     private func catchUp() async throws {
         let s = try await api.status()
+        let released = status.active && !s.active && now != nil && s.advanceError == nil
         status = s
         statusAt = .now
+        // At the end of the queue the Mac releases the DAC and restores its system rate.
+        if platform == .mac && released { Task { await refreshDevices() } }
         adoptFilterStep(s.filterStep)
         adoptDsdStep(s.dsdStep)
         guard s.nowRev != knownRev || nowStale, !loading else { return }
@@ -667,7 +671,7 @@ public final class PlayerStore {
     }
 
     private func togglePauseNow() async {
-        guard status.active else {
+        guard status.hasLiveSignal else {
             if !q.paths.isEmpty { await playIndexNow(max(q.index, 0)) }
             return
         }
@@ -885,7 +889,7 @@ public final class PlayerStore {
             guard mine == switches else { return }
         }
         // Same position, same pause state: switching outputs while paused stays paused.
-        guard mine == switches, status.active, q.index >= 0 else { return }
+        guard mine == switches, status.hasLiveSignal, q.index >= 0 else { return }
         await playIndexNow(q.index, startAt: position(), paused: status.paused)
     }
 
@@ -901,7 +905,7 @@ public final class PlayerStore {
         lastDopDevice = selected
         guard dop != lastDop else { return }
         lastDop = dop
-        if sameDevice && status.active && q.index >= 0 && (now?.signal.dsdRate != nil || dsp.dsdOut != nil) {
+        if sameDevice && status.hasLiveSignal && q.index >= 0 && (now?.signal.dsdRate != nil || dsp.dsdOut != nil) {
             let (i, at, paused) = (q.index, position(), status.paused)
             Task { await playIndexNow(i, startAt: at, paused: paused) }
         }
@@ -931,7 +935,7 @@ public final class PlayerStore {
             if next.dsdOut != before.dsdOut || next.dsdOrder != before.dsdOrder { dsdStepped = nil }
         }
         do {
-            let res = try await api.setDsp(uid, next)
+            let res = try await api.setDsp(uid, next, dop: dopDevices.contains(key))
             // An output that has only ever had the defaults gets no entry: nothing to copy from it.
             if dspByDevice[key] != nil || next != .defaults { storeDsp(key, next) }
             // The impulse response shown is the picked output's (it may have changed meanwhile).

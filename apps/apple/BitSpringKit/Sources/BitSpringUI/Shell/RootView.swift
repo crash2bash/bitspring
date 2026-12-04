@@ -258,6 +258,7 @@ struct TabChrome: ViewModifier {
     /// The wordmark in the header (a tab's own page; a pushed one has its back key there).
     var wordmark = true
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Where the screen wants the backdrop's glow (the play key's middle, in the window).
     @State private var glow: CGPoint?
 
@@ -275,13 +276,6 @@ struct TabChrome: ViewModifier {
     private func chrome(_ content: Content) -> some View {
         content
             .toolbar { HeaderItems(wordmark: wordmark) }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if tab != .player, !MiniPlayerAccessory.inTabBar, model.store.now != nil {
-                    MiniPlayer(placement: .inset)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 8)
-                }
-            }
             // The content fading out under the mini player and the tab bar (design/mock
             // iphone-library.html `.pfade`: to the ground at 94 % by 55 % of 210 points).
             .overlay(alignment: .bottom) {
@@ -291,6 +285,13 @@ struct TabChrome: ViewModifier {
                         .ignoresSafeArea(edges: .bottom)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if tab != .player, !MiniPlayerAccessory.inTabBar(at: dynamicTypeSize), model.store.now != nil {
+                    MiniPlayer(placement: .inset)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
                 }
             }
             // Over the screen's bottom, as the web UI's notices float: the screen keeps its
@@ -325,11 +326,12 @@ struct TabChrome: ViewModifier {
 /// (iOS 26.1 and later); elsewhere ``TabRoot`` sets it above its screen's bottom edge.
 struct MiniPlayerAccessory: ViewModifier {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// The tab bar has the accessory slot to put it in.
-    static var inTabBar: Bool {
+    /// The accessory slot is bounded by the tab bar. Larger text needs the flexible inset.
+    static func inTabBar(at size: DynamicTypeSize) -> Bool {
         #if os(iOS)
-        if #available(iOS 26.1, *) { return true }
+        if #available(iOS 26.1, *) { return !size.isAccessibilitySize }
         #endif
         return false
     }
@@ -337,7 +339,7 @@ struct MiniPlayerAccessory: ViewModifier {
     func body(content: Content) -> some View {
         #if os(iOS)
         if #available(iOS 26.1, *) {
-            content.tabViewBottomAccessory(isEnabled: model.tab != .player && model.store.now != nil) {
+            content.tabViewBottomAccessory(isEnabled: Self.inTabBar(at: dynamicTypeSize) && model.tab != .player && model.store.now != nil) {
                 AccessoryPlacementReader { MiniPlayer(placement: .accessory) }
             }
             // Playback's first start: the mini player rises into the tab bar.

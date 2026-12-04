@@ -39,6 +39,22 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         #expect(SignalState(now: now, status: status) == .bitPerfect)
     }
 
+    @Test func retainedTrackHasNoLiveSignalAfterFinishing() async throws {
+        let (now, loaded) = try await sceneState(.bitPerfect)
+        var status = loaded
+        status.paused = true
+        #expect(SignalState(now: now, status: status) == .bitPerfect)
+        status.finished = true
+        // The core returns idle status once it releases the DAC.
+        for ended in [status, Status()] {
+            let readout = Readout(now: now, status: ended, deviceName: "FiiO Q7", strings: english)
+            #expect(readout.tone == .off)
+            #expect(readout.rate == nil)
+            #expect(readout.chain == nil)
+            #expect(SignalState(now: now, status: ended) == .none)
+        }
+    }
+
     @Test func processedUpsampledAndEqualised() async throws {
         let (now, status) = try await sceneState(.processed)
         let r = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english)

@@ -81,7 +81,7 @@ struct HeaderItems: ToolbarContent {
             let device = store.device
             // What the output runs at for the track loaded, else the list's rate; left out on the
             // narrowest screens (the folded Duo's outer one, an iPhone), as the web UI's header.
-            let rate = model.tabWidth > 420 ? s.liveRate(store.now, testing: store.testing) ?? device.flatMap { $0.nominalRate > 0 ? "\(s.khz($0.nominalRate)) \(s.t("unit.khz"))" : nil } : nil
+            let rate = model.tabWidth > 420 ? s.liveRate(store.liveNow, testing: store.testing) ?? device.flatMap { $0.nominalRate > 0 ? "\(s.khz($0.nominalRate)) \(s.t("unit.khz"))" : nil } : nil
             Button { model.sheet = .output } label: {
                 OutputLabel(name: store.deviceName, rate: model.tabWidth > 700 ? rate : nil, warn: device.map { !$0.bitPerfectCapable } ?? false, signal: store.signal)
             }

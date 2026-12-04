@@ -316,6 +316,8 @@ public struct Status: Codable, Sendable, Hashable {
     public var volumeDb: Double?
     public var level: Level?
 
+    public var hasLiveSignal: Bool { active && !finished }
+
     public init() {}
 
     public init(from decoder: any Decoder) throws {

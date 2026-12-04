@@ -11,11 +11,15 @@ options:
 packages:
   BitSpringKit:
     path: BitSpringKit
+configs:
+  Debug: debug
+  Release: release
+  ReleaseWebsite: release
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.26.1"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.27.0"
+    CURRENT_PROJECT_VERSION: "0.27.0"
     # Xcode writes the usual keys; each target's Info.plist adds the ones it doesn't.
     GENERATE_INFOPLIST_FILE: YES
     ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -28,6 +32,8 @@ targets:
       - path: iOS
         excludes: [Info.plist]
       - path: Shared
+      - path: ../desktop/src-tauri/gen/apple/Assets.xcassets
+      - path: ../desktop/src-tauri/gen/apple/hifi-desktop_iOS/PrivacyInfo.xcprivacy
       # The shared translations, as they are: the app reads them at runtime (Dictionaries).
       - path: ../desktop/src/lib/locales
         type: folder
@@ -37,20 +43,22 @@ targets:
         product: BitSpringUI
     settings:
       base:
-        # Debug: an identifier and a name of its own, so it installs beside the shipping app
-        # and its core never opens the user's real library (CoreFolders follow the identifier).
-        # Release (a later stage, with signing and the store's entitlements):
-        #   PRODUCT_BUNDLE_IDENTIFIER: app.bitspring.player   (iPhone, as the Tauri app)
-        #   INFOPLIST_KEY_CFBundleDisplayName: BitSpring
-        PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi.native
-        PRODUCT_NAME: BitSpringN
-        INFOPLIST_KEY_CFBundleDisplayName: BitSpring N
         INFOPLIST_FILE: iOS/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # iPhone only, as the shipping app; the iPhone Duo is an iPhone.
         TARGETED_DEVICE_FAMILY: "1"
         # The Rust library has no x86_64 simulator slice.
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.bitspring.player
+        PRODUCT_NAME: BitSpring
+        INFOPLIST_KEY_CFBundleDisplayName: BitSpring
+      configs:
+        Debug:
+          # CoreFolders follows this identifier and keeps debug data separate.
+          PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi.native
+          PRODUCT_NAME: BitSpringN
+          INFOPLIST_KEY_CFBundleDisplayName: BitSpring N
   BitSpring-macOS:
     type: application
     platform: macOS
@@ -58,6 +66,9 @@ targets:
       - path: macOS
         excludes: [Info.plist]
       - path: Shared
+      - path: ../desktop/src-tauri/icons/icon.icns
+        buildPhase: resources
+      - path: ../desktop/src-tauri/gen/apple/hifi-desktop_iOS/PrivacyInfo.xcprivacy
       - path: ../desktop/src/lib/locales
         type: folder
         buildPhase: resources
@@ -66,14 +77,22 @@ targets:
         product: BitSpringUI
     settings:
       base:
-        # Debug: as on the iPhone, its own identifier and folders. Release (a later stage):
-        #   PRODUCT_BUNDLE_IDENTIFIER: app.bitspring.player   (Mac App Store, sandboxed)
-        #   PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi          (the build from the website)
-        #   INFOPLIST_KEY_CFBundleDisplayName: BitSpring
-        PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi.native
-        PRODUCT_NAME: BitSpringN
-        INFOPLIST_KEY_CFBundleDisplayName: BitSpring N
+        PRODUCT_NAME: BitSpring
+        INFOPLIST_KEY_CFBundleDisplayName: BitSpring
+        INFOPLIST_KEY_CFBundleIconFile: icon.icns
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.music
         INFOPLIST_FILE: macOS/Info.plist
-        CODE_SIGN_IDENTITY: "-"
-        ENABLE_HARDENED_RUNTIME: NO
+        ENABLE_HARDENED_RUNTIME: YES
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi.native
+          PRODUCT_NAME: BitSpringN
+          INFOPLIST_KEY_CFBundleDisplayName: BitSpring N
+          CODE_SIGN_IDENTITY: "-"
+          ENABLE_HARDENED_RUNTIME: NO
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: app.bitspring.player
+          ENABLE_APP_SANDBOX: YES
+          CODE_SIGN_ENTITLEMENTS: ../desktop/src-tauri/AppStore.entitlements
+        ReleaseWebsite:
+          PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi

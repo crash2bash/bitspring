@@ -37,7 +37,17 @@ import Testing
         await store.refresh()
         #expect(store.index == 4)
         #expect(store.status.finished)
+        #expect(!store.playing)
+        #expect(store.now?.title == "V. Coda")
+        #expect(store.liveNow == nil)
+        #expect(store.signal == .none)
         #expect(backend.playFileCalls == started)
+
+        await store.togglePause().value
+        #expect(store.playing)
+        #expect(store.index == 4)
+        #expect(store.position() < 1)
+        #expect(backend.playFileCalls == started + 1)
     }
 
     /// With the queue on repeat, the core goes back to the first track by itself.
@@ -269,6 +279,24 @@ import Testing
         #expect(!store.dop)
         store.setDop(false)
         #expect(settings.stringList("dopDevices") == ["usb:fiio-q7"])
+    }
+
+    @Test func applyingDsdOutputUsesTheLatestDoPPreference() async {
+        let (store, backend) = await makeStore()
+        #expect(store.now?.signal.dsdRate == nil)
+        #expect(backend.dspSent.last?.dop == false)
+        let started = backend.playFileCalls
+        store.setDop(true)
+        var next = store.dsp
+        next.dsdOut = 64
+        await store.applyDsp(next)
+        #expect(backend.dspSent.last?.settings.dsdOut == 64)
+        #expect(backend.dspSent.last?.dop == true)
+        #expect(backend.playFileCalls == started)
+
+        await store.applyDsp(next, uid: "builtin:speaker")
+        #expect(backend.dspSent.last?.uid == "builtin:speaker")
+        #expect(backend.dspSent.last?.dop == false)
     }
 }
 

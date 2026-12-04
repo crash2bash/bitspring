@@ -53,10 +53,16 @@ Mac's slice. Run the full build again before building for iOS.
 
 Debug builds are "BitSpring N" with the bundle identifier `dev.local.hifi.native`: they install
 beside the shipping app, and their core keeps its library and settings in folders of their own
-(`CoreFolders` follow the identifier), never the user's real ones. The release identifiers
-(`app.bitspring.player` for the iPhone and the Mac App Store, `dev.local.hifi` for the Mac
-build from the website), signing and entitlements come in a later stage; `project.yml` marks
-where.
+(`CoreFolders` follows the identifier). For iPhone and Mac App Store archives, build the
+core with `crates/apple/build.sh --store` and archive the corresponding scheme with the
+`Release` configuration and your Apple Developer team. Both archives use
+`app.bitspring.player` to keep their Tauri installations' data. The Mac App Store archive
+uses the existing sandbox entitlements.
+
+For the Mac website build, build the core with `crates/apple/build.sh` and archive
+`BitSpring-macOS` with `-configuration ReleaseWebsite`. This build uses `dev.local.hifi`
+and includes streaming. Use separate derived data for the two Mac configurations and finish
+archiving one variant before replacing the shared XCFramework with the other.
 
 ## Launch arguments
 

@@ -14,6 +14,7 @@ struct MiniPlayer: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     @Environment(\.live) private var live
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// The accessory sits beside a minimised tab bar: only room for the title and the play key.
     @Environment(\.miniPlayerCompact) private var compact
     @Environment(\.trackTurn) private var turn
@@ -28,6 +29,7 @@ struct MiniPlayer: View {
         let store = model.store
         if let now = store.now {
             let art: CGFloat = placement == .accessory ? (compact ? 28 : 36) : 40
+            let largeText = placement == .inset && dynamicTypeSize.isAccessibilitySize
             HStack(spacing: 12) {
                 // The cover: the album in the library (not the channel test's).
                 Button { model.goToLibrary(.album) } label: {
@@ -43,7 +45,7 @@ struct MiniPlayer: View {
                         Text(now.title)
                             .font(Look.font(.semibold, 14.5, .subheadline))
                             .foregroundStyle(Palette.on)
-                            .lineLimit(1)
+                            .lineLimit(largeText ? 2 : 1)
                     }
                     .buttonStyle(.plain)
                     .help(s.t("mini.openPlayer"))
@@ -53,13 +55,13 @@ struct MiniPlayer: View {
                             Text(artist)
                                 .font(Look.font(.regular, 12.5, .caption))
                                 .foregroundStyle(Palette.mist)
-                                .lineLimit(1)
+                                .lineLimit(largeText ? 2 : 1)
                         } else {
                             Button { model.goToLibrary(.artist) } label: {
                                 Text(s.artistLabel(artist))
                                     .font(Look.font(.regular, 12.5, .caption))
                                     .foregroundStyle(Palette.mist)
-                                    .lineLimit(1)
+                                    .lineLimit(largeText ? 2 : 1)
                             }
                             .buttonStyle(.plain)
                             .help(s.t("mini.openArtist"))
@@ -67,6 +69,7 @@ struct MiniPlayer: View {
                         }
                     }
                 }
+                .fixedSize(horizontal: false, vertical: largeText)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // (Between the names and the keys: the player, a target a thumb finds.)
                 .contentShape(Rectangle())

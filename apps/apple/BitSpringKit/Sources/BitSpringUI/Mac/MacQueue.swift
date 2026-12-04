@@ -138,7 +138,7 @@ struct MacQueueList: View {
 
     private func row(_ entry: Entry, all: [Entry], current: Bool) -> some View {
         let store = model.store
-        let live = Web.live(store.signal == .none ? .bitPerfect : store.signal)
+        let live = Web.live(store.signal)
         let name = store.label(of: entry.path)
         let previousIsCurrent = entry.position > 0 && store.index == entry.position - 1
         let artist = model.library.track(entry.path)?.artist
@@ -213,7 +213,7 @@ struct MacQueueList: View {
         .help(artist.map { "\($0) — \(name)" } ?? Format.filePath(entry.path))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(name)
-        .accessibilityValue(current ? s.t(store.playing ? "common.playing" : "common.pause") : "")
+        .accessibilityValue(current && store.status.hasLiveSignal ? s.t(store.playing ? "common.playing" : "common.paused") : "")
         .accessibilityAddTraits(current || selected == entry.id ? .isSelected : [])
         .accessibilityAction { store.playIndex(entry.position) }
         .accessibilityAction(named: Text(s.t("pl.add"))) { model.playlists.pick([model.queueEntry(entry.path)], title: name) }
