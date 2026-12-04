@@ -59,10 +59,17 @@ core with `crates/apple/build.sh --store` and archive the corresponding scheme w
 `app.bitspring.player` to keep their Tauri installations' data. The Mac App Store archive
 uses the existing sandbox entitlements.
 
-For the Mac website build, build the core with `crates/apple/build.sh` and archive
-`BitSpring-macOS` with `-configuration ReleaseWebsite`. This build uses `dev.local.hifi`
-and includes streaming. Use separate derived data for the two Mac configurations and finish
-archiving one variant before replacing the shared XCFramework with the other.
+For the Mac website build, build the core with `crates/apple/build.sh`, generate the project
+with `xcodegen generate --spec apps/apple/project-website.yml` from the repository root, and
+archive `BitSpring-macOS` in `BitSpringWebsite.xcodeproj` with `-configuration ReleaseWebsite`.
+This build uses `dev.local.hifi`, includes streaming, and checks its Sparkle appcast at
+`https://bitspring.app/updates/sparkle.xml`. Use `project.yml` for App Store archives.
+
+Ship notarized website builds. The existing Tauri bridge installs the first Swift app from
+`/updates/darwin-swift.json` on macOS 14 or later. Pin that manifest to the migration build and
+publish subsequent Swift updates through the Sparkle appcast with the `bitspring-macos-website`
+signing key. Use separate derived data for the two Mac configurations and finish archiving one
+variant before replacing the shared XCFramework with the other.
 
 ## Launch arguments
 

@@ -2,6 +2,10 @@ import AppKit
 import BitSpringCore
 import BitSpringUI
 import SwiftUI
+#if BITSPRING_WEBSITE_UPDATER
+import Combine
+import Sparkle
+#endif
 
 /// The Mac app: starts the core (or the stand-in) and shows the shared root view in one window,
 /// its title bar merged with the content. The system's Now Playing controls are the core's own
@@ -10,8 +14,18 @@ import SwiftUI
 struct BitSpringApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     private let started: AppStart.Started
+    #if BITSPRING_WEBSITE_UPDATER
+    private let updaterController: SPUStandardUpdaterController
+    #endif
 
     init() {
+        #if BITSPRING_WEBSITE_UPDATER
+        updaterController = SPUStandardUpdaterController(
+            startingUpdater: true,
+            updaterDelegate: nil,
+            userDriverDelegate: nil
+        )
+        #endif
         started = AppStart.start()
         #if DEBUG
         if let prefix = UserDefaults.standard.string(forKey: "snapshot") { WindowSnapshot.start(to: prefix) }
@@ -44,9 +58,36 @@ struct BitSpringApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             if case .ready(let model, _) = started { PlayerCommands(model: model) }
+            #if BITSPRING_WEBSITE_UPDATER
+            CommandGroup(after: .appInfo) {
+                CheckForUpdatesButton(updater: updaterController.updater, title: updateMenuTitle)
+            }
+            #endif
         }
     }
+
+    #if BITSPRING_WEBSITE_UPDATER
+    private var updateMenuTitle: String {
+        if case .ready(let model, _) = started { return model.strings.t("upd.check") }
+        return "Check for updates"
+    }
+    #endif
 }
+
+#if BITSPRING_WEBSITE_UPDATER
+@MainActor
+private struct CheckForUpdatesButton: View {
+    let updater: SPUUpdater
+    let title: String
+    @State private var canCheckForUpdates = false
+
+    var body: some View {
+        Button(title, action: updater.checkForUpdates)
+            .disabled(!canCheckForUpdates)
+            .onReceive(updater.publisher(for: \.canCheckForUpdates)) { canCheckForUpdates = $0 }
+    }
+}
+#endif
 
 /// One window: closing it quits the app, as the Tauri app does. Files Finder hands over go to
 /// the player (kept until it is there: they may come before the app has finished starting).
