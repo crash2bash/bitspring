@@ -1000,6 +1000,9 @@ mod tests {
     fn tags_are_not_edited() {
         let p = fixture("tags.wv", HIGH);
         assert!(!crate::tags::can_edit(&p.to_string_lossy()));
+        // The library says so too, without opening the file again.
+        let (info, _) = crate::library::scan_file(&p).unwrap();
+        assert!(!crate::tags::can_edit_track(&info));
         let edit = crate::tags::TagEdit { title: Some("Tone".into()), ..Default::default() };
         assert!(crate::tags::write(&p, &edit).is_err());
         assert!(std::fs::read(&p).unwrap() == HIGH);
