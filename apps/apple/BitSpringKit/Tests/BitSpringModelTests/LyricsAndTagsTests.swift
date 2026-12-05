@@ -177,6 +177,21 @@ import Testing
         let d = TagDraft(tracks: [dsd, pcm])
         #expect(d.writable.map(\.path) == ["/m/6.wv"])
         #expect(d.readOnly == 1)
+        // The core's word comes first.
+        pcm.tagsEditable = false
+        dsd.tagsEditable = true
+        #expect(!TagDraft.editable(pcm))
+        #expect(TagDraft.editable(dsd))
+    }
+
+    /// `tagsEditable` as the core sends it; a core that doesn't send it leaves it unknown.
+    @Test func theCoreSaysWhatCanBeWritten() throws {
+        let base = #""path": "/m/1.wv", "title": "One", "duration": 60, "sampleRate": 2822400, "bits": 1, "channels": 2, "format": "WavPack", "lossless": true, "hasCover": false, "size": 1, "mtime": 1, "albumId": "a", "hiRes": true"#
+        let said = try JSONDecoder().decode(LibTrack.self, from: Data("{\(base), \"tagsEditable\": false}".utf8))
+        #expect(said.tagsEditable == false)
+        let unsaid = try JSONDecoder().decode(LibTrack.self, from: Data("{\(base)}".utf8))
+        #expect(unsaid.tagsEditable == nil)
+        #expect(!TagDraft.editable(unsaid))
     }
 }
 

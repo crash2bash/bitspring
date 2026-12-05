@@ -76,10 +76,11 @@ public struct TagDraft: Sendable, Hashable {
         return !path.contains("#cue:") && !path.contains("#sacd:") && !lower.hasSuffix(".dsf") && !lower.hasSuffix(".dff")
     }
 
-    /// The same for a library track, which also says what it holds: DSD in a container that
-    /// holds PCM too (WavPack's .wv) is 1-bit to the library, and the core won't write it.
+    /// The same for a library track, as the core says it (`tagsEditable`); from a core that
+    /// doesn't say, by its name and by what it holds: DSD in a container that holds PCM too
+    /// (WavPack's .wv) is 1-bit to the library, and the core won't write it.
     public static func editable(_ track: LibTrack) -> Bool {
-        editable(track.path) && track.bits != 1
+        track.tagsEditable ?? (editable(track.path) && track.bits != 1)
     }
 
     /// The tracks that can be written.
