@@ -814,6 +814,8 @@
   "settings.crossfadeSignal": "Míchají se jen sekundy přechodu; zbytek každé skladby zůstává nedotčen. Žádný přechod u DSD přes DoP, skladeb s různou vzorkovací frekvencí a síťových přehrávačů.",
   "settings.crossfadeLength": "Délka",
   "settings.crossfadeSecs": "{n} s",
+  "settings.volumeSkip": "Přepínání skladeb tlačítky hlasitosti",
+  "settings.volumeSkipHelp": "Podržením zesílení přejdete na další skladbu, podržením zeslabení na předchozí. Krátký stisk mění hlasitost jako obvykle. Funguje i se zhasnutou obrazovkou, když hraje hudba.",
   "lamp.crossfade": "Přechod",
   "verdict.crossfade": "Probíhá plynulý přechod: konec předchozí skladby se mísí se začátkem této.",
   "verdict.crossfadeAfter": "Potom DAC opět dostává přesně ty vzorky, které jsou v souboru.",

@@ -809,6 +809,8 @@
   "settings.crossfadeSignal": "Se mixează doar secundele tranziției; restul fiecărei piese rămâne neatins. Fără tranziție pentru DSD prin DoP, piese cu rate de eșantionare diferite sau playere de rețea.",
   "settings.crossfadeLength": "Durată",
   "settings.crossfadeSecs": "{n} s",
+  "settings.volumeSkip": "Schimbă piesa cu butoanele de volum",
+  "settings.volumeSkipHelp": "Ține apăsat volum sus pentru piesa următoare și volum jos pentru cea anterioară. O apăsare scurtă schimbă volumul ca de obicei. Funcționează și cu ecranul stins cât timp se aude muzică.",
   "lamp.crossfade": "Tranziție",
   "verdict.crossfade": "Are loc o tranziție: finalul piesei anterioare se amestecă cu începutul acesteia.",
   "verdict.crossfadeAfter": "După ea, DAC-ul primește din nou exact eșantioanele din fișier.",

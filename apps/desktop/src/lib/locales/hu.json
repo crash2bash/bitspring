@@ -809,6 +809,8 @@
   "settings.crossfadeSignal": "Csak az áttűnés másodpercei keverednek; a számok többi része érintetlen marad. Nincs áttűnés DoP-n küldött DSD-nél, eltérő mintavételezésű számoknál és hálózati lejátszóknál.",
   "settings.crossfadeLength": "Hossz",
   "settings.crossfadeSecs": "{n} mp",
+  "settings.volumeSkip": "Számváltás a hangerőgombokkal",
+  "settings.volumeSkipHelp": "Tartsa lenyomva a hangerő fel gombot a következő számhoz, a hangerő le gombot az előzőhöz. Rövid megnyomásra a hangerő a megszokott módon változik. Kikapcsolt képernyővel is működik, amíg szól a zene.",
   "lamp.crossfade": "Áttűnés",
   "verdict.crossfade": "Áttűnés szól: az előző szám vége keveredik ennek az elejével.",
   "verdict.crossfadeAfter": "Utána a DAC ismét pontosan a fájlban tárolt mintákat kapja.",

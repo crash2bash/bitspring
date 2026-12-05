@@ -809,6 +809,8 @@
   "settings.crossfadeSignal": "겹치는 몇 초만 믹스되고 각 트랙의 나머지는 그대로입니다. DoP DSD, 샘플레이트가 다른 트랙, 네트워크 플레이어에서는 크로스페이드하지 않습니다.",
   "settings.crossfadeLength": "길이",
   "settings.crossfadeSecs": "{n}초",
+  "settings.volumeSkip": "볼륨 버튼으로 트랙 넘기기",
+  "settings.volumeSkipHelp": "볼륨 올리기를 길게 누르면 다음 트랙, 볼륨 내리기를 길게 누르면 이전 트랙으로 넘어갑니다. 짧게 누르면 평소처럼 볼륨이 바뀝니다. 음악이 재생되는 동안에는 화면이 꺼져 있어도 작동합니다.",
   "lamp.crossfade": "크로스페이드",
   "verdict.crossfade": "크로스페이드 중: 이전 트랙의 끝이 이 트랙의 시작과 섞이고 있습니다.",
   "verdict.crossfadeAfter": "끝나면 DAC는 다시 파일에 담긴 샘플을 그대로 받습니다.",

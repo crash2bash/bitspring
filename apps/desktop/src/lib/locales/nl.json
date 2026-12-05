@@ -809,6 +809,8 @@
   "settings.crossfadeSignal": "Alleen de seconden van de overgang worden gemengd; de rest van elk nummer blijft onaangeroerd. Geen overvloeiing bij DSD via DoP, nummers met verschillende samplefrequenties of netwerkspelers.",
   "settings.crossfadeLength": "Duur",
   "settings.crossfadeSecs": "{n} s",
+  "settings.volumeSkip": "Nummers wisselen met volumeknoppen",
+  "settings.volumeSkipHelp": "Houd volume omhoog ingedrukt voor het volgende nummer, volume omlaag voor het vorige. Kort drukken verandert het volume zoals gewoonlijk. Werkt ook met het scherm uit terwijl er muziek speelt.",
   "lamp.crossfade": "Overvloeien",
   "verdict.crossfade": "Er wordt overgevloeid: het einde van het vorige nummer wordt gemengd met het begin van dit nummer.",
   "verdict.crossfadeAfter": "Daarna krijgt de DAC weer precies de samples uit het bestand.",

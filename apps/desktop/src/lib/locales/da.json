@@ -809,6 +809,8 @@
   "settings.crossfadeSignal": "Kun sekunderne i overgangen mixes; resten af hvert nummer er uberørt. Ingen overgang for DSD via DoP, numre med forskellig samplingfrekvens eller netværksafspillere.",
   "settings.crossfadeLength": "Længde",
   "settings.crossfadeSecs": "{n} s",
+  "settings.volumeSkip": "Skift numre med lydstyrkeknapperne",
+  "settings.volumeSkipHelp": "Hold lydstyrke op inde for næste nummer og lydstyrke ned for det forrige. Et kort tryk ændrer lydstyrken som normalt. Virker også med slukket skærm, mens der spilles musik.",
   "lamp.crossfade": "Overgang",
   "verdict.crossfade": "En overgang spiller: slutningen af det forrige nummer mixes ind i starten af dette.",
   "verdict.crossfadeAfter": "Bagefter får DAC’en igen præcis de samples, der står i filen.",

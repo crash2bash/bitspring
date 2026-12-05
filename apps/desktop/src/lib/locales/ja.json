@@ -809,6 +809,8 @@
   "settings.crossfadeSignal": "ミックスされるのは重なる数秒だけで、各曲の残りはそのままです。DoP での DSD、サンプルレートの異なる曲、ネットワークプレーヤーではクロスフェードしません。",
   "settings.crossfadeLength": "長さ",
   "settings.crossfadeSecs": "{n} 秒",
+  "settings.volumeSkip": "音量ボタンで曲送り",
+  "settings.volumeSkipHelp": "音量アップの長押しで次の曲、音量ダウンの長押しで前の曲へ。短く押すと通常どおり音量が変わります。音楽の再生中は画面オフでも使えます。",
   "lamp.crossfade": "クロスフェード",
   "verdict.crossfade": "クロスフェード中：前の曲の終わりがこの曲の始まりに重なっています。",
   "verdict.crossfadeAfter": "終わると、DAC は再びファイルに記録されたサンプルをそのまま受け取ります。",

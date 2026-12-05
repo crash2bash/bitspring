@@ -809,6 +809,8 @@
   "settings.crossfadeSignal": "Yalnızca geçişin saniyeleri karıştırılır; her parçanın geri kalanına dokunulmaz. DoP üzerinden DSD, farklı örnekleme hızlı parçalar ve ağ oynatıcılarında geçiş yoktur.",
   "settings.crossfadeLength": "Süre",
   "settings.crossfadeSecs": "{n} sn",
+  "settings.volumeSkip": "Ses tuşlarıyla parça değiştir",
+  "settings.volumeSkipHelp": "Sonraki parça için sesi açma tuşunu, önceki parça için sesi kısma tuşunu basılı tutun. Kısa basış sesi her zamanki gibi değiştirir. Müzik çalarken ekran kapalıyken de çalışır.",
   "lamp.crossfade": "Geçiş",
   "verdict.crossfade": "Geçiş çalıyor: önceki parçanın sonu bunun başlangıcıyla karışıyor.",
   "verdict.crossfadeAfter": "Bittikten sonra DAC yine tam olarak dosyadaki örnekleri alır.",

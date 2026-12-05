@@ -19,6 +19,7 @@ import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.ResumeStore
 import dev.local.hifi.core.UiSettings
 import dev.local.hifi.core.Updates
+import dev.local.hifi.core.volumeSkip
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +67,8 @@ class AppCore(private val app: App, val backend: Backend) {
             player.dropGoneEntries(library.tracks.mapTo(HashSet()) { it.path })
         }
         watchUsb(app)
+        // Settings' "Skip tracks with volume keys", for the media session (on unless switched off).
+        scope.launch { snapshotFlow { settings.volumeSkip }.collect { PlaybackService.volumeSkip(app, it) } }
         crashes.load()
         // (The stand-in has no updates to look for.)
         if (backend !is FakeBackend) updates.start()
