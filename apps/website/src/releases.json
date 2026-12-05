@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.27.6",
+    "name": "BitSpring 0.27.6 for Android",
+    "date": "2026-12-05T07:14:12Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.27.6",
+    "notes": "- Library → Folders: browse your music by its folders, the way they are on the phone. Open a folder, go up with Back or the path at the top, play everything inside with Play all or Shuffle, or tap a track to play its folder from there.\n- Long-press a folder (or tap its dots) to play it, shuffle it, add it to the queue or a playlist, open its album, or hide it from the library.\n- Search, Hi-res only and favourites work in Folders too, and an album's page links to its folder.\n- Tap the cover of the playing track to go back to where you started it: its folder, the track list, its playlist or its album. Long-press the cover to open the album, the artist or the folder.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.27.5",
     "name": "BitSpring 0.27.5 for Mac",
     "date": "2026-12-05T04:57:32Z",
