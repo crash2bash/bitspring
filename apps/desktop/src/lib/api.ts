@@ -704,6 +704,12 @@ export const isAndroid =
 /** Linux desktops. */
 export const isLinux = typeof navigator !== "undefined" && navigator.userAgent.includes("Linux") && !navigator.userAgent.includes("Android");
 export const isMac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac") && !isIOS && !isAndroid;
+/** Below maximum iOS may scale the samples. The engine reports the volume only where it can
+ *  (the speaker, Bluetooth…): on a wired DAC iOS hands it to the DAC or locks it at full scale,
+ *  and there it is null. Full from 0.999, as the engine counts it for DoP. */
+export function systemVolumeAtUnity({ systemVolume }: Pick<Status, "systemVolume">): boolean {
+  return systemVolume === null || systemVolume >= 0.999;
+}
 /** The system mixer that shared mode goes through. */
 export function osMixer(): string {
   return t(isWindows ? "mixer.windows" : isIOS ? "mixer.ios" : isAndroid ? "mixer.android" : "mixer.mac");
