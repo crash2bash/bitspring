@@ -132,7 +132,7 @@ public struct Readout: Sendable, Hashable {
         let live = signal != nil ? now?.signalNow(status) : nil
         let exactAtUnity = live?.bitPerfect == true && status.volumeDb == nil
         let exact = exactAtUnity && status.systemVolumeAtUnity(platform)
-        let decode = live?.sourceTruncated == true ? s.t("step.truncate") : nil
+        let decode = live?.sourceTruncated == true ? s.t("step.truncate", ["bits": String(signal?.sourceBits ?? 32)]) : nil
         let toDac: String? = signal.flatMap { signal in
             let all = s.list(processing + [signal.exclusive ? nil : s.osMixer(platform)])
             return all.isEmpty ? nil : all

@@ -88,7 +88,7 @@
 
   let links = $derived.by(() => {
     if (!signal) return null;
-    const decode = bits?.sourceTruncated ? t("step.truncate") : null;
+    const decode = bits?.sourceTruncated ? t("step.truncate", { bits: signal.sourceBits ?? 32 }) : null;
     const parts = [...processing];
     if (!signal.exclusive) parts.push(osMixer());
     const toDac = parts.length ? list(parts) : null;

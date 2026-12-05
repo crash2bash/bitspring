@@ -52,6 +52,7 @@ const libAlbums: Album[] = LIB.map(([artist, title, year, genre, format, rate, b
       trackNumber: n + 1, discNumber: null, duration: 27 + n * 7 + ai * 31, sampleRate: rate, bits, channels: 2, format,
       lossless: format !== "MP3", hasCover: !!color, size: 0, mtime: 1700000000 + ai * 1000, albumId: id,
       hiRes: format !== "MP3" && (rate > 48000 || (bits ?? 0) > 16),
+      tagsEditable: bits !== 1 && !/^(DSF|DFF)$/i.test(format),
     });
     return libTracks.length - 1;
   });

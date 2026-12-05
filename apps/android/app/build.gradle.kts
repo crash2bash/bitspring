@@ -143,6 +143,30 @@ val copyLocales = tasks.register<CopyLocales>("copyLocales") {
     source.set(rootProject.layout.projectDirectory.dir("../desktop/src/lib/locales"))
 }
 
+// The licence texts every build carries, as the desktop installers do: LICENSE, and NOTICE with
+// the third-party notices (WavPack's BSD licence asks binaries to carry it: the core has a port
+// of its DSD decoder). Into assets/licenses/, beside the fonts' licences.
+abstract class CopyNotices : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val files: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().asFile.resolve("licenses")
+        out.deleteRecursively()
+        out.mkdirs()
+        files.forEach { it.copyTo(out.resolve(it.name)) }
+    }
+}
+
+val copyNotices = tasks.register<CopyNotices>("copyNotices") {
+    files.from(rootProject.layout.projectDirectory.file("../../LICENSE"), rootProject.layout.projectDirectory.file("../../NOTICE"))
+}
+
 /**
  * libbitspring.so, the Rust core, built by crates/android/build.sh into a jniLibs folder of
  * this variant's own, with its flavor's features (one variant never packs another's library).
@@ -219,6 +243,7 @@ val rustFeatures = mapOf(
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(copyLocales, CopyLocales::outputDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(copyNotices, CopyNotices::outputDir)
         val flavor = variant.flavorName.orEmpty()
         val buildRust = tasks.register<BuildRust>("buildRust${variant.name.replaceFirstChar(Char::uppercase)}") {
             script.set(rootProject.layout.projectDirectory.file("../../crates/android/build.sh"))

@@ -42,13 +42,23 @@ impl TagEdit {
 /// Formats whose tags we write. Not DSD (DSF/DFF tags are rare and lofty doesn't write
 /// them) and not the tracks of a CUE image (their names live in the sheet).
 pub fn can_edit(path: &str) -> bool {
+    // (lofty can't read DSD in WavPack either.)
+    editable_name(path) && !crate::wavpack_dsd::is_dsd(Path::new(path))
+}
+
+/// [`can_edit`] for a library entry, without opening the file: its DSD shows as 1 bit (DSF,
+/// DFF, DSD in WavPack). What the library hands the UIs as `tagsEditable`.
+pub fn can_edit_track(t: &crate::library::TrackInfo) -> bool {
+    t.bits != Some(1) && editable_name(&t.path)
+}
+
+/// A file of a format whose tags we write, not a part of a CUE image (by its name alone).
+fn editable_name(path: &str) -> bool {
     if crate::source_file(path) != path {
         return false;
     }
     let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     matches!(ext.as_str(), "flac" | "mp3" | "m4a" | "mp4" | "alac" | "aac" | "wav" | "aif" | "aiff" | "ogg" | "opus" | "ape" | "wv")
-        // (lofty can't read DSD in WavPack either.)
-        && !crate::wavpack_dsd::is_dsd(Path::new(path))
 }
 
 /// WAV and AIFF keep their tags in chunks the decoder doesn't read (RIFF INFO, ID3): fill
@@ -639,6 +649,32 @@ mod tests {
         assert!(can_edit("/m/a.flac"));
         assert!(can_edit("/m/a.M4A"));
         assert!(!can_edit("/m/a.dsf"));
+        // A library entry: by its name and its bits (DSD is 1 bit, also in WavPack).
+        let entry = |path: &str, bits| crate::library::TrackInfo {
+            path: path.into(),
+            title: "T".into(),
+            artist: None,
+            album_artist: None,
+            album: None,
+            genre: None,
+            year: None,
+            track_number: None,
+            disc_number: None,
+            duration: 1.0,
+            sample_rate: 44_100,
+            bits,
+            channels: 2,
+            format: "WavPack".into(),
+            lossless: true,
+            has_cover: false,
+            size: 0,
+            mtime: 0,
+        };
+        assert!(can_edit_track(&entry("/m/a.wv", Some(24))));
+        assert!(can_edit_track(&entry("/m/a.flac", Some(16))));
+        assert!(!can_edit_track(&entry("/m/a.wv", Some(1))));
+        assert!(!can_edit_track(&entry("/m/a.dsf", Some(1))));
+        assert!(!can_edit_track(&entry("/m/a.flac#cue:0-44100", Some(16))));
     }
 }
 

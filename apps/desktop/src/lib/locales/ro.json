@@ -158,7 +158,7 @@
   "step.headroom": "headroom anti-clipping de {db} dB",
   "step.headroomPending": "headroom anti-clipping de {db} dB (cât timp se încarcă piesa)",
   "step.restore": "înalte refăcute peste {rate} kHz",
-  "step.truncate": "32 de biți trunchiați la 24",
+  "step.truncate": "{bits} de biți trunchiați la 24",
   "step.volume": "volum redus în BitSpring, {db} dB",
   "step.bluetooth": "Bluetooth recodează în AAC",
   "step.airplay": "trimis prin rețea",

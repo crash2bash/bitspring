@@ -432,6 +432,9 @@ export interface LibTrack {
   mtime: number;
   albumId: string;
   hiRes: boolean;
+  /** Its tags can be written: not DSD (DSF, DFF, DSD in WavPack), not a part of a CUE image or
+   *  SACD ISO, a format the engine writes (hifi_engine::tags::can_edit_track). */
+  tagsEditable: boolean;
 }
 
 /** What checking a CD rip against other people's rips came to (hifi_engine::ripcheck). */
@@ -679,6 +682,7 @@ export function streamToLib(t: STrack): LibTrack {
     path: t.uri, title: t.title, artist: t.artist, albumArtist: t.albumArtist, album: t.album, genre: null, year: t.year,
     trackNumber: t.trackNumber, discNumber: t.discNumber, duration: t.duration, sampleRate: t.rate ?? 0, bits: t.bits,
     channels: 2, format: t.rate ? "FLAC" : t.hiRes ? "FLAC hi-res" : "FLAC", lossless: true, hasCover: !!t.cover, size: 0, mtime: 0, albumId: t.albumId ?? "", hiRes: t.hiRes,
+    tagsEditable: false,
   };
 }
 

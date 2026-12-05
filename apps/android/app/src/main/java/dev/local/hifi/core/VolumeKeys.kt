@@ -7,21 +7,27 @@ var UiSettings.volumeSkip: Boolean
 
 /**
  * Short and long presses of the volume keys, told apart from what a media session with a remote
- * volume receives (PlaybackService's providers). What Android sends there
- * (MediaSessionService.dispatchVolumeKeyEventLocked, Android 9 to 15 alike): a step of +1 / -1
+ * volume receives (PlaybackService's providers). What Android sends there for a key
+ * (MediaSessionService.dispatchVolumeKeyEventLocked, Android 9 to 17 alike): a step of +1 / -1
  * when the key goes down, the same again for each of the key's repeats, and a step of 0 when it
  * comes up. Repeats come only while the screen is on (the window's key handling sends them, from
  * the long-press delay, 400 ms by default and up to 1.5 s with Accessibility's "touch & hold
  * delay", every 50 ms); with the screen off only the press and the release arrive.
  *
- * So a press starts with a ±1 and ends with the 0; it is long once it has been held [longMs]
- * (the caller asks [tick] at [dueAt], as no event comes at that moment with the screen off).
- * A long press skips once, however long it is held: with the screen off nothing shows where a
- * second skip would land. Its repeats, and its release, then do nothing.
+ * A media controller (a watch, another app: MediaController.adjustVolume) sends a lone ±1 and
+ * never the 0 of a release. PlaybackService keeps those away from here by their sender, but
+ * should one get through it must not skip: so a press is long only once it has ended, with its
+ * 0, at least [longMs] after it began. A press begins with a step ([Out.Step]: the volume moves
+ * at once, as with no app); held [longMs] it is [Out.Held] (the caller asks [tick] at [dueAt], as
+ * no event comes at that moment with the screen off: a tick to feel, so the hand knows it can
+ * let go); its release then says [Out.Skip] (take the step back and skip, once, however long it
+ * was held) or, if it was short, [Out.Released] (the step stays). A ±1 with no release after it
+ * stays the one step it made.
  *
- * A release that never comes (the session stopped being the one the keys go to, or was made anew,
- * between press and release) must not swallow the next press: after a skip, a ±1 more than
- * [staleMs] after the last one starts a new press (longer than any gap between a press's repeats).
+ * A release that never comes (a controller's lone ±1, or the session stopped being the one the
+ * keys go to between press and release) must not swallow the next press: a ±1 more than
+ * [staleMs] after the last one starts a new press (longer than any gap between a press's
+ * repeats).
  */
 class VolumeKeyHold(private val longMs: Long = LONG_MS, private val staleMs: Long = STALE_MS) {
     sealed interface Out {
@@ -29,27 +35,31 @@ class VolumeKeyHold(private val longMs: Long = LONG_MS, private val staleMs: Lon
         data object None : Out
         /** A press began: change the volume one step now, as a short press does. */
         data class Step(val direction: Int) : Out
-        /** The press is long: take the step back and skip (+1 next, -1 previous). */
-        data class Skip(val direction: Int) : Out
-        /** The press ended after [heldMs]; [skipped] if it had become long. */
-        data class Released(val direction: Int, val heldMs: Long, val skipped: Boolean) : Out
+        /** The press has been held [LONG_MS]: its release will skip. Feedback only: nothing
+         *  is skipped before the release. */
+        data class Held(val direction: Int) : Out
+        /** A long press ended after [heldMs]: take its step back and skip (+1 next, -1 previous). */
+        data class Skip(val direction: Int, val heldMs: Long) : Out
+        /** A short press ended after [heldMs]: its step stays. */
+        data class Released(val direction: Int, val heldMs: Long) : Out
     }
 
     private var direction = 0
     private var start = 0L
     private var last = 0L
-    private var skipped = false
+    private var held = false
 
     /** A step from the session ([step]: +1, -1, or 0 for a release) at [now] ms. */
     fun adjust(step: Int, now: Long): Out {
         if (step == 0) {
             if (direction == 0) return Out.None
-            val out = Out.Released(direction, now - start, skipped)
-            direction = 0
-            return out
+            val d = direction
+            val ms = now - start
+            reset()
+            return if (ms >= longMs) Out.Skip(d, ms) else Out.Released(d, ms)
         }
         val d = if (step > 0) 1 else -1
-        if (d == direction && !(skipped && now - last > staleMs)) {
+        if (d == direction && now - last <= staleMs) {
             // A repeat of the key held.
             last = now
             return tick(now)
@@ -58,24 +68,25 @@ class VolumeKeyHold(private val longMs: Long = LONG_MS, private val staleMs: Lon
         direction = d
         start = now
         last = now
-        skipped = false
+        held = false
         return Out.Step(d)
     }
 
-    /** The press, if one is held [longMs] by [now], becomes long (once). */
+    /** The press, if one is held [longMs] by [now], becomes long (said once). */
     fun tick(now: Long): Out {
-        if (direction == 0 || skipped || now - start < longMs) return Out.None
-        skipped = true
-        return Out.Skip(direction)
+        if (direction == 0 || held || now - start < longMs) return Out.None
+        held = true
+        return Out.Held(direction)
     }
 
     /** When a press held now becomes long (for a timer), or null. */
-    fun dueAt(): Long? = if (direction != 0 && !skipped) start + longMs else null
+    fun dueAt(): Long? = if (direction != 0 && !held) start + longMs else null
 
-    /** Forget a press in progress (the session went away). */
+    /** Forget a press in progress (the session went away, the music paused or moved on): its
+     *  release, when it comes, does nothing. */
     fun reset() {
         direction = 0
-        skipped = false
+        held = false
     }
 
     companion object {
@@ -83,7 +94,7 @@ class VolumeKeyHold(private val longMs: Long = LONG_MS, private val staleMs: Lon
          *  a clear, deliberate hold, past Android's own long-press delay (400 ms). */
         const val LONG_MS = 700L
         /** Longer than the widest gap inside one held press (the first repeat comes up to
-         *  1.5 s after the press, so up to 800 ms after the skip; later ones every 50 ms). */
+         *  1.5 s after the press; later ones every 50 ms). */
         const val STALE_MS = 2000L
     }
 }
