@@ -436,6 +436,15 @@ public final class PlaylistStore {
             }
             return Task {}
         }
+        return deleteNow()
+    }
+
+    /// Delete the open playlist now: for a place that asks first itself (the iPhone's menu,
+    /// which closes on the first press, so the timed second press of `delete()` can't be seen).
+    @discardableResult
+    public func deleteNow() -> Task<Void, Never> {
+        guard let id = openId else { return Task {} }
+        confirmTimer?.cancel()
         confirmDelete = false
         openId = nil
         return run { try await $0.playlistDelete(id) }

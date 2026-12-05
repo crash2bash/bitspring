@@ -128,7 +128,10 @@ mod platform {
                     Ok(Some(update)) => return Ok(Some(update)),
                     // Keep receiving Tauri updates while the Swift migration feed is empty.
                     Ok(None) | Err(tauri_plugin_updater::Error::ReleaseNotFound) => {}
-                    Err(error) => return Err(failed(error)),
+                    // Any other failure (the site's feed unreachable, then a GitHub release
+                    // without a `darwin-swift` entry): no Swift update now, and the usual feed
+                    // is still asked, so the check doesn't fail as a whole.
+                    Err(error) => eprintln!("update: the Swift feed: {error}"),
                 }
             }
         }

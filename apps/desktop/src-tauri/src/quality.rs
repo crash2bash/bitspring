@@ -38,8 +38,15 @@ fn stamp(path: &str) -> Option<(u64, u64)> {
 impl Quality {
     pub fn load(app: &AppHandle) -> Self {
         let file = app.path().app_data_dir().ok().map(|d| d.join("quality.json"));
-        let cache = file.as_deref().and_then(hifi_engine::store::load_json).unwrap_or_default();
-        let q = Self { cache: Arc::new(Mutex::new(cache)), dirty: Arc::default(), file };
+        #[allow(unused_mut)]
+        let mut cache: HashMap<String, Entry> = file.as_deref().and_then(hifi_engine::store::load_json).unwrap_or_default();
+        // An iPhone moves the app's folder on updates and restores: what was measured goes with
+        // the music (as the library, the marks and the playlists do).
+        #[cfg(target_os = "ios")]
+        let moved = app.path().document_dir().is_ok_and(|d| crate::folders::rebase_keys(&mut cache, &d));
+        #[cfg(not(target_os = "ios"))]
+        let moved = false;
+        let q = Self { cache: Arc::new(Mutex::new(cache)), dirty: Arc::new(AtomicBool::new(moved)), file };
         // Results arrive one track at a time: write them out at most every couple of seconds.
         let saver = q.clone();
         std::thread::spawn(move || {

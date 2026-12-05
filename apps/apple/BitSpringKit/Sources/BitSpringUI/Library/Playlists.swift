@@ -57,7 +57,10 @@ struct PlaylistIndex: View {
     private func filtered(_ lists: [PlaylistSummary]) -> [PlaylistSummary] {
         let q = model.library.query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return lists }
-        return lists.filter { $0.name.localizedStandardContains(q) }
+        // Beside an open playlist (the unfolded Duo) the search finds in that playlist's
+        // entries: the playlist itself stays in the list whatever its name.
+        let open = model.libraryWide ? model.playlists.openId : nil
+        return lists.filter { $0.id == open || $0.name.localizedStandardContains(q) }
     }
 }
 
@@ -563,6 +566,8 @@ private struct PlaylistMosaic: View {
 private struct PlaylistKeys: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    /// Delete asks in a dialog: the menu closes on the first press.
+    @State private var askDelete = false
 
     var body: some View {
         let playlists = model.playlists
@@ -590,9 +595,12 @@ private struct PlaylistKeys: View {
                 Label(s.t("pl.rename"), systemImage: "pencil.line")
             }
             Divider()
-            Button(role: .destructive) { playlists.delete() } label: {
-                Label(s.t(playlists.confirmDelete ? "pl.deleteConfirm" : "pl.delete"), systemImage: "trash")
+            Button(role: .destructive) { askDelete = true } label: {
+                Label(s.t("pl.delete"), systemImage: "trash")
             }
+        }
+        .confirmationDialog(s.t("pl.deleteConfirm"), isPresented: $askDelete, titleVisibility: .visible) {
+            Button(s.t("pl.delete"), role: .destructive) { playlists.deleteNow() }
         }
     }
 }
