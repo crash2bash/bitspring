@@ -171,6 +171,7 @@
   "verdict.test": "First a low tone in the left ear, then a high one in the right. If it's the other way round, the channels are swapped.",
   "verdict.dop": "The DAC gets the file's DSD stream bit for bit, packed as DoP.",
   "verdict.iosVolume": "The DAC gets the file's samples, but the iPhone volume is below maximum, so iOS may recalculate them. For bit-perfect playback, set the iPhone volume to maximum and adjust the volume on the DAC.",
+  "verdict.iosVolumeWired": "If the iPhone's volume buttons change this DAC's volume, keep the iPhone at maximum: otherwise iOS may lower the samples. For a DAC without a volume control of its own (such as the FiiO Q7), iOS locks the volume and the samples go through unchanged.",
   "verdict.bitPerfect": "The DAC gets exactly the samples stored in the file.",
   "verdict.network": "The network player gets exactly the samples stored in the file.",
   "verdict.lossy": "The file is lossy-compressed. The DAC gets the decoded signal unchanged.",

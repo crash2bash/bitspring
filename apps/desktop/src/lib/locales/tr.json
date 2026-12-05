@@ -171,6 +171,7 @@
   "verdict.test": "Önce sol kulakta pes bir ton, sonra sağda tiz bir ton. Tersini duyuyorsan kanallar yer değiştirmiş.",
   "verdict.dop": "DAC, dosyanın DSD akışını DoP olarak paketlenmiş hâlde biti bitine alır.",
   "verdict.iosVolume": "DAC dosyanın örneklerini alıyor, ancak iPhone'un ses seviyesi maksimumda değil, bu yüzden iOS onları yeniden hesaplayabilir. Bit-perfect çalma için iPhone'un ses seviyesini maksimuma getir ve sesi DAC'tan ayarla.",
+  "verdict.iosVolumeWired": "iPhone'un ses düğmeleri bu DAC'ın sesini değiştiriyorsa iPhone'u en yüksekte tutun: aksi halde iOS örnekleri düşürebilir. Kendi ses kontrolü olmayan bir DAC'ta (FiiO Q7 gibi) iOS sesi kilitler ve örnekler değişmeden geçer.",
   "verdict.bitPerfect": "DAC tam olarak dosyada saklanan örnekleri alır.",
   "verdict.network": "Ağ oynatıcısı, dosyada kayıtlı örneklerin tam olarak aynısını alır.",
   "verdict.lossy": "Dosya kayıplı sıkıştırılmış. DAC çözülmüş sinyali değiştirilmeden alır.",

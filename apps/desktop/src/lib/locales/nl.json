@@ -171,6 +171,7 @@
   "verdict.test": "Eerst een lage toon in het linkeroor, dan een hoge in het rechteroor. Is het andersom, dan zijn de kanalen verwisseld.",
   "verdict.dop": "De DAC krijgt de DSD-stream van het bestand bit voor bit, verpakt als DoP.",
   "verdict.iosVolume": "De DAC krijgt de samples van het bestand, maar het iPhone-volume staat niet op maximaal, dus iOS kan ze herberekenen. Zet voor bit-perfect afspelen het iPhone-volume op maximaal en regel het volume op de DAC.",
+  "verdict.iosVolumeWired": "Als de volumeknoppen van de iPhone het volume van deze DAC veranderen, houd de iPhone dan op maximaal: anders kan iOS de samples verlagen. Bij een DAC zonder eigen volumeregeling (zoals de FiiO Q7) vergrendelt iOS het volume en gaan de samples ongewijzigd door.",
   "verdict.bitPerfect": "De DAC krijgt precies de samples die in het bestand staan.",
   "verdict.network": "De netwerkspeler krijgt precies de samples die in het bestand staan.",
   "verdict.lossy": "Het bestand is met verlies gecomprimeerd. De DAC krijgt het gedecodeerde signaal ongewijzigd.",

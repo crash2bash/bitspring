@@ -171,6 +171,7 @@
   "verdict.test": "Először mély hang szól a bal fülben, aztán magas a jobban. Ha fordítva hallod, a csatornák fel vannak cserélve.",
   "verdict.dop": "A DAC bitről bitre megkapja a fájl DSD-folyamát, DoP-be csomagolva.",
   "verdict.iosVolume": "A DAC a fájl mintáit kapja, de az iPhone hangereje nincs maximumon, ezért az iOS átszámolhatja őket. A bit-perfect lejátszáshoz állítsd az iPhone hangerejét maximumra, és a DAC-on szabályozd a hangerőt.",
+  "verdict.iosVolumeWired": "Ha az iPhone hangerőgombjai ennek a DAC-nak a hangerejét állítják, tartsd az iPhone-t maximumon: különben az iOS csökkentheti a mintákat. Saját hangerő-szabályzó nélküli DAC-nál (például FiiO Q7) az iOS rögzíti a hangerőt, és a minták változatlanul mennek át.",
   "verdict.bitPerfect": "A DAC pontosan azokat a mintákat kapja, amelyek a fájlban vannak.",
   "verdict.network": "A hálózati lejátszó pontosan a fájlban tárolt mintákat kapja meg.",
   "verdict.lossy": "A fájl veszteségesen tömörített. A DAC változatlanul kapja a dekódolt jelet.",

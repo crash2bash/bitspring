@@ -171,6 +171,7 @@
   "verdict.test": "Erst ein tiefer Ton im linken Ohr, dann ein hoher im rechten. Ist es umgekehrt, sind die Kanäle vertauscht.",
   "verdict.dop": "Der DAC bekommt den DSD-Stream der Datei Bit für Bit, verpackt als DoP.",
   "verdict.iosVolume": "Der DAC bekommt die Samples der Datei, aber die iPhone-Lautstärke steht nicht auf Maximum, daher kann iOS sie umrechnen. Für bit-perfect Wiedergabe stell die iPhone-Lautstärke auf Maximum und regle die Lautstärke am DAC.",
+  "verdict.iosVolumeWired": "Wenn die Lautstärketasten des iPhone die Lautstärke dieses DAC ändern, lass das iPhone auf Maximum: Sonst kann iOS die Samples absenken. Bei einem DAC ohne eigene Lautstärkeregelung (etwa dem FiiO Q7) sperrt iOS die Lautstärke, und die Samples gehen unverändert durch.",
   "verdict.bitPerfect": "Der DAC bekommt genau die Samples, die in der Datei stehen.",
   "verdict.network": "Der Netzwerk-Player bekommt genau die Samples, die in der Datei stehen.",
   "verdict.lossy": "Die Datei ist verlustbehaftet komprimiert. Der DAC bekommt das dekodierte Signal unverändert.",

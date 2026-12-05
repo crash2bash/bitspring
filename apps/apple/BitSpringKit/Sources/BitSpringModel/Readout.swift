@@ -166,7 +166,10 @@ public struct Readout: Sendable, Hashable {
                 return s.sentences(s.t("verdict.iosVolume"), noDsdOut)
             }
             if exact {
-                return s.sentences(s.t(signal.transport == "Network" ? "verdict.network" : "verdict.bitPerfect"), noDsdOut)
+                // A wired DAC with the iPhone slider below maximum: iOS may scale the samples if the
+                // keys move this DAC's volume (and doesn't if it locks them, as for the FiiO Q7).
+                let wiredHint = (status.wiredVolume ?? 1) < 0.999 ? s.t("verdict.iosVolumeWired") : nil
+                return s.sentences(s.t(signal.transport == "Network" ? "verdict.network" : "verdict.bitPerfect"), wiredHint, noDsdOut)
             }
             let reasons = s.list(decode, toDac, out)
             if reasons.isEmpty && signal.sourceLossy { return s.sentences(s.t("verdict.lossy"), noDsdOut) }

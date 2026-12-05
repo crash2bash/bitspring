@@ -171,6 +171,7 @@
   "verdict.test": "먼저 왼쪽 귀에 낮은 음, 이어서 오른쪽 귀에 높은 음이 들립니다. 반대로 들리면 좌우 채널이 바뀐 것입니다.",
   "verdict.dop": "DAC는 파일의 DSD 스트림을 DoP로 감싼 채 비트 하나 다르지 않게 받습니다.",
   "verdict.iosVolume": "DAC는 파일의 샘플을 받지만, iPhone 볼륨이 최대가 아니어서 iOS가 샘플을 다시 계산할 수 있습니다. bit-perfect로 재생하려면 iPhone 볼륨을 최대로 올리고 볼륨은 DAC에서 조절하세요.",
+  "verdict.iosVolumeWired": "iPhone의 음량 버튼으로 이 DAC의 음량이 바뀐다면 iPhone 음량을 최대로 두세요. 그렇지 않으면 iOS가 샘플을 낮출 수 있습니다. 자체 음량 조절이 없는 DAC(예: FiiO Q7)에서는 iOS가 음량을 고정하고 샘플이 그대로 전달됩니다.",
   "verdict.bitPerfect": "DAC는 파일에 저장된 샘플을 그대로 받습니다.",
   "verdict.network": "네트워크 플레이어가 파일에 저장된 샘플을 그대로 받고 있습니다.",
   "verdict.lossy": "손실 압축 파일입니다. DAC는 디코딩된 신호를 변경 없이 받습니다.",

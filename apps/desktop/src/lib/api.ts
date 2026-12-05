@@ -306,6 +306,8 @@ export interface Status {
   advanceError: AdvanceError | null;
   /** iOS: system volume 0…1 (below 1 iOS may scale the samples). Null elsewhere. */
   systemVolume: number | null;
+  /** iOS: the volume slider on a wired output, where systemVolume is null (see the engine). */
+  wiredVolume?: number | null;
   /** The processing's share of one core (0 until measured); null on the direct path. */
   load: number | null;
   /** The processor couldn't keep up: the backend stepped the upsampling filter down and plays on with it. */

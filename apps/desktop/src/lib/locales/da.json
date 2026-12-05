@@ -171,6 +171,7 @@
   "verdict.test": "Først en dyb tone i venstre øre, så en lys i højre. Er det omvendt, er kanalerne byttet om.",
   "verdict.dop": "DAC'en får filens DSD-strøm bit for bit, pakket som DoP.",
   "verdict.iosVolume": "DAC'en får filens samples, men iPhonens lydstyrke er under maksimum, så iOS kan omregne dem. For bit-perfect afspilning skal du sætte iPhonens lydstyrke på maksimum og justere lydstyrken på DAC'en.",
+  "verdict.iosVolumeWired": "Hvis iPhonens lydstyrkeknapper ændrer lydstyrken på denne DAC, så hold iPhonen på maksimum: ellers kan iOS sænke samplene. For en DAC uden egen lydstyrkeregulering (som FiiO Q7) låser iOS lydstyrken, og samplene går uændret igennem.",
   "verdict.bitPerfect": "DAC'en får præcis de samples, der er gemt i filen.",
   "verdict.network": "Netværksafspilleren får præcis de samples, der ligger i filen.",
   "verdict.lossy": "Filen er komprimeret med tab. DAC'en får det afkodede signal uændret.",

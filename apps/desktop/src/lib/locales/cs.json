@@ -171,6 +171,7 @@
   "verdict.test": "Nejdřív hluboký tón v levém uchu, pak vysoký v pravém. Pokud je to naopak, jsou kanály prohozené.",
   "verdict.dop": "DAC dostává DSD stream ze souboru bit po bitu, zabalený do DoP.",
   "verdict.iosVolume": "DAC dostává vzorky ze souboru, ale hlasitost iPhonu je pod maximem, takže je iOS může přepočítávat. Pro bit-perfect přehrávání nastavte hlasitost iPhonu na maximum a hlasitost regulujte na převodníku.",
+  "verdict.iosVolumeWired": "Pokud tlačítka hlasitosti iPhonu mění hlasitost tohoto DAC, nechte iPhone na maximu: jinak může iOS vzorky snižovat. U DAC bez vlastní regulace hlasitosti (třeba FiiO Q7) iOS hlasitost zamkne a vzorky projdou beze změny.",
   "verdict.bitPerfect": "DAC dostává přesně ty vzorky, které jsou uložené v souboru.",
   "verdict.network": "Síťový přehrávač dostává přesně ty vzorky, které jsou uložené v souboru.",
   "verdict.lossy": "Soubor je ztrátově komprimovaný. DAC dostává dekódovaný signál beze změny.",

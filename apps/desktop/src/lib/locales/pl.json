@@ -171,6 +171,7 @@
   "verdict.test": "Najpierw niski ton w lewym uchu, potem wysoki w prawym. Jeśli jest odwrotnie, kanały są zamienione.",
   "verdict.dop": "DAC dostaje strumień DSD z pliku bit w bit, spakowany w DoP.",
   "verdict.iosVolume": "DAC dostaje próbki z pliku, ale głośność iPhone’a jest poniżej maksimum, więc iOS może je przeliczać. Aby odtwarzanie było bit-perfect, ustaw głośność iPhone’a na maksimum i reguluj głośność na przetworniku.",
+  "verdict.iosVolumeWired": "Jeśli przyciski głośności iPhone'a zmieniają głośność tego DAC, trzymaj iPhone'a na maksimum: inaczej iOS może obniżać próbki. W DAC bez własnej regulacji głośności (jak FiiO Q7) iOS blokuje głośność, a próbki przechodzą bez zmian.",
   "verdict.bitPerfect": "DAC dostaje dokładnie te próbki, które zapisano w pliku.",
   "verdict.network": "Odtwarzacz sieciowy dostaje dokładnie te próbki, które są zapisane w pliku.",
   "verdict.lossy": "Plik jest skompresowany stratnie. DAC dostaje zdekodowany sygnał bez zmian.",

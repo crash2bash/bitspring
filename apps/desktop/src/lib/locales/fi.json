@@ -171,6 +171,7 @@
   "verdict.test": "Ensin matala ääni vasemmassa korvassa, sitten korkea oikeassa. Jos järjestys on päinvastainen, kanavat ovat ristissä.",
   "verdict.dop": "DAC saa tiedoston DSD-virran bitti bitiltä DoP-muotoon pakattuna.",
   "verdict.iosVolume": "DAC saa tiedoston näytteet, mutta iPhonen äänenvoimakkuus on alle maksimin, joten iOS voi laskea ne uudelleen. Bit-perfect-toistoa varten aseta iPhonen äänenvoimakkuus maksimiin ja säädä voimakkuutta DAC:sta.",
+  "verdict.iosVolumeWired": "Jos iPhonen äänenvoimakkuuspainikkeet muuttavat tämän DAC:n äänenvoimakkuutta, pidä iPhone täysillä: muuten iOS voi pienentää näytteitä. DAC:ssa, jossa ei ole omaa äänenvoimakkuuden säätöä (kuten FiiO Q7), iOS lukitsee äänenvoimakkuuden ja näytteet menevät läpi muuttumattomina.",
   "verdict.bitPerfect": "DAC saa täsmälleen ne näytteet, jotka tiedostoon on tallennettu.",
   "verdict.network": "Verkkosoitin saa täsmälleen ne näytteet, jotka tiedostossa on.",
   "verdict.lossy": "Tiedosto on pakattu häviöllisesti. DAC saa puretun signaalin muuttumattomana.",

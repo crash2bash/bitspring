@@ -79,6 +79,14 @@ pub fn system_volume() -> Option<f32> {
     (!current_route().is_some_and(|r| r.wired)).then(slider_volume)
 }
 
+/// The slider's position on a wired output, where [`system_volume`] reports nothing. Only for
+/// the UI's reminder: a DAC whose volume the iPhone's keys move may get scaled samples below
+/// maximum, while one without a volume of its own (iOS locks the keys) gets them untouched,
+/// and the two can't be told apart here.
+pub fn wired_slider_volume() -> Option<f32> {
+    current_route().is_some_and(|r| r.wired).then(slider_volume)
+}
+
 /// Why DSD can't go out as DoP right now, if something system-wide prevents it.
 pub fn dop_blocker() -> Option<UserError> {
     (slider_volume() < FULL_VOLUME).then_some(UserError::DopVolume)

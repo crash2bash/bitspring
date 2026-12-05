@@ -309,6 +309,8 @@ public struct Status: Codable, Sendable, Hashable {
     public var advanceError: AdvanceError?
     /// iPhone: the system volume (0...1); the samples may be scaled below 1.
     public var systemVolume: Double?
+    /// iOS: the volume slider on a wired output, where `systemVolume` is nil (see the engine).
+    public var wiredVolume: Double?
     public var load: Double?
     public var filterStep: FilterStep?
     public var dsdStep: DsdStep?
@@ -336,6 +338,7 @@ public struct Status: Codable, Sendable, Hashable {
         nowRev = try c.value(.nowRev, or: 0)
         advanceError = try c.decodeIfPresent(AdvanceError.self, forKey: .advanceError)
         systemVolume = try c.decodeIfPresent(Double.self, forKey: .systemVolume)
+        wiredVolume = try c.decodeIfPresent(Double.self, forKey: .wiredVolume)
         load = try c.decodeIfPresent(Double.self, forKey: .load)
         filterStep = try c.decodeIfPresent(FilterStep.self, forKey: .filterStep)
         dsdStep = try c.decodeIfPresent(DsdStep.self, forKey: .dsdStep)
