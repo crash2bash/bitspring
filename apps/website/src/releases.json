@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.27.5",
+    "name": "BitSpring 0.27.5 for Mac",
+    "date": "2026-12-05T04:57:32Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.27.5",
+    "notes": "- The app icon shows again in Finder, the Dock and Launchpad.",
+    "platforms": [
+      "macOS"
+    ]
+  },
+  {
     "version": "0.27.3",
     "name": "BitSpring 0.27.3 for Mac",
     "date": "2026-12-05T03:36:00Z",
