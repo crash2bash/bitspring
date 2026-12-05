@@ -23,6 +23,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
@@ -122,7 +123,11 @@ class PlaybackService : Service() {
     private val hold = VolumeKeyHold()
     /** Takes back the step the press being held made, once it turns out long. */
     private var undoStep: (() -> Unit)? = null
-    /** A press held with the screen off sends nothing more until its release: a timer decides. */
+    /** The provider that got the press being held: its release skips only if the keys are
+     *  still there. */
+    private var holdProvider: VolumeProvider? = null
+    /** A press held with the screen off sends nothing more until its release: a timer tells
+     *  when it has been held long enough (a tick to feel; the skip waits for the release). */
     private val holdCheck = Runnable { held(hold.tick(SystemClock.uptimeMillis())) }
     /** Keeps [StreamVolume] at Android's media volume as it changes elsewhere. */
     private var volumeWatch: BroadcastReceiver? = null
@@ -175,8 +180,9 @@ class PlaybackService : Service() {
       screenWatch = r
     }
 
-    /** Long presses skip now: switched on, and the screen is off. */
-    private val skipping get() = volumeSkip && !screenOn
+    /** Long presses skip now: switched on, the screen off, and music playing (not paused or
+     *  stopped: then a long press is only the step it made, also with a DAC's volume). */
+    private val skipping get() = volumeSkip && !screenOn && playing
 
     /** AppCore: Settings' "Skip tracks with volume keys" (on unless switched off). */
     @JvmStatic fun volumeSkip(ctx: Context, on: Boolean) = onMain {
@@ -198,7 +204,7 @@ class PlaybackService : Service() {
       main.removeCallbacks(toLocal)
       when {
         hardwareVolume != VOLUME_NONE -> remote(s)
-        skipping && playing -> streamVolume(ctx, s)
+        skipping -> streamVolume(ctx, s)
         else -> local(s)
       }
     }
@@ -235,6 +241,8 @@ class PlaybackService : Service() {
         return
       }
       stopWatchingVolume()
+      // (A press begun on Android's media volume ends there: its release does nothing here.)
+      forgetPress()
       val provider = DacVolume(step)
       volumeProvider = provider
       s.setPlaybackToRemote(provider)
@@ -246,13 +254,13 @@ class PlaybackService : Service() {
     private class DacVolume(step: Int) : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, VOLUME_STEPS, step) {
       override fun onSetVolumeTo(volume: Int) = set(volume)
       override fun onAdjustVolume(direction: Int) {
-        if (!skipping) {
+        if (!skipping || !fromKeys(direction)) {
           // (Raise and lower only; a remote session gets no mute from Android.)
           if (direction == 1 || direction == -1) set(currentVolume + direction)
           return
         }
         var before = currentVolume
-        volumeKey(direction, apply = { before = currentVolume; set(currentVolume + it) }, undo = { set(before) })
+        volumeKey(direction, this, apply = { before = currentVolume; set(currentVolume + it) }, undo = { set(before) })
       }
       fun set(v: Int) {
         if (hardwareVolume == VOLUME_FIXED) {
@@ -270,6 +278,7 @@ class PlaybackService : Service() {
     /** The keys go to the session for Android's media volume, so a long press can skip. */
     private fun streamVolume(ctx: Context, s: MediaSession) {
       if (volumeProvider is StreamVolume) return
+      forgetPress()
       val audio = ctx.applicationContext.getSystemService(AudioManager::class.java)
       val power = ctx.applicationContext.getSystemService(PowerManager::class.java)
       val provider = StreamVolume(audio, power)
@@ -293,12 +302,12 @@ class PlaybackService : Service() {
         sync()
       }
       override fun onAdjustVolume(direction: Int) {
-        if (!skipping) {
+        if (!skipping || !fromKeys(direction)) {
           if (direction == 1 || direction == -1) step(direction)
           return
         }
         var before = currentVolume
-        volumeKey(direction, apply = {
+        volumeKey(direction, this, apply = {
           before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
           step(it)
         }, undo = {
@@ -341,35 +350,82 @@ class PlaybackService : Service() {
     }
 
     /**
-     * A step the session got for a volume key ([direction]: +1 or -1 pressed, 0 released; with
-     * the screen off a key held sends nothing in between), with long presses skipping. A press's
-     * first step goes through [apply] at once, so a short press is as quick as without the app; a
-     * press held [VolumeKeyHold.LONG_MS] has it taken back by [undo] and skips, once.
+     * Whether a step comes from a volume key, by who sent it (asked inside a provider's
+     * onAdjustVolume: MediaSession runs it from its callback handler, which keeps the caller for
+     * getCurrentControllerInfo, Android 9 on). A key reaches the session from the system:
+     * MediaSessionService dispatches it for the window manager (or for our window, "as system
+     * service"), and MediaSessionRecord reports it as SYSTEM_UID. A media controller's
+     * adjustVolume (a watch, another app) comes under that app's own uid: a plain step, never
+     * part of a long press, and it sends no release. Should Android not say who it was, the step
+     * counts as a key's: a lone ±1 still can't skip, as only a release does (see [VolumeKeyHold]).
      */
-    private fun volumeKey(direction: Int, apply: (Int) -> Unit, undo: () -> Unit) {
+    private fun fromKeys(direction: Int): Boolean {
+      val caller = try {
+        session?.currentControllerInfo
+      } catch (e: IllegalStateException) {
+        null
+      } ?: return true
+      if (caller.uid == Process.SYSTEM_UID) return true
+      Log.i("BitSpring", "volume step $direction from ${caller.packageName} (a controller, not a key): one step, no skip")
+      return false
+    }
+
+    /**
+     * A step the session got for a volume key ([direction]: +1 or -1 pressed, 0 released; with
+     * the screen off a key held sends nothing in between) on [provider], with long presses
+     * skipping. A press's first step goes through [apply] at once, so a short press is as quick
+     * as without the app. Held [VolumeKeyHold.LONG_MS] the phone ticks; on its release the step
+     * is taken back by [undo] and the track skips, once, if the music still plays and the keys
+     * are still on [provider] (a pause, a stop, a new track or the keys moving forget the press).
+     */
+    private fun volumeKey(direction: Int, provider: VolumeProvider, apply: (Int) -> Unit, undo: () -> Unit) {
       // (Each step as it comes: whether a held key repeats on a given phone shows here.)
       Log.d("BitSpring", "volume step $direction")
       val out = hold.adjust(direction, SystemClock.uptimeMillis())
       if (out is VolumeKeyHold.Out.Step) {
         apply(out.direction)
         undoStep = undo
+        holdProvider = provider
         main.removeCallbacks(holdCheck)
         hold.dueAt()?.let { main.postAtTime(holdCheck, it) }
       }
       held(out)
     }
 
+    /** A long press may skip now: still skipping, on the provider that got the press. */
+    private val holdLive get() = skipping && volumeProvider != null && volumeProvider === holdProvider
+
     private fun held(out: VolumeKeyHold.Out) {
       when (out) {
         is VolumeKeyHold.Out.Step -> Log.i("BitSpring", "volume key ${dir(out.direction)}: pressed, one step (now ${volumeProvider?.currentVolume})")
-        is VolumeKeyHold.Out.Released -> Log.i("BitSpring", "volume key ${dir(out.direction)}: released after ${out.heldMs} ms (${if (out.skipped) "long: skipped" else "short: the step stays"})")
+        is VolumeKeyHold.Out.Held -> {
+          if (!holdLive) {
+            forgetPress()
+            return
+          }
+          // (Feedback only: the skip comes with the release.)
+          app?.let { buzz(it) }
+          Log.i("BitSpring", "volume key ${dir(out.direction)}: held ${VolumeKeyHold.LONG_MS} ms, skips on release")
+        }
+        is VolumeKeyHold.Out.Released -> {
+          main.removeCallbacks(holdCheck)
+          undoStep = null
+          holdProvider = null
+          Log.i("BitSpring", "volume key ${dir(out.direction)}: released after ${out.heldMs} ms (short: the step stays)")
+        }
         is VolumeKeyHold.Out.Skip -> {
           main.removeCallbacks(holdCheck)
-          undoStep?.invoke()
+          val undo = undoStep
+          val live = holdLive
           undoStep = null
-          app?.let { buzz(it) }
+          holdProvider = null
+          if (!live) {
+            Log.i("BitSpring", "volume key ${dir(out.direction)}: released after ${out.heldMs} ms, but the music no longer plays here: no skip")
+            return
+          }
+          undo?.invoke()
           val next = out.direction > 0
-          Log.i("BitSpring", "volume key ${dir(out.direction)}: held, step taken back (now ${volumeProvider?.currentVolume}), ${if (next) "next" else "previous"} track")
+          Log.i("BitSpring", "volume key ${dir(out.direction)}: released after ${out.heldMs} ms, step taken back (now ${volumeProvider?.currentVolume}), ${if (next) "next" else "previous"} track")
           nativeCommand(if (next) CMD_NEXT else CMD_PREV, 0.0)
         }
         VolumeKeyHold.Out.None -> {}
@@ -378,7 +434,8 @@ class PlaybackService : Service() {
 
     private fun dir(direction: Int) = if (direction > 0) "up" else "down"
 
-    /** A short tick for a skip: with the screen off it is all that tells the press was long. */
+    /** A short tick when a press has been held long enough to skip on its release: with the
+     *  screen off it is all that tells the hand it can let go. */
     private fun buzz(ctx: Context) {
       try {
         val v = if (Build.VERSION.SDK_INT >= 31) ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
@@ -418,6 +475,9 @@ class PlaybackService : Service() {
       }
       metadata = b.build()
       live = true
+      // (A track that came while a key was held, by itself or by another hand: the release of
+      // that press doesn't skip it too.)
+      forgetPress()
       session(ctx).setMetadata(metadata)
       if (running == null && !starting) {
         val i = Intent(ctx, PlaybackService::class.java)
@@ -471,6 +531,8 @@ class PlaybackService : Service() {
       // (A report from before the session ended, see [live].)
       if (!live) return@onMain
       playing = isPlaying
+      // (A long press held while the music paused or stopped doesn't skip on its release.)
+      if (!isPlaying) forgetPress()
       syncWakeLock(ctx)
       val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
         PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO
@@ -527,6 +589,7 @@ class PlaybackService : Service() {
       main.removeCallbacks(holdCheck)
       hold.reset()
       undoStep = null
+      holdProvider = null
     }
 
     private fun notifyNow(ctx: Context) {
