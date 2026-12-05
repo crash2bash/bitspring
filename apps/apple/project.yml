@@ -79,7 +79,6 @@ targets:
       base:
         PRODUCT_NAME: BitSpring
         INFOPLIST_KEY_CFBundleDisplayName: BitSpring
-        INFOPLIST_KEY_CFBundleIconFile: icon.icns
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.music
         INFOPLIST_FILE: macOS/Info.plist
         ENABLE_HARDENED_RUNTIME: YES
