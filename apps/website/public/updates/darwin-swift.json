@@ -1,0 +1,12 @@
+{
+  "version": "0.27.3",
+  "notes": "BitSpring for Mac is now a native app: the same player and engine, with the system's own windows, menus and Liquid Glass. Your library, playlists and settings come along.",
+  "pub_date": "2026-12-05T04:00:00Z",
+  "platforms": {
+    "darwin-swift": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEVMSVBEbXhLQkFRYWN1QUtJRGxFd1QvY1JBOHNEdlBpYUtPVUpNSmJQcC9yT200cVZUSmJLdHFWUmVOZk96dGgvTDFkaUM0cys2WjZCYkVmNHljQkE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzY2Njc0CWZpbGU6Qml0U3ByaW5nLW1hYy1zd2lmdC5hcHAudGFyLmd6CXZlcnNpb246MC4yNy4zClFicFd2VnYyUXpubGdwQ1NuNTc1aFNiRW9taHdDcDBMbEJCUjc1UkZWRXdYRHhDN3hpTWV5bnBtRUVRVktMZy9GaDlLSnY5RisxV3Q2THRVSFFSTkRnPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/v0.27.3/BitSpring-mac-swift.app.tar.gz",
+      "changed_in": "0.27.3"
+    }
+  }
+}

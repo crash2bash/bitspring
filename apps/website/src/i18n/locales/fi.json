@@ -116,7 +116,7 @@
   "dl.appstore_note": "Asennus ja päivitykset App Storen kautta.",
   "dl.mac_file": "Lataa .dmg-tiedosto",
   "dl.mac_file_note": "Avaa tiedosto ja vedä BitSpring kansioon ”Ohjelmat”.",
-  "dl.mac_file_hint": "Ensimmäisellä kerralla macOS estää sovelluksen: avaa Järjestelmäasetukset → Yksityisyys ja turvallisuus ja valitse ”Avaa silti”.",
+  "dl.mac_file_hint": "Vaatii macOS 14:n tai uudemman. Allekirjoitettu ja Applen notarisoima, joten se avautuu heti ensimmäisellä kerralla.",
   "dl.windows_store": "Lataa Microsoft Storesta",
   "dl.windows_store_note": "Asennus ja päivitykset Microsoft Storen kautta.",
   "dl.windows_file": "Lataa asennusohjelma (.exe)",

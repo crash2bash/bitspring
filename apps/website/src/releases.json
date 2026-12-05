@@ -1,10 +1,27 @@
 [
   {
+    "version": "0.27.3",
+    "name": "BitSpring 0.27.3 for Mac",
+    "date": "2026-12-05T03:36:00Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.27.3",
+    "notes": "- BitSpring for Mac is now a native app (SwiftUI): the same player and engine, with the system's own windows, menus and Liquid Glass.\n- Existing website installs on macOS 14 or later move to it by themselves and keep the library, playlists, marks, equalizer and interface settings.\n- Updates from now on come through Sparkle.",
+    "platforms": [
+      "macOS"
+    ]
+  },
+  {
+    "version": "0.27.2",
+    "name": "BitSpring 0.27.2 for Mac",
+    "date": "2026-12-05T03:35:58Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.27.2",
+    "notes": "- Prepares the move to the new native BitSpring for Mac: on macOS 14 or later, the next update installs it in place, with your library, playlists and settings.\n- On macOS 13 or older, BitSpring stays on this version of the current app."
+  },
+  {
     "version": "0.27.1",
     "name": "BitSpring 0.27.1",
     "date": "2026-12-03T18:09:44Z",
     "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.27.1",
-    "notes": "- Website installs of BitSpring can update to 0.27.1 from the shared feed used by older Android and desktop releases.\n- New macOS, Windows and Linux website builds have their own update feeds on bitspring.app. Android continues to use the Android feed.\n- The update manifest generator checks the signed package version before announcing it.",
+    "notes": "- Android: BitSpring is now a native Android app, lighter and quicker, and it keeps your library, playlists and settings.\n- Updates now come from bitspring.app for each platform separately, so you are offered only what changes something for you.",
     "platforms": [
       "macOS",
       "Windows",

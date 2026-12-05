@@ -116,7 +116,7 @@
   "dl.appstore_note": "Installs and updates through the App Store.",
   "dl.mac_file": "Download the .dmg file",
   "dl.mac_file_note": "Open it and drag BitSpring into Applications.",
-  "dl.mac_file_hint": "The first time, macOS stops it: open System Settings → Privacy & Security and click Open Anyway.",
+  "dl.mac_file_hint": "Needs macOS 14 or later. Signed and notarised by Apple, so it opens the first time.",
   "dl.windows_store": "Get it from Microsoft Store",
   "dl.windows_store_note": "Installs and updates through Microsoft Store.",
   "dl.windows_file": "Download the installer (.exe)",

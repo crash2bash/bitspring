@@ -1,0 +1,8 @@
+BitSpring is a free, open-source player for music stored on your Android device. It works offline without an account, ads, purchases, or telemetry.
+
+The built-in USB Audio Class 1 and 2 driver sends audio directly to a compatible USB DAC without root. The Signal view shows the source format, output, and active processing. Bit-perfect playback is available when the DAC supports the source sample rate and audio processing is off.
+
+• Play FLAC, ALAC, WAV, AIFF, APE, WavPack, MP3, AAC, Ogg Vorbis, Opus, DSD, and SACD ISO files, including albums with CUE sheets.
+• Browse your library by album, artist, track, or genre. Keep playlists, favorites, and a playback queue.
+• Use gapless playback, synchronized lyrics, parametric EQ with AutoEQ presets, crossfeed, upsampling, and volume leveling.
+• Check recording quality, measure dynamic range, and compare audio with a blind ABX test.

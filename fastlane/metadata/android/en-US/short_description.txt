@@ -1,0 +1,1 @@
+Hi-Res music player with bit-perfect USB DAC output

@@ -116,7 +116,7 @@
   "dl.appstore_note": "インストールとアップデートはApp Storeから。",
   "dl.mac_file": ".dmgファイルをダウンロード",
   "dl.mac_file_note": "ファイルを開き、BitSpringを「アプリケーション」フォルダにドラッグします。",
-  "dl.mac_file_hint": "初回起動時は macOS に止められます。「システム設定」→「プライバシーとセキュリティ」を開き、「このまま開く」をクリックしてください。",
+  "dl.mac_file_hint": "macOS 14 以降が必要です。署名済みで Apple の公証を受けているので、初回からそのまま開けます。",
   "dl.windows_store": "Microsoft Store から入手",
   "dl.windows_store_note": "Microsoft Store でインストールとアップデートができます。",
   "dl.windows_file": "インストーラー（.exe）をダウンロード",

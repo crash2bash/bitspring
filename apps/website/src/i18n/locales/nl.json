@@ -116,7 +116,7 @@
   "dl.appstore_note": "Installatie en updates via de App Store.",
   "dl.mac_file": "Download het .dmg-bestand",
   "dl.mac_file_note": "Open het en sleep BitSpring naar “Apps”.",
-  "dl.mac_file_hint": "De eerste keer houdt macOS de app tegen: open Systeeminstellingen → Privacy en beveiliging en klik op ‘Open toch’.",
+  "dl.mac_file_hint": "Vereist macOS 14 of nieuwer. Ondertekend en door Apple genotariseerd, dus hij opent meteen de eerste keer.",
   "dl.windows_store": "Downloaden uit de Microsoft Store",
   "dl.windows_store_note": "Installeert en werkt bij via de Microsoft Store.",
   "dl.windows_file": "Download het installatieprogramma (.exe)",

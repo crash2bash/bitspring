@@ -44,7 +44,9 @@ const base = args.base ?? `https://github.com/crash2bash/bitspring/releases/down
 const swiftArchive = "BitSpring-mac-swift.app.tar.gz";
 // The repository was called hi-fi until 0.4.1, and those Android builds only download from an
 // address under that name. GitHub redirects it to bitspring, so their APK link keeps the old one.
-const androidBase = args.base ?? `https://github.com/crash2bash/hi-fi/releases/download/v${args.version}`;
+// It points at the release that last changed Android (see changedIn below): a release that
+// leaves Android alone carries no APK, and old copies would otherwise be sent to a 404.
+const androidBase = (v) => args.base ?? `https://github.com/crash2bash/hi-fi/releases/download/v${v}`;
 function sig(path, platform, swiftOnly = false) {
   const encoded = readFileSync(path, "utf8").trim();
   const comment = Buffer.from(encoded, "base64").toString("utf8")
@@ -126,7 +128,7 @@ async function sharedManifest() {
       "windows-x86_64": { signature: sig(args["win-sig"], "Windows"), url: `${base}/BitSpring-windows-setup.exe` },
       // Read by our own Android updater (Tauri's has no Android); no signature field: Android
       // only installs an update signed with the same key as the installed app.
-      "android-aarch64": { signature: "", url: `${androidBase}/BitSpring-android.apk` },
+      "android-aarch64": { signature: "", url: `${androidBase(changedIn("android-aarch64"))}/BitSpring-android.apk` },
     },
   };
   // Linux from 0.18.4 on: the AppImage, signed like the others.
