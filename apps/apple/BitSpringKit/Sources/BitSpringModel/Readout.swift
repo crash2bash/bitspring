@@ -12,9 +12,12 @@ public enum SignalState: Sendable, Hashable {
     case none, bitPerfect, processed
 
     /// As the web page's `signalState`: bit-perfect when the DAC gets the file's own samples
-    /// (no software volume, the iPhone's volume at maximum, no crossfade under way).
+    /// (no software volume, the iPhone's volume at maximum, no crossfade under way, and no
+    /// output error: DoP muted for the volume, a DAC unplugged).
     public init(now: NowPlaying?, status: Status, platform: Platform = .current) {
-        guard status.hasLiveSignal, let now else {
+        // An output error (DoP muted for the volume, the DAC unplugged): nothing reaches the DAC,
+        // so neither colour.
+        guard status.hasLiveSignal, status.error == nil, let now else {
             self = .none
             return
         }

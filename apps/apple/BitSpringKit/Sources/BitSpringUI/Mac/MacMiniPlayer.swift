@@ -67,7 +67,7 @@ struct MacMiniPlayer: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contextMenu { GoToLibrary(openAlbum: "mini.openAlbum", openArtist: "mini.openArtist") }
                 // (Where the pane is short of room, the words give way first.)
-                if let live = store.liveNow {
+                if let live = store.liveNow, store.signal != .none {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
                             Circle()
