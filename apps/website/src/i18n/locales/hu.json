@@ -116,7 +116,7 @@
   "dl.appstore_note": "Telepítés és frissítések az App Store-on keresztül.",
   "dl.mac_file": "A .dmg fájl letöltése",
   "dl.mac_file_note": "Nyisd meg, és húzd a BitSpringt az „Alkalmazások” mappába.",
-  "dl.mac_file_hint": "Első indításkor a macOS letiltja: nyisd meg a Rendszerbeállítások → Adatvédelem és biztonság részt, és kattints a „Megnyitás mindenképp” gombra.",
+  "dl.mac_file_hint": "macOS 14 vagy újabb szükséges. Aláírt és az Apple által hitelesített, így elsőre is elindul.",
   "dl.windows_store": "Letöltés a Microsoft Store-ból",
   "dl.windows_store_note": "A Microsoft Store telepíti és frissíti.",
   "dl.windows_file": "A telepítő letöltése (.exe)",

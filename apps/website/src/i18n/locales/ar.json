@@ -116,7 +116,7 @@
   "dl.appstore_note": "يُثبَّت ويُحدَّث عبر App Store.",
   "dl.mac_file": "نزّل ملف ‎.dmg",
   "dl.mac_file_note": "افتحه واسحب BitSpring إلى مجلد «التطبيقات».",
-  "dl.mac_file_hint": "عند التشغيل الأول سيوقفه macOS: افتح «إعدادات النظام» ثم «الخصوصية والأمن» وانقر «الفتح على أي حال».",
+  "dl.mac_file_hint": "يتطلب macOS 14 أو أحدث. موقّع من المطوّر ومُوثَّق من Apple، فيفتح من المرة الأولى.",
   "dl.windows_store": "احصل عليه من Microsoft Store",
   "dl.windows_store_note": "يُثبَّت ويُحدَّث عبر Microsoft Store.",
   "dl.windows_file": "نزّل برنامج التثبيت (‎.exe)",

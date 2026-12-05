@@ -116,7 +116,7 @@
   "dl.appstore_note": "Installeras och uppdateras via App Store.",
   "dl.mac_file": "Ladda ner .dmg-filen",
   "dl.mac_file_note": "Öppna den och dra BitSpring till ”Program”.",
-  "dl.mac_file_hint": "Första gången stoppar macOS appen: öppna Systeminställningar → Integritet och säkerhet och klicka på ”Öppna ändå”.",
+  "dl.mac_file_hint": "Kräver macOS 14 eller senare. Signerad och notariserad av Apple, så den öppnas direkt första gången.",
   "dl.windows_store": "Hämta i Microsoft Store",
   "dl.windows_store_note": "Installeras och uppdateras via Microsoft Store.",
   "dl.windows_file": "Ladda ner installationsprogrammet (.exe)",

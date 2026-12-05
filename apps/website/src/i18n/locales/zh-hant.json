@@ -116,7 +116,7 @@
   "dl.appstore_note": "透過 App Store 安裝與更新。",
   "dl.mac_file": "下載 .dmg 檔案",
   "dl.mac_file_note": "打開後，將 BitSpring 拖到「應用程式」檔案夾。",
-  "dl.mac_file_hint": "第一次打開時 macOS 會阻擋它：打開「系統設定」→「隱私權與安全性」，按一下「強制打開」。",
+  "dl.mac_file_hint": "需要 macOS 14 或以上版本。已簽署並經 Apple 公證，第一次就能直接打開。",
   "dl.windows_store": "從 Microsoft Store 取得",
   "dl.windows_store_note": "透過 Microsoft Store 安裝與更新。",
   "dl.windows_file": "下載安裝程式（.exe）",

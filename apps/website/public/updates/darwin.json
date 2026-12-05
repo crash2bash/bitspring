@@ -1,22 +1,22 @@
 {
-  "version": "0.27.1",
-  "notes": "- Website installs of BitSpring can update to 0.27.1 from the shared feed used by older Android and desktop releases.\n- New macOS, Windows and Linux website builds have their own update feeds on bitspring.app. Android continues to use the Android feed.\n- The update manifest generator checks the signed package version before announcing it.",
-  "pub_date": "2026-12-03T18:08:17Z",
+  "version": "0.27.2",
+  "notes": "Prepares the move to the new native BitSpring for Mac. On macOS 14 or later, the next update installs it in place, keeping your library, playlists and settings.",
+  "pub_date": "2026-12-05T04:00:00Z",
   "platforms": {
     "darwin": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEZ2RU95WnRuclAwbHJ0L0U5bXN6cnhWTGdrTWhpRjZGWlMxOWR1Nm5nejRHS2VUczJXNXJWVHcwUXZjWHZ4Uno1WDNuNm5qZU1LKzJRVEFtZGE0dHdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzIwODEzCWZpbGU6Qml0U3ByaW5nLW1hYy5hcHAudGFyLmd6CXZlcnNpb246MC4yNy4xCjh0dk13RnphZVp6MitTKzhvQXFKbVVKeHJCWWJyaVl1MW1XU3ROMGdoUHpRZzNuTE9maU8zNU10UGcxL2dmVlNHeHc4cFhKVXlRdW9IdjBBS2o0TER3PT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/v0.27.1/BitSpring-mac.app.tar.gz",
-      "changed_in": "0.27.1"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEVUa0hxNW1CSWFId2Y0cjhrSTJXZFRSNUppZ21SK3ZqdzhnS3h3TlpTUG4wYURDM1ZZajU4dzErdm5QWHovUU5iYm5RV05pMGtaN3FsaE1jOW5xQVFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzY2NjczCWZpbGU6Qml0U3ByaW5nLW1hYy5hcHAudGFyLmd6CXZlcnNpb246MC4yNy4yClhzL01OTWV2MlVhNWFCcnQ2RGJzbFRsV0taSlNacXpUdXpVNEpIWVQ4TGVpWFBaaDR6aTVEbWxVeExETjlQMFIxYzBuTS9UUW5VSFBQWWNJaHhFMURBPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/v0.27.2/BitSpring-mac.app.tar.gz",
+      "changed_in": "0.27.2"
     },
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEZ2RU95WnRuclAwbHJ0L0U5bXN6cnhWTGdrTWhpRjZGWlMxOWR1Nm5nejRHS2VUczJXNXJWVHcwUXZjWHZ4Uno1WDNuNm5qZU1LKzJRVEFtZGE0dHdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzIwODEzCWZpbGU6Qml0U3ByaW5nLW1hYy5hcHAudGFyLmd6CXZlcnNpb246MC4yNy4xCjh0dk13RnphZVp6MitTKzhvQXFKbVVKeHJCWWJyaVl1MW1XU3ROMGdoUHpRZzNuTE9maU8zNU10UGcxL2dmVlNHeHc4cFhKVXlRdW9IdjBBS2o0TER3PT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/v0.27.1/BitSpring-mac.app.tar.gz",
-      "changed_in": "0.27.1"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEVUa0hxNW1CSWFId2Y0cjhrSTJXZFRSNUppZ21SK3ZqdzhnS3h3TlpTUG4wYURDM1ZZajU4dzErdm5QWHovUU5iYm5RV05pMGtaN3FsaE1jOW5xQVFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzY2NjczCWZpbGU6Qml0U3ByaW5nLW1hYy5hcHAudGFyLmd6CXZlcnNpb246MC4yNy4yClhzL01OTWV2MlVhNWFCcnQ2RGJzbFRsV0taSlNacXpUdXpVNEpIWVQ4TGVpWFBaaDR6aTVEbWxVeExETjlQMFIxYzBuTS9UUW5VSFBQWWNJaHhFMURBPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/v0.27.2/BitSpring-mac.app.tar.gz",
+      "changed_in": "0.27.2"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEZ2RU95WnRuclAwbHJ0L0U5bXN6cnhWTGdrTWhpRjZGWlMxOWR1Nm5nejRHS2VUczJXNXJWVHcwUXZjWHZ4Uno1WDNuNm5qZU1LKzJRVEFtZGE0dHdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzIwODEzCWZpbGU6Qml0U3ByaW5nLW1hYy5hcHAudGFyLmd6CXZlcnNpb246MC4yNy4xCjh0dk13RnphZVp6MitTKzhvQXFKbVVKeHJCWWJyaVl1MW1XU3ROMGdoUHpRZzNuTE9maU8zNU10UGcxL2dmVlNHeHc4cFhKVXlRdW9IdjBBS2o0TER3PT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/v0.27.1/BitSpring-mac.app.tar.gz",
-      "changed_in": "0.27.1"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEVUa0hxNW1CSWFId2Y0cjhrSTJXZFRSNUppZ21SK3ZqdzhnS3h3TlpTUG4wYURDM1ZZajU4dzErdm5QWHovUU5iYm5RV05pMGtaN3FsaE1jOW5xQVFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzY2NjczCWZpbGU6Qml0U3ByaW5nLW1hYy5hcHAudGFyLmd6CXZlcnNpb246MC4yNy4yClhzL01OTWV2MlVhNWFCcnQ2RGJzbFRsV0taSlNacXpUdXpVNEpIWVQ4TGVpWFBaaDR6aTVEbWxVeExETjlQMFIxYzBuTS9UUW5VSFBQWWNJaHhFMURBPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/v0.27.2/BitSpring-mac.app.tar.gz",
+      "changed_in": "0.27.2"
     }
   }
 }
