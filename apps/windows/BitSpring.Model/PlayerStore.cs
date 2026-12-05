@@ -1,0 +1,1191 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.Text.Json;
+using BitSpring.Core;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace BitSpring.Model;
+
+/// <summary>
+/// An error the player shows (in the signal card, where the web UI shows <c>error</c>): which
+/// message (<see cref="Key"/>, an <c>err.*</c> key), the track it is about and the core's reason.
+/// Worded by <see cref="Words.ErrorLine"/>, in whatever language is on then.
+/// </summary>
+public sealed record UiError(string Key, string? Name, EngineError Cause);
+
+/// <summary>
+/// The player's brain, as the web UI's page has it (apps/desktop/src/routes/+page.svelte) and the
+/// Apple app's PlayerStore: the queue and the playing entry, shuffle and repeat, the outputs, the
+/// status polled from the core and the track it plays, and what the Now Playing screen and the
+/// title bar show of them, ready to bind. The queue is the UI's: it hands the core the paths
+/// (<c>set_queue</c>) and plays one by index (<c>play_file</c>); the core goes on to the next by
+/// itself and the player catches up (<c>nowRev</c>, <c>queueIndex</c>).
+/// </summary>
+/// <remarks>
+/// Used on the UI thread, and every change it makes happens there (the dispatcher it is given
+/// brings each answer back), so its state changes in one order, as on the web UI's one thread.
+/// The commands wait off it, on the backend's threads. Built only on <see cref="PlayerApi"/>, so
+/// it runs the same on <see cref="RustBackend"/> and on <see cref="FakeBackend"/>. It lives as
+/// long as the app: the system's media keys and the phone remote reach it with no screen up.
+/// </remarks>
+public sealed partial class PlayerStore : ObservableObject
+{
+    /// <summary>How often the status is asked for while music plays (the position, the lamp).</summary>
+    public static readonly TimeSpan PollPlaying = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>How often at rest.</summary>
+    public static readonly TimeSpan PollIdle = TimeSpan.FromSeconds(2);
+
+    private readonly PlayerApi api;
+    private readonly UiSettings settings;
+    private readonly IUiDispatcher ui;
+    private readonly bool ready;
+
+    private QueueState q = QueueState.Empty;
+    /// <summary>What to call queue entries whose file names don't say it, and their lengths, by path.</summary>
+    private readonly Dictionary<string, string> labels = [];
+    private readonly Dictionary<string, double> durations = [];
+    /// <summary>When <see cref="Status"/> was read (a <see cref="Stopwatch"/> timestamp): the position runs on from there while playing.</summary>
+    private long statusAt = Stopwatch.GetTimestamp();
+    /// <summary>The core's nowRev shown; when it moves, the queue went on by itself.</summary>
+    private long knownRev;
+    /// <summary>Bumped when <c>set_dsp</c> answers a new signal path: a <c>now_playing</c> asked before it is older.</summary>
+    private int signalSeq;
+    /// <summary>What plays is to be read again at the next poll, whatever the core's nowRev says.</summary>
+    private bool nowStale;
+
+    /// <summary>Each output's processing, by settings key (<c>dspByDevice</c>). An output without an entry has the defaults.</summary>
+    private readonly Dictionary<string, DspEntry> dspByDevice;
+    /// <summary>The settings keys of the outputs DoP is switched on for: DSD goes to them as DoP, not PCM.</summary>
+    private readonly IReadOnlyList<string> dopDevices;
+    private string lastOutput;
+    private string lastSelected;
+    /// <summary>Bumped on every switch of output: only the latest one goes on to restart the track.</summary>
+    private int switches;
+
+    private bool visible;
+    private bool polling;
+    private bool pollAgain;
+    private CancellationTokenSource? pollTimer;
+    private IDisposable? events;
+
+    // One at a time and the latest only: the queue (and the play modes) as they stand when the
+    // call goes out.
+    private bool queueDirty;
+    private bool queueMirroring;
+    private bool modesDirty;
+    private bool modesMirroring;
+
+    private string? lyricsFor;
+    private int lyricsAsked;
+
+    /// <summary>
+    /// The player over <paramref name="api"/>, with the UI's <paramref name="settings"/> (shuffle,
+    /// repeat, the output and its processing stay as they were left, from launch to launch), in
+    /// the language of <paramref name="strings"/>, its changes made on <paramref name="ui"/>.
+    /// Nothing is asked of the core until <see cref="LoadAsync"/>.
+    /// </summary>
+    public PlayerStore(PlayerApi api, UiSettings settings, Strings strings, IUiDispatcher ui)
+    {
+        this.api = api;
+        this.settings = settings;
+        this.ui = ui;
+        Marks = new MarksStore(api, ui);
+        Marks.Changed += Refresh;
+        Status = new Status();
+        Queue = [];
+        Index = -1;
+        Devices = [];
+        Shuffle = settings.Bool("shuffle", false);
+        Repeat = settings.String("repeat", "off") switch
+        {
+            "all" => RepeatMode.All,
+            "one" => RepeatMode.One,
+            _ => RepeatMode.Off,
+        };
+        Selected = settings.String("device", "");
+        Exclusive = settings.Bool("exclusive", true);
+        dopDevices = settings.StringList("dopDevices");
+        dspByDevice = settings.Decoded("dspByDevice", ModelJson.Default.DictionaryStringDspEntry) ?? [];
+        lastOutput = $"{Selected}|{Exclusive}";
+        lastSelected = Selected;
+        Strings = strings;
+        ready = true;
+        Refresh();
+    }
+
+    // MARK: What the core says
+
+    /// <summary>The language the store words things in; set it to switch language.</summary>
+    [ObservableProperty]
+    public partial Strings Strings { get; set; }
+
+    /// <summary>The player's state as last polled.</summary>
+    [ObservableProperty]
+    public partial Status Status { get; private set; }
+
+    /// <summary>The track the core has loaded (playing, paused, or finished and kept), or null.</summary>
+    [ObservableProperty]
+    public partial NowPlaying? Now { get; private set; }
+
+    /// <summary>The player's own error (a track that didn't start, the outputs that couldn't be listed), shown in the signal card.</summary>
+    [ObservableProperty]
+    public partial UiError? Error { get; private set; }
+
+    /// <summary>A track is being started (the play key waits).</summary>
+    [ObservableProperty]
+    public partial bool Loading { get; private set; }
+
+    /// <summary>The queue's paths, in the order they play.</summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<string> Queue { get; private set; }
+
+    /// <summary>The entry playing (or loaded); −1: none.</summary>
+    [ObservableProperty]
+    public partial int Index { get; private set; }
+
+    [ObservableProperty]
+    public partial bool Shuffle { get; private set; }
+
+    [ObservableProperty]
+    public partial RepeatMode Repeat { get; private set; }
+
+    /// <summary>The outputs, as last listed.</summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<Device> Devices { get; private set; }
+
+    /// <summary>The output picked (its uid), as saved under <c>device</c>.</summary>
+    [ObservableProperty]
+    public partial string Selected { get; private set; }
+
+    /// <summary>WASAPI exclusive mode: the DAC's rate follows each track, other apps are kept out.</summary>
+    [ObservableProperty]
+    public partial bool Exclusive { get; private set; }
+
+    /// <summary>The EQ state (which preset plays where), once read.</summary>
+    [ObservableProperty]
+    public partial EqState? EqState { get; private set; }
+
+    /// <summary>The playing track has lyrics of its own (an .lrc file beside it, or its tags).</summary>
+    [ObservableProperty]
+    public partial bool HasLyrics { get; private set; }
+
+    // MARK: What the screens show, worked out from the above
+
+    /// <summary>Bit-perfect, processed, or nothing playing: the colour of the play key, the current row, the output's dot.</summary>
+    [ObservableProperty]
+    public partial SignalState SignalState { get; private set; }
+
+    /// <summary>Music plays now (loaded and not paused): the play key shows pause, the meters move.</summary>
+    [ObservableProperty]
+    public partial bool Playing { get; private set; }
+
+    [ObservableProperty]
+    public partial bool CanNext { get; private set; }
+
+    /// <summary>The playing track can carry the heart (a file, not a streaming track).</summary>
+    [ObservableProperty]
+    public partial bool CanMark { get; private set; }
+
+    [ObservableProperty]
+    public partial bool IsFavorite { get; private set; }
+
+    /// <summary>"I. Allegro"; "Nothing playing" with nothing loaded.</summary>
+    [ObservableProperty]
+    public partial string Title { get; private set; } = "";
+
+    [ObservableProperty]
+    public partial string? Artist { get; private set; }
+
+    /// <summary>"Strings in Winter, 2021"</summary>
+    [ObservableProperty]
+    public partial string? AlbumLine { get; private set; }
+
+    /// <summary>The position as last polled (seconds); <see cref="PositionNow"/> runs on between polls.</summary>
+    [ObservableProperty]
+    public partial double Position { get; private set; }
+
+    /// <summary>The track's length: the core's while it plays, else the track's own.</summary>
+    [ObservableProperty]
+    public partial double Duration { get; private set; }
+
+    /// <summary>"1:17"; "–:––" with nothing loaded.</summary>
+    [ObservableProperty]
+    public partial string PositionText { get; private set; } = "";
+
+    /// <summary>"4:11"; "–:––" with nothing loaded.</summary>
+    [ObservableProperty]
+    public partial string DurationText { get; private set; } = "";
+
+    /// <summary>The signal card in words.</summary>
+    [ObservableProperty]
+    public partial Readout Readout { get; private set; } = null!;
+
+    /// <summary>The output played on, else the one picked, else the system's default.</summary>
+    [ObservableProperty]
+    public partial Device? Device { get; private set; }
+
+    /// <summary>The name of the output: the one playing, else the one picked.</summary>
+    [ObservableProperty]
+    public partial string DeviceName { get; private set; } = "";
+
+    /// <summary>The picked output's processing.</summary>
+    [ObservableProperty]
+    public partial DspSettings Dsp { get; private set; } = DspSettings.Defaults;
+
+    /// <summary>The EQ preset that plays on the picked output; null: EQ off there.</summary>
+    [ObservableProperty]
+    public partial string? EqName { get; private set; }
+
+    /// <summary>The title bar's Enhancers key: "off", "upsampling", "upsampling, equalizer".</summary>
+    [ObservableProperty]
+    public partial string EnhancersSummary { get; private set; } = "";
+
+    /// <summary>The title bar's output key: the output's name ("FiiO Q7"), or "Choose an output".</summary>
+    [ObservableProperty]
+    public partial string OutputName { get; private set; } = "";
+
+    /// <summary>The rate beside it: what the output runs at for the loaded track, else its own rate ("192 kHz").</summary>
+    [ObservableProperty]
+    public partial string? OutputRate { get; private set; }
+
+    /// <summary>
+    /// The colour of the output key's dot: the signal's while something plays; with nothing
+    /// playing, bit-perfect where the output can play bit-perfect, processed where it can't.
+    /// Never <see cref="SignalState.None"/>.
+    /// </summary>
+    [ObservableProperty]
+    public partial SignalState OutputDot { get; private set; }
+
+    /// <summary>The queue's heading: "4 tracks, 24 min" (the length once every track's is known); empty for an empty queue.</summary>
+    [ObservableProperty]
+    public partial string QueueSummary { get; private set; } = "";
+
+    /// <summary>The queue's rows, for the list beside the signal card.</summary>
+    public ObservableCollection<QueueRow> QueueRows { get; } = [];
+
+    /// <summary>The listener's hearts.</summary>
+    public MarksStore Marks { get; }
+
+    /// <summary>The settings key of the output picked.</summary>
+    public string SelectedKey => KeyOf(Selected);
+
+    /// <summary>DoP is switched on for the picked output.</summary>
+    public bool Dop => dopDevices.Contains(SelectedKey);
+
+    /// <summary>The position now, between two polls: for a seek bar drawn every frame.</summary>
+    public double PositionNow()
+    {
+        double p = Status.Position;
+        if (Status.Active && !Status.Paused)
+        {
+            p += Stopwatch.GetElapsedTime(statusAt).TotalSeconds;
+        }
+        return Math.Clamp(p, 0, Math.Max(Status.Duration, 0));
+    }
+
+    /// <summary>What to call a queue entry: its title once seen, else its file's name without the track number.</summary>
+    public string Label(string path) => labels.GetValueOrDefault(path) ?? Format.TrackName(path);
+
+    /// <summary>The uid of a network player (UPnP or Chromecast), which may take a moment to be found.</summary>
+    public static bool IsNetworkUid(string uid) =>
+        uid.StartsWith("upnp:", StringComparison.Ordinal) || uid.StartsWith("cast:", StringComparison.Ordinal);
+
+    // Any change of state: what is shown follows.
+    partial void OnStringsChanged(Strings value) => Refresh();
+    partial void OnStatusChanged(Status value) => Refresh();
+    partial void OnNowChanged(NowPlaying? value) => Refresh();
+    partial void OnErrorChanged(UiError? value) => Refresh();
+    partial void OnQueueChanged(IReadOnlyList<string> value) => Refresh();
+    partial void OnIndexChanged(int value) => Refresh();
+    partial void OnRepeatChanged(RepeatMode value) => Refresh();
+    partial void OnDevicesChanged(IReadOnlyList<Device> value) => Refresh();
+    partial void OnSelectedChanged(string value) => Refresh();
+    partial void OnEqStateChanged(EqState? value) => Refresh();
+
+    private void Refresh()
+    {
+        if (!ready)
+        {
+            return;
+        }
+        var s = Strings;
+        var live = Status.HasLiveSignal ? Now : null;
+        Device = Devices.FirstOrDefault(d => d.Uid == Selected) ?? Devices.FirstOrDefault(d => d.IsDefault) ?? Devices.FirstOrDefault();
+        DeviceName = live?.DeviceName ?? Device?.Name ?? "";
+        SignalState = Signals.StateOf(Now, Status);
+        Playing = Status.HasLiveSignal && !Status.Paused;
+        CanNext = q.Index < q.Paths.Count - 1 || (Repeat == RepeatMode.All && q.Paths.Count > 0);
+        CanMark = MarksStore.Markable(Now?.Path);
+        IsFavorite = CanMark && Marks.IsFavorite(Now!.Path);
+        Title = Now?.Title ?? s.T("np.idle");
+        Artist = Now?.Artist;
+        AlbumLine = Now is null || s.List(Now.Album, Now.Year) is not { Length: > 0 } album ? null : album;
+        Duration = Status.Active ? Status.Duration : Now?.Duration ?? 0;
+        Position = Math.Clamp(Status.Position, 0, Math.Max(Duration, 0));
+        PositionText = Now is null ? "–:––" : Format.Clock(Position);
+        DurationText = Now is null ? "–:––" : Format.Clock(Duration);
+        Readout = Readout.Of(Now, Status, DeviceName, s, Error is { } e ? s.ErrorLine(e) : null);
+        Dsp = DspOf(SelectedKey);
+        EqName = EqState?.PresetName(SelectedKey);
+        EnhancersSummary = Enhancers.Summary(s, Dsp, EqName);
+        OutputName = DeviceName.Length == 0 ? s.T("dev.choose") : s.DeviceLabel(DeviceName);
+        string? nominal = Device is { NominalRate: > 0 } d ? $"{s.Khz(d.NominalRate)} {s.T("unit.khz")}" : null;
+        OutputRate = Status.Finished ? null : s.LiveRate(live) ?? nominal;
+        OutputDot = SignalState != SignalState.None ? SignalState
+            : Device?.BitPerfectCapable != false ? SignalState.BitPerfect : SignalState.Processed;
+        RefreshQueueRows();
+    }
+
+    private void RefreshQueueRows()
+    {
+        var s = Strings;
+        double? Length(string path) =>
+            durations.TryGetValue(path, out double d) && d > 0 ? d
+            : Now is { } now && now.Path == path && now.Duration > 0 ? now.Duration
+            : null;
+
+        var lengths = q.Paths.Select(Length).ToList();
+        QueueSummary = q.Paths.Count == 0 ? ""
+            : s.List(s.Tn("lib.nTracks", q.Paths.Count), lengths.All(l => l is not null) ? s.LongDuration(lengths.Sum(l => l!.Value)) : null);
+
+        for (int i = 0; i < q.Paths.Count; i++)
+        {
+            string path = q.Paths[i];
+            var row = new QueueRow(i, s.Num(i + 1), path, Label(path), lengths[i] is double l ? Format.Clock(l) : null) { IsCurrent = i == q.Index };
+            if (i == QueueRows.Count)
+            {
+                QueueRows.Add(row);
+            }
+            else if (!QueueRows[i].Says(row))
+            {
+                QueueRows[i] = row;
+            }
+            else
+            {
+                QueueRows[i].IsCurrent = i == q.Index;
+            }
+        }
+        while (QueueRows.Count > q.Paths.Count)
+        {
+            QueueRows.RemoveAt(QueueRows.Count - 1);
+        }
+    }
+
+    // MARK: Start-up
+
+    /// <summary>The queue to start with, from wherever the app got it (the stand-in's sample).</summary>
+    public void AdoptQueue(IReadOnlyList<string> paths, int index) => SetQueue(QueueState.Empty.Replacing(paths) with { Index = index });
+
+    /// <summary>Names for queue entries whose file names don't say them (CUE tracks, streaming tracks).</summary>
+    public void RememberLabels(IEnumerable<KeyValuePair<string, string>> more)
+    {
+        foreach (var (path, label) in more)
+        {
+            labels[path] = label;
+        }
+        Refresh();
+    }
+
+    /// <summary>The lengths of tracks the queue may hold (from the library, or the stand-in), for its rows and its total.</summary>
+    public void RememberDurations(IEnumerable<KeyValuePair<string, double>> more)
+    {
+        foreach (var (path, seconds) in more)
+        {
+            durations[path] = seconds;
+        }
+        Refresh();
+    }
+
+    /// <summary>
+    /// What the web page did once, at its start: the saved fades and crossfade, the queue and the
+    /// play modes, the outputs and the picked one's processing, the marks and the EQ state, and
+    /// from then on the core's events. Completes when the first answers are in and the
+    /// processing is sent: from then on a track can be played.
+    /// </summary>
+    public async Task LoadAsync()
+    {
+        if (!settings.Bool("fades", true))
+        {
+            Quietly(api.SetFadesAsync(false));
+        }
+        double crossfade = settings.Double("crossfade", 0);
+        if (crossfade > 0)
+        {
+            Quietly(api.SetCrossfadeAsync(crossfade));
+        }
+        MirrorQueue();
+        MirrorModes();
+        events ??= api.Subscribe(e => ui.Post(() => OnEvent(e)));
+        var marks = Marks.LoadAsync();
+        // The devices first, so the picked output and whose settings to send are known.
+        await RefreshDevicesAsync();
+        _ = LoadEqAsync();
+        await ApplyDspAsync(DspOf(SelectedKey));
+        await marks;
+        await CatchUpQuietlyAsync();
+    }
+
+    private void OnEvent(CoreEvent e)
+    {
+        switch (e.Name)
+        {
+            // The player changed by itself (the next track, the end of the queue, a device
+            // gone, a key in the system's media controls): its state now.
+            case "player":
+                PollNow();
+                break;
+            // A mark made without the screens (the phone remote, the API, a scan).
+            case "marks":
+                _ = Marks.LoadAsync();
+                break;
+            // The phone remote and the local API: carried out like the player's own keys.
+            case "remote":
+                if (ReadRemote(e.PayloadJson) is { } command)
+                {
+                    _ = OnRemoteAsync(command);
+                }
+                break;
+        }
+    }
+
+    private static RemoteCommand? ReadRemote(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize(json, ModelJson.Default.RemoteCommand);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private async Task LoadEqAsync()
+    {
+        try
+        {
+            EqState = await OnUi(api.EqStateAsync());
+        }
+        catch (Exception)
+        {
+            // No EQ state: the title bar says what the output's own settings say.
+        }
+    }
+
+    // MARK: Polling
+
+    /// <summary>
+    /// The app can be seen (<c>true</c>) or not: the status is polled while it can, often while
+    /// music plays, every two seconds at rest, never while it is out of sight. What the player
+    /// changes by itself comes in between at once, as a <c>player</c> event, seen or not.
+    /// </summary>
+    public void SetVisible(bool on)
+    {
+        if (on == visible)
+        {
+            return;
+        }
+        visible = on;
+        if (on)
+        {
+            PollNow();
+        }
+        else
+        {
+            pollTimer?.Cancel();
+            pollTimer = null;
+        }
+    }
+
+    private TimeSpan PollEvery =>
+        Loading || (Status.HasLiveSignal && (!Status.Paused || Status.Buffering)) ? PollPlaying : PollIdle;
+
+    /// <summary>The state now (one look at a time: asked for while one runs, another follows it at once).</summary>
+    public void PollNow()
+    {
+        pollTimer?.Cancel();
+        pollTimer = null;
+        if (polling)
+        {
+            pollAgain = true;
+            return;
+        }
+        polling = true;
+        _ = PollOnceAsync();
+    }
+
+    private async Task PollOnceAsync()
+    {
+        // (A failure is asked again at the next turn.)
+        await CatchUpQuietlyAsync();
+        polling = false;
+        if (pollAgain)
+        {
+            pollAgain = false;
+            PollNow();
+        }
+        else if (visible)
+        {
+            var timer = new CancellationTokenSource();
+            pollTimer = timer;
+            _ = PollLaterAsync(PollEvery, timer.Token);
+        }
+    }
+
+    private async Task PollLaterAsync(TimeSpan after, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(after, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        await ui.Resume();
+        if (!token.IsCancellationRequested)
+        {
+            PollNow();
+        }
+    }
+
+    /// <summary>The state now, before acting on it (tests, the remote with no screen up).</summary>
+    public Task RefreshAsync() => CatchUpQuietlyAsync();
+
+    private async Task CatchUpQuietlyAsync()
+    {
+        try
+        {
+            await CatchUpAsync();
+        }
+        catch (Exception)
+        {
+            // Asked again at the next look.
+        }
+    }
+
+    /// <summary>Fetches the status; when the core has moved on to another track by itself, shows it.</summary>
+    private async Task CatchUpAsync()
+    {
+        var s = await OnUi(api.StatusAsync());
+        bool released = Status.Active && !s.Active && Now is not null && s.AdvanceError is null;
+        statusAt = Stopwatch.GetTimestamp();
+        Status = s;
+        // At the end of the queue the core lets the DAC go and its rate goes back to the
+        // system's: the output key's rate follows.
+        if (released)
+        {
+            _ = RefreshDevicesAsync();
+        }
+        if ((s.NowRev == knownRev && !nowStale) || Loading)
+        {
+            return;
+        }
+        knownRev = s.NowRev;
+        nowStale = false;
+        int seq = signalSeq;
+        var n = await OnUi(api.NowPlayingAsync());
+        // New processing answered while this was on its way: its signal is the newer one.
+        if (seq != signalSeq && Now is { } current && n?.Path == current.Path)
+        {
+            n = n with { Signal = current.Signal };
+        }
+        // The queue stopped at a track it couldn't open: nothing is loaded (the core still names
+        // the track before it), the player shows that track and why.
+        ShowNow(s.AdvanceError is not null && !s.Active ? null : n);
+        if (s.QueueIndex is int i)
+        {
+            SetIndex(i);
+        }
+        if (s.AdvanceError is { } advance)
+        {
+            Error = new UiError("err.play", advance.Name, advance.Error);
+        }
+    }
+
+    private void ShowNow(NowPlaying? next)
+    {
+        bool had = Now is not null;
+        Now = next;
+        // The track's own title from its tags, for its queue row from now on. (A file without a
+        // title in its tags is named after its file by the core: left to the queue's own way of
+        // naming it.)
+        if (next is not null && next.Title.Length > 0 && next.Title != Format.FileName(next.Path) && labels.GetValueOrDefault(next.Path) != next.Title)
+        {
+            labels[next.Path] = next.Title;
+            Refresh();
+        }
+        if (next?.Path != lyricsFor)
+        {
+            lyricsFor = next?.Path;
+            _ = CheckLyricsAsync(next);
+        }
+        // Nothing loaded any more: the output key goes back to the list's rate, so read the
+        // list again (the output stays at what the last track set).
+        if (had && next is null)
+        {
+            _ = RefreshDevicesAsync();
+        }
+    }
+
+    private async Task CheckLyricsAsync(NowPlaying? n)
+    {
+        int mine = ++lyricsAsked;
+        bool has = false;
+        if (n is not null)
+        {
+            try
+            {
+                var lyrics = await OnUi(api.LyricsAsync(n.Path, n.Title, n.Artist, n.Album, n.Duration, online: false));
+                has = lyrics is { Lines.Count: > 0 };
+            }
+            catch (Exception)
+            {
+                // None found, as far as the key can tell.
+            }
+        }
+        if (mine == lyricsAsked)
+        {
+            HasLyrics = has;
+        }
+    }
+
+    // MARK: Playing
+
+    private async Task PlayIndexNowAsync(int i, double startAt = 0, bool paused = false)
+    {
+        if (i < 0 || i >= q.Paths.Count || Selected.Length == 0)
+        {
+            return;
+        }
+        string path = q.Paths[i];
+        Loading = true;
+        try
+        {
+            await OnUi(api.SetQueueAsync(q.Paths, i, knownRev));
+            var n = await OnUi(api.PlayFileAsync(path, Selected, Exclusive, startAt, Dop, i, paused));
+            ShowNow(n);
+            knownRev = n.Rev;
+            // Where the new track starts, until the next poll says more: the position, the seek
+            // bar and "previous" go by it in the meantime, not by the old track's.
+            statusAt = Stopwatch.GetTimestamp();
+            Status = Status with { Active = true, Paused = paused, Finished = false, Position = startAt, Duration = n.Duration, NowRev = n.Rev };
+            SetIndex(i);
+            Error = null;
+        }
+        catch (Exception e)
+        {
+            Error = new UiError("err.play", Label(path), PlayerApi.EngineErrorOf(e));
+            SetIndex(i);
+        }
+        Loading = false;
+        // (The core's `player` event follows too; this shows the new state at once.)
+        PollNow();
+    }
+
+    /// <summary>Plays queue entry <paramref name="index"/> from its start.</summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    public Task PlayIndexAsync(int index) => PlayIndexNowAsync(index);
+
+    /// <summary>Replaces the queue with <paramref name="paths"/> and plays from <paramref name="start"/>. With shuffle on, the rest follows in a random order.</summary>
+    public async Task PlayPathsAsync(IReadOnlyList<string> paths, int start)
+    {
+        int from = start;
+        SetQueue(q.Replacing(paths));
+        if (Shuffle)
+        {
+            var next = q with { Index = -1 };
+            SetQueue(next.Reordered(PlayOrder.Shuffled(next.Paths.Count, from, Random.Shared)));
+            from = 0;
+        }
+        await PlayIndexNowAsync(from);
+    }
+
+    /// <summary>Appends to the queue; starts playing if nothing is.</summary>
+    public async Task EnqueueAsync(IReadOnlyList<string> paths)
+    {
+        int first = q.Paths.Count;
+        SetQueue(q.Appending(paths));
+        if (!Status.Active || Status.Finished)
+        {
+            await PlayIndexNowAsync(first);
+        }
+    }
+
+    /// <summary>Takes entry <paramref name="index"/> out of the queue; the one playing stops.</summary>
+    public void Remove(int index)
+    {
+        if (index < 0 || index >= q.Paths.Count)
+        {
+            return;
+        }
+        var (rest, current) = q.Removing(index);
+        SetQueue(rest);
+        if (current)
+        {
+            Quietly(api.StopAsync());
+            ShowNow(null);
+        }
+    }
+
+    /// <summary>The entries at <paramref name="from"/> dragged to before <paramref name="to"/>; what plays goes on playing.</summary>
+    public void Move(IReadOnlyCollection<int> from, int to) => SetQueue(q.Moving(from, to));
+
+    /// <summary>Stops, and empties the queue.</summary>
+    [RelayCommand]
+    public void ClearQueue()
+    {
+        Quietly(api.StopAsync());
+        SetQueue(QueueState.Empty.Replacing([]) with { Index = -1, NextPlace = 0 });
+        ShowNow(null);
+    }
+
+    /// <summary>Pause or play on; with nothing loaded, plays the queue's entry (or its first).</summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    public async Task TogglePauseAsync()
+    {
+        if (!Status.HasLiveSignal)
+        {
+            if (q.Paths.Count > 0)
+            {
+                await PlayIndexNowAsync(Math.Max(q.Index, 0));
+            }
+            return;
+        }
+        await QuietlyAsync(api.SetPausedAsync(!Status.Paused));
+        await CatchUpQuietlyAsync();
+        PollNow();
+    }
+
+    /// <summary>The next entry. With the queue on repeat its ends meet: next from the last track is the first.</summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    public async Task NextAsync()
+    {
+        if (q.Index < q.Paths.Count - 1)
+        {
+            await PlayIndexNowAsync(q.Index + 1);
+        }
+        else if (Repeat == RepeatMode.All && q.Paths.Count > 0)
+        {
+            await PlayIndexNowAsync(0);
+        }
+    }
+
+    /// <summary>Back to the start of the track past its first 3 seconds, else the track before.</summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    public async Task PreviousAsync()
+    {
+        if (PositionNow() > 3 || (q.Index <= 0 && Repeat != RepeatMode.All))
+        {
+            await SeekAsync(0);
+        }
+        else
+        {
+            await PlayIndexNowAsync(q.Index > 0 ? q.Index - 1 : q.Paths.Count - 1);
+        }
+    }
+
+    /// <summary>To <paramref name="seconds"/> into the track: shown at once, so the thumb doesn't jump back while the core catches up.</summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    public async Task SeekAsync(double seconds)
+    {
+        statusAt = Stopwatch.GetTimestamp();
+        Status = Status with { Position = seconds };
+        await QuietlyAsync(api.SeekAsync(seconds));
+    }
+
+    // MARK: Shuffle and repeat
+
+    /// <summary>Shuffles the queue around the playing track, or puts it back in the order it was added in. Playback goes on.</summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    public Task ToggleShuffleAsync() => SetShuffleAsync(!Shuffle);
+
+    private async Task SetShuffleAsync(bool on)
+    {
+        if (on == Shuffle)
+        {
+            return;
+        }
+        // The core may have moved on to the next track a moment ago: go by what plays now.
+        await CatchUpQuietlyAsync();
+        Shuffle = on;
+        settings.Put("shuffle", on);
+        MirrorModes();
+        SetQueue(q.Reordered(on ? PlayOrder.Shuffled(q.Paths.Count, q.Index, Random.Shared) : PlayOrder.Straight(q.Straight)));
+    }
+
+    /// <summary>off → all → one → off, as the desktop's repeat key.</summary>
+    [RelayCommand]
+    public void CycleRepeat() => PickRepeat(PlayOrder.NextRepeat(Repeat));
+
+    private void PickRepeat(RepeatMode mode)
+    {
+        if (mode == Repeat)
+        {
+            return;
+        }
+        Repeat = mode;
+        settings.Put("repeat", mode.Name());
+        MirrorModes();
+    }
+
+    // MARK: The heart
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    public Task ToggleFavoriteAsync() =>
+        Now is { } now && CanMark ? Marks.SetFavoriteAsync(now.Path, !IsFavorite) : Task.CompletedTask;
+
+    // MARK: Outputs
+
+    /// <summary>
+    /// Reads the outputs again; the picked one gone, the system's default takes its place.
+    /// <paramref name="search"/>: also look for network players (the output picker's open).
+    /// </summary>
+    public async Task RefreshDevicesAsync(bool? search = null)
+    {
+        try
+        {
+            Devices = await OnUi(api.ListDevicesAsync(search ?? IsNetworkUid(Selected)));
+        }
+        catch (Exception e)
+        {
+            Error = new UiError("err.devices", null, PlayerApi.EngineErrorOf(e));
+            return;
+        }
+        // A network player answers a few seconds after start-up: don't give up on it.
+        if (!Devices.Any(d => d.Uid == Selected) && !IsNetworkUid(Selected))
+        {
+            string fallback = (Devices.FirstOrDefault(d => d.IsDefault) ?? Devices.FirstOrDefault())?.Uid ?? "";
+            if (Selected.Length == 0)
+            {
+                // Nothing picked yet (a first start): the default is taken as it is. What the
+                // core already plays goes on where it is, unrestarted.
+                Selected = fallback;
+                lastSelected = fallback;
+                lastOutput = $"{fallback}|{Exclusive}";
+                settings.Put("device", fallback);
+            }
+            else
+            {
+                SelectOutput(fallback);
+            }
+        }
+        // Settings kept for an output take its name as the list has it now (they may have been
+        // stored while it was away, or it was renamed).
+        bool renamed = false;
+        foreach (var d in Devices)
+        {
+            if (dspByDevice.TryGetValue(d.SettingsKey, out var entry) && entry.Name != d.Name)
+            {
+                dspByDevice[d.SettingsKey] = entry with { Name = d.Name };
+                renamed = true;
+            }
+        }
+        if (renamed)
+        {
+            settings.Put("dspByDevice", dspByDevice, ModelJson.Default.DictionaryStringDspEntry);
+        }
+    }
+
+    /// <summary>Plays on output <paramref name="uid"/> from now on (a track playing goes on there).</summary>
+    [RelayCommand]
+    public void PickDevice(string uid) => SelectOutput(uid);
+
+    /// <summary>WASAPI exclusive mode on or off (a track playing goes on in the new mode).</summary>
+    public void PickExclusive(bool on)
+    {
+        if (on == Exclusive)
+        {
+            return;
+        }
+        Exclusive = on;
+        OutputChanged();
+    }
+
+    private void SelectOutput(string uid)
+    {
+        if (uid == Selected)
+        {
+            return;
+        }
+        Selected = uid;
+        OutputChanged();
+    }
+
+    /// <summary>Switching output or mode mid-track: the same track goes on on the new output.</summary>
+    private void OutputChanged()
+    {
+        settings.Put("device", Selected);
+        settings.Put("exclusive", Exclusive);
+        string key = $"{Selected}|{Exclusive}";
+        if (key == lastOutput)
+        {
+            return;
+        }
+        lastOutput = key;
+        bool moved = Selected != lastSelected;
+        lastSelected = Selected;
+        _ = SwitchOutputAsync(Selected, moved);
+    }
+
+    /// <summary>
+    /// Another output (<paramref name="moved"/>) or mode: on another output, its own processing
+    /// goes in first (the old output plays on meanwhile, untouched); then the track continues
+    /// there, at the same position, paused if it was.
+    /// </summary>
+    private async Task SwitchOutputAsync(string uid, bool moved)
+    {
+        int mine = ++switches;
+        if (moved)
+        {
+            await ApplyDspAsync(DspOf(KeyOf(uid)), uid);
+        }
+        if (mine != switches || !Status.HasLiveSignal || q.Index < 0)
+        {
+            return;
+        }
+        await PlayIndexNowAsync(q.Index, PositionNow(), Status.Paused);
+    }
+
+    // MARK: Processing
+
+    /// <summary>The settings key of output <paramref name="uid"/>: the list's, else the uid itself.</summary>
+    private string KeyOf(string uid) => Devices.FirstOrDefault(d => d.Uid == uid)?.SettingsKey ?? uid;
+
+    private DspSettings DspOf(string key) => dspByDevice.GetValueOrDefault(key)?.Settings ?? DspSettings.Defaults;
+
+    /// <summary>
+    /// Sends the processing settings of output <paramref name="uid"/> (the picked one unless
+    /// said) to the core and keeps them as its own; a track playing there continues in place with
+    /// the new chain.
+    /// </summary>
+    private async Task ApplyDspAsync(DspSettings next, string? uid = null)
+    {
+        uid ??= Selected;
+        // No output at all: nothing to apply them to.
+        if (uid.Length == 0)
+        {
+            return;
+        }
+        string key = KeyOf(uid);
+        var before = DspOf(key);
+        DspResult result;
+        try
+        {
+            result = await OnUi(api.SetDspAsync(uid, next, dopDevices.Contains(key)));
+        }
+        catch (Exception e)
+        {
+            Error = new UiError("err.dsp", null, PlayerApi.EngineErrorOf(e));
+            // An unreadable impulse response shouldn't take the rest of the settings down with
+            // it (one just picked is the panel's to say).
+            if (next.Convolution is not null && next.Convolution == before.Convolution)
+            {
+                await ApplyDspAsync(next with { Convolution = null }, uid);
+            }
+            return;
+        }
+        // An output that has only ever had the defaults gets no entry: nothing to copy from it.
+        if (dspByDevice.ContainsKey(key) || next != DspSettings.Defaults)
+        {
+            string name = Devices.FirstOrDefault(d => d.SettingsKey == key)?.Name ?? dspByDevice.GetValueOrDefault(key)?.Name ?? key;
+            dspByDevice[key] = new DspEntry { Name = name, Settings = next };
+            settings.Put("dspByDevice", dspByDevice, ModelJson.Default.DictionaryStringDspEntry);
+        }
+        if (result.Signal is { } signal)
+        {
+            signalSeq++;
+            if (Now is { } now)
+            {
+                Now = now with { Signal = signal };
+            }
+            else
+            {
+                // The track isn't on show yet (the first poll is on its way): read it again.
+                nowStale = true;
+            }
+        }
+        if (Error?.Key == "err.dsp")
+        {
+            Error = null;
+        }
+        Refresh();
+        // The track restarted with the new chain: its level and load at once, not at the next
+        // turn of the poll.
+        if (result.Signal is not null)
+        {
+            PollNow();
+        }
+    }
+
+    // MARK: The phone remote and the local API
+
+    private async Task OnRemoteAsync(RemoteCommand c)
+    {
+        // Out of sight the status is as old as the last look at it: look now.
+        if (!visible)
+        {
+            await CatchUpQuietlyAsync();
+        }
+        switch (c.Kind)
+        {
+            case "toggle":
+                await TogglePauseAsync();
+                break;
+            // (The API's own: play and pause that say which, and stop.)
+            case "resume":
+                if (!Status.Active)
+                {
+                    await TogglePauseAsync();
+                }
+                else if (Status.Paused)
+                {
+                    await QuietlyAsync(api.SetPausedAsync(false));
+                }
+                break;
+            case "pause":
+                if (Status.Active && !Status.Paused)
+                {
+                    await QuietlyAsync(api.SetPausedAsync(true));
+                }
+                break;
+            case "stop":
+                await QuietlyAsync(api.StopAsync());
+                ShowNow(null);
+                break;
+            case "next":
+                await NextAsync();
+                break;
+            case "prev":
+                await PreviousAsync();
+                break;
+            case "shuffle":
+                await SetShuffleAsync(c.On ?? !Shuffle);
+                break;
+            case "repeat":
+                PickRepeat(c.Mode ?? PlayOrder.NextRepeat(Repeat));
+                break;
+            case "seek" when c.Secs is double secs:
+                await QuietlyAsync(api.SeekAsync(secs));
+                break;
+            case "jump" when c.Index is int i:
+                await PlayIndexNowAsync(i);
+                break;
+            case "play" when c.Paths is { } paths:
+                await PlayPathsAsync(paths, c.Index ?? 0);
+                break;
+            case "enqueue" when c.Paths is { } paths:
+                await EnqueueAsync(paths);
+                break;
+        }
+        PollNow();
+    }
+
+    // MARK: The queue, mirrored to the core
+
+    private void SetQueue(QueueState next)
+    {
+        if (next.Equals(q))
+        {
+            return;
+        }
+        q = next;
+        Queue = q.Paths;
+        Index = q.Index;
+        MirrorQueue();
+        Refresh();
+    }
+
+    private void SetIndex(int i) => SetQueue(q with { Index = i });
+
+    /// <summary>The queue to the core (<c>set_queue</c>) on every change of the queue or of the entry playing.</summary>
+    private void MirrorQueue()
+    {
+        queueDirty = true;
+        if (queueMirroring)
+        {
+            return;
+        }
+        queueMirroring = true;
+        _ = MirrorQueueAsync();
+    }
+
+    private async Task MirrorQueueAsync()
+    {
+        while (queueDirty)
+        {
+            queueDirty = false;
+            await QuietlyAsync(api.SetQueueAsync(q.Paths, q.Index >= 0 ? q.Index : null, knownRev));
+        }
+        queueMirroring = false;
+    }
+
+    /// <summary>The core decides what follows a track that ends, so it knows how the keys stand.</summary>
+    private void MirrorModes()
+    {
+        modesDirty = true;
+        if (modesMirroring)
+        {
+            return;
+        }
+        modesMirroring = true;
+        _ = MirrorModesAsync();
+    }
+
+    private async Task MirrorModesAsync()
+    {
+        while (modesDirty)
+        {
+            modesDirty = false;
+            await QuietlyAsync(api.SetPlayModesAsync(Shuffle, Repeat));
+        }
+        modesMirroring = false;
+    }
+
+    // MARK: Waiting on the core
+
+    /// <summary>Awaits a call to the core, then goes on on the UI thread, whether it answered or failed.</summary>
+    private async Task<T> OnUi<T>(Task<T> call)
+    {
+        try
+        {
+            return await call.ConfigureAwait(false);
+        }
+        finally
+        {
+            await ui.Resume();
+        }
+    }
+
+    private async Task OnUi(Task call)
+    {
+        try
+        {
+            await call.ConfigureAwait(false);
+        }
+        finally
+        {
+            await ui.Resume();
+        }
+    }
+
+    /// <summary>A command whose failure the web UI ignores too, awaited.</summary>
+    private async Task QuietlyAsync(Task call)
+    {
+        try
+        {
+            await call.ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // As the web UI: nothing to show for it.
+        }
+        await ui.Resume();
+    }
+
+    /// <summary>The same, not awaited.</summary>
+    private static void Quietly(Task call) =>
+        call.ContinueWith(t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+}

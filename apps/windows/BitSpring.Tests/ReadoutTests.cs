@@ -1,0 +1,185 @@
+using BitSpring.Model;
+
+namespace BitSpring.Tests;
+
+// The signal readout in words for each stand-in scene, as the Apple app's ReadoutTests check it
+// (and the web UI's Display.svelte says it), with Windows' own words for the output's mode.
+
+public sealed class ReadoutTests
+{
+    private static readonly Strings En = Texts.English;
+
+    [Fact]
+    public async Task BitPerfectFlacToAUsbDac()
+    {
+        var (now, status) = await Scenes.StateOf(FakeScene.BitPerfect);
+        var r = Readout.Of(now, status, "FiiO Q7", En);
+        Assert.Equal(Tone.Ok, r.Tone);
+        Assert.Equal("Bit-perfect", r.Lamp);
+        Assert.Equal("FiiO Q7, WASAPI exclusive", r.Place);
+        Assert.Equal("192", r.Rate);
+        Assert.Equal("32", r.Bits);
+        Assert.Null(r.Dsd);
+        Assert.Equal("File: 192 kHz, 24-bit, FLAC", r.Source);
+        Assert.Equal(
+            [
+                new ChainNode("File", "FLAC"),
+                new ChainNode("Engine", "unchanged"),
+                new ChainNode("FiiO Q7", "integer, direct"),
+                new ChainNode("Headphones", "lossless"),
+            ],
+            r.Chain);
+        Assert.Equal([null, null, null], r.Links);
+        Assert.Equal("The DAC gets exactly the samples stored in the file.", r.Verdict);
+        Assert.Equal("FLAC 192/24 → 192/32", r.Rates);
+        Assert.Equal(SignalState.BitPerfect, Signals.StateOf(now, status));
+    }
+
+    [Fact]
+    public async Task ARetainedTrackHasNoLiveSignalAfterFinishing()
+    {
+        var (now, loaded) = await Scenes.StateOf(FakeScene.BitPerfect);
+        Assert.Equal(SignalState.BitPerfect, Signals.StateOf(now, loaded with { Paused = true }));
+        // Finished and kept, and the idle status the core answers once it lets the DAC go.
+        foreach (var ended in new[] { loaded with { Paused = true, Finished = true }, new Status() })
+        {
+            var r = Readout.Of(now, ended, "FiiO Q7", En);
+            Assert.Equal(Tone.Off, r.Tone);
+            Assert.Null(r.Rate);
+            Assert.Null(r.Chain);
+            Assert.Equal(SignalState.None, Signals.StateOf(now, ended));
+        }
+    }
+
+    [Fact]
+    public async Task ProcessedUpsampledWithTheLongFilter()
+    {
+        var (now, status) = await Scenes.StateOf(FakeScene.Processing);
+        var r = Readout.Of(now, status, "FiiO Q7", En);
+        Assert.Equal(Tone.Dsp, r.Tone);
+        Assert.Equal("Processing", r.Lamp);
+        Assert.Equal("176.4", r.Rate);
+        Assert.Equal("File: 44.1 kHz, 16-bit, FLAC", r.Source);
+        Assert.Equal(new ChainNode("Engine", "processing"), r.Chain?[1]);
+        Assert.NotNull(r.Links[1]);
+        Assert.Equal("Processed: 44.1 → 176.4 kHz, linear phase, 64k.", r.Verdict);
+        Assert.Equal("FLAC 44.1/16 → 176.4/32", r.Rates);
+        Assert.Equal(SignalState.Processed, Signals.StateOf(now, status));
+    }
+
+    [Fact]
+    public async Task DsdAsDoP()
+    {
+        var (bp, status) = await Scenes.StateOf(FakeScene.BitPerfect);
+        var now = bp! with
+        {
+            Path = @"D:\Music\a.dsf",
+            Signal = bp.Signal with { DsdRate = 5_644_800, Dop = true, SourceBits = 1, DeviceRate = 176_400 },
+        };
+        var r = Readout.Of(now, status, "FiiO Q7", En);
+        Assert.Equal(Tone.Ok, r.Tone);
+        Assert.Null(r.Rate);
+        Assert.Null(r.Bits);
+        Assert.Equal("DSD128", r.Dsd);
+        Assert.Equal("File: DSD128, 5.64 MHz, DSF", r.Source);
+        Assert.Equal("The DAC gets the file's DSD stream bit for bit, packed as DoP.", r.Verdict);
+        Assert.Equal("DSF DSD128 DoP", r.Rates);
+        Assert.Equal("DSD128", En.LiveRate(now));
+    }
+
+    [Fact]
+    public async Task ALossyFileDecodedUnchanged()
+    {
+        var (bp, status) = await Scenes.StateOf(FakeScene.BitPerfect);
+        var now = bp! with
+        {
+            Path = @"D:\Music\a.mp3",
+            Signal = bp.Signal with { SourceRate = 44100, SourceBits = null, DeviceRate = 44100, SourceLossy = true, BitPerfect = false },
+        };
+        var r = Readout.Of(now, status, "FiiO Q7", En);
+        Assert.Equal(Tone.Ok, r.Tone);
+        Assert.Equal("Unchanged", r.Lamp);
+        Assert.Equal("File: 44.1 kHz, ?-bit, MP3", r.Source);
+        Assert.Equal("The file is lossy-compressed. The DAC gets the decoded signal unchanged.", r.Verdict);
+    }
+
+    [Fact]
+    public void NothingPlaying()
+    {
+        var r = Readout.Of(null, new Status(), "FiiO Q7", En);
+        Assert.Equal(Tone.Off, r.Tone);
+        Assert.Equal("No signal", r.Lamp);
+        Assert.Null(r.Rate);
+        Assert.Null(r.Bits);
+        Assert.Null(r.Chain);
+        Assert.Null(r.Rates);
+        Assert.Null(r.Place);
+        Assert.Equal("Waiting for a track", r.Source);
+        Assert.Equal("Add music to the queue and the signal path to your headphones will appear here.", r.Verdict);
+    }
+
+    [Fact]
+    public async Task AnOutputErrorAndAPlayersOwn()
+    {
+        var (now, status) = await Scenes.StateOf(FakeScene.BitPerfect);
+        var r = Readout.Of(now, status with { Error = new EngineError { Code = "deviceUnplugged" } }, "FiiO Q7", En);
+        Assert.Equal(Tone.Alarm, r.Tone);
+        Assert.Equal("Error", r.Lamp);
+        Assert.Equal("the device was disconnected", r.Verdict);
+        // The numbers still say what the track was going to the DAC as.
+        Assert.Equal("192", r.Rate);
+
+        // The player's own comes first.
+        var own = Readout.Of(now, status, "FiiO Q7", En, "Couldn't play “II. Adagio”: no");
+        Assert.Equal(Tone.Alarm, own.Tone);
+        Assert.Equal("Couldn't play “II. Adagio”: no", own.Verdict);
+    }
+
+    [Fact]
+    public async Task SharedModeGoesThroughTheWindowsMixer()
+    {
+        var (bp, status) = await Scenes.StateOf(FakeScene.BitPerfect);
+        var now = bp! with { Signal = bp.Signal with { Exclusive = false, BitPerfect = false, IntegerMode = false, DacFloat = true } };
+        var r = Readout.Of(now, status, "FiiO Q7", En);
+        Assert.Equal(Tone.Dsp, r.Tone);
+        Assert.Equal("FiiO Q7, WASAPI shared", r.Place);
+        Assert.Equal("Changed: Windows mixer.", r.Verdict);
+        Assert.Equal("float", r.Chain?[2].Detail);
+        Assert.Equal(SignalState.Processed, Signals.StateOf(now, status));
+    }
+
+    [Fact]
+    public async Task NoBitPerfectDuringACrossfadeOrUnderASoftwareVolume()
+    {
+        var (now, status) = await Scenes.StateOf(FakeScene.BitPerfect);
+        var crossfading = status with { Crossfading = true };
+        Assert.Equal("Crossfade", Readout.Of(now, crossfading, "FiiO Q7", En).Lamp);
+        Assert.Equal(SignalState.Processed, Signals.StateOf(now, crossfading));
+        var quieter = status with { VolumeDb = -6 };
+        Assert.NotEqual("Bit-perfect", Readout.Of(now, quieter, "FiiO Q7", En).Lamp);
+        Assert.Equal(SignalState.Processed, Signals.StateOf(now, quieter));
+    }
+
+    [Fact]
+    public async Task InRussianAndArabic()
+    {
+        var (now, status) = await Scenes.StateOf(FakeScene.Processing);
+        var ru = Readout.Of(now, status, "FiiO Q7", Texts.Russian);
+        Assert.Equal("Файл: 44,1 кГц, 16 бит, FLAC", ru.Source);
+        Assert.Equal("Файл", ru.Chain?[0].Name);
+        var ar = Readout.Of(now, status, "FiiO Q7", Texts.Arabic);
+        // Spec-sheet digits: Western, as the web UI and Android write them.
+        Assert.Equal("176.4", ar.Rate);
+        Assert.Contains("44.1", ar.Source, StringComparison.Ordinal);
+        Assert.StartsWith("الملف", ar.Source, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheRateTheOutputRunsAt()
+    {
+        var (bp, _) = await Scenes.StateOf(FakeScene.BitPerfect);
+        Assert.Equal("192 kHz", En.LiveRate(bp));
+        Assert.Null(En.LiveRate(null));
+        Assert.Equal("DSD256", En.LiveRate(bp! with { Signal = bp.Signal with { DsdOut = 256 } }));
+    }
+}

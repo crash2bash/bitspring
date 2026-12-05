@@ -1,0 +1,4 @@
+# What dotnet build and dotnet test make.
+bin/
+obj/
+TestResults/

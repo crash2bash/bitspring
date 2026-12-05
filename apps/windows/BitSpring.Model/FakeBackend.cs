@@ -1,0 +1,425 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using BitSpring.Core;
+
+namespace BitSpring.Model;
+
+/// <summary>What the stand-in core plays.</summary>
+public enum FakeScene
+{
+    /// <summary>A 192 kHz/24-bit FLAC to the FiiO Q7, WASAPI exclusive, untouched: 192 kHz/32-bit at the DAC.</summary>
+    BitPerfect,
+
+    /// <summary>A 44.1 kHz/16-bit FLAC upsampled to 176.4 kHz with the linear-phase filter, 64k taps.</summary>
+    Processing,
+}
+
+/// <summary>
+/// A stand-in for the Rust core, for designing the screens and for tests: the commands the player
+/// and the title bar use, answered from a small invented state (the Halvorsen Quartet's "Strings
+/// in Winter", four movements, on a FiiO Q7), as the JSON the core would send. Nothing is opened,
+/// read or played. The track plays on as time passes (the position runs, the meters move, the
+/// queue goes on to the next movement at the end of one), so a screen bound to a
+/// <see cref="PlayerStore"/> over it looks alive.
+/// </summary>
+/// <remarks>
+/// Every call answers at once, on the caller's thread, under one lock: with
+/// <see cref="InlineDispatcher"/> a store's work runs start to end inside the call that started
+/// it, which is what makes the tests over it plain. Commands it doesn't know fail as the core's
+/// do (<see cref="CoreException"/>, code "other").
+/// </remarks>
+public sealed class FakeBackend : IBackend
+{
+    /// <summary>The FiiO Q7's uid, as Windows names an output (the endpoint id).</summary>
+    public const string Q7 = "{0.0.0.00000000}.{6f3a1d52-8c4e-4b17-9e2a-d05b7c13f6a8}";
+
+    /// <summary>The built-in speakers' uid.</summary>
+    public const string Speakers = "{0.0.0.00000000}.{2b9e4c07-51d3-4a6f-8b02-7e6d1f9a3c54}";
+
+    private const string Album = @"D:\Music\Halvorsen Quartet\Strings in Winter (2021)\";
+
+    private static readonly ModelJson Json = ModelJson.Default;
+
+    private static readonly IReadOnlyList<Device> DeviceList =
+    [
+        new Device
+        {
+            Uid = Q7,
+            Key = Q7,
+            Name = "FiiO Q7",
+            Transport = "Usb",
+            Rates = [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000],
+            NominalRate = 48000,
+            IsDefault = true,
+            BitPerfectCapable = true,
+            MaxDop = 256,
+        },
+        new Device
+        {
+            Uid = Speakers,
+            Key = Speakers,
+            Name = "Speakers (Realtek(R) Audio)",
+            Transport = "BuiltIn",
+            Rates = [44100, 48000, 96000, 192000],
+            NominalRate = 48000,
+            BitPerfectCapable = true,
+        },
+    ];
+
+    private readonly Lock gate = new();
+    private readonly EventHub hub = new();
+    private readonly TimeProvider time;
+    private readonly Random jitter = new(1959);
+    private readonly Track[] tracks;
+
+    private List<string> queue;
+    private int index;
+    private long nowRev = 1;
+    private bool active = true;
+    private bool paused;
+    private bool finished;
+    private bool exclusive = true;
+    private string device = Q7;
+    /// <summary>The position at <see cref="since"/>; it runs on from there while playing.</summary>
+    private double position = 77;
+    private long since;
+    private RepeatMode repeat = RepeatMode.Off;
+    private readonly Dictionary<string, DspSettings> dsp = [];
+    private readonly Dictionary<string, Mark> marks = [];
+    private long marksRev = 1;
+
+    /// <summary>
+    /// The stand-in, playing the first movement 1:17 in, in <paramref name="scene"/>.
+    /// <paramref name="time"/>: the clock the position runs by (the system's unless a test gives
+    /// its own).
+    /// </summary>
+    public FakeBackend(FakeScene scene = FakeScene.BitPerfect, TimeProvider? time = null)
+    {
+        Scene = scene;
+        this.time = time ?? TimeProvider.System;
+        since = this.time.GetTimestamp();
+        (int rate, int bits) = scene == FakeScene.BitPerfect ? (192000, 24) : (44100, 16);
+        tracks =
+        [
+            new(Album + "01 I. Allegro.flac", "I. Allegro", 251, rate, bits),
+            new(Album + "02 II. Adagio.flac", "II. Adagio", 438, rate, bits),
+            new(Album + "03 III. Scherzo.flac", "III. Scherzo", 302, rate, bits),
+            new(Album + "04 IV. Finale.flac", "IV. Finale", 400, rate, bits),
+        ];
+        queue = [.. tracks.Select(t => t.Path)];
+        dsp[Q7] = DspOfScene(scene);
+    }
+
+    public FakeScene Scene { get; }
+
+    /// <summary>The queue the stand-in plays from: hand it to <see cref="PlayerStore.AdoptQueue"/> with <see cref="StartIndex"/>.</summary>
+    public IReadOnlyList<string> SampleQueue => [.. tracks.Select(t => t.Path)];
+
+    /// <summary>The entry playing at the start.</summary>
+    public int StartIndex => 0;
+
+    /// <summary>The queue's lengths (the library's, in the app): for <see cref="PlayerStore.RememberDurations"/>.</summary>
+    public IEnumerable<KeyValuePair<string, double>> SampleDurations => tracks.Select(t => KeyValuePair.Create(t.Path, t.Duration));
+
+    /// <summary>
+    /// The UI settings that go with the scene: the Q7 picked, exclusive mode, and its processing
+    /// (upsampling in <see cref="FakeScene.Processing"/>; the lossy corrections off, so the
+    /// Enhancers key reads "off" in <see cref="FakeScene.BitPerfect"/>). For
+    /// <c>new UiSettings(fake.UiSettingsValues())</c>.
+    /// </summary>
+    public JsonObject UiSettingsValues()
+    {
+        var entry = new DspEntry { Name = "FiiO Q7", Settings = DspOfScene(Scene) };
+        return new JsonObject
+        {
+            ["device"] = Q7,
+            ["exclusive"] = true,
+            ["dspByDevice"] = new JsonObject { [Q7] = JsonSerializer.SerializeToNode(entry, Json.DspEntry) },
+        };
+    }
+
+    /// <summary>Sends event <paramref name="name"/> to the subscribers, as the core would (<c>player</c>, <c>marks</c>, <c>remote</c>).</summary>
+    public void Announce(string name, string payloadJson = "null") => hub.Send(new CoreEvent(name, payloadJson));
+
+    public IDisposable Subscribe(Action<CoreEvent> onEvent) => hub.Subscribe(onEvent);
+
+    public Task<byte[]> InvokeAsync(string command, string? argsJson = null)
+    {
+        try
+        {
+            using var args = JsonDocument.Parse(argsJson ?? "{}");
+            lock (gate)
+            {
+                return Task.FromResult(Answer(command, args.RootElement));
+            }
+        }
+        catch (Exception e) when (e is CoreException or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return Task.FromException<byte[]>(e as CoreException ?? CoreException.Other($"{command}: {e.Message}"));
+        }
+    }
+
+    private static DspSettings DspOfScene(FakeScene scene) => scene == FakeScene.Processing
+        ? DspSettings.Defaults with { UpsampleKhz = 192, UpsampleFilter = UpsampleFilter.Linear, UpsampleTaps = 65536, Headroom = false }
+        : DspSettings.Defaults with { Headroom = false };
+
+    private byte[] Answer(string command, JsonElement args)
+    {
+        RunClock();
+        switch (command)
+        {
+            case "status":
+                return JsonSerializer.SerializeToUtf8Bytes(StatusNow(), Json.Status);
+            case "now_playing":
+                return JsonSerializer.SerializeToUtf8Bytes(NowPlayingNow(), Json.NowPlaying);
+            case "list_devices":
+                return JsonSerializer.SerializeToUtf8Bytes([.. DeviceList], Json.ListDevice);
+            case "system_locales":
+                return JsonSerializer.SerializeToUtf8Bytes(["en-US"], Json.ListString);
+            case "meter":
+                return JsonSerializer.SerializeToUtf8Bytes(Meter(), Json.ListDouble);
+            case "set_queue":
+                queue = [.. args.GetProperty("paths").EnumerateArray().Select(p => p.GetString() ?? "")];
+                if (args.TryGetProperty("index", out var at) && at.ValueKind == JsonValueKind.Number)
+                {
+                    index = at.GetInt32();
+                }
+                return Null;
+            case "play_file":
+                return JsonSerializer.SerializeToUtf8Bytes(Play(args), Json.NowPlaying);
+            case "set_paused":
+                paused = active && args.GetProperty("paused").GetBoolean();
+                return Null;
+            case "seek":
+                position = Math.Clamp(args.GetProperty("seconds").GetDouble(), 0, Current.Duration);
+                return Null;
+            case "stop":
+                active = false;
+                paused = false;
+                finished = false;
+                position = 0;
+                nowRev++;
+                return Null;
+            case "set_play_modes":
+                repeat = args.GetProperty("repeat").GetString() switch
+                {
+                    "all" => RepeatMode.All,
+                    "one" => RepeatMode.One,
+                    _ => RepeatMode.Off,
+                };
+                return Null;
+            case "set_fades" or "set_crossfade":
+                return Null;
+            case "set_dsp":
+                return JsonSerializer.SerializeToUtf8Bytes(SetDsp(args), Json.DspResult);
+            case "eq_state":
+                return JsonSerializer.SerializeToUtf8Bytes(new EqState { PerDevice = true }, Json.EqState);
+            case "marks":
+                return JsonSerializer.SerializeToUtf8Bytes(new Marks { Rev = marksRev, Tracks = new Dictionary<string, Mark>(marks) }, Json.Marks);
+            case "mark_favorite":
+                return MarkFavorite(args);
+            case "lyrics":
+                return JsonSerializer.SerializeToUtf8Bytes(LyricsOf(args.GetProperty("path").GetString()), Json.Lyrics);
+            default:
+                throw CoreException.Other($"unknown command {command}");
+        }
+    }
+
+    private static byte[] Null => "null"u8.ToArray();
+
+    private Track Current => TrackOf(queue.ElementAtOrDefault(index) ?? tracks[0].Path);
+
+    /// <summary>A track of the album, or one made up for any other path (a test's, a file dropped in).</summary>
+    private Track TrackOf(string path) =>
+        tracks.FirstOrDefault(t => t.Path == path) ?? new Track(path, Format.TrackName(path), 240, 44100, 16);
+
+    private bool Running => active && !paused && !finished;
+
+    /// <summary>The position runs on to now; at the end of a track the queue goes on as the core's does.</summary>
+    private void RunClock()
+    {
+        long now = time.GetTimestamp();
+        if (Running)
+        {
+            position += time.GetElapsedTime(since, now).TotalSeconds;
+        }
+        since = now;
+        while (Running && position >= Current.Duration)
+        {
+            double over = position - Current.Duration;
+            if (repeat == RepeatMode.One)
+            {
+                position = over;
+            }
+            else if (index + 1 < queue.Count || (repeat == RepeatMode.All && queue.Count > 0))
+            {
+                index = (index + 1) % queue.Count;
+                position = over;
+            }
+            else
+            {
+                // The end of the queue: the last track stays loaded, finished.
+                position = Current.Duration;
+                active = false;
+                finished = true;
+                break;
+            }
+            nowRev++;
+        }
+    }
+
+    private Status StatusNow() => new()
+    {
+        Active = active,
+        Position = position,
+        Duration = active || finished ? Current.Duration : 0,
+        Paused = paused,
+        Finished = finished,
+        PeakDb = Running ? -3.2 : null,
+        QueueIndex = active || finished ? index : null,
+        NowRev = nowRev,
+        Load = SignalOf(Current).BitPerfect ? null : 0.06,
+    };
+
+    private NowPlaying? NowPlayingNow() => active || finished ? NowOf(Current) : null;
+
+    private NowPlaying NowOf(Track track) => new()
+    {
+        Path = track.Path,
+        Title = track.Title,
+        Artist = "Halvorsen Quartet",
+        Album = "Strings in Winter",
+        Year = "2021",
+        Duration = track.Duration,
+        DeviceName = DeviceList.First(d => d.Uid == device).Name,
+        Signal = SignalOf(track),
+        Rev = nowRev,
+    };
+
+    /// <summary>The signal path the real core would report for <paramref name="track"/> on the output and processing as they stand.</summary>
+    private Signal SignalOf(Track track)
+    {
+        var output = DeviceList.First(d => d.Uid == device);
+        var settings = dsp.GetValueOrDefault(device) ?? DspSettings.Defaults;
+        double rate = !exclusive ? output.NominalRate
+            : settings.UpsampleKhz is double khz ? FamilyRate(track.Rate, khz * 1000)
+            : track.Rate;
+        bool resampled = rate != track.Rate;
+        bool processed = resampled || settings.Crossfeed is not null;
+        return new Signal
+        {
+            SourceRate = track.Rate,
+            SourceBits = track.Bits,
+            DeviceRate = rate,
+            DacBits = 32,
+            IntegerMode = exclusive,
+            DacFloat = !exclusive,
+            Exclusive = exclusive,
+            Transport = output.Transport,
+            Resampled = resampled,
+            UpsampleFilter = resampled ? settings.UpsampleFilter : null,
+            UpsampleTaps = resampled && settings.UpsampleFilter is not null ? settings.UpsampleTaps : null,
+            Crossfeed = settings.Crossfeed,
+            BitPerfect = exclusive && !processed,
+        };
+    }
+
+    /// <summary>The highest rate of the source's family (44.1 or 48 kHz times a power of two) up to <paramref name="target"/>, as the core upsamples.</summary>
+    private static double FamilyRate(int source, double target)
+    {
+        double rate = source % 44100 == 0 ? 44100 : 48000;
+        while (rate * 2 <= target)
+        {
+            rate *= 2;
+        }
+        return Math.Max(rate, source);
+    }
+
+    private NowPlaying Play(JsonElement args)
+    {
+        string path = args.GetProperty("path").GetString() ?? "";
+        device = args.GetProperty("deviceUid").GetString() ?? Q7;
+        if (DeviceList.All(d => d.Uid != device))
+        {
+            throw CoreException.FromJson("""{"code":"openFailed","device":"?","detail":"no such output"}"""u8);
+        }
+        exclusive = args.GetProperty("exclusive").GetBoolean();
+        int at = queue.IndexOf(path);
+        if (args.TryGetProperty("index", out var i) && i.ValueKind == JsonValueKind.Number)
+        {
+            at = i.GetInt32();
+        }
+        if (at < 0 || at >= queue.Count || queue[at] != path)
+        {
+            queue = [path];
+            at = 0;
+        }
+        index = at;
+        active = true;
+        finished = false;
+        paused = args.TryGetProperty("paused", out var p) && p.GetBoolean();
+        position = args.TryGetProperty("startAt", out var s) && s.ValueKind == JsonValueKind.Number ? s.GetDouble() : 0;
+        nowRev++;
+        return NowOf(Current);
+    }
+
+    private DspResult SetDsp(JsonElement args)
+    {
+        string uid = args.GetProperty("deviceUid").GetString() ?? "";
+        dsp[uid] = args.Deserialize(Json.DspSettings) ?? DspSettings.Defaults;
+        // What plays there continues with the new chain: its new signal path, as the core answers.
+        return uid == device && active ? new DspResult { Signal = SignalOf(Current) } : new DspResult();
+    }
+
+    private byte[] MarkFavorite(JsonElement args)
+    {
+        string path = args.GetProperty("path").GetString() ?? "";
+        if (args.GetProperty("on").GetBoolean())
+        {
+            marks[path] = new Mark { Fav = true, At = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
+        }
+        else
+        {
+            marks.Remove(path);
+        }
+        marksRev++;
+        return JsonSerializer.SerializeToUtf8Bytes(marksRev, Json.Int64);
+    }
+
+    /// <summary>
+    /// The loudest peak per channel since the last call, as a string quartet swells and settles:
+    /// a slow phrase, a quicker bowing, and a little of each bar's own, the right a touch apart
+    /// from the left. Silence when nothing plays.
+    /// </summary>
+    private List<double> Meter()
+    {
+        if (!Running)
+        {
+            return [];
+        }
+        double t = position;
+        double phrase = 7 * Math.Sin(2 * Math.PI * t / 11);
+        double bowing = 3 * Math.Sin(2 * Math.PI * t / 1.7);
+        double Channel(double offset) =>
+            Math.Min(-0.8, -15 + phrase + bowing * Math.Cos(offset) + offset + (jitter.NextDouble() - 0.5) * 4);
+        return [Channel(0), Channel(1.3)];
+    }
+
+    /// <summary>Lyrics for the first movement only (a quartet sings none; this is for the screens): the others have none.</summary>
+    private Lyrics? LyricsOf(string? path) => path != tracks[0].Path ? null : new Lyrics
+    {
+        Synced = true,
+        Source = "sidecar",
+        Lines =
+        [
+            new LyricsLine { Time = 0, Text = "" },
+            new LyricsLine { Time = 12.5, Text = "Snow on the river, the first light thin" },
+            new LyricsLine { Time = 19.8, Text = "Four bows rising, the cold let in" },
+            new LyricsLine { Time = 27.0, Text = "" },
+            new LyricsLine { Time = 64.3, Text = "Hold the long note, let it ring" },
+            new LyricsLine { Time = 71.9, Text = "Winter is a quiet thing" },
+        ],
+    };
+
+    private sealed record Track(string Path, string Title, double Duration, int Rate, int Bits);
+}

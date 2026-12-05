@@ -1,0 +1,25 @@
+using System.Text.Json.Serialization;
+
+namespace BitSpring.Model;
+
+/// <summary>
+/// Every type the model reads from the core or writes to it, for System.Text.Json's source
+/// generator: no reflection, so the app stays trimmable and NativeAOT-ready. camelCase keys, as
+/// the Rust side serialises them; nulls are written, which the core reads as absent.
+/// </summary>
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(Status))]
+[JsonSerializable(typeof(NowPlaying))]
+[JsonSerializable(typeof(List<Device>))]
+[JsonSerializable(typeof(List<string>))]
+[JsonSerializable(typeof(List<double>))]
+[JsonSerializable(typeof(Marks))]
+[JsonSerializable(typeof(long))]
+[JsonSerializable(typeof(DspSettings))]
+[JsonSerializable(typeof(Dictionary<string, DspEntry>))]
+[JsonSerializable(typeof(DspResult))]
+[JsonSerializable(typeof(EqState))]
+[JsonSerializable(typeof(Lyrics))]
+[JsonSerializable(typeof(RemoteCommand))]
+[JsonSerializable(typeof(EngineError))]
+public sealed partial class ModelJson : JsonSerializerContext;

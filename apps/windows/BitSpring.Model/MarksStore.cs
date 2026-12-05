@@ -1,0 +1,105 @@
+using System.Text.RegularExpressions;
+
+namespace BitSpring.Model;
+
+/// <summary>
+/// What the listener marked: favourite tracks (marks.svelte.ts, the Apple app's MarksStore). Kept
+/// by the core (on this machine only); a change made here shows at once and is then confirmed by
+/// it. On the UI thread, as the stores that read it; <see cref="Changed"/> says when to read
+/// again.
+/// </summary>
+public sealed partial class MarksStore(PlayerApi api, IUiDispatcher ui)
+{
+    private Dictionary<string, Mark> tracks = [];
+    /// <summary>The core's revision shown (see <see cref="Marks.Rev"/>); −1: nothing fetched yet.</summary>
+    private long rev = -1;
+
+    /// <summary>The marks shown changed (fetched, or a change made here).</summary>
+    public event Action? Changed;
+
+    public bool IsFavorite(string path) => tracks.TryGetValue(path, out var mark) && mark.Fav;
+
+    /// <summary>
+    /// A track that can carry a mark: a file, not a streaming service's track (those have that
+    /// service's own favourites) and not a playlist line whose file was never found.
+    /// </summary>
+    public static bool Markable(string? path) =>
+        !string.IsNullOrEmpty(path) && !ServiceTrack().IsMatch(path) && !path.StartsWith("missing:", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Fetches everything marked: at the start, and when the core says the marks changed without
+    /// us (the phone remote, the API, a scan). Nothing to show yet on failure: the next change or
+    /// announcement asks again.
+    /// </summary>
+    public async Task LoadAsync()
+    {
+        Marks all;
+        try
+        {
+            all = await api.MarksAsync().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            await ui.Resume();
+            return;
+        }
+        await ui.Resume();
+        rev = all.Rev;
+        tracks = new Dictionary<string, Mark>(all.Tracks);
+        Changed?.Invoke();
+    }
+
+    /// <summary>The heart on <paramref name="path"/>: shown at once, then the core's word on it.</summary>
+    public Task SetFavoriteAsync(string path, bool on)
+    {
+        if (!Markable(path))
+        {
+            return Task.CompletedTask;
+        }
+        var mark = (tracks.GetValueOrDefault(path) ?? new Mark()) with
+        {
+            Fav = on,
+            At = on ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : 0,
+        };
+        if (mark.Fav || mark.Rating != 0)
+        {
+            tracks[path] = mark;
+        }
+        else
+        {
+            tracks.Remove(path);
+        }
+        Changed?.Invoke();
+        return SettleAsync(api.MarkFavoriteAsync(path, on));
+    }
+
+    /// <summary>
+    /// Waits for the core's word on a change shown already. Its revision is the one after ours
+    /// (or ours: nothing changed) unless something else changed meanwhile, or the change couldn't
+    /// be saved: then what it has is fetched and shown instead.
+    /// </summary>
+    private async Task SettleAsync(Task<long> change)
+    {
+        long? answer;
+        try
+        {
+            answer = await change.ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            answer = null;
+        }
+        await ui.Resume();
+        if (answer is long r && (r == rev || r == rev + 1))
+        {
+            rev = r;
+        }
+        else
+        {
+            await LoadAsync();
+        }
+    }
+
+    [GeneratedRegex(@"^(qobuz|tidal):track:\d+$")]
+    private static partial Regex ServiceTrack();
+}
