@@ -28,8 +28,14 @@ PYARCHIVE
 python3 "$stage/sign-tauri-package.py" "$stage" "$repo" "$bridge/BitSpring-mac.app.tar.gz" 0.27.2
 python3 "$stage/sign-tauri-package.py" "$stage" "$repo" "$swift/BitSpring-mac-swift.app.tar.gz" 0.27.3
 node "$repo/apps/desktop/scripts/updater-manifest.mjs" --version 0.27.3 --mac-swift-sig "$swift/BitSpring-mac-swift.app.tar.gz.sig" > "$swift/darwin-swift.json"
+# Start from the live appcast so the versions already in it stay, and name the output: without
+# -o generate_appcast writes its own default file name, and the check below reads sparkle.xml.
+# (On 2026-12-04 this step produced no sparkle.xml, and an appcast signed for the archive from
+# before notarisation nearly went out.)
+curl -fsS https://bitspring.app/updates/sparkle.xml -o "$swift/sparkle.xml" || rm -f "$swift/sparkle.xml"
 "$stage/native/sparkle-tools/bin/generate_appcast" --account bitspring-macos-website --maximum-deltas 0 \
-  --download-url-prefix https://github.com/crash2bash/bitspring/releases/download/v0.27.3/ --link https://bitspring.app/ "$swift"
+  --download-url-prefix https://github.com/crash2bash/bitspring/releases/download/v0.27.3/ --link https://bitspring.app/ \
+  -o "$swift/sparkle.xml" "$swift"
 python3 - "$stage" <<'PY'
 from pathlib import Path
 import hashlib,json,subprocess,sys,xml.etree.ElementTree as ET
