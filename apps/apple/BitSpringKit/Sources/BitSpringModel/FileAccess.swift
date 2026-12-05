@@ -90,9 +90,22 @@ public final class FileAccess {
         var unreachable = false
     }
 
+    /// The bookmarks worked out last (``bookmarks(for:libraryFolders:)``), and for what: asked
+    /// again at every save of the place, the ten-second ones too, with the same queue.
+    private struct Kept {
+        var paths: [String]
+        var folders: [String]?
+        var bookmarks: [String: String]?
+    }
+
     private let bookmarker: Bookmarker
-    private var grants: [String: Grant] = [:]
+    private var grants: [String: Grant] = [:] {
+        didSet { kept = nil }
+    }
     private var settled: [String]?
+    private var kept: Kept?
+    /// Times the bookmarks were worked out afresh (tests).
+    private(set) var bookmarkLooks = 0
 
     public init(_ bookmarker: Bookmarker = .system) {
         self.bookmarker = bookmarker
@@ -101,6 +114,33 @@ public final class FileAccess {
     /// Whether the file `file` is the handed-over item `root` or inside it.
     public nonisolated static func covers(_ root: String, _ file: String) -> Bool {
         file == root || file.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+    }
+
+    /// What may hold the file `file`: itself, then each folder it is in, out to "/" (the roots
+    /// that ``covers(_:_:)`` it, looked up by path instead of trying every root on it).
+    nonisolated static func holders(_ file: String) -> [String] {
+        var out = [file]
+        var rest = Substring(file)
+        while let slash = rest.lastIndex(of: "/") {
+            let parent = slash == file.startIndex ? "/" : String(file[..<slash])
+            if parent != out.last { out.append(parent) }
+            if slash == file.startIndex { break }
+            rest = file[..<slash]
+        }
+        return out
+    }
+
+    /// The file a queue entry reads; nil for a streaming track.
+    nonisolated static func fileOf(_ path: String) -> String? {
+        if path.hasPrefix("/") { return path.contains("#") ? Format.filePath(path) : path }
+        return serviceOf(path) == nil ? Format.filePath(path) : nil
+    }
+
+    /// A folder as roots are named: without a "/" at the end (but "/" itself).
+    private nonisolated static func trimmed(_ path: String) -> String {
+        var path = path
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        return path
     }
 
     /// A file or folder handed over (the open panel, a drop, Finder): its access is started and
@@ -117,19 +157,26 @@ public final class FileAccess {
 
     /// The bookmarks to keep with a queue of `paths`: those of the roots that hold an entry
     /// outside every library folder (`libraryFolders`: the core opens those again itself; nil,
-    /// not known yet: every entry counts). Nil when there are none.
+    /// not known yet: every entry counts). Nil when there are none. Worked out again only when
+    /// the queue, the roots or the library's folders changed since the last time.
     public func bookmarks(for paths: [String], libraryFolders: [String]?) -> [String: String]? {
         guard !grants.isEmpty else { return nil }
-        let folders = libraryFolders ?? []
+        if let kept, kept.paths == paths, kept.folders == libraryFolders { return kept.bookmarks }
+        bookmarkLooks += 1
+        let folders = Set((libraryFolders ?? []).map(Self.trimmed))
         var out: [String: String] = [:]
-        let files = Set(paths.lazy.filter { serviceOf($0) == nil }.map(Format.filePath))
-        for (root, g) in grants {
-            guard let bookmark = g.bookmark else { continue }
-            if files.contains(where: { file in Self.covers(root, file) && !folders.contains { Self.covers($0, file) } }) {
-                out[root] = bookmark
+        var seen = Set<String>()
+        for path in paths {
+            guard let file = Self.fileOf(path), seen.insert(file).inserted else { continue }
+            let holders = Self.holders(file)
+            if !folders.isEmpty, holders.contains(where: folders.contains) { continue }
+            for root in holders {
+                if let bookmark = grants[root]?.bookmark { out[root] = bookmark }
             }
         }
-        return out.isEmpty ? nil : out
+        let bookmarks = out.isEmpty ? nil : out
+        kept = Kept(paths: paths, folders: libraryFolders, bookmarks: bookmarks)
+        return bookmarks
     }
 
     /// The bookmarks kept with a place, resolved and their access started (off the main
@@ -166,9 +213,14 @@ public final class FileAccess {
         // (The same queue as last time, the entry changed: nothing to look at again.)
         guard !grants.isEmpty, paths != settled else { return }
         settled = paths
-        let files = Set(paths.lazy.filter { serviceOf($0) == nil }.map(Format.filePath))
+        var inUse = Set<String>()
+        var seen = Set<String>()
+        for path in paths {
+            guard let file = Self.fileOf(path), seen.insert(file).inserted else { continue }
+            for root in Self.holders(file) where grants[root] != nil { inUse.insert(root) }
+        }
         for (root, g) in grants {
-            if files.contains(where: { Self.covers(root, $0) }) {
+            if inUse.contains(root) {
                 if !g.used { grants[root]?.used = true }
             } else if g.used {
                 if let url = g.url { bookmarker.close(url) }

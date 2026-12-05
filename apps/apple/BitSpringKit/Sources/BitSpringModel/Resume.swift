@@ -82,8 +82,8 @@ public struct SavedPlace: Codable, Sendable, Hashable {
             places = compactOrder(given)
             next = given.count
         }
-        let d = duration.isFinite && duration > 0 ? duration : 0
-        var p = position.isFinite && position > 0 ? position : 0
+        let d = Self.plausible(duration) ? duration : 0
+        var p = Self.plausible(position) ? position : 0
         if d > 0 { p = min(p, d) }
         var out = self
         out.straight = places ?? Array(paths.indices)
@@ -96,6 +96,15 @@ public struct SavedPlace: Codable, Sendable, Hashable {
     /// More places than any queue is ever given (one a second for millions of years): past it a
     /// file is damaged.
     static let placeLimit = 1 << 48
+
+    /// Longer than any track (almost four months): a time past it is from a damaged file, and
+    /// a number that big would trap where it is turned into whole seconds (``Format/clock(_:)``).
+    static let timeLimit: Double = 1e7
+
+    /// A time (seconds) a track can be at: a number, above 0, within ``timeLimit``.
+    static func plausible(_ seconds: Double) -> Bool {
+        seconds.isFinite && seconds > 0 && seconds <= timeLimit
+    }
 }
 
 /// `places` (distinct) as 0, 1, 2… in the same order.
@@ -109,12 +118,17 @@ private func compactOrder(_ places: [Int]) -> [Int] {
 
 extension SavedPlace {
     /// The place with the entries in a folder (or a file) handed over that has moved since
-    /// (`roots`: where it was → where it is now, as its bookmark found it) found there.
+    /// (`roots`: where it was → where it is now, as its bookmark found it) found there. Items
+    /// handed over may overlap (a folder and a file in it, both moved): an entry follows its own
+    /// file's bookmark first, else the innermost folder it is in.
     public func moving(_ roots: [String: String]) -> SavedPlace {
         let roots = roots.filter { $0.key != $0.value }
         guard !roots.isEmpty else { return self }
+        // (Longest first: the file itself is longer than any folder it is in, an inner folder
+        // than an outer one.)
+        let order = roots.sorted { $0.key.count != $1.key.count ? $0.key.count > $1.key.count : $0.key < $1.key }
         func moved(_ p: String) -> String {
-            for (from, to) in roots {
+            for (from, to) in order {
                 if p == from { return to }
                 if p.hasPrefix(from.hasSuffix("/") ? from : from + "/") || p.hasPrefix(from + "#") {
                     return to + p.dropFirst(from.count)

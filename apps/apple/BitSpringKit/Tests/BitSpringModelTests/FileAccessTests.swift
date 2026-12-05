@@ -28,12 +28,14 @@ private final class FakeBookmarks: @unchecked Sendable {
         Bookmarker(
             make: { "bm:\($0)" },
             open: { [self] saved in
-                guard saved.hasPrefix("bm:") else { return nil }
-                let was = String(saved.dropFirst(3))
+                // ("stale:<path>": a bookmark gone stale where the item still is, renewed.)
+                let stale = saved.hasPrefix("stale:")
+                guard saved.hasPrefix("bm:") || stale else { return nil }
+                let was = String(saved.dropFirst(stale ? 6 : 3))
                 let now: String? = lock.withLock { _moves[was] ?? was }
                 guard let now else { return nil }
                 lock.withLock { _opened.append(now) }
-                return Bookmarker.Opened(url: URL(filePath: now), path: now, fresh: now == was ? nil : "bm:\(now)")
+                return Bookmarker.Opened(url: URL(filePath: now), path: now, fresh: now == was && !stale ? nil : "bm:\(now)")
             },
             close: { [self] url in lock.withLock { _closed.append(url.path(percentEncoded: false)) } }
         )
@@ -68,6 +70,44 @@ private func tempDir() -> URL {
         #expect(access.bookmarks(for: queue, libraryFolders: nil) == ["/ext/Album": "bm:/ext/Album", "/Music/Lib/Live/x.flac": "bm:/Music/Lib/Live/x.flac"])
         #expect(access.bookmarks(for: ["/Music/Lib/a.flac"], libraryFolders: ["/Music/Lib"]) == nil)
         #expect(FileAccess(fake.bookmarker).bookmarks(for: queue, libraryFolders: nil) == nil)
+    }
+
+    @Test func whatMayHoldAFile() {
+        #expect(FileAccess.holders("/ext/Album/1.flac") == ["/ext/Album/1.flac", "/ext/Album", "/ext", "/"])
+        #expect(FileAccess.holders("/x.flac") == ["/x.flac", "/"])
+        #expect(FileAccess.holders("/") == ["/"])
+    }
+
+    /// The bookmarks are worked out once for a queue, the roots and the library's folders, and
+    /// again only when one of them changes: the ten-second saves of the position ask with the
+    /// same ones. Thousands of files handed over one by one are looked up by path, each entry
+    /// against its own few folders, not every entry against every root.
+    @Test func theBookmarksAreWorkedOutOnce() {
+        let fake = FakeBookmarks()
+        let access = FileAccess(fake.bookmarker)
+        let files = (0..<5000).map { "/ext/Loose/\($0 % 50)/\($0).flac" }
+        for f in files { access.grant(URL(filePath: f)) }
+        access.grant(URL(filePath: "/ext/Loose/7"))
+        var queue = files + ["qobuz:track:1"]
+        let all = access.bookmarks(for: queue, libraryFolders: [])
+        #expect(all?.count == 5001)
+        #expect(all?["/ext/Loose/7"] == "bm:/ext/Loose/7")
+        #expect(access.bookmarkLooks == 1)
+        for _ in 0..<5 { _ = access.bookmarks(for: queue, libraryFolders: []) }
+        #expect(access.bookmarkLooks == 1)
+        // The library's folders change: those inside them leave.
+        let some = access.bookmarks(for: queue, libraryFolders: ["/ext/Loose/7/"])
+        #expect(some?.count == 4900)
+        #expect(some?["/ext/Loose/7"] == nil)
+        #expect(access.bookmarkLooks == 2)
+        // The queue changes.
+        queue.removeLast(2)
+        #expect(access.bookmarks(for: queue, libraryFolders: ["/ext/Loose/7"])?.count == 4899)
+        #expect(access.bookmarkLooks == 3)
+        // The roots change.
+        access.grant(URL(filePath: "/ext"))
+        #expect(access.bookmarks(for: queue, libraryFolders: ["/ext/Loose/7"])?["/ext"] == "bm:/ext")
+        #expect(access.bookmarkLooks == 4)
     }
 
     /// Access is let go once no entry of the queue is in the item any more; not before its
@@ -109,6 +149,26 @@ private func tempDir() -> URL {
         #expect(moved.paths == ["/new/Album/1.flac", "/new/Album/i.flac#cue:2-", "/ext/Album 2/x.flac", "/new/One.flac#cue:1-"])
         #expect(moved.labels["/new/Album/i.flac#cue:2-"]?.title == "Two")
         #expect(place.moving([:]) == place)
+    }
+
+    /// Overlapping items, all moved (a folder, a folder in it, a file in that): an entry follows
+    /// its own file first, else the innermost folder, whatever order the dictionary gives.
+    @Test func overlappingItemsFollowTheClosest() {
+        let pairs = [
+            ("/ext/Album", "/ext/Renamed"),
+            ("/ext/Album/CD1", "/ext/Renamed/Disc 1"),
+            ("/ext/Album/CD1/1.flac", "/ext/Renamed/Disc 1/one.flac"),
+            ("/ext/Album/c.cue", "/ext/Renamed/sheet.cue"),
+        ]
+        let place = SavedPlace(paths: ["/ext/Album/CD1/1.flac", "/ext/Album/CD1/2.flac", "/ext/Album/x.flac", "/ext/Album/c.cue#cue:2-"])
+        // (Dictionaries of other capacities iterate in other orders.)
+        for capacity in 0..<24 {
+            for pairs in [pairs, pairs.reversed()] {
+                var roots = [String: String](minimumCapacity: capacity)
+                for (from, to) in pairs { roots[from] = to }
+                #expect(place.moving(roots).paths == ["/ext/Renamed/Disc 1/one.flac", "/ext/Renamed/Disc 1/2.flac", "/ext/Renamed/x.flac", "/ext/Renamed/sheet.cue#cue:2-"])
+            }
+        }
     }
 
     /// The bookmarks travel in the place's file, an Apple-only key Android's reader ignores;
@@ -159,11 +219,29 @@ private func tempDir() -> URL {
         #expect(store.waiting != nil)
         store.keepNow()
         #expect(ResumeStore(dir: dir).load()?.bookmarks == ["/ext/Album": "bm:/ext/Album"])
+        // (Saved again with the same queue, as every ten seconds: not worked out again.)
+        let looks = store.access.bookmarkLooks
+        store.keepNow()
+        store.keepNow()
+        #expect(store.access.bookmarkLooks == looks)
         // The queue cleared: the access goes, and so does the place.
         store.clearQueue()
         #expect(fake.closed == ["/ext/Album"])
         store.keepNow()
         #expect(ResumeStore(dir: dir).load() == nil)
+    }
+
+    /// A bookmark renewed where the folder still is (it went stale): the renewed one is what the
+    /// next start finds, the position-only saves don't leave the stale one in the file.
+    @Test func aRenewedBookmarkIsKept() async {
+        let dir = tempDir()
+        let fake = FakeBookmarks()
+        // (Everything else as the player keeps it: only the bookmark differs.)
+        ResumeStore(dir: dir).saveNow(SavedPlace(paths: paths, straight: [0, 1], nextPlace: 2, index: 1, position: 20, savedAt: 1000, bookmarks: ["/ext/Album": "stale:/ext/Album"]))
+        let store = await start(fake, dir: dir)
+        #expect(store.queue == paths)
+        store.keepNow()
+        #expect(ResumeStore(dir: dir).load()?.bookmarks == ["/ext/Album": "bm:/ext/Album"])
     }
 
     /// A folder renamed since: the entries are found in it.

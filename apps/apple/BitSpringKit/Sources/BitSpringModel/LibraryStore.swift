@@ -227,6 +227,8 @@ public final class LibraryStore {
         }
     }
 
+    /// The library's revision whose lists are in ``index``: advanced only once both lists of
+    /// it are installed (a fetch that failed leaves the one before, and the next look asks again).
     @ObservationIgnored private var revision: Int64 = -1
     @ObservationIgnored private var dynamicsRev: Int64?
     @ObservationIgnored private var ticks = 0
@@ -294,11 +296,11 @@ public final class LibraryStore {
             lookedAtWhole(s)
             return
         }
-        revision = s.revision
         async let albums = api.libraryAlbums()
         async let tracks = api.libraryTracks()
         let (a, t) = try await (albums, tracks)
         await adopt(albums: a, tracks: t)
+        revision = s.revision
         lookedAtWhole(s)
     }
 

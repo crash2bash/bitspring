@@ -369,6 +369,36 @@ func makeLibrary(_ scene: DemoScene = .none, settings: UiSettings = UiSettings(v
     }
 }
 
+/// A look whose lists didn't come (a fetch failed) leaves the revision unseen: the next look at
+/// the same revision fetches them again, and the queue waiting to resume is checked against the
+/// lists, not an empty index that would take every entry for gone.
+@MainActor
+@Suite struct LibraryFailedFetchTests {
+    @Test func aFailedFetchIsAskedAgain() async throws {
+        let paths = FakeBackend(scene: .bitPerfect, platform: .iPhone).sampleQueue
+        let dir = FileManager.default.temporaryDirectory.appending(path: "libfetch-\(UUID().uuidString)", directoryHint: .isDirectory)
+        ResumeStore(dir: dir).saveNow(SavedPlace(paths: paths + ["/gone/away.flac"], index: 0, position: 10, savedAt: 1000))
+        let backend = FakeBackend(scene: .none, platform: .iPhone)
+        let api = PlayerApi(backend: backend)
+        let player = PlayerStore(api: api, settings: UiSettings(values: [:]), platform: .iPhone, resume: ResumeStore(dir: dir))
+        await player.load().value
+        #expect(player.queue.count == paths.count + 1)
+        let store = LibraryStore(api: api, settings: UiSettings(values: [:]), player: player, strings: english)
+        store.load()
+        backend.refuse("library_tracks")
+        await #expect(throws: (any Error).self) { try await store.refresh() }
+        #expect(store.tracks.isEmpty)
+        backend.refuse("library_tracks", false)
+        try await store.refresh()
+        await store.listsSettled()
+        #expect(store.tracks.count == 49)
+        // (Only the entry that is nowhere leaves.)
+        try await waitFor { player.queue.count == paths.count }
+        #expect(player.queue == paths)
+        #expect(player.waiting != nil)
+    }
+}
+
 /// Polls `condition` on the main actor until it holds (a second at most).
 @MainActor
 func waitFor(_ condition: () -> Bool) async throws {
