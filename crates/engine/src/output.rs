@@ -133,10 +133,11 @@ pub struct SignalPath {
     pub source_rate: u32,
     /// The source's bit depth as stored (32 for a float file too).
     pub source_bits: Option<u32>,
-    /// PCM with more significant bits than reach the device (24): the lowest are cut (a 32-bit
-    /// integer or 64-bit float source, in its f32 samples) or rounded off (a 32-bit float
-    /// source finer than 24 bits, on an integer output). See [`Track::significant_bits`];
-    /// like `bit_perfect`, it can settle after the start ([`now`](Self::now) has it as it is).
+    /// PCM with more than 24 significant bits whose samples don't reach the device whole: the
+    /// lowest bits are cut (a 32-bit integer or 64-bit float source, in its f32 samples) or
+    /// rounded off (a 32-bit float source finer than the integer output or DAC it goes to).
+    /// See `fits_bits` and [`Track::significant_bits`]; like `bit_perfect`, it can settle
+    /// after the start ([`now`](Self::now) has it as it is).
     pub source_truncated: bool,
     pub device_rate: f64,
     pub physical: Option<StreamFormat>,
@@ -475,27 +476,29 @@ fn start_helper() -> Option<Helper> {
     started.map_err(|e| log::warn!("render helper: not started ({e}); the render thread does it all")).ok()
 }
 
-/// Whether `track`'s samples reach the device as they are (going by their significant bits),
-/// and whether they lose bits on the way (PCM beyond the 24 bits an f32 sample or an integer
-/// output carries: see [`Track::significant_bits`]).
+/// Whether `track`'s samples reach the device as they are (going by their significant bits,
+/// see [`Track::significant_bits`]), and whether a source with more than 24 of them loses
+/// some on the way.
 ///
-/// A 32-bit float source off the 24-bit grid (significant bits 32) is the one case where more
-/// than 24 bits get through: its f32 samples are kept as they are, so it is whole when we
-/// write float and the device takes float; any integer step on the way (ours or the OS's)
-/// rounds it, and then it counts as cut. Wider sources (64-bit float, 32-bit integer) lose
-/// their low bits already in the f32 samples.
+/// Three steps must each hold the significant bits:
+/// - our f32 samples: 24 bits of an integer source (a 32-bit integer's low byte or a 64-bit
+///   float's extra precision is cut there, whatever the output); a 32-bit float source as it
+///   is, however fine (its f32 samples are the file's own);
+/// - what we write: an integer format its width; float, any f32 sample;
+/// - the device: an integer DAC its physical width (the OS turns float into it); a float
+///   one, any f32 sample.
+///
+/// So a 32-bit float source on the 24-bit grid plays like 24-bit audio, one on the 32-bit
+/// grid is whole on a true 32-bit integer path too, and a finer one only where it stays
+/// float all the way. Truncated: more than 24 significant bits, and one step known to drop
+/// some (the device's format unknown counts as not known to).
 fn fits_bits(track: &Track, physical: Option<StreamFormat>, out: OutFormat) -> (bool, bool) {
-    let bits = track.significant_bits();
-    let float_whole = track.float32() && bits == Some(32);
-    let float_kept = out == OutFormat::F32 && physical.is_some_and(|p| p.float);
-    let fits = match (physical, bits) {
-        _ if float_whole => float_kept,
-        (Some(p), Some(b)) => (p.float || p.bits >= b) && out.bits() >= b && b <= 24,
-        _ => false,
-    };
-    // (Float that may stay float, the device's format unknown: not known to be cut.)
-    let integer = out != OutFormat::F32 || physical.is_some_and(|p| !p.float);
-    let truncated = track.dsd.is_none() && bits.is_some_and(|b| b > 24) && (!float_whole || integer);
+    let Some(bits) = track.significant_bits() else { return (false, false) };
+    let held = track.float32() || bits <= 24;
+    let written = out == OutFormat::F32 || out.bits() >= bits;
+    let device = physical.map(|p| p.float || p.bits >= bits);
+    let fits = held && written && device == Some(true);
+    let truncated = track.dsd.is_none() && bits > 24 && !(held && written && device != Some(false));
     (fits, truncated)
 }
 
@@ -5245,10 +5248,17 @@ mod tests {
             t
         }
 
-        /// 32-bit float finer than 24 bits.
-        fn off_grid() -> Track {
+        /// 32-bit float finer than 24 bits, on the 32-bit grid.
+        fn on_32_grid() -> Track {
             let t = track(32, true);
             t.note_f32([&vec![2f32.powi(-25); crate::decode::PADDED_AFTER][..]]);
+            t
+        }
+
+        /// 32-bit float finer than 32 bits.
+        fn off_grid() -> Track {
+            let t = track(32, true);
+            t.note_f32([&vec![2f32.powi(-25); crate::decode::PADDED_AFTER][..], &[2f32.powi(-40)][..]]);
             t
         }
 
@@ -5271,11 +5281,43 @@ mod tests {
             assert_eq!((p.bit_perfect, p.source_truncated), (false, true));
         }
 
-        /// A float sample like 2^-25 is exact in f32 and rounds to 0 in 24 bits: whole only
-        /// while it stays float all the way.
+        /// A float sample like 2^-25 is exact in f32, rounds to 0 in 24 bits and is a whole
+        /// number in 32: whole on a true 32-bit integer path or a float one, cut on anything
+        /// narrower.
         #[test]
-        fn a_float_file_finer_than_24_bits_is_whole_only_as_float() {
+        fn a_float_file_on_the_32_bit_grid_is_whole_in_32_bits() {
+            let t = on_32_grid();
+            assert_eq!(t.significant_bits(), Some(32));
+            let whole = [
+                (32, true, OutFormat::F32),
+                (32, false, OutFormat::I32 { bits: 32 }),
+                // Float written, the OS turning it into the DAC's 32-bit integers exactly.
+                (32, false, OutFormat::F32),
+            ];
+            for (bits, float, out) in whole {
+                let p = on(&t, bits, float, out);
+                assert_eq!((p.source_bits, p.bit_perfect, p.source_truncated), (Some(32), true, false), "{bits} {float} {out:?}");
+            }
+            let cut = [
+                (24, false, OutFormat::I24Packed),
+                (32, false, OutFormat::I32 { bits: 24 }),
+                // A 24-bit DAC behind a 32-bit container.
+                (24, false, OutFormat::I32 { bits: 32 }),
+                (24, false, OutFormat::F32),
+                (16, false, OutFormat::I16),
+            ];
+            for (bits, float, out) in cut {
+                let p = on(&t, bits, float, out);
+                assert_eq!((p.bit_perfect, p.source_truncated), (false, true), "{bits} {float} {out:?}");
+            }
+        }
+
+        /// A float sample like 2^-40 is exact in f32 and no 32-bit integer: whole only while it
+        /// stays float all the way.
+        #[test]
+        fn a_float_file_finer_than_32_bits_is_whole_only_as_float() {
             let t = off_grid();
+            assert_eq!(t.significant_bits(), Some(crate::decode::BEYOND_32_BITS));
             let p = on(&t, 32, true, OutFormat::F32);
             assert_eq!((p.source_bits, p.bit_perfect, p.source_truncated), (Some(32), true, false));
             for (bits, out) in [(24, OutFormat::I24Packed), (32, OutFormat::I32 { bits: 32 }), (16, OutFormat::I16)] {
@@ -5283,8 +5325,22 @@ mod tests {
                 assert_eq!((p.bit_perfect, p.source_truncated), (false, true), "{out:?}");
             }
             // Float written, the OS rounding it to the DAC's integers.
-            let p = on(&t, 24, false, OutFormat::F32);
-            assert_eq!((p.bit_perfect, p.source_truncated), (false, true));
+            for bits in [24, 32] {
+                let p = on(&t, bits, false, OutFormat::F32);
+                assert_eq!((p.bit_perfect, p.source_truncated), (false, true), "{bits}");
+            }
+        }
+
+        /// A 32-bit integer source with real low bits stays cut on a 32-bit integer path: our
+        /// f32 samples hold 24 of its bits, unlike a float source's.
+        #[test]
+        fn a_32_bit_integer_file_is_cut_on_a_32_bit_path_too() {
+            let full = track(32, false);
+            full.note_int32([&[0x1234_5678, -0x0765_4321][..]]);
+            for (float, out) in [(false, OutFormat::I32 { bits: 32 }), (true, OutFormat::F32)] {
+                let p = on(&full, 32, float, out);
+                assert_eq!((p.bit_perfect, p.source_truncated), (false, true), "{out:?}");
+            }
         }
 
         /// A float file that starts with silence: nothing decided, not on the grid, until the
@@ -5302,8 +5358,13 @@ mod tests {
             assert_eq!((next.bit_perfect, next.source_truncated), (true, false));
             // An off-grid float following on an integer path: cut; on a float path: whole.
             assert_eq!(p.now(&off_grid()), (false, true));
+            assert_eq!(p.now(&on_32_grid()), (false, true));
             let float_path = on(&t, 32, true, OutFormat::F32);
             assert_eq!(float_path.now(&off_grid()), (true, false));
+            // On a 32-bit integer path: whole on the 32-bit grid, cut off it.
+            let int32_path = on(&t, 32, false, OutFormat::I32 { bits: 32 });
+            assert_eq!(int32_path.now(&on_32_grid()), (true, false));
+            assert_eq!(int32_path.now(&off_grid()), (false, true));
         }
 
         #[test]
