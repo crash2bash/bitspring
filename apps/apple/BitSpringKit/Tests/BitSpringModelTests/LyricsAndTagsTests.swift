@@ -162,6 +162,22 @@ import Testing
         // The album field left alone isn't written.
         #expect(edits.values.allSatisfy { $0.album == nil && $0.albumArtist == nil })
     }
+
+    /// DSD in WavPack is 1-bit to the library, and read-only like a DSF; PCM WavPack is written.
+    @Test func dsdInWavPackIsReadOnly() {
+        var dsd = Self.track("/m/5.wv", "Five", artist: "Ann", n: 5)
+        dsd.bits = 1
+        dsd.sampleRate = 2_822_400
+        dsd.format = "WavPack"
+        var pcm = Self.track("/m/6.wv", "Six", artist: "Ann", n: 6)
+        pcm.bits = 24
+        pcm.format = "WavPack"
+        #expect(!TagDraft.editable(dsd))
+        #expect(TagDraft.editable(pcm))
+        let d = TagDraft(tracks: [dsd, pcm])
+        #expect(d.writable.map(\.path) == ["/m/6.wv"])
+        #expect(d.readOnly == 1)
+    }
 }
 
 @MainActor
