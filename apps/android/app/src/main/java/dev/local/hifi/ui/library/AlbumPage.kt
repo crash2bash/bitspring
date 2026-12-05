@@ -289,22 +289,51 @@ fun trackFormat(s: Strings, tr: LibTrack): String = tr.format + when {
     else -> " ${s.khz(tr.sampleRate)} ${s.t("unit.khz")}"
 }
 
-/** The library's buttons: the main action filled in porcelain, the others outlined (glass in that look). */
+/**
+ * The library's buttons: the main action filled in porcelain, the others outlined (glass in that look).
+ *
+ * @param solid a main action that must stand out from a card around it: solid porcelain in the
+ *   glass look too (where [primary] alone is a translucent white).
+ * @param icon an icon before the label.
+ */
 @Composable
-fun PillButton(label: String, primary: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+fun PillButton(
+    label: String,
+    primary: Boolean,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    solid: Boolean = false,
+    icon: Int? = null,
+    onClick: () -> Unit,
+) {
     val t = LocalTokens.current
     val c = t.colors
     val shape = RoundedCornerShape(22.dp)
     val surface = when {
+        primary && solid -> Modifier.clip(shape).background(c.mark)
         primary -> Modifier.clip(shape).background(c.selected)
         t.look == Look.Glass -> Modifier.glass(shape, blur = false)
         else -> Modifier.clip(shape).border(1.dp, c.outline, shape)
     }
-    Box(
+    val ink = when {
+        primary && solid -> c.onMark
+        primary -> c.onSelected
+        else -> c.on
+    }
+    Row(
         modifier.heightIn(min = 44.dp).widthIn(min = 64.dp).then(surface).clip(shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).alpha(if (enabled) 1f else 0.55f).padding(horizontal = 18.dp),
-        contentAlignment = Alignment.Center,
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = Type.label, color = if (primary) c.onSelected else c.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (icon != null) Ic(icon, ink, size = 19.dp, modifier = Modifier.padding(end = 7.dp))
+        Text(
+            label,
+            style = if (solid) Type.label.copy(fontWeight = FontWeight.SemiBold) else Type.label,
+            color = ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.heightIn
@@ -325,7 +326,7 @@ private fun TracksList(nav: LibraryNav, player: PlayerState, picker: PlaylistPic
 private fun TrackRows(nav: LibraryNav, tracks: List<dev.local.hifi.core.LibTrack>, current: String?, playing: Boolean, marks: MarksStore, player: PlayerState, picker: PlaylistPickerState) {
     LazyColumn(Modifier.fillMaxSize(), state = nav.tracksList, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 16.dp)) {
         itemsIndexed(tracks, key = { _, tr -> tr.path }, contentType = { _, _ -> "track" }) { i, tr ->
-            TrackLine(tr, tr.path == current, playing, marks, picker, nav.swipes, onPlay = { player.playPaths(nav.tracksShown.map { it.path }, i, PlayedFrom(PlayedFrom.Kind.Tracks)) })
+            TrackLine(tr, tr.path == current, playing, marks, picker, nav.swipes, onPlay = { player.playPaths(nav.tracksShown.map { it.path }, i, PlayedFrom(PlayedFrom.Kind.Tracks)) }, cover = true)
         }
     }
 }
@@ -359,7 +360,8 @@ private fun SortHeader(nav: LibraryNav, modifier: Modifier = Modifier) {
         )
     }
     Row(modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Head(TrackSort.Number, s.t("col.number"), Modifier.width(30.dp), TextAlign.End)
+        // Over the covers: no head (the rows of every album show no numbers to sort by).
+        Spacer(Modifier.width(ROW_COVER_SIZE))
         Head(TrackSort.Title, s.t("col.title"), Modifier.weight(1f).padding(start = 12.dp))
         Head(TrackSort.Duration, s.t("col.duration"), Modifier.padding(start = 8.dp).width(40.dp), TextAlign.End)
         val favOn = key == TrackSort.Fav
