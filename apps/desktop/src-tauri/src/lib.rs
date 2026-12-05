@@ -1442,8 +1442,9 @@ fn status(state: State<'_, AppState>) -> StatusDto {
     };
     drop(player);
     // Only for the track `now_playing` names (one that just joined on isn't yet); then its
-    // signal follows too, for whoever reads it next.
-    let ours = heard.is_some_and(|h| state.current.lock().unwrap().as_ref().is_some_and(|c| Arc::ptr_eq(&c.track, &h)));
+    // signal follows too, for whoever reads it next. A restart holds `current` while it finds
+    // the device and starts it (seconds): no answer then, rather than a wait.
+    let ours = heard.is_some_and(|h| current_is(&state, &h) == Some(true));
     if !ours {
         (s.bit_perfect, s.source_truncated) = (None, None);
     } else if let (Some(bit_perfect), Some(truncated)) = (s.bit_perfect, s.source_truncated)
@@ -1454,6 +1455,17 @@ fn status(state: State<'_, AppState>) -> StatusDto {
     }
     *state.last_status.lock().unwrap() = Some(s.clone());
     s
+}
+
+/// Whether `track` is the one `current` holds; None while a restart holds `current` (see
+/// `restart_with`), for callers that mustn't wait for it.
+fn current_is(state: &AppState, track: &Arc<Track>) -> Option<bool> {
+    let current = match state.current.try_lock() {
+        Ok(g) => g,
+        Err(TryLockError::WouldBlock) => return None,
+        Err(TryLockError::Poisoned(p)) => p.into_inner(),
+    };
+    Some(current.as_ref().is_some_and(|c| Arc::ptr_eq(&c.track, track)))
 }
 
 /// Peak level per channel (dBFS, floored at −90) since the previous call.
@@ -2221,6 +2233,19 @@ mod tests {
         assert_eq!(release_paused_output(&state), Some(false));
         assert!(matches!(restart_with(&state, Some(12.0), None), Ok(None)));
         assert_eq!(*state.resume_at.lock().unwrap(), None);
+    }
+
+    /// `status` asks whether the heard track is the current one without waiting for a
+    /// restart that holds `current` (it finds the device and starts it, seconds).
+    #[test]
+    fn status_does_not_wait_for_a_restart() {
+        let state = AppState::default();
+        let track = Arc::new(Track::from_samples(48_000, 2, Some(24), &[0.0; 96], Default::default()));
+        assert_eq!(current_is(&state, &track), Some(false));
+        let held = state.current.lock().unwrap();
+        assert_eq!(current_is(&state, &track), None);
+        drop(held);
+        assert_eq!(current_is(&state, &track), Some(false));
     }
 
     /// Levelling by album holds while albums play through; a shuffled queue is levelled
