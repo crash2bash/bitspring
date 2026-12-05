@@ -1,5 +1,5 @@
 import com.android.build.api.variant.BuildConfigField
-import groovy.json.JsonSlurper
+import java.util.Properties
 import javax.inject.Inject
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
@@ -13,10 +13,18 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// The version is bumped in one place for every platform: apps/desktop/package.json. The code is
-// the Tauri CLI's rule for its Android builds (major * 1000000 + minor * 1000 + patch: 0.26.1 is
-// 26001), so this app's builds follow the published ones and can update them.
-val appVersion: String = (JsonSlurper().parse(rootProject.file("../desktop/package.json")) as Map<*, *>)["version"] as String
+// The Android app has a version of its own, in apps/android/version.properties: an Android
+// release changes that file and nothing under apps/desktop (whose version is the Tauri builds').
+// The code is the Tauri CLI's rule for its Android builds (major * 1000000 + minor * 1000 +
+// patch: 0.26.1 is 26001), so this app's builds follow the published ones and can update them.
+val appVersion: String = rootProject.file("version.properties").let { file ->
+    val version = Properties().apply { file.inputStream().use(::load) }.getProperty("version")?.trim()
+    // A wrong number here would ship as a build that can't update an installed copy.
+    require(version != null && Regex("""\d+\.\d+\.\d+""").matches(version)) {
+        "${file.path}: expected a line like version=0.27.6, found ${version ?: "none"}"
+    }
+    version
+}
 val appVersionCode: Int = appVersion.split(".").map { it.takeWhile(Char::isDigit).toInt() }.let { (major, minor, patch) -> major * 1_000_000 + minor * 1_000 + patch }
 
 android {
