@@ -810,7 +810,7 @@
   "settings.crossfadeLength": "Duração",
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Trocar de faixa com os botões de volume",
-  "settings.volumeSkipHelp": "Segure aumentar volume para a próxima faixa e diminuir volume para a anterior. Um toque curto muda o volume como sempre. Funciona com a tela desligada enquanto a música toca.",
+  "settings.volumeSkipHelp": "Com a tela desligada e a música tocando, segure aumentar volume para a próxima faixa e diminuir volume para a anterior. Um toque curto muda o volume como sempre.",
   "lamp.crossfade": "Transição",
   "verdict.crossfade": "Transição em andamento: o fim da faixa anterior se mistura ao início desta.",
   "verdict.crossfadeAfter": "Quando terminar, o DAC volta a receber exatamente as amostras do arquivo.",

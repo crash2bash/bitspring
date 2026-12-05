@@ -810,7 +810,7 @@
   "settings.crossfadeLength": "Längd",
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Byt spår med volymknapparna",
-  "settings.volumeSkipHelp": "Håll in volym upp för nästa spår och volym ned för föregående. Ett kort tryck ändrar volymen som vanligt. Fungerar även med skärmen avstängd medan musik spelas.",
+  "settings.volumeSkipHelp": "Med skärmen avstängd medan musik spelas: håll in volym upp för nästa spår och volym ned för föregående. Ett kort tryck ändrar volymen som vanligt.",
   "lamp.crossfade": "Övertoning",
   "verdict.crossfade": "En övertoning pågår: slutet av förra spåret blandas med början av det här.",
   "verdict.crossfadeAfter": "Efteråt får DAC:n åter exakt de sampel som finns i filen.",

@@ -815,7 +815,7 @@
   "settings.crossfadeLength": "Długość",
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Zmiana utworów przyciskami głośności",
-  "settings.volumeSkipHelp": "Przytrzymaj „głośniej”, aby włączyć następny utwór, a „ciszej”, aby włączyć poprzedni. Krótkie naciśnięcie zmienia głośność jak zwykle. Działa też przy wyłączonym ekranie, gdy gra muzyka.",
+  "settings.volumeSkipHelp": "Przy wyłączonym ekranie, gdy gra muzyka, przytrzymaj „głośniej”, aby włączyć następny utwór, a „ciszej”, aby włączyć poprzedni. Krótkie naciśnięcie zmienia głośność jak zwykle.",
   "lamp.crossfade": "Przejście",
   "verdict.crossfade": "Trwa płynne przejście: koniec poprzedniego utworu miesza się z początkiem tego.",
   "verdict.crossfadeAfter": "Potem DAC znów dostaje dokładnie te próbki, które są w pliku.",

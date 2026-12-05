@@ -810,7 +810,7 @@
   "settings.crossfadeLength": "Duración",
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Cambiar de pista con los botones de volumen",
-  "settings.volumeSkipHelp": "Mantén pulsado subir volumen para la pista siguiente y bajar volumen para la anterior. Una pulsación corta cambia el volumen como siempre. Funciona con la pantalla apagada mientras suena música.",
+  "settings.volumeSkipHelp": "Con la pantalla apagada y música sonando, mantén pulsado subir volumen para la pista siguiente y bajar volumen para la anterior. Una pulsación corta cambia el volumen como siempre.",
   "lamp.crossfade": "Fundido",
   "verdict.crossfade": "Hay un fundido en curso: el final de la pista anterior se mezcla con el inicio de esta.",
   "verdict.crossfadeAfter": "Cuando termine, el DAC volverá a recibir exactamente las muestras del archivo.",

@@ -810,7 +810,7 @@
   "settings.crossfadeLength": "Dauer",
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Titel mit Lautstärketasten wechseln",
-  "settings.volumeSkipHelp": "Lauter gedrückt halten für den nächsten Titel, Leiser für den vorherigen. Ein kurzer Druck ändert die Lautstärke wie gewohnt. Funktioniert auch bei ausgeschaltetem Bildschirm, solange Musik läuft.",
+  "settings.volumeSkipHelp": "Bei ausgeschaltetem Bildschirm und laufender Musik: Lauter gedrückt halten für den nächsten Titel, Leiser für den vorherigen. Ein kurzer Druck ändert die Lautstärke wie gewohnt.",
   "lamp.crossfade": "Überblendung",
   "verdict.crossfade": "Eine Überblendung läuft: Das Ende des vorigen Titels wird in den Anfang dieses Titels gemischt.",
   "verdict.crossfadeAfter": "Danach erhält der DAC wieder genau die Samples, die in der Datei stehen.",

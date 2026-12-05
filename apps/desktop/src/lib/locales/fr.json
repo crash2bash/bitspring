@@ -810,7 +810,7 @@
   "settings.crossfadeLength": "Durée",
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Changer de morceau avec les touches de volume",
-  "settings.volumeSkipHelp": "Maintenez Volume + pour le morceau suivant, Volume − pour le précédent. Un appui bref change le volume comme d’habitude. Fonctionne aussi écran éteint pendant la lecture.",
+  "settings.volumeSkipHelp": "Écran éteint, pendant la lecture : maintenez Volume + pour le morceau suivant, Volume − pour le précédent. Un appui bref change le volume comme d’habitude.",
   "lamp.crossfade": "Fondu",
   "verdict.crossfade": "Un fondu enchaîné est en cours : la fin du morceau précédent se mêle au début de celui-ci.",
   "verdict.crossfadeAfter": "Ensuite, le DAC reçoit de nouveau exactement les échantillons du fichier.",

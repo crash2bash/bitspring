@@ -810,7 +810,7 @@
   "settings.crossfadeLength": "Length",
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Skip tracks with volume keys",
-  "settings.volumeSkipHelp": "Hold volume up for the next track, volume down for the previous one. A short press changes the volume as usual. Works with the screen off while music plays.",
+  "settings.volumeSkipHelp": "Hold volume up for the next track, volume down for the previous one, while the screen is off and music plays. A short press changes the volume as usual.",
   "lamp.crossfade": "Crossfade",
   "verdict.crossfade": "A crossfade is playing: the end of the previous track is mixed into the start of this one.",
   "verdict.crossfadeAfter": "Once it is over, the DAC gets exactly the samples stored in the file again.",

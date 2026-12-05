@@ -810,7 +810,7 @@
   "settings.crossfadeLength": "Kesto",
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Vaihda kappaletta äänenvoimakkuusnäppäimillä",
-  "settings.volumeSkipHelp": "Pidä äänenvoimakkuuden lisäysnäppäintä painettuna siirtyäksesi seuraavaan kappaleeseen ja vähennysnäppäintä palataksesi edelliseen. Lyhyt painallus muuttaa äänenvoimakkuutta tavalliseen tapaan. Toimii myös näytön ollessa pois päältä musiikin soidessa.",
+  "settings.volumeSkipHelp": "Kun näyttö on pois päältä ja musiikki soi, pidä äänenvoimakkuuden lisäysnäppäintä painettuna siirtyäksesi seuraavaan kappaleeseen ja vähennysnäppäintä palataksesi edelliseen. Lyhyt painallus muuttaa äänenvoimakkuutta tavalliseen tapaan.",
   "lamp.crossfade": "Häivytys",
   "verdict.crossfade": "Ristihäivytys käynnissä: edellisen kappaleen loppu sekoittuu tämän alkuun.",
   "verdict.crossfadeAfter": "Sen jälkeen DAC saa taas täsmälleen tiedoston näytteet.",

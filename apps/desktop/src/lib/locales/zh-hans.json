@@ -810,7 +810,7 @@
   "settings.crossfadeLength": "时长",
   "settings.crossfadeSecs": "{n} 秒",
   "settings.volumeSkip": "用音量键切换曲目",
-  "settings.volumeSkipHelp": "长按音量加切到下一首，长按音量减切到上一首。短按照常调节音量。播放音乐时，熄屏也能使用。",
+  "settings.volumeSkipHelp": "熄屏播放音乐时，长按音量加切到下一首，长按音量减切到上一首。短按照常调节音量。",
   "lamp.crossfade": "交叉淡化",
   "verdict.crossfade": "正在交叉淡化：上一首的结尾与这一首的开头混在一起。",
   "verdict.crossfadeAfter": "结束后，DAC 将再次收到文件中原样的采样。",

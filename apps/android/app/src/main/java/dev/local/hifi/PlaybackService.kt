@@ -38,9 +38,11 @@ import dev.local.hifi.core.VolumeKeyHold
  * tells it (update / progress / clear) and sends button presses back (nativeCommand). While our
  * own USB driver plays on a DAC, the volume keys and the system's volume panel drive its volume
  * through the session (hardwareVolume / nativeSetVolume): the DAC's own where it has one, else
- * the player's software volume. Otherwise, while music plays and long presses of the volume keys
- * skip tracks (Settings → Playback, on by default), the session takes the keys too, for Android's
- * own media volume ([StreamVolume]): a short press steps it as Android would, a long one skips.
+ * the player's software volume. Otherwise, while music plays with the screen off and long presses
+ * of the volume keys skip tracks (Settings → Playback, on by default), the session takes the keys
+ * too, for Android's own media volume ([StreamVolume]): a short press steps it as Android would, a
+ * long one skips. With the screen on the keys are Android's, as with no app: a remote volume shows
+ * in the volume panel as a cast slider and in the media controls as "Other device".
  *
  * The session ends with the user's leaving, as people expect of a music player: swiping the app
  * away from Recents while nothing is heard (paused, finished, nothing loaded) stops playback and
@@ -124,6 +126,9 @@ class PlaybackService : Service() {
     private val holdCheck = Runnable { held(hold.tick(SystemClock.uptimeMillis())) }
     /** Keeps [StreamVolume] at Android's media volume as it changes elsewhere. */
     private var volumeWatch: BroadcastReceiver? = null
+    /** The screen is on (long presses skip only while it is off). */
+    private var screenOn = true
+    private var screenWatch: BroadcastReceiver? = null
 
     /** Rust calls in from its own threads; MediaSession and notifications live on the main one. */
     private fun onMain(block: () -> Unit) {
@@ -143,9 +148,35 @@ class PlaybackService : Service() {
       s.isActive = true
       session = s
       app = ctx.applicationContext
+      watchScreen(ctx)
       syncVolume(ctx)
       return s
     }
+
+    /** The screen going off and on moves the keys to the session and back (see [syncVolume]). */
+    private fun watchScreen(ctx: Context) {
+      if (screenWatch != null) return
+      val app = ctx.applicationContext
+      screenOn = app.getSystemService(PowerManager::class.java).isInteractive
+      val r = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+          val on = i?.action == Intent.ACTION_SCREEN_ON
+          if (on == screenOn) return
+          screenOn = on
+          forgetPress()
+          syncVolume(app)
+        }
+      }
+      val filter = IntentFilter().apply {
+        addAction(Intent.ACTION_SCREEN_ON)
+        addAction(Intent.ACTION_SCREEN_OFF)
+      }
+      ContextCompat.registerReceiver(app, r, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+      screenWatch = r
+    }
+
+    /** Long presses skip now: switched on, and the screen is off. */
+    private val skipping get() = volumeSkip && !screenOn
 
     /** AppCore: Settings' "Skip tracks with volume keys" (on unless switched off). */
     @JvmStatic fun volumeSkip(ctx: Context, on: Boolean) = onMain {
@@ -157,17 +188,17 @@ class PlaybackService : Service() {
 
     /**
      * Who has the volume keys: the volume of what our USB driver plays while it plays ([DacVolume]);
-     * else, while music plays and long presses skip, Android's media volume through the session
-     * ([StreamVolume]); else Android itself, as with no app (paused, or the switch off). (While
-     * paused the session isn't the one Android gives the keys to anyway: it gives them to a
-     * session that plays.)
+     * else, while music plays with the screen off and long presses skip, Android's media volume
+     * through the session ([StreamVolume]); else Android itself, as with no app (the screen on,
+     * paused, or the switch off). (While paused the session isn't the one Android gives the keys
+     * to anyway: it gives them to a session that plays.)
      */
     private fun syncVolume(ctx: Context) {
       val s = session ?: return
       main.removeCallbacks(toLocal)
       when {
         hardwareVolume != VOLUME_NONE -> remote(s)
-        volumeSkip && playing -> streamVolume(ctx, s)
+        skipping && playing -> streamVolume(ctx, s)
         else -> local(s)
       }
     }
@@ -210,11 +241,12 @@ class PlaybackService : Service() {
     }
 
     /** The volume of what our USB driver plays, in [VOLUME_STEPS] steps (see [remote]). Long
-     *  presses skip here too: the step a press made goes back to where it was. */
+     *  presses skip here too, with the screen off: the step a press made goes back to where it
+     *  was. With the screen on a key held steps on at its repeat rate, as before. */
     private class DacVolume(step: Int) : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, VOLUME_STEPS, step) {
       override fun onSetVolumeTo(volume: Int) = set(volume)
       override fun onAdjustVolume(direction: Int) {
-        if (!volumeSkip) {
+        if (!skipping) {
           // (Raise and lower only; a remote session gets no mute from Android.)
           if (direction == 1 || direction == -1) set(currentVolume + direction)
           return
@@ -261,7 +293,7 @@ class PlaybackService : Service() {
         sync()
       }
       override fun onAdjustVolume(direction: Int) {
-        if (!volumeSkip) {
+        if (!skipping) {
           if (direction == 1 || direction == -1) step(direction)
           return
         }
@@ -309,8 +341,8 @@ class PlaybackService : Service() {
     }
 
     /**
-     * A step the session got for a volume key ([direction]: +1 or -1 pressed, again for each
-     * repeat of a key held with the screen on, 0 released), with long presses skipping. A press's
+     * A step the session got for a volume key ([direction]: +1 or -1 pressed, 0 released; with
+     * the screen off a key held sends nothing in between), with long presses skipping. A press's
      * first step goes through [apply] at once, so a short press is as quick as without the app; a
      * press held [VolumeKeyHold.LONG_MS] has it taken back by [undo] and skips, once.
      */
@@ -447,7 +479,8 @@ class PlaybackService : Service() {
         .setState(if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, positionMs, if (isPlaying) 1f else 0f, SystemClock.elapsedRealtime())
         .build()
       session(ctx).setPlaybackState(state)
-      // Android's media volume goes to the session while music plays (long presses skip), back
+      // Android's media volume goes to the session while music plays with the screen off (long
+      // presses skip; [watchScreen] moves it on the screen's going off and on), back
       // to Android a while after it stops: not between two tracks. (Not while a DAC's volume
       // is on the session, or on its way off it: [hardwareVolume] and [toLocal] see to that.)
       if (hardwareVolume == VOLUME_NONE && volumeProvider !is DacVolume) {
@@ -483,6 +516,8 @@ class PlaybackService : Service() {
       session = null
       volumeProvider = null
       stopWatchingVolume()
+      screenWatch?.let { r -> app?.let { runCatching { it.unregisterReceiver(r) } } }
+      screenWatch = null
       forgetPress()
       metadata = null
     }
