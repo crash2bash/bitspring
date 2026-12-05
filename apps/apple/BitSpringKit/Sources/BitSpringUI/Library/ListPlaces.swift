@@ -21,17 +21,15 @@ extension View {
 @MainActor
 final class RowsInSight {
     private var shown: Set<String> = []
-    private var order: [String: Int] = [:]
-    private var orderKey: (count: Int, first: String?, last: String?) = (0, nil, nil)
+    private var order = RowRanks()
     private var pending = false
     /// The list is being brought back to its place: what comes into sight meanwhile isn't it.
     var restoring = false
 
-    /// The rows' ids in the list's order (made again only when the list is another one).
-    func order(_ ids: @autoclosure () -> [String], count: Int, first: String?, last: String?) {
-        guard orderKey.count != count || orderKey.first != first || orderKey.last != last else { return }
-        orderKey = (count, first, last)
-        order = Dictionary(ids().enumerated().map { ($1, $0) }) { a, _ in a }
+    /// The rows' ids in the list's order, made again only when the list is made again (its
+    /// `revision` moved: a new order of the same rows is another list).
+    func order(_ ids: @autoclosure () -> [String], revision: AnyHashable) {
+        order.update(revision: revision, ids)
     }
 
     func appeared(_ id: String, key: String, library: LibraryStore) {
@@ -52,7 +50,7 @@ final class RowsInSight {
         pending = true
         Task { @MainActor in
             pending = false
-            guard !restoring, let top = shown.min(by: { (order[$0] ?? .max) < (order[$1] ?? .max) }) else { return }
+            guard !restoring, let top = shown.min(by: { order.rank($0) < order.rank($1) }) else { return }
             library.places[key] = top
         }
     }

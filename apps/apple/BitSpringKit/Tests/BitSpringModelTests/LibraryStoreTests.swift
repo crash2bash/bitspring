@@ -341,6 +341,32 @@ func makeLibrary(_ scene: DemoScene = .none, settings: UiSettings = UiSettings(v
         #expect(ranks["Track 2"]! < ranks["Track 10"]!)
         #expect(ranks["Zed"]! > ranks["Track 10"]!)
     }
+
+    /// A list's rows are ranked again whenever it is made again: a new order of the same rows
+    /// with the same first and last ones is another list.
+    @Test func rowRanksFollowTheListsRevision() async throws {
+        let (store, _) = try await makeLibrary()
+        store.view = .tracks
+        await store.listsSettled()
+        var ranks = RowRanks()
+        let before = store.trackListRevision
+        ranks.update(revision: before) { store.shownTracks.map(\.path) }
+        let first = store.shownTracks[0].path
+        #expect(ranks.rank(first) == 0)
+        store.sortTracks(by: .title)
+        await store.listsSettled()
+        #expect(store.trackListRevision != before)
+        let now = store.shownTracks.map(\.path)
+        ranks.update(revision: store.trackListRevision) { now }
+        #expect(now.indices.allSatisfy { ranks.rank(now[$0]) == $0 })
+        #expect(ranks.rank("/nowhere") == .max)
+        // The same revision: the ids aren't even asked for.
+        ranks.update(revision: store.trackListRevision) { Issue.record("asked again"); return [] }
+        let albums = store.albumListsRevision
+        store.albumSort = .title
+        await store.listsSettled()
+        #expect(store.albumListsRevision != albums)
+    }
 }
 
 /// Polls `condition` on the main actor until it holds (a second at most).

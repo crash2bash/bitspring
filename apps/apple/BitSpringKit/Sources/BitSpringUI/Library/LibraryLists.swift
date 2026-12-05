@@ -14,7 +14,7 @@ struct GroupList: View {
     var body: some View {
         let library = model.library
         let key = ListPlace.of(byGenre ? LibView.genres : .artists)
-        let _ = sight.order([LibraryBar.top] + groups.map(\.name), count: groups.count, first: groups.first?.name, last: groups.last?.name)
+        let _ = sight.order([LibraryBar.top] + groups.map(\.name), revision: [byGenre ? 1 : 0, library.albumListsRevision])
         ScrollViewReader { proxy in
         List {
             if groups.isEmpty {
@@ -200,7 +200,7 @@ struct TrackList: View {
         let library = model.library
         let tracks = library.shownTracks
         let key = ListPlace.of(LibView.tracks)
-        let _ = sight.order(tracks.map(\.path), count: tracks.count, first: tracks.first?.path, last: tracks.last?.path)
+        let _ = sight.order(tracks.map(\.path), revision: library.trackListRevision)
         ScrollViewReader { proxy in
         List {
             if tracks.isEmpty {
