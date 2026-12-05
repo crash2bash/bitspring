@@ -278,6 +278,25 @@ struct Format {
     channels: usize,
     /// 1-bit samples per second.
     rate: u32,
+    /// The speakers the channels are for, in stored order: the file's channel mask (WAVE's
+    /// bits) when it places every channel, else None (the usual layout for the count).
+    speakers: Option<Vec<crate::channels::Speaker>>,
+}
+
+/// ID_CHANNEL_INFO (`read_channel_info` in `src/open_utils.c`): the channel count and the
+/// channel mask. Up to 5 bytes: the count, then the mask's bytes, lowest first. 6 or 7 (the
+/// layout for more than 255 channels): the count less one in byte 0 and the low nibble of
+/// byte 2, the stream count in between, then 3 or 4 mask bytes.
+fn channel_info(d: &[u8]) -> (usize, u32) {
+    let (channels, mask) = if d.len() >= 6 { ((d[0] as usize | ((d[2] as usize & 0xf) << 8)) + 1, &d[3..]) } else { (d[0] as usize, &d[1..]) };
+    (channels, mask.iter().rev().fold(0, |m, &b| m << 8 | b as u32))
+}
+
+/// The speakers a channel mask names, when it names one for each of `channels` (as a WAVE or
+/// FLAC file's mask is taken; see `decode.rs`). A mask with fewer leaves the rest unplaced,
+/// and with more is one the reference refuses: either way, the count decides.
+fn speakers(mask: u32, channels: usize) -> Option<Vec<crate::channels::Speaker>> {
+    (mask.count_ones() as usize == channels).then(|| crate::channels::from_mask(mask as u64))
 }
 
 fn format_of(block: &[u8], h: &Header) -> Result<Format> {
@@ -285,6 +304,7 @@ fn format_of(block: &[u8], h: &Header) -> Result<Format> {
         bail!("WavPack: not DSD");
     }
     let mut channels = if h.flags & MONO_FLAG != 0 { 1 } else { 2 };
+    let mut mask = 0;
     let srate = (h.flags & SRATE_MASK) >> SRATE_LSB;
     let mut rate = SAMPLE_RATES.get(srate as usize).copied().unwrap_or(44_100);
     let mut shift = None;
@@ -292,7 +312,7 @@ fn format_of(block: &[u8], h: &Header) -> Result<Format> {
         let d = &block[r];
         match id {
             ID_CHANNEL_INFO if !d.is_empty() && d.len() <= 7 => {
-                channels = if d.len() >= 6 { (d[0] as usize | ((d[2] as usize & 0xf) << 8)) + 1 } else { d[0] as usize };
+                (channels, mask) = channel_info(d);
             }
             ID_SAMPLE_RATE if d.len() == 3 || d.len() == 4 => {
                 rate = d[0] as u32 | (d[1] as u32) << 8 | (d[2] as u32) << 16 | if d.len() == 4 { (d[3] as u32 & 0x7f) << 24 } else { 0 };
@@ -308,7 +328,7 @@ fn format_of(block: &[u8], h: &Header) -> Result<Format> {
     if !(1..=MAX_CHANNELS).contains(&channels) {
         bail!("WavPack DSD: {channels} channels");
     }
-    Ok(Format { channels, rate: bits as u32 })
+    Ok(Format { channels, rate: bits as u32, speakers: speakers(mask, channels) })
 }
 
 /// The first block that carries audio (the reference allows 16 others before it).
@@ -343,6 +363,9 @@ pub fn is_dsd(path: &Path) -> bool {
 pub struct Head {
     pub rate: u32,
     pub channels: usize,
+    /// Where the file says its channels go (its channel mask); None: the usual layout for
+    /// the count.
+    pub speakers: Option<Vec<crate::channels::Speaker>>,
     /// 1-bit samples per channel.
     pub samples: u64,
     pub meta: TrackMeta,
@@ -375,7 +398,7 @@ pub fn probe(path: &Path) -> Result<Head> {
     if meta.cover.is_none() {
         meta.cover = crate::decode::folder_cover(path);
     }
-    Ok(Head { rate: f.rate, channels: f.channels, samples: total * 8, meta })
+    Ok(Head { rate: f.rate, channels: f.channels, speakers: f.speakers, samples: total * 8, meta })
 }
 
 /// Read the DSD from byte `from` of each channel on, as per-channel runs (MSB = oldest bit).
@@ -1239,6 +1262,71 @@ mod tests {
         for p in [src, p] {
             let _ = std::fs::remove_file(p);
         }
+    }
+
+    /// ID_CHANNEL_INFO in both its layouts; a mask places the channels only when it names
+    /// one speaker for each.
+    #[test]
+    fn channel_info_carries_the_mask() {
+        use crate::channels::Speaker::*;
+        // Short: the count, then the mask, lowest byte first.
+        assert_eq!(channel_info(&[2]), (2, 0));
+        assert_eq!(channel_info(&[4, 0x0f]), (4, 0x0f));
+        assert_eq!(channel_info(&[6, 0x0f, 0x06]), (6, 0x60f));
+        assert_eq!(channel_info(&[8, 0x3f, 0x06, 0, 0]), (8, 0x63f));
+        // Long: the count less one (low byte, then byte 2's low nibble), streams, the mask.
+        assert_eq!(channel_info(&[3, 2, 0, 0x0f, 0, 0]), (4, 0x0f));
+        assert_eq!(channel_info(&[5, 3, 0x10, 0x0f, 0x06, 0, 0]), (6, 0x60f));
+        assert_eq!(channel_info(&[0xff, 0, 0x21, 0, 0, 0, 0x80]), (0x200, 0x8000_0000));
+
+        assert_eq!(speakers(0x0f, 4), Some(vec![FrontLeft, FrontRight, FrontCenter, Lfe]));
+        assert_eq!(speakers(0x60f, 6), Some(vec![FrontLeft, FrontRight, FrontCenter, Lfe, SideLeft, SideRight]));
+        // No mask, or one that places too few or too many: the count decides.
+        for (mask, ch) in [(0, 4), (0x4, 4), (0x3, 4), (0x3f, 4)] {
+            assert_eq!(speakers(mask, ch), None, "{mask:#x} for {ch}");
+        }
+    }
+
+    /// The speakers a file names reach the track (an FL FR FC LFE file isn't quad); a file
+    /// that names none, or not all, plays in the usual layout for its count.
+    #[test]
+    fn channel_masks_place_the_speakers() {
+        if !have_wavpack() {
+            return;
+        }
+        use crate::channels::{Speaker, Speaker::*, default_layout};
+        // (name, channels, wavpack options, DSDIFF source, speakers)
+        type Case = (&'static str, usize, &'static [&'static str], bool, Vec<Speaker>);
+        let cases: &[Case] = &[
+            ("four-3.1", 4, &["--channel-order=FL,FR,FC,LFE"], true, vec![FrontLeft, FrontRight, FrontCenter, Lfe]),
+            ("six-5.1-side", 6, &["--channel-order=FL,FR,FC,LFE,SL,SR"], true, vec![FrontLeft, FrontRight, FrontCenter, Lfe, SideLeft, SideRight]),
+            // Our DSDIFF names its channels C000…: unassigned, no mask.
+            ("four-unnamed", 4, &[], true, default_layout(4)),
+            ("six-unnamed", 6, &[], true, default_layout(6)),
+            // Our DSF says mono for these: wavpack keeps FC, one speaker for four channels.
+            ("four-partial", 4, &[], false, default_layout(4)),
+        ];
+        for (name, ch, args, dff, want) in cases {
+            let bits = modulate(DSD64, *ch, 0.05, tone);
+            let src = tmp(&format!("{name}.{}", if *dff { "dff" } else { "dsf" }));
+            if *dff { write_dff(&src, DSD64, &bits) } else { write_dsf(&src, DSD64, &bits) }.unwrap();
+            let wv = tmp(&format!("{name}.wv"));
+            wavpack(&src, args, &wv);
+            let h = crate::dsd::probe(&wv).unwrap();
+            assert_eq!(h.channels, *ch, "{name}");
+            assert_eq!(h.speakers.is_some(), !args.is_empty(), "{name}");
+            for mode in [DsdMode::Dop, DsdMode::Pcm] {
+                let t = crate::open_file(&wv, mode).unwrap();
+                assert_eq!(&t.layout, want, "{name} {mode:?}");
+                assert!(t.wait_for(usize::MAX, Duration::from_secs(10)));
+                assert_eq!(t.error(), None, "{name} {mode:?}");
+            }
+            assert!(read(&wv, 0) == bits, "{name}: differs from the source");
+            for p in [src, wv] {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+        assert_eq!(crate::channels::name(&cases[0].4), "3.1");
     }
 
     /// Decode speed of a file ($BITSPRING_WV_DSD) as a multiple of real time. Ignored by

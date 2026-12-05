@@ -94,6 +94,9 @@ pub struct DsdHeader {
     /// 1-bit samples per second per channel.
     pub rate: u32,
     pub channels: usize,
+    /// Which speaker each channel is for, where the file says (a WavPack channel mask); None:
+    /// the usual layout for the count.
+    pub speakers: Option<Vec<crate::channels::Speaker>>,
     /// 1-bit samples per channel.
     pub samples: u64,
     pub meta: TrackMeta,
@@ -139,11 +142,11 @@ fn id3_meta(tag: &[u8]) -> TrackMeta {
 pub fn probe(path: &Path) -> Result<DsdHeader> {
     if let Some(s) = path.to_str().filter(|s| crate::sacd::split(s).1.is_some()) {
         let t = crate::sacd::probe(s)?;
-        return Ok(DsdHeader { rate: t.rate, channels: t.channels, samples: t.samples, meta: t.meta, container: "SACD", layout: Layout::Sacd, data_start: 0, data_len: 0 });
+        return Ok(DsdHeader { rate: t.rate, channels: t.channels, speakers: None, samples: t.samples, meta: t.meta, container: "SACD", layout: Layout::Sacd, data_start: 0, data_len: 0 });
     }
     if crate::wavpack_dsd::is_dsd(path) {
         let t = crate::wavpack_dsd::probe(path)?;
-        return Ok(DsdHeader { rate: t.rate, channels: t.channels, samples: t.samples, meta: t.meta, container: "WavPack", layout: Layout::WavPack, data_start: 0, data_len: 0 });
+        return Ok(DsdHeader { rate: t.rate, channels: t.channels, speakers: t.speakers, samples: t.samples, meta: t.meta, container: "WavPack", layout: Layout::WavPack, data_start: 0, data_len: 0 });
     }
     let mut f = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let file_len = f.metadata()?.len();
@@ -193,6 +196,7 @@ fn probe_dsf(f: &mut File, file_len: u64) -> Result<DsdHeader> {
     Ok(DsdHeader {
         rate,
         channels,
+        speakers: None,
         samples,
         meta,
         container: "DSF",
@@ -260,6 +264,7 @@ fn probe_dff(f: &mut File, file_len: u64) -> Result<DsdHeader> {
     Ok(DsdHeader {
         rate,
         channels,
+        speakers: None,
         samples: data_len / channels as u64 * 8,
         meta,
         container: "DFF",
@@ -389,7 +394,7 @@ pub fn open_dsd_at(path: &Path, mode: DsdMode, start_secs: f64) -> Result<Arc<Tr
     if h.meta.cover.is_none() {
         h.meta.cover = crate::decode::folder_cover(path);
     }
-    let track = match mode {
+    let mut track = match mode {
         DsdMode::Dop => Track::new_dop(h.rate, h.channels, h.meta.clone(), (h.samples / 16) as usize),
         DsdMode::Pcm => {
             let rate = pcm_rate(h.rate);
@@ -398,6 +403,9 @@ pub fn open_dsd_at(path: &Path, mode: DsdMode, start_secs: f64) -> Result<Arc<Tr
             t
         }
     };
+    if let Some(speakers) = h.speakers.clone().filter(|s| s.len() == track.channels) {
+        track.layout = speakers;
+    }
     // Bytes per channel per output frame: 2 for DoP (16 bits), the decimation for PCM.
     let per_frame = (h.rate / 8 / track.sample_rate) as u64;
     let target = (start_secs.max(0.0) * track.sample_rate as f64) as u64;
