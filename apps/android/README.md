@@ -1,8 +1,9 @@
 # BitSpring for Android
 
 The native Android app (Jetpack Compose) over the Rust core, which `crates/android/build.sh`
-builds as `libbitspring.so` (see `crates/android/README.md`). The version comes from
-`apps/desktop/package.json`, as for every platform; the version code is
+builds as `libbitspring.so` (see `crates/android/README.md`). The version is this app's own,
+in `version.properties` here: an Android release changes that one file (nothing under
+`apps/desktop`, whose version belongs to the Tauri builds). The version code is
 `major * 1000000 + minor * 1000 + patch`. Only `arm64-v8a` is built.
 
 ## The three variants
