@@ -68,11 +68,15 @@ function compareVersions(a, b) {
 const run = (tool, toolArgs) => execFileSync(sdkTool(tool), toolArgs, { stdio: 'inherit' });
 
 // The package's contents: the exe (Tauri embeds the frontend and links WebView2Loader statically,
-// so it is the whole app), the manifest and the tile/taskbar icons.
+// so it is the whole app), the manifest and the tile/taskbar icons, and the licence texts every
+// build carries (LICENSE, and NOTICE with the third-party notices, such as WavPack's, whose
+// licence asks binaries to carry it), as the installers have them (tauri.conf.json resources).
 const layout = join(out, `layout-${arch}`);
 rmSync(layout, { recursive: true, force: true });
 mkdirSync(layout, { recursive: true });
 cpSync(exe, join(layout, 'BitSpring.exe'));
+const repoRoot = resolve(tauriDir, '../../..');
+for (const file of ['LICENSE', 'NOTICE']) cpSync(join(repoRoot, file), join(layout, file));
 cpSync(join(storeDir, 'Assets'), join(layout, 'Assets'), { recursive: true });
 writeFileSync(join(layout, 'AppxManifest.xml'), manifest);
 

@@ -35,6 +35,14 @@ public enum BrandFonts {
         guard let url = Bundle.module.url(forResource: file, withExtension: "txt", subdirectory: "Fonts") else { return nil }
         return try? String(contentsOf: url, encoding: .utf8)
     }
+
+    /// The repository's NOTICE, which the app bundle carries (project.yml): the third-party
+    /// notices, such as the WavPack DSD decoder's BSD licence, which asks binaries to carry it.
+    /// None outside the app (previews, tests).
+    static func notices() -> String? {
+        guard let url = Bundle.main.url(forResource: "NOTICE", withExtension: nil) else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
 }
 
 /// The app's type: one scale (Android's Type.kt), each style growing with Dynamic Type from the

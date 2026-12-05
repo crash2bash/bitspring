@@ -158,7 +158,7 @@
   "step.headroom": "{db} dB headroom mod klipning",
   "step.headroomPending": "{db} dB headroom mod klipning (mens nummeret indlæses)",
   "step.restore": "diskant genskabt over {rate} kHz",
-  "step.truncate": "32 bit afkortet til 24",
+  "step.truncate": "{bits} bit afkortet til 24",
   "step.volume": "lydstyrke sænket i BitSpring, {db} dB",
   "step.bluetooth": "Bluetooth omkoder til AAC",
   "step.airplay": "sendes over netværket",

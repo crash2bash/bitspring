@@ -133,9 +133,10 @@ pub struct SignalPath {
     pub source_rate: u32,
     /// The source's bit depth as stored (32 for a float file too).
     pub source_bits: Option<u32>,
-    /// PCM with more significant bits than the f32 samples carry (24): the lowest are cut. See
-    /// [`Track::significant_bits`]; like `bit_perfect`, it can settle after the start
-    /// ([`now`](Self::now) has it as it is).
+    /// PCM with more significant bits than reach the device (24): the lowest are cut (a 32-bit
+    /// integer or 64-bit float source, in its f32 samples) or rounded off (a 32-bit float
+    /// source finer than 24 bits, on an integer output). See [`Track::significant_bits`];
+    /// like `bit_perfect`, it can settle after the start ([`now`](Self::now) has it as it is).
     pub source_truncated: bool,
     pub device_rate: f64,
     pub physical: Option<StreamFormat>,
@@ -167,8 +168,8 @@ pub struct SignalPath {
     /// The gain this track plays at (volume levelling, peak headroom), when one applies.
     pub level: Option<Level>,
     pub bit_perfect: bool,
-    /// Significant bits of the samples we write (for a following track's bit-perfect check).
-    out_bits: u32,
+    /// The sample format we write (for a following track's bit-perfect check).
+    out: OutFormat,
     /// Bit-perfect apart from the source's bit depth (rate, access, transport, no processing).
     pcm_clean: bool,
     /// This playback applies each track's level.
@@ -207,7 +208,7 @@ impl SignalPath {
         if track.is_dop() {
             return (self.bit_perfect, false);
         }
-        let (fits, truncated) = fits_bits(track, self.physical, self.out_bits);
+        let (fits, truncated) = fits_bits(track, self.physical, self.out);
         (self.pcm_clean && fits, truncated)
     }
 
@@ -475,14 +476,27 @@ fn start_helper() -> Option<Helper> {
 }
 
 /// Whether `track`'s samples reach the device as they are (going by their significant bits),
-/// and whether they lose bits on the way in (PCM beyond the 24 bits f32 holds exactly).
-fn fits_bits(track: &Track, physical: Option<StreamFormat>, out_bits: u32) -> (bool, bool) {
+/// and whether they lose bits on the way (PCM beyond the 24 bits an f32 sample or an integer
+/// output carries: see [`Track::significant_bits`]).
+///
+/// A 32-bit float source off the 24-bit grid (significant bits 32) is the one case where more
+/// than 24 bits get through: its f32 samples are kept as they are, so it is whole when we
+/// write float and the device takes float; any integer step on the way (ours or the OS's)
+/// rounds it, and then it counts as cut. Wider sources (64-bit float, 32-bit integer) lose
+/// their low bits already in the f32 samples.
+fn fits_bits(track: &Track, physical: Option<StreamFormat>, out: OutFormat) -> (bool, bool) {
     let bits = track.significant_bits();
+    let float_whole = track.float32() && bits == Some(32);
+    let float_kept = out == OutFormat::F32 && physical.is_some_and(|p| p.float);
     let fits = match (physical, bits) {
-        (Some(p), Some(b)) => (p.float || p.bits >= b) && out_bits >= b && b <= 24,
+        _ if float_whole => float_kept,
+        (Some(p), Some(b)) => (p.float || p.bits >= b) && out.bits() >= b && b <= 24,
         _ => false,
     };
-    (fits, track.dsd.is_none() && bits.is_some_and(|b| b > 24))
+    // (Float that may stay float, the device's format unknown: not known to be cut.)
+    let integer = out != OutFormat::F32 || physical.is_some_and(|p| !p.float);
+    let truncated = track.dsd.is_none() && bits.is_some_and(|b| b > 24) && (!float_whole || integer);
+    (fits, truncated)
 }
 
 /// Fill in the signal path from what the backend actually got from the device.
@@ -506,7 +520,7 @@ pub(crate) fn signal_path(
         && exclusive
         && transport.can_be_bit_perfect()
         && plan.route.is_direct();
-    let (bits_ok, source_truncated) = fits_bits(track, physical, out.bits());
+    let (bits_ok, source_truncated) = fits_bits(track, physical, out);
     let mut path = SignalPath {
         layout: crate::channels::name(&track.layout),
         downmix: plan.route.folds().then(|| Downmix {
@@ -537,7 +551,7 @@ pub(crate) fn signal_path(
         // access (the backend checked). Only a DSD track's own bits are bit-perfect: PCM
         // encoded to DSD is a new signal.
         bit_perfect: (plan.dop && plan.encode.is_none() && track.is_dop() && transport.can_be_bit_perfect()) || pcm_clean && bits_ok,
-        out_bits: out.bits(),
+        out,
         pcm_clean,
         leveled,
     };
@@ -5216,13 +5230,80 @@ mod tests {
             signal_path(t, &PlayOptions::default(), &plan, 48_000.0, Some(physical), OutFormat::I24Packed, true, Transport::Usb)
         }
 
+        /// The path of a plain playback on a DAC of this format, written as `out`.
+        fn on(t: &Track, physical_bits: u32, physical_float: bool, out: OutFormat) -> SignalPath {
+            let plan = plan(t, &PlayOptions::default(), &[RateRange::exact(48_000.0)], "DAC", true, &crate::channels::default_layout(2)).unwrap();
+            let physical = StreamFormat { sample_rate: 48_000.0, bits: physical_bits, float: physical_float, channels: 2, non_mixable: true };
+            signal_path(t, &PlayOptions::default(), &plan, 48_000.0, Some(physical), out, true, Transport::Usb)
+        }
+
+        /// 32-bit float on the 24-bit grid (24-bit integers stored as float).
+        fn on_grid() -> Track {
+            let t = track(32, true);
+            let music: Vec<f32> = (1..=crate::decode::PADDED_AFTER as i32).map(|i| (i * 1999 - 4_000_000) as f32 / 8_388_608.0).collect();
+            t.note_f32([&music[..]]);
+            t
+        }
+
+        /// 32-bit float finer than 24 bits.
+        fn off_grid() -> Track {
+            let t = track(32, true);
+            t.note_f32([&vec![2f32.powi(-25); crate::decode::PADDED_AFTER][..]]);
+            t
+        }
+
         #[test]
-        fn a_float_file_is_not_cut() {
-            let p = on_24_bits(&track(32, true));
-            assert_eq!((p.source_bits, p.bit_perfect, p.source_truncated), (Some(32), true, false));
+        fn a_float_file_on_the_24_bit_grid_is_not_cut() {
+            let t = on_grid();
+            for out in [OutFormat::I24Packed, OutFormat::I32 { bits: 32 }, OutFormat::I32 { bits: 24 }] {
+                let p = on(&t, if out == OutFormat::I24Packed { 24 } else { 32 }, false, out);
+                assert_eq!((p.source_bits, p.bit_perfect, p.source_truncated), (Some(32), true, false), "{out:?}");
+            }
+            let p = on(&t, 32, true, OutFormat::F32);
+            assert_eq!((p.bit_perfect, p.source_truncated), (true, false));
+            // Not to 16 bits.
+            let p = on(&t, 16, false, OutFormat::I16);
+            assert_eq!((p.bit_perfect, p.source_truncated), (false, false));
             // 64-bit float is more than f32 holds.
             let p = on_24_bits(&track(64, true));
             assert_eq!((p.bit_perfect, p.source_truncated), (false, true));
+            let p = on(&track(64, true), 32, true, OutFormat::F32);
+            assert_eq!((p.bit_perfect, p.source_truncated), (false, true));
+        }
+
+        /// A float sample like 2^-25 is exact in f32 and rounds to 0 in 24 bits: whole only
+        /// while it stays float all the way.
+        #[test]
+        fn a_float_file_finer_than_24_bits_is_whole_only_as_float() {
+            let t = off_grid();
+            let p = on(&t, 32, true, OutFormat::F32);
+            assert_eq!((p.source_bits, p.bit_perfect, p.source_truncated), (Some(32), true, false));
+            for (bits, out) in [(24, OutFormat::I24Packed), (32, OutFormat::I32 { bits: 32 }), (16, OutFormat::I16)] {
+                let p = on(&t, bits, false, out);
+                assert_eq!((p.bit_perfect, p.source_truncated), (false, true), "{out:?}");
+            }
+            // Float written, the OS rounding it to the DAC's integers.
+            let p = on(&t, 24, false, OutFormat::F32);
+            assert_eq!((p.bit_perfect, p.source_truncated), (false, true));
+        }
+
+        /// A float file that starts with silence: nothing decided, not on the grid, until the
+        /// music shows it is.
+        #[test]
+        fn a_float_file_settles_after_its_silence() {
+            let t = track(32, true);
+            t.note_f32([&[0.0; 20_000][..]]);
+            let p = on_24_bits(&t);
+            assert_eq!((p.bit_perfect, p.source_truncated), (false, true));
+            let music: Vec<f32> = (1..=crate::decode::PADDED_AFTER as i32).map(|i| i as f32 / 8_388_608.0).collect();
+            t.note_f32([&music[..]]);
+            assert_eq!(p.now(&t), (true, false));
+            let next = p.for_next(&t);
+            assert_eq!((next.bit_perfect, next.source_truncated), (true, false));
+            // An off-grid float following on an integer path: cut; on a float path: whole.
+            assert_eq!(p.now(&off_grid()), (false, true));
+            let float_path = on(&t, 32, true, OutFormat::F32);
+            assert_eq!(float_path.now(&off_grid()), (true, false));
         }
 
         #[test]

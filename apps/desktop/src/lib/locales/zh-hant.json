@@ -158,7 +158,7 @@
   "step.headroom": "保留 {db} dB 餘裕避免削波",
   "step.headroomPending": "保留 {db} dB 餘裕避免削波（曲目載入期間）",
   "step.restore": "補回 {rate} kHz 以上的高頻",
-  "step.truncate": "32 bit 截斷為 24 bit",
+  "step.truncate": "{bits} bit 截斷為 24 bit",
   "step.volume": "已在 BitSpring 中調低音量，{db} dB",
   "step.bluetooth": "Bluetooth 重新編碼為 AAC",
   "step.airplay": "經網路傳輸",

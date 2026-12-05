@@ -158,7 +158,7 @@
   "step.headroom": "rezerva {db} dB proti přebuzení",
   "step.headroomPending": "rezerva {db} dB proti přebuzení (během načítání skladby)",
   "step.restore": "výšky obnoveny nad {rate} kHz",
-  "step.truncate": "32 bitů zkráceno na 24",
+  "step.truncate": "{bits} bitů zkráceno na 24",
   "step.volume": "hlasitost snížena v BitSpringu, {db} dB",
   "step.bluetooth": "Bluetooth překóduje do AAC",
   "step.airplay": "přenos po síti",

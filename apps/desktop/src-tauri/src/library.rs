@@ -85,6 +85,9 @@ pub struct TrackDto {
     track: TrackInfo,
     album_id: String,
     hi_res: bool,
+    /// Its tags can be written (`hifi_engine::tags::can_edit_track`): not DSD (DSF, DFF, DSD
+    /// in WavPack), not a part of a CUE image or SACD ISO, a format we write.
+    tags_editable: bool,
 }
 
 fn index_path(app: &AppHandle) -> Option<PathBuf> {
@@ -622,7 +625,12 @@ pub fn library_tracks(lib: State<'_, Library>) -> Vec<TrackDto> {
     tracks
         .iter()
         .enumerate()
-        .map(|(i, t)| TrackDto { album_id: owner.get(&i).unwrap_or(&"").to_string(), hi_res: t.hi_res(), track: t.clone() })
+        .map(|(i, t)| TrackDto {
+            album_id: owner.get(&i).unwrap_or(&"").to_string(),
+            hi_res: t.hi_res(),
+            tags_editable: hifi_engine::tags::can_edit_track(t),
+            track: t.clone(),
+        })
         .collect()
 }
 

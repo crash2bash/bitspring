@@ -158,7 +158,7 @@
   "step.headroom": "запас {db} дБ від перевантаження",
   "step.headroomPending": "запас {db} дБ від перевантаження (поки трек завантажується)",
   "step.restore": "верхи відновлено понад {rate} кГц",
-  "step.truncate": "32 біти обрізано до 24",
+  "step.truncate": "{bits} біти обрізано до 24",
   "step.volume": "гучність знижено в BitSpring, {db} дБ",
   "step.bluetooth": "Bluetooth перекодовує в AAC",
   "step.airplay": "передавання мережею",

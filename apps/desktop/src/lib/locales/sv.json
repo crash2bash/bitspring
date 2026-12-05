@@ -158,7 +158,7 @@
   "step.headroom": "{db} dB marginal mot klippning",
   "step.headroomPending": "{db} dB marginal mot klippning (medan låten läses in)",
   "step.restore": "diskant återskapad ovanför {rate} kHz",
-  "step.truncate": "32 bitar avkortade till 24",
+  "step.truncate": "{bits} bitar avkortade till 24",
   "step.volume": "volym sänkt i BitSpring, {db} dB",
   "step.bluetooth": "Bluetooth kodar om till AAC",
   "step.airplay": "skickas över nätverket",

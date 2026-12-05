@@ -158,7 +158,7 @@
   "step.headroom": "{db} dB headroom tegen clipping",
   "step.headroomPending": "{db} dB headroom tegen clipping (terwijl het nummer laadt)",
   "step.restore": "hoog hersteld boven {rate} kHz",
-  "step.truncate": "32 bits afgekapt tot 24",
+  "step.truncate": "{bits} bits afgekapt tot 24",
   "step.volume": "volume verlaagd in BitSpring, {db} dB",
   "step.bluetooth": "Bluetooth codeert opnieuw naar AAC",
   "step.airplay": "verzonden via het netwerk",

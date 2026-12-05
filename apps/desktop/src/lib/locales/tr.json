@@ -158,7 +158,7 @@
   "step.headroom": "clipping'e karşı {db} dB headroom",
   "step.headroomPending": "clipping'e karşı {db} dB headroom (parça yüklenirken)",
   "step.restore": "{rate} kHz üzerindeki tizler geri getirildi",
-  "step.truncate": "32 bit, 24 bite kırpıldı",
+  "step.truncate": "{bits} bit, 24 bite kırpıldı",
   "step.volume": "ses düzeyi BitSpring'de düşürüldü, {db} dB",
   "step.bluetooth": "Bluetooth, AAC'ye yeniden kodluyor",
   "step.airplay": "ağ üzerinden gönderiliyor",
