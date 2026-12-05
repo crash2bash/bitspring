@@ -812,6 +812,8 @@
   "settings.crossfadeSignal": "Gemischt werden nur die Sekunden der Überblendung; der Rest jedes Titels bleibt unberührt. Keine Überblendung bei DSD über DoP, Titeln mit unterschiedlicher Abtastrate und Netzwerk-Playern.",
   "settings.crossfadeLength": "Dauer",
   "settings.crossfadeSecs": "{n} s",
+  "settings.volumeSkip": "Titel mit Lautstärketasten wechseln",
+  "settings.volumeSkipHelp": "Bei ausgeschaltetem Bildschirm und laufender Musik: Lauter gedrückt halten für den nächsten Titel, Leiser für den vorherigen. Ein kurzer Druck ändert die Lautstärke wie gewohnt.",
   "lamp.crossfade": "Überblendung",
   "verdict.crossfade": "Eine Überblendung läuft: Das Ende des vorigen Titels wird in den Anfang dieses Titels gemischt.",
   "verdict.crossfadeAfter": "Danach erhält der DAC wieder genau die Samples, die in der Datei stehen.",

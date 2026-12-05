@@ -62,6 +62,7 @@ import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.UiSettings
 import dev.local.hifi.core.Updates
 import dev.local.hifi.core.errorText
+import dev.local.hifi.core.volumeSkip
 import dev.local.hifi.ui.components.QuietLink
 import dev.local.hifi.ui.library.PillButton
 import androidx.compose.ui.platform.LocalUriHandler
@@ -134,6 +135,8 @@ private fun MainPage(settings: UiSettings, player: PlayerState, updates: Updates
                 SwitchRow(s.t("settings.fades"), s.t("settings.fadesHelp"), s.t("settings.fadesSignal"), player.fadesOn, onChange = player::setFades)
                 Divider()
                 Crossfade(player)
+                Divider()
+                SwitchRow(s.t("settings.volumeSkip"), s.t("settings.volumeSkipHelp"), null, settings.volumeSkip) { settings.volumeSkip = it }
             }
             Group(s.t("settings.appearance")) {
                 val current = if (pref == "auto") s.t("settings.system", "name" to system.name) else LOCALES.find { it.code == pref }?.name ?: pref

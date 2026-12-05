@@ -812,6 +812,8 @@
   "settings.crossfadeSignal": "Bare sekundene i overgangen mikses; resten av hvert spor er urørt. Ingen overtoning for DSD via DoP, spor med ulik samplingsfrekvens eller nettverksspillere.",
   "settings.crossfadeLength": "Lengde",
   "settings.crossfadeSecs": "{n} s",
+  "settings.volumeSkip": "Bytt spor med volumknappene",
+  "settings.volumeSkipHelp": "Med skjermen av mens musikken spiller: hold inne volum opp for neste spor og volum ned for forrige. Et kort trykk endrer volumet som vanlig.",
   "lamp.crossfade": "Overtoning",
   "verdict.crossfade": "En overtoning pågår: slutten av forrige spor mikses inn i starten av dette.",
   "verdict.crossfadeAfter": "Etterpå får DAC-en igjen nøyaktig de samplene som står i filen.",

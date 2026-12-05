@@ -812,6 +812,8 @@
   "settings.crossfadeSignal": "只混合重叠的几秒，每首曲目的其余部分不受影响。通过 DoP 的 DSD、采样率不同的曲目和网络播放器不进行交叉淡化。",
   "settings.crossfadeLength": "时长",
   "settings.crossfadeSecs": "{n} 秒",
+  "settings.volumeSkip": "用音量键切换曲目",
+  "settings.volumeSkipHelp": "熄屏播放音乐时，长按音量加切到下一首，长按音量减切到上一首。短按照常调节音量。",
   "lamp.crossfade": "交叉淡化",
   "verdict.crossfade": "正在交叉淡化：上一首的结尾与这一首的开头混在一起。",
   "verdict.crossfadeAfter": "结束后，DAC 将再次收到文件中原样的采样。",
