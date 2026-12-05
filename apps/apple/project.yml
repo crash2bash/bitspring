@@ -36,6 +36,12 @@ targets:
       - path: ../desktop/src/lib/locales
         type: folder
         buildPhase: resources
+      # The licence texts every build carries: LICENSE, and NOTICE with the third-party notices
+      # (WavPack's BSD licence asks binaries to carry it). Settings > Licences shows NOTICE.
+      - path: ../../LICENSE
+        buildPhase: resources
+      - path: ../../NOTICE
+        buildPhase: resources
     dependencies:
       - package: BitSpringKit
         product: BitSpringUI
@@ -72,6 +78,10 @@ targets:
       - path: ../desktop/src-tauri/gen/apple/hifi-desktop_iOS/PrivacyInfo.xcprivacy
       - path: ../desktop/src/lib/locales
         type: folder
+        buildPhase: resources
+      - path: ../../LICENSE
+        buildPhase: resources
+      - path: ../../NOTICE
         buildPhase: resources
     dependencies:
       - package: BitSpringKit

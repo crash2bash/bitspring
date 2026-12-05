@@ -25,11 +25,7 @@ packages:
     exactVersion: 2.10.1
 targets:
   BitSpring-macOS:
-    sources:
-      - path: ../../LICENSE
-        buildPhase: resources
-      - path: ../../NOTICE
-        buildPhase: resources
+    # (LICENSE and NOTICE: project.yml's, every build carries them.)
     dependencies:
       - package: Sparkle
     settings:
