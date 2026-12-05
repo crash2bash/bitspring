@@ -10,10 +10,14 @@
 //!   ourselves only if the answer differs.
 //!
 //! iOS's own pipeline is 32-bit float, which holds any 24-bit sample exactly. The one thing
-//! that can still touch the samples is the system volume: below maximum, iOS may scale them
-//! digitally (unless the DAC takes volume commands). [`system_volume`] lets the UI say so, and
-//! DoP — where scaling turns DSD into loud noise — runs only at full volume, with a watchdog
-//! that mutes within milliseconds if the volume moves or the route changes.
+//! that can still touch the samples is the system volume: below maximum, iOS scales them on the
+//! speaker and other ports without a volume of their own. A wired DAC is different: iOS sends
+//! the volume to the DAC's own control, or, for a DAC without one (the FiiO Q7), locks the
+//! volume and sends full scale, while `outputVolume` keeps reporting the old slider position.
+//! [`system_volume`] therefore reports the volume only where iOS may scale with it, and the UI
+//! says so. DoP — where any scaling turns DSD into loud noise — still asks for the slider at
+//! maximum on every route (that reading can't prove a DAC route unscaled), with a watchdog that
+//! mutes within milliseconds if the volume moves or the route changes.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -63,16 +67,21 @@ fn configure() -> Result<()> {
     Ok(())
 }
 
-/// The system volume (0…1) while a route is up. Below 1 iOS may scale the samples.
-pub fn system_volume() -> Option<f32> {
+/// The volume slider's position (0…1), whatever the route does with it.
+fn slider_volume() -> f32 {
     // SAFETY: plain property read.
-    Some(unsafe { session().outputVolume() })
+    unsafe { session().outputVolume() }
+}
+
+/// The system volume (0…1) where iOS may scale the samples with it. None on a wired output:
+/// there the volume goes to the DAC's own control, or is locked with the samples at full scale.
+pub fn system_volume() -> Option<f32> {
+    (!current_route().is_some_and(|r| r.wired)).then(slider_volume)
 }
 
 /// Why DSD can't go out as DoP right now, if something system-wide prevents it.
 pub fn dop_blocker() -> Option<UserError> {
-    let v = system_volume()?;
-    (v < FULL_VOLUME).then_some(UserError::DopVolume)
+    (slider_volume() < FULL_VOLUME).then_some(UserError::DopVolume)
 }
 
 struct Route {
@@ -346,7 +355,7 @@ fn watch(io: &IoContext, uid: &str, dop: bool, stop: &AtomicBool, failure: &Mute
             return;
         }
         if dop {
-            let low = system_volume().is_some_and(|v| v < FULL_VOLUME);
+            let low = slider_volume() < FULL_VOLUME;
             if low != io.mute.load(Ordering::Acquire) {
                 io.mute.store(low, Ordering::Release);
                 *failure.lock().unwrap() = low.then_some(UserError::DopVolume);
