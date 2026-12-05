@@ -109,6 +109,11 @@ class PlayerState(
     /** Shuffle and repeat stay as they were left, from launch to launch. */
     var shuffle by mutableStateOf(settings.bool("shuffle", false))
         private set
+
+    /** Where in the library the queue was started (null: elsewhere), kept across starts: where a tap on the cover leads. */
+    var playedFrom: PlayedFrom?
+        get() = PlayedFrom.decode(settings.string("playedFrom", ""))
+        private set(v) = settings.putString("playedFrom", v?.encode() ?: "")
     var repeat by mutableStateOf(settings.choice("repeat", REPEATS, "off"))
         private set
 
@@ -625,8 +630,12 @@ class PlayerState(
         return if (s.active && !s.finished && !testing && i >= 0 && i < q.paths.size) Interrupted(q.paths[i], i, s.position, s.paused) else null
     }
 
-    /** Replace the queue with [paths] and play from [start] (library "Play"). With shuffle on, the rest follows in a random order. */
-    fun playPaths(paths: List<String>, start: Int) {
+    /**
+     * Replace the queue with [paths] and play from [start] (library "Play"). With shuffle on, the
+     * rest follows in a random order. [from]: where in the library it was started (null: elsewhere).
+     */
+    fun playPaths(paths: List<String>, start: Int, from: PlayedFrom? = null) {
+        playedFrom = from
         scope.launch { playPathsNow(paths, start) }
     }
 
@@ -641,8 +650,9 @@ class PlayerState(
     }
 
     /** Replace the queue with [paths] in a random order and play it (library "Shuffle"): shuffle switches on. */
-    fun playShuffled(paths: List<String>) {
+    fun playShuffled(paths: List<String>, from: PlayedFrom? = null) {
         if (paths.isEmpty()) return
+        playedFrom = from
         scope.launch {
             setShuffleFlag(true)
             setQueue(q.replace(paths).copy(index = -1).let { it.reorder(shuffledOrder(it.paths.size, -1)) })

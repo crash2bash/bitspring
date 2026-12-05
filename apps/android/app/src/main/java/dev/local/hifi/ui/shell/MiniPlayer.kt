@@ -83,16 +83,11 @@ fun MiniPlayer(player: PlayerState, onOpen: () -> Unit, onGoto: (LibraryGoto.Kin
                 .padding(start = 10.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // The cover opens the album in the library, the artist the artist; the rest the player.
-            CoverArt(
-                now,
-                Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).clickable(
-                    enabled = !player.testing,
-                    role = Role.Button,
-                    onClickLabel = now.album?.let { s.t("mini.openAlbumNamed", "album" to it) } ?: s.t("mini.openAlbum"),
-                ) { onGoto(LibraryGoto.Kind.Album) },
-                corner = 10.dp,
-            )
+            // The cover goes back to where the queue was started (a long press: its album, artist or
+            // folder), the artist to the artist; the rest opens the player.
+            CoverGoto(!player.testing, onGoto) { tap ->
+                CoverArt(now, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).then(tap), corner = 10.dp)
+            }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 MarqueeText(now.title, Type.label, color = c.on)
                 now.artist?.let {

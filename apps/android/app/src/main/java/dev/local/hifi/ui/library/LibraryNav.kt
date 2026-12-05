@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import dev.local.hifi.core.Album
 import dev.local.hifi.core.AlbumGroup
 import dev.local.hifi.core.AlbumSort
+import dev.local.hifi.core.FolderTree
 import dev.local.hifi.core.LibView
 import dev.local.hifi.core.LibTrack
 import dev.local.hifi.core.LibraryGoto
@@ -52,6 +53,27 @@ class LibraryNav(private val settings: UiSettings) {
     var artist by mutableStateOf<String?>(null)
     var genre by mutableStateOf<String?>(null)
     var foldersOpen by mutableStateOf(false)
+
+    /**
+     * The folder open in the Folders section (its path; null: where the section starts). Kept
+     * between visits: the next visit opens where the last one left.
+     */
+    var folder: String?
+        get() = settings.string("lib.folder", "").ifEmpty { null }
+        set(v) = settings.putString("lib.folder", v ?: "")
+
+    /** The folder whose actions are offered (a long press, or its "more" button). */
+    var folderMenu by mutableStateOf<String?>(null)
+
+    /** The Folders section's tree as last worked out (with the filters), and what it was made from. */
+    var folderTree by mutableStateOf<FolderTree?>(null)
+    internal var folderInputs: Any? = null
+
+    /** While a search runs in the Folders section: how many folders and tracks it found (the toolbar's count). */
+    var folderFound by mutableStateOf<Pair<Int, Int>?>(null)
+
+    /** Each folder's list position, by path: "Up" returns to where the folder below was. */
+    val folderScroll = HashMap<String, Pair<Int, Int>>()
 
     /** The album page's "Don't show this folder" waits for a yes. */
     var hiding by mutableStateOf(false)

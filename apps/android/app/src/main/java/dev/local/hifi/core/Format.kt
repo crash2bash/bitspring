@@ -18,7 +18,10 @@ fun clock(secs: Double): String {
 }
 
 /** The file a path reads: a CUE track's path names its album's image file and its part of it. */
-fun filePath(p: String): String = p.replace(Regex("#cue:\\d+-\\d*$"), "").replace(Regex("#sacd:\\d+$"), "")
+fun filePath(p: String): String = if ('#' !in p) p else p.replace(CUE_PART, "").replace(SACD_PART, "")
+
+private val CUE_PART = Regex("#cue:\\d+-\\d*$")
+private val SACD_PART = Regex("#sacd:\\d+$")
 
 /** "FLAC" from a path. */
 fun formatOf(path: String): String? = filePath(path).substringAfterLast('.', "").uppercase().ifEmpty { null }

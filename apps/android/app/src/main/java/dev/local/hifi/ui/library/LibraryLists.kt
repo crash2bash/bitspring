@@ -3,7 +3,10 @@ package dev.local.hifi.ui.library
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
+import dev.local.hifi.core.Album
+import dev.local.hifi.core.FolderTree
 import dev.local.hifi.core.IcuOrder
+import dev.local.hifi.core.LibTrack
 import dev.local.hifi.core.LibFilter
 import dev.local.hifi.core.LibView
 import dev.local.hifi.core.LibraryIndex
@@ -89,7 +92,27 @@ fun KeepLibraryLists(library: LibraryState, marks: MarksStore, nav: LibraryNav) 
             nav.tracksReady = true
         }
     }
+    // The Folders section's tree, while it is open: the library's tracks under its folders, less
+    // what the hi-res and heart filters leave out (a folder with nothing left goes).
+    LaunchedEffect(library, marks, nav, tag) {
+        snapshotFlow {
+            if (nav.view != LibView.Folders) return@snapshotFlow null
+            val favs = if (nav.favOnly) marks.tracks.filterValues { it.fav }.keys else null
+            FolderInputs(library.tracks, library.status?.folders.orEmpty(), library.albums, nav.hiResOnly, favs, tag)
+        }.distinctUntilChanged().collectLatest { inputs ->
+            if (inputs == null || inputs == nav.folderInputs) return@collectLatest
+            val tree = withContext(Dispatchers.Default) {
+                val covers = inputs.albums.filter { it.hasCover }.mapTo(HashSet()) { it.id }
+                val tracks = inputs.tracks.filter { (!inputs.hiResOnly || it.hiRes) && (inputs.favs == null || it.path in inputs.favs) }
+                FolderTree.build(tracks, inputs.folders, IcuOrder(inputs.tag)) { it in covers }
+            }
+            nav.folderTree = tree
+            nav.folderInputs = inputs
+        }
+    }
 }
+
+private data class FolderInputs(val tracks: List<LibTrack>, val folders: List<String>, val albums: List<Album>, val hiResOnly: Boolean, val favs: Set<String>?, val tag: String)
 
 private data class AlbumInputs(val index: LibraryIndex?, val filter: LibFilter, val sort: dev.local.hifi.core.AlbumSort, val favAlbums: Set<String>?)
 

@@ -65,6 +65,9 @@ import dev.local.hifi.ui.eq.HeadphonePickerSheet
 import dev.local.hifi.ui.eq.PasteSheet
 import androidx.compose.runtime.LaunchedEffect
 import dev.local.hifi.core.LibraryGoto
+import dev.local.hifi.core.LibView
+import dev.local.hifi.core.coverPlace
+import dev.local.hifi.core.CoverPlace
 import dev.local.hifi.core.NowPlaying
 import dev.local.hifi.ui.components.ToastHost
 import dev.local.hifi.ui.components.Toasts
@@ -89,7 +92,7 @@ import dev.local.hifi.ui.theme.LocalTokens
 import dev.local.hifi.ui.theme.Look
 
 /** Where the app is: the open tab, the settings over it, a sheet. */
-class ShellState(private val settings: UiSettings, api: PlayerApi, scope: CoroutineScope, labels: Labels, player: PlayerState) {
+class ShellState(private val settings: UiSettings, api: PlayerApi, scope: CoroutineScope, labels: Labels, private val player: PlayerState) {
     // (Streaming too: if the build turns out to have no services, the library is shown instead.)
     var tab by mutableStateOf(Tab.of(settings.string("screen", Tab.Player.id)) ?: Tab.Player)
         private set
@@ -121,10 +124,31 @@ class ShellState(private val settings: UiSettings, api: PlayerApi, scope: Corout
         settings.putString("screen", next.id)
     }
 
-    /** The playing track's album or artist in the library (the player's cover and names, the mini player's). */
+    /**
+     * The playing track's album, artist or folder in the library (the player's cover and names,
+     * the mini player's). [LibraryGoto.Kind.Here], the cover's tap: back to where the queue was
+     * started (its folder, the track list, its playlist; else its album).
+     */
     fun goToLibrary(kind: LibraryGoto.Kind, now: NowPlaying) {
-        library.requestGoto(kind, now.path, now.artist, now.album)
         settingsOpen = false
+        val goto = if (kind != LibraryGoto.Kind.Here) kind else when (val place = coverPlace(player.playedFrom, now.path)) {
+            CoverPlace.Album -> LibraryGoto.Kind.Album
+            CoverPlace.Folder -> LibraryGoto.Kind.Folder
+            CoverPlace.Tracks -> {
+                library.leaveAlbum()
+                library.view = LibView.Tracks
+                show(Tab.Library)
+                return
+            }
+            is CoverPlace.Playlist -> {
+                library.leaveAlbum()
+                library.view = LibView.Playlists
+                playlists.openPage(place.id)
+                show(Tab.Library)
+                return
+            }
+        }
+        library.requestGoto(goto, now.path, now.artist, now.album)
         show(Tab.Library)
     }
 }

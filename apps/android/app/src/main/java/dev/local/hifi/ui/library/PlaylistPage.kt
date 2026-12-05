@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.local.hifi.R
+import dev.local.hifi.core.PlayedFrom
 import dev.local.hifi.core.DetailEntry
 import dev.local.hifi.core.LibraryState
 import dev.local.hifi.core.MarksStore
@@ -146,7 +147,7 @@ fun PlaylistPage(state: PlaylistsState, library: LibraryState, player: PlayerSta
                         swipes = nav.swipes,
                         onPlay = {
                             val (paths, start) = state.playable(i)
-                            if (paths.isNotEmpty()) player.playPaths(paths, start)
+                            if (paths.isNotEmpty()) player.playPaths(paths, start, state.open?.let { PlayedFrom(PlayedFrom.Kind.Playlist, it) })
                         },
                         onRemove = { state.removeEntry(i) },
                         onMove = { by -> state.move(i, by) },
@@ -212,10 +213,10 @@ private fun Head(state: PlaylistsState, player: PlayerState, toasts: Toasts) {
         Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PillButton(s.t("common.play"), primary = true, Modifier.weight(1f).alphaIf(!canPlay)) {
-                    if (canPlay) state.playable().let { (paths, start) -> player.playPaths(paths, start) }
+                    if (canPlay) state.playable().let { (paths, start) -> player.playPaths(paths, start, state.open?.let { PlayedFrom(PlayedFrom.Kind.Playlist, it) }) }
                 }
                 PillButton(s.t("common.shuffle"), primary = false, Modifier.weight(1f).alphaIf(!canPlay)) {
-                    if (canPlay) player.playShuffled(state.playable().first)
+                    if (canPlay) player.playShuffled(state.playable().first, state.open?.let { PlayedFrom(PlayedFrom.Kind.Playlist, it) })
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

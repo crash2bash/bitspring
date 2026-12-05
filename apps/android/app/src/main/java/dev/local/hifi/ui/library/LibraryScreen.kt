@@ -43,11 +43,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.local.hifi.R
+import dev.local.hifi.core.PlayedFrom
 import dev.local.hifi.core.MarksStore
 import dev.local.hifi.core.AlbumGroup
 import dev.local.hifi.core.GotoResult
 import dev.local.hifi.core.IcuOrder
 import dev.local.hifi.core.LibView
+import dev.local.hifi.core.LibraryGoto
+import dev.local.hifi.core.filePath
+import dev.local.hifi.core.parentOf
 import dev.local.hifi.core.AlbumChecks
 import dev.local.hifi.core.LibraryState
 import dev.local.hifi.core.NO_GENRE
@@ -105,6 +109,8 @@ fun LibraryScreen(
             nav.album != null -> nav.leaveAlbum()
             playlistOpen -> playlists.leavePage()
             nav.view == LibView.Tracks -> nav.tracksList.animateScrollToItem(0)
+            // (Back where the section starts.)
+            nav.view == LibView.Folders -> nav.folder = null
             else -> nav.grid.animateScrollToItem(0)
         }
     }
@@ -123,6 +129,7 @@ fun LibraryScreen(
                 nav.view == LibView.Playlists && open == null -> Page.Playlists
                 empty -> Page.Empty
                 nav.view == LibView.Tracks -> Page.Tracks
+                nav.view == LibView.Folders -> Page.Folders
                 else -> Page.Browse
             }
             Crossfade(page, animationSpec = tween(180), modifier = Modifier.weight(1f).fillMaxWidth(), label = "library") { section ->
@@ -130,6 +137,7 @@ fun LibraryScreen(
                     Page.Playlists -> PlaylistsSection(playlists, library, player, nav, toasts)
                     Page.Empty -> EmptyLibrary(library)
                     Page.Tracks -> TracksList(nav, player, picker)
+                    Page.Folders -> FoldersPage(nav, library, player, picker, nothingText(s, nav))
                     Page.Browse -> Browse(nav, library, player)
                 }
             }
@@ -140,12 +148,12 @@ fun LibraryScreen(
     }
 }
 
-private enum class Page { Playlists, Empty, Tracks, Browse }
+private enum class Page { Playlists, Empty, Tracks, Folders, Browse }
 
 /** What to say when a list is empty: the search found nothing, nothing carries a heart yet, or nothing at all. */
 private fun nothingText(s: Strings, nav: LibraryNav): String = when {
     searchTerm(nav.query).isNotEmpty() -> s.t("lib.nothingFor", "q" to nav.query.trim())
-    nav.favOnly -> s.t(if (nav.view == LibView.Tracks) "fav.noTracks" else "fav.noAlbums")
+    nav.favOnly -> s.t(if (nav.view == LibView.Tracks || nav.view == LibView.Folders) "fav.noTracks" else "fav.noAlbums")
     else -> s.t("lib.nothing")
 }
 
@@ -162,8 +170,20 @@ private fun ApplyGoto(library: LibraryState, nav: LibraryNav, marks: MarksStore)
             nav.gotoApplied = g.n
             val order = IcuOrder(s.locale.tag)
             val same = { a: String?, b: String? -> a != null && b != null && order.compare(a, b) == 0 }
-            val (album, result) = resolveGoto(g, library.albums, tracks, same)
             nav.query = ""
+            // The folder its file is in, in the Folders section (not in the library: its album, if any).
+            if (g.kind == LibraryGoto.Kind.Folder) {
+                val track = library.trackOf(g.path)
+                if (track != null) {
+                    if (!track.hiRes) nav.hiResOnly = false
+                    if (!marks.fav(track.path)) nav.favOnly = false
+                    nav.leaveAlbum()
+                    nav.view = LibView.Folders
+                    nav.folder = parentOf(filePath(track.path))
+                    return@collect
+                }
+            }
+            val (album, result) = resolveGoto(g, library.albums, tracks, same)
             if (album != null) {
                 if (!album.hiRes) nav.hiResOnly = false
                 val favAlbum = marks.album(album.id) || library.tracksOf(album).any { marks.fav(it.path) }
@@ -305,7 +325,7 @@ private fun TracksList(nav: LibraryNav, player: PlayerState, picker: PlaylistPic
 private fun TrackRows(nav: LibraryNav, tracks: List<dev.local.hifi.core.LibTrack>, current: String?, playing: Boolean, marks: MarksStore, player: PlayerState, picker: PlaylistPickerState) {
     LazyColumn(Modifier.fillMaxSize(), state = nav.tracksList, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 16.dp)) {
         itemsIndexed(tracks, key = { _, tr -> tr.path }, contentType = { _, _ -> "track" }) { i, tr ->
-            TrackLine(tr, tr.path == current, playing, marks, picker, nav.swipes, onPlay = { player.playPaths(nav.tracksShown.map { it.path }, i) })
+            TrackLine(tr, tr.path == current, playing, marks, picker, nav.swipes, onPlay = { player.playPaths(nav.tracksShown.map { it.path }, i, PlayedFrom(PlayedFrom.Kind.Tracks)) })
         }
     }
 }

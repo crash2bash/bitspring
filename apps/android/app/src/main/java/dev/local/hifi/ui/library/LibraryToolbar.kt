@@ -33,6 +33,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.local.hifi.R
+import dev.local.hifi.core.PlayedFrom
 import dev.local.hifi.core.AlbumSort
 import dev.local.hifi.core.LibView
 import dev.local.hifi.core.LibraryState
@@ -74,7 +75,7 @@ fun LibraryToolbar(nav: LibraryNav, library: LibraryState, player: PlayerState, 
         FieldBox(
             nav.query,
             { nav.query = it },
-            placeholder = s.t("lib.search"),
+            placeholder = s.t(if (view == LibView.Folders) "lib.searchFolders" else "lib.search"),
             modifier = Modifier.semantics { contentDescription = s.t("lib.searchLabel") },
             leading = R.drawable.ic_search,
             clearLabel = s.t("q.close"),
@@ -91,11 +92,11 @@ fun LibraryToolbar(nav: LibraryNav, library: LibraryState, player: PlayerState, 
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (view != LibView.Tracks && view != LibView.Playlists) SortChip(nav)
+                if (view != LibView.Tracks && view != LibView.Playlists && view != LibView.Folders) SortChip(nav)
                 if (view == LibView.Tracks) {
                     // Everything listed: the whole library, or what the search and the filters leave of it.
                     val shown = nav.tracksShown
-                    ToolChip(onClick = { player.playShuffled(shown.map { it.path }) }, enabled = nav.tracksReady && shown.isNotEmpty()) {
+                    ToolChip(onClick = { player.playShuffled(shown.map { it.path }, PlayedFrom(PlayedFrom.Kind.Tracks)) }, enabled = nav.tracksReady && shown.isNotEmpty()) {
                         Ic(R.drawable.ic_shuffle, c.mist, size = 18.dp)
                         ChipText(s.t("common.shuffle"), false)
                     }
@@ -156,6 +157,18 @@ private fun CountButton(nav: LibraryNav, library: LibraryState) {
     val text = when {
         scanning != null -> s.t("lib.scanning", "done" to s.num(scanning[0]), "total" to s.num(scanning[1]))
         nav.view == LibView.Tracks -> s.tn("lib.nTracks", nav.tracksShown.size)
+        // The folders of the level shown; in a folder of files only, its tracks.
+        nav.view == LibView.Folders -> nav.folderTree?.let { tree ->
+            val node = shownFolder(tree, nav.folder)
+            val found = nav.folderFound
+            when {
+                // A search's finds: the tracks found, or the folders when only folders were.
+                found != null -> if (found.second > 0 || found.first == 0) s.tn("lib.nTracks", found.second) else s.tn("lib.nFolders", found.first)
+                node == null -> s.tn("lib.nFolders", tree.roots.size)
+                node.folders.isEmpty() -> s.tn("lib.nTracks", node.tracks.size)
+                else -> s.tn("lib.nFolders", node.folders.size)
+            }
+        } ?: ""
         // (Playlists are not the library's own list: there it stays the library's size.)
         nav.view == LibView.Playlists -> s.tn("lib.nAlbums", status.albums)
         else -> s.tn("lib.nAlbums", nav.shelf.size)
