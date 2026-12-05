@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, transportLabel, type Level, type NowPlaying, type Status } from "./api";
+  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, systemVolumeAtUnity, transportLabel, type Level, type NowPlaying, type Status } from "./api";
   import { list, num, sentences, t } from "./i18n.svelte";
   import { sheetCovers } from "./sheet";
   import Scrub from "./Scrub.svelte";
@@ -79,9 +79,10 @@
     return steps;
   });
 
-  /** The DAC gets the file's own samples: the path is bit-perfect, and no software volume
-   *  scales them now. */
-  let exact = $derived(!!signal?.bitPerfect && status.volumeDb === null);
+  /** The path is bit-perfect and no software volume scales the samples now. */
+  let exactAtUnity = $derived(!!signal?.bitPerfect && status.volumeDb === null);
+  /** …and iOS's own volume doesn't either: the DAC gets the file's own samples. */
+  let exact = $derived(exactAtUnity && systemVolumeAtUnity(status));
 
   let links = $derived.by(() => {
     if (!signal) return null;
@@ -129,7 +130,7 @@
     // DSD output was chosen and PCM plays: said after whatever else is said, bit-perfect or not.
     const noDsdOut = signal.dsdOutNote && t("verdict.noDsdOut", { reason: dsdOutNoteText(signal.dsdOutNote) });
     // iOS may scale the samples by the system volume (unless the DAC takes the volume itself).
-    if (exact && status.systemVolume !== null && status.systemVolume < 0.999)
+    if (exactAtUnity && status.systemVolume !== null && !systemVolumeAtUnity(status))
       return sentences([t("verdict.iosVolume"), noDsdOut]);
     if (exact) return sentences([t(signal.transport === "Network" ? "verdict.network" : "verdict.bitPerfect"), noDsdOut]);
     const reasons = list([links.decode, links.toDac, links.out]);
