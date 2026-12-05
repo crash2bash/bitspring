@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The tests of the binding and the model: the model over the stand-in core, and the binding
+    over the real bitspring_windows.dll (started once, in folders of its own; nothing plays).
+  -->
+  <PropertyGroup>
+    <RootNamespace>BitSpring.Tests</RootNamespace>
+    <!-- xunit v3 runs its tests as a program of their own. -->
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!--
+      `dotnet test` runs it through VSTest (xunit.runner.visualstudio), from any folder. The .NET
+      10 SDK runs a Microsoft.Testing.Platform project only when a global.json opts in, and
+      there is none for the repository.
+    -->
+    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BitSpring.Model\BitSpring.Model.csproj" />
+  </ItemGroup>
+
+  <!-- The app's command line, which needs no WinUI: tested from its own source. -->
+  <ItemGroup>
+    <Compile Include="..\BitSpring.App\StartOptions.cs" Link="App\StartOptions.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

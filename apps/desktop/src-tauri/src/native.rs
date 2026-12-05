@@ -1,5 +1,6 @@
-//! The door for a native UI (Jetpack Compose on Android, later SwiftUI): the build of this
-//! crate without Tauri (`crates/app-native`, cfg `native_shell`) starts here.
+//! The door for a native UI (Jetpack Compose on Android, SwiftUI on Apple platforms, WinUI 3 on
+//! Windows): the build of this crate without Tauri (`crates/app-native`, cfg `native_shell`)
+//! starts here.
 //!
 //! The UI calls the very commands the web UI calls through Tauri, by the same names, with the
 //! same JSON arguments and answers (`apps/desktop/src/lib/api.ts` describes them), and gets the
@@ -7,8 +8,9 @@
 //! the Tauri app hands to Tauri.
 //!
 //! - [`start`] once, at launch: the start-up the Tauri app does (`start_up` in lib.rs).
-//!   On Apple platforms call it on the main thread, as Tauri's setup runs (the system media
-//!   controls hook up there).
+//!   On Apple platforms and Windows call it on the main (UI) thread, as Tauri's setup runs (the
+//!   system media controls hook up there). On Windows call [`set_window`] first: the system
+//!   media controls belong to a window, and Tauri's is not there to ask.
 //! - [`invoke`] for every call, from any thread but the UI's own: it blocks until the command
 //!   is done, and some take seconds (a device switching rates, a sign-in page left open). A
 //!   command that panics ends the process, as a crash of the Tauri app would (see [`invoke`]).
@@ -89,6 +91,20 @@ pub fn start(config: Config, on_event: Box<dyn Fn(&str, &str) + Send + Sync>) ->
     start_up(&app).map_err(other)?;
     let _ = CORE.set(app);
     Ok(())
+}
+
+/// Windows: the native UI's main window, for the system media controls (SMTC: the media keys,
+/// the volume flyout's player), which Windows binds to a window. Call it before [`start`], which
+/// hooks them up; only the first call counts. Without it, or with null, there are no system media
+/// controls and nothing else changes (the tests run that way).
+///
+/// # Safety
+/// `hwnd` is null or the handle of the app's main top-level window, made on the thread that then
+/// calls [`start`], and alive for as long as the core runs (the process, for a main window).
+#[cfg(windows)]
+pub unsafe fn set_window(hwnd: *mut std::ffi::c_void) {
+    // SAFETY: as this function's caller promises.
+    unsafe { windows_media::set_window(hwnd) }
 }
 
 /// Run `command` with `args_json` (a JSON object, as `invoke` takes it in api.ts; empty for

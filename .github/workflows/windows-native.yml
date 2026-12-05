@@ -1,0 +1,41 @@
+# Builds the core of the native Windows app (WinUI 3): runs the command layer's tests without
+# Tauri and the C door's tests on Windows, then builds bitspring_windows.dll, the DLL the C# app
+# loads (crates/windows).
+name: Windows native core
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/windows-native.yml
+      - crates/windows/**
+      - crates/app-native/**
+      - crates/tauri-shim/**
+      - crates/tauri-shim-macros/**
+      - apps/desktop/src-tauri/src/**
+      - crates/engine/**
+      - Cargo.lock
+
+jobs:
+  dll:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Nothing here plays: neither package's tests open an audio output.
+      - name: Tests
+        run: cargo test -p bitspring-native -p bitspring-windows
+
+      - name: Build
+        run: cargo build -p bitspring-windows --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bitspring_windows-x86_64
+          path: target/release/bitspring_windows.dll
+          if-no-files-found: error

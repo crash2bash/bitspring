@@ -1,0 +1,131 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
+
+namespace BitSpring.Model;
+
+/// <summary>
+/// The UI's own settings, kept in one JSON object in <c>ui-settings.json</c> in the core's data
+/// folder. The keys and values are those the web UI keeps in localStorage and the other apps in
+/// the same file (<c>language</c>, <c>shuffle</c>, <c>repeat</c>, <c>device</c>,
+/// <c>exclusive</c>, <c>dopDevices</c>, <c>fades</c>, <c>crossfade</c>, <c>dspByDevice</c>, ...),
+/// so the apps read each other's file; keys this app doesn't know are kept as they were. Used on
+/// the UI thread; a change is saved at once, off it, the saves one after another in the order
+/// made.
+/// </summary>
+public sealed class UiSettings
+{
+    public const string FileName = "ui-settings.json";
+
+    private readonly string? file;
+    private readonly JsonObject values;
+    private Task saving = Task.CompletedTask;
+
+    /// <summary>The settings in <paramref name="file"/> (none yet, or unreadable: empty).</summary>
+    public UiSettings(string file)
+    {
+        this.file = file;
+        values = Read(file) ?? [];
+    }
+
+    /// <summary>Settings in memory only, starting from <paramref name="values"/> (design work, tests).</summary>
+    public UiSettings(JsonObject values)
+    {
+        this.values = values;
+    }
+
+    /// <summary>The settings in the core's data folder (<see cref="Core.CoreFolders.Data"/>).</summary>
+    public static UiSettings InFolder(string dataFolder) => new(Path.Join(dataFolder, FileName));
+
+    public string String(string key, string fallback) =>
+        values[key] is JsonValue v && v.TryGetValue(out string? s) ? s : fallback;
+
+    public bool Bool(string key, bool fallback) =>
+        values[key] is JsonValue v && v.GetValueKind() is JsonValueKind.True or JsonValueKind.False ? v.GetValue<bool>() : fallback;
+
+    public double Double(string key, double fallback) =>
+        values[key] is JsonValue v && v.GetValueKind() == JsonValueKind.Number ? v.GetValue<double>() : fallback;
+
+    /// <summary>A list of strings (<c>dopDevices</c>); anything else in it is left out, as the web's loaders do.</summary>
+    public IReadOnlyList<string> StringList(string key) =>
+        values[key] is JsonArray items
+            ? [.. items.OfType<JsonValue>().Where(i => i.GetValueKind() == JsonValueKind.String).Select(i => i.GetValue<string>())]
+            : [];
+
+    /// <summary>The value under <paramref name="key"/> read as <typeparamref name="T"/> (a structure the web UI keeps as JSON: <c>dspByDevice</c>), or null.</summary>
+    public T? Decoded<T>(string key, JsonTypeInfo<T> type)
+    {
+        if (values[key] is not { } node)
+        {
+            return default;
+        }
+        try
+        {
+            return node.Deserialize(type);
+        }
+        catch (JsonException)
+        {
+            return default;
+        }
+    }
+
+    public void Put(string key, string value) => Set(key, JsonValue.Create(value));
+
+    public void Put(string key, bool value) => Set(key, JsonValue.Create(value));
+
+    public void Put(string key, double value) => Set(key, JsonValue.Create(value));
+
+    public void Put(string key, IEnumerable<string> value) => Set(key, new JsonArray([.. value.Select(v => (JsonNode)JsonValue.Create(v))]));
+
+    /// <summary>Keeps <paramref name="value"/> under <paramref name="key"/> as the JSON it writes.</summary>
+    public void Put<T>(string key, T value, JsonTypeInfo<T> type) => Set(key, JsonSerializer.SerializeToNode(value, type));
+
+    /// <summary>Completes once every change made so far is on disk.</summary>
+    public Task FlushAsync() => saving;
+
+    private void Set(string key, JsonNode? value)
+    {
+        if (JsonNode.DeepEquals(values[key], value) && values.ContainsKey(key))
+        {
+            return;
+        }
+        values[key] = value;
+        if (file is null)
+        {
+            return;
+        }
+        // The snapshot is taken now, on the caller's thread; the write runs after the ones
+        // before it, so the newest is the one on disk.
+        string text = values.ToJsonString();
+        string path = file;
+        saving = saving.ContinueWith(_ => Write(path, text), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+    }
+
+    private static JsonObject? Read(string file)
+    {
+        try
+        {
+            return JsonNode.Parse(File.ReadAllText(file)) as JsonObject;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static void Write(string file, string text)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            // A whole new file, then a rename: a crash mid-write leaves the old one whole.
+            string temporary = file + ".tmp";
+            File.WriteAllText(temporary, text);
+            File.Move(temporary, file, overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Not saved this time; the next change writes everything again.
+        }
+    }
+}

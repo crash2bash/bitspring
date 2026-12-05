@@ -13,6 +13,8 @@ members = [
     "crates/android",
     # libbitspring_apple.a: the C interface the Swift apps link (empty on other targets).
     "crates/apple",
+    # bitspring_windows.dll: the C interface the WinUI 3 app loads (empty on other targets).
+    "crates/windows",
 ]
 
 [workspace.package]

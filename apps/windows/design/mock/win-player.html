@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BitSpring for Windows: Now Playing (design mock)</title>
+<!--
+  The Mac "deck" layout the owner approved (apps/apple/design/mock/mac-player.html), told in
+  Windows 11's own language: Mica under the title bar, a content layer with a rounded top-left
+  corner (as Settings and Explorer have), WinUI's slider thumb, list selection pill, caption
+  buttons on the right, 8 px / 4 px corners instead of Apple's round ones. Brass stays for the
+  signal only.
+-->
+<style>
+@font-face { font-family: "Barlow"; font-weight: 400; src: url("../../../apple/design/mock/fonts/barlow-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 500; src: url("../../../apple/design/mock/fonts/barlow-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 600; src: url("../../../apple/design/mock/fonts/barlow-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 500; src: url("../../../apple/design/mock/fonts/barlow-semi-condensed-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 600; src: url("../../../apple/design/mock/fonts/barlow-semi-condensed-latin-600-normal.woff2") format("woff2"); }
+
+:root {
+  --mica: #151c21;            /* dark Mica: the wallpaper's hue, mostly slate */
+  --layer: rgba(255,255,255,.035);
+  --layer-edge: rgba(255,255,255,.075);
+  --card: rgba(255,255,255,.045);
+  --card-edge: rgba(255,255,255,.085);
+  --subtle: rgba(255,255,255,.06);
+  --porcelain: #e8edea;
+  --mist: #b2bfc3;
+  --mist-dim: #7f9197;
+  --brass: #c9a45c;
+  --violet: #8c7ae6;
+  --live: var(--brass);
+  --font: "Barlow", "Segoe UI Variable Text", system-ui, sans-serif;
+  --display: "Barlow Semi Condensed", "Barlow", sans-serif;
+}
+.dsp { --live: var(--violet); }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font-family: var(--font); color: var(--porcelain); -webkit-font-smoothing: antialiased; }
+
+/* A slice of desktop, so the window reads as a Windows window. */
+.desk {
+  width: 1240px; height: 860px; display: grid; place-items: center;
+  background:
+    radial-gradient(900px 600px at 15% 20%, #1f4f7a, transparent 70%),
+    radial-gradient(800px 700px at 90% 90%, #2c2a5e, transparent 70%),
+    #0f1a2a;
+}
+.window {
+  position: relative; width: 1120px; height: 740px; overflow: hidden; border-radius: 8px;
+  background:
+    radial-gradient(700px 420px at 10% 0%, rgba(40,82,124,.38), transparent 75%),
+    radial-gradient(700px 500px at 95% 100%, rgba(52,48,104,.30), transparent 75%),
+    var(--mica);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 32px 64px rgba(0,0,0,.55), 0 2px 21px rgba(0,0,0,.3);
+}
+
+/* ---------- title bar: drawn by us, on Mica ---------- */
+.titlebar { position: absolute; left: 0; right: 0; top: 0; height: 48px; display: flex; align-items: center; padding-left: 16px; }
+.appicon { width: 18px; height: 18px; border-radius: 4px; background: linear-gradient(160deg, #e4c27f, #9c7a3a); display: grid; place-items: center; margin-right: 12px; }
+.appicon i { width: 8px; height: 8px; border-radius: 50%; background: #121a20; }
+.wordmark { font-family: var(--display); font-weight: 600; font-size: 16px; letter-spacing: .02em; margin-right: 26px; }
+
+/* WinUI SelectorBar: plain text items, a short pill under the chosen one. */
+.tabs { display: flex; gap: 2px; height: 100%; align-items: stretch; }
+.tabs span { position: relative; display: flex; align-items: center; padding: 0 12px; font-size: 14px; font-weight: 500; color: var(--mist); }
+.tabs .on { color: var(--porcelain); }
+.tabs .on::after { content: ""; position: absolute; left: 50%; bottom: 6px; width: 16px; height: 3px; margin-left: -8px; border-radius: 2px; background: var(--live); }
+.spacer { flex: 1; }
+
+/* Fluent subtle buttons: square-ish, 4 px corners, a fill only where it is a control. */
+.btn { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px; border-radius: 4px; font-size: 13.5px; font-weight: 500;
+  background: var(--subtle); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07), inset 0 -1px 0 rgba(255,255,255,.03); margin-left: 6px; }
+.btn small { font-size: 13px; font-weight: 400; color: var(--mist); }
+.btn.icon { width: 32px; padding: 0; justify-content: center; background: transparent; box-shadow: none; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--live); box-shadow: 0 0 8px color-mix(in srgb, var(--live) 70%, transparent); }
+svg { display: block; }
+.ico { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+.caption { display: flex; margin-left: 10px; align-self: flex-start; }
+.caption span { width: 46px; height: 32px; display: grid; place-items: center; color: var(--porcelain); }
+.caption svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1; fill: none; }
+
+/* ---------- the content layer: Windows 11's lighter sheet on Mica ---------- */
+.layer {
+  position: absolute; left: 0; right: 0; top: 48px; bottom: 0;
+  background: var(--layer); border-top-left-radius: 8px;
+  box-shadow: inset 1px 1px 0 var(--layer-edge);
+  display: grid; grid-template-columns: 430px 1fr; gap: 40px; padding: 30px 32px 26px 40px;
+}
+
+/* the deck */
+.deck { display: flex; flex-direction: column; }
+.cover { width: 430px; height: 430px; border-radius: 8px; overflow: hidden;
+  box-shadow: 0 24px 48px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.07); }
+
+/* WinUI Slider: thin track, the round thumb with its ring and accent core. */
+.seek { margin-top: 28px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; font-size: 13px; color: var(--mist); font-variant-numeric: tabular-nums; }
+.track { height: 4px; border-radius: 2px; background: rgba(255,255,255,.16); position: relative; }
+.track i { position: absolute; left: 0; top: 0; bottom: 0; width: 31%; border-radius: 2px; background: var(--live); }
+.track b { position: absolute; left: 31%; top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%;
+  background: #45545b; box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 1px 3px rgba(0,0,0,.4); display: grid; place-items: center; }
+.track b::after { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--live); }
+
+.transport { margin-top: 26px; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
+.t { width: 40px; height: 40px; border-radius: 4px; display: grid; place-items: center; color: var(--mist); }
+.t.on { color: var(--live); position: relative; }
+.t.on::after { content: ""; position: absolute; bottom: 4px; width: 4px; height: 4px; border-radius: 50%; background: var(--live); }
+.t.big { color: var(--porcelain); }
+.t.big .ico { width: 20px; height: 20px; }
+/* The accent button, filled, as Windows draws its primary action. */
+.play { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; color: #17130b;
+  background: linear-gradient(180deg, #d6b26b, var(--live));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.25), inset 0 -1px 0 rgba(0,0,0,.15), 0 6px 22px color-mix(in srgb, var(--live) 30%, transparent); }
+.dsp .play { color: #fff; background: linear-gradient(180deg, #9b8bec, var(--violet)); }
+.play svg { width: 20px; height: 20px; fill: currentColor; }
+
+.volume { margin-top: 18px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; color: var(--mist); font-size: 12.5px; padding: 0 8px; }
+.volume .track { height: 4px; }
+.volume .track i { width: 100%; background: rgba(255,255,255,.28); }
+.volume em { font-style: normal; color: var(--mist-dim); }
+
+/* the proof */
+.proof { display: flex; flex-direction: column; min-width: 0; }
+.what { display: flex; align-items: flex-start; gap: 16px; }
+.what h1 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 34px; line-height: 1.08; }
+.what p { margin: 4px 0 0; font-size: 16px; }
+.what p + p { margin-top: 1px; font-size: 14.5px; color: var(--mist); }
+.acts { margin-left: auto; display: flex; gap: 2px; color: var(--mist); }
+.acts span { width: 36px; height: 36px; border-radius: 4px; display: grid; place-items: center; }
+.acts .ico { width: 19px; height: 19px; }
+
+/* The instrument: a Fluent card, with the dark display set into it. The one bold thing. */
+.instrument { margin-top: 20px; border-radius: 8px; padding: 14px 18px 16px; background: var(--card); box-shadow: inset 0 0 0 1px var(--card-edge), 0 2px 8px rgba(0,0,0,.18); }
+.state { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 600; color: var(--live); }
+.state em { margin-left: auto; font-style: normal; font-weight: 400; color: var(--mist); }
+.display {
+  margin-top: 11px; border-radius: 4px; padding: 14px 18px 13px; display: grid; grid-template-columns: auto 1fr; gap: 6px 30px; align-items: center;
+  background: linear-gradient(180deg, rgba(3,7,12,.8), rgba(6,11,16,.68));
+  box-shadow: inset 0 1px 0 rgba(0,0,0,.6), inset 0 0 0 1px rgba(255,255,255,.05);
+}
+.rate { font-family: var(--display); font-weight: 600; font-size: 50px; line-height: .98; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rate small { font-size: 18px; font-weight: 500; color: var(--mist); margin: 0 16px 0 5px; }
+.rate small:last-child { margin-right: 0; }
+.file { grid-column: 1; font-size: 13px; color: var(--mist); }
+.meters { grid-row: 1 / span 2; grid-column: 2; display: grid; grid-template-columns: 12px 1fr 30px; gap: 7px 9px; align-items: center; font-size: 12px; color: var(--mist-dim); font-variant-numeric: tabular-nums; }
+.bar { display: grid; grid-template-columns: repeat(30, 1fr); gap: 2px; height: 10px; }
+.bar i { border-radius: 1px; background: rgba(255,255,255,.10); }
+.bar i.on { background: #dfe6e3; }
+.bar i.peak { background: var(--live); }
+.scale { grid-column: 2; display: flex; justify-content: space-between; font-size: 10.5px; color: var(--mist-dim); }
+.meters .db { text-align: right; color: var(--mist); }
+.chain { margin-top: 15px; display: grid; grid-template-columns: auto 1fr auto 1fr auto 1fr auto; align-items: center; gap: 12px; }
+.chain div { font-size: 13.5px; font-weight: 600; line-height: 1.25; }
+.chain div span { display: block; font-weight: 400; font-size: 12.5px; color: var(--mist); }
+.chain hr { border: 0; height: 2px; border-radius: 1px; background: var(--live); margin: 8px 0 0; align-self: start; }
+.promise { margin: 11px 0 0; font-size: 13.5px; color: var(--live); }
+
+/* Queue: a WinUI ListView. The chosen row gets the fill and the pill at its left edge. */
+.next { margin-top: 18px; }
+.next header { padding: 0 2px 8px; display: flex; align-items: baseline; gap: 10px; }
+.next h2 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 17px; }
+.next header span { font-size: 13px; color: var(--mist-dim); }
+.next header a { margin-left: auto; font-size: 13px; color: var(--mist); }
+.row { position: relative; display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 12px; height: 36px; padding: 0 12px 0 14px; border-radius: 4px; font-size: 14.5px; margin-bottom: 2px; }
+.row b { font-weight: 400; font-size: 13px; color: var(--mist-dim); text-align: right; font-variant-numeric: tabular-nums; }
+.row time { font-size: 13px; color: var(--mist); font-variant-numeric: tabular-nums; }
+.row.now { background: rgba(255,255,255,.06); }
+.row.now::before { content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; margin-top: -8px; border-radius: 2px; background: var(--live); }
+.row.now span, .row.now b { color: var(--live); }
+.row.hover { background: rgba(255,255,255,.03); }
+</style>
+</head>
+<body>
+<div class="desk">
+<div class="window" id="w">
+
+  <div class="titlebar">
+    <div class="appicon"><i></i></div>
+    <div class="wordmark">BitSpring</div>
+    <nav class="tabs"><span class="on">Now Playing</span><span>Library</span><span>Equalizer</span></nav>
+    <div class="spacer"></div>
+    <div class="btn">Enhancers <small id="enh">off</small>
+      <svg class="ico" style="width:12px;height:12px" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div>
+    <div class="btn"><i class="dot"></i>FiiO Q7 <small>192 kHz</small>
+      <svg class="ico" style="width:12px;height:12px" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div>
+    <div class="btn icon"><svg class="ico" viewBox="0 0 20 20"><path d="M10 2.8l1.3 1.6 2-.5.5 2 1.9.8-.6 2 1.2 1.6-1.6 1.2.2 2-2 .3-.9 1.9-1.9-.8-1.9.8-.9-1.9-2-.3.2-2-1.6-1.2 1.2-1.6-.6-2 1.9-.8.5-2 2 .5z"/><circle cx="10" cy="10" r="2.6"/></svg></div>
+    <div class="caption">
+      <span><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></span>
+      <span><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1.5"/></svg></span>
+      <span><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></span>
+    </div>
+  </div>
+
+  <div class="layer">
+    <section class="deck">
+      <div class="cover">
+        <svg viewBox="0 0 372 372" width="430" height="430">
+          <defs>
+            <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#141c44"/><stop offset=".62" stop-color="#31509e"/><stop offset="1" stop-color="#7fa0dc"/></linearGradient>
+            <radialGradient id="glow" cx=".5" cy=".64" r=".42"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".25" stop-color="#cfe0ff" stop-opacity=".55"/><stop offset="1" stop-color="#7fa0dc" stop-opacity="0"/></radialGradient>
+          </defs>
+          <rect width="372" height="372" fill="url(#sky)"/>
+          <rect width="372" height="372" fill="url(#glow)"/>
+          <g stroke="#e9f0ff" stroke-opacity=".8" stroke-width="1.6"><path d="M118 0v372M160 0v372M212 0v372M254 0v372"/></g>
+          <g fill="#fff"><circle cx="40" cy="38" r="1.3"/><circle cx="86" cy="96" r="1"/><circle cx="300" cy="52" r="1.4"/><circle cx="330" cy="150" r="1"/><circle cx="62" cy="210" r="1.2"/><circle cx="286" cy="236" r="1.1"/><circle cx="196" cy="70" r="1"/><circle cx="238" cy="130" r="1.3"/><circle cx="26" cy="300" r="1"/><circle cx="346" cy="316" r="1.2"/><circle cx="140" cy="262" r=".9"/><circle cx="310" cy="96" r=".9"/></g>
+        </svg>
+      </div>
+      <div class="seek"><span>1:17</span><div class="track"><i></i><b></b></div><span>4:11</span></div>
+      <div class="transport">
+        <span class="t"><svg class="ico" viewBox="0 0 20 20"><path d="M2.5 6h2.6c1.3 0 2.5.7 3.2 1.8l3.4 4.4c.7 1.1 1.9 1.8 3.2 1.8h2.6M2.5 14h2.6c1.3 0 2.5-.7 3.2-1.8M11.7 7.8c.7-1.1 1.9-1.8 3.2-1.8h2.6M15.3 3.8L17.5 6l-2.2 2.2M15.3 11.8l2.2 2.2-2.2 2.2"/></svg></span>
+        <span class="t big"><svg class="ico" viewBox="0 0 20 20"><path d="M15.5 4.5v11L7 10z" fill="currentColor"/><path d="M5 4.5v11"/></svg></span>
+        <span class="play"><svg viewBox="0 0 20 20"><rect x="4.5" y="3.5" width="3.6" height="13" rx="1"/><rect x="11.9" y="3.5" width="3.6" height="13" rx="1"/></svg></span>
+        <span class="t big"><svg class="ico" viewBox="0 0 20 20"><path d="M4.5 4.5v11L13 10z" fill="currentColor"/><path d="M15 4.5v11"/></svg></span>
+        <span class="t on"><svg class="ico" viewBox="0 0 20 20"><path d="M4 9V8a2.5 2.5 0 012.5-2.5h9M13.3 3.3l2.2 2.2-2.2 2.2M16 11v1a2.5 2.5 0 01-2.5 2.5h-9M6.7 16.7l-2.2-2.2 2.2-2.2"/></svg></span>
+      </div>
+    </section>
+
+    <section class="proof">
+      <div class="what">
+        <div>
+          <h1>I. Allegro</h1>
+          <p>Halvorsen Quartet</p>
+          <p>Strings in Winter, 2021</p>
+        </div>
+        <div class="acts">
+          <span><svg class="ico" viewBox="0 0 20 20"><path d="M4 4.5h12a1.5 1.5 0 011.5 1.5v7a1.5 1.5 0 01-1.5 1.5H9l-3.5 2.7V14.5H4A1.5 1.5 0 012.5 13V6A1.5 1.5 0 014 4.5zM6.5 8.3h7M6.5 11h4.5"/></svg></span>
+          <span><svg class="ico" viewBox="0 0 20 20"><path d="M10 16.5S3.2 12.6 3.2 7.9a3.5 3.5 0 016.8-1.3 3.5 3.5 0 016.8 1.3c0 4.7-6.8 8.6-6.8 8.6z"/></svg></span>
+          <span><svg class="ico" viewBox="0 0 20 20"><circle cx="5" cy="10" r=".9" fill="currentColor"/><circle cx="10" cy="10" r=".9" fill="currentColor"/><circle cx="15" cy="10" r=".9" fill="currentColor"/></svg></span>
+        </div>
+      </div>
+
+      <div class="instrument">
+        <div class="state"><i class="dot"></i><span id="state">Bit-perfect</span><em id="out">FiiO Q7, WASAPI exclusive</em></div>
+        <div class="display">
+          <div class="rate">192<small>kHz</small>32<small>bit</small></div>
+          <div class="meters">
+            <span>L</span><div class="bar" id="L"></div><span class="db">−11</span>
+            <span>R</span><div class="bar" id="R"></div><span class="db">−15</span>
+            <div class="scale"><span>−60</span><span>−40</span><span>−20</span><span>−12</span><span>−6</span><span>0</span></div>
+          </div>
+          <div class="file" id="file">File: 192 kHz, 24-bit, FLAC</div>
+        </div>
+        <div class="chain">
+          <div>File<span>FLAC</span></div><hr>
+          <div>Engine<span id="engine">unchanged</span></div><hr>
+          <div>FiiO Q7<span>integer, exclusive</span></div><hr>
+          <div>Headphones<span>lossless</span></div>
+        </div>
+        <p class="promise" id="promise">The DAC gets exactly the samples stored in the file.</p>
+      </div>
+
+      <div class="next">
+        <header><h2>Queue</h2><span>4 tracks, 24 min</span><a>Clear</a></header>
+        <div class="row now"><b>1</b><span>I. Allegro</span><time>4:11</time></div>
+        <div class="row hover"><b>2</b><span>II. Adagio</span><time>7:18</time></div>
+        <div class="row"><b>3</b><span>III. Scherzo</span><time>5:02</time></div>
+        <div class="row"><b>4</b><span>IV. Finale</span><time>6:40</time></div>
+      </div>
+    </section>
+  </div>
+</div>
+</div>
+<script>
+function bar(id, lit, peak) {
+  const el = document.getElementById(id);
+  for (let i = 0; i < 30; i++) {
+    const s = document.createElement("i");
+    if (i < lit) s.className = "on";
+    if (i === peak) s.className = "peak";
+    el.appendChild(s);
+  }
+}
+bar("L", 22, 25); bar("R", 20, 24);
+if (location.hash === "#dsp") {
+  document.getElementById("w").classList.add("dsp");
+  document.getElementById("state").textContent = "Processing";
+  document.getElementById("engine").textContent = "upsampling";
+  document.getElementById("enh").textContent = "upsampling";
+  document.getElementById("file").textContent = "File: 44.1 kHz, 16-bit, FLAC";
+  document.getElementById("promise").textContent = "Processed: 44.1 → 176.4 kHz, linear phase, 64k.";
+  document.querySelector(".rate").innerHTML = "176.4<small>kHz</small>32<small>bit</small>";
+}
+</script>
+</body>
+</html>
