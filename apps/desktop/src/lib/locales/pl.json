@@ -158,7 +158,7 @@
   "step.headroom": "zapas {db} dB przed przesterowaniem",
   "step.headroomPending": "zapas {db} dB przed przesterowaniem (na czas wczytywania utworu)",
   "step.restore": "wysokie tony odtworzone powyżej {rate} kHz",
-  "step.truncate": "32 bity obcięte do 24",
+  "step.truncate": "{bits} bity obcięte do 24",
   "step.volume": "głośność obniżona w BitSpring, {db} dB",
   "step.bluetooth": "Bluetooth ponownie koduje do AAC",
   "step.airplay": "przesyłanie przez sieć",

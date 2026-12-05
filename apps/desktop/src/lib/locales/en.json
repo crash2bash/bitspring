@@ -158,7 +158,7 @@
   "step.headroom": "{db} dB of headroom against clipping",
   "step.headroomPending": "{db} dB of headroom against clipping (while the track loads)",
   "step.restore": "highs restored above {rate} kHz",
-  "step.truncate": "32 bits truncated to 24",
+  "step.truncate": "{bits} bits truncated to 24",
   "step.volume": "volume lowered in BitSpring, {db} dB",
   "step.bluetooth": "Bluetooth re-encodes to AAC",
   "step.airplay": "sent over the network",

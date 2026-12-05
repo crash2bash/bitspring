@@ -177,6 +177,10 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         let cut = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english)
         #expect(cut.links[0] == "32 bits truncated to 24")
         #expect(cut.verdict == "Changed: 32 bits truncated to 24.")
+        // A 64-bit float file: the note says its own width.
+        var wide = now
+        wide.signal.sourceBits = 64
+        #expect(Readout(now: wide, status: status, deviceName: "FiiO Q7", strings: english).links[0] == "64 bits truncated to 24")
         #expect(SignalState(now: now, status: status) == .processed)
         // Then the status says the file was 24 bits padded out.
         status.bitPerfect = true

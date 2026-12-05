@@ -158,7 +158,7 @@
   "step.headroom": "هامش {db} ديسيبل للحماية من التشبّع",
   "step.headroomPending": "هامش {db} ديسيبل للحماية من التشبّع (ريثما يُحمَّل المقطع)",
   "step.restore": "استعادة الترددات العالية فوق {rate} كيلوهرتز",
-  "step.truncate": "اقتطاع 32 بت إلى 24",
+  "step.truncate": "اقتطاع {bits} بت إلى 24",
   "step.volume": "مستوى الصوت مخفَّض في BitSpring، {db} ديسيبل",
   "step.bluetooth": "يعيد Bluetooth الترميز إلى AAC",
   "step.airplay": "إرسال عبر الشبكة",

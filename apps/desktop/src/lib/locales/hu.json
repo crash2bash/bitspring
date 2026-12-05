@@ -158,7 +158,7 @@
   "step.headroom": "{db} dB tartalék a túlvezérlés ellen",
   "step.headroomPending": "{db} dB tartalék a túlvezérlés ellen (amíg a szám betöltődik)",
   "step.restore": "magasak visszaállítva {rate} kHz felett",
-  "step.truncate": "32 bit 24-re csonkítva",
+  "step.truncate": "{bits} bit 24-re csonkítva",
   "step.volume": "hangerő csökkentve a BitSpringben, {db} dB",
   "step.bluetooth": "a Bluetooth AAC-be kódolja újra",
   "step.airplay": "hálózaton továbbítva",

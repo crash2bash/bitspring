@@ -107,7 +107,7 @@ fun Strings.readout(
 
     val bits = now?.let { signalNow(it, status) }
     val exact = bits?.bitPerfect == true && status.volumeDb == null
-    val decode = if (bits?.sourceTruncated == true) t("step.truncate") else null
+    val decode = if (bits?.sourceTruncated == true) t("step.truncate", "bits" to (signal?.sourceBits ?: 32)) else null
     val toDac = signal?.let { list(*processing.toTypedArray(), if (!it.exclusive) osMixer() else null).ifEmpty { null } }
     val out = when (signal?.transport) {
         "Bluetooth" -> t("step.bluetooth")

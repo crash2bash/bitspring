@@ -158,7 +158,7 @@
   "step.headroom": "{db} dB de headroom contra clipping",
   "step.headroomPending": "{db} dB de headroom contra clipping (enquanto a faixa carrega)",
   "step.restore": "agudos restaurados acima de {rate} kHz",
-  "step.truncate": "32 bits truncados para 24",
+  "step.truncate": "{bits} bits truncados para 24",
   "step.volume": "volume reduzido no BitSpring, {db} dB",
   "step.bluetooth": "o Bluetooth recodifica para AAC",
   "step.airplay": "envio pela rede",
