@@ -116,7 +116,7 @@
   "dl.appstore_note": "Installeres og opdateres via App Store.",
   "dl.mac_file": "Hent .dmg-filen",
   "dl.mac_file_note": "Åbn den, og træk BitSpring over i »Programmer«.",
-  "dl.mac_file_hint": "Første gang stopper macOS appen: Åbn Systemindstillinger → Anonymitet og sikkerhed, og klik på »Åbn alligevel«.",
+  "dl.mac_file_hint": "Kræver macOS 14 eller nyere. Signeret og notariseret af Apple, så den åbner første gang uden videre.",
   "dl.windows_store": "Hent i Microsoft Store",
   "dl.windows_store_note": "Installeres og opdateres via Microsoft Store.",
   "dl.windows_file": "Hent installationsprogrammet (.exe)",

@@ -116,7 +116,7 @@
   "dl.appstore_note": "Installation und Updates über den App Store.",
   "dl.mac_file": ".dmg-Datei herunterladen",
   "dl.mac_file_note": "Öffne sie und zieh BitSpring in „Programme“.",
-  "dl.mac_file_hint": "Beim ersten Start blockiert macOS die App: Öffne Systemeinstellungen → Datenschutz & Sicherheit und klicke auf „Dennoch öffnen“.",
+  "dl.mac_file_hint": "Benötigt macOS 14 oder neuer. Signiert und von Apple notarisiert: startet gleich beim ersten Mal.",
   "dl.windows_store": "Im Microsoft Store herunterladen",
   "dl.windows_store_note": "Installation und Updates über den Microsoft Store.",
   "dl.windows_file": "Installer herunterladen (.exe)",

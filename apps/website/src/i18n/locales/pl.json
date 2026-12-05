@@ -116,7 +116,7 @@
   "dl.appstore_note": "Instalacja i aktualizacje przez App Store.",
   "dl.mac_file": "Pobierz plik .dmg",
   "dl.mac_file_note": "Otwórz go i przeciągnij BitSpring do folderu „Aplikacje”.",
-  "dl.mac_file_hint": "Przy pierwszym uruchomieniu macOS ją zablokuje: otwórz Ustawienia systemowe → Prywatność i ochrona i kliknij „Otwórz mimo to”.",
+  "dl.mac_file_hint": "Wymaga macOS 14 lub nowszego. Podpisana i poświadczona przez Apple, więc otwiera się od razu.",
   "dl.windows_store": "Pobierz ze Sklepu Microsoft Store",
   "dl.windows_store_note": "Instalacja i aktualizacje przez Microsoft Store.",
   "dl.windows_file": "Pobierz instalator (.exe)",
