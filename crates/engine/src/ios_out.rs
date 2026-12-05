@@ -29,7 +29,7 @@ use objc2::rc::Retained;
 use objc2_avf_audio::{
     AVAudioSession, AVAudioSessionCategoryPlayback, AVAudioSessionPortAirPlay, AVAudioSessionPortBluetoothA2DP,
     AVAudioSessionPortBluetoothHFP, AVAudioSessionPortBluetoothLE, AVAudioSessionPortBuiltInSpeaker,
-    AVAudioSessionPortCarAudio, AVAudioSessionPortHDMI, AVAudioSessionPortHeadphones, AVAudioSessionPortLineOut,
+    AVAudioSessionPortCarAudio, AVAudioSessionPortHDMI, AVAudioSessionPortHeadphones,
     AVAudioSessionPortUSBAudio,
 };
 use objc2_foundation::NSString;
@@ -39,7 +39,8 @@ use crate::decode::Track;
 use crate::output::{self, OutBuf, OutFormat, PlayOptions, Playback, SignalPath, StreamFormat, Transport};
 use crate::rate::RateRange;
 
-/// Every common rate of both families, up to what iOS accepts from a USB DAC.
+/// The common rates of both families, up to what iOS takes from a USB DAC: what a wired
+/// output is asked for when the track's own rate isn't the target (upsampling, DSD output).
 const USB_RATES: [f64; 8] = [44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0, 352_800.0, 384_000.0];
 /// Highest device rate we try DoP at (DSD256 → 352.8 kHz).
 const MAX_DOP_RATE: u32 = 384_000;
@@ -79,6 +80,8 @@ struct Route {
     name: String,
     transport: Transport,
     channels: u32,
+    /// A wired digital output (USB DAC, adapter, line out, HDMI): worth asking for any rate.
+    wired: bool,
 }
 
 fn is_port(port: &NSString, known: Option<&NSString>) -> bool {
@@ -93,6 +96,7 @@ fn current_route() -> Option<Route> {
         let outputs = route.outputs();
         let port = outputs.firstObject()?;
         let kind = port.portType();
+        let speaker = is_port(&kind, AVAudioSessionPortBuiltInSpeaker);
         let transport = if is_port(&kind, AVAudioSessionPortUSBAudio) {
             Transport::Usb
         } else if is_port(&kind, AVAudioSessionPortBluetoothA2DP)
@@ -104,25 +108,21 @@ fn current_route() -> Option<Route> {
             Transport::AirPlay
         } else if is_port(&kind, AVAudioSessionPortHDMI) {
             Transport::Hdmi
-        } else if is_port(&kind, AVAudioSessionPortBuiltInSpeaker) || is_port(&kind, AVAudioSessionPortHeadphones) {
+        } else if speaker || is_port(&kind, AVAudioSessionPortHeadphones) {
             Transport::BuiltIn
-        } else if is_port(&kind, AVAudioSessionPortLineOut) || is_port(&kind, AVAudioSessionPortCarAudio) {
-            Transport::Other(0)
         } else {
+            // Line out, car audio, and port types iOS adds later.
             Transport::Other(0)
         };
-        let builtin_name = if is_port(&kind, AVAudioSessionPortBuiltInSpeaker) {
-            Some("Speaker")
-        } else if is_port(&kind, AVAudioSessionPortHeadphones) {
-            Some("Headphones")
-        } else {
-            None
-        };
+        let car = is_port(&kind, AVAudioSessionPortCarAudio);
         Some(Route {
             uid: port.UID().to_string(),
-            name: builtin_name.map_or_else(|| port.portName().to_string(), str::to_string),
+            name: if speaker { "Speaker".into() } else { port.portName().to_string() },
             transport,
             channels: (s.outputNumberOfChannels().max(1) as u32).max(port.channels().map_or(0, |c| c.count() as u32)),
+            // iOS names a USB DAC's port after the jack the DAC declares (the FiiO Q7 comes up
+            // as Headphones, others as line out), so every wired port gets the full rate list.
+            wired: !speaker && !car && transport.can_be_bit_perfect(),
         })
     }
 }
@@ -161,6 +161,8 @@ pub struct DeviceInfo {
     /// Rates the route has run at (plus the current one).
     pub rates: Vec<RateRange>,
     pub is_default: bool,
+    /// See [`Route::wired`].
+    pub wired: bool,
 }
 
 /// The current output route, by its port UID.
@@ -190,6 +192,7 @@ impl Device {
             nominal_rate: now,
             rates: rates.into_iter().map(RateRange::exact).collect(),
             is_default: true,
+            wired: r.wired,
         })
     }
 
@@ -269,13 +272,14 @@ impl Player {
     pub fn start(device: Device, track: Arc<Track>, opts: &PlayOptions) -> Result<Self> {
         let info = device.info()?;
         let dop_ok = output::wire_dsd_rate(&track, opts).is_some_and(|r| device.supports_dop(r)) && dop_blocker().is_none();
-        // Plan against every rate a USB DAC might have; the session tells us what it took.
-        let wide: Vec<RateRange> = if info.transport == Transport::Usb {
-            USB_RATES.iter().copied().map(RateRange::exact).collect()
-        } else {
-            info.rates.clone()
-        };
-        let mut plan = output::plan(&track, opts, &wide, &info.name, dop_ok, &crate::channels::default_layout(2))?;
+        // iOS can't list a route's rates, so on a wired output ask for the file's own rate (or
+        // the upsampling target) and read back what iOS took: a refused rate is resampled to
+        // below. The speaker, Bluetooth and AirPlay keep the rates they have been seen at.
+        let mut rates: Vec<RateRange> = info.rates;
+        if info.wired {
+            rates.extend(USB_RATES.into_iter().chain([f64::from(track.sample_rate)]).map(RateRange::exact));
+        }
+        let mut plan = output::plan(&track, opts, &rates, &info.name, dop_ok, &crate::channels::default_layout(2))?;
         let device_rate = activate_at(plan.target)?;
         remember_rate(&info.uid, device_rate);
         if (device_rate - plan.target).abs() >= 0.5 {

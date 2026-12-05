@@ -126,6 +126,29 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         status.systemVolume = 0.5
         let quiet = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .iPhone)
         #expect(quiet.verdict.hasPrefix("The DAC gets the file's samples, but the iPhone volume is below maximum"))
+        #expect(quiet.lamp != "Bit-perfect")
+    }
+
+    @Test func iPhoneBitPerfectNeedsFullVolumeAndNoCrossfade() async throws {
+        let (now, loaded) = try await sceneState(.bitPerfect)
+        var status = loaded
+        status.systemVolume = 1
+        #expect(SignalState(now: now, status: status, platform: .iPhone) == .bitPerfect)
+        #expect(Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .iPhone).lamp == "Bit-perfect")
+        // The slider's float a hair under 1 still counts as full, as the engine has it.
+        status.systemVolume = 0.9995
+        #expect(SignalState(now: now, status: status, platform: .iPhone) == .bitPerfect)
+        status.systemVolume = 0.9375
+        #expect(SignalState(now: now, status: status, platform: .iPhone) == .processed)
+        // Not read yet: it can't vouch for the samples on the iPhone; the Mac has no such volume.
+        status.systemVolume = nil
+        #expect(SignalState(now: now, status: status, platform: .iPhone) == .processed)
+        #expect(Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .iPhone).verdict
+            .hasPrefix("The DAC gets the file's samples, but the iPhone volume is below maximum"))
+        #expect(SignalState(now: now, status: status, platform: .mac) == .bitPerfect)
+        status.systemVolume = 1
+        status.crossfading = true
+        #expect(SignalState(now: now, status: status, platform: .iPhone) == .processed)
     }
 
     @Test func inRussianAndArabic() async throws {

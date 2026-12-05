@@ -11,13 +11,14 @@ public enum Tone: Sendable, Hashable {
 public enum SignalState: Sendable, Hashable {
     case none, bitPerfect, processed
 
-    /// As the web page's `signalState`: bit-perfect when the DAC gets the file's own samples.
-    public init(now: NowPlaying?, status: Status) {
+    /// As the web page's `signalState`: bit-perfect when the DAC gets the file's own samples
+    /// (no software volume, the iPhone's volume at maximum, no crossfade under way).
+    public init(now: NowPlaying?, status: Status, platform: Platform = .current) {
         guard status.hasLiveSignal, let now else {
             self = .none
             return
         }
-        if now.signal.bitPerfect && status.volumeDb == nil {
+        if now.signal.bitPerfect && status.volumeDb == nil && status.systemVolumeAtUnity(platform) && !status.crossfading {
             self = .bitPerfect
         } else {
             self = .processed
@@ -109,7 +110,10 @@ public struct Readout: Sendable, Hashable {
             processing.append(s.t("step.volume", ["db": volume <= -120 ? "−∞" : s.num(volume)]))
         }
 
-        let exact = signal?.bitPerfect == true && status.volumeDb == nil
+        // The path is bit-perfect and no software volume scales the samples; `exact` when the
+        // iPhone's own volume doesn't either.
+        let exactAtUnity = signal?.bitPerfect == true && status.volumeDb == nil
+        let exact = exactAtUnity && status.systemVolumeAtUnity(platform)
         let decode = (signal?.sourceBits ?? 0) > 24 ? s.t("step.truncate") : nil
         let toDac: String? = signal.flatMap { signal in
             let all = s.list(processing + [signal.exclusive ? nil : s.osMixer(platform)])
@@ -155,7 +159,7 @@ public struct Readout: Sendable, Hashable {
             if exact && signal.dop { return s.t("verdict.dop") }
             let noDsdOut = signal.dsdOutNote.map { s.t("verdict.noDsdOut", ["reason": s.dsdOutNoteText($0)]) }
             // iOS may scale the samples by the system volume (unless the DAC takes the volume itself).
-            if exact, let volume = status.systemVolume, volume < 0.999 {
+            if exactAtUnity && !status.systemVolumeAtUnity(platform) {
                 return s.sentences(s.t("verdict.iosVolume"), noDsdOut)
             }
             if exact {
@@ -216,5 +220,17 @@ public struct Readout: Sendable, Hashable {
         }
         dsd = dsdShown
         links = [decode, toDac, out]
+    }
+}
+
+extension Status {
+    /// Below maximum iOS may scale the samples, and an iPhone volume not read yet can't vouch
+    /// for them. Full from 0.999, as the engine counts it for DoP (the slider's float isn't
+    /// always 1). The Mac's system volume never touches an exclusive stream.
+    public func systemVolumeAtUnity(_ platform: Platform = .current) -> Bool {
+        switch platform {
+        case .iPhone: (systemVolume ?? 0) >= 0.999
+        case .mac: true
+        }
     }
 }

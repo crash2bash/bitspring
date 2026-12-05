@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { trackSafeArea } from "$lib/safeArea";
   import { trackTouch } from "$lib/touch";
-  import { api, clock, isNetworkUid, inTauri, isMac, isIOS, isAndroid, isLinux, khz, dsdName, artistLabel, errorText, AUDIO_EXTENSIONS, type Device, type DspSettings, type DsdStep, type FilterStep, type UpsampleFilter, type LibraryGoto, type EqState, type IrInfo, type NowPlaying, type PlaylistEntry, type Status, type StreamingStatus, type RemoteCommand } from "$lib/api";
+  import { api, clock, isNetworkUid, inTauri, isMac, isIOS, isAndroid, isLinux, khz, dsdName, artistLabel, errorText, systemVolumeAtUnity, AUDIO_EXTENSIONS, type Device, type DspSettings, type DsdStep, type FilterStep, type UpsampleFilter, type LibraryGoto, type EqState, type IrInfo, type NowPlaying, type PlaylistEntry, type Status, type StreamingStatus, type RemoteCommand } from "$lib/api";
   import { i18n, sentences, t } from "$lib/i18n.svelte";
   import Settings from "$lib/Settings.svelte";
   import Heart from "$lib/Heart.svelte";
@@ -341,8 +341,7 @@
   });
 
   /** The glass backdrop glows with the signal's colour: brass untouched, violet processed. */
-  // (A software volume below 100 scales the samples: not bit-perfect while it lasts.)
-  let exact = $derived(!!now?.signal.bitPerfect && status.volumeDb === null);
+  let exact = $derived(!!now?.signal.bitPerfect && status.volumeDb === null && systemVolumeAtUnity(status) && !status.crossfading);
   let signalState = $derived(!now || testing ? null : exact ? "bp" : "dsp");
   /** What the output runs at for the loaded track, as the display has it (the device list's own
    *  rate is as old as the list, and upsampling or another track has changed it since). */
