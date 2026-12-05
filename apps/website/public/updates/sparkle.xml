@@ -3,6 +3,16 @@
     <channel>
         <title>BitSpring</title>
         <item>
+            <title>0.27.5</title>
+            <description><![CDATA[<ul><li>The app icon shows again in Finder, the Dock and Launchpad.</li></ul>]]></description>
+            <pubDate>Sat, 05 Dec 2026 08:55:58 +0400</pubDate>
+            <link>https://bitspring.app/</link>
+            <sparkle:version>0.27.5</sparkle:version>
+            <sparkle:shortVersionString>0.27.5</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/crash2bash/bitspring/releases/download/v0.27.5/BitSpring-mac-swift.app.tar.gz" length="21864513" type="application/octet-stream" sparkle:edSignature="jdZGKXYHeywCMT6L5/+Zk3YURi+vRyJ0DoiBLgmsMmoZSajIzjLm9V81p1NyPjTYFB9Z7T5X0szoqLUzcJfDCA=="/>
+        </item>
+        <item>
             <title>0.27.3</title>
             <pubDate>Sat, 05 Dec 2026 07:26:07 +0400</pubDate>
             <link>https://bitspring.app/</link>
