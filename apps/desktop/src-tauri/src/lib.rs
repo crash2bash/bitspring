@@ -24,7 +24,7 @@ mod library;
 mod loudness;
 mod lyrics;
 mod marks;
-/// The door for a native UI (Jetpack Compose, SwiftUI) in the build without Tauri.
+/// The door for a native UI (Jetpack Compose, SwiftUI, WinUI 3) in the build without Tauri.
 #[cfg(native_shell)]
 pub mod native;
 #[cfg(target_os = "linux")]

@@ -57,12 +57,36 @@ pub fn install(app: &AppHandle) {
     }
 }
 
+/// The native UI's main window (`native::set_window`), as an address: in the build without
+/// Tauri there is no window to ask for it. Unset or null: no system media controls.
+#[cfg(native_shell)]
+static WINDOW: OnceLock<usize> = OnceLock::new();
+
+/// Remember the native UI's main window for [`install`]. Only the first call counts.
+///
+/// # Safety
+/// As for `native::set_window`.
+#[cfg(native_shell)]
+pub(crate) unsafe fn set_window(hwnd: *mut std::ffi::c_void) {
+    let _ = WINDOW.set(hwnd as usize);
+}
+
 fn try_install(app: &AppHandle) -> Result<()> {
-    let Some(window) = app.get_webview_window("main") else { return Ok(()) };
-    let Ok(hwnd) = window.hwnd() else { return Ok(()) };
+    #[cfg(not(native_shell))]
+    let hwnd = {
+        let Some(window) = app.get_webview_window("main") else { return Ok(()) };
+        let Ok(hwnd) = window.hwnd() else { return Ok(()) };
+        HWND(hwnd.0)
+    };
+    #[cfg(native_shell)]
+    let hwnd = match WINDOW.get() {
+        Some(&address) if address != 0 => HWND(address as *mut std::ffi::c_void),
+        _ => return Ok(()),
+    };
     let interop = factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()?;
-    // SAFETY: `hwnd` is the live top-level window of this process.
-    let smtc: SystemMediaTransportControls = unsafe { interop.GetForWindow(HWND(hwnd.0))? };
+    // SAFETY: `hwnd` is the live top-level window of this process (under `native_shell`, as
+    // `native::set_window`'s caller promised).
+    let smtc: SystemMediaTransportControls = unsafe { interop.GetForWindow(hwnd)? };
     smtc.SetIsEnabled(true)?;
     smtc.SetIsPlayEnabled(true)?;
     smtc.SetIsPauseEnabled(true)?;

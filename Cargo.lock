@@ -405,6 +405,7 @@ dependencies = [
  "sys-locale",
  "tempfile",
  "ureq",
+ "windows",
 ]
 
 [[package]]
@@ -426,6 +427,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "bitspring-windows"
+version = "0.1.0"
+dependencies = [
+ "bitspring-native",
+ "hifi-engine",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
