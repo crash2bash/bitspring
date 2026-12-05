@@ -476,7 +476,7 @@ impl Track {
             for &s in plane {
                 // (A power-of-two scale: exact. NaN and infinities fail the tests too.)
                 let x = s * 8_388_608.0;
-                off |= (x != x.trunc()) | !(s >= -1.0) | !(s < 1.0);
+                off |= (x != x.trunc()) | !(-1.0..1.0).contains(&s);
                 nonzero += (s != 0.0) as usize;
             }
         }
