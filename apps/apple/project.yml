@@ -18,8 +18,8 @@ configs:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.27.0"
-    CURRENT_PROJECT_VERSION: "0.27.0"
+    MARKETING_VERSION: "0.27.4"
+    CURRENT_PROJECT_VERSION: "0.27.4"
     # Xcode writes the usual keys; each target's Info.plist adds the ones it doesn't.
     GENERATE_INFOPLIST_FILE: YES
     ENABLE_USER_SCRIPT_SANDBOXING: YES
