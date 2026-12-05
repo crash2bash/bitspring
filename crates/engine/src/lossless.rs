@@ -173,6 +173,7 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
                 pcm.clear();
                 if float {
                     pcm.extend(part.iter().map(|&v| f32::from_bits(v as u32)));
+                    mine.note_f32([&pcm[..]]);
                 } else {
                     mine.note_int32([part]);
                     pcm.extend(part.iter().map(|&v| v as f32 * scale));

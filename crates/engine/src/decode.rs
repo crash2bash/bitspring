@@ -82,8 +82,9 @@ pub struct Track {
     error: Mutex<Option<String>>,
     /// Largest |sample| decoded so far, as f32 bits (lossy decodes can exceed 1.0).
     peak: AtomicU32,
-    /// A 32-bit integer source: the low bytes of all samples decoded so far, ORed, and how many
-    /// of those samples weren't zero (see `significant_bits`).
+    /// A 32-bit integer source: the low bytes of all samples decoded so far, ORed. A 32-bit
+    /// float source: nonzero once a sample was seen off the 24-bit integer grid. And for both,
+    /// how many of those samples weren't zero (see `significant_bits`).
     low_bits: AtomicU32,
     nonzero: AtomicUsize,
     /// The source is DSD (see [`crate::dsd`]): its bit rate, and whether this track carries the
@@ -107,8 +108,9 @@ pub struct Track {
     live: Mutex<LiveSlot>,
 }
 
-/// Nonzero samples a 32-bit integer source must have shown, every one with a zero low byte,
-/// before it counts as 24 bits padded out (see [`Track::significant_bits`]).
+/// Nonzero samples a 32-bit source must have shown, every one with a zero low byte (integer)
+/// or on the 24-bit grid (float), before it counts as 24 bits (see
+/// [`Track::significant_bits`]).
 pub(crate) const PADDED_AFTER: usize = 4096;
 
 /// Frames a playback that applies a track's gain stays behind what the track's live meter has
@@ -422,26 +424,30 @@ impl Track {
     /// The bits of each sample that carry the signal, as far as decoding has got: what the f32
     /// samples must hold for the file's own samples to come out as they are stored.
     ///
-    /// - 32-bit float: 24, the float's mantissa: an f32 sample is kept exactly as it is.
-    /// - 64-bit float: its width; f32 can't hold that.
     /// - 32-bit integer: 32 as soon as one decoded sample has a low byte that isn't zero. 24
     ///   once [`PADDED_AFTER`] nonzero samples have been decoded and every sample's low byte
     ///   was zero (24-bit audio padded out to 32). Until then (nothing decoded yet, or only
     ///   silence) 32, the safe answer. Decoding runs ahead of playback, so this can settle
     ///   from 32 to 24 a moment after the start.
+    /// - 32-bit float: the same rule, with "on the 24-bit integer grid" (`v * 2^23` a whole
+    ///   number, -1 <= v < 1) in place of "low byte zero": 24 for a float file that holds
+    ///   24-bit integers (they come out on an integer DAC exactly), else 32. An f32 sample is
+    ///   always kept exactly as it is in memory; 32 says an integer output would round it
+    ///   (see `output::fits_bits`: only a float output keeps such a file whole).
+    /// - 64-bit float: its width; f32 can't hold that.
     /// - Anything else: the stored width ([`bits_per_sample`](Self::bits_per_sample)).
     ///
     /// None where the width isn't known (lossy codecs).
     pub fn significant_bits(&self) -> Option<u32> {
         let bits = self.bits_per_sample?;
-        if self.float {
-            return Some(if bits <= 32 { bits.min(24) } else { bits });
-        }
-        if self.int32() {
+        if self.int32() || self.float32() {
             // (The count first: a count that went past the mark comes with the low bytes of
             // the samples it counted.)
             let enough = self.nonzero.load(Ordering::Acquire) >= PADDED_AFTER;
             return Some(if enough && self.low_bits.load(Ordering::Relaxed) == 0 { 24 } else { 32 });
+        }
+        if self.float {
+            return Some(if bits < 32 { bits.min(24) } else { bits });
         }
         Some(bits)
     }
@@ -449,6 +455,34 @@ impl Track {
     /// A 32-bit integer source, whose low byte decoding watches.
     fn int32(&self) -> bool {
         !self.float && !self.dop && self.bits_per_sample == Some(32)
+    }
+
+    /// A 32-bit float source, whose samples decoding checks against the 24-bit grid.
+    pub(crate) fn float32(&self) -> bool {
+        self.float && !self.dop && self.bits_per_sample == Some(32)
+    }
+
+    /// Decoders of a 32-bit float source: whether a block of decoded samples (each plane of
+    /// it) lies on the 24-bit integer grid, for [`significant_bits`](Self::significant_bits).
+    /// As [`note_int32`](Self::note_int32): one pass with no branch per sample, one store per
+    /// block, nothing for other sources or once a sample was seen off the grid. Decoder thread
+    /// only.
+    pub(crate) fn note_f32<'a>(&self, planes: impl IntoIterator<Item = &'a [f32]>) {
+        if !self.float32() || self.low_bits.load(Ordering::Relaxed) != 0 {
+            return;
+        }
+        let (mut off, mut nonzero) = (false, 0usize);
+        for plane in planes {
+            for &s in plane {
+                // (A power-of-two scale: exact. NaN and infinities fail the tests too.)
+                let x = s * 8_388_608.0;
+                off |= (x != x.trunc()) | !(s >= -1.0) | !(s < 1.0);
+                nonzero += (s != 0.0) as usize;
+            }
+        }
+        self.low_bits.store(off as u32, Ordering::Relaxed);
+        let seen = self.nonzero.load(Ordering::Relaxed).saturating_add(nonzero);
+        self.nonzero.store(seen, Ordering::Release);
     }
 
     /// Decoders of a 32-bit integer source: what a block of decoded samples (each plane of it)
@@ -1407,8 +1441,11 @@ fn run(format: &mut dyn FormatReader, decoder: &mut dyn AudioDecoder, track_id: 
         match decoder.decode(&packet) {
             Ok(buf) => {
                 // (32-bit integers: their low byte, before they become f32.)
-                if let GenericAudioBufferRef::S32(b) = &buf {
-                    track.note_int32(b.iter_planes());
+                // (32-bit floats: whether they hold 24-bit integers.)
+                match &buf {
+                    GenericAudioBufferRef::S32(b) => track.note_int32(b.iter_planes()),
+                    GenericAudioBufferRef::F32(b) => track.note_f32(b.iter_planes()),
+                    _ => {}
                 }
                 scratch.resize(buf.samples_interleaved(), f32::MID);
                 buf.copy_to_slice_interleaved(&mut scratch);
@@ -1650,6 +1687,9 @@ pub(crate) mod tests {
         let t = decoded("f32", 3, 32, &f32s);
         // (A plain float WAV states no width: its samples' own.)
         assert_eq!((t.bits_per_sample, t.float, t.significant_bits()), (Some(32), true, Some(24)));
+        // Finer than 24 bits: the f32 samples keep it, an integer output wouldn't.
+        let fine: Vec<u8> = busy(20_000).flat_map(|v| (v as f32 / 8_388_608.0 + 2f32.powi(-25)).to_le_bytes()).collect();
+        assert_eq!(decoded("f32fine", 3, 32, &fine).significant_bits(), Some(32));
         let f64s: Vec<u8> = busy(20_000).flat_map(|v| (v as f64 / 8_388_608.0).to_le_bytes()).collect();
         let t = decoded("f64", 3, 64, &f64s);
         assert_eq!((t.bits_per_sample, t.float, t.significant_bits()), (Some(64), true, Some(64)));
@@ -1697,11 +1737,48 @@ pub(crate) mod tests {
         assert_eq!(t.significant_bits(), Some(32));
         t.note_int32([&music[..]]);
         assert_eq!(t.significant_bits(), Some(32));
-        // Not a 32-bit integer source: nothing is watched.
+        // Not a 32-bit integer source: its low bytes aren't watched.
         let mut f = Track::new(44_100, 2, Some(32), false, TrackMeta::default(), 0);
         f.float = true;
-        f.note_int32([&[1; 10][..]]);
-        assert_eq!(f.significant_bits(), Some(24));
+        f.note_int32([&vec![1; PADDED_AFTER][..]]);
+        assert_eq!(f.significant_bits(), Some(32));
+    }
+
+    /// A 32-bit float source goes by the 24-bit grid, decided as a 32-bit integer one is.
+    #[test]
+    fn a_float_file_is_24_bits_only_on_the_grid() {
+        let float = || {
+            let mut t = Track::new(44_100, 2, Some(32), false, TrackMeta::default(), 0);
+            t.float = true;
+            t
+        };
+        let music: Vec<f32> = busy(PADDED_AFTER).map(|v| v as f32 / 8_388_608.0).collect();
+        // Silence first, then music on the grid.
+        let t = float();
+        assert_eq!(t.significant_bits(), Some(32), "nothing decoded");
+        t.note_f32([&[0.0; 50_000][..]]);
+        assert_eq!(t.significant_bits(), Some(32), "only silence");
+        t.note_f32([&music[..PADDED_AFTER - 1]]);
+        assert_eq!(t.significant_bits(), Some(32), "not enough yet");
+        t.note_f32([&music[PADDED_AFTER - 1..], &[-1.0, 0.0][..]]);
+        assert_eq!(t.significant_bits(), Some(24));
+        // One sample finer than 24 bits: 32 for good.
+        t.note_f32([&[2f32.powi(-25)][..]]);
+        assert_eq!(t.significant_bits(), Some(32));
+        t.note_f32([&music[..]]);
+        assert_eq!(t.significant_bits(), Some(32));
+        // Full scale and beyond, or not a number: off the grid.
+        for odd in [1.0, -1.5, f32::NAN, f32::INFINITY] {
+            let t = float();
+            t.note_f32([&music[..], &[odd][..]]);
+            assert_eq!(t.significant_bits(), Some(32), "{odd}");
+        }
+        // Not a 32-bit float source: nothing is watched.
+        let i = Track::new(44_100, 2, Some(32), false, TrackMeta::default(), 0);
+        i.note_f32([&[0.1; PADDED_AFTER][..]]);
+        assert_eq!(i.significant_bits(), Some(32));
+        i.note_int32([&vec![0x100; PADDED_AFTER][..]]);
+        assert_eq!(i.significant_bits(), Some(24));
     }
 
     #[test]
