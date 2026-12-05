@@ -8,4 +8,6 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" tools:node="remove" />
     <!-- Play's "All files access" policy: file managers, backup and the like, not players. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove" />
+    <!-- And Android 10's legacy storage with it: the Play build keeps scoped storage there. -->
+    <application tools:remove="android:requestLegacyExternalStorage" />
 </manifest>

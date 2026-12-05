@@ -192,17 +192,20 @@ pub fn music_dirs() -> Vec<String> {
 
 /// Whether the app reads every file of shared storage by path, not only the ones Android takes
 /// for audio and images (which leave out CUE sheets, SACD images and, before Android 17, DSD):
-/// Android 9, Android 10 under requestLegacyExternalStorage, or "All files access" on 11 and
-/// later (AllFilesAccess.kt).
+/// "All files access" on 11 and later; the storage permission on 9, and on 10 under
+/// requestLegacyExternalStorage (AllFilesAccess.kt `readsAll`, the same rule).
 pub fn sees_all_files() -> bool {
-    with_env(|env, _| {
+    with_env(|env, ctx| {
         let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
-        let method = match sdk {
-            ..=28 => return Ok(true),
-            29 => "isExternalStorageLegacy",
-            _ => "isExternalStorageManager",
-        };
-        env.call_static_method("android/os/Environment", method, "()Z", &[])?.z()
+        if sdk >= 30 {
+            return env.call_static_method("android/os/Environment", "isExternalStorageManager", "()Z", &[])?.z();
+        }
+        if sdk == 29 && !env.call_static_method("android/os/Environment", "isExternalStorageLegacy", "()Z", &[])?.z()? {
+            return Ok(false);
+        }
+        let read = env.new_string("android.permission.READ_EXTERNAL_STORAGE")?;
+        // PackageManager.PERMISSION_GRANTED
+        Ok(env.call_method(ctx, "checkSelfPermission", "(Ljava/lang/String;)I", &[JValue::Object(&read)])?.i()? == 0)
     })
     .unwrap_or(false)
 }
