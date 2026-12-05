@@ -130,7 +130,7 @@
     // DSD output was chosen and PCM plays: said after whatever else is said, bit-perfect or not.
     const noDsdOut = signal.dsdOutNote && t("verdict.noDsdOut", { reason: dsdOutNoteText(signal.dsdOutNote) });
     // iOS may scale the samples by the system volume (unless the DAC takes the volume itself).
-    if (exactAtUnity && status.systemVolume !== null && !systemVolumeAtUnity(status))
+    if (exactAtUnity && !systemVolumeAtUnity(status))
       return sentences([t("verdict.iosVolume"), noDsdOut]);
     if (exact) return sentences([t(signal.transport === "Network" ? "verdict.network" : "verdict.bitPerfect"), noDsdOut]);
     const reasons = list([links.decode, links.toDac, links.out]);
