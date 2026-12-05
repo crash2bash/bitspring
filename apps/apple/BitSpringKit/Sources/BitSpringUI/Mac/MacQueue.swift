@@ -40,6 +40,7 @@ struct MacQueueList: View {
     }
 
     var body: some View {
+        let _ = BodyCounts.tick("MacQueueList")
         let store = model.store
         let all = entries
         VStack(alignment: .leading, spacing: 0) {
@@ -213,7 +214,7 @@ struct MacQueueList: View {
         .help(artist.map { "\($0) — \(name)" } ?? Format.filePath(entry.path))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(name)
-        .accessibilityValue(current && store.status.hasLiveSignal ? s.t(store.playing ? "common.playing" : "common.paused") : "")
+        .accessibilityValue(current && store.hasLiveSignal ? s.t(store.playing ? "common.playing" : "common.paused") : "")
         .accessibilityAddTraits(current || selected == entry.id ? .isSelected : [])
         .accessibilityAction { store.playIndex(entry.position) }
         .accessibilityAction(named: Text(s.t("pl.add"))) { model.playlists.pick([model.queueEntry(entry.path)], title: name) }

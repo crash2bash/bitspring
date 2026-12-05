@@ -33,9 +33,11 @@ struct BitSpringApp: App {
         if case .ready(let model, let backend) = started {
             // Files Finder hands the app (Open With, a drop on the Dock icon, `open -a`).
             AppDelegate.receive { model.handOver($0) }
-            // Playback stops and the DAC goes back to the system when the app ends.
+            // Playback stops and the DAC goes back to the system when the app ends; where
+            // listening stopped is kept first (the next start comes back to it).
             if let backend {
                 NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+                    MainActor.assumeIsolated { model.store.keepNow() }
                     backend.shutdown()
                 }
             }

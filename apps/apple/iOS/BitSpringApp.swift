@@ -12,9 +12,11 @@ struct BitSpringApp: App {
 
     init() {
         started = AppStart.start()
-        if case .ready(_, let backend?) = started {
-            // Playback stops and the DAC goes back to the system when the app ends.
+        if case .ready(let model, let backend?) = started {
+            // Playback stops and the DAC goes back to the system when the app ends; where
+            // listening stopped is kept first (the next start comes back to it).
             NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { model.store.keepNow() }
                 backend.shutdown()
             }
         }

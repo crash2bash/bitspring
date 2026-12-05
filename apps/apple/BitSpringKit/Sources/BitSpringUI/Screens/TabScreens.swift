@@ -50,6 +50,7 @@ struct QueueList: View {
     }
 
     var body: some View {
+        let _ = BodyCounts.tick("QueueList")
         let store = model.store
         if store.queue.isEmpty {
             if !embedded {

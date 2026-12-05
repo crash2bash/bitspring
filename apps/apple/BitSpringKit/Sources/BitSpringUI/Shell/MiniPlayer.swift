@@ -3,8 +3,8 @@ import SwiftUI
 
 /// What plays, on every tab but the player (design/mock iphone-library.html `.pmini`): the cover
 /// in a circle (a tap opens its album), the title (the player) and the artist (the artist's
-/// page), the play key (the design's ring in the signal's colour) and next; and, set above a
-/// screen, a thin line of how far the track has got, in the signal's colour. In the tab bar's
+/// page), the play key (the design's ring in the signal's colour) and next; and along its
+/// foot a thin line of how far the track has got, in the signal's colour. In the tab bar's
 /// accessory the system draws the glass around it; set above a screen it is a pane of its own.
 struct MiniPlayer: View {
     enum Placement { case accessory, inset }
@@ -94,9 +94,14 @@ struct MiniPlayer: View {
             .padding(.leading, placement == .accessory ? 6 : 8)
             .padding(.trailing, placement == .accessory ? 2 : 4)
             .padding(.vertical, placement == .accessory ? 0 : 6)
+            // Along the glass's foot, clear of its round ends, and clipped to its shape: in the
+            // tab bar's accessory the system's glass is the content's own capsule.
             .overlay(alignment: .bottom) {
-                if placement == .inset { Progress(store: store, color: live.live).padding(.horizontal, 20) }
+                Progress(store: store, color: live.live)
+                    .padding(.horizontal, placement == .accessory ? (compact ? 16 : 22) : 20)
+                    .padding(.bottom, placement == .accessory ? 1 : 0)
             }
+            .clipShape(Capsule())
             .modifier(InsetGlass(active: placement == .inset))
         }
     }
@@ -131,19 +136,25 @@ private struct InsetGlass: ViewModifier {
     }
 }
 
-/// How far the track has got, as a 2-point line: a few updates a second are plenty.
+/// How far the track has got, as a 2-point line (Android's mini player's): a white trace, what
+/// has played in the signal's colour. Only this line is redrawn as it moves, four times a second
+/// while music plays, and each step is eased over the quarter second to the next, so it glides
+/// rather than ticks; paused, or waiting to resume, it stands at the place.
 private struct Progress: View {
     let store: PlayerStore
     let color: Color
 
+    static let step = 0.25
+
     var body: some View {
-        TimelineView(.periodic(from: .now, by: store.playing ? 0.5 : 3600)) { _ in
-            let d = store.status.duration
+        TimelineView(.periodic(from: .now, by: store.playing ? Self.step : 3600)) { _ in
+            let d = store.duration
             let f = d > 0 ? min(max(store.position() / d, 0), 1) : 0
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Palette.track)
                     Capsule().fill(color).frame(width: geo.size.width * f)
+                        .animation(store.playing ? .linear(duration: Self.step) : nil, value: f)
                 }
             }
             .frame(height: 2)

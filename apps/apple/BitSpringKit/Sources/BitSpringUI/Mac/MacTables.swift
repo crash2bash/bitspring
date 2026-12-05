@@ -233,6 +233,7 @@ struct MacTrackRow: View {
     @Environment(\.strings) private var s
 
     var body: some View {
+        let _ = BodyCounts.tick("MacTrackRow")
         let live = Web.live(model.store.signal == .none ? .bitPerfect : model.store.signal)
         MacRowChrome(current: current, selected: selected, focused: focused, rule: rule) { over in
             HStack(spacing: TrackCols.gap) {
@@ -436,6 +437,7 @@ struct MacTrackTable: View {
     @State private var sorting = false
 
     var body: some View {
+        let _ = BodyCounts.tick("MacTrackTable")
         let library = model.library
         let tracks = library.shownTracks
         let paths = tracks.map(\.path)
@@ -475,6 +477,7 @@ struct MacTrackTable: View {
                                     .contextMenu { TrackActions(track: track, inAlbum: false) { play(track) } }
                             }
                         }
+                        .scrollTargetLayout()
                         .frame(width: width > 0 ? width : nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .modifier(MacRowChanges(ids: paths, animate: sorting))
@@ -483,6 +486,8 @@ struct MacTrackTable: View {
                     .softTopEdge()
                     .visibleWidth($width)
                     .scrollerInMargin()
+                    // (Another section and back: it opens where it was.)
+                    .keepsPlace(ListPlace.of(LibView.tracks), in: library)
                     .modifier(RowKeys(ids: paths, selected: $selected, focus: $focused, scroller: scroller) { path in
                         if let t = library.track(path) { play(t) }
                     })

@@ -183,7 +183,7 @@ private struct MiniProgress: View {
 
     var body: some View {
         let store = model.store
-        let d = store.status.duration
+        let d = store.duration
         let f = d > 0 ? min(max(store.position() / d, 0), 1) : 0
         MiniProgressLine(fraction: f, rate: store.playing && d > 0 ? 1 / d : 0, colour: NSColor(colour))
             .frame(height: 2)
