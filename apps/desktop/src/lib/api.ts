@@ -29,7 +29,12 @@ export interface Device {
 
 export interface Signal {
   sourceRate: number;
+  /** The source's bit depth as stored (32 for a float file too). */
   sourceBits: number | null;
+  /** PCM with more significant bits than the engine's 24 carry: the lowest are cut. Not a
+   *  32-bit float file, nor 24-bit audio padded out to 32. Can settle after the start: see
+   *  `signalNow`. (Missing from an older engine: false.) */
+  sourceTruncated?: boolean;
   deviceRate: number;
   dacBits: number | null;
   dacFloat: boolean;
@@ -325,6 +330,10 @@ export interface Status {
    *  is measured as it loads, so this can settle a moment after the start. The player's
    *  software volume is not part of it. */
   level: Level | null;
+  /** `signal.bitPerfect` and `signal.sourceTruncated` as they are now (see `signalNow`); null
+   *  when nothing plays or the track heard isn't nowPlaying's yet. */
+  bitPerfect?: boolean | null;
+  sourceTruncated?: boolean | null;
 }
 
 /** A track's gain (volume levelling or peak headroom): what `Signal`'s level fields say, as it stands now. */
@@ -709,6 +718,16 @@ export const isMac = typeof navigator !== "undefined" && navigator.userAgent.inc
 /** Below maximum iOS may scale the samples. The engine reports the volume only where it can
  *  (the speaker, Bluetooth…): on a wired DAC iOS hands it to the DAC or locks it at full scale,
  *  and there it is null. Full from 0.999, as the engine counts it for DoP. */
+/** Whether the path is bit-perfect and the source loses bits on the way in, as it stands now.
+ *  A 32-bit file's significant bits are known only once some of it is decoded, which can be a
+ *  moment after the start: the status says where it stands (once it speaks of this track). */
+export function signalNow(now: NowPlaying, status: Status): { bitPerfect: boolean; sourceTruncated: boolean } {
+  const live = status.active && status.nowRev === now.rev;
+  return {
+    bitPerfect: (live ? status.bitPerfect : null) ?? now.signal.bitPerfect,
+    sourceTruncated: (live ? status.sourceTruncated : null) ?? now.signal.sourceTruncated ?? false,
+  };
+}
 export function systemVolumeAtUnity({ systemVolume }: Pick<Status, "systemVolume">): boolean {
   return systemVolume === null || systemVolume >= 0.999;
 }

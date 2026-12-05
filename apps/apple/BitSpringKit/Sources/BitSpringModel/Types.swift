@@ -110,7 +110,12 @@ public struct Downmix: Codable, Sendable, Hashable {
 /// How the playing track reaches the DAC: what the readout is worked out from.
 public struct Signal: Codable, Sendable, Hashable {
     public var sourceRate: Int
+    /// As stored (32 for a float file too).
     public var sourceBits: Int?
+    /// PCM with more significant bits than the core's 24 carry: the lowest are cut. Not a 32-bit
+    /// float file, nor 24-bit audio padded out to 32. Can settle after the start: see
+    /// `NowPlaying.signalNow`. (Missing from an older core: false.)
+    public var sourceTruncated = false
     /// f64 on the Rust side ("96000.0").
     public var deviceRate: Double
     public var dacBits: Int?
@@ -159,6 +164,7 @@ public struct Signal: Codable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sourceRate = try c.decode(Int.self, forKey: .sourceRate)
         sourceBits = try c.decodeIfPresent(Int.self, forKey: .sourceBits)
+        sourceTruncated = try c.value(.sourceTruncated, or: false)
         deviceRate = try c.decode(Double.self, forKey: .deviceRate)
         dacBits = try c.decodeIfPresent(Int.self, forKey: .dacBits)
         dacFloat = try c.value(.dacFloat, or: false)
@@ -317,6 +323,10 @@ public struct Status: Codable, Sendable, Hashable {
     public var crossfading = false
     public var volumeDb: Double?
     public var level: Level?
+    /// The signal's `bitPerfect` and `sourceTruncated` as they are now (see
+    /// `NowPlaying.signalNow`); nil when nothing plays or the track heard isn't `now_playing`'s yet.
+    public var bitPerfect: Bool?
+    public var sourceTruncated: Bool?
 
     public var hasLiveSignal: Bool { active && !finished }
 
@@ -345,6 +355,8 @@ public struct Status: Codable, Sendable, Hashable {
         crossfading = try c.value(.crossfading, or: false)
         volumeDb = try c.decodeIfPresent(Double.self, forKey: .volumeDb)
         level = try c.decodeIfPresent(Level.self, forKey: .level)
+        bitPerfect = try c.decodeIfPresent(Bool.self, forKey: .bitPerfect)
+        sourceTruncated = try c.decodeIfPresent(Bool.self, forKey: .sourceTruncated)
     }
 }
 
