@@ -224,12 +224,13 @@ public struct Readout: Sendable, Hashable {
 }
 
 extension Status {
-    /// Below maximum iOS may scale the samples, and an iPhone volume not read yet can't vouch
-    /// for them. Full from 0.999, as the engine counts it for DoP (the slider's float isn't
-    /// always 1). The Mac's system volume never touches an exclusive stream.
+    /// Below maximum iOS may scale the samples. The core reports the volume only where it can
+    /// (the speaker, Bluetooth…): on a wired DAC iOS hands it to the DAC or locks it at full
+    /// scale, and there it is nil. Full from 0.999, as the engine counts it for DoP (the
+    /// slider's float isn't always 1). The Mac's system volume never touches an exclusive stream.
     public func systemVolumeAtUnity(_ platform: Platform = .current) -> Bool {
         switch platform {
-        case .iPhone: (systemVolume ?? 0) >= 0.999
+        case .iPhone: (systemVolume ?? 1) >= 0.999
         case .mac: true
         }
     }

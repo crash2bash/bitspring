@@ -140,11 +140,10 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         #expect(SignalState(now: now, status: status, platform: .iPhone) == .bitPerfect)
         status.systemVolume = 0.9375
         #expect(SignalState(now: now, status: status, platform: .iPhone) == .processed)
-        // Not read yet: it can't vouch for the samples on the iPhone; the Mac has no such volume.
+        // None from the core: a wired DAC, where iOS doesn't scale with the volume (the Q7 locks it).
         status.systemVolume = nil
-        #expect(SignalState(now: now, status: status, platform: .iPhone) == .processed)
-        #expect(Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .iPhone).verdict
-            .hasPrefix("The DAC gets the file's samples, but the iPhone volume is below maximum"))
+        #expect(SignalState(now: now, status: status, platform: .iPhone) == .bitPerfect)
+        #expect(Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .iPhone).lamp == "Bit-perfect")
         #expect(SignalState(now: now, status: status, platform: .mac) == .bitPerfect)
         status.systemVolume = 1
         status.crossfading = true
