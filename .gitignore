@@ -7,3 +7,10 @@ node_modules/
 /.vite/
 /.claude/
 .vercel
+# Built by crates/apple/build.sh.
+/apps/apple/BitSpringKit/Frameworks/
+# SwiftPM's build folder and Xcode's view of the package.
+/apps/apple/BitSpringKit/.build/
+/apps/apple/BitSpringKit/.swiftpm/
+# The Xcode project apps/apple/project.yml makes (xcodegen).
+/apps/apple/*.xcodeproj/

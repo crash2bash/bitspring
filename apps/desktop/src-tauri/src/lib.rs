@@ -1558,6 +1558,7 @@ async fn set_dsp(
     upsample_taps: Option<u32>,
     dsd_out: Option<u32>,
     dsd_order: Option<u32>,
+    dop: Option<bool>,
 ) -> CmdResult<DspResult> {
     use tauri::Manager;
     let state = app.state::<AppState>();
@@ -1616,9 +1617,15 @@ async fn set_dsp(
     state.dsp.lock().unwrap().insert(key.clone(), settings);
     // (Under play_lock: what plays can't change between the look and the restart.)
     let _one = state.play_lock.lock().unwrap();
-    let here = state.current.lock().unwrap().as_ref().is_some_and(|c| c.key == key);
-    if !here {
-        return Ok(DspResult { signal: None, convolution: ir_dto });
+    {
+        let mut current = state.current.lock().unwrap();
+        let Some(cur) = current.as_mut().filter(|c| c.key == key) else {
+            return Ok(DspResult { signal: None, convolution: ir_dto });
+        };
+        // The device's DoP preference may have changed while a PCM track was loaded.
+        if let Some(dop) = dop {
+            cur.dop = dop;
+        }
     }
     // The UI's own choice now: an earlier automatic step is no longer news.
     *state.filter_step.lock().unwrap() = None;

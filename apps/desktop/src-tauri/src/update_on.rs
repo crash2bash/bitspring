@@ -107,17 +107,43 @@ pub fn update_progress() -> [u64; 2] {
 #[cfg(not(target_os = "android"))]
 mod platform {
     use super::*;
-    use tauri_plugin_updater::UpdaterExt;
+    use tauri_plugin_updater::{Update, UpdaterExt};
+
+    #[cfg(target_os = "macos")]
+    fn swift_update_target(macos_major: isize) -> Option<&'static str> {
+        // The Swift website bundle's LSMinimumSystemVersion is 14.0. Its migration feed
+        // uses a distinct target so older clients cannot select its archive.
+        (macos_major >= 14).then_some("darwin-swift")
+    }
+
+    async fn available_update(app: &AppHandle) -> Result<Option<Update>, UserError> {
+        #[cfg(target_os = "macos")]
+        {
+            use objc2_foundation::NSProcessInfo;
+
+            let version = NSProcessInfo::processInfo().operatingSystemVersion();
+            if let Some(target) = swift_update_target(version.majorVersion) {
+                let updater = app.updater_builder().target(target).build().map_err(failed)?;
+                match updater.check().await {
+                    Ok(Some(update)) => return Ok(Some(update)),
+                    // Keep receiving Tauri updates while the Swift migration feed is empty.
+                    Ok(None) | Err(tauri_plugin_updater::Error::ReleaseNotFound) => {}
+                    Err(error) => return Err(failed(error)),
+                }
+            }
+        }
+        app.updater().map_err(failed)?.check().await.map_err(failed)
+    }
 
     pub async fn check(app: &AppHandle, current: &str) -> Result<Option<UpdateInfo>, UserError> {
-        let update = app.updater().map_err(failed)?.check().await.map_err(failed)?;
+        let update = available_update(app).await?;
         // Newer, but with nothing new for this platform: not offered (see `changes_for`).
         let update = update.filter(|u| changes_for(&u.raw_json, &u.target, current));
         Ok(update.map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone(), date: u.date.map(|d| d.to_string()) }))
     }
 
     pub async fn install(app: &AppHandle) -> Result<(), UserError> {
-        let Some(update) = app.updater().map_err(failed)?.check().await.map_err(failed)? else {
+        let Some(update) = available_update(app).await? else {
             return Ok(());
         };
         update
@@ -138,6 +164,16 @@ mod platform {
             drop(app.state::<crate::AppState>().player.lock().unwrap().take());
         }
         app.restart()
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    #[test]
+    fn swift_feed_requires_sonoma_or_later() {
+        assert_eq!(swift_update_target(0), None);
+        assert_eq!(swift_update_target(10), None);
+        assert_eq!(swift_update_target(13), None);
+        assert_eq!(swift_update_target(14), Some("darwin-swift"));
+        assert_eq!(swift_update_target(27), Some("darwin-swift"));
     }
 }
 

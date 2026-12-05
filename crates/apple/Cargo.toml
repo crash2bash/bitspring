@@ -1,0 +1,33 @@
+[package]
+name = "bitspring-apple"
+description = "libbitspring_apple.a: the C door between the SwiftUI apps (Mac, iPhone) and the command layer"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish = false
+
+# The static library the Swift package apps/apple/BitSpringKit links (through
+# BitSpringCore.xcframework, which build.sh makes). Only the C door lives here; the command
+# layer is `bitspring-native` (crates/app-native), the engine under it.
+[lib]
+name = "bitspring_apple"
+crate-type = ["staticlib"]
+test = false
+doctest = false
+
+# Everything only on Apple platforms: on any other target this package is an empty library, so
+# that `cargo build --workspace` on Windows and Linux builds it without complaint.
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+bitspring-native = { path = "../app-native", default-features = false }
+# For the errors the door makes itself, in the shape every other error has.
+hifi-engine = { path = "../engine" }
+serde_json = "1"
+
+# As in bitspring-native: Qobuz and TIDAL, and the updater, on by default; the App Store builds
+# go without both (`--no-default-features`). On iPhone streaming is never built, whatever this
+# says (the command layer leaves it out there), and the native build has an updater on Android
+# only: a native Mac app updates another way.
+[features]
+default = ["streaming", "updater"]
+streaming = ["bitspring-native/streaming"]
+updater = ["bitspring-native/updater"]

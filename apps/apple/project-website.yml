@@ -1,0 +1,41 @@
+# Only the Developer ID website project links Sparkle. Store builds use project.yml.
+include:
+  - project.yml
+name: BitSpringWebsite
+options:
+  preGenCommand: |
+    python3 - <<'PYTHON'
+    from pathlib import Path
+    import plistlib
+
+    info = plistlib.loads(Path("macOS/Info.plist").read_bytes())
+    info.update({
+        "SUFeedURL": "https://bitspring.app/updates/sparkle.xml",
+        "SUPublicEDKey": "VeRYmWhbqwPGZrhvxDzRnWnpjozye458aO65BVScexM=",
+        "SUEnableAutomaticChecks": True,
+        "SUAllowsAutomaticUpdates": False,
+    })
+    output = Path("target/WebsiteInfo.plist")
+    output.parent.mkdir(exist_ok=True)
+    output.write_bytes(plistlib.dumps(info))
+    PYTHON
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
+targets:
+  BitSpring-macOS:
+    sources:
+      - path: ../../LICENSE
+        buildPhase: resources
+      - path: ../../NOTICE
+        buildPhase: resources
+    dependencies:
+      - package: Sparkle
+    settings:
+      configs:
+        ReleaseWebsite:
+          MARKETING_VERSION: "0.27.3"
+          CURRENT_PROJECT_VERSION: "0.27.3"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BITSPRING_WEBSITE_UPDATER"
+          INFOPLIST_FILE: target/WebsiteInfo.plist

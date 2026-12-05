@@ -1,0 +1,1223 @@
+import BitSpringCore
+import Foundation
+import Observation
+
+/// An error the player shows (in the signal readout, where the web UI shows `error`): which
+/// message (`key`, an `err.*` key), the track it is about (`name`) and the core's reason. Worded
+/// by the screen, in whatever language is on then.
+public struct UiError: Sendable, Hashable {
+    public var key: String
+    public var name: String?
+    public var cause: EngineError
+
+    public init(key: String, name: String? = nil, cause: EngineError) {
+        self.key = key
+        self.name = name
+        self.cause = cause
+    }
+}
+
+/// The player's brain, as the web UI's page has it (apps/desktop/src/routes/+page.svelte) and
+/// Android's PlayerState.kt: the queue and the playing entry, shuffle and repeat, the outputs,
+/// the status polled from the core and the track it plays. The queue is the UI's: it hands the
+/// core the paths (`set_queue`) and plays one by index (`play_file`); the core goes on to the
+/// next by itself and the player catches up (`nowRev`, `queueIndex`).
+///
+/// On the main actor, so its state changes in one order, as on the web UI's one thread; the
+/// commands wait off it (the backend's own threads). Built only on ``PlayerApi``, so it runs the
+/// same on the Rust core and on ``FakeBackend``. It lives as long as the app: the system's media
+/// keys and the phone remote reach it with no screen up.
+///
+/// The actions return their `Task`, for whoever must know when one is done (tests); the
+/// screens ignore it.
+@MainActor
+@Observable
+public final class PlayerStore {
+    public private(set) var status = Status()
+    /// When ``status`` was read: the position runs on from there while playing.
+    public private(set) var statusAt = ContinuousClock.now
+    public private(set) var now: NowPlaying?
+    public private(set) var error: UiError?
+    /// A track is being started (the play key waits).
+    public private(set) var loading = false
+    /// The channel test plays (the output sheet's "Check left and right channels"): `now` is the
+    /// test, not a track; the keys that move through the queue wait for it to end.
+    public private(set) var testing = false
+    /// A blind test has the player (``AbxStore``): nothing is shown as playing, the queue stands
+    /// still, and what comes from outside (the system's media keys, the phone remote) only
+    /// pauses, resumes or seeks the test's sound.
+    public private(set) var inBlindTest = false
+
+    // MARK: The queue
+
+    private var q = QueueState()
+    public var queue: [String] { q.paths }
+    public var index: Int { q.index }
+
+    /// Shuffle and repeat stay as they were left, from launch to launch.
+    public private(set) var shuffle: Bool
+    public private(set) var repeatMode: String
+
+    public var canNext: Bool { index < queue.count - 1 || (repeatMode == "all" && !queue.isEmpty) }
+
+    /// What to call queue entries whose file names don't say it (labels.svelte.ts): CUE tracks,
+    /// streaming tracks. Filled wherever such tracks reach the app.
+    public private(set) var labels: [String: String] = [:]
+
+    public func label(of path: String) -> String {
+        labels[path] ?? Format.trackName(path)
+    }
+
+    /// The core's nowRev we are showing; when it moves, the queue went on by itself.
+    @ObservationIgnored private var knownRev: Int64 = 0
+
+    // MARK: Outputs
+
+    public private(set) var devices: [Device] = []
+    /// The output picked (its uid), as saved under `device`.
+    public private(set) var selected: String
+    /// Shared or exclusive access (the Mac); the iPhone has one way only.
+    public private(set) var exclusive: Bool
+    /// The settings keys of the outputs DoP is switched on for: DSD goes to them as DoP, not PCM.
+    public private(set) var dopDevices: [String]
+
+    /// The settings key of output `uid` (see `Device.key`): the list's, else the uid itself.
+    public func key(of uid: String) -> String { devices.first { $0.uid == uid }?.key ?? uid }
+    /// The settings key of the output picked.
+    public var selectedKey: String { key(of: selected) }
+    public var dop: Bool { dopDevices.contains(selectedKey) }
+
+    /// The output picked, else the system's default.
+    public var device: Device? {
+        devices.first { $0.uid == selected } ?? devices.first { $0.isDefault } ?? devices.first
+    }
+
+    /// The name to show for the output: the one playing, else the one picked.
+    public var deviceName: String { (testing ? now : liveNow)?.deviceName ?? device?.name ?? "" }
+
+    // MARK: What the screens read
+
+    public var signal: SignalState { SignalState(now: now, status: status) }
+    public var liveNow: NowPlaying? { status.hasLiveSignal ? now : nil }
+    public var playing: Bool { status.hasLiveSignal && !status.paused }
+
+    /// The playing track can carry the listener's heart (a file, not a streaming track).
+    public var canMark: Bool { !testing && !inBlindTest && markable(now?.path) }
+    public var isFavorite: Bool { canMark && marks.isFavorite(now!.path) }
+
+    /// The track's length as the screens show it: the core's while it plays, else the track's own.
+    public var duration: Double { status.active ? status.duration : (now?.duration ?? 0) }
+
+    /// The position at `instant`, between two polls.
+    public func position(at instant: ContinuousClock.Instant = .now) -> Double {
+        var p = status.position
+        if status.active && !status.paused {
+            let elapsed = statusAt.duration(to: instant)
+            p += Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        }
+        return min(max(p, 0), max(status.duration, 0))
+    }
+
+    // MARK: Processing, per output
+
+    /// Each output's processing, by settings key (`dspByDevice`). An output without an entry
+    /// has the defaults.
+    public private(set) var dspByDevice: [String: DspEntry]
+
+    /// The settings of the output with settings key `key`.
+    public func dspOf(_ key: String) -> DspSettings { dspByDevice[key]?.settings ?? .defaults }
+
+    /// What the processing panel shows and edits: the picked output's.
+    public var dsp: DspSettings { dspOf(selectedKey) }
+
+    /// The impulse response loaded for the picked output.
+    public private(set) var ir: IrInfo?
+
+    /// The picked output's name, as the list has it or as it was last seen (nil: not known
+    /// yet, or an output of an earlier version that never said its name: `enh.earlierOutput`).
+    public var dspDeviceName: String? {
+        if let d = devices.first(where: { $0.uid == selected }) { return d.name }
+        guard let e = dspByDevice[selectedKey] else { return nil }
+        return storedOutputName(key: selectedKey, name: e.name)
+    }
+
+    /// The other outputs with settings of their own, to copy from; `earlier` names one that
+    /// never said its name.
+    public func dspOthers(earlier: String) -> [DspSource] {
+        otherOutputs(dspByDevice, selectedKey: selectedKey, earlier: earlier)
+    }
+
+    // MARK: The equalizer's state, for the processing sheet and the headphone hint
+
+    /// The EQ state (presets, bindings), once read; nil until then or when it can't be read.
+    public private(set) var eqState: EqState?
+    /// The start-up adoption of an earlier version's EQ has run (the hint waits for it).
+    public private(set) var eqAdopted = false
+
+    /// The EQ preset that plays on the picked output (nil: EQ off there).
+    public var eqName: String? { eqState?.presetName(on: selectedKey) }
+
+    /// The output picked at launch, as saved: an earlier version's EQ belongs to it.
+    @ObservationIgnored private let launchDevice: String
+
+    /// The settings keys of the outputs the headphone hint is not to be offered for again.
+    public private(set) var eqHintDismissed: [String]
+    /// The core's answer for an output: the model to look the profiles up by, if any.
+    private var eqHintAnswer: (key: String, model: String?)?
+    @ObservationIgnored private var eqHintAsked = 0
+    /// The filter (and the DSD output) an automatic step left on, until the listener picks one.
+    public private(set) var filterStepped: FilterStepped?
+    public private(set) var dsdStepped: DsdStepped?
+
+    /// Bumped when `set_dsp` answers a new signal path: a `now_playing` asked before it is older.
+    @ObservationIgnored private var signalSeq = 0
+    /// What plays is to be read again at the next poll, whatever the core's nowRev says.
+    @ObservationIgnored private var nowStale = false
+    /// The settings of the picked output have been sent to the core since start-up.
+    @ObservationIgnored private var dspPushed = false
+    /// The core's last automatic steps taken over (their seq).
+    @ObservationIgnored private var stepSeen: Int64?
+    @ObservationIgnored private var dsdStepSeen: Int64?
+    /// The one set of processing settings of earlier versions (`dsp`), until it becomes the
+    /// picked output's: once, when the device list is in and the picked output is in it.
+    @ObservationIgnored private var legacyDsp: DspSettings?
+
+    public let marks: MarksStore
+    public let platform: Platform
+    @ObservationIgnored private let api: PlayerApi
+    @ObservationIgnored private let settings: UiSettings
+
+    public init(api: PlayerApi, settings: UiSettings, platform: Platform = .current) {
+        self.api = api
+        self.settings = settings
+        self.platform = platform
+        self.marks = MarksStore(api: api)
+        shuffle = settings.bool("shuffle", false)
+        repeatMode = settings.choice("repeat", repeatModes, "off")
+        let device = settings.string("device", "")
+        let exclusive = settings.bool("exclusive", true)
+        let dopDevices = settings.stringList("dopDevices")
+        selected = device
+        self.exclusive = exclusive
+        self.dopDevices = dopDevices
+        lastOutput = "\(device)|\(exclusive)"
+        lastSelected = device
+        lastDop = dopDevices.contains(device)
+        lastDopDevice = device
+        dspByDevice = settings.decoded("dspByDevice", as: [String: DspEntry].self) ?? [:]
+        launchDevice = device
+        fades = settings.bool("fades", true)
+        crossfade = settings.double("crossfade", 0)
+        eqHintDismissed = settings.stringList("eqHintDismissed")
+        // An update from a version with one set of settings for every output (`dsp`): they
+        // belong to the output that was picked when they were made, connected now or not (a DAC
+        // unplugged at the first start after the update must not lose them to the speakers
+        // picked in its place). Settings nobody ever changed are nobody's. (On Android the
+        // saved uid says nothing after a replug: there they wait for the device list.)
+        if settings["dspByDevice"] == nil, let legacy = settings.decoded("dsp", as: DspSettings.self), legacy != .defaults {
+            if !device.isEmpty && !device.hasPrefix("android:") {
+                dspByDevice[device] = DspEntry(name: device, settings: legacy)
+                settings.put("dspByDevice", encoding: dspByDevice)
+            } else {
+                legacyDsp = legacy
+            }
+        }
+    }
+
+    // MARK: Start-up
+
+    /// The queue to start with, from wherever the app got it (the stand-in's demo).
+    public func adoptQueue(_ paths: [String], at index: Int) {
+        var next = QueueState().replacing(with: paths)
+        next.index = index
+        setQueue(next)
+    }
+
+    /// Names for queue entries whose file names don't say them.
+    public func remember(labels more: [String: String]) {
+        labels.merge(more) { _, new in new }
+    }
+
+    /// Tags written into files this run (the tag editor), by path: the core keeps what it read
+    /// when a track started, so the playing track's title, artist and album are shown as edited
+    /// until it starts again (and its queue row is named by the new title).
+    @ObservationIgnored private var retagged: [String: TagEdit] = [:]
+
+    /// The tag editor wrote `edits`: what plays, and the queue, follow them.
+    public func followTags(_ edits: [(String, TagEdit)]) {
+        for (path, edit) in edits {
+            var kept = retagged[path] ?? TagEdit()
+            if let v = edit.title { kept.title = v }
+            if let v = edit.artist { kept.artist = v }
+            if let v = edit.album { kept.album = v }
+            retagged[path] = kept
+            if let title = edit.title, !title.isEmpty { labels[path] = title }
+        }
+        if let now { self.now = retagged(now) }
+    }
+
+    /// `n` with the tags edited this run in place of those the core read.
+    private func retagged(_ n: NowPlaying) -> NowPlaying {
+        guard let e = retagged[n.path] else { return n }
+        var out = n
+        if let v = e.title { out.title = v.isEmpty ? Format.trackName(n.path) : v }
+        if let v = e.artist { out.artist = v.isEmpty ? nil : v }
+        if let v = e.album { out.album = v.isEmpty ? nil : v }
+        return out
+    }
+
+    /// What the page did once, at its start: the outputs and the picked one's processing (with
+    /// a step down the core took while no screen saw it), fades and crossfade, the marks, the
+    /// play modes, and from then on the core's events. Returns when the first answers are in
+    /// and the processing is sent: from then on a track can be played.
+    @discardableResult
+    public func load() -> Task<Void, Never> {
+        if !settings.bool("fades", true) { quietly { try await $0.setFades(false) } }
+        let crossfade = settings.double("crossfade", 0)
+        if crossfade > 0 { quietly { try await $0.setCrossfade(crossfade) } }
+        mirrorQueue()
+        mirrorModes()
+        events = Task { [weak self, api] in
+            for await event in api.events {
+                guard let self else { return }
+                switch event.name {
+                // The player changed by itself (the next track, the end of the queue, a device
+                // gone, a key in the system's media controls): its state now.
+                case "player": pollNow()
+                // A mark made without the screens (the phone remote, the API, a scan).
+                case "marks": Task { await marks.load() }
+                // The phone remote and the local API: carried out like the player's own keys.
+                case "remote":
+                    if let command = try? event.payload(as: RemoteCommand.self) {
+                        Task { await onRemote(command) }
+                    }
+                default: break
+                }
+            }
+        }
+        return Task {
+            async let marks: Void = marks.load()
+            // The devices first, so the picked output and whose settings to send are known.
+            await refreshDevices()
+            // The EQ of an earlier version needs the device list too; nothing here waits for it.
+            Task { await loadEq() }
+            if let s = try? await api.status() {
+                adoptFilterStep(s.filterStep)
+                adoptDsdStep(s.dsdStep)
+            }
+            await applyDsp(dsp)
+            dspPushed = true
+            await marks
+            try? await catchUp()
+        }
+    }
+
+    @ObservationIgnored private var events: Task<Void, Never>?
+
+    private func setQueue(_ next: QueueState) {
+        guard next != q else { return }
+        q = next
+        mirrorQueue()
+    }
+
+    private func setIndex(_ i: Int) {
+        var next = q
+        next.index = i
+        setQueue(next)
+    }
+
+    // One at a time and the latest only: the queue as it stands when the call goes out
+    // (`set_queue` on every change of the queue or of the entry playing).
+    @ObservationIgnored private var queueDirty = false
+    @ObservationIgnored private var queueMirroring = false
+
+    private func mirrorQueue() {
+        queueDirty = true
+        guard !queueMirroring else { return }
+        queueMirroring = true
+        Task {
+            while queueDirty {
+                queueDirty = false
+                try? await api.setQueue(q.paths, index: q.index >= 0 ? q.index : nil, rev: knownRev)
+            }
+            queueMirroring = false
+        }
+    }
+
+    // The core decides what follows a track that ends, so it knows how the keys stand.
+    @ObservationIgnored private var modesDirty = false
+    @ObservationIgnored private var modesMirroring = false
+
+    private func mirrorModes() {
+        modesDirty = true
+        guard !modesMirroring else { return }
+        modesMirroring = true
+        Task {
+            while modesDirty {
+                modesDirty = false
+                try? await api.setPlayModes(shuffle: shuffle, repeat: repeatMode)
+            }
+            modesMirroring = false
+        }
+    }
+
+    /// Run a command whose failure the web UI ignores too.
+    private func quietly(_ command: @escaping @Sendable (PlayerApi) async throws -> Void) {
+        let api = api
+        Task { try? await command(api) }
+    }
+
+    // MARK: Polling
+
+    /// The app can be seen: the status is asked for on a timer only then.
+    @ObservationIgnored private var visible = false
+    @ObservationIgnored private var polling = false
+    @ObservationIgnored private var pollAgain = false
+    @ObservationIgnored private var pollTimer: Task<Void, Never>?
+
+    static let pollPlaying: Duration = .milliseconds(250)
+    static let pollIdle: Duration = .seconds(2)
+
+    /// Polls the core for as long as the caller runs it (while the app can be seen): often
+    /// while music plays (the position, the lamp), every two seconds at rest, never while the
+    /// app is out of sight. What the player changes by itself comes at once in between, as a
+    /// `player` event, seen or not.
+    public func whileVisible() async {
+        visible = true
+        pollNow()
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(3600))
+        }
+        visible = false
+        pollTimer?.cancel()
+    }
+
+    private var pollEvery: Duration {
+        loading || testing || (status.hasLiveSignal && (!status.paused || status.buffering)) ? Self.pollPlaying : Self.pollIdle
+    }
+
+    /// The state now (one at a time: asked for while one runs, another follows it at once).
+    public func pollNow() {
+        pollTimer?.cancel()
+        if polling {
+            pollAgain = true
+            return
+        }
+        polling = true
+        Task {
+            // The core moved on to the next track (or stopped at one it couldn't play). (A
+            // failure is asked again at the next turn.)
+            if (try? await catchUp()) != nil {
+                // iPhone: the output route changed (a DAC unplugged): pick up the new one; the
+                // switch of output then restarts the track there, paused.
+                let outputError = status.error
+                if platform == .iPhone, outputError != nil, outputError != lastOutputError {
+                    await refreshDevices()
+                }
+                lastOutputError = outputError
+                // The channel test is over: back to the queue's track, from its start.
+                if status.finished && testing {
+                    testing = false
+                    try? await api.stop()
+                    showNow(nil)
+                    if q.index >= 0 { await playIndexNow(q.index) }
+                }
+            }
+            polling = false
+            if pollAgain {
+                pollAgain = false
+                pollNow()
+            } else if visible {
+                let every = pollEvery
+                pollTimer = Task {
+                    try? await Task.sleep(for: every)
+                    if !Task.isCancelled { pollNow() }
+                }
+            }
+        }
+    }
+
+    @ObservationIgnored private var lastOutputError: EngineError?
+
+    /// The state now, before acting on it (tests, the remote with no screen up). The track too,
+    /// when another look (the poll the start-up's settings set off) is fetching it right now.
+    public func refresh() async {
+        try? await catchUp()
+        for _ in 0..<200 where fetchingNow > 0 {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    /// Looks that are fetching the track now.
+    @ObservationIgnored private var fetchingNow = 0
+
+    /// Fetch the status; when the core has moved on to another track by itself, show it.
+    private func catchUp() async throws {
+        let s = try await api.status()
+        let released = status.active && !s.active && now != nil && s.advanceError == nil
+        status = s
+        statusAt = .now
+        // At the end of the queue the Mac releases the DAC and restores its system rate.
+        if platform == .mac && released { Task { await refreshDevices() } }
+        adoptFilterStep(s.filterStep)
+        adoptDsdStep(s.dsdStep)
+        guard s.nowRev != knownRev || nowStale, !loading else { return }
+        knownRev = s.nowRev
+        nowStale = false
+        let seq = signalSeq
+        fetchingNow += 1
+        defer { fetchingNow -= 1 }
+        var n = try await api.nowPlaying()
+        // New processing answered while this was on its way: its signal is the newer one.
+        if seq != signalSeq, let cur = now, n?.path == cur.path { n?.signal = cur.signal }
+        // The queue stopped at a track it couldn't open: nothing is loaded (the core still
+        // names the track before it), the player shows that track and why. (The channel test
+        // is no track: it stays on show until it ends.)
+        if !testing { showNow(s.advanceError != nil && !s.active ? nil : n) }
+        if let i = s.queueIndex { setIndex(i) }
+        if let advance = s.advanceError { error = UiError(key: "err.play", name: advance.name, cause: advance.error) }
+    }
+
+    private func showNow(_ next: NowPlaying?) {
+        let had = now != nil
+        let next = next.map(retagged)
+        now = next
+        // The track's own title from its tags, for its queue row from now on.
+        // (A file without a title in its tags is named after its file by the core: left to the
+        // queue's own way of naming it.)
+        if let next, !next.title.isEmpty, next.title != Format.fileName(next.path), labels[next.path] != next.title {
+            labels[next.path] = next.title
+        }
+        // Nothing loaded any more: the picker goes back to the list's rate, so read the list
+        // again (the output stays at what the last track set).
+        if had && next == nil { Task { await refreshDevices() } }
+    }
+
+    // MARK: Playing
+
+    private func playIndexNow(_ i: Int, startAt: Double = 0, paused: Bool = false) async {
+        guard q.paths.indices.contains(i), !selected.isEmpty else { return }
+        let path = q.paths[i]
+        loading = true
+        testing = false
+        do {
+            try await api.setQueue(q.paths, index: i, rev: knownRev)
+            let n = try await api.playFile(path, deviceUid: selected, exclusive: exclusive, startAt: startAt, dop: dop, index: i, paused: paused)
+            showNow(n)
+            knownRev = n.rev
+            // Where the new track starts, until the next poll says more: the position, the
+            // seek bar and "previous" go by it in the meantime, not by the old track's.
+            status.active = true
+            status.paused = paused
+            status.finished = false
+            status.position = startAt
+            status.duration = n.duration
+            status.nowRev = n.rev
+            statusAt = .now
+            setIndex(i)
+            error = nil
+        } catch {
+            self.error = UiError(key: "err.play", name: label(of: path), cause: engineError(error))
+            setIndex(i)
+        }
+        loading = false
+        // (The web page follows by the `player` event; this shows the new state at once.)
+        pollNow()
+    }
+
+    @discardableResult
+    public func playIndex(_ i: Int) -> Task<Void, Never> {
+        Task { await playIndexNow(i) }
+    }
+
+    /// Replace the queue with `paths` and play from `start` (library "Play"). With shuffle on,
+    /// the rest follows in a random order.
+    @discardableResult
+    public func playPaths(_ paths: [String], start: Int) -> Task<Void, Never> {
+        Task { await playPathsNow(paths, start: start) }
+    }
+
+    private func playPathsNow(_ paths: [String], start: Int) async {
+        var from = start
+        setQueue(q.replacing(with: paths))
+        if shuffle {
+            var next = q
+            next.index = -1
+            setQueue(next.reordered(shuffledOrder(next.paths.count, first: from)))
+            from = 0
+        }
+        await playIndexNow(from)
+    }
+
+    /// Replace the queue with `paths` in a random order and play it (library "Shuffle"):
+    /// shuffle switches on.
+    @discardableResult
+    public func playShuffled(_ paths: [String]) -> Task<Void, Never> {
+        Task { await playShuffledNow(paths) }
+    }
+
+    private func playShuffledNow(_ paths: [String]) async {
+        guard !paths.isEmpty else { return }
+        setShuffleFlag(true)
+        var next = q.replacing(with: paths)
+        next.index = -1
+        setQueue(next.reordered(shuffledOrder(paths.count, first: -1)))
+        // Before the first track opens: volume levelling treats a shuffled queue track by track.
+        try? await api.setPlayModes(shuffle: true, repeat: repeatMode)
+        await playIndexNow(0)
+    }
+
+    /// Append to the queue; start playing if nothing is.
+    @discardableResult
+    public func enqueue(_ paths: [String]) -> Task<Void, Never> {
+        Task { await enqueueNow(paths) }
+    }
+
+    private func enqueueNow(_ paths: [String]) async {
+        let first = q.paths.count
+        setQueue(q.appending(paths))
+        if !status.active || status.finished { await playIndexNow(first) }
+    }
+
+    // MARK: Opening files
+
+    /// Dropped or picked files and folders (+page.svelte's `addPaths`): folders walked, the
+    /// audio files in them added to the queue, which starts playing if nothing plays.
+    @discardableResult
+    public func addPaths(_ paths: [String]) -> Task<Void, Never> {
+        Task { await addPathsNow(paths, play: false) }
+    }
+
+    /// The same, but the queue becomes these files and plays from the first (`-open`).
+    @discardableResult
+    public func openPaths(_ paths: [String], paused: Bool = false) -> Task<Void, Never> {
+        Task { await addPathsNow(paths, play: true, paused: paused) }
+    }
+
+    private func addPathsNow(_ paths: [String], play: Bool, paused: Bool = false) async {
+        guard !paths.isEmpty else { return }
+        let expanded: [ExpandedFile]
+        do {
+            expanded = try await api.expandPaths(paths)
+        } catch {
+            self.error = UiError(key: "err.addFiles", cause: engineError(error))
+            return
+        }
+        guard !expanded.isEmpty else {
+            error = UiError(key: "err.noAudio", cause: EngineError(code: "other"))
+            return
+        }
+        // Tracks of an album ripped to one file get their names from its CUE sheet.
+        remember(labels: Dictionary(expanded.compactMap { f in f.title.map { (f.path, $0) } }) { _, new in new })
+        let files = expanded.map(\.path)
+        if play && paused {
+            // (Loaded and held at its start: nothing is heard.)
+            setQueue(q.replacing(with: files))
+            await playIndexNow(0, paused: true)
+        } else if play {
+            await playPathsNow(files, start: 0)
+        } else {
+            await enqueueNow(files)
+        }
+    }
+
+    /// iPhone: files picked in the Files app, as copies the app made (`importing`): kept in the
+    /// app's own music folder (`import_files`, which deletes the copies given), then added as
+    /// any other files. `copies` are the copies' paths.
+    @discardableResult
+    public func importFiles(_ copies: [String]) -> Task<Void, Never> {
+        Task {
+            guard !copies.isEmpty else { return }
+            do {
+                let kept = try await api.importFiles(copies)
+                await addPathsNow(kept, play: false)
+            } catch {
+                self.error = UiError(key: "err.addFiles", cause: engineError(error))
+            }
+        }
+    }
+
+    /// The app could not read what it was handed (a picked file it couldn't copy).
+    public func failedToAdd(_ message: String) {
+        error = UiError(key: "err.addFiles", cause: EngineError(code: "other", message: message))
+    }
+
+    public func remove(at i: Int) {
+        guard q.paths.indices.contains(i) else { return }
+        let (rest, current) = q.removing(at: i)
+        setQueue(rest)
+        if current {
+            quietly { try await $0.stop() }
+            showNow(nil)
+        }
+    }
+
+    /// The queue's entries dragged to another place; what plays goes on playing.
+    public func move(from: IndexSet, to: Int) {
+        setQueue(q.moving(from: from, to: to))
+    }
+
+    public func clearQueue() {
+        quietly { try await $0.stop() }
+        var empty = q.replacing(with: [])
+        empty.index = -1
+        setQueue(empty)
+        showNow(nil)
+    }
+
+    @discardableResult
+    public func togglePause() -> Task<Void, Never> {
+        Task { await togglePauseNow() }
+    }
+
+    private func togglePauseNow() async {
+        guard status.hasLiveSignal else {
+            if !q.paths.isEmpty { await playIndexNow(max(q.index, 0)) }
+            return
+        }
+        try? await api.setPaused(!status.paused)
+        try? await catchUp()
+        pollNow()
+    }
+
+    /// With the queue on repeat its ends meet: next from the last track is the first, and back.
+    @discardableResult
+    public func next() -> Task<Void, Never> {
+        Task { await nextNow() }
+    }
+
+    private func nextNow() async {
+        if q.index < q.paths.count - 1 {
+            await playIndexNow(q.index + 1)
+        } else if repeatMode == "all" && !q.paths.isEmpty {
+            await playIndexNow(0)
+        }
+    }
+
+    /// Back to the start of the track past its first 3 seconds, else the track before.
+    @discardableResult
+    public func previous() -> Task<Void, Never> {
+        Task { await previousNow() }
+    }
+
+    private func previousNow() async {
+        if position() > 3 || (q.index <= 0 && repeatMode != "all") {
+            await seekNow(0)
+        } else {
+            await playIndexNow(q.index > 0 ? q.index - 1 : q.paths.count - 1)
+        }
+    }
+
+    @discardableResult
+    public func seek(_ seconds: Double) -> Task<Void, Never> {
+        // Shown at once, so the thumb doesn't jump back while the core catches up.
+        status.position = seconds
+        statusAt = .now
+        return Task { await seekNow(seconds) }
+    }
+
+    private func seekNow(_ seconds: Double) async {
+        status.position = seconds
+        statusAt = .now
+        try? await api.seek(seconds)
+    }
+
+    // MARK: Shuffle and repeat
+
+    private func setShuffleFlag(_ on: Bool) {
+        guard on != shuffle else { return }
+        shuffle = on
+        settings.put("shuffle", on)
+        mirrorModes()
+    }
+
+    @discardableResult
+    public func toggleShuffle() -> Task<Void, Never> {
+        Task { await setShuffleNow(!shuffle) }
+    }
+
+    /// Shuffle the queue around the playing track, or put it back in the order it was added in.
+    /// Playback goes on.
+    private func setShuffleNow(_ on: Bool) async {
+        guard on != shuffle else { return }
+        // The core may have moved on to the next track a moment ago: go by what plays now.
+        try? await catchUp()
+        setShuffleFlag(on)
+        setQueue(q.reordered(on ? shuffledOrder(q.paths.count, first: q.index) : straightOrder(q.straight)))
+    }
+
+    private func pickRepeat(_ mode: String) {
+        guard mode != repeatMode, repeatModes.contains(mode) else { return }
+        repeatMode = mode
+        settings.put("repeat", mode)
+        mirrorModes()
+    }
+
+    /// off → all → one → off, as the desktop's repeat key.
+    public func cycleRepeat() {
+        pickRepeat(nextRepeat(repeatMode))
+    }
+
+    // MARK: Marks
+
+    @discardableResult
+    public func toggleFavorite() -> Task<Void, Never> {
+        guard let path = now?.path, canMark else { return Task {} }
+        return marks.setFavorite(path, !isFavorite)
+    }
+
+    // MARK: Outputs
+
+    /// Read the outputs again; the picked one gone, the system's default takes its place.
+    public func refreshDevices(search: Bool? = nil) async {
+        do {
+            devices = try await api.listDevices(search: search ?? Self.isNetworkUid(selected))
+            dopChanged()
+            // A network player answers a few seconds after start-up: don't give up on it.
+            if !devices.contains(where: { $0.uid == selected }) && !Self.isNetworkUid(selected) {
+                let fallback = (devices.first { $0.isDefault } ?? devices.first)?.uid ?? ""
+                if selected.isEmpty {
+                    // Nothing picked yet (a first start): the default is taken as it is. What the
+                    // core already plays goes on where it is, unrestarted.
+                    selected = fallback
+                    lastSelected = fallback
+                    lastOutput = "\(fallback)|\(exclusive)"
+                    settings.put("device", fallback)
+                    dopChanged()
+                } else {
+                    selectOutput(fallback)
+                }
+            }
+            // An update from a version with one set of settings, where they couldn't be given
+            // to an output at once: they become the picked output's (sent at once if the
+            // start-up has sent the picked output's settings already).
+            if let legacy = legacyDsp, devices.contains(where: { $0.uid == selected }) {
+                storeDsp(selectedKey, legacy)
+                if dspPushed { await applyDsp(dspOf(selectedKey)) }
+            }
+            // Settings kept for an output take its name as the list has it now (they may have
+            // been stored while it was away, or it was renamed).
+            var renamed = false
+            for d in devices {
+                if var e = dspByDevice[d.key], e.name != d.name {
+                    e.name = d.name
+                    dspByDevice[d.key] = e
+                    renamed = true
+                }
+            }
+            if renamed { settings.put("dspByDevice", encoding: dspByDevice) }
+        } catch {
+            self.error = UiError(key: "err.devices", cause: engineError(error))
+        }
+    }
+
+    /// Play on output `uid` from now on (a track playing goes on there).
+    public func pickDevice(_ uid: String) {
+        selectOutput(uid)
+    }
+
+    /// Exclusive access (the Mac's switch): the DAC's rate follows each track, other apps are
+    /// kept out.
+    public func pickExclusive(_ on: Bool) {
+        guard on != exclusive else { return }
+        exclusive = on
+        outputChanged()
+    }
+
+    /// DoP for the picked output, by its settings key (on Android the uid changes each time
+    /// the DAC is plugged in, the key doesn't).
+    public func setDop(_ on: Bool) {
+        guard let key = device?.key else { return }
+        let rest = dopDevices.filter { $0 != key }
+        dopDevices = on ? rest + [key] : rest
+        dopChanged()
+    }
+
+    /// Play on the output named `name` (or with that uid) from now on, its processing sent;
+    /// false when there is no such output (nothing changes then). For launch arguments.
+    public func useOutput(named name: String) async -> Bool {
+        if devices.isEmpty { await refreshDevices() }
+        guard let d = devices.first(where: { $0.name == name || $0.uid == name }) else { return false }
+        selectOutput(d.uid)
+        await applyDsp(dspOf(d.key), uid: d.uid)
+        return true
+    }
+
+    /// The output's own volume, when it has one (a network player); nil: none.
+    public func outputVolume(_ uid: String) async -> OutputVolume? {
+        (try? await api.outputVolume(uid)) ?? nil
+    }
+
+    public func setOutputVolume(_ uid: String, _ volume: Int) {
+        quietly { try await $0.setOutputVolume(uid, volume) }
+    }
+
+    private func selectOutput(_ uid: String) {
+        guard uid != selected else { return }
+        selected = uid
+        outputChanged()
+        dopChanged()
+    }
+
+    @ObservationIgnored private var lastOutput: String
+    @ObservationIgnored private var lastSelected: String
+    /// Bumped on every switch of output: only the latest one goes on to restart the track.
+    @ObservationIgnored private var switches = 0
+
+    /// Switching device or access mode mid-track: continue the same track on the new output.
+    private func outputChanged() {
+        settings.put("device", selected)
+        settings.put("exclusive", exclusive)
+        let key = "\(selected)|\(exclusive)"
+        guard key != lastOutput else { return }
+        lastOutput = key
+        let moved = selected != lastSelected
+        lastSelected = selected
+        let uid = selected
+        Task { await switchOutput(uid, moved: moved) }
+    }
+
+    /// Another output (`moved`) or access mode: on another output, its own processing goes in
+    /// first (the old output plays on meanwhile, untouched); then the track continues there.
+    private func switchOutput(_ uid: String, moved: Bool) async {
+        switches += 1
+        let mine = switches
+        if moved {
+            filterStepped = nil
+            dsdStepped = nil
+            await applyDsp(dspOf(key(of: uid)), uid: uid)
+            guard mine == switches else { return }
+        }
+        // Same position, same pause state: switching outputs while paused stays paused.
+        guard mine == switches, status.hasLiveSignal, q.index >= 0 else { return }
+        await playIndexNow(q.index, startAt: position(), paused: status.paused)
+    }
+
+    @ObservationIgnored private var lastDop: Bool
+    @ObservationIgnored private var lastDopDevice: String
+
+    /// DoP switched for the current device: only a DSD track needs to restart, or any track
+    /// while DSD output is chosen (it goes as DoP too). Not on a switch of output, which
+    /// restarts the track itself once that output's settings are in.
+    private func dopChanged() {
+        settings.put("dopDevices", dopDevices)
+        let sameDevice = selected == lastDopDevice
+        lastDopDevice = selected
+        guard dop != lastDop else { return }
+        lastDop = dop
+        if sameDevice && status.hasLiveSignal && q.index >= 0 && (now?.signal.dsdRate != nil || dsp.dsdOut != nil) {
+            let (i, at, paused) = (q.index, position(), status.paused)
+            Task { await playIndexNow(i, startAt: at, paused: paused) }
+        }
+    }
+
+    // MARK: Processing
+
+    /// Keep `next` as the output `key`'s own.
+    private func storeDsp(_ key: String, _ next: DspSettings) {
+        let name = devices.first { $0.key == key }?.name ?? dspByDevice[key]?.name ?? key
+        dspByDevice[key] = DspEntry(name: name, settings: next)
+        // Settings of their own now: the earlier versions' must not land on top of them.
+        legacyDsp = nil
+        settings.put("dspByDevice", encoding: dspByDevice)
+    }
+
+    /// Apply processing settings to output `uid` (the picked one unless said) and keep them as
+    /// its own; a track playing there continues in place with the new chain.
+    public func applyDsp(_ next: DspSettings, uid: String? = nil) async {
+        let uid = uid ?? selected
+        // No output at all: nothing to apply them to.
+        guard !uid.isEmpty else { return }
+        let key = key(of: uid)
+        let before = dspOf(key)
+        if key == selectedKey {
+            if next.upsampleFilter != before.upsampleFilter || next.upsampleTaps != before.upsampleTaps { filterStepped = nil }
+            if next.dsdOut != before.dsdOut || next.dsdOrder != before.dsdOrder { dsdStepped = nil }
+        }
+        do {
+            let res = try await api.setDsp(uid, next, dop: dopDevices.contains(key))
+            // An output that has only ever had the defaults gets no entry: nothing to copy from it.
+            if dspByDevice[key] != nil || next != .defaults { storeDsp(key, next) }
+            // The impulse response shown is the picked output's (it may have changed meanwhile).
+            if selectedKey == key { ir = res.convolution }
+            if let signal = res.signal, !testing {
+                signalSeq += 1
+                if var n = now {
+                    n.signal = signal
+                    now = n
+                } else {
+                    // The track isn't on show yet (the first poll is on its way): read it again.
+                    nowStale = true
+                }
+            }
+            if error?.key == "err.dsp" { error = nil }
+            // The track restarted with the new chain: its level and load at once, not at the
+            // next turn of the poll.
+            if res.signal != nil { pollNow() }
+        } catch {
+            self.error = UiError(key: "err.dsp", cause: engineError(error))
+            // An unreadable impulse response shouldn't take the rest of the settings down with it.
+            if next.convolution != nil && next.convolution != before.convolution { return }
+            if next.convolution != nil {
+                var without = next
+                without.convolution = nil
+                await applyDsp(without, uid: uid)
+            }
+        }
+    }
+
+    /// The processor couldn't keep up and the core moved to a cheaper upsampling filter, already
+    /// playing: take it into the settings of the output it played on, as they are kept (not sent
+    /// back: nothing to restart). The panel says why only if that output is the picked one.
+    private func adoptFilterStep(_ step: FilterStep?) {
+        guard let step, step.seq != stepSeen else { return }
+        stepSeen = step.seq
+        var next = dspOf(step.deviceKey)
+        next.upsampleFilter = step.filter
+        if step.taps == 1_048_576 || step.taps == 65536 { next.upsampleTaps = step.taps! }
+        storeDsp(step.deviceKey, next)
+        if step.deviceKey == selectedKey { filterStepped = FilterStepped(filter: step.filter, taps: step.taps) }
+        followSignal()
+    }
+
+    /// The same for the DSD output: the core went to a lower rate, the 5th-order modulator, or
+    /// PCM, already playing.
+    private func adoptDsdStep(_ step: DsdStep?) {
+        guard let step, step.seq != dsdStepSeen else { return }
+        dsdStepSeen = step.seq
+        var next = dspOf(step.deviceKey)
+        // A lower rate keeps the modulator, so a change of order means the order was the step.
+        // What played before tells it (with the setting for a step taken while no screen saw it).
+        let before = now?.signal.dsdOutOrder ?? next.dsdOrder
+        let kind = step.dsdOut == nil ? "off" : step.order != nil && step.order != before ? "order" : "rate"
+        let dsdOut = step.dsdOut.flatMap { [64, 128, 256].contains($0) ? $0 : nil }
+        next.dsdOut = dsdOut
+        if step.order == 5 || step.order == 7 { next.dsdOrder = step.order! }
+        storeDsp(step.deviceKey, next)
+        if step.deviceKey == selectedKey { dsdStepped = DsdStepped(dsdOut: dsdOut, order: step.order, kind: kind) }
+        followSignal()
+    }
+
+    /// The track restarted with a step's settings: show its new signal path. (Unless newer
+    /// processing answered while this was on its way: its signal is the newer one. At start-up
+    /// the settings sent right after the step used to lose to this answer, when it came last.)
+    private func followSignal() {
+        let seq = signalSeq
+        Task {
+            guard let n = (try? await api.nowPlaying()) ?? nil, seq == signalSeq, var cur = now, !testing, n.path == cur.path else { return }
+            cur.signal = n.signal
+            now = cur
+        }
+    }
+
+    // MARK: Playback settings
+
+    /// Pause, seek and stop fade over a few milliseconds instead of clicking (`fades`).
+    public private(set) var fades: Bool
+    /// Tracks of different albums cross into each other over this many seconds; 0 = off
+    /// (`crossfade`).
+    public private(set) var crossfade: Double
+
+    public func setFades(_ on: Bool) {
+        fades = on
+        settings.put("fades", on)
+        quietly { try await $0.setFades(on) }
+    }
+
+    public func setCrossfade(_ secs: Double) {
+        crossfade = secs
+        settings.put("crossfade", secs)
+        quietly { try await $0.setCrossfade(secs) }
+    }
+
+    // MARK: Processing, from the sheet
+
+    /// Copy another output's processing (not its EQ) to the picked one.
+    @discardableResult
+    public func copyDsp(from key: String) -> Task<Void, Never> {
+        guard let from = dspByDevice[key] else { return Task {} }
+        return Task { await applyDsp(from.settings) }
+    }
+
+    /// The channel test on the picked output: `title` and `subtitle` name it on the player
+    /// while it plays (3 seconds); then the queue's track plays again from its start.
+    @discardableResult
+    public func channelTest(title: String, subtitle: String) -> Task<Void, Never> {
+        Task {
+            guard !selected.isEmpty else { return }
+            do {
+                let signal = try await api.channelTest(selected)
+                testing = true
+                error = nil
+                now = NowPlaying(
+                    path: "", title: title, artist: subtitle, album: nil, year: nil, cover: nil,
+                    channels: 2, duration: 3, deviceName: deviceName, signal: signal, rev: knownRev
+                )
+            } catch {
+                self.error = UiError(key: "err.test", cause: engineError(error))
+            }
+            pollNow()
+        }
+    }
+
+    // MARK: The blind test
+
+    /// What a blind test would interrupt: the queue's track playing (or paused) now, and where.
+    public func interruption() -> Interrupted? {
+        let i = q.index
+        guard status.active, !status.finished, !testing, q.paths.indices.contains(i) else { return nil }
+        return Interrupted(path: q.paths[i], index: i, position: position(), paused: status.paused)
+    }
+
+    /// A blind test takes the player (`true`) or gives it back.
+    public func handOver(_ on: Bool) {
+        inBlindTest = on
+        pollNow()
+    }
+
+    /// Play on what a blind test interrupted, from where it was, paused if it was.
+    @discardableResult
+    public func resume(_ was: Interrupted) -> Task<Void, Never> {
+        Task { await playIndexNow(was.index, startAt: was.position, paused: was.paused) }
+    }
+
+    /// The app couldn't hand the core what was picked for processing (a picked impulse
+    /// response it couldn't copy): said as a refusal of the core's is.
+    public func failedToApply(_ message: String) {
+        error = UiError(key: "err.dsp", cause: EngineError(code: "other", message: message))
+    }
+
+    // MARK: Volume levelling
+
+    /// How much of the library has its loudness measured; nil when the core doesn't say.
+    public func loudnessStatus() async -> LoudnessStatus? {
+        try? await api.loudnessStatus()
+    }
+
+    /// Measure the library (or stop): answers how it stands then.
+    public func loudnessAnalyze(_ start: Bool) async -> LoudnessStatus? {
+        try? await api.loudnessAnalyze(start)
+        return await loudnessStatus()
+    }
+
+    /// Write the measured loudness into the files' tags (or stop): answers how it stands then.
+    public func loudnessWriteTags(_ start: Bool) async -> LoudnessStatus? {
+        try? await api.loudnessWriteTags(start)
+        return await loudnessStatus()
+    }
+
+    // MARK: The equalizer's state
+
+    /// An earlier version's EQ goes to the output picked at launch (on Android the saved uid says
+    /// nothing after a replug: there to the output picked now), then the state is read.
+    private func loadEq() async {
+        let uid = !launchDevice.isEmpty && !launchDevice.hasPrefix("android:") ? launchDevice : selected
+        if !uid.isEmpty, let adopted = try? await api.eqAdopt(uid) { eqState = adopted }
+        if let read = try? await api.eqState() { eqState = read }
+        eqAdopted = true
+    }
+
+    /// The EQ state read again (the equalizer changed it).
+    public func refreshEq() async {
+        if let read = try? await api.eqState() { eqState = read }
+    }
+
+    /// The equalizer changed something (+page.svelte's `onstate` and `eqSignal`): its state for
+    /// the summaries (the header, the processing sheet), and the new signal path when what plays
+    /// restarted with it or its name changed.
+    public func eqChanged(_ changed: EqChanged) {
+        eqState = changed.state
+        guard let signal = changed.signal, !testing else { return }
+        signalSeq += 1
+        if var n = now {
+            n.signal = signal
+            now = n
+        } else {
+            nowStale = true
+        }
+        pollNow()
+    }
+
+    /// The picked output, when headphone profiles may be offered for it: in the list, on
+    /// Bluetooth, its EQ never set up there (no binding, nothing it last played) and not
+    /// declined. Only once the EQ state is in and adopted.
+    public var eqHintFor: Device? {
+        guard eqAdopted, let eq = eqState, let d = devices.first(where: { $0.uid == selected }), d.transport == "Bluetooth" else { return nil }
+        if eq.devices[d.key] != nil || eq.last[d.key] != nil || eqHintDismissed.contains(d.key) { return nil }
+        return d
+    }
+
+    /// What the notice offers: the model, while every condition holds, for the output asked about.
+    public var eqHint: String? {
+        guard let d = eqHintFor, let answer = eqHintAnswer, answer.key == d.key else { return nil }
+        return answer.model
+    }
+
+    /// Ask the core which headphones the picked output is (whenever ``eqHintFor`` changes). A
+    /// later question makes the earlier answer stale, whenever it comes.
+    public func askEqHint() async {
+        eqHintAsked += 1
+        let seq = eqHintAsked
+        guard let d = eqHintFor else { return }
+        let model = (try? await api.eqSuggest(name: d.name, transport: d.transport)) ?? nil
+        if seq == eqHintAsked { eqHintAnswer = (d.key, model) }
+    }
+
+    /// Not to offer headphone profiles for the output with settings key `key` again.
+    public func dismissEqHint(_ key: String) {
+        guard !eqHintDismissed.contains(key) else { return }
+        eqHintDismissed.append(key)
+        settings.put("eqHintDismissed", eqHintDismissed)
+    }
+
+    // MARK: The phone remote and the local API
+
+    private func onRemote(_ c: RemoteCommand) async {
+        // Out of sight the status is as old as the last look at it: look now.
+        if !visible { try? await catchUp() }
+        // The test's sound only pauses, resumes and seeks: a track started from outside would
+        // take the player from it.
+        if inBlindTest {
+            switch c.kind {
+            case "toggle": try? await api.setPaused(!status.paused)
+            case "resume": try? await api.setPaused(false)
+            case "pause", "stop": try? await api.setPaused(true)
+            case "seek": if let secs = c.secs { try? await api.seek(secs) }
+            default: break
+            }
+            pollNow()
+            return
+        }
+        switch c.kind {
+        case "toggle": await togglePauseNow()
+        // (The API's own: play and pause that say which, and stop.)
+        case "resume":
+            if !status.active { await togglePauseNow() } else if status.paused { try? await api.setPaused(false) }
+        case "pause":
+            if status.active && !status.paused { try? await api.setPaused(true) }
+        case "stop":
+            try? await api.stop()
+            showNow(nil)
+        case "next": await nextNow()
+        case "prev": await previousNow()
+        case "shuffle": await setShuffleNow(c.on ?? !shuffle)
+        case "repeat": pickRepeat(c.mode ?? nextRepeat(repeatMode))
+        case "seek": if let secs = c.secs { try? await api.seek(secs) }
+        case "jump": if let i = c.index { await playIndexNow(i) }
+        case "play": if let paths = c.paths { await playPathsNow(paths, start: c.index ?? 0) }
+        case "enqueue": if let paths = c.paths { await enqueueNow(paths) }
+        default: break
+        }
+        pollNow()
+    }
+
+    /// The loudest peak per channel since the last call; silence on failure.
+    public func meter() async -> [Double] {
+        (try? await api.meter()) ?? [-200, -200]
+    }
+
+    /// The uid of a network player (UPnP or Chromecast), which may take a moment to be found.
+    public static func isNetworkUid(_ uid: String) -> Bool {
+        uid.hasPrefix("upnp:") || uid.hasPrefix("cast:")
+    }
+}

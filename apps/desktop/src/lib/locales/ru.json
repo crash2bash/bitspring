@@ -916,5 +916,10 @@
   "sp.f.rating": "Оценка (звёзды)",
   "sp.sort.rating": "сначала с высшей оценкой",
   "sp.sort.favorited": "сначала недавно добавленные в избранное",
-  "fav.tracksIn": "Избранных треков: {n}"
+  "fav.tracksIn": "Избранных треков: {n}",
+  "native.libDisc": "Диск {n}",
+  "native.libPickAlbum": "Выберите альбом, чтобы увидеть его треки.",
+  "native.libSortTracks": "Сортировка треков",
+  "native.libSortFilter": "Сортировка и фильтры",
+  "native.more": "Ещё"
 }

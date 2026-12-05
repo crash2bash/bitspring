@@ -1,0 +1,97 @@
+# The native Apple apps (SwiftUI over the Rust core), for xcodegen: `xcodegen` in this folder
+# writes BitSpring.xcodeproj (not committed). Two thin app targets that start the core and show
+# BitSpringUI's root view; everything else is the BitSpringKit package beside this file.
+# The Rust library must be built first: crates/apple/build.sh (see README.md).
+name: BitSpring
+options:
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "14.0"
+packages:
+  BitSpringKit:
+    path: BitSpringKit
+configs:
+  Debug: debug
+  Release: release
+  ReleaseWebsite: release
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.27.4"
+    CURRENT_PROJECT_VERSION: "0.27.4"
+    # Xcode writes the usual keys; each target's Info.plist adds the ones it doesn't.
+    GENERATE_INFOPLIST_FILE: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+targets:
+  BitSpring-iOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: iOS
+        excludes: [Info.plist]
+      - path: Shared
+      - path: ../desktop/src-tauri/gen/apple/Assets.xcassets
+      - path: ../desktop/src-tauri/gen/apple/hifi-desktop_iOS/PrivacyInfo.xcprivacy
+      # The shared translations, as they are: the app reads them at runtime (Dictionaries).
+      - path: ../desktop/src/lib/locales
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: BitSpringKit
+        product: BitSpringUI
+    settings:
+      base:
+        INFOPLIST_FILE: iOS/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # iPhone only, as the shipping app; the iPhone Duo is an iPhone.
+        TARGETED_DEVICE_FAMILY: "1"
+        # The Rust library has no x86_64 simulator slice.
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.bitspring.player
+        PRODUCT_NAME: BitSpring
+        INFOPLIST_KEY_CFBundleDisplayName: BitSpring
+      configs:
+        Debug:
+          # CoreFolders follows this identifier and keeps debug data separate.
+          PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi.native
+          PRODUCT_NAME: BitSpringN
+          INFOPLIST_KEY_CFBundleDisplayName: BitSpring N
+  BitSpring-macOS:
+    type: application
+    platform: macOS
+    sources:
+      - path: macOS
+        excludes: [Info.plist]
+      - path: Shared
+      - path: ../desktop/src-tauri/icons/icon.icns
+        buildPhase: resources
+      - path: ../desktop/src-tauri/gen/apple/hifi-desktop_iOS/PrivacyInfo.xcprivacy
+      - path: ../desktop/src/lib/locales
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: BitSpringKit
+        product: BitSpringUI
+    settings:
+      base:
+        PRODUCT_NAME: BitSpring
+        INFOPLIST_KEY_CFBundleDisplayName: BitSpring
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.music
+        INFOPLIST_FILE: macOS/Info.plist
+        ENABLE_HARDENED_RUNTIME: YES
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi.native
+          PRODUCT_NAME: BitSpringN
+          INFOPLIST_KEY_CFBundleDisplayName: BitSpring N
+          CODE_SIGN_IDENTITY: "-"
+          ENABLE_HARDENED_RUNTIME: NO
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: app.bitspring.player
+          ENABLE_APP_SANDBOX: YES
+          CODE_SIGN_ENTITLEMENTS: ../desktop/src-tauri/AppStore.entitlements
+        ReleaseWebsite:
+          PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi

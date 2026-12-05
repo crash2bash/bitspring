@@ -107,7 +107,12 @@ impl Playlists {
     fn with<R>(&self, app: &AppHandle, f: impl FnOnce(&mut Vec<Playlist>) -> R) -> R {
         let mut g = self.0.lock().unwrap();
         let list = g.get_or_insert_with(|| {
-            store_path(app).and_then(|p| hifi_engine::store::load_json(&p)).unwrap_or_default()
+            let list = store_path(app).and_then(|p| hifi_engine::store::load_json(&p)).unwrap_or_default();
+            #[cfg(target_os = "ios")]
+            if let Ok(documents) = app.path().document_dir() {
+                return rebase_playlists(list, &documents);
+            }
+            list
         });
         f(list)
     }
@@ -122,6 +127,19 @@ impl Playlists {
             Ok(r)
         })
     }
+}
+
+/// Preserve the identity of each file when iOS moves the app's container on an update.
+#[cfg(any(target_os = "ios", test))]
+fn rebase_playlists(mut list: Vec<Playlist>, documents: &Path) -> Vec<Playlist> {
+    for entry in list.iter_mut().flat_map(|p| &mut p.entries) {
+        if let Some(uri) = &mut entry.uri {
+            if Path::new(uri).is_absolute() && !playlist::is_network_path(uri) {
+                *uri = crate::folders::rebase(uri, documents);
+            }
+        }
+    }
+    list
 }
 
 fn summary(p: &Playlist) -> Summary {
@@ -662,5 +680,26 @@ mod tests {
         std::fs::remove_file(&image).unwrap();
         assert!(!available(&track, &none), "the image is gone");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn playlists_follow_the_iphone_documents_directory_after_an_update() {
+        let docs = Path::new("/var/mobile/Containers/Data/Application/NEW/Documents");
+        let uris = [
+            "/var/mobile/Containers/Data/Application/OLD/Documents/One/Track.flac",
+            "/var/mobile/Containers/Data/Application/OLD/Documents/Two/Track.flac#cue:88200-176400",
+            "tidal:track:17",
+        ];
+        let entries = uris.into_iter().map(|uri| PlaylistEntry {
+            uri: Some(uri.into()), title: "Same title".into(), ..Default::default()
+        }).collect();
+        let list = vec![Playlist { id: "p".into(), name: "Mix".into(), created: 1, updated: 2, entries, smart: None }];
+        let updated = rebase_playlists(list, docs);
+        assert_eq!(updated[0].updated, 2);
+        assert_eq!(updated[0].entries.iter().map(|e| e.uri.as_deref().unwrap()).collect::<Vec<_>>(), [
+            "/var/mobile/Containers/Data/Application/NEW/Documents/One/Track.flac",
+            "/var/mobile/Containers/Data/Application/NEW/Documents/Two/Track.flac#cue:88200-176400",
+            "tidal:track:17",
+        ]);
     }
 }

@@ -11,6 +11,8 @@ members = [
     "crates/tauri-shim-macros",
     # libbitspring.so: the JNI glue the Android app loads (empty on other targets).
     "crates/android",
+    # libbitspring_apple.a: the C interface the Swift apps link (empty on other targets).
+    "crates/apple",
 ]
 
 [workspace.package]

@@ -1,0 +1,251 @@
+#if os(macOS)
+import BitSpringModel
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The queue as the design has it (mac-player.html `.next`): plain rows on the backdrop, no panel
+/// and no glass. A heading ("Queue" in 17, how many tracks and how long, the save-to-a-playlist
+/// key and Clear at the trailing end), then rows of 38: the number, the title and its length,
+/// hairlines between them, the playing row on a faint porcelain wash in the signal's colour. It
+/// scrolls in itself. As the Mac's queue before it: a click selects, a double click or Return
+/// plays, Delete takes the selected one out, ↑ and ↓ move the selection, a drag moves a track,
+/// each row has its menu (play, add to a playlist, take out).
+///
+/// How it moves: the playing row's wash goes from row to row when the track changes, rows fade
+/// their hover in and out, a track put in, taken out or moved finds its place in
+/// ``Motion/content``, a dragged row lifts (the system's drag, its picture the row a little
+/// larger with a shadow), the count rolls.
+struct MacQueueList: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var selected: String?
+    @FocusState private var focused: Bool
+    @Namespace private var wash
+
+    /// An entry: its path, and which time it is in the queue (a file may be in it twice).
+    struct Entry: Identifiable {
+        let id: String
+        let position: Int
+        let path: String
+    }
+
+    private var entries: [Entry] {
+        var seen: [String: Int] = [:]
+        return model.store.queue.enumerated().map { i, path in
+            let n = seen[path, default: 0]
+            seen[path] = n + 1
+            return Entry(id: "\(n)|\(path)", position: i, path: path)
+        }
+    }
+
+    var body: some View {
+        let store = model.store
+        let all = entries
+        VStack(alignment: .leading, spacing: 0) {
+            heading(all)
+                .padding(.horizontal, 2)
+                .padding(.bottom, 8)
+            if all.isEmpty {
+                Text(s.t("queue.empty"))
+                    .font(Web.font(.regular, 13))
+                    .foregroundStyle(Web.mist)
+                    .padding(.horizontal, 2)
+            } else {
+                ScrollViewReader { scroller in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(all) { entry in
+                                row(entry, all: all, current: entry.position == store.index)
+                                    .id(entry.id)
+                            }
+                        }
+                        .animation(MacMotion.or(Motion.content, reduceMotion), value: store.index)
+                        .modifier(MacRowChanges(ids: all.map(\.id)))
+                    }
+                    .scrollIndicators(.automatic)
+                    .focusable()
+                    .focused($focused)
+                    .focusEffectDisabled()
+                    .onKeyPress(.upArrow) { step(-1, all, scroller) }
+                    .onKeyPress(.downArrow) { step(1, all, scroller) }
+                    .onKeyPress(.return) {
+                        guard let id = selected, let e = all.first(where: { $0.id == id }) else { return .ignored }
+                        store.playIndex(e.position)
+                        return .handled
+                    }
+                    .onDeleteCommand {
+                        guard let id = selected, let e = all.first(where: { $0.id == id }) else { return }
+                        selected = nil
+                        store.remove(at: e.position)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(s.t("nav.queue"))
+    }
+
+    private func step(_ by: Int, _ all: [Entry], _ scroller: ScrollViewProxy) -> SwiftUI.KeyPress.Result {
+        guard !all.isEmpty else { return .ignored }
+        let at = all.firstIndex { $0.id == selected } ?? (by > 0 ? -1 : all.count)
+        let next = all[min(max(at + by, 0), all.count - 1)]
+        selected = next.id
+        scroller.scrollTo(next.id)
+        return .handled
+    }
+
+    private func heading(_ all: [Entry]) -> some View {
+        let store = model.store
+        let lengths = all.map { length($0.path) }
+        let total = lengths.allSatisfy { $0 != nil } ? lengths.reduce(0) { $0 + ($1 ?? 0) } : nil
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(s.t("nav.queue"))
+                .font(Web.font(.displaySemibold, 17))
+                .foregroundStyle(Web.porcelain)
+                .frame(height: 20)
+                .accessibilityAddTraits(.isHeader)
+            if !all.isEmpty {
+                Text(s.list(s.tn("lib.nTracks", Double(all.count)), total.map { s.longDuration($0) }))
+                    .font(Web.font(.regular, 13, num: true))
+                    .foregroundStyle(Web.mockMistDim)
+                    .contentTransition(.numericText(value: Double(all.count)))
+                    .animation(Motion.content, value: all.count)
+                Spacer(minLength: 0)
+                QuietKey(icon: [WebIcon.Layer(d: "M10 4v12M4 10h12", stroke: 1.5, cap: .round)], size: 16, iconSize: 14, colour: Web.mist, label: s.t("pl.saveQueue")) {
+                    model.saveQueue()
+                }
+                .help(s.t("pl.saveQueue"))
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                .frame(height: 16)
+                Hovering { over in
+                    Button(s.t("queue.clear")) { store.clearQueue() }
+                        .buttonStyle(MacKeyStyle())
+                        .font(Web.font(.regular, 13))
+                        .foregroundStyle(over ? Web.porcelain : Web.mist)
+                        .animation(Motion.hover, value: over)
+                }
+            }
+        }
+        .lineLimit(1)
+    }
+
+    private func length(_ path: String) -> Double? {
+        if let d = model.library.track(path)?.duration, d > 0 { return d }
+        if let now = model.store.now, now.path == path, now.duration > 0 { return now.duration }
+        return nil
+    }
+
+    private func row(_ entry: Entry, all: [Entry], current: Bool) -> some View {
+        let store = model.store
+        let live = Web.live(store.signal)
+        let name = store.label(of: entry.path)
+        let previousIsCurrent = entry.position > 0 && store.index == entry.position - 1
+        let artist = model.library.track(entry.path)?.artist
+        return Hovering { over in
+            HStack(spacing: 12) {
+                Text(s.num(entry.position + 1))
+                    .font(Web.font(.regular, 13, num: true))
+                    .foregroundStyle(current ? live : Web.mockMistDim)
+                    .frame(width: 22, alignment: .trailing)
+                Text(name)
+                    .font(Web.font(.regular, 15))
+                    .foregroundStyle(current ? live : Web.porcelain)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let d = length(entry.path) {
+                    Text(Format.clock(d))
+                        .font(Web.font(.regular, 13, num: true))
+                        .foregroundStyle(Web.mist)
+                }
+            }
+            .lineLimit(1)
+            .padding(.leading, 10)
+            .padding(.trailing, 12)
+            .frame(height: 38)
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .circular)
+                        .fill(Color.white.opacity(current ? 0 : selected == entry.id ? (focused ? 0.06 : 0.045) : over ? 0.035 : 0))
+                        .animation(Motion.hover, value: over)
+                    // The playing row's wash: one shape that moves to the new row.
+                    if current {
+                        RoundedRectangle(cornerRadius: 9, style: .circular)
+                            .fill(Color.white.opacity(0.07))
+                            .matchedGeometryEffect(id: "wash", in: wash)
+                    }
+                }
+            }
+            .overlay(alignment: .top) {
+                if entry.position > 0 && !current && !previousIsCurrent && selected != entry.id {
+                    Rectangle().fill(Color.white.opacity(0.055)).frame(height: 1)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .onTapGesture(count: 2) { store.playIndex(entry.position) }
+        .simultaneousGesture(TapGesture().onEnded {
+            selected = entry.id
+            focused = true
+        })
+        .contextMenu {
+            Button { store.playIndex(entry.position) } label: { Label(s.t("common.play"), systemImage: "play.fill") }
+            Button { model.playlists.pick([model.queueEntry(entry.path)], title: name) } label: { Label(s.t("pl.add"), systemImage: "text.badge.plus") }
+            Divider()
+            Button(role: .destructive) { store.remove(at: entry.position) } label: { Label(s.t("queue.remove", ["name": name]), systemImage: "trash") }
+        }
+        .onDrag {
+            NSItemProvider(object: "\(Self.dragPrefix)\(entry.position)" as NSString)
+        } preview: {
+            // The row lifted: a little larger, a shadow under it.
+            Text(name)
+                .font(Web.font(.regular, 15))
+                .foregroundStyle(Web.porcelain)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(width: 320, height: 38, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 9, style: .circular).fill(Web.ground.opacity(0.96)))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .circular).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+                .scaleEffect(Motion.hoverLift)
+                .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
+                .padding(16)
+        }
+        .onDrop(of: [.plainText], delegate: QueueDrop(target: entry.position, store: store))
+        .help(artist.map { "\($0) — \(name)" } ?? Format.filePath(entry.path))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(name)
+        .accessibilityValue(current && store.status.hasLiveSignal ? s.t(store.playing ? "common.playing" : "common.paused") : "")
+        .accessibilityAddTraits(current || selected == entry.id ? .isSelected : [])
+        .accessibilityAction { store.playIndex(entry.position) }
+        .accessibilityAction(named: Text(s.t("pl.add"))) { model.playlists.pick([model.queueEntry(entry.path)], title: name) }
+        .accessibilityAction(named: Text(s.t("queue.remove", ["name": name]))) { store.remove(at: entry.position) }
+    }
+
+    /// What a dragged row carries: its place in the queue.
+    nonisolated static let dragPrefix = "bitspring-queue:"
+}
+
+/// A row dropped on another: the queue moves it there.
+private struct QueueDrop: DropDelegate {
+    let target: Int
+    let store: PlayerStore
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.plainText]) }
+
+    /// A move, not a copy: the pointer carries no "+".
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let item = info.itemProviders(for: [.plainText]).first else { return false }
+        let target = target
+        let store = store
+        item.loadObject(ofClass: NSString.self) { object, _ in
+            guard let text = object as? String, text.hasPrefix(MacQueueList.dragPrefix), let from = Int(text.dropFirst(MacQueueList.dragPrefix.count)) else { return }
+            Task { @MainActor in
+                guard from != target else { return }
+                store.move(from: IndexSet(integer: from), to: target > from ? target + 1 : target)
+            }
+        }
+        return true
+    }
+}
+#endif
