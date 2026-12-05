@@ -190,6 +190,23 @@ pub fn music_dirs() -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// Whether the app reads every file of shared storage by path, not only the ones Android takes
+/// for audio and images (which leave out CUE sheets, SACD images and, before Android 17, DSD):
+/// Android 9, Android 10 under requestLegacyExternalStorage, or "All files access" on 11 and
+/// later (AllFilesAccess.kt).
+pub fn sees_all_files() -> bool {
+    with_env(|env, _| {
+        let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
+        let method = match sdk {
+            ..=28 => return Ok(true),
+            29 => "isExternalStorageLegacy",
+            _ => "isExternalStorageManager",
+        };
+        env.call_static_method("android/os/Environment", method, "()Z", &[])?.z()
+    })
+    .unwrap_or(false)
+}
+
 /// The root of internal storage ("/storage/emulated/0"), which the folder picker calls
 /// `primary`.
 pub fn storage_root() -> Option<String> {

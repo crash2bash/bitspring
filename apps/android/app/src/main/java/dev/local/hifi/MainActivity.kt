@@ -61,6 +61,8 @@ class MainActivity : ComponentActivity() {
         private const val REQUEST_STORAGE = 1
         private const val REQUEST_FOLDER = 2
         private var current: WeakReference<MainActivity>? = null
+        /** Whether [AllFilesAccess.granted] has been read since the process started. */
+        private var allFilesKnown = false
 
         /**
          * Rust (android_media.rs): show the system's folder picker, opened at `start` (a folder's
@@ -158,6 +160,23 @@ class MainActivity : ComponentActivity() {
                 return true
             }
         })
+    }
+
+    /** Back from the system's "All files access" switch (or anywhere else): when the answer
+     *  changed, the library scans again, now seeing the files Android hid, or no longer. */
+    override fun onResume() {
+        super.onResume()
+        val now = AllFilesAccess.isGranted()
+        val first = !allFilesKnown
+        allFilesKnown = true
+        if (now == AllFilesAccess.granted.value) return
+        AllFilesAccess.granted.value = now
+        // The first look after the app started needs no scan: the app's own is under way.
+        if (first) return
+        try {
+            nativeStorageGranted()
+        } catch (_: UnsatisfiedLinkError) {
+        }
     }
 
     override fun onDestroy() {

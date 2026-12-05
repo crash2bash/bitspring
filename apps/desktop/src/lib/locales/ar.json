@@ -355,6 +355,8 @@
   "lib.skippedState": "متخطى",
   "lib.hideFolder": "عدم إظهار هذا المجلد",
   "lib.sheetsHidden": "يخفي Android ملفات CUE هنا: الألبوم المنسوخ في ملف واحد يُشغَّل كمقطع واحد.",
+  "lib.allFilesHidden": "قد يخفي Android عن المشغّل ملفات DSD (DSF وDFF) وصور SACD ISO وملفات CUE في المجلدات المشتركة وبطاقات الذاكرة.",
+  "lib.allowAllFiles": "السماح بالوصول إلى كل الملفات",
   "lib.allowAccess": "السماح بالوصول",
   "lib.oneFileHint": "الألبوم كله في ملف واحد؟ يخفي Android ملف CUE الخاص به عن BitSpring حتى تسمح بالوصول إلى المجلد.",
   "lib.hideFolderAsk": "تخطي المجلد «{name}» بكل ما فيه؟",

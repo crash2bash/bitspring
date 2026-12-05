@@ -6,4 +6,6 @@
          folder.jpg covers in the shared Music folder go unread here (embedded art and the app's
          own folder still work). MainActivity asks only for what the manifest declares. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" tools:node="remove" />
+    <!-- Play's "All files access" policy: file managers, backup and the like, not players. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove" />
 </manifest>

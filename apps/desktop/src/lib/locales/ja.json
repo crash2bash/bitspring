@@ -334,6 +334,8 @@
   "lib.skippedState": "スキップ中",
   "lib.hideFolder": "このフォルダを表示しない",
   "lib.sheetsHidden": "Android はここにある CUE シートを隠しています。1 ファイルにリッピングしたアルバムは 1 曲として再生されます。",
+  "lib.allFilesHidden": "Android は共有フォルダやメモリーカード上の DSD ファイル（DSF、DFF）、SACD ISO イメージ、CUE シートをプレーヤーから隠すことがあります。",
+  "lib.allowAllFiles": "すべてのファイルへのアクセスを許可",
   "lib.allowAccess": "アクセスを許可",
   "lib.oneFileHint": "アルバム全体が 1 ファイルですか？フォルダへのアクセスを許可するまで、Android はその CUE シートを BitSpring から隠します。",
   "lib.hideFolderAsk": "フォルダ「{name}」を中身ごとスキップしますか？",

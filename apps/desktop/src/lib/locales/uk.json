@@ -334,6 +334,8 @@
   "lib.skippedState": "пропущена",
   "lib.hideFolder": "Не показувати цю теку",
   "lib.sheetsHidden": "Android приховує тут CUE-аркуші: альбом, записаний одним файлом, грає одним треком.",
+  "lib.allFilesHidden": "Android може приховувати від плеєра файли DSD (DSF, DFF), образи SACD ISO та CUE-аркуші у спільних папках і на картах пам’яті.",
+  "lib.allowAllFiles": "Дозволити доступ до всіх файлів",
   "lib.allowAccess": "Дозволити доступ",
   "lib.oneFileHint": "Увесь альбом одним файлом? Android приховує його CUE-аркуш від BitSpring, доки ви не дозволите доступ до теки.",
   "lib.hideFolderAsk": "Пропускати теку «{name}» з усім, що в ній лежить?",

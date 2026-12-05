@@ -334,6 +334,8 @@
   "lib.skippedState": "přeskakuje se",
   "lib.hideFolder": "Tuto složku nezobrazovat",
   "lib.sheetsHidden": "Android tu skrývá soubory CUE: album uložené v jednom souboru hraje jako jedna skladba.",
+  "lib.allFilesHidden": "Android může před přehrávačem skrývat soubory DSD (DSF, DFF), obrazy SACD ISO a soubory CUE ve sdílených složkách a na paměťových kartách.",
+  "lib.allowAllFiles": "Povolit přístup ke všem souborům",
   "lib.allowAccess": "Povolit přístup",
   "lib.oneFileHint": "Celé album v jednom souboru? Android před BitSpringem skrývá jeho soubor CUE, dokud nepovolíte přístup ke složce.",
   "lib.hideFolderAsk": "Přeskakovat složku „{name}“ se vším, co v ní je?",

@@ -334,6 +334,8 @@
   "lib.skippedState": "ohitettu",
   "lib.hideFolder": "Älä näytä tätä kansiota",
   "lib.sheetsHidden": "Android piilottaa täällä CUE-tiedostot: yhdeksi tiedostoksi ripattu albumi soi yhtenä kappaleena.",
+  "lib.allFilesHidden": "Android voi piilottaa soittimelta DSD-tiedostot (DSF, DFF), SACD ISO -levykuvat ja CUE-tiedostot jaetuissa kansioissa ja muistikorteilla.",
+  "lib.allowAllFiles": "Salli pääsy kaikkiin tiedostoihin",
   "lib.allowAccess": "Salli pääsy",
   "lib.oneFileHint": "Koko albumi yhdessä tiedostossa? Android piilottaa sen CUE-tiedoston BitSpringiltä, kunnes sallit pääsyn kansioon.",
   "lib.hideFolderAsk": "Ohitetaanko kansio ”{name}” kaikkine sisältöineen?",

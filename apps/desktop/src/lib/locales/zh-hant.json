@@ -334,6 +334,8 @@
   "lib.skippedState": "已略過",
   "lib.hideFolder": "不顯示此資料夾",
   "lib.sheetsHidden": "Android 隱藏了這裡的 CUE 檔：整張專輯擷取成一個檔案時，會當成一首曲目播放。",
+  "lib.allFilesHidden": "Android 可能會對播放器隱藏共用資料夾和記憶卡中的 DSD 檔案（DSF、DFF）、SACD ISO 映像檔和 CUE 檔。",
+  "lib.allowAllFiles": "允許存取所有檔案",
   "lib.allowAccess": "允許存取",
   "lib.oneFileHint": "整張專輯是一個檔案？在你允許存取該資料夾之前，Android 會對 BitSpring 隱藏它的 CUE 檔。",
   "lib.hideFolderAsk": "要略過資料夾「{name}」及其中的所有內容嗎？",

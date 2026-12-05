@@ -334,6 +334,8 @@
   "lib.skippedState": "kihagyva",
   "lib.hideFolder": "Ne jelenjen meg ez a mappa",
   "lib.sheetsHidden": "Az Android itt elrejti a CUE-fájlokat: az egy fájlba rippelt album egyetlen számként szól.",
+  "lib.allFilesHidden": "Az Android elrejtheti a lejátszó elől a DSD-fájlokat (DSF, DFF), a SACD ISO-képfájlokat és a CUE-fájlokat a megosztott mappákban és a memóriakártyákon.",
+  "lib.allowAllFiles": "Hozzáférés engedélyezése az összes fájlhoz",
   "lib.allowAccess": "Hozzáférés engedélyezése",
   "lib.oneFileHint": "Az egész album egy fájlban? Az Android elrejti a CUE-fájlját a BitSpring elől, amíg nem engedélyezed a hozzáférést a mappához.",
   "lib.hideFolderAsk": "Kimaradjon a(z) „{name}” mappa a teljes tartalmával együtt?",

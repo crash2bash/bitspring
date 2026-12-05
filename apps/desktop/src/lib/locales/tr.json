@@ -334,6 +334,8 @@
   "lib.skippedState": "atlanıyor",
   "lib.hideFolder": "Bu klasörü gösterme",
   "lib.sheetsHidden": "Android buradaki CUE dosyalarını gizliyor: tek dosyaya aktarılmış bir albüm tek parça olarak çalar.",
+  "lib.allFilesHidden": "Android, paylaşılan klasörlerdeki ve hafıza kartlarındaki DSD dosyalarını (DSF, DFF), SACD ISO kalıplarını ve CUE dosyalarını oynatıcıdan gizleyebilir.",
+  "lib.allowAllFiles": "Tüm dosyalara erişime izin ver",
   "lib.allowAccess": "Erişime izin ver",
   "lib.oneFileHint": "Albümün tamamı tek dosyada mı? Klasöre erişime izin verene kadar Android, CUE dosyasını BitSpring’den gizler.",
   "lib.hideFolderAsk": "“{name}” klasörü içindeki her şeyle birlikte atlansın mı?",

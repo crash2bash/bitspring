@@ -334,6 +334,8 @@
   "lib.skippedState": "skipped",
   "lib.hideFolder": "Don't show this folder",
   "lib.sheetsHidden": "Android hides the CUE sheets here: an album ripped to one file plays as one track.",
+  "lib.allFilesHidden": "Android may hide DSD files (DSF, DFF), SACD ISO images and CUE sheets from the player, in shared folders and on memory cards.",
+  "lib.allowAllFiles": "Allow access to all files",
   "lib.allowAccess": "Allow access",
   "lib.oneFileHint": "The whole album in one file? Android hides its CUE sheet from BitSpring until you allow access to the folder.",
   "lib.hideFolderAsk": "Skip the folder “{name}” with everything in it?",
