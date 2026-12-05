@@ -334,6 +334,8 @@
   "lib.skippedState": "overgeslagen",
   "lib.hideFolder": "Deze map niet tonen",
   "lib.sheetsHidden": "Android verbergt hier CUE-bestanden: een album dat als één bestand is geript, speelt als één nummer.",
+  "lib.allFilesHidden": "Android kan DSD-bestanden (DSF, DFF), SACD ISO-images en CUE-bestanden in gedeelde mappen en op geheugenkaarten voor de speler verbergen.",
+  "lib.allowAllFiles": "Toegang tot alle bestanden toestaan",
   "lib.allowAccess": "Toegang geven",
   "lib.oneFileHint": "Het hele album in één bestand? Android verbergt het CUE-bestand voor BitSpring tot je toegang tot de map geeft.",
   "lib.hideFolderAsk": "Map “{name}” overslaan, met alles wat erin zit?",

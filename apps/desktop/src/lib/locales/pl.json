@@ -334,6 +334,8 @@
   "lib.skippedState": "pomijany",
   "lib.hideFolder": "Nie pokazuj tego folderu",
   "lib.sheetsHidden": "Android ukrywa tutaj pliki CUE: album zgrany do jednego pliku gra jako jeden utwór.",
+  "lib.allFilesHidden": "Android może ukrywać przed odtwarzaczem pliki DSD (DSF, DFF), obrazy SACD ISO i pliki CUE w folderach współdzielonych i na kartach pamięci.",
+  "lib.allowAllFiles": "Zezwól na dostęp do wszystkich plików",
   "lib.allowAccess": "Zezwól na dostęp",
   "lib.oneFileHint": "Cały album w jednym pliku? Android ukrywa jego plik CUE przed BitSpring, dopóki nie zezwolisz na dostęp do folderu.",
   "lib.hideFolderAsk": "Pomijać folder „{name}” razem ze wszystkim, co w nim jest?",

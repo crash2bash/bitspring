@@ -334,6 +334,8 @@
   "lib.skippedState": "hoppes over",
   "lib.hideFolder": "Ikke vis denne mappen",
   "lib.sheetsHidden": "Android skjuler CUE-filene her: et album rippet til én fil spilles som ett spor.",
+  "lib.allFilesHidden": "Android kan skjule DSD-filer (DSF, DFF), SACD ISO-bilder og CUE-filer for spilleren i delte mapper og på minnekort.",
+  "lib.allowAllFiles": "Gi tilgang til alle filer",
   "lib.allowAccess": "Gi tilgang",
   "lib.oneFileHint": "Hele albumet i én fil? Android skjuler CUE-filen for BitSpring til du gir tilgang til mappen.",
   "lib.hideFolderAsk": "Hoppe over mappen «{name}» med alt som ligger i den?",

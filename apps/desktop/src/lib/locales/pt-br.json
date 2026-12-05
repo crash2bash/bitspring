@@ -334,6 +334,8 @@
   "lib.skippedState": "ignorada",
   "lib.hideFolder": "Não mostrar esta pasta",
   "lib.sheetsHidden": "O Android esconde as folhas CUE aqui: um álbum ripado em um único arquivo toca como uma só faixa.",
+  "lib.allFilesHidden": "O Android pode esconder do player os arquivos DSD (DSF, DFF), as imagens SACD ISO e as folhas CUE em pastas compartilhadas e cartões de memória.",
+  "lib.allowAllFiles": "Permitir acesso a todos os arquivos",
   "lib.allowAccess": "Permitir acesso",
   "lib.oneFileHint": "O álbum inteiro em um só arquivo? O Android esconde a folha CUE dele do BitSpring até você permitir o acesso à pasta.",
   "lib.hideFolderAsk": "Ignorar a pasta “{name}” com tudo o que há nela?",

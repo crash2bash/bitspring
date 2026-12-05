@@ -334,6 +334,8 @@
   "lib.skippedState": "пропущена",
   "lib.hideFolder": "Не показывать эту папку",
   "lib.sheetsHidden": "Android скрывает здесь CUE-листы: альбом, записанный одним файлом, играет одним треком.",
+  "lib.allFilesHidden": "Android может скрывать от плеера файлы DSD (DSF, DFF), образы SACD ISO и CUE-листы в общих папках и на картах памяти.",
+  "lib.allowAllFiles": "Разрешить доступ ко всем файлам",
   "lib.allowAccess": "Разрешить доступ",
   "lib.oneFileHint": "Весь альбом одним файлом? Android скрывает его CUE-лист от BitSpring, пока вы не разрешите доступ к папке.",
   "lib.hideFolderAsk": "Пропускать папку «{name}» со всем, что в ней лежит?",

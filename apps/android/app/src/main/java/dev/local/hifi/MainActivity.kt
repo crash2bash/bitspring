@@ -160,6 +160,20 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    /** Back from the system's "All files access" switch (or anywhere else): when what the app
+     *  can read changed since the last scan, the library scans again, now seeing the files
+     *  Android hid, or no longer. (App.onCreate notes what the first scan sees.) */
+    override fun onResume() {
+        super.onResume()
+        val now = AllFilesAccess.readsAll(this)
+        if (now == AllFilesAccess.granted.value) return
+        AllFilesAccess.granted.value = now
+        try {
+            nativeStorageGranted()
+        } catch (_: UnsatisfiedLinkError) {
+        }
+    }
+
     override fun onDestroy() {
         if (current?.get() === this) current = null
         super.onDestroy()

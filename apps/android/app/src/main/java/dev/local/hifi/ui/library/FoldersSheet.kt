@@ -29,10 +29,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.local.hifi.AllFilesAccess
 import dev.local.hifi.R
 import dev.local.hifi.core.FolderRow
 import dev.local.hifi.core.LibraryState
@@ -59,7 +61,8 @@ import kotlinx.coroutines.launch
  * The library's folders (LibraryFolders.svelte), behind the count in the toolbar: the folders
  * scanned, under the storage they are on; the folders inside them that are skipped ("Music,
  * except Recordings"); a walk through the folders that hold music to skip one; removing a folder,
- * adding one through Android's picker, scanning again, and access to the CUE sheets Android hides.
+ * adding one through Android's picker, scanning again, and access to the CUE sheets Android hides
+ * (a folder at a time, or every file at once: [AllFilesNote]).
  */
 @Composable
 fun FoldersSheet(library: LibraryState) {
@@ -143,6 +146,7 @@ fun FoldersSheet(library: LibraryState) {
                 QuietLink(s.t("common.rescan"), onClick = { run { libraryRescan() } }, enabled = status.scanning == null)
             }
             error?.let { Text(it, style = Type.body, color = c.alarm, modifier = Modifier.padding(top = 10.dp)) }
+            AllFilesNote()
             if (status.failed > 0) Text(s.tn("lib.failed", status.failed), style = Type.body, color = c.mist, modifier = Modifier.padding(top = 10.dp))
         }
     }
@@ -162,7 +166,12 @@ private fun FolderItem(r: FolderRow, info: LibrarySubfolder?, onRun: (suspend Pl
             info != null && !(r.own && info.tracks == 0) -> s.tn("lib.nTracks", info.tracks)
             else -> null
         },
-        if (r.own) s.t("lib.ownFolderHelp", "path" to (r.volume?.inside?.joinToString("/") ?: r.path)) else where,
+        // (Its help says Android hides DSD elsewhere: not so once every file can be read.)
+        when {
+            !r.own -> where
+            AllFilesAccess.granted.value -> r.volume?.inside?.joinToString("/") ?: r.path
+            else -> s.t("lib.ownFolderHelp", "path" to (r.volume?.inside?.joinToString("/") ?: r.path))
+        },
     )
     val canSkipInside = info?.hasSubfolders == true
     Column(Modifier.fillMaxWidth()) {
@@ -202,6 +211,23 @@ private fun FolderItem(r: FolderRow, info: LibrarySubfolder?, onRun: (suspend Pl
                 QuietLink(s.t("lib.allowAccess"), onClick = { onRun { libraryAllowFolder(r.path) } })
             }
         }
+    }
+}
+
+/** The website and 4PDA builds on Android 11+: what Android hides from the audio permission
+ *  (DSD files, SACD images, CUE sheets) and the system's switch that shows it all. Gone once
+ *  the access is on; the library scans again when the app comes back (MainActivity.onResume). */
+@Composable
+private fun AllFilesNote() {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    val ctx = LocalContext.current
+    val offered = remember { AllFilesAccess.offered(ctx) }
+    if (!offered || AllFilesAccess.granted.value) return
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        HorizontalDivider(color = c.outline.copy(alpha = 0.6f))
+        Text(s.t("lib.allFilesHidden"), style = Type.body, color = c.mist, modifier = Modifier.padding(top = 12.dp))
+        QuietLink(s.t("lib.allowAllFiles"), onClick = { AllFilesAccess.open(ctx) }, modifier = Modifier.padding(top = 4.dp))
     }
 }
 
