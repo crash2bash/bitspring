@@ -97,8 +97,15 @@ fn stamp(path: &str) -> Option<(u64, u64)> {
 impl Loudness {
     pub fn load(app: &AppHandle) -> Self {
         let file = app.path().app_data_dir().ok().map(|d| d.join("loudness.json"));
-        let cache = file.as_deref().and_then(hifi_engine::store::load_json).unwrap_or_default();
-        let l = Self { cache: Arc::new(Mutex::new(cache)), dirty: Arc::default(), rev: Arc::default(), file, work: Arc::default() };
+        #[allow(unused_mut)]
+        let mut cache: HashMap<String, Entry> = file.as_deref().and_then(hifi_engine::store::load_json).unwrap_or_default();
+        // An iPhone moves the app's folder on updates and restores: what was measured goes with
+        // the music (as the library, the marks and the playlists do).
+        #[cfg(target_os = "ios")]
+        let moved = app.path().document_dir().is_ok_and(|d| crate::folders::rebase_keys(&mut cache, &d));
+        #[cfg(not(target_os = "ios"))]
+        let moved = false;
+        let l = Self { cache: Arc::new(Mutex::new(cache)), dirty: Arc::new(AtomicBool::new(moved)), rev: Arc::default(), file, work: Arc::default() };
         // Results arrive one track at a time: write them out at most every few seconds, and
         // tell the window there are new figures to show (no more often than that either).
         let saver = l.clone();

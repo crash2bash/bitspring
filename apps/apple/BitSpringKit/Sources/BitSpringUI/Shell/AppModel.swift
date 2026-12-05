@@ -306,6 +306,8 @@ public final class AppModel {
             libraryPath.wrappedValue = []
         } else if libraryWide, library.view != .playlists, library.openAlbum != nil {
             library.openAlbum = nil
+        } else if libraryWide, library.view == .playlists, playlists.openId != nil {
+            playlists.openId = nil
         } else {
             libraryHome += 1
         }

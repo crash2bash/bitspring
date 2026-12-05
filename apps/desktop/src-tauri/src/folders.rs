@@ -133,6 +133,25 @@ pub fn rebase(path: &str, documents: &Path) -> String {
     }
 }
 
+/// A per-file store's keys after [`rebase`]: the measurements and reports kept by path follow
+/// the music when an iPhone moves the app's folder. True when any key moved.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub fn rebase_keys<V>(map: &mut std::collections::HashMap<String, V>, documents: &Path) -> bool {
+    let moved: Vec<(String, String)> = map
+        .keys()
+        .filter_map(|k| {
+            let to = rebase(k, documents);
+            (to != *k).then(|| (k.clone(), to))
+        })
+        .collect();
+    for (from, to) in &moved {
+        if let Some(v) = map.remove(from) {
+            map.insert(to.clone(), v);
+        }
+    }
+    !moved.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +183,19 @@ mod tests {
         list.iter().map(|s| (s.name.as_str(), s.tracks, s.has_subfolders)).collect()
     }
 
+    #[test]
+    fn stores_keyed_by_path_follow_the_documents_folder() {
+        let now = Path::new("/var/mobile/Containers/Data/Application/NEW-ID/Documents");
+        let mut m = std::collections::HashMap::from([
+            ("/var/mobile/Containers/Data/Application/OLD-ID/Documents/A/1.flac".to_string(), 1),
+            ("/var/mobile/Containers/Data/Application/NEW-ID/Documents/B/2.flac".to_string(), 2),
+        ]);
+        assert!(rebase_keys(&mut m, now));
+        assert_eq!(m.get("/var/mobile/Containers/Data/Application/NEW-ID/Documents/A/1.flac"), Some(&1));
+        assert_eq!(m.get("/var/mobile/Containers/Data/Application/NEW-ID/Documents/B/2.flac"), Some(&2));
+        assert_eq!(m.len(), 2);
+        assert!(!rebase_keys(&mut m, now));
+    }
     #[test]
     fn lists_the_folders_that_hold_tracks_one_level_at_a_time() {
         let tracks = [
