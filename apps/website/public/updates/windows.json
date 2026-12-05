@@ -1,6 +1,6 @@
 {
   "version": "0.27.1",
-  "notes": "- Website installs of BitSpring can update to 0.27.1 from the shared feed used by older Android and desktop releases.\n- New macOS, Windows and Linux website builds have their own update feeds on bitspring.app. Android continues to use the Android feed.\n- The update manifest generator checks the signed package version before announcing it.",
+  "notes": "- Updates now come from bitspring.app for each platform separately, so you are offered only what changes something for you.",
   "pub_date": "2026-12-03T18:08:17Z",
   "platforms": {
     "windows": {
