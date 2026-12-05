@@ -13,7 +13,13 @@
     xmlns:model="using:BitSpring.Model"
     xmlns:visuals="using:Microsoft.UI.Xaml.Controls.AnimatedVisuals">
 
-    <Grid x:Name="Root" FlowDirection="{x:Bind local:Ui.FlowOf(Store.Strings), Mode=OneWay}">
+    <Grid
+        x:Name="Root"
+        AllowDrop="True"
+        Background="Transparent"
+        DragOver="OnDragOver"
+        Drop="OnDrop"
+        FlowDirection="{x:Bind local:Ui.FlowOf(Store.Strings), Mode=OneWay}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -108,7 +114,12 @@
                         </DropDownButton.Flyout>
                     </DropDownButton>
 
-                    <!-- The output: the signal's dot, the DAC's name and the rate it runs at. Its picker comes with stage 5. -->
+                    <!--
+                      The output: the signal's dot, the DAC's name and the rate it runs at. Its
+                      panel lists the outputs (looked for again every few seconds while it is
+                      open, network players included), picks one, and switches exclusive access
+                      (DevicePicker.svelte; the Mac's output popover).
+                    -->
                     <DropDownButton
                         x:Name="OutputKey"
                         AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'dev.dialog'), Mode=OneWay}"
@@ -138,35 +149,141 @@
                                 Visibility="{x:Bind local:Ui.ShownIfRoomy(Store.OutputRate, Fit.Compact), Mode=OneWay}" />
                         </StackPanel>
                         <DropDownButton.Flyout>
-                            <Flyout Placement="BottomEdgeAlignedRight">
-                                <StackPanel MinWidth="280" MaxWidth="360">
-                                    <TextBlock Style="{StaticResource FlyoutHeadingText}" Text="{x:Bind local:Ui.T(Store.Strings, 'dev.dialog'), Mode=OneWay}" />
-                                    <ItemsControl ItemsSource="{x:Bind Store.Devices, Mode=OneWay}" IsTabStop="False">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="model:Device">
-                                                <Grid Padding="0,6" ColumnSpacing="10">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="16" />
-                                                        <ColumnDefinition Width="*" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <FontIcon
-                                                        VerticalAlignment="Top"
-                                                        Margin="0,2,0,0"
-                                                        FontSize="12"
-                                                        Glyph="&#xE73E;"
-                                                        Style="{StaticResource GlyphIcon}"
-                                                        Visibility="{x:Bind local:Ui.IsPicked((model:Device))}" />
-                                                    <StackPanel Grid.Column="1" Spacing="1">
-                                                        <TextBlock Style="{StaticResource BodyText}" Text="{x:Bind local:Ui.DeviceTitle((model:Device))}" TextWrapping="Wrap" />
-                                                        <TextBlock
-                                                            Style="{StaticResource MistText}"
-                                                            FontSize="12.5"
-                                                            Text="{x:Bind local:Ui.DeviceDetail((model:Device))}" />
-                                                    </StackPanel>
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
+                            <Flyout
+                                x:Name="OutputFlyout"
+                                Closed="OnOutputClosed"
+                                Opening="OnOutputOpening"
+                                Placement="BottomEdgeAlignedRight">
+                                <Flyout.FlyoutPresenterStyle>
+                                    <Style BasedOn="{StaticResource DefaultFlyoutPresenterStyle}" TargetType="FlyoutPresenter">
+                                        <Setter Property="Padding" Value="8,12,8,14" />
+                                        <Setter Property="MaxWidth" Value="420" />
+                                    </Style>
+                                </Flyout.FlyoutPresenterStyle>
+                                <StackPanel x:Name="OutputPanel" Width="376">
+                                    <StackPanel.Resources>
+                                        <!-- An output in the panel: the dot, the name and what it is, the tick on the one played on. -->
+                                        <Style x:Key="OutputRowStyle" TargetType="ListViewItem">
+                                            <Setter Property="Padding" Value="10,0,8,0" />
+                                            <Setter Property="MinHeight" Value="50" />
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        </Style>
+                                        <DataTemplate x:Key="OutputRowTemplate" x:DataType="local:OutputRow">
+                                            <Grid Padding="0,7" ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="10" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Ellipse
+                                                    Width="7"
+                                                    Height="7"
+                                                    VerticalAlignment="Center"
+                                                    Fill="{x:Bind Dot}" />
+                                                <StackPanel Grid.Column="1" Spacing="1">
+                                                    <TextBlock
+                                                        Style="{StaticResource BodyText}"
+                                                        Text="{x:Bind Title}"
+                                                        TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock
+                                                        FontSize="12.5"
+                                                        Style="{StaticResource MistText}"
+                                                        Text="{x:Bind Detail}"
+                                                        TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <FontIcon
+                                                    Grid.Column="2"
+                                                    VerticalAlignment="Center"
+                                                    FontSize="14"
+                                                    Glyph="&#xE73E;"
+                                                    Style="{StaticResource GlyphIcon}"
+                                                    Visibility="{x:Bind Tick}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </StackPanel.Resources>
+                                    <TextBlock
+                                        Margin="10,0,10,6"
+                                        Style="{StaticResource FlyoutHeadingText}"
+                                        Text="{x:Bind local:Ui.T(Store.Strings, 'dev.dialog'), Mode=OneWay}" />
+                                    <ListView
+                                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'dev.list'), Mode=OneWay}"
+                                        IsItemClickEnabled="True"
+                                        ItemClick="OnOutputClick"
+                                        ItemContainerStyle="{StaticResource OutputRowStyle}"
+                                        ItemTemplate="{StaticResource OutputRowTemplate}"
+                                        ItemsSource="{x:Bind local:Ui.LocalOutputs(Store.Devices, Store.Device, Store.Strings), Mode=OneWay}"
+                                        SelectionMode="None" />
+
+                                    <!-- Network players: looked for while the panel is open. -->
+                                    <Rectangle Height="1" Margin="10,8,10,10" Fill="{StaticResource CardEdgeBrush}" />
+                                    <TextBlock
+                                        Margin="10,0,10,4"
+                                        AutomationProperties.HeadingLevel="Level3"
+                                        FontFamily="{StaticResource BarlowMedium}"
+                                        Style="{StaticResource MistText}"
+                                        Text="{x:Bind local:Ui.T(Store.Strings, 'dev.network'), Mode=OneWay}" />
+                                    <TextBlock
+                                        Margin="10,0,10,2"
+                                        FontSize="12.5"
+                                        Foreground="{StaticResource MistDimBrush}"
+                                        Style="{StaticResource BodyText}"
+                                        Text="{x:Bind local:Ui.T(Store.Strings, 'dev.networkSearching'), Mode=OneWay}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind local:Ui.WhenNoNetworkPlayer(Store.Devices), Mode=OneWay}" />
+                                    <ListView
+                                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'dev.network'), Mode=OneWay}"
+                                        IsItemClickEnabled="True"
+                                        ItemClick="OnOutputClick"
+                                        ItemContainerStyle="{StaticResource OutputRowStyle}"
+                                        ItemTemplate="{StaticResource OutputRowTemplate}"
+                                        ItemsSource="{x:Bind local:Ui.NetworkOutputs(Store.Devices, Store.Device, Store.Strings), Mode=OneWay}"
+                                        SelectionMode="None" />
+                                    <TextBlock
+                                        Margin="10,6,10,0"
+                                        FontSize="12.5"
+                                        Style="{StaticResource MistText}"
+                                        Text="{x:Bind local:Ui.T(Store.Strings, 'dev.networkHelp'), Mode=OneWay}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind local:Ui.WhenNetworkOutput(Store.Device), Mode=OneWay}" />
+
+                                    <!-- Exclusive access: WASAPI exclusive mode, this computer's outputs only. -->
+                                    <Grid
+                                        Margin="10,10,4,0"
+                                        ColumnSpacing="12"
+                                        Visibility="{x:Bind local:Ui.WhenLocalOutput(Store.Device), Mode=OneWay}">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Rectangle
+                                            Grid.ColumnSpan="2"
+                                            Height="1"
+                                            Margin="0,0,6,12"
+                                            Fill="{StaticResource CardEdgeBrush}" />
+                                        <StackPanel Grid.Row="1" Spacing="2">
+                                            <TextBlock Style="{StaticResource BodyText}" Text="{x:Bind local:Ui.T(Store.Strings, 'dev.exclusive'), Mode=OneWay}" />
+                                            <TextBlock
+                                                FontSize="12.5"
+                                                Style="{StaticResource MistText}"
+                                                Text="{x:Bind local:Ui.T(Store.Strings, 'dev.exclusiveHelp'), Mode=OneWay}"
+                                                TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <ToggleSwitch
+                                            x:Name="ExclusiveSwitch"
+                                            Grid.Row="1"
+                                            Grid.Column="1"
+                                            MinWidth="0"
+                                            VerticalAlignment="Top"
+                                            AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'dev.exclusive'), Mode=OneWay}"
+                                            IsOn="{x:Bind Store.Exclusive, Mode=OneWay}"
+                                            OffContent=""
+                                            OnContent=""
+                                            Toggled="OnExclusiveToggled" />
+                                    </Grid>
                                 </StackPanel>
                             </Flyout>
                         </DropDownButton.Flyout>

@@ -20,6 +20,11 @@
     <ProjectReference Include="..\BitSpring.Model\BitSpring.Model.csproj" />
   </ItemGroup>
 
+  <!-- The app's command line, which needs no WinUI: tested from its own source. -->
+  <ItemGroup>
+    <Compile Include="..\BitSpring.App\StartOptions.cs" Link="App\StartOptions.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />

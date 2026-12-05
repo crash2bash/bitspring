@@ -2,6 +2,7 @@ using System.Reflection;
 using BitSpring.App.Theme;
 using BitSpring.Core;
 using BitSpring.Model;
+using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 
 namespace BitSpring.App;
@@ -23,13 +24,20 @@ public sealed class DispatcherQueueUi(DispatcherQueue queue) : IUiDispatcher
 /// </summary>
 public sealed class Session
 {
-    private Session(IBackend backend, RustBackend? rust, PlayerStore store, PlayerApi api, StartOptions options)
+    /// <summary>How long closing waits for the place and the settings to reach the disk.</summary>
+    private static readonly TimeSpan SaveWait = TimeSpan.FromSeconds(2);
+
+    private readonly UiSettings settings;
+
+    private Session(IBackend backend, RustBackend? rust, PlayerStore store, PlayerApi api, UiSettings settings, StartOptions options, nint hwnd)
     {
         Backend = backend;
         Rust = rust;
         Store = store;
         Meters = new LevelMeters(api);
+        this.settings = settings;
         Options = options;
+        Window = Win32Interop.GetWindowIdFromWindow(hwnd);
     }
 
     /// <summary>The session, once the window has made it. The pages and the XAML's helpers read it.</summary>
@@ -49,13 +57,17 @@ public sealed class Session
 
     public StartOptions Options { get; }
 
+    /// <summary>The main window, for what the system shows over it (the file pickers).</summary>
+    public WindowId Window { get; }
+
     /// <summary>The signal's colours, as the window paints them (set by the window once its resources are up).</summary>
     public SignalPaint Paint { get; set; } = null!;
 
     /// <summary>
     /// Makes the session for <paramref name="options"/>, on the UI thread of the window
-    /// <paramref name="hwnd"/>. The real core is started here, and asked for nothing that plays:
-    /// <see cref="PlayerStore.LoadAsync"/> reads its state and sends the saved settings, no more.
+    /// <paramref name="hwnd"/>. The real core is started here, in the folders the options name,
+    /// and asked for nothing that plays: <see cref="StartAsync"/> reads its state, sends the saved
+    /// settings and shows the place listening stopped at, waiting.
     /// </summary>
     public static Session Start(StartOptions options, nint hwnd, IUiDispatcher ui)
     {
@@ -63,12 +75,12 @@ public sealed class Session
         Session session;
         if (options.Core == CoreChoice.Real)
         {
-            var folders = CoreFolders.Standard(AppBuild.Website);
+            var folders = CoreFolders.Standard(options.Folders);
             var rust = RustBackend.Start(folders, Version, hwnd);
             var settings = UiSettings.InFolder(folders.Data);
             var api = new PlayerApi(rust);
-            var store = new PlayerStore(api, settings, StringsFor(options, settings, dictionaries), ui);
-            session = new Session(rust, rust, store, api, options);
+            var store = new PlayerStore(api, settings, StringsFor(options, settings, dictionaries), ui, new ResumeStore(folders.Data));
+            session = new Session(rust, rust, store, api, settings, options, hwnd);
         }
         else
         {
@@ -76,12 +88,28 @@ public sealed class Session
             var settings = new UiSettings(fake.UiSettingsValues());
             var api = new PlayerApi(fake);
             var store = new PlayerStore(api, settings, StringsFor(options, settings, dictionaries), ui);
-            store.AdoptQueue(fake.SampleQueue, fake.StartIndex);
+            if (options.Scene != FakeScene.Empty)
+            {
+                store.AdoptQueue(fake.SampleQueue, fake.StartIndex);
+            }
             store.RememberDurations(fake.SampleDurations);
-            session = new Session(fake, null, store, api, options);
+            session = new Session(fake, null, store, api, settings, options, hwnd);
         }
         Current = session;
         return session;
+    }
+
+    /// <summary>
+    /// The player's start: its state and settings (and the place kept, waiting), then the files
+    /// and folders the app was started with, queued without a sound.
+    /// </summary>
+    public async Task StartAsync()
+    {
+        await Store.LoadAsync();
+        if (Options.Paths.Count > 0)
+        {
+            await Store.AddPathsAsync(Options.Paths, play: false);
+        }
     }
 
     /// <summary>The language: the command line's, else the <c>language</c> setting (the system's on <c>auto</c>).</summary>
@@ -110,8 +138,22 @@ public sealed class Session
         VisibleChanged?.Invoke();
     }
 
-    /// <summary>The app is closing: the real core stops playing and gives the DAC back.</summary>
-    public void Shutdown() => Rust?.Shutdown();
+    /// <summary>
+    /// The app is closing, on the UI thread: the place listening is at and the settings go to the
+    /// disk first (a moment at most), then the real core stops playing and gives the DAC back.
+    /// </summary>
+    public void Shutdown()
+    {
+        try
+        {
+            Task.WaitAll([Store.KeepNowAsync(), settings.FlushAsync()], SaveWait);
+        }
+        finally
+        {
+            // Whatever became of the saves, the DAC goes back to the system.
+            Rust?.Shutdown();
+        }
+    }
 
     private static string VersionOf(Assembly assembly)
     {

@@ -22,4 +22,7 @@ namespace BitSpring.Model;
 [JsonSerializable(typeof(Lyrics))]
 [JsonSerializable(typeof(RemoteCommand))]
 [JsonSerializable(typeof(EngineError))]
+[JsonSerializable(typeof(List<ExpandedFile>))]
+[JsonSerializable(typeof(SavedPlace))]
+[JsonSerializable(typeof(SavedPosition))]
 public sealed partial class ModelJson : JsonSerializerContext;

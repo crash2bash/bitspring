@@ -27,14 +27,14 @@ public static class Ui
 
     public static Visibility ShownIfAny(int count) => count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>Something is loaded (playing, paused, or finished and kept).</summary>
-    public static bool IsSet(NowPlaying? now) => now is not null;
+    /// <summary>A track is on show (loaded: playing, paused, or finished and kept; or waiting to resume).</summary>
+    public static bool IsSet(NowPlaying? shown) => shown is not null;
 
-    /// <summary>The seek bar moves a track with a length.</summary>
-    public static bool CanSeek(NowPlaying? now, double duration) => now is not null && duration > 0;
+    /// <summary>The seek bar moves a track with a length (waiting to resume, the place).</summary>
+    public static bool CanSeek(NowPlaying? shown, double duration) => shown is not null && duration > 0;
 
     /// <summary>The play key: not while a track is being started, and only with something to play.</summary>
-    public static bool CanPlay(bool loading, NowPlaying? now, int queued) => !loading && (now is not null || queued > 0);
+    public static bool CanPlay(bool loading, NowPlaying? shown, int queued) => !loading && (shown is not null || queued > 0);
 
     public static bool IsRepeating(RepeatMode mode) => mode != RepeatMode.Off;
 
@@ -44,9 +44,8 @@ public static class Ui
 
     public static double RepeatDot(RepeatMode mode) => Opaque(IsRepeating(mode));
 
-    public static Visibility WhenIdle(NowPlaying? now) => Shown(now is null);
-
-    public static Visibility WhenLoaded(NowPlaying? now) => Shown(now is not null);
+    /// <summary>Nothing on show: the way in (the hint, the keys that add music).</summary>
+    public static Visibility WhenIdle(NowPlaying? shown) => Shown(shown is null);
 
     public static Visibility WhenNone(int count) => Shown(count == 0);
 
@@ -66,7 +65,7 @@ public static class Ui
     public static Brush RowNumber(bool current) => Resource(current ? "LiveBrush" : "MistDimBrush");
 
     /// <summary>The title with nothing playing is quiet: mist.</summary>
-    public static Brush TitleBrush(NowPlaying? now) => Resource(now is null ? "MistBrush" : "PorcelainBrush");
+    public static Brush TitleBrush(NowPlaying? shown) => Resource(shown is null ? "MistBrush" : "PorcelainBrush");
 
     /// <summary>A key that is on (shuffle, repeat): the state's colour; off, mist.</summary>
     public static Brush KeyBrush(bool on) => Resource(on ? "LiveBrush" : "MistBrush");
@@ -103,11 +102,11 @@ public static class Ui
     public static string NextHint(Strings s) => WithKey(s.T("common.next"), "Ctrl+→");
 
     /// <summary>The cover's name for a screen reader: "Cover of Strings in Winter".</summary>
-    public static string CoverLabel(Strings s, NowPlaying? now) =>
-        now is null ? "" : s.T("common.cover", ("album", now.Album ?? now.Title));
+    public static string CoverLabel(Strings s, NowPlaying? shown) =>
+        shown is null ? "" : s.T("common.cover", ("album", shown.Album ?? shown.Title));
 
     /// <summary>With nothing playing, what the web UI says under the title: how to start, and the promise.</summary>
-    public static string IdleHint(Strings s, NowPlaying? now) => now is null ? s.Sentences(s.T("np.hint"), s.T("np.promise")) : "";
+    public static string IdleHint(Strings s, NowPlaying? shown) => shown is null ? s.Sentences(s.T("np.hint"), s.T("np.promise")) : "";
 
     // MARK: The title bar's panels (placeholders until stage 5)
 
@@ -121,23 +120,56 @@ public static class Ui
     /// <summary>"Version 0.27.6"</summary>
     public static string VersionLine(Strings s) => s.T("upd.version", ("version", Session.Version));
 
-    // MARK: The output list (read-only until stage 5)
+    // MARK: The output panel
 
-    /// <summary>"FiiO Q7 (system default)", as the output picker names it.</summary>
-    public static string DeviceTitle(Device device)
+    /// <summary>The outputs of this computer, as the panel lists them (the one played on ticked).</summary>
+    public static IReadOnlyList<OutputRow> LocalOutputs(IReadOnlyList<Device> devices, Device? picked, Strings s) =>
+        [.. devices.Where(d => !d.Network).Select(d => OutputRow.Of(d, picked, s))];
+
+    /// <summary>The network players found (UPnP/DLNA, Chromecast), in a group of their own.</summary>
+    public static IReadOnlyList<OutputRow> NetworkOutputs(IReadOnlyList<Device> devices, Device? picked, Strings s) =>
+        [.. devices.Where(d => d.Network).Select(d => OutputRow.Of(d, picked, s))];
+
+    /// <summary>"Looking for Sonos, WiiM, …": while no network player has answered.</summary>
+    public static Visibility WhenNoNetworkPlayer(IReadOnlyList<Device> devices) => Shown(!devices.Any(d => d.Network));
+
+    /// <summary>Exclusive access is a choice for this computer's outputs; a network player gets the file's samples over the network.</summary>
+    public static Visibility WhenLocalOutput(Device? picked) => Shown(picked?.Network != true);
+
+    public static Visibility WhenNetworkOutput(Device? picked) => Shown(picked?.Network == true);
+
+    // MARK: Opening music
+
+    /// <summary>The track's own keys (lyrics, the heart, its place in the library): with a track on show.</summary>
+    public static Visibility WhenShown(NowPlaying? shown) => Shown(shown is not null);
+
+    /// <summary>The lyrics key, only where the track has lyrics (their view comes with stage 7).</summary>
+    public static Visibility WhenLyrics(NowPlaying? shown, bool hasLyrics) => Shown(shown is not null && hasLyrics);
+}
+
+/// <summary>
+/// An output as the panel lists it (DevicePicker.svelte, the Mac's output popover): its name
+/// ("FiiO Q7 (system default)"), what it is ("USB, up to 768 kHz, DSD256"; a network player's
+/// model and protocol), the dot (brass where it can play bit-perfect, violet where it can't, mist
+/// for a network player) and the tick on the one played on.
+/// </summary>
+public sealed record OutputRow(string Uid, string Title, string Detail, Brush Dot, bool Picked)
+{
+    public static OutputRow Of(Device d, Device? picked, Strings s)
     {
-        var s = Session.Current.Store.Strings;
-        string name = s.DeviceLabel(device.Name);
-        return device.IsDefault ? s.T("dev.default", ("name", name)) : name;
+        string name = s.DeviceLabel(d.Name);
+        string? upTo = d.Rates.Count > 0 ? s.T("dev.upTo", ("rate", s.Khz(d.Rates.Max()))) : null;
+        IEnumerable<string?> kind = d.Network
+            ? [d.Model, d.Protocol, upTo]
+            : [s.TransportLabel(d.Transport), upTo, d.MaxDop is int dop ? $"DSD{dop}" : null];
+        var dot = d.Network ? Palette.MistDim : Palette.Live(d.BitPerfectCapable ? SignalState.BitPerfect : SignalState.Processed);
+        return new OutputRow(
+            d.Uid,
+            d.IsDefault ? s.T("dev.default", ("name", name)) : name,
+            s.List([.. kind, d.BitPerfectCapable ? null : s.T("dev.noBitPerfect")]),
+            new SolidColorBrush(dot),
+            d.Uid == picked?.Uid);
     }
 
-    /// <summary>"up to 768 kHz", "no bit-perfect".</summary>
-    public static string DeviceDetail(Device device)
-    {
-        var s = Session.Current.Store.Strings;
-        string? upTo = device.Rates.Count > 0 ? s.T("dev.upTo", ("rate", s.Khz(device.Rates.Max()))) : null;
-        return s.List(upTo, device.BitPerfectCapable ? null : s.T("dev.noBitPerfect"));
-    }
-
-    public static Visibility IsPicked(Device device) => Shown(device.Uid == Session.Current.Store.Device?.Uid);
+    public Visibility Tick => Ui.Shown(Picked);
 }

@@ -61,7 +61,7 @@
                 </Grid>
                 <Border
                     x:Name="CoverFrame"
-                    AutomationProperties.Name="{x:Bind local:Ui.CoverLabel(Store.Strings, Store.Now), Mode=OneWay}"
+                    AutomationProperties.Name="{x:Bind local:Ui.CoverLabel(Store.Strings, Store.Shown), Mode=OneWay}"
                     Background="{StaticResource EmptyCoverBrush}"
                     CornerRadius="8">
                     <Grid>
@@ -108,7 +108,7 @@
                     Grid.Column="1"
                     VerticalAlignment="Center"
                     AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'display.scrub'), Mode=OneWay}"
-                    IsEnabled="{x:Bind local:Ui.CanSeek(Store.Now, Store.Duration), Mode=OneWay}"
+                    IsEnabled="{x:Bind local:Ui.CanSeek(Store.Shown, Store.Duration), Mode=OneWay}"
                     LargeChange="30"
                     Maximum="1"
                     Minimum="0"
@@ -184,7 +184,7 @@
                     AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'common.prev'), Mode=OneWay}"
                     Command="{x:Bind Store.PreviousCommand}"
                     Foreground="{StaticResource PorcelainBrush}"
-                    IsEnabled="{x:Bind local:Ui.IsSet(Store.Now), Mode=OneWay}"
+                    IsEnabled="{x:Bind local:Ui.IsSet(Store.Shown), Mode=OneWay}"
                     Style="{StaticResource SubtleButtonStyle}"
                     ToolTipService.ToolTip="{x:Bind local:Ui.PrevHint(Store.Strings), Mode=OneWay}">
                     <FontIcon FontSize="18" Glyph="&#xF8AC;" Style="{StaticResource GlyphIcon}" />
@@ -202,7 +202,7 @@
                         x:Name="PlayKey"
                         AutomationProperties.Name="{x:Bind local:Ui.PlayLabel(Store.Strings, Store.Playing), Mode=OneWay}"
                         Command="{x:Bind Store.TogglePauseCommand}"
-                        IsEnabled="{x:Bind local:Ui.CanPlay(Store.Loading, Store.Now, Store.QueueRows.Count), Mode=OneWay}"
+                        IsEnabled="{x:Bind local:Ui.CanPlay(Store.Loading, Store.Shown, Store.QueueRows.Count), Mode=OneWay}"
                         Style="{StaticResource PlayButtonStyle}"
                         ToolTipService.ToolTip="{x:Bind local:Ui.PlayHint(Store.Strings, Store.Playing), Mode=OneWay}">
                         <FontIcon FontSize="20" Glyph="{x:Bind local:Ui.PlayPause(Store.Playing), Mode=OneWay}" Style="{StaticResource GlyphIcon}" />
@@ -274,7 +274,7 @@
                     <StackPanel>
                         <TextBlock
                             Margin="0,-3,0,0"
-                            Foreground="{x:Bind local:Ui.TitleBrush(Store.Now), Mode=OneWay}"
+                            Foreground="{x:Bind local:Ui.TitleBrush(Store.Shown), Mode=OneWay}"
                             Style="{StaticResource TrackTitleText}"
                             Text="{x:Bind Store.Title, Mode=OneWay}" />
                         <TextBlock
@@ -289,28 +289,36 @@
                             Style="{StaticResource MistText}"
                             Text="{x:Bind Store.AlbumLine, Mode=OneWay}"
                             Visibility="{x:Bind local:Ui.ShownIf(Store.AlbumLine), Mode=OneWay}" />
-                        <TextBlock
-                            Margin="0,6,0,0"
-                            FontSize="14.5"
-                            Style="{StaticResource MistText}"
-                            Text="{x:Bind local:Ui.IdleHint(Store.Strings, Store.Now), Mode=OneWay}"
-                            TextWrapping="Wrap"
-                            Visibility="{x:Bind local:Ui.WhenIdle(Store.Now), Mode=OneWay}" />
+                        <!-- Nothing to play (the web page's words): how to start, and the promise; then the ways in. -->
+                        <StackPanel Visibility="{x:Bind local:Ui.WhenIdle(Store.Shown), Mode=OneWay}">
+                            <TextBlock
+                                Margin="0,6,0,0"
+                                FontSize="14.5"
+                                Style="{StaticResource MistText}"
+                                Text="{x:Bind local:Ui.IdleHint(Store.Strings, Store.Shown), Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                            <StackPanel
+                                Margin="0,16,0,0"
+                                Orientation="Horizontal"
+                                Spacing="8">
+                                <Button Click="OnAddFiles" Content="{x:Bind local:Ui.T(Store.Strings, 'common.addFiles'), Mode=OneWay}" />
+                                <Button Click="OnAddFolder" Content="{x:Bind local:Ui.T(Store.Strings, 'lib.addFolder'), Mode=OneWay}" />
+                            </StackPanel>
+                        </StackPanel>
                     </StackPanel>
                     <StackPanel
                         Grid.Column="1"
-                        Orientation="Horizontal"
-                        Spacing="2"
                         VerticalAlignment="Top"
-                        Visibility="{x:Bind local:Ui.WhenLoaded(Store.Now), Mode=OneWay}">
-                        <!-- Lyrics: the face that shows them comes with stage 7. -->
+                        Orientation="Horizontal"
+                        Spacing="2">
+                        <!-- Lyrics, where the track has them: the face that shows them comes with stage 7. -->
                         <Button
                             Width="36"
                             Height="36"
                             AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'lyrics.show'), Mode=OneWay}"
-                            IsEnabled="{x:Bind Store.HasLyrics, Mode=OneWay}"
                             Style="{StaticResource SubtleButtonStyle}"
-                            ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'lyrics.show'), Mode=OneWay}">
+                            ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'lyrics.show'), Mode=OneWay}"
+                            Visibility="{x:Bind local:Ui.WhenLyrics(Store.Shown, Store.HasLyrics), Mode=OneWay}">
                             <FontIcon FontSize="18" Glyph="&#xE8BD;" Style="{StaticResource GlyphIcon}" />
                         </Button>
                         <Button
@@ -320,10 +328,11 @@
                             Command="{x:Bind Store.ToggleFavoriteCommand}"
                             IsEnabled="{x:Bind Store.CanMark, Mode=OneWay}"
                             Style="{StaticResource SubtleButtonStyle}"
-                            ToolTipService.ToolTip="{x:Bind local:Ui.HeartLabel(Store.Strings, Store.IsFavorite), Mode=OneWay}">
+                            ToolTipService.ToolTip="{x:Bind local:Ui.HeartLabel(Store.Strings, Store.IsFavorite), Mode=OneWay}"
+                            Visibility="{x:Bind local:Ui.WhenShown(Store.Shown), Mode=OneWay}">
                             <FontIcon FontSize="18" Glyph="{x:Bind local:Ui.HeartGlyph(Store.IsFavorite), Mode=OneWay}" Style="{StaticResource GlyphIcon}" />
                         </Button>
-                        <!-- More: where the track is in the library (stage 4). -->
+                        <!-- More: music into the queue; where the track is in the library (stage 4). -->
                         <Button
                             Width="36"
                             Height="36"
@@ -333,8 +342,25 @@
                             <FontIcon FontSize="18" Glyph="&#xE712;" Style="{StaticResource GlyphIcon}" />
                             <Button.Flyout>
                                 <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                    <MenuFlyoutItem IsEnabled="False" Text="{x:Bind local:Ui.T(Store.Strings, 'np.openAlbum'), Mode=OneWay}" />
-                                    <MenuFlyoutItem IsEnabled="False" Text="{x:Bind local:Ui.T(Store.Strings, 'np.openArtist'), Mode=OneWay}" />
+                                    <MenuFlyoutItem Click="OnAddFiles" Text="{x:Bind local:Ui.T(Store.Strings, 'common.addFiles'), Mode=OneWay}">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE8E5;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem Click="OnAddFolder" Text="{x:Bind local:Ui.T(Store.Strings, 'lib.addFolder'), Mode=OneWay}">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE838;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutSeparator Visibility="{x:Bind local:Ui.WhenShown(Store.Shown), Mode=OneWay}" />
+                                    <MenuFlyoutItem
+                                        IsEnabled="False"
+                                        Text="{x:Bind local:Ui.T(Store.Strings, 'np.openAlbum'), Mode=OneWay}"
+                                        Visibility="{x:Bind local:Ui.WhenShown(Store.Shown), Mode=OneWay}" />
+                                    <MenuFlyoutItem
+                                        IsEnabled="False"
+                                        Text="{x:Bind local:Ui.T(Store.Strings, 'np.openArtist'), Mode=OneWay}"
+                                        Visibility="{x:Bind local:Ui.WhenShown(Store.Shown), Mode=OneWay}" />
                                 </MenuFlyout>
                             </Button.Flyout>
                         </Button>

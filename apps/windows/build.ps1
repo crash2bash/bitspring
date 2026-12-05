@@ -55,5 +55,5 @@ $dotnet = @('-c', $Configuration, "-p:BitSpringNativeDll=$dll", '-nologo')
 Invoke-Step "dotnet build ($Configuration)" { dotnet build $solution @dotnet }
 Invoke-Step "dotnet test ($Configuration)" { dotnet test $solution --no-build @dotnet }
 
-$app = Join-Path $PSScriptRoot "BitSpring.App\bin\$Configuration\net10.0-windows10.0.26100.0\BitSpring.exe"
+$app = Join-Path $PSScriptRoot "BitSpring.App\bin\x64\$Configuration\net10.0-windows10.0.26100.0\BitSpring.exe"
 Write-Host "==> The app: $app"

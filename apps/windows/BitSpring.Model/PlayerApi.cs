@@ -36,6 +36,14 @@ public sealed class PlayerApi(IBackend backend)
     /// <summary>The loudest peak per channel (dBFS) since the last call.</summary>
     public Task<List<double>> MeterAsync() => Need("meter", null, Json.ListDouble);
 
+    /// <summary>
+    /// Dropped or opened files and folders as the audio files to queue, in order: folders walked
+    /// (sorted by path, so an album lands in track order), anything that isn't audio left out,
+    /// an album ripped to one file with a CUE sheet as its tracks.
+    /// </summary>
+    public Task<List<ExpandedFile>> ExpandPathsAsync(IReadOnlyList<string> paths) =>
+        Need("expand_paths", Args(w => WriteStrings(w, "paths", paths)), Json.ListExpandedFile);
+
     /// <summary>The queue as the UI has it, and the entry playing: the core goes on from it by itself.</summary>
     public Task SetQueueAsync(IReadOnlyList<string> paths, int? index, long rev) =>
         Run("set_queue", Args(w =>

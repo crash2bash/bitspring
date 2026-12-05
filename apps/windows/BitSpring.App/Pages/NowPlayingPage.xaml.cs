@@ -108,7 +108,7 @@ public sealed partial class NowPlayingPage : Page
                 UpdateTicking();
                 ShowPosition();
                 break;
-            case nameof(PlayerStore.Position) or nameof(PlayerStore.Duration) or nameof(PlayerStore.Now):
+            case nameof(PlayerStore.Position) or nameof(PlayerStore.Duration) or nameof(PlayerStore.Shown):
                 ShowPosition();
                 break;
             case nameof(PlayerStore.Cover):
@@ -164,14 +164,14 @@ public sealed partial class NowPlayingPage : Page
     private void ShowPosition()
     {
         double duration = Store.Duration;
-        double at = Store.Now is null ? 0 : Store.PositionNow();
+        double at = Store.Shown is null ? 0 : Store.PositionNow();
         if (!scrubbing)
         {
             settingSeek = true;
             Seek.Maximum = Math.Max(duration, 1);
             Seek.Value = Math.Min(at, Seek.Maximum);
             settingSeek = false;
-            SetElapsed(Store.Now is null ? null : at);
+            SetElapsed(Store.Shown is null ? null : at);
         }
     }
 
@@ -383,13 +383,19 @@ public sealed partial class NowPlayingPage : Page
         playAsked = -1;
     }
 
-    /// <summary>A click (or Enter) on a row plays it.</summary>
+    /// <summary>A click (or Enter) on a row plays it; on the track waiting to resume, from where it was left.</summary>
     private void OnQueueItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is QueueRow row)
+        if (e.ClickedItem is not QueueRow row)
         {
-            PlayRow(row.Position);
+            return;
         }
+        if (row.Position == Store.Index && Store.Now is null && Store.Shown is not null)
+        {
+            Store.TogglePauseCommand.Execute(null);
+            return;
+        }
+        PlayRow(row.Position);
     }
 
     /// <summary>
@@ -420,6 +426,14 @@ public sealed partial class NowPlayingPage : Page
         playAsked = index;
         Store.PlayIndexCommand.Execute(index);
     }
+
+    // MARK: Music in
+
+    // (The empty page's keys and the more key's menu: the system's pickers, then the queue.)
+
+    private void OnAddFiles(object sender, RoutedEventArgs e) => _ = Opening.AddFilesAsync(session);
+
+    private void OnAddFolder(object sender, RoutedEventArgs e) => _ = Opening.AddFoldersAsync(session);
 
     // MARK: Layout
 

@@ -313,4 +313,21 @@ public sealed class CoreFoldersTests
         Assert.NotNull(f.Downloads);
         Assert.True(Path.IsPathFullyQualified(f.Downloads));
     }
+
+    [Fact]
+    public void TheDevelopmentBuildKeepsOffTheTauriAppsData()
+    {
+        Assert.Equal("app.bitspring.dev", CoreFolders.IdentifierOf(AppBuild.Development));
+        var dev = CoreFolders.Standard(AppBuild.Development);
+        var website = CoreFolders.Standard(AppBuild.Website);
+        var store = CoreFolders.Standard(AppBuild.Store);
+        // The same known folders, its own folders in them.
+        Assert.Equal(Path.GetDirectoryName(website.Data), Path.GetDirectoryName(dev.Data));
+        Assert.Equal(Path.GetDirectoryName(website.Cache), Path.GetDirectoryName(dev.Cache));
+        Assert.EndsWith(@"\app.bitspring.dev", dev.Data, StringComparison.Ordinal);
+        Assert.EndsWith(@"\app.bitspring.dev", dev.Cache, StringComparison.Ordinal);
+        string[] tauri = [website.Data, website.Cache, store.Data, store.Cache];
+        Assert.DoesNotContain(dev.Data, tauri);
+        Assert.DoesNotContain(dev.Cache, tauri);
+    }
 }

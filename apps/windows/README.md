@@ -9,9 +9,9 @@ still ship the Tauri build.
 
 | Project | What it is | In the Apple app |
 | --- | --- | --- |
-| `BitSpring.App` | The WinUI 3 app (Windows App SDK 2.7, unpackaged, the SDK carried inside, x64): the window with its own title bar on Mica, the sections, the Now Playing screen, and placeholders for Library and Equalizer. The brand's tokens and type are in `Theme/Brand.xaml`; Barlow is linked from the Apple app's resources. | the Xcode app target |
-| `BitSpring.Core` | The binding: the C door (`Native`), `RustBackend` (start, calls on its own threads, events to every subscriber, shutdown), `CoreException`, `CoreFolders` (the Tauri app's folders, website and Store builds), the `IBackend` interface. Copies `bitspring_windows.dll` next to whatever references it. | `BitSpringCore` |
-| `BitSpring.Model` | Everything the screens bind to, with no UI framework: `PlayerApi` (the commands, typed), the core's types with their JSON (source-generated), `PlayerStore` and `MarksStore`, `Readout`, `MeterBallistics` and `LevelMeters`, `Strings` (the web UI's translations), `Format`, `UiSettings` (`ui-settings.json`, shared with the other apps), and `FakeBackend`, the stand-in core. | `BitSpringModel` |
+| `BitSpring.App` | The WinUI 3 app (Windows App SDK 2.7, unpackaged, the SDK carried inside, x64): the window with its own title bar on Mica, the sections, the Now Playing screen, the output panel, files in (the pickers, a drop, the command line), and placeholders for Library and Equalizer. The brand's tokens and type are in `Theme/Brand.xaml`; Barlow is linked from the Apple app's resources. | the Xcode app target |
+| `BitSpring.Core` | The binding: the C door (`Native`), `RustBackend` (start, calls on its own threads, events to every subscriber, shutdown), `CoreException`, `CoreFolders` (the native app's development folders; the Tauri app's, website and Store builds), the `IBackend` interface. Copies `bitspring_windows.dll` next to whatever references it. | `BitSpringCore` |
+| `BitSpring.Model` | Everything the screens bind to, with no UI framework: `PlayerApi` (the commands, typed), the core's types with their JSON (source-generated), `PlayerStore` and `MarksStore`, `Readout`, `MeterBallistics` and `LevelMeters`, `Strings` (the web UI's translations), `Format`, `UiSettings` (`ui-settings.json`, shared with the other apps), `ResumeStore` (where listening stopped), and `FakeBackend`, the stand-in core. | `BitSpringModel` |
 | `BitSpring.Tests` | xunit tests: the model over the stand-in, and the binding over the real DLL. | `Tests/` |
 
 The translations are not copied here: the model's project links
@@ -39,30 +39,63 @@ folder, with no window), and nothing they call opens an audio output.
 
 ## Run the app
 
-`BitSpring.App\bin\<Configuration>\net10.0-windows10.0.26100.0\BitSpring.exe`, after a build.
+`BitSpring.App\bin\x64\<Configuration>\net10.0-windows10.0.26100.0\BitSpring.exe`, after a build.
 It needs the .NET 10 runtime: where that is installed somewhere of its own rather than in
 Program Files, set `DOTNET_ROOT` to it first.
 
-- `--fake` (the default): the stand-in core, bit-perfect; `--fake=processing`, upsampled.
-  Nothing is opened, nothing plays.
-- `--core`: the real core, in the Tauri app's folders (its settings and library). Until stage 3
-  the screens only read its state; the play keys do reach it.
+- By default (or `--core`): the real core, and it plays. Paths on the command line (files,
+  folders, CUE sheets) are queued as if dropped on the window, without a sound: with nothing on
+  show the first of them waits, paused at its start, for Play. The app never starts playing
+  by itself.
+- `--folders=dev|website|store`: whose folders the core keeps its data in (settings, library,
+  playlists, the place listening stopped at). `dev`, the default, is the native app's own, so a
+  development build never touches the data of a Tauri app installed on the same machine:
+
+  | `--folders=` | Identifier | Data (settings, library) | Cache |
+  | --- | --- | --- | --- |
+  | `dev` (default) | `app.bitspring.dev` | `%APPDATA%\app.bitspring.dev` | `%LOCALAPPDATA%\app.bitspring.dev` |
+  | `website` | `dev.local.hifi` (the Tauri app from the website) | `%APPDATA%\dev.local.hifi` | `%LOCALAPPDATA%\dev.local.hifi` |
+  | `store` | `app.bitspring.player` (the Tauri app from the Store) | `%APPDATA%\app.bitspring.player` | `%LOCALAPPDATA%\app.bitspring.player` |
+
+  `website` and `store` are the Tauri app's very folders: the native app run with them reads
+  and writes that app's library and settings. Stage 8 flips the default: the
+  installed app takes the website's or the Store's folders by how it was installed (the
+  website's installer, or the Store's MSIX with the old package identity).
+- `--fake`: the stand-in core, bit-perfect; `--fake=processing`, upsampled; `--fake=empty`,
+  nothing queued (the first start); `--fake=unplugged`, the DAC pulled out mid-track. Nothing
+  is opened, nothing plays, nothing is kept.
+
+Where listening stopped is kept beside `ui-settings.json`, as the Android app keeps it:
+`resume.json` (the queue, the entry, the position, what the queue calls its entries), written
+when the queue or the state changes, and `resume-position.json` (the position alone), written
+every 10 s while music plays. At the next start the queue comes back with its track paused at
+the place, nothing opened in the core until Play; entries whose files are gone are left out.
 
 For development: `--lang=<code>` sets the UI language (`ar` for right to left), `--size=<w>x<h>`
 or `--size=min` the window's size, and `--snapshot <file.png>` writes the window as the screen
 shows it (Mica included) after 3 s, then quits. Where the compositor's picture can't be had (a
 process whose job object limits its UI, as some agent and CI shells start it, gets its content
 shown black), `--snapshot-xaml <file.png>` writes XAML's own drawing of the content instead.
+`--open=output` opens the output panel first; with `--snapshot-xaml` it is drawn to
+`<file>-popup1.png` beside the window's picture.
 
 ## How the UI uses the model
 
-- **Construct.** The real core: `RustBackend.Start(CoreFolders.Standard(AppBuild.Website), version, hwnd)`
-  once, after the main window exists, and `UiSettings.InFolder(folders.Data)`. The stand-in:
-  `new FakeBackend(FakeScene.BitPerfect)` (or `Processing`) with
-  `new UiSettings(fake.UiSettingsValues())`, then `store.AdoptQueue(fake.SampleQueue, fake.StartIndex)`
-  and `store.RememberDurations(fake.SampleDurations)`. Either way:
-  `new PlayerStore(new PlayerApi(backend), settings, Strings.ForSystem(Dictionaries.Locate()), dispatcher)`,
-  then `await store.LoadAsync()`.
+- **Construct.** The real core: `RustBackend.Start(CoreFolders.Standard(options.Folders), version, hwnd)`
+  once, on the UI thread after the main window exists (the window's handle is what the
+  system's media controls are bound to), with `UiSettings.InFolder(folders.Data)` and
+  `new ResumeStore(folders.Data)`. The stand-in: `new FakeBackend(FakeScene.BitPerfect)` (or
+  another scene) with `new UiSettings(fake.UiSettingsValues())`, then
+  `store.AdoptQueue(fake.SampleQueue, fake.StartIndex)` and
+  `store.RememberDurations(fake.SampleDurations)`, and no resume store. Either way:
+  `new PlayerStore(new PlayerApi(backend), settings, strings, dispatcher, resume)`, then
+  `await store.LoadAsync()` (which brings the place kept back, waiting) and
+  `store.AddPathsAsync(commandLinePaths, play: false)` (`Session.StartAsync`).
+- **Files in.** `store.AddPathsAsync(paths)`: the core's `expand_paths` (folders walked, CUE
+  sheets as their tracks), appended to the queue, the first played if nothing is (the web page's
+  `addPaths`). The pickers (`Opening`) are the Windows App SDK's, which take the window's id.
+- **Close.** `Session.Shutdown()`: the place and the settings to disk (2 s at most), then
+  `bitspring_shutdown`, which stops playing and gives the DAC back.
 - **The UI thread.** Hand the stores an `IUiDispatcher` over the window's `DispatcherQueue`
   (`HasThreadAccess`, and `Post` as `TryEnqueue`). Every change to what the XAML binds to
   happens on it; tests use `InlineDispatcher`.

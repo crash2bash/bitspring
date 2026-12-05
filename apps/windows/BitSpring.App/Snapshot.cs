@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
@@ -20,7 +22,8 @@ namespace BitSpring.App;
 /// Where the compositor's picture can't be had (a process in a job that limits its UI, as
 /// some agent and CI shells start it, gets its content shown black), <c>--snapshot-xaml</c>
 /// takes XAML's own drawing of the content instead: everything but the backdrop, which the
-/// brand's ground stands in for, and the caption buttons, which are the system's.
+/// brand's ground stands in for, and the caption buttons, which are the system's. A panel open
+/// over the window (<c>--open=output</c>) is drawn apart, beside it: <c>file-popup1.png</c>.
 /// </para>
 /// </summary>
 internal static class Snapshot
@@ -37,6 +40,10 @@ internal static class Snapshot
             using (bitmap)
             {
                 await WritePngAsync(path, bitmap, filled);
+            }
+            if (xaml)
+            {
+                await DrawPopupsAsync(window.Content, path);
             }
         }
         catch (Exception e)
@@ -97,6 +104,28 @@ internal static class Snapshot
             bitmap.CopyFromBuffer(writer.DetachBuffer());
         }
         return (bitmap, new BitmapBounds { Width = (uint)target.PixelWidth, Height = (uint)target.PixelHeight });
+    }
+
+    /// <summary>The flyouts open over the content (XAML draws them apart from it), each to a file of its own.</summary>
+    private static async Task DrawPopupsAsync(UIElement content, string path)
+    {
+        int n = 0;
+        foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(content.XamlRoot))
+        {
+            // (The light-dismiss layer and the like have nothing to draw.)
+            if (popup.Child is not { ActualSize: { X: >= 1, Y: >= 1 } } child)
+            {
+                continue;
+            }
+            // A flyout's presenter comes back from XAML's renderer empty; the frame its template
+            // draws (its first child) comes back whole.
+            var drawn = child is Control && VisualTreeHelper.GetChildrenCount(child) > 0 ? (UIElement)VisualTreeHelper.GetChild(child, 0) : child;
+            var (bitmap, filled) = await DrawAsync(drawn);
+            using (bitmap)
+            {
+                await WritePngAsync($"{Path.ChangeExtension(path, null)}-popup{++n}.png", bitmap, filled);
+            }
+        }
     }
 
     private static async Task WritePngAsync(string path, SoftwareBitmap bitmap, BitmapBounds filled)

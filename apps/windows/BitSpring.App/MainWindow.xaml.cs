@@ -9,7 +9,9 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
+using Windows.Storage;
 using Windows.System;
 using Windows.UI.Core;
 using WinRT.Interop;
@@ -19,8 +21,8 @@ namespace BitSpring.App;
 /// <summary>
 /// The main window: our title bar on Mica, the sections, the pages. It makes the
 /// <see cref="Session"/> (the real core needs its handle), keeps the store told whether it can be
-/// seen, carries the player's keys (Space, the arrows) wherever focus is, and shuts the core down
-/// when it closes.
+/// seen, carries the player's keys (Space, the arrows) wherever focus is, takes files and folders
+/// dropped on it, and shuts the core down when it closes.
 /// </summary>
 public sealed partial class MainWindow : Window
 {
@@ -31,11 +33,15 @@ public sealed partial class MainWindow : Window
     /// <summary>How far the arrow keys move in the track.</summary>
     private const double SeekStep = 5;
 
+    /// <summary>How often the open output panel looks for outputs again (DevicePicker.svelte's 3 s).</summary>
+    private static readonly TimeSpan OutputSearchEvery = TimeSpan.FromSeconds(3);
+
     private readonly Session session;
     private readonly SignalPaint paint;
     private readonly nint hwnd;
     private Glow? outputGlow;
     private Action? refitInsets;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? outputSearch;
     private int section;
     private bool closed;
 
@@ -97,8 +103,18 @@ public sealed partial class MainWindow : Window
 
         Pages.Navigate(typeof(NowPlayingPage), null, new SuppressNavigationTransitionInfo());
         session.SetVisible(true);
-        _ = Store.LoadAsync();
+        _ = session.StartAsync();
 
+        if (options.Open == "output")
+        {
+            // (For a look at the panel: --open=output, with --snapshot-xaml. Kept inside the
+            // window, where XAML's own picture of it can be taken: a window of its own can't.)
+            OutputKey.Loaded += (_, _) =>
+            {
+                OutputFlyout.ShouldConstrainToRootBounds = true;
+                OutputFlyout.ShowAt(OutputKey);
+            };
+        }
         if (options.Snapshot is { } path)
         {
             _ = Snapshot.TakeAsync(this, hwnd, path, options.SnapshotXaml);
@@ -196,6 +212,78 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // MARK: The output panel
+
+    /// <summary>Open, the panel looks for outputs (network players included) now and every 3 s.</summary>
+    private void OnOutputOpening(object sender, object e)
+    {
+        _ = Store.RefreshDevicesAsync(search: true);
+        if (outputSearch is null)
+        {
+            outputSearch = DispatcherQueue.CreateTimer();
+            outputSearch.Interval = OutputSearchEvery;
+            outputSearch.Tick += (_, _) => _ = Store.RefreshDevicesAsync(search: true);
+        }
+        outputSearch.Start();
+    }
+
+    private void OnOutputClosed(object sender, object e) => outputSearch?.Stop();
+
+    /// <summary>An output picked: played on from now on, and the panel closes (as the web page's does).</summary>
+    private void OnOutputClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is OutputRow row)
+        {
+            Store.PickDevice(row.Uid);
+            OutputFlyout.Hide();
+        }
+    }
+
+    private void OnExclusiveToggled(object sender, RoutedEventArgs e) => Store.PickExclusive(ExclusiveSwitch.IsOn);
+
+    // MARK: Dropped files
+
+    /// <summary>Files or folders over the window: they would go into the queue (the web page's words).</summary>
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = Store.Strings.T("queue.drop");
+        e.DragUIOverride.IsGlyphVisible = false;
+    }
+
+    /// <summary>Dropped: into the queue, the first played if nothing is (the web page's drop).</summary>
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+        var deferral = e.GetDeferral();
+        IReadOnlyList<IStorageItem> items;
+        try
+        {
+            items = await e.DataView.GetStorageItemsAsync();
+        }
+        catch (Exception)
+        {
+            // (Items the source couldn't hand over: nothing to add.)
+            return;
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+        string[] paths = [.. items.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p))];
+        if (paths.Length > 0)
+        {
+            await Store.AddPathsAsync(paths);
+        }
+    }
+
     // MARK: The player's keys
 
     /// <summary>
@@ -224,7 +312,7 @@ public sealed partial class MainWindow : Window
             case VirtualKey.Right when ctrl:
                 Store.NextCommand.Execute(null);
                 break;
-            case VirtualKey.Left or VirtualKey.Right when Store.Now is not null && Store.Duration > 0:
+            case VirtualKey.Left or VirtualKey.Right when Store.Shown is not null && Store.Duration > 0:
                 double by = e.Key == VirtualKey.Right ? SeekStep : -SeekStep;
                 Store.SeekCommand.Execute(Math.Clamp(Store.PositionNow() + by, 0, Store.Duration));
                 break;

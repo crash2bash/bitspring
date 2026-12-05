@@ -324,6 +324,19 @@ public sealed record RemoteCommand
     public IReadOnlyList<string>? Paths { get; set; }
 }
 
+/// <summary>
+/// A file to queue (<c>expand_paths</c>): what dropped or opened files and folders come to, in
+/// the order they play. A track of an album ripped to one file is its CUE sheet's (its path ends
+/// in <c>#cue:</c>), with the title and artist the sheet gives it; anything else has none here
+/// (the queue names it by its file until it plays).
+/// </summary>
+public sealed record ExpandedFile
+{
+    public required string Path { get; set; }
+    public string? Title { get; set; }
+    public string? Artist { get; set; }
+}
+
 /// <summary>A line of a song's lyrics; <see cref="Time"/> (seconds) is null for lyrics not timed to the music.</summary>
 public sealed record LyricsLine
 {

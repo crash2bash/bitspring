@@ -12,6 +12,12 @@ public enum FakeScene
 
     /// <summary>A 44.1 kHz/16-bit FLAC upsampled to 176.4 kHz with the linear-phase filter, 64k taps.</summary>
     Processing,
+
+    /// <summary>Nothing queued, nothing loaded: the app's first start.</summary>
+    Empty,
+
+    /// <summary>The bit-perfect scene a moment after the DAC was pulled out: the track stopped, with the core's error.</summary>
+    Unplugged,
 }
 
 /// <summary>
@@ -35,6 +41,9 @@ public sealed class FakeBackend : IBackend
 
     /// <summary>The built-in speakers' uid.</summary>
     public const string Speakers = "{0.0.0.00000000}.{2b9e4c07-51d3-4a6f-8b02-7e6d1f9a3c54}";
+
+    /// <summary>A network player's uid (UPnP), found only when the outputs are looked for.</summary>
+    public const string LivingRoom = "upnp:uuid:5f1c2a7e-0b8d-4e3a-9c61-2d4f7a8b9e10";
 
     private const string Album = @"D:\Music\Halvorsen Quartet\Strings in Winter (2021)\";
 
@@ -71,6 +80,19 @@ public sealed class FakeBackend : IBackend
             NominalRate = 48000,
             BitPerfectCapable = true,
         },
+        new Device
+        {
+            Uid = LivingRoom,
+            Key = LivingRoom,
+            Name = "Living Room",
+            Transport = "Network",
+            Rates = [44100, 48000, 88200, 96000, 176400, 192000],
+            NominalRate = 48000,
+            BitPerfectCapable = true,
+            Network = true,
+            Model = "WiiM Pro",
+            Protocol = "UPnP",
+        },
     ];
 
     private readonly Lock gate = new();
@@ -94,18 +116,20 @@ public sealed class FakeBackend : IBackend
     private readonly Dictionary<string, DspSettings> dsp = [];
     private readonly Dictionary<string, Mark> marks = [];
     private long marksRev = 1;
+    /// <summary>The output's failure, as the core reports it while the track waits for Play (the DAC pulled out).</summary>
+    private EngineError? outputError;
 
     /// <summary>
-    /// The stand-in, playing the first movement 1:17 in, in <paramref name="scene"/>.
-    /// <paramref name="time"/>: the clock the position runs by (the system's unless a test gives
-    /// its own).
+    /// The stand-in, playing the first movement 1:17 in, in <paramref name="scene"/> (with
+    /// <see cref="FakeScene.Empty"/>, nothing). <paramref name="time"/>: the clock the position
+    /// runs by (the system's unless a test gives its own).
     /// </summary>
     public FakeBackend(FakeScene scene = FakeScene.BitPerfect, TimeProvider? time = null)
     {
         Scene = scene;
         this.time = time ?? TimeProvider.System;
         since = this.time.GetTimestamp();
-        (int rate, int bits) = scene == FakeScene.BitPerfect ? (192000, 24) : (44100, 16);
+        (int rate, int bits) = scene == FakeScene.Processing ? (44100, 16) : (192000, 24);
         tracks =
         [
             new(Album + "01 I. Allegro.flac", "I. Allegro", 251, rate, bits),
@@ -113,11 +137,37 @@ public sealed class FakeBackend : IBackend
             new(Album + "03 III. Scherzo.flac", "III. Scherzo", 302, rate, bits),
             new(Album + "04 IV. Finale.flac", "IV. Finale", 400, rate, bits),
         ];
-        queue = [.. tracks.Select(t => t.Path)];
+        queue = scene == FakeScene.Empty ? [] : [.. tracks.Select(t => t.Path)];
+        active = scene != FakeScene.Empty;
         dsp[Q7] = DspOfScene(scene);
+        if (scene == FakeScene.Unplugged)
+        {
+            Unplug();
+        }
     }
 
     public FakeScene Scene { get; }
+
+    /// <summary>How many tracks were started (<c>play_file</c>): none, for a start that must stay silent.</summary>
+    public int Plays { get; private set; }
+
+    /// <summary>
+    /// What <c>expand_paths</c> turns a path into: a folder's audio files in order, or an album
+    /// ripped to one file as its CUE sheet's tracks. A path not here is itself when it names an
+    /// audio file, else nothing (the stand-in reads no disk).
+    /// </summary>
+    public Dictionary<string, IReadOnlyList<ExpandedFile>> Expansions { get; } = [];
+
+    /// <summary>The DAC pulled out: what plays stops, paused, and the status carries the core's error until Play.</summary>
+    public void Unplug()
+    {
+        lock (gate)
+        {
+            RunClock();
+            paused = active;
+            outputError = new EngineError { Code = "deviceUnplugged" };
+        }
+    }
 
     /// <summary>The queue the stand-in plays from: hand it to <see cref="PlayerStore.AdoptQueue"/> with <see cref="StartIndex"/>.</summary>
     public IReadOnlyList<string> SampleQueue => [.. tracks.Select(t => t.Path)];
@@ -180,7 +230,9 @@ public sealed class FakeBackend : IBackend
             case "now_playing":
                 return JsonSerializer.SerializeToUtf8Bytes(NowPlayingNow(), Json.NowPlaying);
             case "list_devices":
-                return JsonSerializer.SerializeToUtf8Bytes([.. DeviceList], Json.ListDevice);
+                // The network player answers only when looked for (the picker open, or picked).
+                bool search = args.TryGetProperty("search", out var s) && s.ValueKind == JsonValueKind.True;
+                return JsonSerializer.SerializeToUtf8Bytes([.. DeviceList.Where(d => search || !d.Network)], Json.ListDevice);
             case "system_locales":
                 return JsonSerializer.SerializeToUtf8Bytes(["en-US"], Json.ListString);
             case "meter":
@@ -196,7 +248,14 @@ public sealed class FakeBackend : IBackend
                 return JsonSerializer.SerializeToUtf8Bytes(Play(args), Json.NowPlaying);
             case "set_paused":
                 paused = active && args.GetProperty("paused").GetBoolean();
+                // (Play on an output that failed starts the track there anew, as the core's does.)
+                if (!paused)
+                {
+                    outputError = null;
+                }
                 return Null;
+            case "expand_paths":
+                return JsonSerializer.SerializeToUtf8Bytes(Expand(args.GetProperty("paths")), Json.ListExpandedFile);
             case "seek":
                 position = Math.Clamp(args.GetProperty("seconds").GetDouble(), 0, Current.Duration);
                 return Null;
@@ -282,6 +341,7 @@ public sealed class FakeBackend : IBackend
         Duration = active || finished ? Current.Duration : 0,
         Paused = paused,
         Finished = finished,
+        Error = outputError,
         PeakDb = Running ? -3.2 : null,
         QueueIndex = active || finished ? index : null,
         NowRev = nowRev,
@@ -365,10 +425,29 @@ public sealed class FakeBackend : IBackend
         index = at;
         active = true;
         finished = false;
+        outputError = null;
+        Plays++;
         paused = args.TryGetProperty("paused", out var p) && p.GetBoolean();
         position = args.TryGetProperty("startAt", out var s) && s.ValueKind == JsonValueKind.Number ? s.GetDouble() : 0;
         nowRev++;
         return NowOf(Current);
+    }
+
+    private List<ExpandedFile> Expand(JsonElement paths)
+    {
+        var files = new List<ExpandedFile>();
+        foreach (string path in paths.EnumerateArray().Select(p => p.GetString() ?? ""))
+        {
+            if (Expansions.TryGetValue(path, out var expanded))
+            {
+                files.AddRange(expanded);
+            }
+            else if (Format.IsAudioPath(path))
+            {
+                files.Add(new ExpandedFile { Path = path });
+            }
+        }
+        return files;
     }
 
     private DspResult SetDsp(JsonElement args)

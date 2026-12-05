@@ -2,9 +2,17 @@ using System.Runtime.InteropServices;
 
 namespace BitSpring.Core;
 
-/// <summary>The two Windows apps there are: what decides the folders the core gets.</summary>
+/// <summary>Whose folders the core gets: the two Windows apps there are, or the native app's own while it is being built.</summary>
 public enum AppBuild
 {
+    /// <summary>
+    /// The native app in development: identifier <c>app.bitspring.dev</c>, folders of its own
+    /// under the same known folders. It never writes into a Tauri app's data, which the Tauri
+    /// app installed on the same machine reads (and an older Tauri build may not read what a
+    /// newer core wrote). The default until the native app replaces the Tauri one (stage 8).
+    /// </summary>
+    Development,
+
     /// <summary>The website's installer: unpackaged, identifier <c>dev.local.hifi</c>.</summary>
     Website,
 
@@ -14,9 +22,10 @@ public enum AppBuild
 
 /// <summary>
 /// Where the core keeps its files: the five folders Tauri gave the command layer
-/// (<c>app.path()</c> in apps/desktop/src-tauri/src). They must be the very folders the Tauri app
-/// used, or users lose their library, playlists and settings when the native app replaces it
-/// (crates/windows/README.md, Folders, has how Tauri found them).
+/// (<c>app.path()</c> in apps/desktop/src-tauri/src). The released app's must be the very folders
+/// the Tauri app used, or users lose their library, playlists and settings when the native app
+/// replaces it (crates/windows/README.md, Folders, has how Tauri found them); until then the
+/// native app keeps to folders of its own (<see cref="AppBuild.Development"/>).
 /// </summary>
 /// <param name="Data">Settings, the library index, playlists, favourites, crash reports (Tauri's <c>app_data_dir</c>).</param>
 /// <param name="Cache">Covers and other copies that can be made again (<c>app_cache_dir</c>).</param>
@@ -31,18 +40,23 @@ public sealed record CoreFolders(string Data, string Cache, string LocalData, st
     /// <summary>The Store app's identifier (tauri.msstore.conf.json).</summary>
     public const string StoreIdentifier = "app.bitspring.player";
 
-    /// <summary>The identifier the Tauri app of <paramref name="build"/> had, which names its folders.</summary>
+    /// <summary>The native app's own while in development: no Tauri app has it.</summary>
+    public const string DevelopmentIdentifier = "app.bitspring.dev";
+
+    /// <summary>The identifier that names <paramref name="build"/>'s folders (the Tauri app's, for its two builds).</summary>
     public static string IdentifierOf(AppBuild build) => build switch
     {
+        AppBuild.Development => DevelopmentIdentifier,
         AppBuild.Website => WebsiteIdentifier,
         AppBuild.Store => StoreIdentifier,
         _ => throw new ArgumentOutOfRangeException(nameof(build)),
     };
 
     /// <summary>
-    /// The folders the Tauri app of <paramref name="build"/> had on this machine, for this user.
-    /// Both builds pass the plain paths: the Store's MSIX, packaged and with the Tauri app's
-    /// package identity, finds its files where Windows redirected them, as the Tauri app did.
+    /// The folders of <paramref name="build"/> on this machine, for this user: for the website
+    /// and the Store, those the Tauri app had. Every build passes the plain paths: the Store's
+    /// MSIX, packaged and with the Tauri app's package identity, finds its files where Windows
+    /// redirected them, as the Tauri app did.
     /// </summary>
     public static CoreFolders Standard(AppBuild build)
     {

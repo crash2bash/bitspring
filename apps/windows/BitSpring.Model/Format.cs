@@ -6,6 +6,17 @@ namespace BitSpring.Model;
 /// <summary>Wording helpers that need no language: api.ts's clock(), filePath(), dsdName()... (the Apple app's Format.swift).</summary>
 public static partial class Format
 {
+    /// <summary>The audio files the player opens, by extension (api.ts's AUDIO_EXTENSIONS, the core's own list): what the file picker offers.</summary>
+    public static readonly IReadOnlyList<string> AudioExtensions =
+        ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso"];
+
+    /// <summary>The path names an audio file, by its extension (api.ts's isAudioPath).</summary>
+    public static bool IsAudioPath(string path)
+    {
+        int dot = path.LastIndexOf('.');
+        return dot >= 0 && AudioExtensions.Contains(path[(dot + 1)..].ToLowerInvariant());
+    }
+
     /// <summary>"4:11"</summary>
     public static string Clock(double secs)
     {
@@ -188,7 +199,7 @@ public static class Words
 
         /// <summary>A player error in the UI language: "Couldn't play “Hurt”: …" (err.play, err.devices).</summary>
         public string ErrorLine(UiError error) =>
-            s.T(error.Key, ("name", error.Name), ("error", s.ErrorText(error.Cause)));
+            s.T(error.Key, ("name", error.Name), ("error", error.Cause is { } cause ? s.ErrorText(cause) : null));
 
         /// <summary>A long stretch of music, in whole minutes: "24 min", "1 h 12 min" (api.ts's longDuration).</summary>
         public string LongDuration(double secs)

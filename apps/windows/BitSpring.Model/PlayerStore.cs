@@ -9,10 +9,11 @@ namespace BitSpring.Model;
 
 /// <summary>
 /// An error the player shows (in the signal card, where the web UI shows <c>error</c>): which
-/// message (<see cref="Key"/>, an <c>err.*</c> key), the track it is about and the core's reason.
-/// Worded by <see cref="Words.ErrorLine"/>, in whatever language is on then.
+/// message (<see cref="Key"/>, an <c>err.*</c> key), the track it is about and the core's reason
+/// (none for a message that needs none, <c>err.noAudio</c>). Worded by
+/// <see cref="Words.ErrorLine"/>, in whatever language is on then.
 /// </summary>
-public sealed record UiError(string Key, string? Name, EngineError Cause);
+public sealed record UiError(string Key, string? Name, EngineError? Cause);
 
 /// <summary>
 /// The player's brain, as the web UI's page has it (apps/desktop/src/routes/+page.svelte) and the
@@ -20,7 +21,10 @@ public sealed record UiError(string Key, string? Name, EngineError Cause);
 /// status polled from the core and the track it plays, and what the Now Playing screen and the
 /// title bar show of them, ready to bind. The queue is the UI's: it hands the core the paths
 /// (<c>set_queue</c>) and plays one by index (<c>play_file</c>); the core goes on to the next by
-/// itself and the player catches up (<c>nowRev</c>, <c>queueIndex</c>).
+/// itself and the player catches up (<c>nowRev</c>, <c>queueIndex</c>). Given a
+/// <see cref="ResumeStore"/>, it keeps where listening is as it goes, and at the next start shows
+/// the queue again waiting there, paused, with nothing opened until Play (the Android app's
+/// resume: Resume.cs).
 /// </summary>
 /// <remarks>
 /// Used on the UI thread, and every change it makes happens there (the dispatcher it is given
@@ -37,15 +41,30 @@ public sealed partial class PlayerStore : ObservableObject
     /// <summary>How often at rest.</summary>
     public static readonly TimeSpan PollIdle = TimeSpan.FromSeconds(2);
 
+    /// <summary>How often the place is kept while music plays (the app can be ended without a word).</summary>
+    public static readonly TimeSpan KeepEvery = TimeSpan.FromSeconds(10);
+
     private readonly PlayerApi api;
     private readonly UiSettings settings;
     private readonly IUiDispatcher ui;
+    private readonly ResumeStore? resume;
     private readonly bool ready;
 
     private QueueState q = QueueState.Empty;
+    /// <summary>Bumped on every change of the queue: what the place was last kept for.</summary>
+    private int queueVersion;
     /// <summary>What to call queue entries whose file names don't say it, and their lengths, by path.</summary>
-    private readonly Dictionary<string, string> labels = [];
+    private readonly Dictionary<string, SavedLabel> labels = [];
     private readonly Dictionary<string, double> durations = [];
+
+    /// <summary>The queue's entry waits to resume here, nothing loaded in the core (see <see cref="Waiting"/>); null: not waiting.</summary>
+    private Waiting? waiting;
+    /// <summary>The queue played to its end (finished, or its output let go after that): a later start begins it again.</summary>
+    private bool ended;
+    /// <summary>The start's look at the place kept is over: from now on the place is kept as it changes.</summary>
+    private bool keeping;
+    private KeepKey? kept;
+    private CancellationTokenSource? keepTimer;
     /// <summary>When <see cref="Status"/> was read (a <see cref="Stopwatch"/> timestamp): the position runs on from there while playing.</summary>
     private long statusAt = Stopwatch.GetTimestamp();
     /// <summary>The core's nowRev shown; when it moves, the queue went on by itself.</summary>
@@ -83,14 +102,16 @@ public sealed partial class PlayerStore : ObservableObject
     /// <summary>
     /// The player over <paramref name="api"/>, with the UI's <paramref name="settings"/> (shuffle,
     /// repeat, the output and its processing stay as they were left, from launch to launch), in
-    /// the language of <paramref name="strings"/>, its changes made on <paramref name="ui"/>.
-    /// Nothing is asked of the core until <see cref="LoadAsync"/>.
+    /// the language of <paramref name="strings"/>, its changes made on <paramref name="ui"/>;
+    /// where listening is kept in <paramref name="resume"/> (none: not kept, the stand-in's
+    /// design work). Nothing is asked of the core until <see cref="LoadAsync"/>.
     /// </summary>
-    public PlayerStore(PlayerApi api, UiSettings settings, Strings strings, IUiDispatcher ui)
+    public PlayerStore(PlayerApi api, UiSettings settings, Strings strings, IUiDispatcher ui, ResumeStore? resume = null)
     {
         this.api = api;
         this.settings = settings;
         this.ui = ui;
+        this.resume = resume;
         Marks = new MarksStore(api, ui);
         Marks.Changed += Refresh;
         Status = new Status();
@@ -172,6 +193,14 @@ public sealed partial class PlayerStore : ObservableObject
     public partial bool HasLyrics { get; private set; }
 
     // MARK: What the screens show, worked out from the above
+
+    /// <summary>
+    /// The track on show: what the core has loaded (<see cref="Now"/>), else the queue's entry
+    /// waiting to resume, as the queue knows it (its name, the album and cover kept with it, no
+    /// signal: the readout goes by <see cref="Now"/> and sees nothing playing). Null: nothing.
+    /// </summary>
+    [ObservableProperty]
+    public partial NowPlaying? Shown { get; private set; }
 
     /// <summary>Bit-perfect, processed, or nothing playing: the colour of the play key, the current row, the output's dot.</summary>
     [ObservableProperty]
@@ -278,9 +307,13 @@ public sealed partial class PlayerStore : ObservableObject
     /// <summary>DoP is switched on for the picked output.</summary>
     public bool Dop => dopDevices.Contains(SelectedKey);
 
-    /// <summary>The position now, between two polls: for a seek bar drawn every frame.</summary>
+    /// <summary>The position now, between two polls: for a seek bar drawn every frame. Waiting to resume, the place.</summary>
     public double PositionNow()
     {
+        if (waiting is { } w)
+        {
+            return w.Position;
+        }
         double p = Status.Position;
         if (Status.Active && !Status.Paused)
         {
@@ -289,8 +322,8 @@ public sealed partial class PlayerStore : ObservableObject
         return Math.Clamp(p, 0, Math.Max(Status.Duration, 0));
     }
 
-    /// <summary>What to call a queue entry: its title once seen, else its file's name without the track number.</summary>
-    public string Label(string path) => labels.GetValueOrDefault(path) ?? Format.TrackName(path);
+    /// <summary>What to call a queue entry: its title once seen (or its CUE sheet's), else its file's name without the track number.</summary>
+    public string Label(string path) => labels.GetValueOrDefault(path)?.Title ?? Format.TrackName(path);
 
     /// <summary>The uid of a network player (UPnP or Chromecast), which may take a moment to be found.</summary>
     public static bool IsNetworkUid(string uid) =>
@@ -307,6 +340,8 @@ public sealed partial class PlayerStore : ObservableObject
     partial void OnDevicesChanged(IReadOnlyList<Device> value) => Refresh();
     partial void OnSelectedChanged(string value) => Refresh();
     partial void OnEqStateChanged(EqState? value) => Refresh();
+    partial void OnLoadingChanged(bool value) => KeepIfChanged();
+    partial void OnPlayingChanged(bool value) => KeepWhilePlaying(value);
 
     private void Refresh()
     {
@@ -316,21 +351,24 @@ public sealed partial class PlayerStore : ObservableObject
         }
         var s = Strings;
         var live = Status.HasLiveSignal ? Now : null;
+        var shown = Now ?? WaitingTrack();
+        Shown = shown;
         Device = Devices.FirstOrDefault(d => d.Uid == Selected) ?? Devices.FirstOrDefault(d => d.IsDefault) ?? Devices.FirstOrDefault();
         DeviceName = live?.DeviceName ?? Device?.Name ?? "";
         SignalState = Signals.StateOf(Now, Status);
         Playing = Status.HasLiveSignal && !Status.Paused;
         CanNext = q.Index < q.Paths.Count - 1 || (Repeat == RepeatMode.All && q.Paths.Count > 0);
-        CanMark = MarksStore.Markable(Now?.Path);
-        IsFavorite = CanMark && Marks.IsFavorite(Now!.Path);
-        Title = Now?.Title ?? s.T("np.idle");
-        Artist = Now?.Artist;
-        AlbumLine = Now is null || s.List(Now.Album, Now.Year) is not { Length: > 0 } album ? null : album;
-        Cover = Now?.Cover;
-        Duration = Status.Active ? Status.Duration : Now?.Duration ?? 0;
-        Position = Math.Clamp(Status.Position, 0, Math.Max(Duration, 0));
-        PositionText = Now is null ? "–:––" : Format.Clock(Position);
-        DurationText = Now is null ? "–:––" : Format.Clock(Duration);
+        // (The track waiting to resume can carry the heart too: marks go by the file.)
+        CanMark = MarksStore.Markable(shown?.Path);
+        IsFavorite = CanMark && Marks.IsFavorite(shown!.Path);
+        Title = shown?.Title ?? s.T("np.idle");
+        Artist = shown?.Artist;
+        AlbumLine = shown is null || s.List(shown.Album, shown.Year) is not { Length: > 0 } album ? null : album;
+        Cover = shown?.Cover;
+        Duration = Status.Active ? Status.Duration : shown?.Duration ?? 0;
+        Position = Math.Clamp(waiting?.Position ?? Status.Position, 0, Math.Max(Duration, 0));
+        PositionText = shown is null ? "–:––" : Format.Clock(Position);
+        DurationText = shown is null ? "–:––" : Format.Clock(Duration);
         Readout = Readout.Of(Now, Status, DeviceName, s, Error is { } e ? s.ErrorLine(e) : null);
         Dsp = DspOf(SelectedKey);
         EqName = EqState?.PresetName(SelectedKey);
@@ -341,6 +379,44 @@ public sealed partial class PlayerStore : ObservableObject
         OutputDot = SignalState != SignalState.None ? SignalState
             : Device?.BitPerfectCapable != false ? SignalState.BitPerfect : SignalState.Processed;
         RefreshQueueRows();
+        KeepIfChanged();
+    }
+
+    /// <summary>The stand-in for the entry waiting to resume (see <see cref="Shown"/>); null when nothing waits.</summary>
+    private NowPlaying? WaitingTrack()
+    {
+        if (waiting is not { } w || q.Index < 0 || q.Index >= q.Paths.Count)
+        {
+            return null;
+        }
+        string path = q.Paths[q.Index];
+        return new NowPlaying
+        {
+            Path = path,
+            Title = Label(path),
+            Artist = labels.GetValueOrDefault(path)?.Artist,
+            Album = w.Album,
+            Cover = w.Cover,
+            Duration = w.Duration > 0 ? w.Duration : durations.GetValueOrDefault(path),
+            Signal = new Signal(),
+            Rev = -1,
+        };
+    }
+
+    private void SetWaiting(Waiting? next)
+    {
+        if (next == waiting)
+        {
+            return;
+        }
+        string? before = WaitingTrack()?.Path;
+        waiting = next;
+        Refresh();
+        // The track waiting to resume has its lyrics key as it would playing.
+        if (Now is null && WaitingTrack() is { } track && track.Path != before)
+        {
+            _ = CheckLyricsAsync(track);
+        }
     }
 
     private void RefreshQueueRows()
@@ -383,16 +459,6 @@ public sealed partial class PlayerStore : ObservableObject
     /// <summary>The queue to start with, from wherever the app got it (the stand-in's sample).</summary>
     public void AdoptQueue(IReadOnlyList<string> paths, int index) => SetQueue(QueueState.Empty.Replacing(paths) with { Index = index });
 
-    /// <summary>Names for queue entries whose file names don't say them (CUE tracks, streaming tracks).</summary>
-    public void RememberLabels(IEnumerable<KeyValuePair<string, string>> more)
-    {
-        foreach (var (path, label) in more)
-        {
-            labels[path] = label;
-        }
-        Refresh();
-    }
-
     /// <summary>The lengths of tracks the queue may hold (from the library, or the stand-in), for its rows and its total.</summary>
     public void RememberDurations(IEnumerable<KeyValuePair<string, double>> more)
     {
@@ -406,7 +472,8 @@ public sealed partial class PlayerStore : ObservableObject
     /// <summary>
     /// What the web page did once, at its start: the saved fades and crossfade, the queue and the
     /// play modes, the outputs and the picked one's processing, the marks and the EQ state, and
-    /// from then on the core's events. Completes when the first answers are in and the
+    /// from then on the core's events; and the place listening stopped at last time, waiting to
+    /// resume (nothing plays: Play starts it). Completes when the first answers are in and the
     /// processing is sent: from then on a track can be played.
     /// </summary>
     public async Task LoadAsync()
@@ -424,12 +491,57 @@ public sealed partial class PlayerStore : ObservableObject
         MirrorModes();
         events ??= api.Subscribe(e => ui.Post(() => OnEvent(e)));
         var marks = Marks.LoadAsync();
+        await ComeBackAsync();
         // The devices first, so the picked output and whose settings to send are known.
         await RefreshDevicesAsync();
         _ = LoadEqAsync();
         await ApplyDspAsync(DspOf(SelectedKey));
         await marks;
         await CatchUpQuietlyAsync();
+    }
+
+    /// <summary>
+    /// At the start: the place kept last time comes back as a queue waiting to resume, when the
+    /// core has nothing loaded and nothing was queued meanwhile, without the entries whose files
+    /// are gone. Nothing is opened: the track shows paused at its place until Play. From then on
+    /// the place is kept as it changes.
+    /// </summary>
+    private async Task ComeBackAsync()
+    {
+        if (resume is null)
+        {
+            return;
+        }
+        var store = resume;
+        var (saved, there) = await Task.Run(() =>
+        {
+            var place = store.Load();
+            return (place, place?.Paths.Distinct().ToDictionary(p => p, store.StillThere));
+        }).ConfigureAwait(false);
+        Status? engine;
+        try
+        {
+            engine = await api.StatusAsync().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            engine = null;
+        }
+        await ui.Resume();
+        // An app that queued something meanwhile, or a core that plays already: theirs wins.
+        bool untouched = q.Paths.Count == 0 && Now is null && !Loading;
+        if (saved is not null && there is not null && untouched && engine?.Active != true
+            && ResumeRules.DropGone(saved.Queue, new Waiting(saved.Position, saved.Duration, saved.Album, saved.Cover), p => there[p]) is { } back)
+        {
+            foreach (var (path, label) in saved.Labels)
+            {
+                labels[path] = label;
+            }
+            SetQueue(back.Queue);
+            SetWaiting(back.Waiting);
+        }
+        keeping = true;
+        KeepIfChanged();
     }
 
     private void OnEvent(CoreEvent e)
@@ -577,6 +689,10 @@ public sealed partial class PlayerStore : ObservableObject
         var s = await OnUi(api.StatusAsync());
         bool released = Status.Active && !s.Active && Now is not null && s.AdvanceError is null;
         statusAt = Stopwatch.GetTimestamp();
+        if (s.Finished)
+        {
+            ended = true;
+        }
         Status = s;
         // At the end of the queue the core lets the DAC go and its rate goes back to the
         // system's: the output key's rate follows.
@@ -600,7 +716,14 @@ public sealed partial class PlayerStore : ObservableObject
         // The queue stopped at a track it couldn't open: nothing is loaded (the core still names
         // the track before it), the player shows that track and why.
         ShowNow(s.AdvanceError is not null && !s.Active ? null : n);
-        if (s.QueueIndex is int i)
+        if (n is not null)
+        {
+            // A track the core started by itself: what it plays wins over a place waited at.
+            ended = s.Finished;
+            SetWaiting(null);
+        }
+        // (Waiting to resume with nothing loaded, the entry waited at stays the queue's.)
+        if (s.QueueIndex is int i && (n is not null || waiting is null))
         {
             SetIndex(i);
         }
@@ -617,9 +740,9 @@ public sealed partial class PlayerStore : ObservableObject
         // The track's own title from its tags, for its queue row from now on. (A file without a
         // title in its tags is named after its file by the core: left to the queue's own way of
         // naming it.)
-        if (next is not null && next.Title.Length > 0 && next.Title != Format.FileName(next.Path) && labels.GetValueOrDefault(next.Path) != next.Title)
+        if (next is not null && next.Title.Length > 0 && next.Title != Format.FileName(next.Path) && labels.GetValueOrDefault(next.Path)?.Title != next.Title)
         {
-            labels[next.Path] = next.Title;
+            labels[next.Path] = new SavedLabel { Title = next.Title, Artist = next.Artist };
             Refresh();
         }
         if (next?.Path != lyricsFor)
@@ -666,6 +789,7 @@ public sealed partial class PlayerStore : ObservableObject
             return;
         }
         string path = q.Paths[i];
+        int from = q.Index;
         Loading = true;
         try
         {
@@ -673,6 +797,8 @@ public sealed partial class PlayerStore : ObservableObject
             var n = await OnUi(api.PlayFileAsync(path, Selected, Exclusive, startAt, Dop, i, paused));
             ShowNow(n);
             knownRev = n.Rev;
+            ended = false;
+            waiting = null;
             // Where the new track starts, until the next poll says more: the position, the seek
             // bar and "previous" go by it in the meantime, not by the old track's.
             statusAt = Stopwatch.GetTimestamp();
@@ -683,7 +809,14 @@ public sealed partial class PlayerStore : ObservableObject
         catch (Exception e)
         {
             Error = new UiError("err.play", Label(path), PlayerApi.EngineErrorOf(e));
+            // Waiting to resume, the place stays; another entry that didn't start waits in its
+            // stead, from its start (as Play would try it next).
+            if (waiting is not null && i != from)
+            {
+                waiting = Waiting.Start;
+            }
             SetIndex(i);
+            Refresh();
         }
         Loading = false;
         // (The core's `player` event follows too; this shows the new state at once.)
@@ -708,14 +841,66 @@ public sealed partial class PlayerStore : ObservableObject
         await PlayIndexNowAsync(from);
     }
 
-    /// <summary>Appends to the queue; starts playing if nothing is.</summary>
+    /// <summary>Appends to the queue; starts playing if nothing is (waiting to resume, a track is there, paused: what is added waits behind it).</summary>
     public async Task EnqueueAsync(IReadOnlyList<string> paths)
     {
         int first = q.Paths.Count;
         SetQueue(q.Appending(paths));
-        if (!Status.Active || Status.Finished)
+        if (waiting is null && (!Status.Active || Status.Finished))
         {
             await PlayIndexNowAsync(first);
+        }
+    }
+
+    /// <summary>
+    /// Dropped or opened files and folders (or paths the app was started with) into the queue,
+    /// as the web page's <c>addPaths</c>: the core turns them into audio files (folders walked in
+    /// order, CUE sheets as their tracks, named as the sheet names them), which go to the end of
+    /// the queue; with nothing playing the first of them starts. <paramref name="play"/> false
+    /// (the command line at launch: the app never starts playing by itself): nothing starts, and
+    /// with nothing on show the first of them waits to be played, from its start.
+    /// </summary>
+    public async Task AddPathsAsync(IReadOnlyList<string> paths, bool play = true)
+    {
+        List<ExpandedFile> files;
+        try
+        {
+            files = await OnUi(api.ExpandPathsAsync(paths));
+        }
+        catch (Exception e)
+        {
+            Error = new UiError("err.addFiles", null, PlayerApi.EngineErrorOf(e));
+            return;
+        }
+        if (files.Count == 0)
+        {
+            Error = new UiError("err.noAudio", null, null);
+            return;
+        }
+        // (What was wrong with the last files added is past.)
+        if (Error?.Key is "err.noAudio" or "err.addFiles")
+        {
+            Error = null;
+        }
+        foreach (var f in files)
+        {
+            if (f.Title is { } title)
+            {
+                labels[f.Path] = new SavedLabel { Title = title, Artist = f.Artist };
+            }
+        }
+        List<string> added = [.. files.Select(f => f.Path)];
+        if (play)
+        {
+            await EnqueueAsync(added);
+            return;
+        }
+        int first = q.Paths.Count;
+        SetQueue(q.Appending(added));
+        if (waiting is null && Now is null)
+        {
+            SetQueue(q with { Index = first });
+            SetWaiting(Waiting.Start);
         }
     }
 
@@ -727,6 +912,15 @@ public sealed partial class PlayerStore : ObservableObject
             return;
         }
         var (rest, current) = q.Removing(index);
+        if (current && waiting is not null)
+        {
+            // The track waited at taken out: the next one waits in its place, from its start (the
+            // one before when it was the last; nothing is loaded to stop).
+            bool any = rest.Paths.Count > 0;
+            SetQueue(any ? rest with { Index = Math.Min(index, rest.Paths.Count - 1) } : rest);
+            SetWaiting(any ? Waiting.Start : null);
+            return;
+        }
         SetQueue(rest);
         if (current)
         {
@@ -738,19 +932,28 @@ public sealed partial class PlayerStore : ObservableObject
     /// <summary>The entries at <paramref name="from"/> dragged to before <paramref name="to"/>; what plays goes on playing.</summary>
     public void Move(IReadOnlyCollection<int> from, int to) => SetQueue(q.Moving(from, to));
 
-    /// <summary>Stops, and empties the queue.</summary>
+    /// <summary>Stops, and empties the queue (the place kept goes with it: that is what the listener means).</summary>
     [RelayCommand]
     public void ClearQueue()
     {
         Quietly(api.StopAsync());
+        waiting = null;
         SetQueue(QueueState.Empty.Replacing([]) with { Index = -1, NextPlace = 0 });
         ShowNow(null);
     }
 
-    /// <summary>Pause or play on; with nothing loaded, plays the queue's entry (or its first).</summary>
+    /// <summary>
+    /// Pause or play on; with nothing loaded, plays the queue's entry (or its first). Waiting to
+    /// resume, the track starts at the place, through the usual start.
+    /// </summary>
     [RelayCommand(AllowConcurrentExecutions = true)]
     public async Task TogglePauseAsync()
     {
+        if (waiting is { } w)
+        {
+            await PlayIndexNowAsync(q.Index, w.Position);
+            return;
+        }
         if (!Status.HasLiveSignal)
         {
             if (q.Paths.Count > 0)
@@ -778,11 +981,16 @@ public sealed partial class PlayerStore : ObservableObject
         }
     }
 
-    /// <summary>Back to the start of the track past its first 3 seconds, else the track before.</summary>
+    /// <summary>
+    /// Back to the start of the track past its first 3 seconds, else the track before. Waiting to
+    /// resume, the track before from its start (at the queue's first, the place goes back to its
+    /// start, still without a sound).
+    /// </summary>
     [RelayCommand(AllowConcurrentExecutions = true)]
     public async Task PreviousAsync()
     {
-        if (PositionNow() > 3 || (q.Index <= 0 && Repeat != RepeatMode.All))
+        bool rewind = waiting is null && PositionNow() > 3;
+        if (rewind || (q.Index <= 0 && Repeat != RepeatMode.All))
         {
             await SeekAsync(0);
         }
@@ -792,13 +1000,23 @@ public sealed partial class PlayerStore : ObservableObject
         }
     }
 
-    /// <summary>To <paramref name="seconds"/> into the track: shown at once, so the thumb doesn't jump back while the core catches up.</summary>
+    /// <summary>
+    /// To <paramref name="seconds"/> into the track: shown at once, so the thumb doesn't jump back
+    /// while the core catches up. Waiting to resume, the place moves, and no more: no sound.
+    /// </summary>
     [RelayCommand(AllowConcurrentExecutions = true)]
     public async Task SeekAsync(double seconds)
     {
+        if (waiting is { } w)
+        {
+            SetWaiting(w.Seek(seconds, Duration));
+            Keep();
+            return;
+        }
         statusAt = Stopwatch.GetTimestamp();
         Status = Status with { Position = seconds };
         await QuietlyAsync(api.SeekAsync(seconds));
+        Keep();
     }
 
     // MARK: Shuffle and repeat
@@ -840,7 +1058,7 @@ public sealed partial class PlayerStore : ObservableObject
 
     [RelayCommand(AllowConcurrentExecutions = true)]
     public Task ToggleFavoriteAsync() =>
-        Now is { } now && CanMark ? Marks.SetFavoriteAsync(now.Path, !IsFavorite) : Task.CompletedTask;
+        Shown is { } shown && CanMark ? Marks.SetFavoriteAsync(shown.Path, !IsFavorite) : Task.CompletedTask;
 
     // MARK: Outputs
 
@@ -852,7 +1070,13 @@ public sealed partial class PlayerStore : ObservableObject
     {
         try
         {
-            Devices = await OnUi(api.ListDevicesAsync(search ?? IsNetworkUid(Selected)));
+            var list = await OnUi(api.ListDevicesAsync(search ?? IsNetworkUid(Selected)));
+            // The open output panel asks every few seconds: its lists are made again only when
+            // the outputs did change (a list made again loses the pointer's hover).
+            if (!list.SequenceEqual(Devices))
+            {
+                Devices = list;
+            }
         }
         catch (Exception e)
         {
@@ -1041,7 +1265,7 @@ public sealed partial class PlayerStore : ObservableObject
                 break;
             // (The API's own: play and pause that say which, and stop.)
             case "resume":
-                if (!Status.Active)
+                if (waiting is not null || !Status.Active)
                 {
                     await TogglePauseAsync();
                 }
@@ -1073,7 +1297,7 @@ public sealed partial class PlayerStore : ObservableObject
                 PickRepeat(c.Mode ?? PlayOrder.NextRepeat(Repeat));
                 break;
             case "seek" when c.Secs is double secs:
-                await QuietlyAsync(api.SeekAsync(secs));
+                await SeekAsync(secs);
                 break;
             case "jump" when c.Index is int i:
                 await PlayIndexNowAsync(i);
@@ -1088,6 +1312,125 @@ public sealed partial class PlayerStore : ObservableObject
         PollNow();
     }
 
+    // MARK: The place listening is at, kept
+
+    /// <summary>What the place is kept again for when it changes: the queue or its entry, the track, playing / paused / finished, the place waited at, a track being started. Not the position, which moves at every poll.</summary>
+    private readonly record struct KeepKey(int Queue, Waiting? Waiting, long? Rev, bool Active, bool Paused, bool Finished, bool Loading);
+
+    private void KeepIfChanged()
+    {
+        if (!keeping)
+        {
+            return;
+        }
+        var key = new KeepKey(queueVersion, waiting, Now?.Rev, Status.Active, Status.Paused, Status.Finished, Loading);
+        if (key == kept)
+        {
+            return;
+        }
+        kept = key;
+        Keep();
+    }
+
+    /// <summary>Keeps the place as it stands. Not while a track starts: the status is then not the queue's track's.</summary>
+    private void Keep()
+    {
+        if (!keeping || Loading || resume is null)
+        {
+            return;
+        }
+        resume.Save(PlaceNow());
+    }
+
+    /// <summary>
+    /// The app is closing: the place as it stands, on disk before the core lets go of the DAC.
+    /// Completes when it is written.
+    /// </summary>
+    public Task KeepNowAsync()
+    {
+        if (!keeping || resume is null)
+        {
+            return Task.CompletedTask;
+        }
+        resume.Save(PlaceNow());
+        return resume.FlushAsync();
+    }
+
+    /// <summary>While music plays, the place is kept every ten seconds too (the position moves on without a change of state).</summary>
+    private void KeepWhilePlaying(bool on)
+    {
+        keepTimer?.Cancel();
+        keepTimer = null;
+        if (on && resume is not null)
+        {
+            keepTimer = new CancellationTokenSource();
+            _ = KeepEveryAsync(keepTimer.Token);
+        }
+    }
+
+    private async Task KeepEveryAsync(CancellationToken token)
+    {
+        while (true)
+        {
+            try
+            {
+                await Task.Delay(KeepEvery, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            await ui.Resume();
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+            // Out of sight nothing is polled: the status is as old as the last look.
+            if (!visible)
+            {
+                await CatchUpQuietlyAsync();
+            }
+            Keep();
+        }
+    }
+
+    /// <summary>The place as it stands now (<see cref="ResumeRules.SpotToKeep"/>), with what the queue calls its entries.</summary>
+    private SavedPlace? PlaceNow()
+    {
+        var n = Now;
+        bool loaded = n is not null && Status.Active && !Status.Finished && !Loading;
+        double length = Status.Duration > 0 ? Status.Duration : n?.Duration ?? 0;
+        if (ResumeRules.SpotToKeep(q, waiting, loaded, ended, PositionNow(), length) is not { } spot)
+        {
+            return null;
+        }
+        string path = q.Paths[spot.Index];
+        var w = spot.Index == q.Index ? waiting : null;
+        var track = n is not null && n.Path == path && spot.Index == q.Index ? n : null;
+        var words = new Dictionary<string, SavedLabel>();
+        foreach (string p in q.Paths)
+        {
+            if (labels.TryGetValue(p, out var label))
+            {
+                words[p] = label;
+            }
+        }
+        return new SavedPlace
+        {
+            Paths = q.Paths,
+            Straight = q.Straight,
+            NextPlace = q.NextPlace,
+            Index = spot.Index,
+            Position = spot.Position,
+            Duration = spot.Duration,
+            SavedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            Labels = words,
+            Album = track?.Album ?? w?.Album,
+            // (Embedded art is the file's own, read again from it; an address is kept.)
+            Cover = (track?.Cover ?? w?.Cover) is { } cover && !cover.StartsWith("data:", StringComparison.Ordinal) ? cover : null,
+        };
+    }
+
     // MARK: The queue, mirrored to the core
 
     private void SetQueue(QueueState next)
@@ -1097,6 +1440,7 @@ public sealed partial class PlayerStore : ObservableObject
             return;
         }
         q = next;
+        queueVersion++;
         Queue = q.Paths;
         Index = q.Index;
         MirrorQueue();
