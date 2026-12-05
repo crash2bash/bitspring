@@ -266,7 +266,7 @@ impl NetPlayer {
 
     /// Line up `track` to follow: as on a DAC, plus it must fit the stream's bit depth.
     pub fn queue_next(&self, track: Arc<Track>) -> bool {
-        if track.bits_per_sample.unwrap_or(24) > self.inner.format.bits as u32 {
+        if track.significant_bits().unwrap_or(24) > self.inner.format.bits as u32 {
             return false;
         }
         self.inner.playback.queue_next(track)

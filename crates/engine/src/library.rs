@@ -11,7 +11,9 @@ use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use symphonia::core::codecs::audio::{AudioCodecId, AudioCodecParameters};
 use symphonia::core::codecs::audio::well_known::{
-    CODEC_ID_AAC, CODEC_ID_ALAC, CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3, CODEC_ID_OPUS, CODEC_ID_VORBIS,
+    CODEC_ID_AAC, CODEC_ID_ALAC, CODEC_ID_MP1, CODEC_ID_MP2, CODEC_ID_MP3, CODEC_ID_OPUS, CODEC_ID_PCM_F32BE,
+    CODEC_ID_PCM_F32BE_PLANAR, CODEC_ID_PCM_F32LE, CODEC_ID_PCM_F32LE_PLANAR, CODEC_ID_PCM_F64BE,
+    CODEC_ID_PCM_F64BE_PLANAR, CODEC_ID_PCM_F64LE, CODEC_ID_PCM_F64LE_PLANAR, CODEC_ID_VORBIS,
 };
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
@@ -200,8 +202,23 @@ fn scan_dsd(path: &Path, size: u64, mtime: u64) -> Result<(TrackInfo, Option<Cov
 pub(crate) fn source_bit_depth(audio: &AudioCodecParameters) -> Option<u32> {
     match (audio.bits_per_sample, audio.codec) {
         (None, CODEC_ID_ALAC) => alac_bit_depth(audio.extra_data.as_deref()?),
+        // A plain float WAV states no width: its samples' own.
+        (None, c) if F32_CODECS.contains(&c) => Some(32),
+        (None, c) if F64_CODECS.contains(&c) => Some(64),
         (bits, _) => bits,
     }
+}
+
+const F32_CODECS: [AudioCodecId; 4] = [CODEC_ID_PCM_F32LE, CODEC_ID_PCM_F32BE, CODEC_ID_PCM_F32LE_PLANAR, CODEC_ID_PCM_F32BE_PLANAR];
+const F64_CODECS: [AudioCodecId; 4] = [CODEC_ID_PCM_F64LE, CODEC_ID_PCM_F64BE, CODEC_ID_PCM_F64LE_PLANAR, CODEC_ID_PCM_F64BE_PLANAR];
+
+/// The source's samples are floating point (float WAV, AIFF, CAF), not integers.
+pub(crate) fn source_is_float(audio: &AudioCodecParameters) -> bool {
+    use symphonia::core::audio::sample::SampleFormat;
+    !codec_is_lossy(audio.codec)
+        && (F32_CODECS.contains(&audio.codec)
+            || F64_CODECS.contains(&audio.codec)
+            || matches!(audio.sample_format, Some(SampleFormat::F32 | SampleFormat::F64)))
 }
 
 /// Bit depth from an ALAC magic cookie (Apple's ALACSpecificConfig: frameLength u32,

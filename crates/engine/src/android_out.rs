@@ -1192,7 +1192,7 @@ fn play_direct(
     } else if plan.processing {
         32
     } else {
-        track.bits_per_sample.unwrap_or(24)
+        track.significant_bits().unwrap_or(24)
     };
     let want = Want { rate, source_bits, dop: plan.dop };
     let refusal = |e: UsbAudioError| match start_refusal(&e, name, want) {

@@ -131,7 +131,12 @@ pub struct SignalPath {
     /// The source is folded down to fewer speakers on the way.
     pub downmix: Option<Downmix>,
     pub source_rate: u32,
+    /// The source's bit depth as stored (32 for a float file too).
     pub source_bits: Option<u32>,
+    /// PCM with more significant bits than the f32 samples carry (24): the lowest are cut. See
+    /// [`Track::significant_bits`]; like `bit_perfect`, it can settle after the start
+    /// ([`now`](Self::now) has it as it is).
+    pub source_truncated: bool,
     pub device_rate: f64,
     pub physical: Option<StreamFormat>,
     /// We write integers straight to the device (no float→int step in the OS).
@@ -183,18 +188,27 @@ impl SignalPath {
     /// The path for `track` joining on after the current one (same device setup, same
     /// processing — see `Playback::queue_next`): only what depends on the source changes.
     pub fn for_next(&self, track: &Track) -> SignalPath {
-        let bits_ok = match (self.physical, track.bits_per_sample) {
-            (Some(p), Some(b)) => (p.float || p.bits >= b) && self.out_bits >= b && b <= 24,
-            _ => false,
-        };
+        let (bit_perfect, source_truncated) = self.now(track);
         SignalPath {
             source_bits: track.bits_per_sample,
+            source_truncated,
             source_lossy: track.lossy,
             dsd: track.dsd,
             level: self.level_of(track),
-            bit_perfect: if track.is_dop() { self.bit_perfect } else { self.pcm_clean && bits_ok },
+            bit_perfect,
             ..self.clone()
         }
+    }
+
+    /// `bit_perfect` and `source_truncated` for `track` on this path as decoding has found it
+    /// so far: a 32-bit file's significant bits can settle after the start (see
+    /// [`Track::significant_bits`]). For the track this path was made for, or one following.
+    pub fn now(&self, track: &Track) -> (bool, bool) {
+        if track.is_dop() {
+            return (self.bit_perfect, false);
+        }
+        let (fits, truncated) = fits_bits(track, self.physical, self.out_bits);
+        (self.pcm_clean && fits, truncated)
     }
 
     /// The level `track` plays at on this path, when this playback applies levels: as it is
@@ -460,6 +474,17 @@ fn start_helper() -> Option<Helper> {
     started.map_err(|e| log::warn!("render helper: not started ({e}); the render thread does it all")).ok()
 }
 
+/// Whether `track`'s samples reach the device as they are (going by their significant bits),
+/// and whether they lose bits on the way in (PCM beyond the 24 bits f32 holds exactly).
+fn fits_bits(track: &Track, physical: Option<StreamFormat>, out_bits: u32) -> (bool, bool) {
+    let bits = track.significant_bits();
+    let fits = match (physical, bits) {
+        (Some(p), Some(b)) => (p.float || p.bits >= b) && out_bits >= b && b <= 24,
+        _ => false,
+    };
+    (fits, track.dsd.is_none() && bits.is_some_and(|b| b > 24))
+}
+
 /// Fill in the signal path from what the backend actually got from the device.
 pub(crate) fn signal_path(
     track: &Track,
@@ -481,11 +506,7 @@ pub(crate) fn signal_path(
         && exclusive
         && transport.can_be_bit_perfect()
         && plan.route.is_direct();
-    // (Up to 24 bits: f32 holds those exactly.)
-    let bits_ok = match (physical, track.bits_per_sample) {
-        (Some(p), Some(b)) => (p.float || p.bits >= b) && out.bits() >= b && b <= 24,
-        _ => false,
-    };
+    let (bits_ok, source_truncated) = fits_bits(track, physical, out.bits());
     let mut path = SignalPath {
         layout: crate::channels::name(&track.layout),
         downmix: plan.route.folds().then(|| Downmix {
@@ -494,6 +515,7 @@ pub(crate) fn signal_path(
         }),
         source_rate: track.sample_rate,
         source_bits: track.bits_per_sample,
+        source_truncated,
         device_rate,
         physical,
         integer_mode: out != OutFormat::F32,
@@ -5174,6 +5196,72 @@ mod tests {
             let encoded = Playback::new(pcm, &opts, &plan, 176_400.0).unwrap();
             assert!(encoded.volume().is_none());
             assert!(!encoded.start_at_volume(0.25));
+        }
+    }
+
+    /// Bit-perfect and "cut to 24" go by the bits a source's samples carry, not its width.
+    mod source_bits {
+        use super::*;
+
+        fn track(bits: u32, float: bool) -> Track {
+            let mut t = Track::from_samples(48_000, 2, Some(bits), &[0.25; 9_600], Default::default());
+            t.float = float;
+            t
+        }
+
+        /// The path of a plain playback on a 24-bit DAC.
+        fn on_24_bits(t: &Track) -> SignalPath {
+            let plan = plan(t, &PlayOptions::default(), &[RateRange::exact(48_000.0)], "DAC", true, &crate::channels::default_layout(2)).unwrap();
+            let physical = StreamFormat { sample_rate: 48_000.0, bits: 24, float: false, channels: 2, non_mixable: true };
+            signal_path(t, &PlayOptions::default(), &plan, 48_000.0, Some(physical), OutFormat::I24Packed, true, Transport::Usb)
+        }
+
+        #[test]
+        fn a_float_file_is_not_cut() {
+            let p = on_24_bits(&track(32, true));
+            assert_eq!((p.source_bits, p.bit_perfect, p.source_truncated), (Some(32), true, false));
+            // 64-bit float is more than f32 holds.
+            let p = on_24_bits(&track(64, true));
+            assert_eq!((p.bit_perfect, p.source_truncated), (false, true));
+        }
+
+        #[test]
+        fn a_32_bit_integer_file_is_cut_unless_padded() {
+            let full = track(32, false);
+            full.note_int32([&[0x1234_5678, -0x0765_4321][..]]);
+            let p = on_24_bits(&full);
+            assert_eq!((p.source_bits, p.bit_perfect, p.source_truncated), (Some(32), false, true));
+            let padded = track(32, false);
+            padded.note_int32([&vec![0x0012_3400; crate::decode::PADDED_AFTER][..]]);
+            let p = on_24_bits(&padded);
+            assert_eq!((p.source_bits, p.bit_perfect, p.source_truncated), (Some(32), true, false));
+        }
+
+        #[test]
+        fn narrower_files_are_as_before() {
+            for bits in [16, 24] {
+                let p = on_24_bits(&track(bits, false));
+                assert_eq!((p.source_bits, p.bit_perfect, p.source_truncated), (Some(bits), true, false));
+            }
+        }
+
+        /// The path is made at the start, while the file's first samples may still be silence:
+        /// it says cut, and `now` follows once the music shows the padding.
+        #[test]
+        fn a_padded_file_settles_after_the_start() {
+            let t = track(32, false);
+            t.note_int32([&[0; 20_000][..]]);
+            let p = on_24_bits(&t);
+            assert_eq!((p.bit_perfect, p.source_truncated), (false, true));
+            t.note_int32([&vec![0x0012_3400; crate::decode::PADDED_AFTER][..]]);
+            assert_eq!(p.now(&t), (true, false));
+            let next = p.for_next(&t);
+            assert_eq!((next.bit_perfect, next.source_truncated), (true, false));
+            // A path that processes stays processed.
+            let pl = Plan { target: 48_000.0, start_frame: 0, lossy: None, resampled: false, processing: true, dop: false, encode: None, route: stereo_route() };
+            let physical = StreamFormat { sample_rate: 48_000.0, bits: 24, float: false, channels: 2, non_mixable: true };
+            let processed = signal_path(&t, &PlayOptions::default(), &pl, 48_000.0, Some(physical), OutFormat::I24Packed, true, Transport::Usb);
+            assert_eq!(processed.now(&t), (false, false));
         }
     }
 

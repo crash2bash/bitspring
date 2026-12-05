@@ -323,7 +323,12 @@ impl From<&Output> for DeviceDto {
 #[serde(rename_all = "camelCase")]
 struct SignalDto {
     source_rate: u32,
+    /// As stored (32 for a float file too).
     source_bits: Option<u32>,
+    /// PCM with more significant bits than the engine's 24 carry: the lowest are cut. A 32-bit
+    /// float file, or 24-bit audio padded out to 32, is not (see `Track::significant_bits`).
+    /// Can settle after the start: the status has it as it is now.
+    source_truncated: bool,
     device_rate: f64,
     dac_bits: Option<u32>,
     dac_float: bool,
@@ -390,6 +395,7 @@ impl From<&SignalPath> for SignalDto {
         Self {
             source_rate: p.source_rate,
             source_bits: p.source_bits,
+            source_truncated: p.source_truncated,
             device_rate: p.device_rate,
             dac_bits: p.physical.map(|f| f.bits),
             dac_float: p.physical.is_some_and(|f| f.float),
@@ -488,6 +494,12 @@ struct StatusDto {
     /// moment after the start: the readout shows this rather than the signal path's copy.
     /// The player's software volume is not part of it.
     level: Option<LevelDto>,
+    /// `signal.bit_perfect` and `signal.source_truncated` as they are now: what a 32-bit file's
+    /// samples carry is known only once some are decoded, which can be a moment after the
+    /// start (see `Track::significant_bits`). None when nothing plays, or the track heard isn't
+    /// `now_playing`'s yet; then the signal's own count.
+    bit_perfect: Option<bool>,
+    source_truncated: Option<bool>,
 }
 
 /// A track's gain as the readout shows it (see `SignalDto`'s `level_*`).
@@ -1360,6 +1372,8 @@ impl StatusDto {
             crossfading: false,
             volume_db: None,
             level: None,
+            bit_perfect: None,
+            source_truncated: None,
         }
     }
 }
@@ -1379,16 +1393,22 @@ fn status(state: State<'_, AppState>) -> StatusDto {
         // was finished is being replaced).
         let last = state.last_status.lock().unwrap().clone();
         return match last {
-            Some(s) => StatusDto { buffering: true, finished: false, queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step, ..s },
+            // (Not its signal: that may be the track before's.)
+            Some(s) => StatusDto { buffering: true, finished: false, queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step, bit_perfect: None, source_truncated: None, ..s },
             None => StatusDto { buffering: true, ..StatusDto::idle(queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step) },
         };
     };
-    let s = match player.as_ref() {
+    let mut heard = None;
+    let mut s = match player.as_ref() {
         Some(p) => {
             // (First: on Android it pauses a player whose DAC was pulled out.)
             let output_error = p.output_error();
             let failed = output_error.is_some();
             let error = p.source_error().map(UserError::other).or(output_error);
+            let track = p.heard();
+            let (bit_perfect, source_truncated) = p.path.now(&track);
+            let level = p.path.level_of(&track).map(|l| LevelDto { db: l.gain_db(), basis: l.basis, limited: l.limited });
+            heard = Some(track);
             StatusDto {
                 active: true,
                 position: resume_at.unwrap_or_else(|| p.position_secs()),
@@ -1413,12 +1433,25 @@ fn status(state: State<'_, AppState>) -> StatusDto {
                 dsd_step,
                 crossfading: p.crossfading(),
                 volume_db: p.volume_db(),
-                level: p.path.level_of(&p.heard()).map(|l| LevelDto { db: l.gain_db(), basis: l.basis, limited: l.limited }),
+                level,
+                bit_perfect: Some(bit_perfect),
+                source_truncated: Some(source_truncated),
             }
         }
         None => StatusDto::idle(queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step),
     };
     drop(player);
+    // Only for the track `now_playing` names (one that just joined on isn't yet); then its
+    // signal follows too, for whoever reads it next.
+    let ours = heard.is_some_and(|h| state.current.lock().unwrap().as_ref().is_some_and(|c| Arc::ptr_eq(&c.track, &h)));
+    if !ours {
+        (s.bit_perfect, s.source_truncated) = (None, None);
+    } else if let (Some(bit_perfect), Some(truncated)) = (s.bit_perfect, s.source_truncated)
+        && let Some(n) = state.now.lock().unwrap().as_mut().filter(|n| n.rev == now_rev)
+    {
+        n.signal.bit_perfect = bit_perfect;
+        n.signal.source_truncated = truncated;
+    }
     *state.last_status.lock().unwrap() = Some(s.clone());
     s
 }
