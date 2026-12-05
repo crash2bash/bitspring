@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.player
 
+import dev.local.hifi.ui.shell.CoverGoto
 import androidx.compose.ui.draw.clipToBounds
 import dev.local.hifi.ui.components.marquee
 import dev.local.hifi.ui.components.LocalMarqueeClock
@@ -132,7 +133,7 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
                     SignalCard(readout, player.playing, player::meter, notice = player.usbNoAccess?.let { name -> { UsbNoAccessNotice(name, player::askUsbAgain) } })
                 }
                 // (The test's stand-in has no album: its initial on the slate square, no link.)
-                Face.Cover -> CoverFace(shown, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize(), onOpenAlbum = { onGoto(LibraryGoto.Kind.Album) }, linked = !testing)
+                Face.Cover -> CoverFace(shown, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize(), onGoto = onGoto, linked = !testing)
                 Face.Lyrics -> LyricsFace(player, settings, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize())
             }
         }
@@ -193,12 +194,9 @@ private fun TitleRow(player: PlayerState, onGoto: (LibraryGoto.Kind) -> Unit) {
     // The channel test's names are words, not links.
     val links = now != null && !player.testing
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        // The cover and the album's name open the album in the library, the artist's the artist.
-        CoverArt(
-            now,
-            Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
-                .clickable(enabled = links, role = Role.Button, onClickLabel = s.t("np.openAlbum")) { onGoto(LibraryGoto.Kind.Album) },
-        )
+        // The cover goes back to where the queue was started (a long press: album, artist or
+        // folder); the album's name opens the album, the artist's the artist.
+        CoverGoto(links, onGoto) { tap -> CoverArt(now, Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).then(tap)) }
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             if (now != null) {
                 MarqueeText(now.title, Type.title, color = c.on)

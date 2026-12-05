@@ -455,6 +455,7 @@ class MainActivity : ComponentActivity() {
         x.getString("album")?.let { q -> withAlbum(q) { model.shell.library.album = it.id } }
         val nav = model.shell.library
         x.getString("libView")?.let { nav.view = dev.local.hifi.core.LibView.of(it); nav.leaveAlbum() }
+        x.getString("libFolder")?.let { nav.folder = it.ifEmpty { null } }
         x.getString("libQuery")?.let { nav.query = it }
         x.getString("libArtist")?.let { nav.artist = it.ifEmpty { null } }
         x.getString("libGenre")?.let { nav.genre = it.ifEmpty { null } }
@@ -475,7 +476,13 @@ class MainActivity : ComponentActivity() {
         x.getString("goto")?.let { k ->
             lifecycleScope.launch {
                 val now = withTimeoutOrNull(10_000) { snapshotFlow { player.shown }.filterNotNull().first() }
-                now?.let { model.shell.goToLibrary(if (k == "artist") dev.local.hifi.core.LibraryGoto.Kind.Artist else dev.local.hifi.core.LibraryGoto.Kind.Album, it) }
+                val kind = when (k) {
+                    "artist" -> dev.local.hifi.core.LibraryGoto.Kind.Artist
+                    "folder" -> dev.local.hifi.core.LibraryGoto.Kind.Folder
+                    "here" -> dev.local.hifi.core.LibraryGoto.Kind.Here
+                    else -> dev.local.hifi.core.LibraryGoto.Kind.Album
+                }
+                now?.let { model.shell.goToLibrary(kind, it) }
             }
         }
         val playlists = model.shell.playlists

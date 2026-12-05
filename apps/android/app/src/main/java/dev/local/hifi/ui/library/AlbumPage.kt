@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import dev.local.hifi.R
+import dev.local.hifi.core.PlayedFrom
 import dev.local.hifi.core.Album
 import dev.local.hifi.core.AlbumChecks
 import dev.local.hifi.core.albumChecked
@@ -54,6 +55,7 @@ import dev.local.hifi.core.LibView
 import dev.local.hifi.core.LibraryState
 import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.albumFolder
+import dev.local.hifi.core.commonFolder
 import dev.local.hifi.core.artistLabel
 import dev.local.hifi.core.engineError
 import dev.local.hifi.core.entry
@@ -95,6 +97,7 @@ fun AlbumPage(album: Album, library: LibraryState, player: PlayerState, nav: Lib
     val marks = player.marks
     val status = library.status
     val folder = remember(paths, status?.folders) { status?.let { albumFolder(paths, it.folders) } }
+    val place = remember(paths) { commonFolder(paths) }
     val sheets = remember(tracks, status?.hidden) { status?.let { sheetFolder(tracks, it.hidden) } }
     var sheetError by remember(album.id) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -172,8 +175,8 @@ fun AlbumPage(album: Album, library: LibraryState, player: PlayerState, nav: Lib
                 )
                 // Two to a row, Play first (the web's phone grid), then the checks of the files.
                 val actions = buildList<Triple<String, Boolean, () -> Unit>> {
-                    add(Triple(s.t("common.play"), true) { player.playPaths(paths, 0) })
-                    add(Triple(s.t("common.shuffle"), true) { player.playShuffled(paths) })
+                    add(Triple(s.t("common.play"), true) { player.playPaths(paths, 0, PlayedFrom(PlayedFrom.Kind.Album, album.id)) })
+                    add(Triple(s.t("common.shuffle"), true) { player.playShuffled(paths, PlayedFrom(PlayedFrom.Kind.Album, album.id)) })
                     add(Triple(s.t("lib.enqueue"), true) { player.enqueue(paths) })
                     add(Triple(s.t("pl.add"), true) { picker.open(tracks.map(LibTrack::entry), album.title, s.artistLabel(album.artist)) })
                     if (!checked) add(Triple(s.checkLabel(checks, album), checks.checking == null) { checks.checkQuality(album, tracks) })
@@ -190,7 +193,29 @@ fun AlbumPage(album: Album, library: LibraryState, player: PlayerState, nav: Lib
                     }
                 }
                 AlbumFiles(album, tracks, checks, library.albumDynamics[album.id], quality)
-                if (folder != null) FolderLine(folder, nav, library)
+                // "Show in Folders": the folder all its files are in (a library folder itself too).
+                val showInFolders = place?.let { target ->
+                    {
+                        // The folder in sight: no search, and no filter that would leave none of its tracks.
+                        nav.query = ""
+                        val kept = tracks.any { (!nav.hiResOnly || it.hiRes) && (!nav.favOnly || marks.fav(it.path)) }
+                        if (!kept) {
+                            nav.hiResOnly = false
+                            nav.favOnly = false
+                        }
+                        nav.view = LibView.Folders
+                        nav.folder = target
+                        nav.leaveAlbum()
+                    }
+                }
+                if (folder != null) {
+                    FolderLine(folder, nav, library, showInFolders ?: {})
+                } else if (place != null && showInFolders != null) {
+                    FlowRow(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.Center) {
+                        Text(folderLabel(place) { s.volumeLabel(it.internal) }, style = Type.body, color = c.mistDim, modifier = Modifier.padding(top = 10.dp))
+                        QuietLink(s.t("lib.showInFolders"), onClick = showInFolders)
+                    }
+                }
                 if (sheets != null) {
                     FlowRow(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.Center) {
                         Text(s.t("lib.oneFileHint"), style = Type.body, color = c.mist, modifier = Modifier.padding(end = 12.dp, top = 10.dp))
@@ -215,7 +240,7 @@ fun AlbumPage(album: Album, library: LibraryState, player: PlayerState, nav: Lib
             val report = checks.quality[tr.path]
             val miss = ripMiss(rip, i)
             TrackLine(
-                tr, tr.path == current, player.playing, marks, picker, nav.swipes, onPlay = { player.playPaths(paths, i) }, sub = trackFormat(s, tr),
+                tr, tr.path == current, player.playing, marks, picker, nav.swipes, onPlay = { player.playPaths(paths, i, PlayedFrom(PlayedFrom.Kind.Album, album.id)) }, sub = trackFormat(s, tr),
                 marker = if (report != null || miss) ({ TrackMarkers(miss, report) { checks.shown = tr } }) else null,
             )
         }
@@ -224,7 +249,7 @@ fun AlbumPage(album: Album, library: LibraryState, player: PlayerState, nav: Lib
 
 /** Where the album's files are, and a way to leave that folder out of the library (asked first). */
 @Composable
-private fun FolderLine(folder: String, nav: LibraryNav, library: LibraryState) {
+private fun FolderLine(folder: String, nav: LibraryNav, library: LibraryState, onShowInFolders: () -> Unit) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     val scope = rememberCoroutineScope()
@@ -247,6 +272,7 @@ private fun FolderLine(folder: String, nav: LibraryNav, library: LibraryState) {
             QuietLink(s.t("pl.cancel"), onClick = { nav.hiding = false })
         } else {
             Text(folderLabel(folder) { s.volumeLabel(it.internal) }, style = Type.body, color = c.mistDim, modifier = Modifier.padding(top = 10.dp))
+            QuietLink(s.t("lib.showInFolders"), onClick = onShowInFolders)
             QuietLink(s.t("lib.hideFolder"), onClick = { nav.hiding = true })
         }
     }

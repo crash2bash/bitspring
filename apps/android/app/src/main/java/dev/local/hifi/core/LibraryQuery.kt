@@ -6,7 +6,7 @@ package dev.local.hifi.core
 
 /** The library's sections ("lib.view" in the UI settings). */
 enum class LibView(val id: String) {
-    Albums("albums"), Artists("artists"), Tracks("tracks"), Genres("genres"), Playlists("playlists");
+    Albums("albums"), Artists("artists"), Tracks("tracks"), Genres("genres"), Folders("folders"), Playlists("playlists");
 
     companion object {
         fun of(id: String?): LibView = entries.find { it.id == id } ?: Albums
@@ -257,7 +257,8 @@ fun favTracksIn(favPaths: Collection<String>, albumOfPath: Map<String, String>):
 
 /** "Go to the album / artist" of what plays (Library.svelte's LibraryGoto). */
 data class LibraryGoto(val kind: Kind, val path: String, val artist: String?, val album: String?, val n: Int) {
-    enum class Kind { Album, Artist }
+    /** [Here]: where the queue was started (the cover's tap), worked out by the shell before asking. */
+    enum class Kind { Album, Artist, Folder, Here }
 }
 
 /** Where a "go to" leads. */
@@ -281,7 +282,7 @@ fun resolveGoto(g: LibraryGoto, albums: List<Album>, tracks: List<LibTrack>, sam
     val album = track?.let { t -> albums.find { it.id == t.albumId } }
         ?: albums.find { same(it.title, g.album) && (g.artist == null || same(it.artist, g.artist)) }
     val result = when (g.kind) {
-        LibraryGoto.Kind.Album -> when {
+        LibraryGoto.Kind.Album, LibraryGoto.Kind.Folder, LibraryGoto.Kind.Here -> when {
             album != null -> GotoResult.OpenAlbum(album)
             g.album != null -> GotoResult.Search(g.album)
             else -> GotoResult.Nothing

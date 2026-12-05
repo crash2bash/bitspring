@@ -1,5 +1,7 @@
 package dev.local.hifi.ui.player
 
+import dev.local.hifi.core.LibraryGoto
+import dev.local.hifi.ui.shell.CoverGoto
 import dev.local.hifi.ui.components.CountCompositions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -76,7 +78,7 @@ fun CoverArt(now: NowPlaying?, modifier: Modifier = Modifier, corner: Dp = 12.dp
  * line (the lamp and the rates) that opens the Signal face.
  */
 @Composable
-fun CoverFace(now: NowPlaying?, readout: Readout, onOpenSignal: () -> Unit, modifier: Modifier = Modifier, onOpenAlbum: () -> Unit = {}, linked: Boolean = true) {
+fun CoverFace(now: NowPlaying?, readout: Readout, onOpenSignal: () -> Unit, modifier: Modifier = Modifier, onGoto: (LibraryGoto.Kind) -> Unit = {}, linked: Boolean = true) {
     CountCompositions("CoverFace")
     val s = LocalStrings.current
     val glass = LocalTokens.current.look == Look.Glass
@@ -84,15 +86,17 @@ fun CoverFace(now: NowPlaying?, readout: Readout, onOpenSignal: () -> Unit, modi
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             val side = min(maxWidth, maxHeight)
             val corner = if (glass) 28.dp else 24.dp
-            CoverArt(
-                now,
-                Modifier.size(side)
-                    .shadow(16.dp, RoundedCornerShape(corner), clip = false, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.6f))
-                    // The cover opens its album in the library.
-                    .clip(RoundedCornerShape(corner))
-                    .clickable(enabled = now != null && linked, role = Role.Button, onClickLabel = s.t("np.openAlbum"), onClick = onOpenAlbum),
-                corner = corner,
-            )
+            // The cover goes back to where the queue was started; a long press offers its album, artist or folder.
+            CoverGoto(now != null && linked, onGoto) { tap ->
+                CoverArt(
+                    now,
+                    Modifier.size(side)
+                        .shadow(16.dp, RoundedCornerShape(corner), clip = false, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.6f))
+                        .clip(RoundedCornerShape(corner))
+                        .then(tap),
+                    corner = corner,
+                )
+            }
         }
         SignalStrip(readout, onOpenSignal, Modifier.padding(top = 14.dp))
     }
