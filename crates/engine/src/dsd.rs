@@ -1,4 +1,4 @@
-//! DSD: DSF and DSDIFF (.dff) files.
+//! DSD: DSF and DSDIFF (.dff) files, and DSD packed into WavPack (.wv, see crate::wavpack_dsd).
 //!
 //! Two ways to play them:
 //! - **DoP** (DSD over PCM): the 1-bit stream goes to the DAC untouched, 16 bits per channel
@@ -32,7 +32,7 @@ use crate::decode::{DsdSource, Track, TrackMeta, meta_from_revision};
 pub const DSD64: u32 = 2_822_400;
 
 /// Highest DSD rate we accept (DSD1024); beyond it a header is lying.
-const MAX_DSD_RATE: u32 = DSD64 * 16;
+pub(crate) const MAX_DSD_RATE: u32 = DSD64 * 16;
 /// Largest DSF block per channel we accept (the spec fixes it at 4096).
 const MAX_DSF_BLOCK: usize = 1 << 16;
 /// Largest tag we read into memory.
@@ -62,6 +62,7 @@ pub fn is_dsd_path(p: &Path) -> bool {
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("dsf") || e.eq_ignore_ascii_case("dff"))
         || p.to_str().is_some_and(|s| crate::sacd::split(s).1.is_some())
+        || crate::wavpack_dsd::is_dsd(p)
 }
 
 /// "DSD64", "DSD128", … (by multiple of 44.1 kHz; the 48k family gets its own multiple).
@@ -83,6 +84,8 @@ enum Layout {
     Dff,
     /// A track of a SACD image (see crate::sacd).
     Sacd,
+    /// WavPack blocks (see crate::wavpack_dsd).
+    WavPack,
 }
 
 /// What the header says, before any audio is read.
@@ -94,7 +97,7 @@ pub struct DsdHeader {
     /// 1-bit samples per channel.
     pub samples: u64,
     pub meta: TrackMeta,
-    /// "DSF" or "DFF".
+    /// "DSF", "DFF", "SACD" or "WavPack".
     pub container: &'static str,
     layout: Layout,
     data_start: u64,
@@ -137,6 +140,10 @@ pub fn probe(path: &Path) -> Result<DsdHeader> {
     if let Some(s) = path.to_str().filter(|s| crate::sacd::split(s).1.is_some()) {
         let t = crate::sacd::probe(s)?;
         return Ok(DsdHeader { rate: t.rate, channels: t.channels, samples: t.samples, meta: t.meta, container: "SACD", layout: Layout::Sacd, data_start: 0, data_len: 0 });
+    }
+    if crate::wavpack_dsd::is_dsd(path) {
+        let t = crate::wavpack_dsd::probe(path)?;
+        return Ok(DsdHeader { rate: t.rate, channels: t.channels, samples: t.samples, meta: t.meta, container: "WavPack", layout: Layout::WavPack, data_start: 0, data_len: 0 });
     }
     let mut f = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let file_len = f.metadata()?.len();
@@ -290,6 +297,7 @@ fn start_step(h: &DsdHeader) -> u64 {
         Layout::Dsf { block, .. } => block as u64,
         Layout::Dff => 4096,
         Layout::Sacd => crate::sacd::FRAME_BYTES,
+        Layout::WavPack => crate::wavpack_dsd::STEP,
     }
 }
 
@@ -299,6 +307,9 @@ fn start_step(h: &DsdHeader) -> u64 {
 fn read_bitstream(path: &Path, h: &DsdHeader, from: u64, mut sink: impl FnMut(&[Vec<u8>]) -> bool) -> Result<()> {
     if matches!(h.layout, Layout::Sacd) {
         return crate::sacd::read_bitstream(&path.to_string_lossy(), from, sink);
+    }
+    if matches!(h.layout, Layout::WavPack) {
+        return crate::wavpack_dsd::read_bitstream(path, from, sink);
     }
     let mut f = File::open(path)?;
     let ch = h.channels;
@@ -351,7 +362,7 @@ fn read_bitstream(path: &Path, h: &DsdHeader, from: u64, mut sink: impl FnMut(&[
                 }
             }
         }
-        Layout::Sacd => unreachable!("read above"),
+        Layout::Sacd | Layout::WavPack => unreachable!("read above"),
     }
     Ok(())
 }

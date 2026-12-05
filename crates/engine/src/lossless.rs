@@ -345,7 +345,7 @@ impl Source for Tta {
 // ---------------------------------------------------------------------------------------------
 
 /// APEv2 tags (all three formats use them), else ID3v2 (some TTA files).
-fn read_tags(path: &Path) -> Result<TrackMeta> {
+pub(crate) fn read_tags(path: &Path) -> Result<TrackMeta> {
     let mut f = File::open(path)?;
     let mut m = TrackMeta::default();
     if let Some(tag) = ape_decoder::read_tag(&mut f).ok().flatten() {

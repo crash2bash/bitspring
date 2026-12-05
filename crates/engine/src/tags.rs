@@ -47,6 +47,8 @@ pub fn can_edit(path: &str) -> bool {
     }
     let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     matches!(ext.as_str(), "flac" | "mp3" | "m4a" | "mp4" | "alac" | "aac" | "wav" | "aif" | "aiff" | "ogg" | "opus" | "ape" | "wv")
+        // (lofty can't read DSD in WavPack either.)
+        && !crate::wavpack_dsd::is_dsd(Path::new(path))
 }
 
 /// WAV and AIFF keep their tags in chunks the decoder doesn't read (RIFF INFO, ID3): fill
