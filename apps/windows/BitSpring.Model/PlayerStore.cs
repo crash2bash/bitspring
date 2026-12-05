@@ -202,6 +202,10 @@ public sealed partial class PlayerStore : ObservableObject
     [ObservableProperty]
     public partial string? AlbumLine { get; private set; }
 
+    /// <summary>The playing track's artwork, as the core hands it over (a <c>data:</c> or <c>file:</c> URL); null: none, or nothing loaded.</summary>
+    [ObservableProperty]
+    public partial string? Cover { get; private set; }
+
     /// <summary>The position as last polled (seconds); <see cref="PositionNow"/> runs on between polls.</summary>
     [ObservableProperty]
     public partial double Position { get; private set; }
@@ -322,6 +326,7 @@ public sealed partial class PlayerStore : ObservableObject
         Title = Now?.Title ?? s.T("np.idle");
         Artist = Now?.Artist;
         AlbumLine = Now is null || s.List(Now.Album, Now.Year) is not { Length: > 0 } album ? null : album;
+        Cover = Now?.Cover;
         Duration = Status.Active ? Status.Duration : Now?.Duration ?? 0;
         Position = Math.Clamp(Status.Position, 0, Math.Max(Duration, 0));
         PositionText = Now is null ? "–:––" : Format.Clock(Position);

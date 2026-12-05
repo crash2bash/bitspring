@@ -5,6 +5,10 @@
     <File Path="build.ps1" />
     <File Path="README.md" />
   </Folder>
+  <!-- The app is x64 only (WinUI and the core's DLL): built as x64 whatever the solution's platform. -->
+  <Project Path="BitSpring.App/BitSpring.App.csproj">
+    <Platform Project="x64" />
+  </Project>
   <Project Path="BitSpring.Core/BitSpring.Core.csproj" />
   <Project Path="BitSpring.Model/BitSpring.Model.csproj" />
   <Project Path="BitSpring.Tests/BitSpring.Tests.csproj" />

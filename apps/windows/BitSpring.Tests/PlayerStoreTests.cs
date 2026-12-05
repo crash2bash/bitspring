@@ -81,6 +81,16 @@ public sealed class PlayerStoreTests
     }
 
     [Fact]
+    public async Task TheAlbumShowsItsCover()
+    {
+        var p = await Player.Loaded(FakeScene.BitPerfect);
+        // The Apple app's demo cover, linked into the output as the model's content.
+        Assert.NotNull(FakeBackend.AlbumCover);
+        Assert.StartsWith("file:", FakeBackend.AlbumCover);
+        Assert.Equal(FakeBackend.AlbumCover, p.Store.Cover);
+    }
+
+    [Fact]
     public async Task NextPreviousAndTheRows()
     {
         var s = (await Player.Loaded(FakeScene.BitPerfect)).Store;

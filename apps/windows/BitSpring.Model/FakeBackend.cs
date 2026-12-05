@@ -40,6 +40,13 @@ public sealed class FakeBackend : IBackend
 
     private static readonly ModelJson Json = ModelJson.Default;
 
+    /// <summary>
+    /// The album's artwork: the design mock's (apps/apple/.../DemoCovers, linked into the output
+    /// by the project), as a <c>file:</c> URL the way the core gives a cover beside a track; null
+    /// where the file isn't there (the screens then show the empty cover).
+    /// </summary>
+    public static readonly string? AlbumCover = CoverUrl(Path.Join(AppContext.BaseDirectory, "DemoCovers", "strings-in-winter-design.jpg"));
+
     private static readonly IReadOnlyList<Device> DeviceList =
     [
         new Device
@@ -290,6 +297,7 @@ public sealed class FakeBackend : IBackend
         Artist = "Halvorsen Quartet",
         Album = "Strings in Winter",
         Year = "2021",
+        Cover = tracks.Contains(track) ? AlbumCover : null,
         Duration = track.Duration,
         DeviceName = DeviceList.First(d => d.Uid == device).Name,
         Signal = SignalOf(track),
@@ -420,6 +428,8 @@ public sealed class FakeBackend : IBackend
             new LyricsLine { Time = 71.9, Text = "Winter is a quiet thing" },
         ],
     };
+
+    private static string? CoverUrl(string file) => File.Exists(file) ? new Uri(file).AbsoluteUri : null;
 
     private sealed record Track(string Path, string Title, double Duration, int Rate, int Bits);
 }

@@ -9,12 +9,13 @@ still ship the Tauri build.
 
 | Project | What it is | In the Apple app |
 | --- | --- | --- |
+| `BitSpring.App` | The WinUI 3 app (Windows App SDK 2.7, unpackaged, the SDK carried inside, x64): the window with its own title bar on Mica, the sections, the Now Playing screen, and placeholders for Library and Equalizer. The brand's tokens and type are in `Theme/Brand.xaml`; Barlow is linked from the Apple app's resources. | the Xcode app target |
 | `BitSpring.Core` | The binding: the C door (`Native`), `RustBackend` (start, calls on its own threads, events to every subscriber, shutdown), `CoreException`, `CoreFolders` (the Tauri app's folders, website and Store builds), the `IBackend` interface. Copies `bitspring_windows.dll` next to whatever references it. | `BitSpringCore` |
 | `BitSpring.Model` | Everything the screens bind to, with no UI framework: `PlayerApi` (the commands, typed), the core's types with their JSON (source-generated), `PlayerStore` and `MarksStore`, `Readout`, `MeterBallistics` and `LevelMeters`, `Strings` (the web UI's translations), `Format`, `UiSettings` (`ui-settings.json`, shared with the other apps), and `FakeBackend`, the stand-in core. | `BitSpringModel` |
 | `BitSpring.Tests` | xunit tests: the model over the stand-in, and the binding over the real DLL. | `Tests/` |
 
-The WinUI app project comes with stage 2b. The translations are not copied here: the model's
-project links `apps/desktop/src/lib/locales/*.json` into its output (`locales\`).
+The translations are not copied here: the model's project links
+`apps/desktop/src/lib/locales/*.json` into its output (`locales\`).
 
 ## Build and test
 
@@ -35,6 +36,23 @@ the real core fail.
 
 The core starts once per process, so the tests of the real core share one start (in a temporary
 folder, with no window), and nothing they call opens an audio output.
+
+## Run the app
+
+`BitSpring.App\bin\<Configuration>\net10.0-windows10.0.26100.0\BitSpring.exe`, after a build.
+It needs the .NET 10 runtime: where that is installed somewhere of its own rather than in
+Program Files, set `DOTNET_ROOT` to it first.
+
+- `--fake` (the default): the stand-in core, bit-perfect; `--fake=processing`, upsampled.
+  Nothing is opened, nothing plays.
+- `--core`: the real core, in the Tauri app's folders (its settings and library). Until stage 3
+  the screens only read its state; the play keys do reach it.
+
+For development: `--lang=<code>` sets the UI language (`ar` for right to left), `--size=<w>x<h>`
+or `--size=min` the window's size, and `--snapshot <file.png>` writes the window as the screen
+shows it (Mica included) after 3 s, then quits. Where the compositor's picture can't be had (a
+process whose job object limits its UI, as some agent and CI shells start it, gets its content
+shown black), `--snapshot-xaml <file.png>` writes XAML's own drawing of the content instead.
 
 ## How the UI uses the model
 
@@ -61,7 +79,7 @@ folder, with no window), and nothing they call opens an audio output.
 
 ## The plan
 
-- **2**: the shell and the Player on the stand-in's data (2a: this binding and model; 2b: the WinUI app)
+- **2**: the shell and the Player on the stand-in's data (2a: the binding and the model; 2b: the WinUI app and Now Playing)
 - **3**: live playback, and the system media controls (SMTC)
 - **4**: the library
 - **5**: enhancers, output, settings

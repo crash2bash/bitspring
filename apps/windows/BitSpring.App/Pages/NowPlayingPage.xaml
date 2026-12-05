@@ -1,0 +1,585 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Now Playing (design/mock/win-player.html `.layer`): two columns 40 apart, 30 from the title
+  bar, 40 in from the leading edge, 32 from the trailing one, 26 from the bottom.
+  - The record (leading): the cover, square and as wide as the column (about 38 % of the
+    window, 280 to 480), never so tall that the seek bar and the keys under it would not fit;
+    the seek bar 28 under it, the transport 26 under that.
+  - The proof (trailing): the title, the artist and "album, year", with the lyrics, heart and
+    more keys at its corner; the signal card 20 under them; the queue 18 under that, taking the
+    rest of the height and scrolling in itself. When the window is too short for all of it, the
+    column scrolls as a whole.
+  Sizes the layout can't say by itself (the column, the cover) are set by the page as it is
+  resized (NowPlayingPage.xaml.cs).
+-->
+<Page
+    x:Class="BitSpring.App.Pages.NowPlayingPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:BitSpring.App.Controls"
+    xmlns:local="using:BitSpring.App"
+    xmlns:model="using:BitSpring.Model"
+    FontFamily="{StaticResource BarlowRegular}"
+    NavigationCacheMode="Required">
+
+    <Page.Resources>
+        <!-- A queue row (the mock's .row): 36 high, 2 apart, the playing one chosen. -->
+        <Style x:Key="QueueRowStyle" TargetType="ListViewItem">
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Padding" Value="0,0,16,0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Margin" Value="0,0,0,2" />
+            <Setter Property="FontFamily" Value="{StaticResource BarlowRegular}" />
+        </Style>
+    </Page.Resources>
+
+    <Grid
+        x:Name="Deck"
+        MaxWidth="1640"
+        Padding="40,30,32,26"
+        ColumnSpacing="40"
+        SizeChanged="OnDeckSizeChanged">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="RecordColumn" Width="430" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- ===== The record ===== -->
+        <StackPanel x:Name="Record" VerticalAlignment="Top">
+            <Grid
+                x:Name="CoverHost"
+                Width="430"
+                Height="430"
+                HorizontalAlignment="Center">
+                <!-- The cover's depth: a soft shadow below it (Composition). -->
+                <Grid x:Name="CoverShadowHost">
+                    <Rectangle
+                        x:Name="CoverShadowShape"
+                        Fill="Black"
+                        RadiusX="8"
+                        RadiusY="8" />
+                </Grid>
+                <Border
+                    x:Name="CoverFrame"
+                    AutomationProperties.Name="{x:Bind local:Ui.CoverLabel(Store.Strings, Store.Now), Mode=OneWay}"
+                    Background="{StaticResource EmptyCoverBrush}"
+                    CornerRadius="8">
+                    <Grid>
+                        <FontIcon
+                            x:Name="EmptyCoverGlyph"
+                            FontSize="56"
+                            Foreground="{StaticResource MistDimBrush}"
+                            Glyph="&#xE8D6;"
+                            Opacity="0.55"
+                            Style="{StaticResource GlyphIcon}" />
+                        <Image x:Name="CoverImage" Opacity="0" Stretch="UniformToFill">
+                            <Image.OpacityTransition>
+                                <ScalarTransition Duration="0:0:0.25" />
+                            </Image.OpacityTransition>
+                        </Image>
+                    </Grid>
+                </Border>
+                <!-- Its hairline edge, over the picture. -->
+                <Border
+                    BorderBrush="{StaticResource CoverEdgeBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    IsHitTestVisible="False" />
+            </Grid>
+
+            <!-- Where the track is: a timeline, left to right in every language. -->
+            <Grid
+                x:Name="SeekRow"
+                Margin="0,20,0,0"
+                ColumnSpacing="12"
+                FlowDirection="LeftToRight">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    x:Name="Elapsed"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource FigureText}"
+                    Text="–:––" />
+                <Slider
+                    x:Name="Seek"
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'display.scrub'), Mode=OneWay}"
+                    IsEnabled="{x:Bind local:Ui.CanSeek(Store.Now, Store.Duration), Mode=OneWay}"
+                    LargeChange="30"
+                    Maximum="1"
+                    Minimum="0"
+                    SmallChange="5"
+                    StepFrequency="0.1"
+                    ValueChanged="OnSeekValueChanged">
+                    <Slider.Resources>
+                        <StaticResource x:Key="SliderTrackValueFill" ResourceKey="LiveBrush" />
+                        <StaticResource x:Key="SliderTrackValueFillPointerOver" ResourceKey="LiveBrush" />
+                        <StaticResource x:Key="SliderTrackValueFillPressed" ResourceKey="LiveBrush" />
+                        <StaticResource x:Key="SliderThumbBackground" ResourceKey="LiveBrush" />
+                        <StaticResource x:Key="SliderThumbBackgroundPointerOver" ResourceKey="LiveBrush" />
+                        <StaticResource x:Key="SliderThumbBackgroundPressed" ResourceKey="LiveBrush" />
+                        <StaticResource x:Key="SliderOuterThumbBackground" ResourceKey="SeekRingBrush" />
+                        <StaticResource x:Key="SliderTrackFill" ResourceKey="SeekTrackBrush" />
+                        <StaticResource x:Key="SliderTrackFillPointerOver" ResourceKey="SeekTrackBrush" />
+                        <StaticResource x:Key="SliderTrackFillPressed" ResourceKey="SeekTrackBrush" />
+                    </Slider.Resources>
+                </Slider>
+                <TextBlock
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource FigureText}"
+                    Text="{x:Bind Store.DurationText, Mode=OneWay}" />
+            </Grid>
+
+            <!-- Shuffle, previous, play, next, repeat: spread across the record, in tape order in every language. -->
+            <Grid
+                x:Name="TransportRow"
+                Margin="0,18,0,0"
+                Padding="8,0"
+                FlowDirection="LeftToRight">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Button
+                    Width="40"
+                    Height="40"
+                    AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'common.shuffle'), Mode=OneWay}"
+                    Command="{x:Bind Store.ToggleShuffleCommand}"
+                    Foreground="{x:Bind local:Ui.KeyBrush(Store.Shuffle), Mode=OneWay}"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'common.shuffle'), Mode=OneWay}">
+                    <Grid Width="40" Height="40">
+                        <FontIcon FontSize="16" Glyph="&#xE8B1;" Style="{StaticResource GlyphIcon}" />
+                        <Ellipse
+                            Width="4"
+                            Height="4"
+                            Margin="0,0,0,4"
+                            VerticalAlignment="Bottom"
+                            Fill="{StaticResource LiveBrush}"
+                            Opacity="{x:Bind local:Ui.Opaque(Store.Shuffle), Mode=OneWay}">
+                            <Ellipse.OpacityTransition>
+                                <ScalarTransition Duration="0:0:0.167" />
+                            </Ellipse.OpacityTransition>
+                        </Ellipse>
+                    </Grid>
+                </Button>
+
+                <Button
+                    Grid.Column="2"
+                    Width="40"
+                    Height="40"
+                    AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'common.prev'), Mode=OneWay}"
+                    Command="{x:Bind Store.PreviousCommand}"
+                    Foreground="{StaticResource PorcelainBrush}"
+                    IsEnabled="{x:Bind local:Ui.IsSet(Store.Now), Mode=OneWay}"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    ToolTipService.ToolTip="{x:Bind local:Ui.PrevHint(Store.Strings), Mode=OneWay}">
+                    <FontIcon FontSize="18" Glyph="&#xF8AC;" Style="{StaticResource GlyphIcon}" />
+                </Button>
+
+                <!-- The play key over its glow. -->
+                <Grid
+                    Grid.Column="4"
+                    Width="60"
+                    Height="60">
+                    <Grid x:Name="PlayGlowHost">
+                        <Ellipse x:Name="PlayGlowShape" Fill="Black" />
+                    </Grid>
+                    <Button
+                        x:Name="PlayKey"
+                        AutomationProperties.Name="{x:Bind local:Ui.PlayLabel(Store.Strings, Store.Playing), Mode=OneWay}"
+                        Command="{x:Bind Store.TogglePauseCommand}"
+                        IsEnabled="{x:Bind local:Ui.CanPlay(Store.Loading, Store.Now, Store.QueueRows.Count), Mode=OneWay}"
+                        Style="{StaticResource PlayButtonStyle}"
+                        ToolTipService.ToolTip="{x:Bind local:Ui.PlayHint(Store.Strings, Store.Playing), Mode=OneWay}">
+                        <FontIcon FontSize="20" Glyph="{x:Bind local:Ui.PlayPause(Store.Playing), Mode=OneWay}" Style="{StaticResource GlyphIcon}" />
+                    </Button>
+                </Grid>
+
+                <Button
+                    Grid.Column="6"
+                    Width="40"
+                    Height="40"
+                    AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'common.next'), Mode=OneWay}"
+                    Command="{x:Bind Store.NextCommand}"
+                    Foreground="{StaticResource PorcelainBrush}"
+                    IsEnabled="{x:Bind Store.CanNext, Mode=OneWay}"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    ToolTipService.ToolTip="{x:Bind local:Ui.NextHint(Store.Strings), Mode=OneWay}">
+                    <FontIcon FontSize="18" Glyph="&#xF8AD;" Style="{StaticResource GlyphIcon}" />
+                </Button>
+
+                <Button
+                    Grid.Column="8"
+                    Width="40"
+                    Height="40"
+                    AutomationProperties.Name="{x:Bind local:Ui.RepeatLabel(Store.Strings, Store.Repeat), Mode=OneWay}"
+                    Command="{x:Bind Store.CycleRepeatCommand}"
+                    Foreground="{x:Bind local:Ui.RepeatBrush(Store.Repeat), Mode=OneWay}"
+                    Style="{StaticResource SubtleButtonStyle}"
+                    ToolTipService.ToolTip="{x:Bind local:Ui.RepeatLabel(Store.Strings, Store.Repeat), Mode=OneWay}">
+                    <Grid Width="40" Height="40">
+                        <FontIcon FontSize="16" Glyph="{x:Bind local:Ui.RepeatGlyph(Store.Repeat), Mode=OneWay}" Style="{StaticResource GlyphIcon}" />
+                        <Ellipse
+                            Width="4"
+                            Height="4"
+                            Margin="0,0,0,4"
+                            VerticalAlignment="Bottom"
+                            Fill="{StaticResource LiveBrush}"
+                            Opacity="{x:Bind local:Ui.RepeatDot(Store.Repeat), Mode=OneWay}">
+                            <Ellipse.OpacityTransition>
+                                <ScalarTransition Duration="0:0:0.167" />
+                            </Ellipse.OpacityTransition>
+                        </Ellipse>
+                    </Grid>
+                </Button>
+            </Grid>
+        </StackPanel>
+
+        <!-- ===== The proof ===== -->
+        <ScrollViewer
+            x:Name="ProofScroller"
+            Grid.Column="1"
+            Margin="0,0,-12,0"
+            Padding="0,0,12,0"
+            HorizontalScrollMode="Disabled"
+            SizeChanged="OnProofScrollerSizeChanged"
+            VerticalScrollBarVisibility="Auto">
+            <Grid x:Name="Proof">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- What plays, and its keys at the corner. -->
+                <Grid x:Name="WhatPlays" ColumnSpacing="16" SizeChanged="OnProofPartSizeChanged">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock
+                            Margin="0,-3,0,0"
+                            Foreground="{x:Bind local:Ui.TitleBrush(Store.Now), Mode=OneWay}"
+                            Style="{StaticResource TrackTitleText}"
+                            Text="{x:Bind Store.Title, Mode=OneWay}" />
+                        <TextBlock
+                            Margin="0,4,0,0"
+                            FontSize="16"
+                            Style="{StaticResource BodyText}"
+                            Text="{x:Bind Store.Artist, Mode=OneWay}"
+                            Visibility="{x:Bind local:Ui.ShownIf(Store.Artist), Mode=OneWay}" />
+                        <TextBlock
+                            Margin="0,1,0,0"
+                            FontSize="14.5"
+                            Style="{StaticResource MistText}"
+                            Text="{x:Bind Store.AlbumLine, Mode=OneWay}"
+                            Visibility="{x:Bind local:Ui.ShownIf(Store.AlbumLine), Mode=OneWay}" />
+                        <TextBlock
+                            Margin="0,6,0,0"
+                            FontSize="14.5"
+                            Style="{StaticResource MistText}"
+                            Text="{x:Bind local:Ui.IdleHint(Store.Strings, Store.Now), Mode=OneWay}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind local:Ui.WhenIdle(Store.Now), Mode=OneWay}" />
+                    </StackPanel>
+                    <StackPanel
+                        Grid.Column="1"
+                        Orientation="Horizontal"
+                        Spacing="2"
+                        VerticalAlignment="Top"
+                        Visibility="{x:Bind local:Ui.WhenLoaded(Store.Now), Mode=OneWay}">
+                        <!-- Lyrics: the face that shows them comes with stage 7. -->
+                        <Button
+                            Width="36"
+                            Height="36"
+                            AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'lyrics.show'), Mode=OneWay}"
+                            IsEnabled="{x:Bind Store.HasLyrics, Mode=OneWay}"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'lyrics.show'), Mode=OneWay}">
+                            <FontIcon FontSize="18" Glyph="&#xE8BD;" Style="{StaticResource GlyphIcon}" />
+                        </Button>
+                        <Button
+                            Width="36"
+                            Height="36"
+                            AutomationProperties.Name="{x:Bind local:Ui.HeartLabel(Store.Strings, Store.IsFavorite), Mode=OneWay}"
+                            Command="{x:Bind Store.ToggleFavoriteCommand}"
+                            IsEnabled="{x:Bind Store.CanMark, Mode=OneWay}"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            ToolTipService.ToolTip="{x:Bind local:Ui.HeartLabel(Store.Strings, Store.IsFavorite), Mode=OneWay}">
+                            <FontIcon FontSize="18" Glyph="{x:Bind local:Ui.HeartGlyph(Store.IsFavorite), Mode=OneWay}" Style="{StaticResource GlyphIcon}" />
+                        </Button>
+                        <!-- More: where the track is in the library (stage 4). -->
+                        <Button
+                            Width="36"
+                            Height="36"
+                            AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'np.gotoMenu'), Mode=OneWay}"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'np.gotoMenu'), Mode=OneWay}">
+                            <FontIcon FontSize="18" Glyph="&#xE712;" Style="{StaticResource GlyphIcon}" />
+                            <Button.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                    <MenuFlyoutItem IsEnabled="False" Text="{x:Bind local:Ui.T(Store.Strings, 'np.openAlbum'), Mode=OneWay}" />
+                                    <MenuFlyoutItem IsEnabled="False" Text="{x:Bind local:Ui.T(Store.Strings, 'np.openArtist'), Mode=OneWay}" />
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- The instrument: a Fluent card with the dark display set into it. -->
+                <Border
+                    x:Name="Instrument"
+                    Grid.Row="1"
+                    Margin="0,20,0,0"
+                    Padding="18,14,18,16"
+                    Background="{StaticResource CardFillBrush}"
+                    BorderBrush="{StaticResource CardEdgeBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    SizeChanged="OnProofPartSizeChanged">
+                    <StackPanel>
+                        <Grid ColumnSpacing="9">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid
+                                x:Name="LampDotHost"
+                                Width="7"
+                                Height="7"
+                                VerticalAlignment="Center">
+                                <Ellipse x:Name="LampDot" Fill="{StaticResource ToneBrush}" />
+                            </Grid>
+                            <TextBlock
+                                x:Name="Lamp"
+                                Grid.Column="1"
+                                FontFamily="{StaticResource BarlowSemiBold}"
+                                FontSize="14"
+                                Foreground="{StaticResource ToneBrush}"
+                                Style="{StaticResource BodyText}" />
+                            <TextBlock
+                                x:Name="Place"
+                                Grid.Column="2"
+                                HorizontalAlignment="Right"
+                                Style="{StaticResource MistText}" />
+                        </Grid>
+
+                        <Border
+                            Margin="0,11,0,0"
+                            Padding="18,14,18,13"
+                            Background="{StaticResource DisplayFillBrush}"
+                            BorderBrush="{StaticResource DisplayEdgeBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4">
+                            <Grid
+                                x:Name="DisplayGrid"
+                                ColumnSpacing="30"
+                                RowSpacing="6"
+                                SizeChanged="OnDisplaySizeChanged">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <!-- "192 kHz 32 bit": the figures and their units on one baseline. -->
+                                <StackPanel x:Name="Numbers" Orientation="Horizontal">
+                                    <TextBlock x:Name="RateFigure" Style="{StaticResource RateText}" />
+                                    <TextBlock
+                                        x:Name="RateUnit"
+                                        Margin="5,0,16,0"
+                                        Style="{StaticResource UnitText}" />
+                                    <TextBlock x:Name="BitsFigure" Style="{StaticResource RateText}" />
+                                    <TextBlock
+                                        x:Name="BitsUnit"
+                                        Margin="5,0,0,0"
+                                        Style="{StaticResource UnitText}" />
+                                </StackPanel>
+                                <TextBlock
+                                    x:Name="FileLine"
+                                    Grid.Row="1"
+                                    FontSize="13"
+                                    Style="{StaticResource MistText}" />
+                                <controls:LevelMeterView
+                                    x:Name="Meters"
+                                    Grid.RowSpan="2"
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
+                        <!-- File → Engine → DAC → Headphones, joined in the lamp's colour. -->
+                        <Grid
+                            x:Name="Chain"
+                            Margin="0,15,0,0"
+                            ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" MinWidth="10" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" MinWidth="10" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" MinWidth="10" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock x:Name="Node0" Style="{StaticResource ChainNameText}" />
+                                <TextBlock x:Name="Detail0" Style="{StaticResource ChainDetailText}" />
+                            </StackPanel>
+                            <Rectangle x:Name="Link0" Grid.Column="1" Style="{StaticResource ChainLink}" />
+                            <StackPanel Grid.Column="2">
+                                <TextBlock x:Name="Node1" Style="{StaticResource ChainNameText}" />
+                                <TextBlock x:Name="Detail1" Style="{StaticResource ChainDetailText}" />
+                            </StackPanel>
+                            <Rectangle x:Name="Link1" Grid.Column="3" Style="{StaticResource ChainLink}" />
+                            <StackPanel Grid.Column="4">
+                                <TextBlock x:Name="Node2" Style="{StaticResource ChainNameText}" />
+                                <TextBlock x:Name="Detail2" Style="{StaticResource ChainDetailText}" />
+                            </StackPanel>
+                            <Rectangle x:Name="Link2" Grid.Column="5" Style="{StaticResource ChainLink}" />
+                            <StackPanel Grid.Column="6">
+                                <TextBlock x:Name="Node3" Style="{StaticResource ChainNameText}" />
+                                <TextBlock x:Name="Detail3" Style="{StaticResource ChainDetailText}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock
+                            x:Name="Verdict"
+                            Margin="0,11,0,0"
+                            FontSize="13.5"
+                            Foreground="{StaticResource ToneBrush}"
+                            Style="{StaticResource BodyText}"
+                            TextTrimming="None"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <!-- The queue: a ListView, the playing row chosen (the system's fill and pill, in the state's colour). -->
+                <Grid
+                    x:Name="QueuePart"
+                    Grid.Row="2"
+                    Margin="0,18,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid Padding="2,0,0,8" ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <TextBlock
+                                AutomationProperties.HeadingLevel="Level2"
+                                Style="{StaticResource HeadingText}"
+                                Text="{x:Bind local:Ui.T(Store.Strings, 'nav.queue'), Mode=OneWay}"
+                                TextLineBounds="TrimToBaseline"
+                                VerticalAlignment="Bottom" />
+                            <TextBlock
+                                Foreground="{StaticResource MistDimBrush}"
+                                Style="{StaticResource FigureText}"
+                                Text="{x:Bind Store.QueueSummary, Mode=OneWay}"
+                                TextLineBounds="TrimToBaseline"
+                                VerticalAlignment="Bottom" />
+                        </StackPanel>
+                        <Button
+                            Grid.Column="2"
+                            Padding="8,4"
+                            Margin="0,-6,6,-4"
+                            VerticalAlignment="Bottom"
+                            Command="{x:Bind Store.ClearQueueCommand}"
+                            Content="{x:Bind local:Ui.T(Store.Strings, 'queue.clear'), Mode=OneWay}"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Visibility="{x:Bind local:Ui.ShownIfAny(Store.QueueRows.Count), Mode=OneWay}" />
+                    </Grid>
+
+                    <ListView
+                        x:Name="QueueList"
+                        Grid.Row="1"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'nav.queue'), Mode=OneWay}"
+                        IsItemClickEnabled="True"
+                        ItemClick="OnQueueItemClick"
+                        ItemContainerStyle="{StaticResource QueueRowStyle}"
+                        ItemsSource="{x:Bind Store.QueueRows}"
+                        SelectionChanged="OnQueueSelectionChanged"
+                        SelectionMode="Single"
+                        SingleSelectionFollowsFocus="False">
+                        <!-- The playing row's bar is the template's own (it follows the playing track, not the selection). -->
+                        <ListView.Resources>
+                            <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
+                        </ListView.Resources>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="model:QueueRow">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="7" />
+                                        <ColumnDefinition Width="22" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <!-- On the row's fill, which the item draws 4 in from its edge. -->
+                                    <Rectangle
+                                        Width="3"
+                                        Height="16"
+                                        Margin="4,0,0,0"
+                                        Fill="{StaticResource LiveBrush}"
+                                        RadiusX="1.5"
+                                        RadiusY="1.5"
+                                        Visibility="{x:Bind IsCurrent, Mode=OneWay}" />
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Foreground="{x:Bind local:Ui.RowNumber(IsCurrent), Mode=OneWay}"
+                                        Style="{StaticResource FigureText}"
+                                        Text="{x:Bind Number}"
+                                        TextAlignment="Right" />
+                                    <TextBlock
+                                        Grid.Column="2"
+                                        VerticalAlignment="Center"
+                                        FontSize="14.5"
+                                        Foreground="{x:Bind local:Ui.RowTitle(IsCurrent), Mode=OneWay}"
+                                        Style="{StaticResource BodyText}"
+                                        Text="{x:Bind Title}" />
+                                    <TextBlock
+                                        Grid.Column="3"
+                                        VerticalAlignment="Center"
+                                        Style="{StaticResource FigureText}"
+                                        Text="{x:Bind Duration}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <TextBlock
+                        Grid.Row="1"
+                        Margin="2,4,0,0"
+                        FontSize="13"
+                        Style="{StaticResource MistText}"
+                        Text="{x:Bind local:Ui.T(Store.Strings, 'queue.empty'), Mode=OneWay}"
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind local:Ui.WhenNone(Store.QueueRows.Count), Mode=OneWay}" />
+                </Grid>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
+</Page>

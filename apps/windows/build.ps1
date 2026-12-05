@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
-    Builds the native Windows app's core and C# projects, and runs the tests.
+    Builds the native Windows app (its core, its C# projects and the app itself) and runs the tests.
 
 .DESCRIPTION
     First bitspring_windows.dll (crates/windows) with cargo, then BitSpring.slnx with the DLL just
-    built, then its tests (which start that DLL once, in a temporary folder; nothing plays).
+    built (the WinUI app, BitSpring.App, among it: built, not run), then its tests (which start
+    that DLL once, in a temporary folder; nothing plays).
     Runs from any folder. cargo and dotnet are the ones on the PATH, with whatever environment
     the caller set up for them.
 
@@ -53,3 +54,6 @@ $dotnet = @('-c', $Configuration, "-p:BitSpringNativeDll=$dll", '-nologo')
 
 Invoke-Step "dotnet build ($Configuration)" { dotnet build $solution @dotnet }
 Invoke-Step "dotnet test ($Configuration)" { dotnet test $solution --no-build @dotnet }
+
+$app = Join-Path $PSScriptRoot "BitSpring.App\bin\$Configuration\net10.0-windows10.0.26100.0\BitSpring.exe"
+Write-Host "==> The app: $app"
