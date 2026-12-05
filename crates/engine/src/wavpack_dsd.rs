@@ -81,6 +81,10 @@ const SAMPLE_RATES: [u32; 15] = [6000, 8000, 9600, 11025, 12000, 16000, 22050, 2
 const MAX_HISTORY_BITS: u8 = 5;
 const MAX_BYTES_PER_BIN: usize = 1280;
 
+/// A block holds fewer samples than this (`read_next_header`: the top bytes of block_samples
+/// below 3 and 0), so a block never decodes to more than 2 × 196607 bytes.
+const MAX_BLOCK_SAMPLES: u32 = 0x30000;
+
 /// How far past junk the reference looks for the next block.
 const MAX_SKIP: u64 = 1 << 20;
 /// Most channels we play (as for DSF and DSDIFF).
@@ -116,8 +120,7 @@ fn parse_header(b: &[u8]) -> Option<Header> {
         && (24..1 << 20).contains(&size)
         && b[9] == 4
         && (2..=0x10).contains(&b[8])
-        && b[22] < 3
-        && b[23] == 0;
+        && le32(&b[20..]) < MAX_BLOCK_SAMPLES;
     if !ok {
         return None;
     }
@@ -367,7 +370,7 @@ pub fn probe(path: &Path) -> Result<Head> {
     };
     // Never trust the header beyond what the file could hold: every block takes 32 bytes
     // at least and holds fewer than 196608 bytes per channel.
-    let total = total.min((b.len / HEADER as u64 + 1) * 0x30000);
+    let total = total.min((b.len / HEADER as u64 + 1) * MAX_BLOCK_SAMPLES as u64);
     let mut meta = crate::lossless::read_tags(path).unwrap_or_default();
     if meta.cover.is_none() {
         meta.cover = crate::decode::folder_cover(path);
@@ -483,7 +486,8 @@ fn next_group(b: &mut Blocks, buf: &mut Vec<u8>, dec: &mut Decoder, channels: us
         }
         let Some((index, samples)) = group else { continue }; // a stray block before the first group
         let n = if h.flags & MONO_FLAG != 0 { 1 } else { 2 };
-        if h.index != index || h.samples != samples || at + n > channels {
+        // (parse_header bounds the count; checked again before anything is sized by it.)
+        if h.index != index || h.samples != samples || at + n > channels || samples >= MAX_BLOCK_SAMPLES {
             bail!("WavPack DSD: blocks out of step at sample {}", h.index);
         }
         if let Err(e) = dec.block(buf, &h) {
@@ -531,6 +535,9 @@ impl Decoder {
     fn block(&mut self, block: &[u8], h: &Header) -> std::result::Result<(), Damage> {
         use Damage::*;
         self.out.clear();
+        if h.samples >= MAX_BLOCK_SAMPLES {
+            return Err(Corrupt("block too long"));
+        }
         if h.flags & HYBRID_FLAG != 0 {
             return Err(Unsupported("hybrid (lossy) blocks".into()));
         }
@@ -996,6 +1003,30 @@ mod tests {
         let edit = crate::tags::TagEdit { title: Some("Tone".into()), ..Default::default() };
         assert!(crate::tags::write(&p, &edit).is_err());
         assert!(std::fs::read(&p).unwrap() == HIGH);
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// A header claiming more samples than a block can hold is no header, and the decoder
+    /// refuses such a count before sizing anything by it.
+    #[test]
+    fn forged_sample_counts_are_refused() {
+        let mut v = HIGH.to_vec();
+        let ok = parse_header(&v).unwrap();
+        for samples in [MAX_BLOCK_SAMPLES, 0x7fff_ffff, u32::MAX] {
+            v[20..24].copy_from_slice(&samples.to_le_bytes());
+            assert!(parse_header(&v).is_none(), "{samples:#x}");
+            let forged = Header { samples, ..ok };
+            assert!(matches!(Decoder::default().block(&HIGH[..ok.len as usize], &forged), Err(Damage::Corrupt(_))));
+        }
+        // In a file: that block is skipped as junk; the rest plays, nothing huge is made.
+        let p = tmp("forged-count.wv");
+        std::fs::write(&p, &v).unwrap();
+        let mut bytes = 0;
+        let _ = read_bitstream(&p, 0, |runs| {
+            bytes += runs[0].len();
+            true
+        });
+        assert!(bytes <= 4195);
         let _ = std::fs::remove_file(p);
     }
 
