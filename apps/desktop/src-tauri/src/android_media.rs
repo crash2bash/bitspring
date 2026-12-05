@@ -411,7 +411,8 @@ pub fn sync(_app: &AppHandle, rev: u64, position: f64, paused: bool) {
 pub fn install(_app: &AppHandle) {}
 
 /// Buttons in the media notification, on the lock screen, on headphones.
-/// 0 toggle, 1 play, 2 pause, 3 next, 4 previous, 5 seek to `arg` seconds.
+/// 0 toggle, 1 play, 2 pause, 3 next, 4 previous (restarts the track past 3 s), 5 seek to
+/// `arg` seconds, 6 the previous queue entry (a long press of the volume down key).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeCommand(_env: JNIEnv, _class: JClass, cmd: jint, arg: jdouble) {
     let Some(app) = crate::APP.get() else { return };
@@ -434,6 +435,8 @@ pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeCommand(_env: J
             }
             3 => crate::jump(&state, 1),
             4 => crate::jump(&state, -1),
+            // A long press of the volume down key: the previous entry, not the button's restart.
+            6 => crate::previous_entry(&state),
             5 => {
                 crate::seek_to(&state, arg);
             }

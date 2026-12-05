@@ -6,6 +6,20 @@ var UiSettings.volumeSkip: Boolean
     set(v) = putBool("volumeSkip", v)
 
 /**
+ * The step a volume key's press made, to take back once the press turns out long: [before] the
+ * level it was, [after] the level the step left, on [route] (where the sound went: an output
+ * device, a DAC). Something else may move the volume while the key is held (a watch, the volume
+ * panel, Bluetooth going away so the music moves to the speaker, whose level is its own): then
+ * putting [before] back would undo that instead, maybe louder on another output. So it goes back
+ * only if the route is the same and the level still exactly the one the press left.
+ */
+data class VolumeUndo(val route: Any?, val before: Int, val after: Int) {
+    /** The level to put back, given the route and level now, or null to leave it as it is. */
+    fun target(routeNow: Any?, levelNow: Int): Int? =
+        if (routeNow == route && levelNow == after) before else null
+}
+
+/**
  * Short and long presses of the volume keys, told apart from what a media session with a remote
  * volume receives (PlaybackService's providers). What Android sends there for a key
  * (MediaSessionService.dispatchVolumeKeyEventLocked, Android 9 to 17 alike): a step of +1 / -1

@@ -1302,26 +1302,43 @@ pub(crate) fn jump(state: &AppState, delta: i64) {
     let _one = state.play_lock.lock().unwrap();
     // (A player given back its output in a pause may be due to start elsewhere: see `resume_at`.)
     let resume_at = *state.resume_at.lock().unwrap();
-    let restart_here = {
+    let past_start = {
         let player = state.player.lock().unwrap();
-        match player.as_ref() {
-            Some(p) if delta < 0 && resume_at.unwrap_or_else(|| p.position_secs()) > 3.0 => Some(p.seek(0.0)),
-            _ => None,
-        }
+        player.as_ref().is_some_and(|p| resume_at.unwrap_or_else(|| p.position_secs()) > 3.0)
     };
-    match restart_here {
-        Some(true) => {
-            *state.resume_at.lock().unwrap() = None;
-            return;
-        }
-        Some(false) => {
-            let _ = restart_locked(state, Some(0.0));
-            return;
-        }
-        None => {}
+    if delta < 0 && past_start {
+        restart_from_top(state);
+        return;
     }
     let Some(i) = state.queue.lock().unwrap().step(delta) else { return };
     play_queue_at(state, i);
+}
+
+/// The previous queue entry, however far into the track (Android's long press of the volume
+/// down key: "previous track", not the button's restart). Shuffle and repeat lead where the
+/// buttons' previous does; at the first entry with nowhere before it the track starts over.
+#[cfg_attr(desktop, allow(dead_code))]
+pub(crate) fn previous_entry(state: &AppState) {
+    let _one = state.play_lock.lock().unwrap();
+    let before = state.queue.lock().unwrap().step(-1);
+    match before {
+        Some(i) => play_queue_at(state, i),
+        None => restart_from_top(state),
+    }
+}
+
+/// The track that plays starts over (in place if the player can, else anew at 0). Call with
+/// `play_lock` held.
+#[cfg_attr(desktop, allow(dead_code))]
+fn restart_from_top(state: &AppState) {
+    let seeked = state.player.lock().unwrap().as_ref().map(|p| p.seek(0.0));
+    match seeked {
+        Some(true) => *state.resume_at.lock().unwrap() = None,
+        Some(false) => {
+            let _ = restart_locked(state, Some(0.0));
+        }
+        None => {}
+    }
 }
 
 #[tauri::command(async)]

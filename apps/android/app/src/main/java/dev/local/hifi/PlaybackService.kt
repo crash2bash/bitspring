@@ -32,6 +32,7 @@ import android.os.VibratorManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.local.hifi.core.VolumeKeyHold
+import dev.local.hifi.core.VolumeUndo
 
 /**
  * Keeps BitSpring alive with the screen off (a foreground "media playback" service) and shows the
@@ -65,6 +66,9 @@ class PlaybackService : Service() {
     private const val CMD_NEXT = 3
     private const val CMD_PREV = 4
     private const val CMD_SEEK = 5
+    /** The previous queue entry however far into the track (a long press of the volume down
+     *  key; CMD_PREV restarts a track past its first 3 s, as the button does). */
+    private const val CMD_PREV_ENTRY = 6
 
     @JvmStatic external fun nativeCommand(cmd: Int, arg: Double)
     /** The volume keys or the system's volume panel set the volume of what our USB driver
@@ -74,15 +78,22 @@ class PlaybackService : Service() {
     /** Steps of the volume the keys move through: 2 % each, about 1.2 dB of the 60 dB the
      *  percent scale covers. */
     private const val VOLUME_STEPS = 50
-    /** [hardwareVolume]: no volume of ours (Android's own has the keys). */
+    /** [hardwareVolume] from Rust: no volume of ours (Android's own has the keys). */
     private const val VOLUME_NONE = -1
-    /** [hardwareVolume]: full level that can't be changed (DSD as DoP to a DAC with no volume
-     *  of its own: the bits can't be scaled). The session keeps the keys and stays at full:
-     *  Android's own volume, which would get them otherwise, doesn't reach the DAC either. */
+    /** [hardwareVolume] from Rust, [dacLevel]: full level that can't be changed (DSD as DoP to
+     *  a DAC with no volume of its own: the bits can't be scaled). The session keeps the keys
+     *  and stays at full: Android's own volume, which would get them otherwise, doesn't reach
+     *  the DAC either. */
     private const val VOLUME_FIXED = -2
     /** A DAC's volume going away waits this long before the keys go back to Android's own
      *  volume: between two tracks it goes and comes straight back. */
     private const val LOCAL_AFTER_MS = 1500L
+
+    /** Music, as the session and the route of Android's media volume see it. */
+    private val MEDIA: AudioAttributes = AudioAttributes.Builder()
+      .setUsage(AudioAttributes.USAGE_MEDIA)
+      .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+      .build()
 
     private var session: MediaSession? = null
     private var metadata: MediaMetadata? = null
@@ -107,10 +118,20 @@ class PlaybackService : Service() {
      *  one and the stop of another can come in either order). */
     private var usbStreams = 0
     private var wakeLock: PowerManager.WakeLock? = null
-    /** The volume of what our USB driver plays, in percent (the DAC's own, or the player's),
-     *  or [VOLUME_FIXED], or [VOLUME_NONE] when it plays nothing. Kept here so a session made
-     *  later (the session is made lazily, released in [clear]) gets it too. */
-    private var hardwareVolume = VOLUME_NONE
+    /** Our USB driver plays and has a volume for the keys (the DAC's own, or the player's).
+     *  Only Rust says so ([hardwareVolume]); the keys and the panel only move [dacLevel], so a
+     *  step while the keys still sit on a DAC that went away ([LOCAL_AFTER_MS]) can't bring
+     *  it back. */
+    private var dacOn = false
+    /** That volume in percent, or [VOLUME_FIXED]. Kept here so a session made later (the session
+     *  is made lazily, released in [clear]) gets it too. */
+    private var dacLevel = 0
+    /** Counts the DAC volumes that came (from none): the undo of a long press is for the one
+     *  it was made on (see [VolumeUndo]). */
+    private var dacGen = 0
+    /** Counts the changes of the devices Android's streams play on (STREAM_DEVICES_CHANGED): with
+     *  [StreamVolume], part of the route a long press's undo checks. */
+    private var routeChanges = 0
     /** The session's remote volume while it has one: [DacVolume] or [StreamVolume]. */
     private var volumeProvider: VolumeProvider? = null
     /** The application, once a session was made (the volume keys' providers and timer use it). */
@@ -203,7 +224,7 @@ class PlaybackService : Service() {
       val s = session ?: return
       main.removeCallbacks(toLocal)
       when {
-        hardwareVolume != VOLUME_NONE -> remote(s)
+        dacOn -> remote(s)
         skipping -> streamVolume(ctx, s)
         else -> local(s)
       }
@@ -215,14 +236,16 @@ class PlaybackService : Service() {
     @JvmStatic fun hardwareVolume(ctx: Context, percent: Int) = onMain {
       main.removeCallbacks(toLocal)
       app = ctx.applicationContext
-      if (percent == VOLUME_FIXED) {
-        hardwareVolume = VOLUME_FIXED
-        if (live) remote(session(ctx))
-      } else if (percent < 0) {
-        hardwareVolume = VOLUME_NONE
+      if (percent < 0 && percent != VOLUME_FIXED) {
+        dacOn = false
+        // (The keys stay on the DAC's provider a while, but it takes nothing more: a press made
+        // on it ends here, its release lost.)
+        if (volumeProvider is DacVolume) forgetPress()
         main.postDelayed(toLocal, LOCAL_AFTER_MS)
       } else {
-        hardwareVolume = percent.coerceAtMost(100)
+        if (!dacOn) dacGen++
+        dacOn = true
+        dacLevel = if (percent == VOLUME_FIXED) VOLUME_FIXED else percent.coerceAtMost(100)
         // (A track's stream starts before Rust announces the track: the session made then
         // takes the volume over, see [session].)
         if (live) remote(session(ctx))
@@ -235,7 +258,7 @@ class PlaybackService : Service() {
      *  VOLUME_CONTROL_FIXED provider: with one, Android 17 hands the keys to its own media
      *  volume, which moves, unheard, for the phone's speaker later.) */
     private fun remote(s: MediaSession) {
-      val step = if (hardwareVolume == VOLUME_FIXED) VOLUME_STEPS else (hardwareVolume + 1) / 2
+      val step = if (dacLevel == VOLUME_FIXED) VOLUME_STEPS else (dacLevel + 1) / 2
       (volumeProvider as? DacVolume)?.let {
         it.currentVolume = step
         return
@@ -252,25 +275,46 @@ class PlaybackService : Service() {
      *  presses skip here too, with the screen off: the step a press made goes back to where it
      *  was. With the screen on a key held steps on at its repeat rate, as before. */
     private class DacVolume(step: Int) : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, VOLUME_STEPS, step) {
+      /** The keys and the panel still reach this DAC: the session's provider (not one replaced,
+       *  whose late steps go nowhere) and Rust hasn't said the DAC's volume went away. */
+      private val current get() = volumeProvider === this && dacOn
+
       override fun onSetVolumeTo(volume: Int) = set(volume)
       override fun onAdjustVolume(direction: Int) {
+        if (!current) {
+          Log.i("BitSpring", "volume step $direction for a DAC volume no longer there: ignored")
+          return
+        }
         if (!skipping || !fromKeys(direction)) {
           // (Raise and lower only; a remote session gets no mute from Android.)
           if (direction == 1 || direction == -1) set(currentVolume + direction)
           return
         }
-        var before = currentVolume
-        volumeKey(direction, this, apply = { before = currentVolume; set(currentVolume + it) }, undo = { set(before) })
+        var press: VolumeUndo? = null
+        volumeKey(direction, this, apply = {
+          val before = currentVolume
+          set(currentVolume + it)
+          press = VolumeUndo(dacGen, before, currentVolume)
+        }, undo = {
+          val to = press?.target(dacGen, currentVolume)
+          if (to != null) set(to)
+          else Log.i("BitSpring", "volume key: the DAC's volume moved during the press (now $currentVolume): left as it is")
+        })
       }
       fun set(v: Int) {
-        if (hardwareVolume == VOLUME_FIXED) {
+        if (!current) {
+          // (Said again, so the panel shows the level that stays.)
+          currentVolume = currentVolume
+          return
+        }
+        if (dacLevel == VOLUME_FIXED) {
           // (Said again, so a panel dragged down goes back to full.)
           currentVolume = VOLUME_STEPS
           return
         }
         val c = v.coerceIn(0, VOLUME_STEPS)
         currentVolume = c
-        hardwareVolume = c * 2
+        dacLevel = c * 2
         nativeSetVolume(c * 2)
       }
     }
@@ -306,14 +350,30 @@ class PlaybackService : Service() {
           if (direction == 1 || direction == -1) step(direction)
           return
         }
-        var before = currentVolume
+        var press: VolumeUndo? = null
         volumeKey(direction, this, apply = {
-          before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+          val route = route()
+          val before = level()
           step(it)
+          press = VolumeUndo(route, before, level())
         }, undo = {
-          audio.setStreamVolume(AudioManager.STREAM_MUSIC, before, 0)
-          sync()
+          val to = press?.target(route(), level())
+          if (to != null) {
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, to, 0)
+            sync()
+          } else {
+            Log.i("BitSpring", "volume key: media volume or its output changed during the press (now ${level()}): left as it is")
+          }
         })
+      }
+      private fun level() = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+      /** Where music plays now: the output devices (Android 13 on), and how many times the
+       *  streams' devices changed (any version; its broadcast may come a little late). */
+      private fun route(): Any {
+        val devices = if (Build.VERSION.SDK_INT >= 33) {
+          runCatching { audio.getAudioDevicesForAttributes(MEDIA).map { it.id } }.getOrNull()
+        } else null
+        return devices to routeChanges
       }
       private fun step(direction: Int) {
         val flags = if (power.isInteractive) AudioManager.FLAG_SHOW_UI else 0
@@ -332,6 +392,7 @@ class PlaybackService : Service() {
       if (volumeWatch != null) return
       val r = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
+          if (i?.action == "android.media.STREAM_DEVICES_CHANGED_ACTION") routeChanges++
           (volumeProvider as? StreamVolume)?.sync()
         }
       }
@@ -426,7 +487,9 @@ class PlaybackService : Service() {
           undo?.invoke()
           val next = out.direction > 0
           Log.i("BitSpring", "volume key ${dir(out.direction)}: released after ${out.heldMs} ms, step taken back (now ${volumeProvider?.currentVolume}), ${if (next) "next" else "previous"} track")
-          nativeCommand(if (next) CMD_NEXT else CMD_PREV, 0.0)
+          // (Down: the previous entry, also past a track's first 3 s, where the button's
+          // previous only starts the track over.)
+          nativeCommand(if (next) CMD_NEXT else CMD_PREV_ENTRY, 0.0)
         }
         VolumeKeyHold.Out.None -> {}
       }
@@ -457,10 +520,7 @@ class PlaybackService : Service() {
       volumeProvider = null
       stopWatchingVolume()
       forgetPress()
-      s.setPlaybackToLocal(AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_MEDIA)
-        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-        .build())
+      s.setPlaybackToLocal(MEDIA)
     }
 
     /** A new track. Starts the foreground service if it isn't running. */
@@ -545,7 +605,7 @@ class PlaybackService : Service() {
       // presses skip; [watchScreen] moves it on the screen's going off and on), back
       // to Android a while after it stops: not between two tracks. (Not while a DAC's volume
       // is on the session, or on its way off it: [hardwareVolume] and [toLocal] see to that.)
-      if (hardwareVolume == VOLUME_NONE && volumeProvider !is DacVolume) {
+      if (!dacOn && volumeProvider !is DacVolume) {
         if (isPlaying) syncVolume(ctx)
         else if (volumeProvider != null) {
           main.removeCallbacks(toLocal)
