@@ -142,8 +142,9 @@ struct AppState {
     media_rev: AtomicU64,
     /// One start at a time: a click in the UI and the queue's own advance can't race.
     play_lock: Mutex<()>,
-    /// The user turned off the short fades at pause, seek and stop (on unless they did).
-    fades_off: AtomicBool,
+    /// The user turned on the short fades at pause, seek and stop (off unless they did: a
+    /// bit-perfect player changes no sample it isn't asked to).
+    fades_on: AtomicBool,
     /// How long tracks of different albums cross into each other, in seconds; 0 = they don't
     /// (see `crossfade`).
     crossfade_secs: AtomicU32,
@@ -879,7 +880,7 @@ fn begin(
     dsd_note: Option<DsdNote>,
 ) -> CmdResult<NowPlayingDto> {
     let (dsp, dsd_out_note) = dsp_for(state, device, exclusive, dop);
-    let opts = PlayOptions { exclusive, dsp, start_at, start_paused, fades: !state.fades_off.load(Ordering::Relaxed) };
+    let opts = PlayOptions { exclusive, dsp, start_at, start_paused, fades: state.fades_on.load(Ordering::Relaxed) };
     let mut signal = start(state, device, track.clone(), opts, dsd_out_note)?;
     signal.dsd_note = dsd_note.clone();
     let current = Current {
@@ -1525,7 +1526,7 @@ fn stop(state: State<'_, AppState>) {
 /// plays now, without a restart. Never touches a track playing through: bit-perfect stays.
 #[tauri::command]
 fn set_fades(state: State<'_, AppState>, on: bool) {
-    state.fades_off.store(!on, Ordering::Relaxed);
+    state.fades_on.store(on, Ordering::Relaxed);
     if let Some(p) = state.player.lock().unwrap().as_ref() {
         p.set_fades(on);
     }
@@ -1701,7 +1702,7 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
     for next in state.lined_up.lock().unwrap().iter() {
         set_level(&settings, std::path::Path::new(&next.path), &next.track);
     }
-    let opts = PlayOptions { exclusive: cur.exclusive, dsp: settings, start_at: pos, start_paused: paused, fades: !state.fades_off.load(Ordering::Relaxed) };
+    let opts = PlayOptions { exclusive: cur.exclusive, dsp: settings, start_at: pos, start_paused: paused, fades: state.fades_on.load(Ordering::Relaxed) };
     let mut signal = start(state, &device, cur.track.clone(), opts, dsd_out_note)?;
     signal.dsd_note = cur.dsd_note.clone();
     cur.dsd_out_note = signal.dsd_out_note.clone();
