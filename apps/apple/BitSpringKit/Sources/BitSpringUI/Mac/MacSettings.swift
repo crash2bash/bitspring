@@ -253,7 +253,7 @@ private struct MacAbout: View {
                     .foregroundStyle(Web.porcelain)
                 PopHint(s.t("native.licenceApp"))
                 Link(destination: URL(string: "https://github.com/crash2bash/bitspring/blob/main/LICENSE")!) {
-                    Text(verbatim: "MIT License").font(Web.font(.medium, 13)).foregroundStyle(Web.porcelain).underline()
+                    Text(verbatim: "GNU GPL v3").font(Web.font(.medium, 13)).foregroundStyle(Web.porcelain).underline()
                 }
                 PopHint(s.t("native.licenceFonts")).padding(.top, 4)
                 ForEach(["Barlow-OFL", "BarlowSemiCondensed-OFL"], id: \.self) { file in
