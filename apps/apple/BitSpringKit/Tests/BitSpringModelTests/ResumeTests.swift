@@ -67,6 +67,30 @@ private func place(index: Int = 1, position: Double = 42, savedAt: Int64 = 1000)
         #expect(ResumeStore(dir: dir).load()?.index == 2)
     }
 
+    /// A bookmark renewed at the same path (it went stale) writes the place whole: the position
+    /// file alone would leave the old grant in `resume.json` for the next start.
+    @Test func aRenewedBookmarkIsWrittenWhole() {
+        let dir = tempDir()
+        let store = ResumeStore(dir: dir)
+        var first = place()
+        first.bookmarks = ["/ext/Album": "old"]
+        store.save(first)
+        store.flush()
+        var renewed = place(position: 60, savedAt: 2000)
+        renewed.bookmarks = ["/ext/Album": "fresh"]
+        #expect(!ResumeStore.samePlace(first, renewed))
+        store.save(renewed)
+        store.flush()
+        #expect(!FileManager.default.fileExists(atPath: dir.appending(path: ResumeStore.positionFileName).path))
+        #expect(ResumeStore(dir: dir).load()?.bookmarks == ["/ext/Album": "fresh"])
+        // As read back at the next start too: the stale one there, the fresh one written whole.
+        let next = ResumeStore(dir: tempDir())
+        next.saveNow(first)
+        _ = next.load()
+        next.saveNow(renewed)
+        #expect(next.load()?.bookmarks == ["/ext/Album": "fresh"])
+    }
+
     /// A position kept for another place (or another entry) doesn't count.
     @Test func aStrayPositionIsIgnored() {
         let p = place()
@@ -137,6 +161,30 @@ private func place(index: Int = 1, position: Double = 42, savedAt: Int64 = 1000)
         #expect(SavedPlace(paths: ["/a"], index: 3).checked() == nil)
         #expect(SavedPlace(paths: []).checked() == nil)
         #expect(SavedPlace(paths: ["/a"], position: 500, duration: 200).checked()?.position == 200)
+    }
+
+    /// Times no track has (a damaged file: past Int.max, they'd trap where they are shown) are
+    /// taken as unknown, the position as the start, read through the position file too.
+    @Test func implausibleTimesAreLeftOut() throws {
+        let p = try #require(SavedPlace(paths: ["/a"], position: 1e300, duration: 1e300).checked())
+        #expect(p.position == 0)
+        #expect(p.duration == 0)
+        let q = try #require(SavedPlace(paths: ["/a"], position: 1e8, duration: 300).checked())
+        #expect(q.position == 0)
+        #expect(q.duration == 300)
+        let r = try #require(SavedPlace(paths: ["/a"], position: 120, duration: .infinity).checked())
+        #expect(r.position == 120)
+        #expect(r.duration == 0)
+        #expect(SavedPlace(paths: ["/a"], position: 9_000_000, duration: 9_500_000).checked()?.position == 9_000_000)
+        #expect(Format.clock(p.position) == "0:00")
+
+        let dir = tempDir()
+        let store = ResumeStore(dir: dir)
+        store.saveNow(place())
+        store.saveNow(place(position: 5e18, savedAt: 2000))
+        let back = try #require(ResumeStore(dir: dir).load())
+        #expect(back.position == 0)
+        #expect(back.duration == 300)
     }
 }
 

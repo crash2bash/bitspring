@@ -127,9 +127,12 @@ public final class ResumeStore: @unchecked Sendable {
         }
     }
 
-    /// The same queue, entry and words: only the position (and the time) moved.
+    /// The same queue, entry, words and bookmarks: only the position (and the time) moved. (A
+    /// bookmark renewed at the same path, gone stale, is another place: the old one wouldn't
+    /// open the file at the next start.)
     public static func samePlace(_ a: SavedPlace, _ b: SavedPlace) -> Bool {
         a.index == b.index && a.nextPlace == b.nextPlace && a.album == b.album && a.cover == b.cover
             && a.paths == b.paths && a.straight == b.straight && a.labels == b.labels
+            && a.bookmarks == b.bookmarks
     }
 }
