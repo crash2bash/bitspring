@@ -80,7 +80,7 @@
   let repeat = $state<Repeat>(load("repeat", "off"));
   let canNext = $derived(index < queue.length - 1 || (repeat === "all" && queue.length > 0));
   let now = $state<NowPlaying | null>(null);
-  let status = $state<Status>({ active: false, position: 0, duration: 0, paused: false, finished: false, peakDb: null, underruns: 0, buffering: false, buffered: 0, error: null, queueIndex: null, nowRev: 0, advanceError: null, systemVolume: null, load: null, filterStep: null, dsdStep: null, crossfading: false, volumeDb: null, level: null });
+  let status = $state<Status>({ active: false, position: 0, duration: 0, paused: false, finished: false, peakDb: null, underruns: 0, buffering: false, buffered: 0, error: null, queueIndex: null, nowRev: 0, advanceError: null, systemVolume: null, wiredVolume: null, load: null, filterStep: null, dsdStep: null, crossfading: false, volumeDb: null, level: null });
   /** The backend's nowRev we are showing; when it moves, the queue went on by itself. */
   let knownRev = 0;
   let lastOutputError: string | null = null;
@@ -342,7 +342,7 @@
 
   /** The glass backdrop glows with the signal's colour: brass untouched, violet processed. */
   let exact = $derived(!!now?.signal.bitPerfect && status.volumeDb === null && systemVolumeAtUnity(status) && !status.crossfading);
-  let signalState = $derived(!now || testing ? null : exact ? "bp" : "dsp");
+  let signalState = $derived(!now || testing || status.error ? null : exact ? "bp" : "dsp");
   /** What the output runs at for the loaded track, as the display has it (the device list's own
    *  rate is as old as the list, and upsampling or another track has changed it since). */
   let liveRate = $derived.by(() => {
@@ -1301,9 +1301,12 @@
           {#if now.artist}<button class="mini-artist" onclick={() => goToLibrary("artist")} title={t("mini.openArtist")}>{artistLabel(now.artist)}</button>{/if}
         </span>
       </div>
+      <!-- (Nothing reaches the DAC while the output has an error: no signal label then.) -->
+      {#if !status.error}
       <span class="mini-sig" class:ok={exact}>
         <i aria-hidden="true"></i>{t(exact ? "signal.bitPerfect" : "signal.processing")}{t("list.sep")}{#if now.signal.dop && now.signal.dsdRate}{dsdName(now.signal.dsdRate)} DoP{:else if now.signal.dsdOut}DSD{now.signal.dsdOut} DoP{:else}{khz(now.signal.deviceRate)} {t("unit.khz")}{/if}
       </span>
+      {/if}
       <div class="mini-keys" dir="ltr">
         <button onclick={prev} aria-label={t("common.prev")} title={hint(t("common.prev"), `${modKey}←`)} disabled={testing}>
           <svg width="14" height="14" viewBox="0 0 22 22" aria-hidden="true"><path d="M6 4v14M18 4L8 11l10 7z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>

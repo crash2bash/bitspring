@@ -171,6 +171,7 @@
   "verdict.test": "先是左耳的低音，然后是右耳的高音。如果正好相反，说明左右声道接反了。",
   "verdict.dop": "DAC 逐比特接收文件中的 DSD 流，以 DoP 封装。",
   "verdict.iosVolume": "DAC 收到的是文件中的采样，但 iPhone 音量没有调到最大，iOS 可能会重新计算这些采样。要实现 bit-perfect 播放，请把 iPhone 音量调到最大，改在 DAC 上调节音量。",
+  "verdict.iosVolumeWired": "如果 iPhone 的音量键会改变这个 DAC 的音量，请把 iPhone 音量保持在最大：否则 iOS 可能会降低采样值。对于没有自带音量控制的 DAC（例如 FiiO Q7），iOS 会锁定音量，采样原样通过。",
   "verdict.bitPerfect": "DAC 收到的正是文件中存储的采样。",
   "verdict.network": "网络播放器收到的正是文件中存储的采样。",
   "verdict.lossy": "这是有损压缩文件。DAC 收到的是未经改动的解码信号。",

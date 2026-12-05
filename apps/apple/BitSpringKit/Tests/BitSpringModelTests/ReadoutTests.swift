@@ -145,6 +145,14 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         #expect(SignalState(now: now, status: status, platform: .iPhone) == .bitPerfect)
         #expect(Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .iPhone).lamp == "Bit-perfect")
         #expect(SignalState(now: now, status: status, platform: .mac) == .bitPerfect)
+        // A wired DAC with the slider below maximum: still bit-perfect, with the reminder.
+        status.wiredVolume = 0.5
+        let wired = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .iPhone)
+        #expect(wired.lamp == "Bit-perfect")
+        #expect(wired.verdict.contains("If the iPhone's volume buttons change this DAC's volume"))
+        status.wiredVolume = 1
+        #expect(!Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .iPhone).verdict.contains("volume buttons"))
+        status.wiredVolume = nil
         status.systemVolume = 1
         status.crossfading = true
         #expect(SignalState(now: now, status: status, platform: .iPhone) == .processed)

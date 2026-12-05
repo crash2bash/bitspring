@@ -12,9 +12,12 @@ public enum SignalState: Sendable, Hashable {
     case none, bitPerfect, processed
 
     /// As the web page's `signalState`: bit-perfect when the DAC gets the file's own samples
-    /// (no software volume, the iPhone's volume at maximum, no crossfade under way).
+    /// (no software volume, the iPhone's volume at maximum, no crossfade under way, and no
+    /// output error: DoP muted for the volume, a DAC unplugged).
     public init(now: NowPlaying?, status: Status, platform: Platform = .current) {
-        guard status.hasLiveSignal, let now else {
+        // An output error (DoP muted for the volume, the DAC unplugged): nothing reaches the DAC,
+        // so neither colour.
+        guard status.hasLiveSignal, status.error == nil, let now else {
             self = .none
             return
         }
@@ -163,7 +166,10 @@ public struct Readout: Sendable, Hashable {
                 return s.sentences(s.t("verdict.iosVolume"), noDsdOut)
             }
             if exact {
-                return s.sentences(s.t(signal.transport == "Network" ? "verdict.network" : "verdict.bitPerfect"), noDsdOut)
+                // A wired DAC with the iPhone slider below maximum: iOS may scale the samples if the
+                // keys move this DAC's volume (and doesn't if it locks them, as for the FiiO Q7).
+                let wiredHint = (status.wiredVolume ?? 1) < 0.999 ? s.t("verdict.iosVolumeWired") : nil
+                return s.sentences(s.t(signal.transport == "Network" ? "verdict.network" : "verdict.bitPerfect"), wiredHint, noDsdOut)
             }
             let reasons = s.list(decode, toDac, out)
             if reasons.isEmpty && signal.sourceLossy { return s.sentences(s.t("verdict.lossy"), noDsdOut) }

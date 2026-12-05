@@ -132,7 +132,10 @@
     // iOS may scale the samples by the system volume (unless the DAC takes the volume itself).
     if (exactAtUnity && !systemVolumeAtUnity(status))
       return sentences([t("verdict.iosVolume"), noDsdOut]);
-    if (exact) return sentences([t(signal.transport === "Network" ? "verdict.network" : "verdict.bitPerfect"), noDsdOut]);
+    // A wired DAC on the iPhone with the slider below maximum: iOS may scale the samples if
+    // the keys move this DAC's volume (and doesn't if it locks them, as for the FiiO Q7).
+    const wiredHint = status.wiredVolume != null && status.wiredVolume < 0.999 && t("verdict.iosVolumeWired");
+    if (exact) return sentences([t(signal.transport === "Network" ? "verdict.network" : "verdict.bitPerfect"), wiredHint, noDsdOut]);
     const reasons = list([links.decode, links.toDac, links.out]);
     if (!reasons && signal.sourceLossy) return sentences([t("verdict.lossy"), noDsdOut]);
     return sentences([

@@ -36,7 +36,7 @@ pub use crate::coreaudio::{Device, DeviceInfo, Player, output_devices};
 #[cfg(windows)]
 pub use crate::wasapi_out::{Device, DeviceInfo, Player, output_devices};
 #[cfg(target_os = "ios")]
-pub use crate::ios_out::{Device, DeviceInfo, Player, dop_blocker, output_devices, system_volume};
+pub use crate::ios_out::{Device, DeviceInfo, Player, dop_blocker, output_devices, system_volume, wired_slider_volume};
 #[cfg(target_os = "android")]
 pub use crate::android_out::{Device, DeviceInfo, Player, output_devices};
 #[cfg(target_os = "linux")]
@@ -46,6 +46,12 @@ pub use crate::linux_out::{Device, DeviceInfo, Player, output_devices};
 /// on a Mac or PC in exclusive mode the OS volume doesn't touch the stream.
 #[cfg(not(target_os = "ios"))]
 pub fn system_volume() -> Option<f32> {
+    None
+}
+
+/// The iOS slider on a wired output (see ios_out); None elsewhere.
+#[cfg(not(target_os = "ios"))]
+pub fn wired_slider_volume() -> Option<f32> {
     None
 }
 

@@ -467,6 +467,9 @@ struct StatusDto {
     advance_error: Option<AdvanceError>,
     /// System volume 0…1 where the OS may scale our samples with it (iOS); else None.
     system_volume: Option<f32>,
+    /// iOS: the volume slider on a wired output, where `system_volume` is None (the DAC takes
+    /// the volume, or iOS locks it); for a reminder to keep it at maximum. Else None.
+    wired_volume: Option<f32>,
     /// The processing's share of one core (0 until measured); None on the direct path.
     load: Option<f32>,
     /// The upsampling filter was stepped down because the processor couldn't keep up.
@@ -1331,6 +1334,7 @@ impl StatusDto {
         now_rev: u64,
         advance_error: Option<AdvanceError>,
         system_volume: Option<f32>,
+        wired_volume: Option<f32>,
         filter_step: Option<upsampling::FilterStep>,
         dsd_step: Option<dsd_out::DsdStep>,
     ) -> Self {
@@ -1349,6 +1353,7 @@ impl StatusDto {
             now_rev,
             advance_error,
             system_volume,
+            wired_volume,
             load: None,
             filter_step,
             dsd_step,
@@ -1365,6 +1370,7 @@ fn status(state: State<'_, AppState>) -> StatusDto {
     let now_rev = state.now_rev.load(Ordering::Acquire);
     let advance_error = state.advance_error.lock().unwrap().clone();
     let system_volume = output::system_volume();
+    let wired_volume = output::wired_slider_volume();
     let filter_step = state.filter_step.lock().unwrap().clone();
     let dsd_step = state.dsd_step.lock().unwrap().clone();
     let resume_at = *state.resume_at.lock().unwrap();
@@ -1373,8 +1379,8 @@ fn status(state: State<'_, AppState>) -> StatusDto {
         // was finished is being replaced).
         let last = state.last_status.lock().unwrap().clone();
         return match last {
-            Some(s) => StatusDto { buffering: true, finished: false, queue_index, now_rev, advance_error, system_volume, filter_step, dsd_step, ..s },
-            None => StatusDto { buffering: true, ..StatusDto::idle(queue_index, now_rev, advance_error, system_volume, filter_step, dsd_step) },
+            Some(s) => StatusDto { buffering: true, finished: false, queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step, ..s },
+            None => StatusDto { buffering: true, ..StatusDto::idle(queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step) },
         };
     };
     let s = match player.as_ref() {
@@ -1401,6 +1407,7 @@ fn status(state: State<'_, AppState>) -> StatusDto {
                 now_rev,
                 advance_error,
                 system_volume,
+                wired_volume,
                 load: p.load(),
                 filter_step,
                 dsd_step,
@@ -1409,7 +1416,7 @@ fn status(state: State<'_, AppState>) -> StatusDto {
                 level: p.path.level_of(&p.heard()).map(|l| LevelDto { db: l.gain_db(), basis: l.basis, limited: l.limited }),
             }
         }
-        None => StatusDto::idle(queue_index, now_rev, advance_error, system_volume, filter_step, dsd_step),
+        None => StatusDto::idle(queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step),
     };
     drop(player);
     *state.last_status.lock().unwrap() = Some(s.clone());

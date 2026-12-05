@@ -171,6 +171,7 @@
   "verdict.test": "Întâi un ton grav în urechea stângă, apoi unul acut în cea dreaptă. Dacă e invers, canalele sunt inversate.",
   "verdict.dop": "DAC-ul primește fluxul DSD din fișier bit cu bit, împachetat ca DoP.",
   "verdict.iosVolume": "DAC-ul primește eșantioanele fișierului, dar volumul iPhone-ului nu e la maximum, așa că iOS le poate recalcula. Pentru redare bit-perfect, pune volumul iPhone-ului la maximum și reglează volumul din DAC.",
+  "verdict.iosVolumeWired": "Dacă butoanele de volum ale iPhone-ului schimbă volumul acestui DAC, ține iPhone-ul la maximum: altfel iOS poate micșora eșantioanele. La un DAC fără control propriu de volum (cum e FiiO Q7), iOS blochează volumul și eșantioanele trec neschimbate.",
   "verdict.bitPerfect": "DAC-ul primește exact eșantioanele stocate în fișier.",
   "verdict.network": "Playerul de rețea primește exact eșantioanele stocate în fișier.",
   "verdict.lossy": "Fișierul este comprimat cu pierderi. DAC-ul primește semnalul decodat neschimbat.",

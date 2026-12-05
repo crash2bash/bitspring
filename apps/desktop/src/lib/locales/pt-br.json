@@ -171,6 +171,7 @@
   "verdict.test": "Primeiro um tom grave no ouvido esquerdo, depois um agudo no direito. Se for o contrário, os canais estão trocados.",
   "verdict.dop": "O DAC recebe o fluxo DSD do arquivo bit a bit, empacotado em DoP.",
   "verdict.iosVolume": "O DAC recebe as amostras do arquivo, mas o volume do iPhone está abaixo do máximo, então o iOS pode recalculá-las. Para reprodução bit-perfect, coloque o volume do iPhone no máximo e ajuste o volume no DAC.",
+  "verdict.iosVolumeWired": "Se os botões de volume do iPhone mudam o volume deste DAC, mantenha o iPhone no máximo: caso contrário, o iOS pode reduzir as amostras. Em um DAC sem controle de volume próprio (como o FiiO Q7), o iOS bloqueia o volume e as amostras passam sem alteração.",
   "verdict.bitPerfect": "O DAC recebe exatamente as amostras gravadas no arquivo.",
   "verdict.network": "O player de rede recebe exatamente as amostras gravadas no arquivo.",
   "verdict.lossy": "O arquivo tem compressão com perdas. O DAC recebe o sinal decodificado sem alterações.",
