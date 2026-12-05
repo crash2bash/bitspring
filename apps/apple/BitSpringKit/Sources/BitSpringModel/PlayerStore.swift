@@ -136,11 +136,12 @@ public final class PlayerStore {
     /// The track's length as the screens show it: the core's while it plays, else the track's own.
     public var duration: Double { status.active ? status.duration : (now?.duration ?? 0) }
 
-    /// The position at `instant`, between two polls; waiting to resume, the place.
+    /// The position at `instant`, between two polls; waiting to resume, the place. While the
+    /// core buffers (a stream that stalls) the position stands still: the core's own.
     public func position(at instant: ContinuousClock.Instant = .now) -> Double {
         if let waiting, !testing { return waiting.position }
         var p = status.position
-        if status.active && !status.paused {
+        if status.active && !status.paused && !status.buffering {
             let elapsed = statusAt.duration(to: instant)
             p += Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
         }
@@ -217,12 +218,16 @@ public final class PlayerStore {
     @ObservationIgnored private let settings: UiSettings
     /// Where listening stopped is kept (nil: nowhere, the stand-in's demo and the tests).
     @ObservationIgnored private let resume: ResumeStore?
+    /// The access held to music handed over from outside the library (the Mac App Store's
+    /// sandbox), kept with the place for the queue's entries in it.
+    @ObservationIgnored public let access: FileAccess
 
-    public init(api: PlayerApi, settings: UiSettings, platform: Platform = .current, resume: ResumeStore? = nil) {
+    public init(api: PlayerApi, settings: UiSettings, platform: Platform = .current, resume: ResumeStore? = nil, access: FileAccess? = nil) {
         self.api = api
         self.settings = settings
         self.platform = platform
         self.resume = resume
+        self.access = access ?? FileAccess(.none)
         self.marks = MarksStore(api: api)
         shuffle = settings.bool("shuffle", false)
         repeatMode = settings.choice("repeat", repeatModes, "off")
@@ -354,6 +359,8 @@ public final class PlayerStore {
         guard next != q else { return }
         q = next
         mirrorQueue()
+        // (Music handed over that left the queue: its access is let go.)
+        access.settle(q.paths)
         // (Waiting to resume, the stand-in follows the entry waited at.)
         if waiting != nil { showWaiting() }
         keepIfChanged()
@@ -567,6 +574,9 @@ public final class PlayerStore {
 
     /// The library's track at a path, for the track waiting to resume (``LibraryStore`` sets it).
     @ObservationIgnored public var libraryTrack: (@MainActor (String) -> LibTrack?)?
+    /// The library's folders (nil: not known yet), for the bookmarks kept with the place
+    /// (``LibraryStore`` sets it).
+    @ObservationIgnored public var libraryFolders: (@MainActor () -> [String]?)?
 
     /// Everything but the position: a change of any of it keeps the place at once.
     private struct KeptFor: Equatable {
@@ -599,7 +609,17 @@ public final class PlayerStore {
         }.value
         let core = try? await api.status()
         let untouched = q.paths.isEmpty && now == nil && !loading && !testing
-        guard let saved, untouched, core?.active != true else { return }
+        guard var saved, untouched, core?.active != true else { return }
+        // Music handed over from outside the library: its access back through the bookmarks
+        // kept, before anything asks whether its files are still there (folders that moved
+        // followed).
+        if let bookmarks = saved.bookmarks {
+            saved = saved.moving(await access.restore(bookmarks))
+            guard q.paths.isEmpty && now == nil && !loading && !testing else {
+                access.settle(q.paths)
+                return
+            }
+        }
         labels.merge(saved.labels.mapValues(\.title)) { mine, _ in mine }
         keptArtists = saved.labels.compactMapValues(\.artist)
         waiting = Waiting(position: saved.position, duration: saved.duration, album: saved.album, cover: saved.cover)
@@ -669,13 +689,20 @@ public final class PlayerStore {
         await cameBack?.value
         guard let w = waiting else { return }
         let before = q
-        var signedIn: Set<String> = []
-        if before.paths.contains(where: { serviceOf($0) != nil }), let st = try? await api.streamingStatus(), st.available {
-            signedIn = Set(st.accounts.filter(\.signedIn).map(\.service))
+        // (The services signed in; nil when the core couldn't say: their tracks stay, not knowing.)
+        var signedIn: Set<String>? = []
+        if before.paths.contains(where: { serviceOf($0) != nil }) {
+            do {
+                let st = try await api.streamingStatus()
+                signedIn = st.available ? Set(st.accounts.filter(\.signedIn).map(\.service)) : []
+            } catch {
+                signedIn = nil
+            }
         }
         let paths = Set(before.paths)
+        let unreachable = access.unreachable
         let there = await Task.detached(priority: .utility) { [signedIn] in
-            Dictionary(uniqueKeysWithValues: paths.map { p in (p, stillThere(p, known: known, signedIn: signedIn) { FileManager.default.fileExists(atPath: $0) }) })
+            Dictionary(uniqueKeysWithValues: paths.map { p in (p, stillThere(p, known: known, signedIn: signedIn, unreachable: unreachable) { FileManager.default.fileExists(atPath: $0) }) })
         }.value
         // (Changed meanwhile: the listener's doing, which comes first.)
         guard q == before, waiting == w else { return }
@@ -709,6 +736,10 @@ public final class PlayerStore {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: Self.keepEvery)
                     guard !Task.isCancelled else { return }
+                    // (The core's position now: with the app out of sight the polls stop, and
+                    // the time since the last one isn't music heard if the stream stalled.)
+                    await self?.lookAgain()
+                    guard !Task.isCancelled else { return }
                     self?.keep()
                 }
             }
@@ -728,20 +759,39 @@ public final class PlayerStore {
         resume.save(placeNow())
     }
 
-    /// Keep the place now, on disk before this returns: the app goes out of sight (the system
-    /// may end it there) or quits.
+    /// Keep the place now, on disk before this returns: the app quits (or goes out of sight,
+    /// see ``keepGoingAway()``).
     public func keepNow() {
         guard keeping, let resume, !loading, !testing, !inBlindTest else { return }
         resume.saveNow(placeNow())
+    }
+
+    /// The app goes out of sight (the system may end it there): the place kept at once, then
+    /// again with the core's position read afresh (the last poll's, run on to now, may not be
+    /// what was heard: a stream that stalled meanwhile).
+    @discardableResult
+    public func keepGoingAway() -> Task<Void, Never> {
+        keepNow()
+        return Task {
+            await lookAgain()
+            keepNow()
+        }
+    }
+
+    /// The status read again, quietly (a failure leaves the last one).
+    private func lookAgain() async {
+        try? await catchUp()
     }
 
     /// The place as it stands now (see ``spotToKeep(_:waiting:loaded:ended:position:duration:)``),
     /// with what the queue calls its entries.
     private func placeNow() -> SavedPlace? {
         let n = testing || showingStandIn ? nil : now
-        let loaded = n != nil && status.active && !status.finished && !loading
+        let loaded = n != nil && status.active && !status.finished && !loading ? n?.path : nil
         let length = status.duration > 0 ? status.duration : n?.duration ?? 0
-        guard let spot = spotToKeep(q, waiting: waiting, loaded: loaded, ended: ended, position: position(), duration: length) else { return nil }
+        // (Buffering, the core's own position: nothing is heard meanwhile.)
+        let at = status.buffering ? status.position : position()
+        guard let spot = spotToKeep(q, waiting: waiting, loaded: loaded, ended: ended, position: at, duration: length) else { return nil }
         let path = q.paths[spot.index]
         let w = spot.index == q.index ? waiting : nil
         let track = spot.index == q.index && n?.path == path ? n : nil
@@ -762,7 +812,8 @@ public final class PlayerStore {
             labels: words,
             album: track?.album ?? w?.album,
             // (Embedded art is the file's own, found again from the library; an address is kept.)
-            cover: (track?.cover ?? w?.cover).flatMap { $0.hasPrefix("data:") ? nil : $0 }
+            cover: (track?.cover ?? w?.cover).flatMap { $0.hasPrefix("data:") ? nil : $0 },
+            bookmarks: access.bookmarks(for: q.paths, libraryFolders: libraryFolders?())
         )
     }
 

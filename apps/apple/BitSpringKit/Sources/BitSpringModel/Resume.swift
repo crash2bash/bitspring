@@ -12,7 +12,11 @@ import Foundation
 /// seconds) and how long it is (`duration`, 0 when unknown), and when this was saved (`savedAt`,
 /// unix ms). `labels`: what the queue calls the entries the library may not know (streaming
 /// tracks, playlist lines, CUE tracks); `album` and `cover`: the current track's, when the core
-/// said them (a streaming track's cover is an address; embedded art isn't kept).
+/// said them (a streaming track's cover is an address; embedded art isn't kept). `bookmarks`
+/// (Apple only, which Android ignores): the Mac App Store sandbox's security-scoped bookmarks
+/// (base64) of the files and folders handed over from outside the library that queue entries
+/// are in, by the path each was handed over at: without them a sandboxed app can't open those
+/// files again after a quit (see ``FileAccess``). Nil when there are none.
 public struct SavedPlace: Codable, Sendable, Hashable {
     public var paths: [String]
     public var straight: [Int] = []
@@ -24,8 +28,9 @@ public struct SavedPlace: Codable, Sendable, Hashable {
     public var labels: [String: SavedLabel] = [:]
     public var album: String?
     public var cover: String?
+    public var bookmarks: [String: String]?
 
-    public init(paths: [String], straight: [Int] = [], nextPlace: Int = 0, index: Int = 0, position: Double = 0, duration: Double = 0, savedAt: Int64 = 0, labels: [String: SavedLabel] = [:], album: String? = nil, cover: String? = nil) {
+    public init(paths: [String], straight: [Int] = [], nextPlace: Int = 0, index: Int = 0, position: Double = 0, duration: Double = 0, savedAt: Int64 = 0, labels: [String: SavedLabel] = [:], album: String? = nil, cover: String? = nil, bookmarks: [String: String]? = nil) {
         self.paths = paths
         self.straight = straight
         self.nextPlace = nextPlace
@@ -36,6 +41,7 @@ public struct SavedPlace: Codable, Sendable, Hashable {
         self.labels = labels
         self.album = album
         self.cover = cover
+        self.bookmarks = bookmarks
     }
 
     // (Every key but the queue may be missing: a file of another version.)
@@ -51,6 +57,7 @@ public struct SavedPlace: Codable, Sendable, Hashable {
         labels = try c.decodeIfPresent([String: SavedLabel].self, forKey: .labels) ?? [:]
         album = try c.decodeIfPresent(String.self, forKey: .album)
         cover = try c.decodeIfPresent(String.self, forKey: .cover)
+        bookmarks = try c.decodeIfPresent([String: String].self, forKey: .bookmarks)
     }
 
     public var queue: QueueState {
@@ -65,17 +72,59 @@ public struct SavedPlace: Codable, Sendable, Hashable {
     /// Something a start can show, or nil: an index inside the queue, an added order as long as
     /// the queue (else the play order is taken for it), a position that is a number and not past
     /// the end. A file is read back as it was written, but it may come from another version.
+    /// Places in the added order too big to count on from (a damaged file: adding to the queue
+    /// would overflow) are taken as the same order counted again from 0.
     public func checked() -> SavedPlace? {
         guard !paths.isEmpty, paths.indices.contains(index) else { return nil }
-        let places: [Int]? = straight.count == paths.count && Set(straight).count == straight.count && straight.allSatisfy { $0 >= 0 } ? straight : nil
+        var places: [Int]? = straight.count == paths.count && Set(straight).count == straight.count && straight.allSatisfy { $0 >= 0 } ? straight : nil
+        var next = nextPlace
+        if let given = places, next >= Self.placeLimit || given.contains(where: { $0 >= Self.placeLimit }) {
+            places = compactOrder(given)
+            next = given.count
+        }
         let d = duration.isFinite && duration > 0 ? duration : 0
         var p = position.isFinite && position > 0 ? position : 0
         if d > 0 { p = min(p, d) }
         var out = self
         out.straight = places ?? Array(paths.indices)
-        out.nextPlace = places.map { max(nextPlace, ($0.max() ?? -1) + 1) } ?? paths.count
+        out.nextPlace = places.map { max(next, ($0.max() ?? -1) + 1) } ?? paths.count
         out.position = p
         out.duration = d
+        return out
+    }
+
+    /// More places than any queue is ever given (one a second for millions of years): past it a
+    /// file is damaged.
+    static let placeLimit = 1 << 48
+}
+
+/// `places` (distinct) as 0, 1, 2… in the same order.
+private func compactOrder(_ places: [Int]) -> [Int] {
+    var out = [Int](repeating: 0, count: places.count)
+    for (rank, i) in places.indices.sorted(by: { places[$0] < places[$1] }).enumerated() {
+        out[i] = rank
+    }
+    return out
+}
+
+extension SavedPlace {
+    /// The place with the entries in a folder (or a file) handed over that has moved since
+    /// (`roots`: where it was → where it is now, as its bookmark found it) found there.
+    public func moving(_ roots: [String: String]) -> SavedPlace {
+        let roots = roots.filter { $0.key != $0.value }
+        guard !roots.isEmpty else { return self }
+        func moved(_ p: String) -> String {
+            for (from, to) in roots {
+                if p == from { return to }
+                if p.hasPrefix(from.hasSuffix("/") ? from : from + "/") || p.hasPrefix(from + "#") {
+                    return to + p.dropFirst(from.count)
+                }
+            }
+            return p
+        }
+        var out = self
+        out.paths = paths.map(moved)
+        out.labels = Dictionary(labels.map { (moved($0.key), $0.value) }) { a, _ in a }
         return out
     }
 }
@@ -195,29 +244,36 @@ public struct Spot: Sendable, Hashable {
 }
 
 /// The place to keep, from the player's state: nil when there is nothing to resume (the queue is
-/// empty). `waiting`: the player waits to resume (its place stays the place). `loaded`: the core
-/// has a track of the queue loaded (`position` and `duration` are its, the index the queue's).
-/// `ended`: the queue played to its end: its first track from the start, not "nothing". Anything
-/// else (stopped, a track that didn't start, the playing entry taken out of the queue) keeps the
-/// entry Play would start, from its start: the queue's, else its first.
-public func spotToKeep(_ q: QueueState, waiting: Waiting?, loaded: Bool, ended: Bool, position: Double, duration: Double) -> Spot? {
+/// empty). `waiting`: the player waits to resume (its place stays the place). `loaded`: the path
+/// of the track the core has loaded (`position` and `duration` are its), nil when none; they
+/// count only when it is the queue's entry (a track that didn't start leaves the one before
+/// loaded, and its place isn't the new entry's). `ended`: the queue played to its end: its
+/// first track from the start, not "nothing". Anything else (stopped, a track that didn't
+/// start, the playing entry taken out of the queue) keeps the entry Play would start, from its
+/// start: the queue's, else its first.
+public func spotToKeep(_ q: QueueState, waiting: Waiting?, loaded: String?, ended: Bool, position: Double, duration: Double) -> Spot? {
     guard !q.paths.isEmpty else { return nil }
     let i: Int? = q.paths.indices.contains(q.index) ? q.index : nil
     if let waiting, let i { return Spot(index: i, position: waiting.position, duration: waiting.duration) }
     if ended { return Spot(index: 0, position: 0, duration: 0) }
-    if loaded, let i {
+    if let loaded, let i, q.paths[i] == loaded {
         return Spot(index: i, position: position.isFinite && position > 0 ? position : 0, duration: duration.isFinite && duration > 0 ? duration : 0)
     }
     return Spot(index: i ?? 0, position: 0, duration: 0)
 }
 
 /// Whether the remembered entry `path` can still play: a streaming track when the build has
-/// streaming and its service is signed in (`signedIn`: the services that are); a file when the
-/// library lists it (`known`) or it is still there (`exists`, asked only for the others: the
-/// library may be one scan behind, either way).
-public func stillThere(_ path: String, known: Set<String>, signedIn: Set<String>, exists: (String) -> Bool) -> Bool {
-    if let service = serviceOf(path) { return signedIn.contains(service) }
-    return known.contains(path) || exists(Format.filePath(path))
+/// streaming and its service is signed in (`signedIn`: the services that are; nil when that
+/// couldn't be asked: kept, not knowing); a file when the library lists it (`known`) or it is
+/// still there (`exists`, asked only for the others: the library may be one scan behind, either
+/// way), or when it is in a file or folder handed over whose access didn't come back
+/// (`unreachable`, see ``FileAccess``): not knowing, it stays, and says so if it is played.
+public func stillThere(_ path: String, known: Set<String>, signedIn: Set<String>?, unreachable: [String] = [], exists: (String) -> Bool) -> Bool {
+    if let service = serviceOf(path) { return signedIn.map { $0.contains(service) } ?? true }
+    if known.contains(path) { return true }
+    let file = Format.filePath(path)
+    if unreachable.contains(where: { FileAccess.covers($0, file) }) { return true }
+    return exists(file)
 }
 
 /// What is left of a remembered queue after ``dropGone(_:waiting:keep:)``: the queue and the

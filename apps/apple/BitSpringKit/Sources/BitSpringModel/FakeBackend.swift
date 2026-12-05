@@ -306,6 +306,8 @@ public final class FakeBackend: Backend {
         var quick = false
         /// Commands that fail, as the core's can (tests).
         var refused: Set<String> = []
+        /// A stream that stalled: buffering, the position standing still (tests).
+        var stalled = false
         /// Qobuz and TIDAL (the Mac's).
         var streaming: FakeStreaming
         /// A sign-in waiting for its page's answer.
@@ -694,6 +696,16 @@ public final class FakeBackend: Backend {
         set { state.withLock { $0.quick = newValue } }
     }
 
+    /// The track playing stalls as a stream that stops coming does (or comes again): the core
+    /// buffers, its position stands still. For tests.
+    public func stall(_ on: Bool = true) {
+        state.withLock { s in
+            guard on != s.stalled else { return }
+            setPosition(position(s), &s)
+            s.stalled = on
+        }
+    }
+
     /// Make `command` fail from now on (or work again), for tests.
     public func refuse(_ command: String, _ refused: Bool = true) {
         state.withLock {
@@ -740,7 +752,7 @@ public final class FakeBackend: Backend {
     }
 
     private func position(_ s: State) -> Double {
-        guard !s.paused, !options.frozen, s.now != nil || s.checks.abx != nil else { return s.position }
+        guard !s.paused, !options.frozen, !s.stalled, s.now != nil || s.checks.abx != nil else { return s.position }
         let d = s.since.duration(to: .now)
         return s.position + Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
     }
@@ -824,6 +836,7 @@ public final class FakeBackend: Backend {
         st.active = s.now != nil || s.checks.abx != nil
         st.position = min(position(s), length)
         st.duration = length
+        st.buffering = s.stalled && s.now != nil
         st.paused = s.paused
         if s.checks.abx != nil && s.now == nil {
             st.finished = position(s) >= length

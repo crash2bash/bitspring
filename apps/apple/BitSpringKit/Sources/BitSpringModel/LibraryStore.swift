@@ -123,6 +123,11 @@ public final class LibraryStore {
     public private(set) var genreGroups: [AlbumGroup] = []
     /// The track list as it shows: what "Shuffle" over it plays.
     public private(set) var shownTracks: [LibTrack] = []
+    /// Move on each time the album lists (the grid, the artists, the genres) or the track list
+    /// are made again, whatever they hold: a list's rows ranked in its order (``RowRanks``) go
+    /// by them. Not observed: the lists themselves are.
+    @ObservationIgnored public private(set) var albumListsRevision = 0
+    @ObservationIgnored public private(set) var trackListRevision = 0
     /// The lists have been worked out once (until then nothing is said about them being empty).
     public private(set) var albumsReady = false
     public private(set) var tracksReady = false
@@ -189,6 +194,9 @@ public final class LibraryStore {
         favOnly = settings.bool("lib.favOnly", false)
         // The track waiting to resume is shown as the library knows it.
         player.libraryTrack = { [weak self] path in self?.track(path) }
+        // (Music handed over from inside these needs no bookmark of its own kept: the core
+        // opens them again.)
+        player.libraryFolders = { [weak self] in self?.status?.folders }
     }
 
     // MARK: Start-up and refreshing
@@ -389,6 +397,7 @@ public final class LibraryStore {
             artistGroups = out.artists
             artistSections = out.sections
             genreGroups = out.genres
+            albumListsRevision += 1
             albumsReady = true
         }
     }
@@ -401,6 +410,7 @@ public final class LibraryStore {
         tracksJob = Task {
             guard let out = await Self.trackList(index, filter, sort, ascending, marks, dr), !Task.isCancelled else { return }
             shownTracks = out
+            trackListRevision += 1
             tracksReady = true
         }
     }

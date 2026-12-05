@@ -156,12 +156,12 @@ private final class WarningLog: @unchecked Sendable {
 
     @Test func whatIsKept() {
         let q = queue(["/a", "/b", "/c"], at: 1)
-        #expect(spotToKeep(QueueState(), waiting: nil, loaded: true, ended: false, position: 3, duration: 9) == nil)
-        #expect(spotToKeep(q, waiting: Waiting(position: 12, duration: 40), loaded: false, ended: false, position: 0, duration: 0) == Spot(index: 1, position: 12, duration: 40))
-        #expect(spotToKeep(q, waiting: nil, loaded: true, ended: false, position: 33, duration: 200) == Spot(index: 1, position: 33, duration: 200))
-        #expect(spotToKeep(q, waiting: nil, loaded: false, ended: true, position: 33, duration: 200) == Spot(index: 0, position: 0, duration: 0))
-        #expect(spotToKeep(q, waiting: nil, loaded: false, ended: false, position: 33, duration: 200) == Spot(index: 1, position: 0, duration: 0))
-        #expect(spotToKeep(queue(["/a"], at: -1), waiting: nil, loaded: false, ended: false, position: 0, duration: 0) == Spot(index: 0, position: 0, duration: 0))
+        #expect(spotToKeep(QueueState(), waiting: nil, loaded: "/b", ended: false, position: 3, duration: 9) == nil)
+        #expect(spotToKeep(q, waiting: Waiting(position: 12, duration: 40), loaded: nil, ended: false, position: 0, duration: 0) == Spot(index: 1, position: 12, duration: 40))
+        #expect(spotToKeep(q, waiting: nil, loaded: "/b", ended: false, position: 33, duration: 200) == Spot(index: 1, position: 33, duration: 200))
+        #expect(spotToKeep(q, waiting: nil, loaded: nil, ended: true, position: 33, duration: 200) == Spot(index: 0, position: 0, duration: 0))
+        #expect(spotToKeep(q, waiting: nil, loaded: nil, ended: false, position: 33, duration: 200) == Spot(index: 1, position: 0, duration: 0))
+        #expect(spotToKeep(queue(["/a"], at: -1), waiting: nil, loaded: nil, ended: false, position: 0, duration: 0) == Spot(index: 0, position: 0, duration: 0))
     }
 
     @Test func goneEntriesLeaveQuietly() {
@@ -338,5 +338,117 @@ private final class WarningLog: @unchecked Sendable {
         #expect(store.now?.path == paths[2])
         #expect(store.position() == 0)
         #expect(backend.playFileCalls == 0)
+    }
+}
+
+/// What a review of the first version found: a place saved against the wrong track, a position
+/// run on through a stalled stream, streamed entries dropped when the services couldn't be
+/// asked, a damaged file's numbers.
+@Suite struct ResumeEdgeTests {
+    private func queue(_ paths: [String], at index: Int) -> QueueState {
+        var q = QueueState().replacing(with: paths)
+        q.index = index
+        return q
+    }
+
+    /// B didn't open: the core still has A loaded; B is kept from its own start, not at A's
+    /// place.
+    @Test func aTrackThatDidntStartIsKeptFromItsStart() {
+        let q = queue(["/a", "/b"], at: 1)
+        #expect(spotToKeep(q, waiting: nil, loaded: "/a", ended: false, position: 95, duration: 200) == Spot(index: 1, position: 0, duration: 0))
+    }
+
+    @Test func servicesThatCouldntBeAskedKeepTheirTracks() {
+        #expect(stillThere("qobuz:track:1", known: [], signedIn: nil) { _ in false })
+        #expect(!stillThere("qobuz:track:1", known: [], signedIn: []) { _ in true })
+    }
+
+    @Test func filesWhoseAccessDidntComeBackStay() {
+        #expect(stillThere("/ext/Album/1.flac", known: [], signedIn: [], unreachable: ["/ext/Album"]) { _ in false })
+        #expect(stillThere("/ext/Album/i.flac#cue:2-", known: [], signedIn: [], unreachable: ["/ext/Album/i.flac"]) { _ in false })
+        #expect(!stillThere("/ext/Album 2/1.flac", known: [], signedIn: [], unreachable: ["/ext/Album"]) { _ in false })
+    }
+
+    /// Numbers too big to add to: the same order, counted again from 0 (no trap).
+    @Test func hugePlacesAreCountedAgain() throws {
+        let json = #"{"paths": ["/a", "/b", "/c"], "index": 0, "straight": [9223372036854775807, 3, 7], "nextPlace": 9223372036854775807}"#
+        let p = try #require(try JSONDecoder().decode(SavedPlace.self, from: Data(json.utf8)).checked())
+        #expect(p.straight == [2, 0, 1])
+        #expect(p.nextPlace == 3)
+        // The queue grows from there.
+        #expect(p.queue.appending(["/d"]).straight == [2, 0, 1, 3])
+        let next = try #require(SavedPlace(paths: ["/a", "/b"], straight: [1, 0], nextPlace: .max).checked())
+        #expect(next.straight == [1, 0])
+        #expect(next.nextPlace == 2)
+        // Sane numbers stay as they were.
+        #expect(SavedPlace(paths: ["/a", "/b"], straight: [10, 4], nextPlace: 12).checked()?.straight == [10, 4])
+        #expect(SavedPlace(paths: ["/a", "/b"], straight: [10, 4], nextPlace: 12).checked()?.nextPlace == 12)
+    }
+}
+
+/// The same, on the player.
+@MainActor
+@Suite struct ResumeEdgePlayerTests {
+    private func player() async -> (PlayerStore, FakeBackend, URL, [String]) {
+        let paths = FakeBackend(scene: .bitPerfect, platform: .iPhone).sampleQueue
+        let dir = tempDir()
+        let backend = FakeBackend(scene: .none, platform: .iPhone)
+        backend.quick = true
+        let store = PlayerStore(api: PlayerApi(backend: backend), settings: UiSettings(values: [:]), platform: .iPhone, resume: ResumeStore(dir: dir))
+        await store.load().value
+        return (store, backend, dir, paths)
+    }
+
+    /// A plays, B fails to open: B is kept from its start, not at A's place.
+    @Test func aFailedStartKeepsTheNewEntryFromItsStart() async {
+        let (store, _, dir, paths) = await player()
+        await store.playPaths([paths[0], "/m/broken.flac"], start: 0).value
+        await store.seek(95).value
+        await store.playIndex(1).value
+        #expect(store.index == 1)
+        #expect(store.error != nil)
+        store.keepNow()
+        let kept = ResumeStore(dir: dir).load()
+        #expect(kept?.index == 1)
+        #expect(kept?.position == 0)
+    }
+
+    /// A stream stalls: the core buffers, its position stands still, and so does the one kept,
+    /// whether the last poll was a moment ago or long before (the app out of sight).
+    @Test func aStalledStreamIsntCountedAsHeard() async throws {
+        let (store, backend, dir, paths) = await player()
+        await store.playPaths(paths, start: 0).value
+        await store.seek(50).value
+        await store.refresh()
+        // Stalled after the last poll: the position kept is the core's, read again.
+        backend.stall()
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(store.position() > 50.3)
+        await store.keepGoingAway().value
+        let kept = try #require(ResumeStore(dir: dir).load())
+        #expect(kept.position >= 50 && kept.position < 50.2, "\(kept.position)")
+        // Seen buffering: the position doesn't run on between polls either.
+        let at = store.position()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(store.position() == at)
+        store.keepNow()
+        #expect(ResumeStore(dir: dir).load()?.position == at)
+    }
+
+    /// The services couldn't be asked: the streamed entries stay.
+    @Test func streamedEntriesStayWhenTheServicesCantBeAsked() async {
+        let dir = tempDir()
+        let paths = ["/m/a.flac", "tidal:track:7", "/m/b.flac"]
+        ResumeStore(dir: dir).saveNow(SavedPlace(paths: paths, index: 0, savedAt: 1000))
+        let backend = FakeBackend(scene: .none, platform: .mac)
+        backend.refuse("streaming_status")
+        let store = PlayerStore(api: PlayerApi(backend: backend), settings: UiSettings(values: [:]), platform: .mac, resume: ResumeStore(dir: dir))
+        await store.load().value
+        await store.dropGoneEntries(known: ["/m/a.flac", "/m/b.flac"])
+        #expect(store.queue == paths)
+        // Asked, and signed out of TIDAL: it goes.
+        backend.refuse("streaming_status", false)
+        await store.dropGoneEntries(known: ["/m/a.flac", "/m/b.flac"])
+        #expect(store.queue == ["/m/a.flac", "/m/b.flac"])
     }
 }
