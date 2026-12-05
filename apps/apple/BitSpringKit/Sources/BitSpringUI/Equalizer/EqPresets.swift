@@ -76,7 +76,8 @@ struct PresetList: View {
         let eq = model.eq
         let editId = eq.editId
         let heard = eq.heard
-        VStack(alignment: .leading, spacing: 6) {
+        // (Made as they scroll into sight: imported headphone profiles add up.)
+        LazyVStack(alignment: .leading, spacing: 6) {
             ForEach(eq.eqs?.presets ?? []) { p in
                 PresetTile(name: p.name, meta: p.preset, selected: p.id == editId, live: p.id == editId && heard) { eq.choose(p.id) }
             }

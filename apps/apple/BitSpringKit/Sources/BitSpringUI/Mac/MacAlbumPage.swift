@@ -155,6 +155,9 @@ private struct AlbumProof: View {
         let tracks = library.tracks(of: album)
         let parts = discs(tracks)
         let flat = parts.flatMap(\.tracks)
+        // Each track's place in play order, looked up once (a box set's rows asked it of the
+        // whole album each).
+        let places = Dictionary(flat.enumerated().map { ($1.path, $0) }) { first, _ in first }
         let cells: [TrackCell] = [.number, .title, .resolution, .dr, .time] + (library.ratingsShown ? [.rating] : []) + [.heart]
         let cols = TrackCols(cells, width: width, drWidth: 56)
         let now = model.store.now?.path
@@ -167,6 +170,8 @@ private struct AlbumProof: View {
                     AlbumFindings(album: album)
                     MacTableHeader(cols: cols)
                         .padding(.top, 20)
+                    // The rows made as they come into sight (a box set runs to hundreds).
+                    LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(parts.enumerated()), id: \.element.id) { d, disc in
                         if parts.count > 1 {
                             Text(s.t("native.libDisc", ["n": s.num(disc.number ?? d + 1)]))
@@ -179,7 +184,7 @@ private struct AlbumProof: View {
                                 .accessibilityAddTraits(.isHeader)
                         }
                         ForEach(Array(disc.tracks.enumerated()), id: \.element.path) { k, track in
-                            let i = flat.firstIndex { $0.path == track.path } ?? 0
+                            let i = places[track.path] ?? 0
                             let current = track.path == now
                             let previous = k > 0 ? disc.tracks[k - 1].path : nil
                             let rule = k > 0 && !current && selected != track.path && previous != now && previous != selected
@@ -194,6 +199,7 @@ private struct AlbumProof: View {
                             })
                             .contextMenu { TrackActions(track: track, inAlbum: true) { library.play(album, from: i) } }
                         }
+                    }
                     }
                 }
                 .frame(width: width > 0 ? width : nil, alignment: .leading)

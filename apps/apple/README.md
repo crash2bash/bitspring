@@ -95,6 +95,8 @@ variant before replacing the shared XCFramework with the other.
 | `-ripAlbum <title>` | Debug builds: that album's rip check, only if the web UI would offer it (one request to the CUETools Database). |
 | `-abx <processing\|filters\|files>` | Debug builds: a blind test of what plays (`-abxVia enhancers`: from the processing sheet's key), or of `-abxA` against `-abxB` with nothing playing; `-abxForce YES` lets the keys work on identical sides (digital silence), `-abxTrials`, `-abxAnswers <n>`, then `-abxEnd close\|tab\|stay` after `-abxEndAfter <s>`; the player's state before, during and after in the log. |
 | `-importWebSettingsFrom <folder>` | Debug builds, at a first start (no `ui-settings.json` yet): the web UI's settings taken over from that WebKit store (a `WebsiteData` folder or its `Default`), as a release build takes them from the Tauri app's web view (`WebSettingsImport`). |
+| `-libraryReturn <album title>` | Debug builds: the album grid's place through another section and back, then that album's page opened over the grid and closed; the log says which album the grid has at its top at each step ("BitSpring check: libraryReturn"). |
+| `-countBodies YES` | Debug builds: every five seconds, how many times the long lists' rows (and the root view) were worked out, in the log ("BitSpring bodies:"): which rows a scroll makes, and whether rows are drawn again while music plays. |
 | `-snapshot <prefix>` | Mac, debug builds: every few seconds each window (a sheet is one) drawn by the app itself into `<prefix>.<n>.png` and `<prefix>.<n>.layers.png`, for a Mac whose display is asleep or shared (the window server's captures come out blank then; glass and materials come out flat here). |
 | `-AppleLanguages (ar)` | The system language for the app, as for any app. |
 
@@ -183,6 +185,16 @@ The silent Mac demo includes scenes for catalogue and account states:
 `streaming`, `streamsearch`, `streamalbum`, `streamfav`, `streamlists`, `streamplaylist`,
 `streamimport`, `streamtidal`, `streamexpired`, `streamoffline`, `streamfind`, `streamplaying`,
 `signin`, `signinclosed` and `signinself`. The sign-in scenes use a local fixture.
+
+## Where listening stopped
+
+As on Android (core/ResumeStore.kt), the queue and the place in it are kept beside
+`ui-settings.json`: `resume.json` when the queue, the entry or the state changes, and
+`resume-position.json` (the position alone) every ten seconds while music plays, when the app goes
+to the background and when it quits (`ResumeStore`, the rules in `Resume.swift`). The next start
+shows that track paused at its place, with nothing opened on the output until Play. Entries whose
+files are gone leave the queue once the library has been looked at whole; on the iPhone, files
+are found again in the app's folder when an update has moved it.
 
 ## Settings from the Tauri app
 

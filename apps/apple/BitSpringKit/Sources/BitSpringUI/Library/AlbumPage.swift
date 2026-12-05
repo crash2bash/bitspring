@@ -289,6 +289,7 @@ struct TrackRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let _ = BodyCounts.tick("TrackRow")
         let library = model.library
         let current = model.store.now?.path == track.path
         let fav = library.marks.isFavorite(track.path)

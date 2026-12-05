@@ -471,6 +471,7 @@ private struct EntryRow: View {
     @Environment(\.strings) private var s
 
     var body: some View {
+        let _ = BodyCounts.tick("MacEntryRow")
         let e = row.entry
         let playlists = model.playlists
         let live = Web.live(model.store.signal == .none ? .bitPerfect : model.store.signal)

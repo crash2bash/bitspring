@@ -251,6 +251,10 @@ private struct LibraryLists: View {
                     guard route == nil else { return }
                     withAnimation(Motion.content) { proxy.scrollTo(LibraryBar.top, anchor: .top) }
                 }
+                // Another search, filter or order: the list starts at its top (as on Android).
+                .onChange(of: library.listsFromTop) {
+                    proxy.scrollTo(LibraryBar.top, anchor: .top)
+                }
             }
             .frame(maxHeight: .infinity)
         }
