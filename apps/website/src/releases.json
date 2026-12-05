@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.27.7",
+    "name": "BitSpring 0.27.7 for Android",
+    "date": "2026-12-05T07:57:01Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.27.7",
+    "notes": "- DSD files on memory cards and in any folder. Before Android 17, Android hides DSD files (DSF, DFF) from music players everywhere except the player's own folder, and on every version it hides SACD ISO images and CUE sheets. Open Library → the folder icon next to the album count, and tap **Allow access to all files**: BitSpring then finds these files wherever they are, memory cards included. The access stays off until you turn it on, and you can turn it off again in Android's settings.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.27.6",
     "name": "BitSpring 0.27.6 for Android",
     "date": "2026-12-05T07:14:12Z",
