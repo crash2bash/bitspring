@@ -81,6 +81,49 @@ pub fn probe(path: &Path) -> Result<Info> {
     Ok(info)
 }
 
+/// A file's length (frames, sample rate) from its header alone, neither its tags nor its audio
+/// read: APE's header (and seek table), WavPack's first block header, TTA's stream header.
+/// None when the header doesn't say (a WavPack file of unknown length or an unusual rate).
+pub(crate) fn header_length(path: &Path) -> Option<(u64, u32)> {
+    use std::io::Read;
+    match Kind::of(path)? {
+        Kind::Ape => {
+            let dec = ape_decoder::ApeDecoder::new(BufReader::new(File::open(path).ok()?)).ok()?;
+            let i = dec.info();
+            Some((i.total_samples, i.sample_rate))
+        }
+        Kind::WavPack => {
+            // The first block, past any junk or tag in front of it.
+            let mut head = Vec::new();
+            File::open(path).ok()?.take(64 << 10).read_to_end(&mut head).ok()?;
+            let at = head.windows(4).position(|w| w == b"wvpk")?;
+            let h = wavicle::BlockHeader::parse(&head[at..]).ok()?;
+            (h.block_index == 0).then_some(())?;
+            Some((h.total_samples?, h.flags.sample_rate()?))
+        }
+        Kind::Tta => {
+            // An ID3v2 tag may come first (10 bytes, a syncsafe size, and a footer when flagged).
+            let mut f = File::open(path).ok()?;
+            let mut b = [0u8; 22];
+            f.read_exact(&mut b[..10]).ok()?;
+            let skip = if &b[..3] == b"ID3" {
+                let size = b[6..10].iter().fold(0u64, |n, &x| n << 7 | (x & 0x7f) as u64);
+                10 + size + if b[5] & 0x10 != 0 { 10 } else { 0 }
+            } else {
+                0
+            };
+            f.seek(SeekFrom::Start(skip)).ok()?;
+            f.read_exact(&mut b).ok()?;
+            if &b[..4] != b"TTA1" {
+                return None;
+            }
+            let rate = u32::from_le_bytes(b[10..14].try_into().unwrap());
+            let total = u32::from_le_bytes(b[14..18].try_into().unwrap());
+            Some((total as u64, rate))
+        }
+    }
+}
+
 fn open_source(path: &Path, kind: Kind) -> Result<(Info, Box<dyn Source>)> {
     let mut meta = read_tags(path).unwrap_or_default();
     if meta.cover.is_none() {
@@ -452,6 +495,34 @@ mod tests {
             }
             eprintln!("ok {} ({} Hz, {} bit, {} ch, {:.1} s)", p.display(), info.sample_rate, info.bits, info.channels, info.duration_secs());
         }
+    }
+
+    /// WavPack's and TTA's lengths come from their headers (a tag in front of TTA skipped), and
+    /// agree with what decoding finds.
+    #[test]
+    fn lengths_from_the_header_alone() {
+        let dir = std::env::temp_dir().join(format!("bitspring-lossless-length-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let samples: Vec<i32> = (0..2 * 44_100).map(|i| (i % 200 - 100) * 50).collect();
+        let wv = dir.join("a.wv");
+        let params = wavicle::EncodeParams { channels: 2, sample_rate: 44_100, bits_per_sample: 16 };
+        std::fs::write(&wv, wavicle::encode_int(params, &samples).unwrap()).unwrap();
+        let tta = dir.join("a.tta");
+        let coded = oxideav_tta::encode(&samples, 2, 16, 44_100).unwrap();
+        std::fs::write(&tta, &coded).unwrap();
+        let tagged = dir.join("tagged.tta");
+        let mut v = b"ID3\x04\x00\x00\x00\x00\x00\x05".to_vec();
+        v.extend([0u8; 5]);
+        v.extend(&coded);
+        std::fs::write(&tagged, v).unwrap();
+        for p in [&wv, &tta, &tagged] {
+            assert_eq!(header_length(p), Some((44_100, 44_100)), "{}", p.display());
+            assert_eq!(probe(p).unwrap().frames, 44_100, "{}", p.display());
+            assert_eq!(crate::library::header_duration(p), Some(1.0), "{}", p.display());
+        }
+        std::fs::write(&wv, b"").unwrap();
+        assert_eq!(header_length(&wv), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 

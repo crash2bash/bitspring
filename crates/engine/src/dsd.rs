@@ -1,4 +1,5 @@
-//! DSD: DSF and DSDIFF (.dff) files, and DSD packed into WavPack (.wv, see crate::wavpack_dsd).
+//! DSD: DSF and DSDIFF (.dff) files (plain or DST-compressed, see crate::dsdiff_dst), and DSD
+//! packed into WavPack (.wv, see crate::wavpack_dsd).
 //!
 //! Two ways to play them:
 //! - **DoP** (DSD over PCM): the 1-bit stream goes to the DAC untouched, 16 bits per channel
@@ -26,6 +27,7 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::{MetadataOptions, MetadataReader};
 use symphonia::default::meta::Id3v2Reader;
 
+use crate::channels::Speaker;
 use crate::decode::{DsdSource, Track, TrackMeta, meta_from_revision};
 
 /// 1-bit sample rate of DSD64 (64 × 44.1 kHz).
@@ -40,7 +42,7 @@ const MAX_TAG: u64 = 64 << 20;
 
 /// Offset of the chunk after one at `body` with `size` bytes (chunks are padded to even sizes),
 /// or None when a forged size would overflow — so a chunk walk always moves forward and ends.
-fn next_chunk(body: u64, size: u64) -> Option<u64> {
+pub(crate) fn next_chunk(body: u64, size: u64) -> Option<u64> {
     body.checked_add(size)?.checked_add(size & 1)
 }
 
@@ -82,6 +84,8 @@ enum Layout {
     Dsf { block: usize, lsb_first: bool },
     /// One byte per channel, interleaved.
     Dff,
+    /// DST frames (see crate::dsdiff_dst).
+    Dst(crate::dsdiff_dst::Dst),
     /// A track of a SACD image (see crate::sacd).
     Sacd,
     /// WavPack blocks (see crate::wavpack_dsd).
@@ -94,13 +98,13 @@ pub struct DsdHeader {
     /// 1-bit samples per second per channel.
     pub rate: u32,
     pub channels: usize,
-    /// Which speaker each channel is for, where the file says (a WavPack channel mask); None:
-    /// the usual layout for the count.
+    /// Which speaker each channel is for, where the file says (a WavPack channel mask, DSDIFF
+    /// channel IDs, DSF's channel type); None: the usual layout for the count.
     pub speakers: Option<Vec<crate::channels::Speaker>>,
     /// 1-bit samples per channel.
     pub samples: u64,
     pub meta: TrackMeta,
-    /// "DSF", "DFF", "SACD" or "WavPack".
+    /// "DSF", "DFF" (plain or DST), "SACD" or "WavPack".
     pub container: &'static str,
     layout: Layout,
     data_start: u64,
@@ -169,6 +173,7 @@ fn probe_dsf(f: &mut File, file_len: u64) -> Result<DsdHeader> {
     if u32le(&fmt[16..]) != 0 {
         bail!("DSF: unsupported format id");
     }
+    let kind = u32le(&fmt[20..]);
     let channels = u32le(&fmt[24..]) as usize;
     let rate = u32le(&fmt[28..]);
     let bits = u32le(&fmt[32..]);
@@ -196,7 +201,7 @@ fn probe_dsf(f: &mut File, file_len: u64) -> Result<DsdHeader> {
     Ok(DsdHeader {
         rate,
         channels,
-        speakers: None,
+        speakers: dsf_speakers(kind, channels),
         samples,
         meta,
         container: "DSF",
@@ -206,6 +211,79 @@ fn probe_dsf(f: &mut File, file_len: u64) -> Result<DsdHeader> {
     })
 }
 
+/// The speakers of DSF's channel type (DSF spec, fmt chunk), when it agrees with the count:
+/// 1 mono, 2 stereo, 3 L R C, 4 quad, 5 L R C LFE, 6 5.0, 7 5.1. Its back pair is the one
+/// DSDIFF's LS/RS map to, so a DSF and a DSDIFF of one layout read the same.
+fn dsf_speakers(kind: u32, channels: usize) -> Option<Vec<Speaker>> {
+    use Speaker::*;
+    let v: &[Speaker] = match kind {
+        1 => &[FrontCenter],
+        2 => &[FrontLeft, FrontRight],
+        3 => &[FrontLeft, FrontRight, FrontCenter],
+        4 => &[FrontLeft, FrontRight, BackLeft, BackRight],
+        5 => &[FrontLeft, FrontRight, FrontCenter, Lfe],
+        6 => &[FrontLeft, FrontRight, FrontCenter, BackLeft, BackRight],
+        7 => &[FrontLeft, FrontRight, FrontCenter, Lfe, BackLeft, BackRight],
+        _ => return None,
+    };
+    (v.len() == channels).then(|| v.to_vec())
+}
+
+/// DSDIFF's channel IDs (`CHNL`, DSDIFF 1.5 § 3.2.3) and the speakers they are for. Its
+/// surrounds are WavPack's (and FLAC's 5.1) back pair, so an SACD 5.1 rip plays as a 5.1 FLAC.
+const DFF_IDS: [(&[u8; 4], Speaker); 8] = [
+    (b"SLFT", Speaker::FrontLeft),
+    (b"MLFT", Speaker::FrontLeft),
+    (b"SRGT", Speaker::FrontRight),
+    (b"MRGT", Speaker::FrontRight),
+    (b"C   ", Speaker::FrontCenter),
+    (b"LFE ", Speaker::Lfe),
+    (b"LS  ", Speaker::BackLeft),
+    (b"RS  ", Speaker::BackRight),
+];
+
+/// The speakers a DSDIFF file's channel IDs name, when every channel has a known one of its
+/// own; None for numbered (`C000`…), unknown or repeated IDs: the usual layout for the count.
+fn dff_speakers(ids: &[[u8; 4]]) -> Option<Vec<Speaker>> {
+    let v: Vec<Speaker> = ids.iter().map(|id| DFF_IDS.iter().find(|(k, _)| *k == id).map(|&(_, s)| s)).collect::<Option<_>>()?;
+    (0..v.len()).all(|i| !v[..i].contains(&v[i])).then_some(v)
+}
+
+/// The channel IDs that name `speakers`, when each has an ID of its own and none repeats. The
+/// front pair is the stereo one (SLFT/SRGT) in a two-channel file, the multichannel one
+/// (MLFT/MRGT) in a bigger one.
+fn named_ids(speakers: &[Speaker]) -> Option<Vec<[u8; 4]>> {
+    let multi = speakers.len() > 2;
+    let ids = speakers
+        .iter()
+        .map(|&s| match s {
+            Speaker::FrontLeft => Some(if multi { *b"MLFT" } else { *b"SLFT" }),
+            Speaker::FrontRight => Some(if multi { *b"MRGT" } else { *b"SRGT" }),
+            Speaker::SideLeft => Some(*b"LS  "),
+            Speaker::SideRight => Some(*b"RS  "),
+            s => DFF_IDS.iter().find(|(_, k)| *k == s).map(|(id, _)| **id),
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (0..ids.len()).all(|i| !ids[..i].contains(&ids[i])).then_some(ids)
+}
+
+/// Whether DSDIFF's channel IDs can say where each of `speakers` goes (see [`dff_ids`]).
+pub fn dff_names(speakers: &[Speaker]) -> bool {
+    named_ids(speakers).is_some()
+}
+
+/// The channel IDs a DSDIFF file is written with: those of `speakers` when each has an ID of
+/// its own and none repeats, else numbered (`C000`, `C001`…, which says nothing about where
+/// they go). Without speakers, stereo, 5.0 and 5.1 are named as usual, other counts numbered.
+pub fn dff_ids(ch: usize, speakers: Option<&[Speaker]>) -> Vec<[u8; 4]> {
+    let usual = matches!(ch, 2 | 5 | 6).then(|| crate::channels::default_layout(ch));
+    speakers
+        .filter(|s| s.len() == ch)
+        .or(usual.as_deref())
+        .and_then(named_ids)
+        .unwrap_or_else(|| (0..ch).map(|i| format!("C{:03}", i % 1000).into_bytes().try_into().unwrap()).collect())
+}
+
 fn probe_dff(f: &mut File, file_len: u64) -> Result<DsdHeader> {
     let mut hdr = [0u8; 12];
     f.seek(SeekFrom::Start(4))?;
@@ -213,7 +291,9 @@ fn probe_dff(f: &mut File, file_len: u64) -> Result<DsdHeader> {
     if &hdr[8..12] != b"DSD " {
         bail!("DSDIFF: not a DSD form");
     }
-    let (mut rate, mut channels, mut data) = (0u32, 0usize, None);
+    let (mut rate, mut channels, mut data, mut dst, mut index) = (0u32, 0usize, None, None, None);
+    let mut speakers = None;
+    let mut compression = *b"DSD ";
     let mut meta = TrackMeta::default();
     // Top-level chunks after FRM8 header (16 bytes).
     let mut pos = 16u64;
@@ -232,12 +312,15 @@ fn probe_dff(f: &mut File, file_len: u64) -> Result<DsdHeader> {
                     let ssize = u64::from_be_bytes(sh[4..12].try_into().unwrap());
                     match &sid {
                         b"FS  " => rate = u32::from_be_bytes(read_exact_at(f, p + 12, 4)?.try_into().unwrap()),
-                        b"CHNL" => channels = u16::from_be_bytes(read_exact_at(f, p + 12, 2)?.try_into().unwrap()) as usize,
-                        b"CMPR" => {
-                            if &read_exact_at(f, p + 12, 4)?[..] != b"DSD " {
-                                bail!("DSDIFF: DST-compressed files are not supported");
-                            }
+                        b"CHNL" => {
+                            // The count, then an ID per channel (up to 8 read).
+                            let n = ssize.min(2 + 4 * 8).min(end.saturating_sub(p + 12)).max(2);
+                            let b = read_exact_at(f, p + 12, n as usize)?;
+                            channels = u16::from_be_bytes([b[0], b[1]]) as usize;
+                            let ids = b[2..].as_chunks::<4>().0;
+                            speakers = (ids.len() >= channels).then(|| dff_speakers(&ids[..channels])).flatten();
                         }
+                        b"CMPR" => compression = read_exact_at(f, p + 12, 4)?.try_into().unwrap(),
                         _ => {}
                     }
                     match next_chunk(p + 12, ssize) {
@@ -247,7 +330,8 @@ fn probe_dff(f: &mut File, file_len: u64) -> Result<DsdHeader> {
                 }
             }
             b"DSD " => data = Some((body, size.min(file_len - body))),
-            b"DST " => bail!("DSDIFF: DST-compressed files are not supported"),
+            b"DST " => dst = Some((body, size)),
+            b"DSTI" => index = Some((body, size.min(file_len - body))),
             b"ID3 " if size <= MAX_TAG => meta = id3_meta(&read_exact_at(f, body, size as usize)?),
             b"DIIN" if meta.title.is_none() => meta = diin_meta(f, body, body.saturating_add(size).min(file_len))?,
             _ => {}
@@ -257,14 +341,37 @@ fn probe_dff(f: &mut File, file_len: u64) -> Result<DsdHeader> {
             None => break,
         }
     }
-    let (data_start, data_len) = data.ok_or_else(|| anyhow!("DSDIFF: no DSD sound data"))?;
     if !(1..=8).contains(&channels) || !(DSD64 / 2..=MAX_DSD_RATE).contains(&rate) {
         bail!("DSDIFF: implausible header ({channels} ch, {rate} Hz)");
     }
+    match &compression {
+        b"DSD " => {}
+        b"DST " => {
+            let (body, size) = dst.ok_or_else(|| anyhow!("DSDIFF: DST-compressed, but no DST sound data"))?;
+            // DST frames are 1/75 s of DSD64 by definition; nothing else exists to decode.
+            if rate != DSD64 {
+                bail!("DSDIFF: DST-compressed {} (DST is defined for DSD64 only)", dsd_name(rate));
+            }
+            let d = crate::dsdiff_dst::probe(f, file_len, body, size, channels, index)?;
+            return Ok(DsdHeader {
+                rate,
+                channels,
+                speakers,
+                samples: d.frames * crate::dsdiff_dst::FRAME_BYTES * 8,
+                meta,
+                container: "DFF",
+                layout: Layout::Dst(d),
+                data_start: d.start,
+                data_len: d.end - d.start,
+            });
+        }
+        other => bail!("DSDIFF: unknown compression {:?}", String::from_utf8_lossy(other)),
+    }
+    let (data_start, data_len) = data.ok_or_else(|| anyhow!("DSDIFF: no DSD sound data"))?;
     Ok(DsdHeader {
         rate,
         channels,
-        speakers: None,
+        speakers,
         samples: data_len / channels as u64 * 8,
         meta,
         container: "DFF",
@@ -302,6 +409,7 @@ fn start_step(h: &DsdHeader) -> u64 {
         Layout::Dsf { block, .. } => block as u64,
         Layout::Dff => 4096,
         Layout::Sacd => crate::sacd::FRAME_BYTES,
+        Layout::Dst(_) => crate::dsdiff_dst::FRAME_BYTES,
         Layout::WavPack => crate::wavpack_dsd::STEP,
     }
 }
@@ -309,12 +417,15 @@ fn start_step(h: &DsdHeader) -> u64 {
 /// Read the sound data and hand it on as per-channel byte runs (MSB = oldest bit), in order,
 /// from byte `from` of each channel (a multiple of `start_step`). `sink` returns false to stop
 /// early.
-fn read_bitstream(path: &Path, h: &DsdHeader, from: u64, mut sink: impl FnMut(&[Vec<u8>]) -> bool) -> Result<()> {
+pub(crate) fn read_bitstream(path: &Path, h: &DsdHeader, from: u64, mut sink: impl FnMut(&[Vec<u8>]) -> bool) -> Result<()> {
     if matches!(h.layout, Layout::Sacd) {
         return crate::sacd::read_bitstream(&path.to_string_lossy(), from, sink);
     }
     if matches!(h.layout, Layout::WavPack) {
         return crate::wavpack_dsd::read_bitstream(path, from, sink);
+    }
+    if let Layout::Dst(d) = &h.layout {
+        return crate::dsdiff_dst::read_bitstream(path, d, from, sink);
     }
     let mut f = File::open(path)?;
     let ch = h.channels;
@@ -367,7 +478,7 @@ fn read_bitstream(path: &Path, h: &DsdHeader, from: u64, mut sink: impl FnMut(&[
                 }
             }
         }
-        Layout::Sacd | Layout::WavPack => unreachable!("read above"),
+        Layout::Sacd | Layout::WavPack | Layout::Dst(_) => unreachable!("read above"),
     }
     Ok(())
 }
@@ -618,6 +729,8 @@ pub fn modulate(rate: u32, channels: usize, secs: f64, signal: impl Fn(usize, f6
 }
 
 /// Write per-channel MSB-first bitstreams as a DSF file (LSB-first blocks of 4096, per spec).
+/// The channel type says stereo for two channels, mono for any other count (so it places no
+/// speakers but in stereo; see [`dsf_speakers`]).
 pub fn write_dsf(path: &Path, rate: u32, channels: &[Vec<u8>]) -> std::io::Result<()> {
     const BLOCK: usize = 4096;
     let ch = channels.len();
@@ -653,34 +766,45 @@ pub fn write_dsf(path: &Path, rate: u32, channels: &[Vec<u8>]) -> std::io::Resul
     std::fs::write(path, v)
 }
 
-/// Write per-channel MSB-first bitstreams as an uncompressed DSDIFF file.
-pub fn write_dff(path: &Path, rate: u32, channels: &[Vec<u8>]) -> std::io::Result<()> {
-    let ch = channels.len();
-    let n = channels[0].len();
-    let chunk = |id: &[u8; 4], body: &[u8]| {
-        let mut c = id.to_vec();
-        c.extend_from_slice(&(body.len() as u64).to_be_bytes());
-        c.extend_from_slice(body);
-        if body.len() % 2 == 1 {
-            c.push(0);
-        }
-        c
-    };
-    let mut chnl = (ch as u16).to_be_bytes().to_vec();
-    for i in 0..ch {
-        chnl.extend_from_slice(match (ch, i) {
-            (2, 0) => b"SLFT",
-            (2, 1) => b"SRGT",
-            _ => b"C000",
-        });
+/// A DSDIFF chunk: id, big-endian size, body, pad byte to an even size.
+fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut c = id.to_vec();
+    c.extend_from_slice(&(body.len() as u64).to_be_bytes());
+    c.extend_from_slice(body);
+    if body.len() % 2 == 1 {
+        c.push(0);
     }
-    let mut cmpr = b"DSD ".to_vec();
-    cmpr.push(14);
-    cmpr.extend_from_slice(b"not compressed");
+    c
+}
+
+/// FVER and PROP of a DSDIFF file: rate, channels and the compression (`DSD ` or `DST `).
+/// The channel IDs: see [`dff_ids`].
+fn dff_head(rate: u32, ch: usize, speakers: Option<&[Speaker]>, compression: &[u8; 4], name: &str) -> Vec<u8> {
+    let mut chnl = (ch as u16).to_be_bytes().to_vec();
+    for id in dff_ids(ch, speakers) {
+        chnl.extend_from_slice(&id);
+    }
+    let mut cmpr = compression.to_vec();
+    cmpr.push(name.len() as u8);
+    cmpr.extend_from_slice(name.as_bytes());
     let mut prop = b"SND ".to_vec();
     prop.extend(chunk(b"FS  ", &rate.to_be_bytes()));
     prop.extend(chunk(b"CHNL", &chnl));
     prop.extend(chunk(b"CMPR", &cmpr));
+    let mut head = chunk(b"FVER", &0x0105_0000u32.to_be_bytes());
+    head.extend(chunk(b"PROP", &prop));
+    head
+}
+
+/// Write per-channel MSB-first bitstreams as an uncompressed DSDIFF file.
+pub fn write_dff(path: &Path, rate: u32, channels: &[Vec<u8>]) -> std::io::Result<()> {
+    write_dff_for(path, rate, channels, None)
+}
+
+/// [`write_dff`], the channels labelled as for `speakers` (see [`dff_ids`]).
+pub fn write_dff_for(path: &Path, rate: u32, channels: &[Vec<u8>], speakers: Option<&[Speaker]>) -> std::io::Result<()> {
+    let ch = channels.len();
+    let n = channels[0].len();
     let mut data = Vec::with_capacity(n * ch);
     for i in 0..n {
         for c in channels {
@@ -688,10 +812,92 @@ pub fn write_dff(path: &Path, rate: u32, channels: &[Vec<u8>]) -> std::io::Resul
         }
     }
     let mut form = b"DSD ".to_vec();
-    form.extend(chunk(b"FVER", &0x0105_0000u32.to_be_bytes()));
-    form.extend(chunk(b"PROP", &prop));
+    form.extend(dff_head(rate, ch, speakers, b"DSD ", "not compressed"));
     form.extend(chunk(b"DSD ", &data));
     std::fs::write(path, chunk(b"FRM8", &form))
+}
+
+/// Writes a DST-compressed DSDIFF file frame by frame, the frames coded elsewhere (tests, and
+/// the `dsd_to_dst_dff` example, which has the encoder).
+pub struct DstDffWriter {
+    f: std::io::BufWriter<File>,
+    /// Bytes written so far.
+    at: u64,
+    /// Where the `DST ` chunk's header is.
+    dst_at: u64,
+    /// Per frame: its `DSTF` chunk's offset and the frame's length (for `DSTI`).
+    frames: Vec<(u64, u32)>,
+}
+
+impl DstDffWriter {
+    /// Start the file: header, properties, and the `DST ` and `FRTE` chunks with sizes and
+    /// counts that [`DstDffWriter::finish`] fills in. The channels are labelled as for
+    /// `speakers` (see [`dff_ids`]).
+    pub fn create(path: &Path, rate: u32, channels: usize, speakers: Option<&[Speaker]>) -> std::io::Result<Self> {
+        Self::from_file(File::create(path)?, rate, channels, speakers)
+    }
+
+    /// [`DstDffWriter::create`] into a file already open for writing (and empty), such as one
+    /// made with `create_new`.
+    pub fn from_file(file: File, rate: u32, channels: usize, speakers: Option<&[Speaker]>) -> std::io::Result<Self> {
+        use std::io::Write;
+        let mut head = b"FRM8".to_vec();
+        head.extend_from_slice(&0u64.to_be_bytes());
+        head.extend_from_slice(b"DSD ");
+        head.extend(dff_head(rate, channels, speakers, b"DST ", "DST Encoded"));
+        let dst_at = head.len() as u64;
+        head.extend_from_slice(b"DST ");
+        head.extend_from_slice(&0u64.to_be_bytes());
+        head.extend(chunk(b"FRTE", &[0, 0, 0, 0, 0, crate::dsdiff_dst::FRAME_RATE as u8]));
+        let mut f = std::io::BufWriter::new(file);
+        f.write_all(&head)?;
+        Ok(DstDffWriter { f, at: head.len() as u64, dst_at, frames: Vec::new() })
+    }
+
+    /// One coded frame (a `DSTF` chunk) and, given the frame's decoded content (interleaved),
+    /// its CRC (a `DSTC` chunk).
+    pub fn frame(&mut self, coded: &[u8], content: Option<&[u8]>) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut c = chunk(b"DSTF", coded);
+        if let Some(content) = content {
+            c.extend(chunk(b"DSTC", &crate::dsdiff_dst::crc(content).to_be_bytes()));
+        }
+        self.f.write_all(&c)?;
+        self.frames.push((self.at, coded.len() as u32));
+        self.at += c.len() as u64;
+        Ok(())
+    }
+
+    /// Fill in the sizes and the frame count; with `index`, add a `DSTI` chunk (offsets of the
+    /// `DSTF` chunks' headers).
+    pub fn finish(mut self, index: bool) -> std::io::Result<()> {
+        use std::io::Write;
+        let dst_size = self.at - self.dst_at - 12;
+        if index {
+            let mut dsti = Vec::with_capacity(12 * self.frames.len());
+            for &(at, len) in &self.frames {
+                dsti.extend_from_slice(&at.to_be_bytes());
+                dsti.extend_from_slice(&len.to_be_bytes());
+            }
+            let c = chunk(b"DSTI", &dsti);
+            self.f.write_all(&c)?;
+            self.at += c.len() as u64;
+        }
+        let mut f = self.f.into_inner().map_err(|e| e.into_error())?;
+        for (at, v) in [(4, (self.at - 12).to_be_bytes().to_vec()), (self.dst_at + 4, dst_size.to_be_bytes().to_vec()), (self.dst_at + 24, (self.frames.len() as u32).to_be_bytes().to_vec())] {
+            f.seek(SeekFrom::Start(at))?;
+            f.write_all(&v)?;
+        }
+        Ok(())
+    }
+}
+
+/// A DSD file's whole bitstream, as per-channel runs (MSB = oldest bit) handed to `sink`
+/// (false stops), for tools; plus what its header says.
+pub fn read_runs(path: &Path, sink: impl FnMut(&[Vec<u8>]) -> bool) -> Result<DsdHeader> {
+    let h = probe(path)?;
+    read_bitstream(path, &h, 0, sink)?;
+    Ok(h)
 }
 
 #[cfg(test)]
@@ -840,6 +1046,84 @@ mod tests {
         for p in [p, p2] {
             std::fs::remove_file(p).ok();
         }
+    }
+
+    /// DSDIFF channel IDs place the speakers (an L R C LFE file isn't quad); numbered, unknown
+    /// or repeated IDs leave the usual layout for the count.
+    #[test]
+    fn dff_channel_ids_place_the_speakers() {
+        use Speaker::*;
+        let bits = modulate(DSD64, 4, 0.01, tone);
+        let p = tmp("ids.dff");
+        let three_one = [FrontLeft, FrontRight, FrontCenter, Lfe];
+        write_dff_for(&p, DSD64, &bits, Some(&three_one)).unwrap();
+        assert_eq!(probe(&p).unwrap().speakers.as_deref(), Some(&three_one[..]));
+        let t = open_dsd(&p, DsdMode::Dop).unwrap();
+        assert_eq!(t.layout, three_one);
+        assert!(t.wait_for(usize::MAX, Duration::from_secs(10)));
+        // The IDs as written, then one unknown, then one repeated.
+        let v = std::fs::read(&p).unwrap();
+        let at = v.windows(4).position(|w| w == b"CHNL").unwrap() + 14;
+        assert_eq!(&v[at..at + 16], b"MLFTMRGTC   LFE ");
+        for (id, what) in [(b"XLFE", "unknown"), (b"SLFT", "repeated")] {
+            let mut w = v.clone();
+            w[at + 12..at + 16].copy_from_slice(id);
+            std::fs::write(&p, &w).unwrap();
+            assert_eq!(probe(&p).unwrap().speakers, None, "{what}");
+            let t = open_dsd(&p, DsdMode::Dop).unwrap();
+            assert_eq!(t.layout, crate::channels::default_layout(4), "{what}");
+            assert!(t.wait_for(usize::MAX, Duration::from_secs(10)));
+        }
+        // Unlabelled: four channels are numbered, 5.1 is named as usual and reads back as such.
+        write_dff(&p, DSD64, &bits).unwrap();
+        assert_eq!(probe(&p).unwrap().speakers, None);
+        assert_eq!(dff_ids(4, None), [*b"C000", *b"C001", *b"C002", *b"C003"]);
+        // The front pair is the multichannel one past two channels, the stereo one in stereo.
+        assert_eq!(dff_ids(6, None), [*b"MLFT", *b"MRGT", *b"C   ", *b"LFE ", *b"LS  ", *b"RS  "]);
+        assert_eq!(dff_ids(5, None), [*b"MLFT", *b"MRGT", *b"C   ", *b"LS  ", *b"RS  "]);
+        assert_eq!(dff_ids(2, None), [*b"SLFT", *b"SRGT"]);
+        assert_eq!(dff_ids(1, Some(&[FrontCenter])), [*b"C   "]);
+        assert_eq!(dff_ids(2, Some(&[FrontLeft, FrontLeft])), [*b"C000", *b"C001"]);
+        assert_eq!(dff_ids(4, Some(&[FrontLeft, FrontRight, SideLeft, SideRight])), [*b"MLFT", *b"MRGT", *b"LS  ", *b"RS  "]);
+        assert!(dff_names(&[FrontLeft, FrontRight, BackLeft, BackRight]));
+        assert!(!dff_names(&[FrontLeft, FrontRight, FrontCenter, Lfe, BackCenter, SideLeft, SideRight]));
+        write_dff(&p, DSD64, &modulate(DSD64, 6, 0.01, tone)).unwrap();
+        assert_eq!(probe(&p).unwrap().speakers, Some(crate::channels::default_layout(6)));
+        std::fs::remove_file(&p).ok();
+    }
+
+    /// DSF's channel type places the speakers when it agrees with the count.
+    #[test]
+    fn dsf_channel_type_places_the_speakers() {
+        use Speaker::*;
+        let p = tmp("type.dsf");
+        write_dsf(&p, DSD64, &modulate(DSD64, 2, 0.01, tone)).unwrap();
+        assert_eq!(probe(&p).unwrap().speakers, Some(vec![FrontLeft, FrontRight]));
+        // The channel type is at byte 48 (fmt chunk + 20).
+        let mut v = std::fs::read(&p).unwrap();
+        v[48..52].copy_from_slice(&3u32.to_le_bytes());
+        std::fs::write(&p, &v).unwrap();
+        assert_eq!(probe(&p).unwrap().speakers, None, "3 channels for 2");
+        write_dsf(&p, DSD64, &modulate(DSD64, 6, 0.01, tone)).unwrap();
+        let mut v = std::fs::read(&p).unwrap();
+        v[48..52].copy_from_slice(&7u32.to_le_bytes());
+        std::fs::write(&p, &v).unwrap();
+        assert_eq!(probe(&p).unwrap().speakers, Some(crate::channels::default_layout(6)));
+        write_dsf(&p, DSD64, &modulate(DSD64, 4, 0.01, tone)).unwrap();
+        // As written: mono, which four channels aren't.
+        assert_eq!(probe(&p).unwrap().speakers, None);
+        let mut v = std::fs::read(&p).unwrap();
+        for (kind, want) in [(4u32, Some(vec![FrontLeft, FrontRight, BackLeft, BackRight])), (5, Some(vec![FrontLeft, FrontRight, FrontCenter, Lfe])), (7, None), (0, None)] {
+            v[48..52].copy_from_slice(&kind.to_le_bytes());
+            std::fs::write(&p, &v).unwrap();
+            assert_eq!(probe(&p).unwrap().speakers, want, "type {kind}");
+        }
+        v[48..52].copy_from_slice(&5u32.to_le_bytes());
+        std::fs::write(&p, &v).unwrap();
+        let t = open_dsd(&p, DsdMode::Dop).unwrap();
+        assert_eq!(t.layout, [FrontLeft, FrontRight, FrontCenter, Lfe]);
+        assert!(t.wait_for(usize::MAX, Duration::from_secs(10)));
+        std::fs::remove_file(&p).ok();
     }
 
     #[test]

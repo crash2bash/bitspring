@@ -73,6 +73,27 @@ fn file_stamp(p: &Path) -> Option<(u64, u64)> {
 }
 
 /// Read tags and stream parameters only — no audio is decoded, so this takes milliseconds.
+/// A file's length in seconds from its header alone, its tags and audio left unread (what a
+/// CUE sheet's guess is checked against). None when the header doesn't say, or for DSD.
+pub(crate) fn header_duration(path: &Path) -> Option<f64> {
+    if crate::dsd::is_dsd_path(path) {
+        return None;
+    }
+    let (frames, rate) = if crate::lossless::is_lossless_extra(path) {
+        crate::lossless::header_length(path)?
+    } else {
+        let mss = MediaSourceStream::new(Box::new(File::open(path).ok()?), Default::default());
+        let mut hint = Hint::new();
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            hint.with_extension(&ext.to_ascii_lowercase());
+        }
+        let format = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).ok()?;
+        let track = format.default_track(TrackType::Audio)?;
+        (track.num_frames?, track.codec_params.as_ref().and_then(|p| p.audio())?.sample_rate?)
+    };
+    (rate > 0).then(|| frames as f64 / rate as f64)
+}
+
 pub fn scan_file(path: &Path) -> Result<(TrackInfo, Option<Cover>)> {
     let (size, mtime) = file_stamp(path).ok_or_else(|| anyhow!("cannot stat {}", path.display()))?;
     if crate::dsd::is_dsd_path(path) {
@@ -829,6 +850,22 @@ mod tests {
         assert_eq!(Path::new(file_of(&image.path)), dir.join("Rip/Image.wav"));
         let (names, _) = found(&dir, std::slice::from_ref(&dir), &[dir.join("Rip")], &r.tracks);
         assert_eq!(names, ["a.wav"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_cue_image_renamed_after_the_rip_is_still_split() {
+        // EAC's sheet names "CDImage.wav"; the image was renamed. A folder with two files and
+        // such a sheet is left as files.
+        let dir = tree("cue-renamed", &["Rip/Artist - Album.wav", "Two/A.wav", "Two/B.wav"]);
+        let sheet = "FILE \"CDImage.wav\" WAVE\n TRACK 01 AUDIO\n  TITLE \"One\"\n  INDEX 01 00:00:00\n TRACK 02 AUDIO\n  TITLE \"Two\"\n  INDEX 01 00:00:03\n";
+        std::fs::write(dir.join("Rip/Rip.cue"), sheet).unwrap();
+        std::fs::write(dir.join("Two/Rip.cue"), sheet).unwrap();
+        let (names, r) = found(&dir, std::slice::from_ref(&dir), &[], &[]);
+        assert_eq!(names.iter().filter(|n| n.starts_with("Two/")).collect::<Vec<_>>(), ["Two/A.wav", "Two/B.wav"]);
+        let split: Vec<&TrackInfo> = r.tracks.iter().filter(|t| t.path.contains("Rip/")).collect();
+        assert_eq!(split.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["One", "Two"]);
+        assert!(split.iter().all(|t| Path::new(file_of(&t.path)) == dir.join("Rip/Artist - Album.wav")));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
