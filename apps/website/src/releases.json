@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.27.10",
+    "name": "BitSpring 0.27.10",
+    "date": "2026-12-06T13:22:44Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.27.10",
+    "notes": "- Folders in the Library: browse and play your music by its folders, with Play all, Shuffle and a menu for each folder (play, shuffle, add to the queue or a playlist, open the album, don't show this folder). An album's page has **Show in Folders**.\n- Click the playing track's cover to go back to where you started playing: its folder, the Tracks list or the playlist. Right-click it for the album, the artist or the folder.\n- Small album covers in the Tracks list; the column's header still sorts by track number.\n- DST-compressed DSD files (.dff) play. Multichannel SACD rips usually come this way, and the library used to skip them. Multichannel DSD files (DFF and DSF) keep the speaker layout written in the file.\n- DSD inside WavPack files (.wv) plays, like DSF and DFF: as DoP, native DSD or converted to PCM.\n- A CUE sheet whose FILE line names another file (CDImage.wav, an image renamed after ripping) still splits its album: BitSpring takes the image named like the sheet, or the only image in the folder, if it is long enough.\n- A more honest signal path: the \"truncated to 24\" note now says how many bits were cut, and it no longer appears for 32-bit files that hold 24-bit audio or for 32-bit float files the output keeps intact.\n- Mac: the queue and the place in the track come back after BitSpring is quit, and long lists stay smooth while music plays.",
+    "platforms": [
+      "macOS",
+      "Linux"
+    ]
+  },
+  {
     "version": "0.27.9",
     "name": "BitSpring 0.27.9 for Android",
     "date": "2026-12-06T06:39:38Z",

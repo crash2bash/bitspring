@@ -1,17 +1,17 @@
 {
-  "version": "0.27.1",
-  "notes": "- Updates now come from bitspring.app for each platform separately, so you are offered only what changes something for you.",
-  "pub_date": "2026-12-03T18:08:17Z",
+  "version": "0.27.10",
+  "notes": "- Folders in the Library: browse and play your music by its folders, with Play all, Shuffle and a menu for each folder (play, shuffle, add to the queue or a playlist, open the album, don't show this folder). An album's page has **Show in Folders**.\n- Click the playing track's cover to go back to where you started playing: its folder, the Tracks list or the playlist. Right-click it for the album, the artist or the folder.\n- Small album covers in the Tracks list; the column's header still sorts by track number.\n- DST-compressed DSD files (.dff) play. Multichannel SACD rips usually come this way, and the library used to skip them. Multichannel DSD files (DFF and DSF) keep the speaker layout written in the file.\n- DSD inside WavPack files (.wv) plays, like DSF and DFF: as DoP, native DSD or converted to PCM.\n- A CUE sheet whose FILE line names another file (CDImage.wav, an image renamed after ripping) still splits its album: BitSpring takes the image named like the sheet, or the only image in the folder, if it is long enough.\n- A more honest signal path: the \"truncated to 24\" note now says how many bits were cut, and it no longer appears for 32-bit files that hold 24-bit audio or for 32-bit float files the output keeps intact.",
+  "pub_date": "2026-12-06T13:23:05Z",
   "platforms": {
     "linux": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dENYcEZEU2hKYlJwLzlHSlFCUkdaTkxkOG5NNVFkQVN2dUFTcjlyTHhrZXo3N3AvMWV2YTdtbUd3MkVLK0piVVoyeC9Ka3g5cDZ2a2V5cGhhUHpkK1FZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzIxMjk1CWZpbGU6Qml0U3ByaW5nLWxpbnV4LkFwcEltYWdlCXZlcnNpb246MC4yNy4xCkhRZitnMDdUZmpIeUxMR1JwRWg3Q1JacDR5SDRpcEFVMnAwazlnTlRhQitnWXg4bUFoVXA2eU1BZWVnbTAyMUpvekx5em03ZUF1Ry9GUmNxRHNNYkJBPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/v0.27.1/BitSpring-linux.AppImage",
-      "changed_in": "0.27.1"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEM0RERWZWc3bzdlclpDN3NndFFJYWRrQXJYUWVNc1BHN2hMNTZOWnVKaG0zam4rVWRYYW1Gd2FhdVNJejI5R01QeGM4ZEVCbEEvWllFQkJHMlpKd0FRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTYzMjk0CWZpbGU6Qml0U3ByaW5nLWxpbnV4LkFwcEltYWdlCXZlcnNpb246MC4yNy4xMAoyakRxVFZjYzBRV0p3NVlKUHhHWnVOMTNCR2tWNjBUaTlMQlVsN0lCS2hzSUMxWTl2YnpuUUVCY0hLamdJNnpYaG5GRkNXY3lONTlRSEhSa3lMb2hBQT09Cg==",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/v0.27.10/BitSpring-linux.AppImage",
+      "changed_in": "0.27.10"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dENYcEZEU2hKYlJwLzlHSlFCUkdaTkxkOG5NNVFkQVN2dUFTcjlyTHhrZXo3N3AvMWV2YTdtbUd3MkVLK0piVVoyeC9Ka3g5cDZ2a2V5cGhhUHpkK1FZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzIxMjk1CWZpbGU6Qml0U3ByaW5nLWxpbnV4LkFwcEltYWdlCXZlcnNpb246MC4yNy4xCkhRZitnMDdUZmpIeUxMR1JwRWg3Q1JacDR5SDRpcEFVMnAwazlnTlRhQitnWXg4bUFoVXA2eU1BZWVnbTAyMUpvekx5em03ZUF1Ry9GUmNxRHNNYkJBPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/v0.27.1/BitSpring-linux.AppImage",
-      "changed_in": "0.27.1"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEM0RERWZWc3bzdlclpDN3NndFFJYWRrQXJYUWVNc1BHN2hMNTZOWnVKaG0zam4rVWRYYW1Gd2FhdVNJejI5R01QeGM4ZEVCbEEvWllFQkJHMlpKd0FRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTYzMjk0CWZpbGU6Qml0U3ByaW5nLWxpbnV4LkFwcEltYWdlCXZlcnNpb246MC4yNy4xMAoyakRxVFZjYzBRV0p3NVlKUHhHWnVOMTNCR2tWNjBUaTlMQlVsN0lCS2hzSUMxWTl2YnpuUUVCY0hLamdJNnpYaG5GRkNXY3lONTlRSEhSa3lMb2hBQT09Cg==",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/v0.27.10/BitSpring-linux.AppImage",
+      "changed_in": "0.27.10"
     }
   }
 }
