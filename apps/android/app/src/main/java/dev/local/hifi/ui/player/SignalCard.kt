@@ -3,6 +3,7 @@ package dev.local.hifi.ui.player
 import dev.local.hifi.ui.components.CountCompositions
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -61,7 +62,13 @@ fun SignalCard(readout: Readout, playing: Boolean, meter: suspend () -> List<Dou
     val glass = tokens.look == Look.Glass
     val shape = RoundedCornerShape(tokens.shapes.card)
     val surface = if (glass) Modifier.glass(shape) else Modifier.clip(shape).background(tokens.colors.panel)
-    Column(modifier.fillMaxWidth().then(surface).groupLabel(LocalStrings.current.t("display.label")).padding(if (glass) PaddingValues(16.dp) else PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 18.dp))) {
+    // Three groups: the lamp at the top, the instrument in the middle, the chain and the verdict at
+    // the bottom. Given more height than they need (the Signal page sizes the card like the cover),
+    // the room goes between them rather than below the last line.
+    Column(
+        modifier.fillMaxWidth().then(surface).groupLabel(LocalStrings.current.t("display.label")).padding(if (glass) PaddingValues(16.dp) else PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 18.dp)),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
         CardHead(readout, Modifier.padding(horizontal = if (glass) 6.dp else 0.dp).padding(top = if (glass) 2.dp else 0.dp))
         if (glass) {
             Column(
@@ -72,24 +79,29 @@ fun SignalCard(readout: Readout, playing: Boolean, meter: suspend () -> List<Dou
                 Numbers(readout)
                 Meters(playing, meter)
             }
-            if (readout.chain != null) Chain(readout.chain, readout.links, Modifier.padding(horizontal = 6.dp).padding(bottom = 10.dp))
-            Verdict(readout, Modifier.padding(horizontal = 6.dp))
-            notice?.let { Box(Modifier.padding(horizontal = 6.dp).padding(top = 12.dp)) { it() } }
-        } else {
-            Spacer(Modifier.height(16.dp))
-            Numbers(readout)
-            Meters(playing, meter)
-            if (readout.chain != null) {
-                Box(
-                    Modifier.padding(top = 6.dp, bottom = 12.dp).fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp)).background(tokens.colors.raised)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                ) { Chain(readout.chain, readout.links) }
-            } else {
-                Spacer(Modifier.height(6.dp))
+            Column {
+                if (readout.chain != null) Chain(readout.chain, readout.links, Modifier.padding(horizontal = 6.dp).padding(bottom = 10.dp))
+                Verdict(readout, Modifier.padding(horizontal = 6.dp))
+                notice?.let { Box(Modifier.padding(horizontal = 6.dp).padding(top = 12.dp)) { it() } }
             }
-            Verdict(readout)
-            notice?.let { Box(Modifier.padding(top = 12.dp)) { it() } }
+        } else {
+            Column(Modifier.padding(top = 16.dp)) {
+                Numbers(readout)
+                Meters(playing, meter)
+            }
+            Column {
+                if (readout.chain != null) {
+                    Box(
+                        Modifier.padding(top = 6.dp, bottom = 12.dp).fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp)).background(tokens.colors.raised)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) { Chain(readout.chain, readout.links) }
+                } else {
+                    Spacer(Modifier.height(6.dp))
+                }
+                Verdict(readout)
+                notice?.let { Box(Modifier.padding(top = 12.dp)) { it() } }
+            }
         }
     }
 }

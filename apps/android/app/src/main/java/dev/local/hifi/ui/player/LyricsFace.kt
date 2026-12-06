@@ -66,7 +66,6 @@ import dev.local.hifi.core.LyricsLine
 import dev.local.hifi.core.LyricsTiming
 import dev.local.hifi.core.NowPlaying
 import dev.local.hifi.core.PlayerState
-import dev.local.hifi.core.Readout
 import dev.local.hifi.core.UiSettings
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.ui.components.ChipText
@@ -95,17 +94,15 @@ private data class Lookup(val key: String, val state: Phase, val lyrics: Lyrics?
  * The Lyrics face (Lyrics.svelte): the track's own lyrics, else LRCLIB's when "Find lyrics
  * online" is on. Timed lyrics follow the music, the sung line kept a third of the way down; a
  * finger on them leaves them be for four seconds; a tap on a line plays from it. Untimed ones
- * scroll freely. Under them, where they came from and the signal's strip (as under the cover).
+ * scroll freely. Under them, where they came from. Only vertical drags are taken here (the
+ * scroll), so a sideways swipe still turns the pager's page.
  */
 @Composable
-fun LyricsFace(player: PlayerState, settings: UiSettings, readout: Readout, onOpenSignal: () -> Unit, modifier: Modifier = Modifier) {
+fun LyricsFace(player: PlayerState, settings: UiSettings, modifier: Modifier = Modifier) {
     // (The track waiting to resume has its words too: they wait at its place.)
     val now = player.shown
-    Column(modifier) {
-        Box(Modifier.weight(1f).fillMaxWidth().groupLabel(LocalStrings.current.t("lyrics.title"))) {
-            if (now != null) TrackLyrics(now, player, settings)
-        }
-        SignalStrip(readout, onOpenSignal, Modifier.padding(top = 14.dp))
+    Box(modifier.groupLabel(LocalStrings.current.t("lyrics.title"))) {
+        if (now != null) TrackLyrics(now, player, settings)
     }
 }
 

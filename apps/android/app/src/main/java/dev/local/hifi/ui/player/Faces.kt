@@ -4,11 +4,9 @@ import dev.local.hifi.core.LibraryGoto
 import dev.local.hifi.ui.shell.CoverGoto
 import dev.local.hifi.ui.components.CountCompositions
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -74,44 +71,43 @@ fun CoverArt(now: NowPlaying?, modifier: Modifier = Modifier, corner: Dp = 12.dp
 }
 
 /**
- * The Cover face: the artwork as large as the space allows, and under it the signal in one
- * line (the lamp and the rates) that opens the Signal face.
+ * The Cover face: the artwork as large as the space allows. The signal's strip is the pager's,
+ * under the page dots (PlayerScreen).
  */
 @Composable
-fun CoverFace(now: NowPlaying?, readout: Readout, onOpenSignal: () -> Unit, modifier: Modifier = Modifier, onGoto: (LibraryGoto.Kind) -> Unit = {}, linked: Boolean = true) {
+fun CoverFace(now: NowPlaying?, modifier: Modifier = Modifier, onGoto: (LibraryGoto.Kind) -> Unit = {}, linked: Boolean = true) {
     CountCompositions("CoverFace")
-    val s = LocalStrings.current
     val glass = LocalTokens.current.look == Look.Glass
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val side = min(maxWidth, maxHeight)
-            val corner = if (glass) 28.dp else 24.dp
-            // The cover goes back to where the queue was started; a long press offers its album, artist or folder.
-            CoverGoto(now != null && linked, onGoto) { tap ->
-                CoverArt(
-                    now,
-                    Modifier.size(side)
-                        .shadow(16.dp, RoundedCornerShape(corner), clip = false, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.6f))
-                        .clip(RoundedCornerShape(corner))
-                        .then(tap),
-                    corner = corner,
-                )
-            }
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val side = min(maxWidth, maxHeight)
+        val corner = if (glass) 28.dp else 24.dp
+        // The cover goes back to where the queue was started; a long press offers its album, artist or folder.
+        CoverGoto(now != null && linked, onGoto) { tap ->
+            CoverArt(
+                now,
+                Modifier.size(side)
+                    .shadow(16.dp, RoundedCornerShape(corner), clip = false, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.6f))
+                    .clip(RoundedCornerShape(corner))
+                    .then(tap),
+                corner = corner,
+            )
         }
-        SignalStrip(readout, onOpenSignal, Modifier.padding(top = 14.dp))
     }
 }
 
-/** The signal in one line: lamp, "FLAC 192/24", and a way up to the full readout. */
+/**
+ * The signal in one line: lamp and "FLAC 192/24"; a tap opens the full readout. Not [enabled]
+ * while it is folded away (on the Signal page), so a tap or the D-pad can't find it there.
+ */
 @Composable
-fun SignalStrip(readout: Readout, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+fun SignalStrip(readout: Readout, onOpen: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val t = LocalTokens.current
     val s = LocalStrings.current
     val shape = RoundedCornerShape(if (t.look == Look.Glass) 22.dp else 16.dp)
     val surface = if (t.look == Look.Glass) Modifier.glass(shape, lift = false) else Modifier.clip(shape).background(t.colors.panel)
     Row(
         modifier.fillMaxWidth().heightIn(min = 44.dp).then(surface)
-            .clickable(role = Role.Button, onClickLabel = s.t("np.openSignal"), onClick = onOpen)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = s.t("np.openSignal"), onClick = onOpen)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -129,7 +125,5 @@ fun SignalStrip(readout: Readout, onOpen: () -> Unit, modifier: Modifier = Modif
                 modifier = Modifier.padding(start = 12.dp),
             )
         }
-        // pointing up: the full readout opens above
-        Ic(R.drawable.ic_keyboard_arrow_down, t.colors.mist, Modifier.padding(start = 8.dp).rotate(180f), size = 20.dp)
     }
 }
