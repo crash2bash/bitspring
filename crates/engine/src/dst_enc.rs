@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// Copyright (c) 2026 The scarletbook-rs authors; used here under the MIT License, whose text
+// is in the repository's NOTICE file.
 
 // Copied unchanged from scarletbook 0.5.9, tests/common/dst_enc.rs (MIT OR Apache-2.0), down
 // to `stress_set`; the BitSpring part (`encode_frame`) is at the end. The engine's DST DSDIFF

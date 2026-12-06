@@ -6,12 +6,13 @@
 //! coding doesn't make it smaller. Frames are coded on every core. The file gets a CRC per
 //! frame and a DSTI index; at the end it is read back through the engine and compared.
 //! A last partial frame is filled up with DSD silence (DST frames are always whole). Tags are
-//! not copied.
+//! not copied; the speakers the source names are. The file is written as `<out.dff>.tmp` and
+//! takes its name only once it has read back right, and never replaces the input.
 
 #[path = "../src/dst_enc.rs"]
 mod dst_enc;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use hifi_engine::dsd::{DSD64, DstDffWriter, probe, read_runs};
@@ -25,6 +26,21 @@ fn fnv(h: &mut u64, bytes: &[u8]) {
     }
 }
 
+/// Whether `a` and `b` are one file, by path or (on Unix) as a hard link: writing either would
+/// destroy the other.
+fn same_file(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (ma.dev(), ma.ino()) == (mb.dev(), mb.ino()) {
+            return true;
+        }
+    }
+    let _ = (ma, mb);
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+}
+
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let usage = "usage: dsd_to_dst_dff <in.dsf|in.dff> <out.dff> [order=32]";
@@ -32,8 +48,28 @@ fn main() -> anyhow::Result<()> {
     let output = PathBuf::from(args.get(2).expect(usage));
     let order: usize = args.get(3).map(|s| s.parse().expect(usage)).unwrap_or(32);
     anyhow::ensure!((1..=128).contains(&order), "order is 1 to 128");
+    let mut tmp = output.clone().into_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    for o in [&output, &tmp] {
+        anyhow::ensure!(!same_file(&input, o), "{} is the input file: give another name for the output", o.display());
+    }
+    match convert(&input, &tmp, order) {
+        Ok(()) => {
+            std::fs::rename(&tmp, &output)?;
+            eprintln!("{}: written", output.display());
+            Ok(())
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
 
-    let h = probe(&input)?;
+/// Code `input` into `output` and read it back.
+fn convert(input: &Path, output: &Path, order: usize) -> anyhow::Result<()> {
+    let h = probe(input)?;
     anyhow::ensure!(h.rate == DSD64, "DST is defined for DSD64 only, this is {}", hifi_engine::dsd::dsd_name(h.rate));
     anyhow::ensure!((1..=6).contains(&h.channels), "DST codes 1 to 6 channels, this has {}", h.channels);
     let ch = h.channels;
@@ -42,7 +78,7 @@ fn main() -> anyhow::Result<()> {
     eprintln!("{}: {} ch, {:.1} s; coding with order {order} on {threads} threads", input.display(), ch, h.duration_secs());
 
     let started = Instant::now();
-    let mut w = DstDffWriter::create(&output, DSD64, ch)?;
+    let mut w = DstDffWriter::create(output, DSD64, ch, h.speakers.as_deref())?;
     let mut pending: Vec<Vec<u8>> = vec![Vec::new(); ch];
     let mut hashes = vec![0xcbf2_9ce4_8422_2325u64; ch];
     let mut total = 0u64; // bytes per channel read
@@ -79,7 +115,7 @@ fn main() -> anyhow::Result<()> {
         });
         Ok(())
     };
-    read_runs(&input, |runs| {
+    read_runs(input, |runs| {
         total += runs[0].len() as u64;
         for ((p, r), hash) in pending.iter_mut().zip(runs).zip(&mut hashes) {
             p.extend_from_slice(r);
@@ -111,7 +147,7 @@ fn main() -> anyhow::Result<()> {
     // Read it back the way the player does and compare (the padded tail aside).
     let mut back = vec![0xcbf2_9ce4_8422_2325u64; ch];
     let mut left = total;
-    let h2 = read_runs(&output, |runs| {
+    let h2 = read_runs(output, |runs| {
         let n = (runs[0].len() as u64).min(left) as usize;
         for (hash, r) in back.iter_mut().zip(runs) {
             fnv(hash, &r[..n]);
@@ -120,6 +156,6 @@ fn main() -> anyhow::Result<()> {
         left > 0
     })?;
     anyhow::ensure!(h2.channels == ch && back == hashes, "{}: read back, it differs from the input", output.display());
-    eprintln!("{}: reads back bit for bit ({:.1} s)", output.display(), h2.duration_secs());
+    eprintln!("reads back bit for bit ({:.1} s)", h2.duration_secs());
     Ok(())
 }

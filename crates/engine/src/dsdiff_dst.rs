@@ -11,7 +11,7 @@
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::SystemTime;
 
@@ -173,35 +173,47 @@ fn from_index(c: &mut Chunks, d: &Dst, k: u64) -> Option<u64> {
 }
 
 /// Offsets of a file's `DSTF` chunks, as far as a walk has gone.
-struct Table {
-    path: PathBuf,
-    len: u64,
-    modified: Option<SystemTime>,
+#[derive(Default)]
+struct Walk {
     offsets: Vec<u64>,
     /// Where the walk goes on; None once it reached the end.
     next: Option<u64>,
 }
 
+/// A file's walk, for as long as the file stays the same.
+struct Table {
+    path: PathBuf,
+    len: u64,
+    modified: Option<SystemTime>,
+    walk: Arc<Mutex<Walk>>,
+}
+
+/// The walks of the last few files. Held only to find or add one: a walk reads much of a file,
+/// and a seek in another file shouldn't wait for it.
 static TABLES: Mutex<Vec<Table>> = Mutex::new(Vec::new());
+
+/// The walk of `path` as it is now (a new one when the file changed).
+fn walk_of(path: &Path, d: &Dst) -> Result<Arc<Mutex<Walk>>> {
+    let m = std::fs::metadata(path)?;
+    let (len, modified) = (m.len(), m.modified().ok());
+    let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = tables.iter().find(|t| t.path == path && t.len == len && t.modified == modified) {
+        return Ok(t.walk.clone());
+    }
+    if tables.len() >= TABLES_KEPT {
+        tables.remove(0);
+    }
+    let walk = Arc::new(Mutex::new(Walk { offsets: Vec::new(), next: Some(d.start) }));
+    tables.push(Table { path: path.to_path_buf(), len, modified, walk: walk.clone() });
+    Ok(walk)
+}
 
 /// Frame `k`'s `DSTF` chunk by walking the chunk headers from the first frame. The walk is
 /// remembered per file, so the next seek in the same track only walks on from where this one
 /// stopped (with no index, that walk reads much of the file up to the frame).
 fn from_walk(path: &Path, d: &Dst, k: u64) -> Result<Option<u64>> {
-    let m = std::fs::metadata(path)?;
-    let (len, modified) = (m.len(), m.modified().ok());
-    let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
-    let i = match tables.iter().position(|t| t.path == path && t.len == len && t.modified == modified) {
-        Some(i) => i,
-        None => {
-            if tables.len() >= TABLES_KEPT {
-                tables.remove(0);
-            }
-            tables.push(Table { path: path.to_path_buf(), len, modified, offsets: Vec::new(), next: Some(d.start) });
-            tables.len() - 1
-        }
-    };
-    let t = &mut tables[i];
+    let walk = walk_of(path, d)?;
+    let mut t = walk.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(mut pos) = t.next.filter(|_| t.offsets.len() as u64 <= k) {
         let mut c = Chunks::new(File::open(path)?, pos)?;
         while t.offsets.len() as u64 <= k {
@@ -389,7 +401,7 @@ mod tests {
 
     /// A DST DSDIFF file of `frames` (any bytes), with CRCs of `content` where given.
     fn write(p: &Path, rate: u32, ch: usize, frames: &[Vec<u8>], index: bool, content: Option<&[Vec<u8>]>) {
-        let mut w = DstDffWriter::create(p, rate, ch).unwrap();
+        let mut w = DstDffWriter::create(p, rate, ch, None).unwrap();
         for (k, f) in frames.iter().enumerate() {
             let c = content.map(|bits| crate::dst_enc::interleave(&frame_of(bits, k)));
             w.frame(f, c.as_deref()).unwrap();
@@ -519,6 +531,55 @@ mod tests {
         }
         // Past the end: nothing, no error.
         assert!(read_from(&p, (FRAMES * FL) as u64).iter().all(|c| c.is_empty()));
+        std::fs::remove_file(&p).ok();
+    }
+
+    /// A walk in one file doesn't hold up a seek in another.
+    #[test]
+    fn a_walk_holds_up_only_its_own_file() {
+        let (bits, frames) = coded(2);
+        let (a, b) = (tmp("walk-a.dff"), tmp("walk-b.dff"));
+        for p in [&a, &b] {
+            write(p, DSD64, 2, frames, false, None);
+        }
+        let d = |p: &Path| {
+            let v = std::fs::read(p).unwrap();
+            let dst = v.windows(4).position(|w| w == b"FRTE").unwrap() - 12;
+            let size = u64::from_be_bytes(v[dst + 4..dst + 12].try_into().unwrap());
+            super::probe(&File::open(p).unwrap(), v.len() as u64, dst as u64 + 12, size, 2, None).unwrap()
+        };
+        let (da, db) = (d(&a), d(&b));
+        let held = walk_of(&a, &da).unwrap();
+        let busy = held.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let other = b.clone();
+        std::thread::spawn(move || tx.send(from_walk(&other, &db, 6).unwrap()).unwrap());
+        let at = rx.recv_timeout(Duration::from_secs(10)).expect("waited for another file's walk");
+        assert!(at.is_some());
+        drop(busy);
+        assert!(from_walk(&a, &da, 6).unwrap().is_some());
+        assert!(read_from(&a, 6 * FL as u64)[0] == bits[0][6 * FL..]);
+        for p in [a, b] {
+            std::fs::remove_file(p).ok();
+        }
+    }
+
+    /// DSDIFF channel IDs place the speakers of a DST file too.
+    #[test]
+    fn dst_dff_channel_ids_place_the_speakers() {
+        use crate::channels::Speaker::*;
+        let (_, frames) = coded(6);
+        let p = tmp("ids.dff");
+        let order = [FrontCenter, FrontLeft, FrontRight, BackLeft, BackRight, Lfe];
+        let mut w = DstDffWriter::create(&p, DSD64, 6, Some(&order)).unwrap();
+        for f in frames {
+            w.frame(f, None).unwrap();
+        }
+        w.finish(false).unwrap();
+        assert_eq!(probe_file(&p).unwrap().speakers.as_deref(), Some(&order[..]));
+        let t = open_dsd(&p, DsdMode::Dop).unwrap();
+        assert_eq!(t.layout, order);
+        assert!(t.wait_for(usize::MAX, Duration::from_secs(30)));
         std::fs::remove_file(&p).ok();
     }
 

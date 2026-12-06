@@ -911,7 +911,7 @@ fn bit(f: &mut Filters, ptable: &mut [i32; PTABLE_BINS], c: &mut Coder) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dsd::{DSD64, DsdMode, modulate, write_dff, write_dsf};
+    use crate::dsd::{DSD64, DsdMode, modulate, write_dff, write_dff_for, write_dsf};
     use std::path::PathBuf;
     use std::process::Command;
     use std::time::Duration;
@@ -1295,26 +1295,29 @@ mod tests {
             return;
         }
         use crate::channels::{Speaker, Speaker::*, default_layout};
-        // (name, channels, wavpack options, DSDIFF source, speakers)
-        type Case = (&'static str, usize, &'static [&'static str], bool, Vec<Speaker>);
+        // (name, channels, wavpack options, DSDIFF source, its channels numbered, speakers, a mask)
+        type Case = (&'static str, usize, &'static [&'static str], bool, bool, Vec<Speaker>, bool);
         let cases: &[Case] = &[
-            ("four-3.1", 4, &["--channel-order=FL,FR,FC,LFE"], true, vec![FrontLeft, FrontRight, FrontCenter, Lfe]),
-            ("six-5.1-side", 6, &["--channel-order=FL,FR,FC,LFE,SL,SR"], true, vec![FrontLeft, FrontRight, FrontCenter, Lfe, SideLeft, SideRight]),
-            // Our DSDIFF names its channels C000…: unassigned, no mask.
-            ("four-unnamed", 4, &[], true, default_layout(4)),
-            ("six-unnamed", 6, &[], true, default_layout(6)),
+            // wavpack takes a channel order only for a file that names none.
+            ("four-3.1", 4, &["--channel-order=FL,FR,FC,LFE"], true, true, vec![FrontLeft, FrontRight, FrontCenter, Lfe], true),
+            ("six-5.1-side", 6, &["--channel-order=FL,FR,FC,LFE,SL,SR"], true, true, vec![FrontLeft, FrontRight, FrontCenter, Lfe, SideLeft, SideRight], true),
+            // Numbered (C000…): unassigned, no mask.
+            ("four-unnamed", 4, &[], true, true, default_layout(4), false),
+            // Our DSDIFF names a 5.1 file's channels; wavpack makes them a mask.
+            ("six-named", 6, &[], true, false, default_layout(6), true),
             // Our DSF says mono for these: wavpack keeps FC, one speaker for four channels.
-            ("four-partial", 4, &[], false, default_layout(4)),
+            ("four-partial", 4, &[], false, false, default_layout(4), false),
         ];
-        for (name, ch, args, dff, want) in cases {
+        for (name, ch, args, dff, numbered, want, mask) in cases {
             let bits = modulate(DSD64, *ch, 0.05, tone);
             let src = tmp(&format!("{name}.{}", if *dff { "dff" } else { "dsf" }));
-            if *dff { write_dff(&src, DSD64, &bits) } else { write_dsf(&src, DSD64, &bits) }.unwrap();
+            let labels = numbered.then(|| vec![Other; *ch]);
+            if *dff { write_dff_for(&src, DSD64, &bits, labels.as_deref()) } else { write_dsf(&src, DSD64, &bits) }.unwrap();
             let wv = tmp(&format!("{name}.wv"));
             wavpack(&src, args, &wv);
             let h = crate::dsd::probe(&wv).unwrap();
             assert_eq!(h.channels, *ch, "{name}");
-            assert_eq!(h.speakers.is_some(), !args.is_empty(), "{name}");
+            assert_eq!(h.speakers.is_some(), *mask, "{name}");
             for mode in [DsdMode::Dop, DsdMode::Pcm] {
                 let t = crate::open_file(&wv, mode).unwrap();
                 assert_eq!(&t.layout, want, "{name} {mode:?}");
@@ -1326,7 +1329,7 @@ mod tests {
                 let _ = std::fs::remove_file(p);
             }
         }
-        assert_eq!(crate::channels::name(&cases[0].4), "3.1");
+        assert_eq!(crate::channels::name(&cases[0].5), "3.1");
     }
 
     /// Decode speed of a file ($BITSPRING_WV_DSD) as a multiple of real time. Ignored by
