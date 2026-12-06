@@ -4,6 +4,7 @@ import dev.local.hifi.core.Device
 import dev.local.hifi.core.NATIVE_RATE_MODES
 import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.Signal
+import dev.local.hifi.core.nativeBitsLost
 import dev.local.hifi.core.nativeRateMode
 import dev.local.hifi.core.nativeRateVerdict
 import dev.local.hifi.core.offersNativeRate
@@ -61,6 +62,26 @@ class NativeRateTest {
         // Its decoded samples are rounded to our grid: not "the file's samples unchanged".
         assertNull(nativeRateVerdict(native(true).copy(sourceLossy = true), processed = false, exact = false, cut = false))
         assertNull(nativeRateVerdict(native(false).copy(sourceLossy = true), processed = false, exact = false, cut = false))
+    }
+
+    @Test
+    fun fewerBitsOutThanTheFileHasAreSaid() {
+        val v = "verdict.nativeConfirmed"
+        // A 24-bit file on a 16-bit stream: its lowest bits are lost.
+        assertEquals(16, nativeBitsLost(native(true).copy(dacBits = 16), v))
+        // As many bits out as the file has: nothing to add.
+        assertNull(nativeBitsLost(native(true), v))
+        assertNull(nativeBitsLost(native(true).copy(sourceBits = 16, dacBits = 16), v))
+        // A float output keeps them; an output whose bits aren't known says nothing.
+        assertNull(nativeBitsLost(native(true).copy(dacBits = 32, dacFloat = true), v))
+        assertNull(nativeBitsLost(native(true).copy(dacBits = 16, dacFloat = true), v))
+        assertNull(nativeBitsLost(native(true).copy(dacBits = null), v))
+        // A 32-bit file counts as 24: a 24-bit output loses nothing, a 16-bit one does.
+        assertNull(nativeBitsLost(native(true).copy(sourceBits = 32), v))
+        assertEquals(16, nativeBitsLost(native(true).copy(sourceBits = 32, dacBits = 16), v))
+        // No native verdict: the usual words, nothing added.
+        assertNull(nativeBitsLost(native(true).copy(dacBits = 16), null))
+        assertNull(nativeBitsLost(null, v))
     }
 
     @Test

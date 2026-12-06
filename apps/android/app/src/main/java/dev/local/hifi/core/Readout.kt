@@ -65,6 +65,20 @@ fun nativeRateVerdict(signal: Signal?, processed: Boolean, exact: Boolean, cut: 
     else -> "verdict.nativeUnconfirmed"
 }
 
+/**
+ * The bits Android outputs where that is fewer than the file has, said after the native verdict
+ * ("verdict.nativeBits"): a 24-bit file on a 16-bit stream loses its lowest bits. A 32-bit file
+ * counts as 24, as the native verdict only stands where none of its bits are cut on the way in
+ * (a float file, or 24-bit audio padded out to 32). Null: nothing to add, as there is no native
+ * verdict ([native] null), the output is float or its bits aren't known, or it has as many.
+ */
+fun nativeBitsLost(signal: Signal?, native: String?): Int? {
+    if (native == null || signal == null || signal.dacFloat) return null
+    val out = signal.dacBits ?: return null
+    val file = signal.sourceBits?.coerceAtMost(24) ?: return null
+    return out.takeIf { it < file }
+}
+
 /** Whether the path is bit-perfect and the source loses bits on the way in, as it stands now. */
 data class SignalNow(val bitPerfect: Boolean, val sourceTruncated: Boolean)
 
@@ -198,7 +212,12 @@ fun Strings.readout(
         if (exact && signal.dop) return t("verdict.dop")
         val noDsdOut = signal.dsdOutNote?.let { t("verdict.noDsdOut", "reason" to dsdOutNoteText(it)) }
         if (exact) return sentences(t(if (signal.transport == "Network") "verdict.network" else "verdict.bitPerfect"), noDsdOut)
-        if (native != null) return sentences(t(native, "rate" to khz(signal.deviceRate)), if (clipping) t("verdict.clip") else null, noDsdOut)
+        if (native != null) return sentences(
+            t(native, "rate" to khz(signal.deviceRate)),
+            nativeBitsLost(signal, native)?.let { t("verdict.nativeBits", "bits" to it) },
+            if (clipping) t("verdict.clip") else null,
+            noDsdOut,
+        )
         val reasons = list(decode, toDac, out)
         if (reasons.isEmpty() && signal.sourceLossy) return sentences(t("verdict.lossy"), noDsdOut)
         return sentences(
