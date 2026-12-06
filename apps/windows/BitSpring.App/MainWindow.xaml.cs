@@ -46,10 +46,14 @@ public sealed partial class MainWindow : Window
     /// <summary>The settings page is up, over <see cref="section"/> (the section it returns to).</summary>
     private bool inSettings;
     private bool closed;
+    /// <summary>The session's start (state, settings, the start's own files): what a second start's files wait for.</summary>
+    private Task started = Task.CompletedTask;
+    private readonly StartOptions startedWith;
 
     public MainWindow(StartOptions options)
     {
         hwnd = WindowNative.GetWindowHandle(this);
+        startedWith = options;
         session = Session.Start(options, hwnd, new DispatcherQueueUi(DispatcherQueue));
         InitializeComponent();
 
@@ -158,7 +162,7 @@ public sealed partial class MainWindow : Window
         Sections.SelectedItem = Sections.Items[section];
         ShowBar();
         session.SetVisible(true);
-        _ = session.StartAsync();
+        started = session.StartAsync();
 
         // (For a look at a panel: --open=output or --open=enhancers, with --snapshot-xaml. Kept
         // inside the window, where XAML's own picture of it can be taken: a window of its own
@@ -260,6 +264,36 @@ public sealed partial class MainWindow : Window
         // A window's compiled bindings start when it is first activated, which this one never is
         // (the title bar's words and the output's dot stayed blank): start them here.
         Bindings.Initialize();
+    }
+
+    /// <summary>
+    /// What a second start of this build asked for (<see cref="SingleInstance"/>): its files and
+    /// folders queued after the start's own, never played, and the window brought forward
+    /// (restored if minimised), unless this one runs out of sight.
+    /// </summary>
+    public async void TakeSecondStart(StartOptions asked)
+    {
+        if (closed)
+        {
+            return;
+        }
+        if (SingleInstance.BringsForward(startedWith))
+        {
+            if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+            {
+                presenter.Restore();
+            }
+            Activate();
+            _ = Win32.SetForegroundWindow(hwnd);
+        }
+        if (asked.Paths.Count > 0)
+        {
+            await started;
+            if (!closed && !session.ShuttingDown)
+            {
+                await session.Store.AddPathsAsync(asked.Paths, play: false);
+            }
+        }
     }
 
     /// <summary>Seen unless minimised or hidden: the store polls and the meters draw only then.</summary>

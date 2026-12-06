@@ -35,6 +35,12 @@
       what each build is.
     -->
     <BitSpringChannel Condition="'$(BitSpringChannel)' == ''">Dev</BitSpringChannel>
+    <!--
+      The Windows SDK projection (Microsoft.Windows.SDK.NET.Ref, with CsWinRT's analyzers), pinned:
+      left to the .NET SDK, it is whichever version the SDK in use bundles, and a build machine with
+      another SDK band (a CI runner) gets other analyzers and other diagnostics than this one.
+    -->
+    <WindowsSdkPackageVersion>10.0.26100.87</WindowsSdkPackageVersion>
     <!-- The shared translations (apps/desktop/src/lib/locales), read where they are. -->
     <BitSpringLocales>$(BitSpringRepoRoot)apps\desktop\src\lib\locales\</BitSpringLocales>
   </PropertyGroup>

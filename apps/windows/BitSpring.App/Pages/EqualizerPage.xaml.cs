@@ -980,7 +980,7 @@ public sealed partial class EqualizerPage : Page
         var picked = await picker.PickMultipleFilesAsync();
         if (picked is { Count: > 0 })
         {
-            await Eq.ImportFilesAsync([.. picked.Select(f => f.Path)]);
+            await Eq.ImportFilesAsync(picked.Select(f => f.Path).ToArray());
         }
     }
 

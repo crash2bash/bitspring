@@ -27,39 +27,43 @@ public static class WebSettingsImport
         TextList,
     }
 
-    /// <summary>Every key taken over, with the type its value must have.</summary>
-    private static readonly (string Key, Kind Kind)[] Keys =
+    /// <summary>
+    /// Every key taken over, with the type its value must have and, for a choice among names,
+    /// the names it may be (as the Apple app's importer: a name the web UI never wrote is left out).
+    /// </summary>
+    private static readonly (string Key, Kind Kind, string[]? Allowed)[] Keys =
     [
-        ("device", Kind.Text),
-        ("exclusive", Kind.Bool),
-        ("dopDevices", Kind.TextList),
-        ("fades", Kind.Bool),
-        ("crossfade", Kind.Number),
-        ("shuffle", Kind.Bool),
-        ("repeat", Kind.Text),
-        ("screen", Kind.Text),
-        ("lyrics", Kind.Bool),
-        ("npFace", Kind.Text),
-        ("eqHintDismissed", Kind.TextList),
-        ("lib.view", Kind.Text),
-        ("lib.albumSort", Kind.Text),
-        ("lib.trackSort", Kind.Text),
-        ("lib.trackAsc", Kind.Bool),
-        ("lib.hiResOnly", Kind.Bool),
-        ("lib.favOnly", Kind.Bool),
-        ("ratings", Kind.Bool),
-        ("lyricsOnline", Kind.Bool),
-        ("stream.service", Kind.Text),
-        ("stream.tab", Kind.Text),
+        ("device", Kind.Text, null),
+        ("exclusive", Kind.Bool, null),
+        ("dopDevices", Kind.TextList, null),
+        ("fades", Kind.Bool, null),
+        ("crossfade", Kind.Number, null),
+        ("shuffle", Kind.Bool, null),
+        ("repeat", Kind.Text, ["off", "all", "one"]),
+        ("screen", Kind.Text, ["player", "library", "queue", "streaming", "eq"]),
+        ("lyrics", Kind.Bool, null),
+        ("npFace", Kind.Text, ["cover", "signal"]),
+        ("eqHintDismissed", Kind.TextList, null),
+        ("lib.view", Kind.Text, Enum.GetValues<LibView>().Select(v => v.Name()).ToArray()),
+        ("lib.albumSort", Kind.Text, Enum.GetValues<AlbumSort>().Select(v => v.Name()).ToArray()),
+        ("lib.trackSort", Kind.Text, Enum.GetValues<TrackSort>().Select(v => v.Name()).ToArray()),
+        ("lib.trackAsc", Kind.Bool, null),
+        ("lib.hiResOnly", Kind.Bool, null),
+        ("lib.favOnly", Kind.Bool, null),
+        ("ratings", Kind.Bool, null),
+        ("lyricsOnline", Kind.Bool, null),
+        ("stream.service", Kind.Text, Streaming.Services.ToArray()),
+        ("stream.tab", Kind.Text, Enum.GetValues<StreamTab>().Select(v => v.Name()).ToArray()),
     ];
 
     /// <summary><paramref name="local"/>: localStorage as it was (key → the stored text). The answer: the settings to start with.</summary>
     public static JsonObject Map(IReadOnlyDictionary<string, string> local)
     {
         var output = new JsonObject();
-        foreach (var (key, kind) in Keys)
+        foreach (var (key, kind, allowed) in Keys)
         {
-            if (local.TryGetValue(key, out string? text) && Parse(text) is { } value && Checked(value, kind) is { } ok)
+            if (local.TryGetValue(key, out string? text) && Parse(text) is { } value && Checked(value, kind) is { } ok
+                && (allowed is null || allowed.Contains(ok.GetValue<string>(), StringComparer.Ordinal)))
             {
                 output[key] = ok;
             }
@@ -216,8 +220,11 @@ public enum WebImportResult
     /// <summary>The old settings were taken over.</summary>
     Imported,
 
-    /// <summary>The read failed (WebView2 missing, hung past the time-box, broke): tried again at the next start, up to <see cref="WebImport.Tries"/> starts.</summary>
+    /// <summary>The read failed for good this time (no WebView2 runtime, a profile it couldn't read): tried again at the next start, up to <see cref="WebImport.Tries"/> such starts.</summary>
     Failed,
+
+    /// <summary>The read ran past the time-box (a slow machine, a WebView2 busy updating): tried again at the next start, not counted against <see cref="WebImport.Tries"/>.</summary>
+    TimedOut,
 
     /// <summary>The read failed for the last time: the app goes on with its defaults, and asks no more.</summary>
     GaveUp,
@@ -227,21 +234,28 @@ public enum WebImportResult
 /// When the first start takes the web UI's settings over, and what a failed read leaves behind
 /// (as Android's WebImportTries). Settings in <c>ui-settings.json</c> mean the import is done:
 /// the Tauri app on Windows never wrote that file, so its being there says this app has run. A
-/// failed read (the reader threw or ran past the time-box) writes no settings and counts the try
-/// in <c>ui-settings.import-tries</c> beside them; while that file is there the import is still
-/// owed, even if the app has written settings meanwhile (it ran on its defaults then). After
-/// <see cref="Tries"/> failed starts the app gives up and goes on with what it has.
+/// failed read writes no settings and leaves <c>ui-settings.import-tries</c> beside them; while
+/// that file is there the import is still owed, even if the app has written settings meanwhile
+/// (it ran on its defaults then). Only a read that failed for good (the reader threw: no WebView2
+/// runtime, a profile it can't open) counts in it; after <see cref="Tries"/> of those the app
+/// gives up and goes on with what it has. A read that only ran past the time-box counts for
+/// nothing and is tried again at every start for as long as the old profile's localStorage is
+/// there (once it is gone there is nothing to take, and the import is done).
 /// </summary>
 public static class WebImport
 {
-    /// <summary>Beside ui-settings.json: how many starts have failed to read the old settings.</summary>
+    /// <summary>Beside ui-settings.json: how many starts have failed for good to read the old settings ("0": only timed out).</summary>
     public const string CounterFile = "ui-settings.import-tries";
 
-    /// <summary>Starts that try before the app stops asking.</summary>
+    /// <summary>Starts that fail for good before the app stops asking.</summary>
     public const int Tries = 3;
 
-    /// <summary>How long a start waits for the read (the WebView2 starting, the profile read).</summary>
-    public static readonly TimeSpan TimeBox = TimeSpan.FromSeconds(8);
+    /// <summary>
+    /// How long a start waits for the read: the WebView2 starting (its first start on a machine,
+    /// or one busy updating itself, takes many seconds), the profile copied and read. The app
+    /// says what it waits for meanwhile (App.xaml.cs).
+    /// </summary>
+    public static readonly TimeSpan TimeBox = TimeSpan.FromSeconds(25);
 
     /// <summary>Whether this start reads the old profile: no settings yet, or an import still owed.</summary>
     public static bool Needed(string dataFolder) =>
@@ -262,6 +276,7 @@ public static class WebImport
                 return WebImportResult.NotNeeded;
             }
             WebStorage? storage = null;
+            bool timedOut = false;
             using (var cancel = new CancellationTokenSource(timeBox ?? TimeBox))
             {
                 try
@@ -275,13 +290,23 @@ public static class WebImport
                     else
                     {
                         // (The read is left to end by itself; its answer is not waited for.)
+                        timedOut = true;
                         _ = reading.ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
                     }
+                }
+                catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+                {
+                    // (The reader gave up as the time-box ran out.)
+                    timedOut = true;
                 }
                 catch (Exception)
                 {
                     storage = null;
                 }
+            }
+            if (timedOut)
+            {
+                return Pending(dataFolder);
             }
             if (storage is null)
             {
@@ -298,7 +323,19 @@ public static class WebImport
         }
     }
 
-    /// <summary>A read failed: the try counted, or (the last) the settings written as they are and the counter gone.</summary>
+    /// <summary>A read ran past the time-box: the import stays owed (the counter there, its count as it was).</summary>
+    private static WebImportResult Pending(string dataFolder)
+    {
+        string counter = Path.Join(dataFolder, CounterFile);
+        if (!File.Exists(counter))
+        {
+            Directory.CreateDirectory(dataFolder);
+            File.WriteAllText(counter, "0");
+        }
+        return WebImportResult.TimedOut;
+    }
+
+    /// <summary>A read failed for good: the try counted, or (the last) the settings written as they are and the counter gone.</summary>
     private static WebImportResult Failure(string dataFolder)
     {
         string counter = Path.Join(dataFolder, CounterFile);

@@ -23,8 +23,12 @@
     <None Include="$(BitSpringLocales)*.json" Link="locales\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
-  <!-- The stand-in's album artwork: the design mock's, from the Apple app's resources (FakeBackend.AlbumCover, FakeLibrary.CoverFile). -->
-  <ItemGroup>
+  <!--
+    The stand-in's album artwork: the design mock's, from the Apple app's resources
+    (FakeBackend.AlbumCover, FakeLibrary.CoverFile). Debug builds only: a release (the installer,
+    the MSIX) never carries them; there the stand-in shows no covers.
+  -->
+  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
     <None Include="$(BitSpringRepoRoot)apps\apple\BitSpringKit\Sources\BitSpringModel\Resources\DemoCovers\strings-in-winter-design.jpg;$(BitSpringRepoRoot)apps\apple\BitSpringKit\Sources\BitSpringModel\Resources\DemoCovers\design-*.jpg" Link="DemoCovers\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 </Project>

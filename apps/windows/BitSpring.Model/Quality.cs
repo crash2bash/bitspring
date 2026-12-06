@@ -136,7 +136,7 @@ public static class Quality
         public string QualitySummary(IEnumerable<QualityReport> reports)
         {
             var counts = Counts(reports);
-            return s.List(counts.Select(c => counts.Count > 1 ? $"{s.VerdictLabel(c.Kind)} ({s.Num(c.Count)})" : s.VerdictLabel(c.Kind)));
+            return s.List(counts.Select(c => counts.Count > 1 ? $"{s.VerdictLabel(c.Kind)} ({s.Num(c.Count)})" : s.VerdictLabel(c.Kind)).ToArray());
         }
 
         /// <summary>A number with at most <paramref name="digits"/> significant digits ("4.7", "0.39", "12"): the web's <c>maximumSignificantDigits</c>.</summary>

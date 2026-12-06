@@ -207,7 +207,7 @@ public sealed partial class SmartDialog : BrandDialog
     {
         var s = S;
         rules.Children.Clear();
-        var fields = Smart.FieldsFor(ratings, [.. draft.Rows.Select(r => r.Rule)]);
+        var fields = Smart.FieldsFor(ratings, draft.Rows.Select(r => r.Rule).ToArray());
         foreach (var row in draft.Rows)
         {
             var line = new Grid { ColumnSpacing = 8 };

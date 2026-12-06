@@ -24,7 +24,7 @@ internal static class Opening
         var picked = await picker.PickMultipleFilesAsync();
         if (picked is { Count: > 0 })
         {
-            await session.Store.AddPathsAsync([.. picked.Select(f => f.Path)]);
+            await session.Store.AddPathsAsync(picked.Select(f => f.Path).ToArray());
         }
     }
 
@@ -56,6 +56,6 @@ internal static class Opening
             ViewMode = PickerViewMode.List,
         };
         var picked = await picker.PickMultipleFoldersAsync();
-        return picked is { Count: > 0 } ? [.. picked.Select(f => f.Path)] : [];
+        return picked is { Count: > 0 } ? picked.Select(f => f.Path).ToArray() : [];
     }
 }

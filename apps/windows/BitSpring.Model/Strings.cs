@@ -74,6 +74,15 @@ public sealed class Strings
         // exclusive"): the web UI names the connection there (USB), the design the audio API's mode.
         ["native.wasapiExclusive"] = new() { ["en"] = "WASAPI exclusive" },
         ["native.wasapiShared"] = new() { ["en"] = "WASAPI shared" },
+        // The small window the first start of the website's or the Store's build shows while it
+        // takes the Tauri app's settings over, when that takes more than a moment (ImportWindow).
+        ["native.importing"] = new()
+        {
+            ["en"] = "Bringing your settings over from the previous BitSpring…",
+            ["de"] = "Deine Einstellungen werden aus dem bisherigen BitSpring übernommen…",
+            ["fr"] = "Reprise de vos réglages depuis l’ancien BitSpring…",
+            ["es"] = "Trayendo tus ajustes del BitSpring anterior…",
+        },
         // The name of a "…" key that opens a menu of more actions (the album page's, a
         // playlist's), as the Apple app has it: read out by a screen reader, shown as its tip.
         ["native.more"] = new()
@@ -166,11 +175,13 @@ public sealed class Strings
     public string Num(int n) => n.ToString("#,##0", numbers);
 
     /// <summary>List items joined the way the UI language does (", " / "、" / "، "), empty ones left out.</summary>
-    public string List(params IEnumerable<string?> items) =>
+    /// <remarks>An array, not params IEnumerable: CsWinRT's AOT analyzers want a concrete type
+    /// behind every collection the compiler makes, params included.</remarks>
+    public string List(params string?[] items) =>
         string.Join(listSeparator, items.Where(i => !string.IsNullOrEmpty(i)));
 
     /// <summary>Sentences run together: with a space, except in Chinese and Japanese, which use none.</summary>
-    public string Sentences(params IEnumerable<string?> items) =>
+    public string Sentences(params string?[] items) =>
         string.Join(Locale.Code.StartsWith("zh", StringComparison.Ordinal) || Locale.Code == "ja" ? "" : " ", items.Where(i => !string.IsNullOrEmpty(i)));
 
     /// <summary>

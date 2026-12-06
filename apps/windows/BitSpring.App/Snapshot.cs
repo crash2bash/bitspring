@@ -64,14 +64,18 @@ internal static class Snapshot
         {
             session.IsCursorCaptureEnabled = false;
         }
-        try
+        // No yellow frame around the window while it is captured: the window is unseen, and so is
+        // this. Windows 10 (before build 20348) has no such switch and draws the frame regardless.
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
         {
-            // No yellow frame around the window while it is captured: the window is unseen, and so is this.
-            session.IsBorderRequired = false;
-        }
-        catch (Exception)
-        {
-            // An older Windows draws the frame regardless.
+            try
+            {
+                session.IsBorderRequired = false;
+            }
+            catch (Exception)
+            {
+                // Refused (the system's capture settings): the frame stays, in a picture no one sees.
+            }
         }
         var arrived = new TaskCompletionSource<Direct3D11CaptureFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
         pool.FrameArrived += (sender, _) =>
@@ -281,4 +285,9 @@ internal static partial class Win32
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetLayeredWindowAttributes(nint hwnd, uint key, byte alpha, uint flags);
+
+    /// <summary>The window to the front (allowed: a second start, which had the user's click, let this process: Program.cs).</summary>
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetForegroundWindow(nint hwnd);
 }

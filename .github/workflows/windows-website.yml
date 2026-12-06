@@ -4,9 +4,12 @@
 # sign) before the release.
 #
 # Then the rehearsal of the switch, on a clean runner: the Tauri app of the latest release is
-# installed and started once, the native installer runs over it with the Tauri updater's own
-# arguments, and the install is checked (folder, uninstall key, shortcuts, the app starting and
-# finding the Tauri app's data folder), then uninstalled (the data stays).
+# installed, started once and closed as a user closes it (so its web UI's settings are on disk),
+# a taskbar pin is added if it has none, and the native installer runs over it with the Tauri
+# updater's own arguments. Then the install is checked: the folder (hifi-desktop.exe, the Tauri
+# app's program, gone), the uninstall key, every shortcut and the pin now starting BitSpring.exe,
+# the app started again (--background) on the Tauri app's data with its settings taken over;
+# then it is uninstalled (the data stays).
 name: Windows website installer
 
 on:
@@ -87,16 +90,51 @@ jobs:
           $p = Start-Process tauri/BitSpring-windows-setup.exe -ArgumentList '/S' -PassThru
           $p.WaitForExit()
           "Tauri installer exit code: $($p.ExitCode)"
+          $dir = "$env:LOCALAPPDATA\BitSpring"
+          if (Test-Path "$dir\bitspring-files.txt") { throw "$tag is already the native app's installer: give tauri_tag" }
           $key = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BitSpring'
-          "Installed: $($key.DisplayVersion) at $($key.InstallLocation)"
-          if (Test-Path "$env:LOCALAPPDATA\BitSpring\bitspring-files.txt") { throw "$tag is already the native app's installer: give tauri_tag" }
+          "Installed: $($key.DisplayVersion) at $($key.InstallLocation), program $($key.MainBinaryName)"
+          # tauri.conf.json has no mainBinaryName: the program keeps the cargo package's name.
+          if ($key.MainBinaryName -ne 'hifi-desktop.exe') { throw "the Tauri app's program is $($key.MainBinaryName), not hifi-desktop.exe" }
+          $tauri = "$dir\$($key.MainBinaryName)"
+          if (-not (Test-Path $tauri)) { throw "no $tauri" }
+          "TAURI_EXE=$tauri" >> $env:GITHUB_ENV
 
-          # Once, so that it makes its data folder and its WebView2 profile.
-          $app = Start-Process "$env:LOCALAPPDATA\BitSpring\BitSpring.exe" -PassThru
+          # Started once, so that it makes its data folder and its WebView2 profile, and its web UI
+          # saves its settings; then closed as a user closes it (WebView2 writes localStorage out).
+          $app = Start-Process $tauri -PassThru
+          $deadline = (Get-Date).AddSeconds(60)
+          while ($app.MainWindowHandle -eq 0 -and -not $app.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep 1; $app.Refresh() }
+          if ($app.HasExited) { throw "the Tauri app ended at once ($($app.ExitCode))" }
           Start-Sleep -Seconds 20
-          Stop-Process -Id $app.Id -Force
-          Start-Sleep -Seconds 3
+          if (-not $app.CloseMainWindow()) { throw 'the Tauri app has no window to close' }
+          if (-not $app.WaitForExit(30000)) { throw 'the Tauri app did not close' }
           Get-ChildItem "$env:APPDATA\dev.local.hifi", "$env:LOCALAPPDATA\dev.local.hifi" -ErrorAction SilentlyContinue | Select-Object FullName
+          if (-not (Test-Path "$env:LOCALAPPDATA\dev.local.hifi\EBWebView\Default\Local Storage")) { throw 'the Tauri app left no localStorage' }
+
+      # The shortcuts the Tauri app has, and a taskbar pin like the one a user makes (Tauri's
+      # installer makes none): all of them start hifi-desktop.exe before the switch.
+      - name: Shortcuts and a pin to the Tauri app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $shell = New-Object -ComObject WScript.Shell
+          $pins = "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+          $pin = "$pins\BitSpring.lnk"
+          if (-not (Test-Path $pin)) {
+            New-Item -ItemType Directory -Force $pins | Out-Null
+            $l = $shell.CreateShortcut($pin); $l.TargetPath = $env:TAURI_EXE; $l.WorkingDirectory = Split-Path $env:TAURI_EXE; $l.Save()
+          }
+          $desktop = "$([Environment]::GetFolderPath('Desktop'))\BitSpring.lnk"
+          if (-not (Test-Path $desktop)) {
+            $l = $shell.CreateShortcut($desktop); $l.TargetPath = $env:TAURI_EXE; $l.WorkingDirectory = Split-Path $env:TAURI_EXE; $l.Save()
+          }
+          foreach ($lnk in "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\BitSpring.lnk", $desktop, $pin) {
+            if (-not (Test-Path $lnk)) { throw "no shortcut $lnk" }
+            $target = $shell.CreateShortcut($lnk).TargetPath
+            "$lnk -> $target"
+            if ($target -ne $env:TAURI_EXE) { throw "$lnk starts $target, not the Tauri app" }
+          }
 
       # As the Tauri updater runs it (tauri-plugin-updater, installMode passive), with the app's
       # arguments after /ARGS: here --background, so it starts out of sight.
@@ -117,6 +155,10 @@ jobs:
           foreach ($file in 'BitSpring.exe', 'BitSpring.pri', 'bitspring_windows.dll', 'bitspring-files.txt', 'uninstall.exe', 'LICENSE', 'NOTICE') {
             if (-not (Test-Path "$dir\$file")) { throw "missing $file" }
           }
+          if (Test-Path $env:TAURI_EXE) { throw "the Tauri app's program $env:TAURI_EXE stayed" }
+          foreach ($gone in 'onnxruntime.dll', 'DirectML.dll', 'Microsoft.Windows.Widgets.dll', 'DemoCovers') {
+            if (Test-Path "$dir\$gone") { throw "the release carries $gone" }
+          }
           $version = (Get-Item "$dir\BitSpring.exe").VersionInfo.ProductVersion
           "BitSpring.exe: $version"
 
@@ -124,17 +166,23 @@ jobs:
           $key | Format-List DisplayName, DisplayVersion, Publisher, InstallLocation, UninstallString, DisplayIcon, MainBinaryName, EstimatedSize
           $want = ([xml](Get-Content apps/windows/Directory.Build.props)).Project.PropertyGroup.BitSpringVersion | Where-Object { $_ } | Select-Object -First 1
           if ($key.DisplayVersion -ne $want) { throw "uninstall key says $($key.DisplayVersion), not $want" }
+          if ($key.MainBinaryName -ne 'BitSpring.exe') { throw "MainBinaryName is $($key.MainBinaryName)" }
           if ($key.InstallLocation -ne "`"$dir`"") { throw "InstallLocation is $($key.InstallLocation)" }
           if ($key.UninstallString -ne "`"$dir\uninstall.exe`"") { throw "UninstallString is $($key.UninstallString)" }
           if ((Get-ItemProperty 'HKCU:\Software\local\BitSpring').'(default)' -ne $dir) { throw 'install location key changed' }
 
-          # The Tauri app's shortcuts are kept (an update makes none) and still point here.
+          # Every shortcut to the Tauri app (Start, the desktop, the taskbar pin) now starts the
+          # native app, with the Tauri app's AppUserModelID still on it.
           $shell = New-Object -ComObject WScript.Shell
-          foreach ($lnk in "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\BitSpring.lnk", "$([Environment]::GetFolderPath('Desktop'))\BitSpring.lnk") {
+          $app = New-Object -ComObject Shell.Application
+          $pins = "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+          foreach ($lnk in "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\BitSpring.lnk", "$([Environment]::GetFolderPath('Desktop'))\BitSpring.lnk", "$pins\BitSpring.lnk") {
             if (-not (Test-Path $lnk)) { throw "no shortcut $lnk" }
             $target = $shell.CreateShortcut($lnk).TargetPath
-            "$lnk -> $target"
-            if ($target -ne "$dir\BitSpring.exe") { throw "$lnk points at $target" }
+            $aumid = $app.Namespace((Split-Path $lnk)).ParseName((Split-Path $lnk -Leaf)).ExtendedProperty('System.AppUserModel.ID')
+            "$lnk -> $target ($aumid)"
+            if ($target -ne "$dir\BitSpring.exe") { throw "$lnk starts $target" }
+            if ($aumid -ne 'dev.local.hifi') { throw "$lnk has the AppUserModelID '$aumid'" }
           }
 
           # /R started it again, with --background.
@@ -142,11 +190,22 @@ jobs:
           while (-not ($proc = Get-Process BitSpring -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep 1 }
           if (-not $proc) { throw 'BitSpring did not start after the install' }
           "Running: $($proc.Path)"
-          Start-Sleep -Seconds 15
-          # The website's data folder (the Tauri app's), and the one-time import of its settings.
+          if ($proc.Path -ne "$dir\BitSpring.exe") { throw "running $($proc.Path)" }
+          # The import has up to 25 s (WebImport.TimeBox), then the app starts.
+          Start-Sleep -Seconds 35
+          if ($proc.HasExited) { throw "BitSpring ended ($($proc.ExitCode))" }
+          # The website's data folder (the Tauri app's), and the one-time import of its settings:
+          # done (no tries left over), with what the web UI saves on every start (+page.svelte's
+          # lyrics and npFace) taken over.
           $data = "$env:APPDATA\dev.local.hifi"
           if (-not (Test-Path "$data\ui-settings.json")) { throw "no ui-settings.json in $data" }
-          "ui-settings.json: $(Get-Content -Raw "$data\ui-settings.json")"
+          $settings = Get-Content -Raw "$data\ui-settings.json"
+          "ui-settings.json: $settings"
+          if (Test-Path "$data\ui-settings.import-tries") { throw "the import is still owed: ui-settings.import-tries says $(Get-Content "$data\ui-settings.import-tries")" }
+          $json = $settings | ConvertFrom-Json
+          foreach ($k in 'lyrics', 'npFace') {
+            if ($null -eq $json.$k) { throw "ui-settings.json has no ${k}: the web UI's settings weren't taken over" }
+          }
           if (Test-Path "$env:APPDATA\app.bitspring.dev") { throw 'the website build used the development folders' }
           $proc | Stop-Process -Force
 
@@ -163,5 +222,6 @@ jobs:
           if (Test-Path "$dir\BitSpring.exe") { throw 'the app stayed' }
           Get-ChildItem $dir -Recurse -ErrorAction SilentlyContinue | Select-Object FullName
           if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\BitSpring.lnk") { throw 'the Start menu shortcut stayed' }
+          if (Test-Path 'HKCU:\Software\local\BitSpring') { throw 'HKCU\Software\local\BitSpring stayed' }
           if (-not (Test-Path "$env:APPDATA\dev.local.hifi\ui-settings.json")) { throw 'the uninstaller took the data' }
           'Uninstalled; the data stays.'

@@ -133,8 +133,13 @@ public sealed record StartOptions
     /// <summary>The window's size in DIPs, over the default; (0, 0) for the minimum.</summary>
     public (double Width, double Height)? Size { get; init; }
 
-    /// <summary>The command line <paramref name="args"/> of the <paramref name="build"/> this is.</summary>
-    public static StartOptions Parse(IReadOnlyList<string> args, AppBuild build = AppBuild.Development)
+    /// <summary>
+    /// The command line <paramref name="args"/> of the <paramref name="build"/> this is.
+    /// <paramref name="forwarded"/>: a second start's, handed to the app already running
+    /// (<see cref="SingleInstance"/>), whose working folder this process can't know: a path
+    /// relative to it is left out, not resolved against the wrong folder.
+    /// </summary>
+    public static StartOptions Parse(IReadOnlyList<string> args, AppBuild build = AppBuild.Development, bool forwarded = false)
     {
         var options = new StartOptions { Channel = build, Folders = build };
         AppBuild? lookAs = null;
@@ -145,7 +150,10 @@ public sealed record StartOptions
             string arg = args[i];
             if (!arg.StartsWith("--", StringComparison.Ordinal))
             {
-                paths.Add(Path.GetFullPath(arg));
+                if (!forwarded || Path.IsPathFullyQualified(arg))
+                {
+                    paths.Add(Path.GetFullPath(arg));
+                }
                 continue;
             }
             string? value = arg.Contains('=', StringComparison.Ordinal) ? arg[(arg.IndexOf('=', StringComparison.Ordinal) + 1)..] : null;

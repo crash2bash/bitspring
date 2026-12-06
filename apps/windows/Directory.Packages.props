@@ -6,6 +6,12 @@
     <PackageVersion Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.2.250402" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageVersion Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+    <!-- Parts of the Windows App SDK the app never uses, kept out (BitSpring.App.csproj): the metapackage's own versions. -->
+    <PackageVersion Include="Microsoft.WindowsAppSDK.AI" Version="2.7.0" />
+    <PackageVersion Include="Microsoft.WindowsAppSDK.ML" Version="2.7.0" />
+    <PackageVersion Include="Microsoft.WindowsAppSDK.Search" Version="2.7.0" />
+    <PackageVersion Include="Microsoft.WindowsAppSDK.Widgets" Version="2.7.0" />
+    <PackageVersion Include="Microsoft.Windows.AI.MachineLearning" Version="2.5.96" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
   </ItemGroup>

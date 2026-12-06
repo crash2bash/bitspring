@@ -19,6 +19,9 @@
 // which takes the Tauri updater's arguments and installs over them in place. Both keys count
 // as `windows` for --changed. No bridge release is needed on Windows: the Tauri updater runs any
 // NSIS installer the key signed, with /P /UPDATE /R /ARGS, and the native one takes them.
+// Once a release has served `windows-native-x86_64`, a later one must too: a run with --win-sig
+// whose previous release (fetched, or --previous) has that key stops with an error, rather than
+// leave the native app without updates and send Tauri copies back to the Tauri installer.
 //
 // --changed names the platforms this release changes anything for (mac, windows, linux,
 // android; default: all of them). Every platform's entry carries `changed_in`, the last
@@ -119,15 +122,24 @@ async function sharedManifest() {
   const changed = (args.changed ?? Object.keys(NAMES).join(",")).split(",").map((n) => n.trim()).filter(Boolean);
   for (const n of changed) if (!NAMES[n]) throw new Error(`--changed: unknown platform ${n} (${Object.keys(NAMES).join(", ")})`);
   const changedKeys = new Set(changed.flatMap((n) => NAMES[n]));
+  const someUnchanged = changedKeys.size < Object.values(NAMES).flat().length;
   let previous = null;
-  if (changedKeys.size < Object.values(NAMES).flat().length) {
+  // Read for the platforms this release leaves alone, and for a run with --win-sig: it must not
+  // drop the native Windows app's entry once a release has had one.
+  if (someUnchanged || !native) {
     previous = args.previous
       ? JSON.parse(readFileSync(args.previous, "utf8"))
       : await fetch("https://github.com/crash2bash/bitspring/releases/latest/download/latest.json").then((r) => {
           if (!r.ok) throw new Error(`previous latest.json: HTTP ${r.status}`);
           return r.json();
         });
-    if (previous.version === args.version) throw new Error("--previous is this very release: give the one before it");
+    if (someUnchanged && previous.version === args.version) throw new Error("--previous is this very release: give the one before it");
+  }
+  if (!native && previous?.platforms?.["windows-native-x86_64"]) {
+    throw new Error(
+      `--win-sig: ${previous.version} already served the native Windows app (windows-native-x86_64); ` +
+        "give --win-native-sig with the native installer's signature, or that app gets no update and Tauri copies get the Tauri installer again",
+    );
   }
   /** The last version that changed `key`: this one, or the previous release's word for it. */
   const changedIn = (key) =>

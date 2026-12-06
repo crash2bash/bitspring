@@ -205,7 +205,7 @@ public sealed partial class PlaylistsView : UserControl
         var picked = await picker.PickMultipleFilesAsync();
         if (picked is { Count: > 0 })
         {
-            await Playlists.ImportFilesAsync([.. picked.Select(f => f.Path)]);
+            await Playlists.ImportFilesAsync(picked.Select(f => f.Path).ToArray());
         }
     }
 
@@ -427,7 +427,7 @@ public sealed partial class PlaylistsView : UserControl
     {
         if (LineOf(sender) is { } line && LineList.ContainerFromItem(line) is FrameworkElement row)
         {
-            PlaylistPickerFlyout.Show(row, [line.Entry.Entry], line.Title);
+            PlaylistPickerFlyout.Show(row, new[] { line.Entry.Entry }, line.Title);
         }
     }
 
@@ -527,6 +527,6 @@ public sealed partial class PlaylistsView : UserControl
         {
             return;
         }
-        _ = Playlists.MoveAsync([from], now > from ? now + 1 : now);
+        _ = Playlists.MoveAsync(new[] { from }, now > from ? now + 1 : now);
     }
 }

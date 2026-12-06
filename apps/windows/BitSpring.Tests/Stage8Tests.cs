@@ -137,6 +137,33 @@ public sealed class WebSettingsImportTests
         Assert.Equal(["fades"], m.Select(p => p.Key));
     }
 
+    [Fact]
+    public void ANameTheWebUiNeverWroteIsLeftOut()
+    {
+        var m = Map(
+            ("repeat", "\"sometimes\""),
+            ("screen", "\"radio\""),
+            ("npFace", "\"vinyl\""),
+            ("lib.view", "\"Tracks\""),
+            ("lib.albumSort", "\"mood\""),
+            ("lib.trackSort", "\"bpm\""),
+            ("stream.service", "\"spotify\""),
+            ("stream.tab", "\"mixes\""),
+            ("device", "\"any text at all\""));
+        Assert.Equal(["device"], m.Select(p => p.Key));
+        var ok = Map(
+            ("repeat", "\"one\""),
+            ("screen", "\"eq\""),
+            ("npFace", "\"signal\""),
+            ("lib.view", "\"folders\""),
+            ("lib.albumSort", "\"added\""),
+            ("lib.trackSort", "\"dr\""),
+            ("stream.service", "\"qobuz\""),
+            ("stream.tab", "\"playlists\""));
+        Assert.Equal(8, ok.Count);
+        Assert.Equal("dr", ok["lib.trackSort"]!.GetValue<string>());
+    }
+
     [Theory]
     [InlineData("de", "de")]
     [InlineData("\"ru\"", "ru")]
@@ -262,14 +289,39 @@ public sealed class WebImportTests : IDisposable
     }
 
     [Fact]
-    public async Task AReadPastTheTimeBoxIsAFailure()
+    public async Task AReadPastTheTimeBoxIsTriedAgainUncounted()
     {
         var never = new TaskCompletionSource<WebStorage>();
         var watch = Stopwatch.StartNew();
-        Assert.Equal(WebImportResult.Failed, await WebImport.RunAsync(data, _ => never.Task, TimeSpan.FromMilliseconds(200)));
+        Assert.Equal(WebImportResult.TimedOut, await WebImport.RunAsync(data, _ => never.Task, TimeSpan.FromMilliseconds(200)));
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5));
+        // Owed, and nothing counted: a slow start never uses up the tries.
+        Assert.Equal("0", File.ReadAllText(Counter));
+        Assert.True(WebImport.Needed(data));
+        for (int i = 0; i < WebImport.Tries + 2; i++)
+        {
+            Assert.Equal(WebImportResult.TimedOut, await WebImport.RunAsync(data, _ => never.Task, TimeSpan.FromMilliseconds(50)));
+        }
+        Assert.Equal("0", File.ReadAllText(Counter));
+        // A reader that gives up as the time runs out is a time-out too, not a failure.
+        Assert.Equal(WebImportResult.TimedOut, await WebImport.RunAsync(data, async cancel =>
+        {
+            await Task.Delay(Timeout.Infinite, cancel);
+            return WebStorage.None;
+        }, TimeSpan.FromMilliseconds(50)));
+        Assert.Equal("0", File.ReadAllText(Counter));
+        // A failure for good after time-outs counts from there; the time-outs left the count alone.
+        Assert.Equal(WebImportResult.Failed, await WebImport.RunAsync(data, Fails));
         Assert.Equal("1", File.ReadAllText(Counter));
+        Assert.Equal(WebImportResult.TimedOut, await WebImport.RunAsync(data, _ => never.Task, TimeSpan.FromMilliseconds(50)));
+        Assert.Equal("1", File.ReadAllText(Counter));
+        // Once the old profile is gone there is nothing to wait for: done.
+        Assert.Equal(WebImportResult.NothingThere, await WebImport.RunAsync(data, _ => Task.FromResult(WebStorage.None)));
+        Assert.False(WebImport.Needed(data));
     }
+
+    [Fact]
+    public void TheTimeBoxLeavesASlowWebView2Time() => Assert.InRange(WebImport.TimeBox, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(30));
 
     [Theory]
     [InlineData(0, 1)]
@@ -619,5 +671,67 @@ internal sealed class PeriodicClock : TimeProvider
             Due = null;
             return ValueTask.CompletedTask;
         }
+    }
+}
+
+/// <summary>One BitSpring per build: who registers, how a second start's command line is read, what the running app does with it.</summary>
+public sealed class SingleInstanceTests
+{
+    [Fact]
+    public void EachBuildIsOneOfItsOwn()
+    {
+        Assert.Equal("BitSpring.app.bitspring.dev", SingleInstance.KeyFor(StartOptions.Parse([], AppBuild.Development)));
+        Assert.Equal("BitSpring.dev.local.hifi", SingleInstance.KeyFor(StartOptions.Parse([], AppBuild.Website)));
+        Assert.Equal("BitSpring.app.bitspring.player", SingleInstance.KeyFor(StartOptions.Parse(["--background"], AppBuild.Store)));
+        // The development build on another build's folders is that data's one app.
+        Assert.Equal("BitSpring.dev.local.hifi", SingleInstance.KeyFor(StartOptions.Parse(["--folders=website"], AppBuild.Development)));
+    }
+
+    [Theory]
+    [InlineData("--fake")]
+    [InlineData("--fake=empty")]
+    [InlineData("--snapshot=x.png")]
+    [InlineData("--snapshot-xaml=x.png")]
+    [InlineData("--web-import-check=folder")]
+    public void StartsThatTouchNoDataStayOnTheirOwn(string arg)
+    {
+        Assert.Null(SingleInstance.KeyFor(StartOptions.Parse([arg], AppBuild.Development)));
+        Assert.Null(SingleInstance.KeyFor(StartOptions.Parse([arg], AppBuild.Website)));
+    }
+
+    [Theory]
+    [InlineData("a b c", new[] { "a", "b", "c" })]
+    [InlineData("  a\t\tb  ", new[] { "a", "b" })]
+    [InlineData("\"C:\\Program Files\\x.exe\" \"D:\\My Music\\a.flac\"", new[] { "C:\\Program Files\\x.exe", "D:\\My Music\\a.flac" })]
+    [InlineData("\"D:\\Music\\\\\" next", new[] { "D:\\Music\\", "next" })]
+    [InlineData("a\\\\b \\\"q\\\" \"\"", new[] { "a\\\\b", "\"q\"", "" })]
+    [InlineData("\"in \"\"quotes\"\" here\"", new[] { "in \"quotes\" here" })]
+    [InlineData("ab\"c d\"e", new[] { "abc de" })]
+    [InlineData("", new string[0])]
+    public void ACommandLineSplitsAsWindowsSplitsIt(string commandLine, string[] args) =>
+        Assert.Equal(args, SingleInstance.Arguments(commandLine));
+
+    [Fact]
+    public void ASecondStartHandsOverItsFilesAndFolders()
+    {
+        var asked = SingleInstance.Forwarded(
+            "\"C:\\Users\\a\\AppData\\Local\\BitSpring\\BitSpring.exe\" \"D:\\My Music\\Frost.flac\" D:\\Albums --background \"relative.flac\" ..\\up.flac",
+            AppBuild.Website);
+        Assert.Equal(["D:\\My Music\\Frost.flac", "D:\\Albums"], asked.Paths);
+        Assert.Equal(AppBuild.Website, asked.Channel);
+        // A packaged app's activation may leave the program out.
+        Assert.Equal(["D:\\Albums"], SingleInstance.Forwarded("D:\\Albums", AppBuild.Store).Paths);
+        // Nothing but the program: the window only comes forward.
+        Assert.Empty(SingleInstance.Forwarded("\"C:\\x\\BitSpring.exe\"", AppBuild.Website).Paths);
+        Assert.Empty(SingleInstance.Forwarded("", AppBuild.Website).Paths);
+        // The first start itself still resolves its own relative paths.
+        Assert.Equal([Path.GetFullPath("relative.flac")], StartOptions.Parse(["relative.flac"], AppBuild.Website).Paths);
+    }
+
+    [Fact]
+    public void AnAppOutOfSightStaysOutOfSight()
+    {
+        Assert.True(SingleInstance.BringsForward(StartOptions.Parse([], AppBuild.Website)));
+        Assert.False(SingleInstance.BringsForward(StartOptions.Parse(["--background"], AppBuild.Website)));
     }
 }

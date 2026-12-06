@@ -105,6 +105,25 @@ pub fn version_key(v: &str) -> (Vec<u64>, bool) {
     (parts, !pre)
 }
 
+/// Is `v` a version as a release names one (`0.28.1`, `v0.28.1`, `1.2.3.4`, `0.30.0-beta.1`)?
+/// Two to four numbers, then perhaps a pre-release of letters, digits and dots
+/// (`^v?\d+(\.\d+){1,3}(-[0-9A-Za-z.]+)?$`), and short. The version becomes part of a folder's
+/// and a file's names ([`download`], [`stale_downloads`]): nothing else gets that far.
+pub fn valid_version(v: &str) -> bool {
+    let v = v.strip_prefix('v').unwrap_or(v);
+    if v.is_empty() || v.len() > 64 {
+        return false;
+    }
+    let (core, pre) = match v.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (v, None),
+    };
+    let numbers: Vec<&str> = core.split('.').collect();
+    (2..=4).contains(&numbers.len())
+        && numbers.iter().all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        && pre.is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.'))
+}
+
 /// Is `candidate` newer than `current`?
 pub fn newer(candidate: &str, current: &str) -> bool {
     version_key(candidate) > version_key(current)
@@ -131,6 +150,9 @@ pub enum Offer {
 /// What `manifest` offers the app at version `current` reading key `target`.
 pub fn offer(manifest: &Value, target: &str, current: &str) -> Result<Offer, Error> {
     let version = manifest.get("version").and_then(Value::as_str).ok_or_else(|| error("the update manifest has no version"))?;
+    if !valid_version(version) {
+        return Err(error(format!("the update manifest's version isn't one: {version:?}")));
+    }
     let Some(entry) = manifest.pointer(&format!("/platforms/{target}")) else {
         return Ok(Offer::NoEntry);
     };
@@ -241,6 +263,10 @@ pub fn download(feed: &Feed, release: &Release, agent: &ureq::Agent, folder: &Pa
     if !feed.downloads.iter().any(|prefix| release.url.starts_with(prefix)) {
         return Err(error(format!("unexpected download address: {}", release.url)));
     }
+    // ([`offer`] checked it; a Release made elsewhere is checked here, before any file is touched.)
+    if !valid_version(&release.version) {
+        return Err(error(format!("not a version: {:?}", release.version)));
+    }
     let _ = fs::remove_dir_all(folder);
     fs::create_dir_all(folder).map_err(error)?;
     let installer = folder.join(format!("BitSpring-{}-setup.exe", release.version));
@@ -273,6 +299,41 @@ pub fn download(feed: &Feed, release: &Release, agent: &ureq::Agent, folder: &Pa
     drop(file);
     fs::rename(&part, &installer).map_err(error)?;
     Ok(installer)
+}
+
+/// The name of the folder in the temporary folder a download of `version` goes to
+/// (`BitSpring-<version>-update`), or `None` for something that isn't a version.
+pub fn download_folder_name(version: &str) -> Option<String> {
+    valid_version(version).then(|| format!("BitSpring-{}-update", version.trim_start_matches('v')))
+}
+
+/// The folders earlier downloads left in `temp` (`BitSpring-<version>-update`, the version a
+/// real one): an installer that ran, or one never run because the app was closed another way.
+/// Only those: anything else in the temporary folder is never looked at twice.
+pub fn stale_downloads(temp: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(temp) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .and_then(|n| n.strip_prefix("BitSpring-"))
+                .and_then(|n| n.strip_suffix("-update"))
+                .is_some_and(|v| !v.starts_with('v') && valid_version(v))
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+/// Deletes [`stale_downloads`] (what can be: an installer still running from one stays till the
+/// next start).
+pub fn remove_stale_downloads(temp: &Path) {
+    for folder in stale_downloads(temp) {
+        let _ = fs::remove_dir_all(folder);
+    }
 }
 
 /// Runs the installer with [`INSTALLER_ARGS`], on its own (it outlives the app, which must
@@ -344,6 +405,64 @@ mod tests {
         assert_eq!(offer(&m, WINDOWS_NATIVE, "0.28.0").unwrap(), Offer::NoEntry);
         assert_eq!(offer(&m, "android-aarch64", "0.28.0").unwrap(), Offer::NoEntry);
         assert!(offer(&json!({ "platforms": {} }), WINDOWS_NATIVE, "0.28.0").is_err(), "no version: not a manifest");
+    }
+
+    #[test]
+    fn a_version_is_numbers_and_perhaps_a_pre_release() {
+        for ok in ["0.28.1", "v0.28.1", "1.0", "1.2.3.4", "0.30.0-beta.1", "10.0.0-rc1"] {
+            assert!(valid_version(ok), "{ok}");
+        }
+        for bad in ["", "1", "v", "1.2.3.4.5", "1..2", ".1.2", "1.2.", "0.28.1 ", " 0.28.1", "0.28.1/../..", "..\\..\\x", "0.28.1-", "0.28.1-beta/1", "0.28.1+build", "1.2-a b", "１.２", &format!("1.{}", "2".repeat(70))] {
+            assert!(!valid_version(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_manifest_with_no_real_version_is_refused() {
+        for bad in ["../../Windows", "0.29.0\\..\\..\\x", "99", "latest"] {
+            let mut m = manifest();
+            m["version"] = json!(bad);
+            let e = offer(&m, WINDOWS_NATIVE, "0.28.0").unwrap_err();
+            assert!(e.0.contains("isn't one"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_download_of_no_real_version_touches_nothing() {
+        let temp = std::env::temp_dir().join(format!("bitspring-updater-badversion-{}", std::process::id()));
+        let folder = temp.join("keep");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("x"), b"x").unwrap();
+        let feed = Feed { endpoints: &[], target: WINDOWS_NATIVE, public_key: "", downloads: &["http://127.0.0.1/"] };
+        let release = Release { version: "../..".into(), notes: None, date: None, url: "http://127.0.0.1/x.exe".into(), signature: String::new() };
+        let e = download(&feed, &release, &agent("0.28.0"), &folder, |_, _| {}).unwrap_err();
+        assert!(e.0.contains("not a version"), "{e}");
+        assert!(folder.join("x").exists(), "the folder was left alone");
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn stale_downloads_are_the_updaters_own_folders_only() {
+        let temp = std::env::temp_dir().join(format!("bitspring-updater-stale-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        for d in ["BitSpring-0.28.1-update", "BitSpring-0.29.0-beta.1-update", "BitSpring-update", "BitSpring-x-update", "BitSpring-0.28.1-updates", "BitSpring-v0.28.1-update", "Other-0.28.1-update", "BitSpring-web-import-1234"] {
+            fs::create_dir_all(temp.join(d)).unwrap();
+            fs::write(temp.join(d).join("BitSpring-setup.exe"), b"MZ").unwrap();
+        }
+        // A file of that name is not a download's folder.
+        fs::write(temp.join("BitSpring-0.27.0-update"), b"").unwrap();
+        let mut found: Vec<String> = stale_downloads(&temp).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        found.sort();
+        assert_eq!(found, ["BitSpring-0.28.1-update", "BitSpring-0.29.0-beta.1-update"]);
+        remove_stale_downloads(&temp);
+        assert!(!temp.join("BitSpring-0.28.1-update").exists());
+        assert!(!temp.join("BitSpring-0.29.0-beta.1-update").exists());
+        for kept in ["BitSpring-update", "BitSpring-x-update", "BitSpring-0.28.1-updates", "BitSpring-v0.28.1-update", "Other-0.28.1-update", "BitSpring-web-import-1234", "BitSpring-0.27.0-update"] {
+            assert!(temp.join(kept).exists(), "{kept} stays");
+        }
+        assert_eq!(download_folder_name("v0.28.1").as_deref(), Some("BitSpring-0.28.1-update"));
+        assert_eq!(download_folder_name("../x"), None);
+        let _ = fs::remove_dir_all(&temp);
     }
 
     #[test]

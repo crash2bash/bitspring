@@ -77,7 +77,7 @@ public sealed partial class NowPlayingPage : Page
     {
         if (Store.Shown is { } shown)
         {
-            PlaylistPickerFlyout.Show(MoreKey, session.Playlists.EntriesOfPaths([shown.Path]), shown.Title, Store.Artist);
+            PlaylistPickerFlyout.Show(MoreKey, session.Playlists.EntriesOfPaths(new[] { shown.Path }), shown.Title, Store.Artist);
         }
     }
 

@@ -60,7 +60,7 @@ public sealed partial class CoverMosaic : Grid
             return;
         }
         built = true;
-        shown = [.. covers];
+        shown = covers.ToArray();
         shownSmart = Smart;
         Children.Clear();
         RowDefinitions.Clear();

@@ -678,7 +678,7 @@ public sealed partial class LibraryPage : Page
         if ((sender as FrameworkElement)?.Tag is TrackItem row)
         {
             var near = (FrameworkElement?)AlbumTrackList.ContainerFromItem(row) ?? (FrameworkElement?)TrackList.ContainerFromItem(row) ?? AlbumAddKey;
-            PlaylistPickerFlyout.Show(near, PlaylistStore.EntriesOf([row]), row.Title, row.Artist);
+            PlaylistPickerFlyout.Show(near, PlaylistStore.EntriesOf(new[] { row }), row.Title, row.Artist);
         }
     }
 

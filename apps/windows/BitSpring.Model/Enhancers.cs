@@ -104,14 +104,14 @@ public static class Enhancers
 
     /// <summary>The key's state in words: "off", "upsampling, equalizer".</summary>
     public static string Summary(Strings s, DspSettings settings, string? eqName) =>
-        s.List(TriggerStateKeys(settings, eqName).Select(key => s.T(key)));
+        s.List(TriggerStateKeys(settings, eqName).Select(key => s.T(key)).ToArray());
 
     /// <summary>The panel's last line: <c>enh.footerOn</c> naming what breaks bit-perfect, else bit-perfect with or without the lossy corrections.</summary>
     public static string FooterKey(DspSettings settings, string? eqName) =>
         ActiveProcessing(settings, eqName).Count > 0 ? "enh.footerOn" : LossyOn(settings) ? "enh.footerLossy" : "enh.footerPure";
 
     public static string Footer(Strings s, DspSettings settings, string? eqName) =>
-        s.T(FooterKey(settings, eqName), ("what", s.List(ActiveProcessing(settings, eqName).Select(key => s.T(key)))));
+        s.T(FooterKey(settings, eqName), ("what", s.List(ActiveProcessing(settings, eqName).Select(key => s.T(key)).ToArray())));
 
     /// <summary>
     /// The processing's cost in percent of one core, where it is worth showing: a long filter or

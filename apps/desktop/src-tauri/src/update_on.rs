@@ -220,6 +220,14 @@ mod platform {
 
     pub fn set_website(on: bool) {
         WEBSITE.store(on, Ordering::Relaxed);
+        if on {
+            // What earlier updates downloaded: the installer that ran (it may still be ending,
+            // having started this app: a minute first) or one never run.
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                bitspring_updater::remove_stale_downloads(&std::env::temp_dir());
+            });
+        }
     }
 
     pub fn website() -> bool {
@@ -251,7 +259,8 @@ mod platform {
         let current = app.package_info().version.to_string();
         tauri::async_runtime::spawn_blocking(move || {
             let release = latest(&current)?.ok_or_else(|| failed("there is no newer version"))?;
-            let folder = std::env::temp_dir().join(format!("BitSpring-{}-update", release.version));
+            // (The manifest's version was checked to be one: offer() refuses anything else.)
+            let folder = std::env::temp_dir().join(bitspring_updater::download_folder_name(&release.version).ok_or_else(|| failed("not a version"))?);
             let agent = bitspring_updater::agent(&current);
             let installer = bitspring_updater::download(&feed(), &release, &agent, &folder, |done, total| {
                 DONE.store(done, Ordering::Relaxed);

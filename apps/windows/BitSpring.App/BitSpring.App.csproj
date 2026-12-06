@@ -41,6 +41,8 @@
     <IsAotCompatible>true</IsAotCompatible>
     <!-- The few Win32 calls (Win32 in Snapshot.cs) go through source-generated LibraryImport. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The entry is Program.cs (one app per build: SingleInstance.cs), which then runs the XAML compiler's own start-up. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
 
   <!-- The build's channel, for App.Build. -->
@@ -84,6 +86,21 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" />
     <PackageReference Include="CommunityToolkit.WinUI.Controls.Segmented" />
     <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" />
+  </ItemGroup>
+
+  <!--
+    The Windows App SDK's metapackage (here directly and through the toolkit) brings everything
+    it has, and a self-contained app carries it all: its AI and machine learning (ONNX Runtime,
+    DirectML: some 50 MB), Windows search and semantic index, widgets. The app uses none of
+    them: named here with no assets at all, they are neither built against nor copied nor
+    registered (the generated WindowsAppSDK.manifest names none of their classes).
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK.AI" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.ML" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Search" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Widgets" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.Windows.AI.MachineLearning" ExcludeAssets="all" />
   </ItemGroup>
 
   <!--

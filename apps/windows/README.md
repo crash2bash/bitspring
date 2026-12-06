@@ -68,7 +68,10 @@ Program Files, set `DOTNET_ROOT` to it first.
 - By default (or `--core`): the real core, and it plays. Paths on the command line (files,
   folders, CUE sheets) are queued as if dropped on the window, without a sound: with nothing on
   show the first of them waits, paused at its start, for Play. The app never starts playing
-  by itself.
+  by itself. One app per data folder: a second start of the same build hands its paths to the
+  one running (queued the same way) and brings its window forward, unless that one runs with
+  `--background` (`Program.cs`, `SingleInstance.cs`); runs on the stand-in and snapshots are
+  never single and never hand anything over.
 - `--folders=dev|website|store` (development builds only): whose folders the core keeps its data in (settings, library,
   playlists, the place listening stopped at). `dev`, the default, is the native app's own, so a
   development build never touches the data of a Tauri app installed on the same machine:

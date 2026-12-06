@@ -118,11 +118,11 @@ public static class Ui
 
     /// <summary>The outputs of this computer, as the panel lists them (the one played on ticked).</summary>
     public static IReadOnlyList<OutputRow> LocalOutputs(IReadOnlyList<Device> devices, string picked, Strings s) =>
-        [.. devices.Where(d => !d.Network).Select(d => OutputRow.Of(d, picked, s))];
+        devices.Where(d => !d.Network).Select(d => OutputRow.Of(d, picked, s)).ToArray();
 
     /// <summary>The network players found (UPnP/DLNA, Chromecast), in a group of their own.</summary>
     public static IReadOnlyList<OutputRow> NetworkOutputs(IReadOnlyList<Device> devices, string picked, Strings s) =>
-        [.. devices.Where(d => d.Network).Select(d => OutputRow.Of(d, picked, s))];
+        devices.Where(d => d.Network).Select(d => OutputRow.Of(d, picked, s)).ToArray();
 
     /// <summary>"Looking for Sonos, WiiM, …": while no network player has answered.</summary>
     public static Visibility WhenNoNetworkPlayer(IReadOnlyList<Device> devices) => Shown(!devices.Any(d => d.Network));
@@ -148,7 +148,7 @@ public sealed record OutputRow(string Uid, string Title, string Detail, Brush Do
     {
         string name = s.DeviceLabel(d.Name);
         string? upTo = d.Rates.Count > 0 ? s.T("dev.upTo", ("rate", s.Khz(d.Rates.Max()))) : null;
-        IEnumerable<string?> kind = d.Network
+        string?[] kind = d.Network
             ? [d.Model, d.Protocol, upTo]
             : [s.TransportLabel(d.Transport), upTo, d.MaxDop is int dop ? $"DSD{dop}" : null];
         var dot = d.Network ? Palette.MistDim : Palette.Live(d.BitPerfectCapable ? SignalState.BitPerfect : SignalState.Processed);

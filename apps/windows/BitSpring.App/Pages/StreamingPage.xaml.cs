@@ -210,7 +210,7 @@ public sealed partial class StreamingPage : Page
         }
     }
 
-    private IReadOnlyList<STrack> Tracks() => [.. Streaming.TrackRows.Select(r => r.Track)];
+    private IReadOnlyList<STrack> Tracks() => Streaming.TrackRows.Select(r => r.Track).ToArray();
 
     /// <summary>A track found plays with the others found after it.</summary>
     private void PlayRow(ListView list)

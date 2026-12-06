@@ -8,7 +8,8 @@ namespace BitSpring.App;
 /// <summary>
 /// The app: reads the command line (<see cref="StartOptions"/>), takes the old web UI's settings
 /// over on the first start of a build that replaces the Tauri app (<see cref="WebImport"/>), and
-/// opens the main window.
+/// opens the main window; then takes what a second start of the same build hands over
+/// (<see cref="Program"/>, <see cref="SingleInstance"/>).
 /// </summary>
 public partial class App : Application
 {
@@ -32,7 +33,7 @@ public partial class App : Application
             _ = SetCurrentProcessExplicitAppUserModelID(CoreFolders.WebsiteIdentifier);
         }
         // (The first argument is the program itself.)
-        var options = StartOptions.Parse([.. Environment.GetCommandLineArgs().Skip(1)], Build);
+        var options = StartOptions.Parse(Environment.GetCommandLineArgs()[1..], Build);
         if (options.Snapshot is { } snapshot)
         {
             // A snapshot runs unattended: what stops it is written beside where the picture was to go.
@@ -49,12 +50,37 @@ public partial class App : Application
             Exit();
             return;
         }
+#if DEBUG
+        if (options.Open == "importing" && options.Snapshot is { } importingShot)
+        {
+            // (A look at the window the import shows, out of sight like every snapshot.)
+            var look = new ImportWindow(options);
+            look.ShowInBackground();
+            await Snapshot.TakeAsync(look, look.Handle, importingShot, xaml: true);
+            return;
+        }
+#endif
+        ImportWindow? waiting = null;
         if (options.Core == CoreChoice.Real && options.Channel.ImportsWebSettings())
         {
             // The first start of the website's or the Store's build: the Tauri app's settings,
-            // read before the window (and the core, which reads none of them) start.
+            // read before the main window (and the core, which reads none of them) start, so
+            // that they are the ones it starts with: its output, exclusive mode, processing and
+            // language aren't things to change under a running player. A read takes a second or
+            // two; one that takes longer (WebView2's first start on the machine: up to the
+            // time-box) shows a small window saying what it waits for, so that a start is never
+            // a long nothing.
             var folders = CoreFolders.Standard(options.Folders);
-            await WebImport.RunAsync(folders.Data, cancel => WebProfile.ReadAsync(WebProfile.UserDataOf(folders.LocalData), cancel));
+            if (WebImport.Needed(folders.Data))
+            {
+                var importing = WebImport.RunAsync(folders.Data, cancel => WebProfile.ReadAsync(WebProfile.UserDataOf(folders.LocalData), cancel));
+                if (!options.Background && await Task.WhenAny(importing, Task.Delay(ImportWindow.After)) != importing)
+                {
+                    waiting = new ImportWindow(options);
+                    waiting.Activate();
+                }
+                await importing;
+            }
         }
         window = new MainWindow(options);
         if (options.Background)
@@ -65,6 +91,58 @@ public partial class App : Application
         else
         {
             window.Activate();
+        }
+        // (After the main window is there: the last window closing ends the app.)
+        waiting?.Close();
+        TakeEarlySecondStarts();
+    }
+
+    // MARK: Second starts
+
+    private static readonly Lock SecondStarts = new();
+
+    /// <summary>The UI thread's queue, once the main window is there; till then second starts wait in <see cref="early"/>.</summary>
+    private static Microsoft.UI.Dispatching.DispatcherQueue? ui;
+
+    private static readonly List<StartOptions> early = [];
+
+    /// <summary>
+    /// Another start of this build handed its command line over (<see cref="Program"/>): on a
+    /// thread of the system's. Its files and folders are queued, never played, and the window
+    /// comes forward (<see cref="SingleInstance"/>), on the UI thread.
+    /// </summary>
+    internal static void OnSecondStart(Microsoft.Windows.AppLifecycle.AppActivationArguments activation)
+    {
+        if (activation.Data is not Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs launch)
+        {
+            return;
+        }
+        var asked = SingleInstance.Forwarded(launch.Arguments ?? "", Build);
+        Microsoft.UI.Dispatching.DispatcherQueue? queue;
+        lock (SecondStarts)
+        {
+            queue = ui;
+            if (queue is null)
+            {
+                early.Add(asked);
+                return;
+            }
+        }
+        queue.TryEnqueue(() => ((App)Current).window?.TakeSecondStart(asked));
+    }
+
+    private void TakeEarlySecondStarts()
+    {
+        StartOptions[] waitingStarts;
+        lock (SecondStarts)
+        {
+            ui = window!.DispatcherQueue;
+            waitingStarts = early.ToArray();
+            early.Clear();
+        }
+        foreach (var asked in waitingStarts)
+        {
+            window!.TakeSecondStart(asked);
         }
     }
 

@@ -131,7 +131,7 @@ public sealed partial class HeadphonesDialog : ContentDialog
             for (int i = 0; i < model.Measures.Count; i++)
             {
                 var m = model.Measures[i];
-                Models.Items.Add(Row([(m.Source, false)], m.Rig, i == 0 ? s.T("eq.hpBest") : null, m.Source));
+                Models.Items.Add(Row(new[] { (Text: m.Source, Hit: false) }, m.Rig, i == 0 ? s.T("eq.hpBest") : null, m.Source));
             }
             NoneText.Visibility = Visibility.Collapsed;
             OfflineRow.Visibility = Visibility.Collapsed;
@@ -140,7 +140,7 @@ public sealed partial class HeadphonesDialog : ContentDialog
         }
 
         var matches = index.Search(query);
-        shown = [.. matches.Take(HeadphoneIndex.Limit)];
+        shown = matches.Take(HeadphoneIndex.Limit).ToArray();
         AutomationProperties.SetName(Models, s.T("eq.hpTitle"));
         string status = query.Length == 0 ? s.T("eq.hpPopular")
             : matches.Count > HeadphoneIndex.Limit ? s.T("eq.hpFirst", ("n", s.Num(HeadphoneIndex.Limit)), ("total", s.Num(matches.Count)))

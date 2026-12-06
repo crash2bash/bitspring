@@ -11,8 +11,14 @@
 ;     window: App.xaml.cs);
 ;   - the Tauri updater's arguments: /P (passive), /S (silent), /UPDATE (no shortcuts, no
 ;     questions), /NS (no shortcuts), /R (start the app when done) and /ARGS (its arguments);
-;   - closes a running BitSpring from this folder first (Restart Manager, as Tauri did), after
-;     waiting a few seconds in update mode for the app that started the update to end;
+;   - the Tauri app's program is hifi-desktop.exe, not BitSpring.exe: tauri.conf.json has no
+;     mainBinaryName, so tauri-cli kept the cargo package's name (interface/rust.rs get_binaries,
+;     rust/desktop.rs rename_app) and the uninstall key's MainBinaryName says so. This installer
+;     deletes it and points every shortcut that targets it (Start, the desktop, taskbar pins) at
+;     BitSpring.exe, in update mode too, keeping their AppUserModelID;
+;   - closes a running BitSpring from this folder first (Restart Manager, as Tauri did: either
+;     program), after waiting a few seconds in update mode for the app that started the update
+;     to end;
 ;   - runs the Tauri app's hooks (apps/desktop/src-tauri/nsis/hooks.nsh: the old "Hifi" install).
 ; What it leaves out: no reinstall page (an install always goes over the one there is), no
 ; WebView2 (the native app doesn't need it: only the one-time settings import uses it when it is
@@ -63,12 +69,18 @@ SetCompressor /SOLID lzma
 !define MANUPRODUCTKEY "${MANUKEY}\${PRODUCTNAME}"
 !define FILELIST "bitspring-files.txt"
 !define ICON "..\..\desktop\src-tauri\icons\icon.ico"
+; The Tauri app's program (the cargo package's name: see above).
+!define TAURIBINARY "hifi-desktop.exe"
+; Where Windows keeps the taskbar's pins (shortcuts, whatever their names).
+!define TASKBARPINS "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
 
 Var PassiveMode
 Var UpdateMode
 Var NoShortcutMode
 ; 1 when there is an install to go over (the uninstall key names one).
 Var Installed
+; The program the install there registered (the uninstall key's MainBinaryName), "" if none.
+Var OldMainBinaryName
 
 Name "${PRODUCTNAME}"
 BrandingText "${PRODUCTNAME} ${VERSION}"
@@ -155,17 +167,14 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   ${EndIf}
 !macroend
 
-; Closes BitSpring if it runs from this folder (Tauri's CheckIfAppIsRunning, with its strings).
-; In update mode the app that started the update is on its way out: a few seconds for it first.
-!macro CheckIfAppIsRunning
-  !define UniqueID ${__LINE__}
-  ${If} $UpdateMode = 1
-  ${AndIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+; Up to ten seconds for a program to end (a running program can't be opened for writing;
+; nothing is written). Nothing to wait for when the file isn't there.
+!macro WaitForExit file
+  ${If} ${FileExists} "${file}"
     StrCpy $R5 0
     ${Do}
-      ; (A running program can't be opened for writing; nothing is written.)
       ClearErrors
-      FileOpen $R4 "$INSTDIR\${MAINBINARYNAME}.exe" a
+      FileOpen $R4 "${file}" a
       ${IfNot} ${Errors}
         FileClose $R4
         ${ExitDo}
@@ -175,6 +184,20 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
       Sleep 500
     ${Loop}
   ${EndIf}
+!macroend
+
+; Closes BitSpring if it runs from this folder, either program: this one or the Tauri app's
+; (Tauri's CheckIfAppIsRunning, with its strings). In update mode the app that started the
+; update is on its way out: a few seconds for it first.
+!macro CheckIfAppIsRunning
+  !define UniqueID ${__LINE__}
+  ${If} $UpdateMode = 1
+    !insertmacro WaitForExit "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro WaitForExit "$INSTDIR\${TAURIBINARY}"
+    ${If} $OldMainBinaryName != ""
+      !insertmacro WaitForExit "$INSTDIR\$OldMainBinaryName"
+    ${EndIf}
+  ${EndIf}
 
   ${WordReplace} "$(appRunning)" "{{product_name}}" "${PRODUCTNAME}" "+" $R1
   ${WordReplace} "$(appRunningOkKill)" "{{product_name}}" "${PRODUCTNAME}" "+" $R2
@@ -182,8 +205,18 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
   !insertmacro RestartManager_StartSession $R0
   ${If} $R0 != ""
+    ; Every program the folder has held: what runs any of them is what has to close.
     !insertmacro RestartManager_RegisterFile $R0 "$INSTDIR\${MAINBINARYNAME}.exe"
-    ${If} $0 = 0
+    StrCpy $R6 $0
+    !insertmacro RestartManager_RegisterFile $R0 "$INSTDIR\${TAURIBINARY}"
+    IntOp $R6 $R6 | $0
+    ${If} $OldMainBinaryName != ""
+    ${AndIf} $OldMainBinaryName != "${MAINBINARYNAME}.exe"
+    ${AndIf} $OldMainBinaryName != "${TAURIBINARY}"
+      !insertmacro RestartManager_RegisterFile $R0 "$INSTDIR\$OldMainBinaryName"
+      IntOp $R6 $R6 | $0
+    ${EndIf}
+    ${If} $R6 = 0
       System::Call 'RSTRTMGR::RmGetList(i R0, *i .r1, *i .r2, p 0, *i .r3) i .r0'
       ; ERROR_MORE_DATA (234): something runs it.
       ${If} $0 = 234
@@ -235,86 +268,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   ${EndIf}
 !macroend
 
-; Tauri's: the AppUserModelID on a shortcut.
-!macro SetLnkAppUserModelId shortcut
-  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
-  ${If} $0 P<> 0
-    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
-    ${If} $1 P<> 0
-      ${IPersistFile::Load} $1 '("${shortcut}", ${STGM_READWRITE})'
-      ${IUnknown::QueryInterface} $0 '("${IID_IPropertyStore}",.r2)'
-      ${If} $2 P<> 0
-        System::Call 'Oleaut32::SysAllocString(w "${BUNDLEID}") i.r3'
-        System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r4'
-        System::Call '*${SYSSTRUCT_PROPVARIANT}(${VT_BSTR},,&i4 $3)p.r5'
-        ${IPropertyStore::SetValue} $2 '($4,$5)'
-        System::Call 'Oleaut32::SysFreeString($3)'
-        System::Free $4
-        System::Free $5
-        ${IPropertyStore::Commit} $2 ""
-        ${IUnknown::Release} $2 ""
-        ${IPersistFile::Save} $1 '("${shortcut}",1)'
-      ${EndIf}
-      ${IUnknown::Release} $1 ""
-    ${EndIf}
-    ${IUnknown::Release} $0 ""
-  ${EndIf}
-!macroend
-
-; Tauri's: the jump list and recent items of the AppUserModelID.
-!macro DeleteAppUserModelId
-  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_DestinationList} ${IID_ICustomDestinationList} r1 ""
-  ${If} $1 P<> 0
-    ${ICustomDestinationList::DeleteList} $1 '("${BUNDLEID}")'
-    ${IUnknown::Release} $1 ""
-  ${EndIf}
-  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ApplicationDestinations} ${IID_IApplicationDestinations} r1 ""
-  ${If} $1 P<> 0
-    ${IApplicationDestinations::SetAppID} $1 '("${BUNDLEID}")i.r0'
-    ${If} $0 >= 0
-      ${IApplicationDestinations::RemoveAllDestinations} $1 ''
-    ${EndIf}
-    ${IUnknown::Release} $1 ""
-  ${EndIf}
-!macroend
-
-; Tauri's: unpins a shortcut from Start and the taskbar.
-!macro UnpinShortcut shortcut
-  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_StartMenuPin} ${IID_IStartMenuPinnedList} r0 ""
-  ${If} $0 P<> 0
-    System::Call 'SHELL32::SHCreateItemFromParsingName(ws, p0, g "${IID_IShellItem}", *p0r1)' "${shortcut}"
-    ${If} $1 P<> 0
-      ${IStartMenuPinnedList::RemoveFromList} $0 '(r1)'
-      ${IUnknown::Release} $1 ""
-    ${EndIf}
-    ${IUnknown::Release} $0 ""
-  ${EndIf}
-!macroend
-
-!define /ifndef MAX_PATH 260
-!define /ifndef SLGP_RAWPATH 0x4
-
-; Tauri's: whether a shortcut points at target (pushes 1 or 0; uses $0 to $3).
-!macro IsShortcutTarget shortcut target
-  StrCpy $3 0
-  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
-  ${If} $0 P<> 0
-    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}", .r1)'
-    ${If} $1 P<> 0
-      ${IPersistFile::Load} $1 '("${shortcut}", ${STGM_READ})'
-      System::Alloc ${MAX_PATH}
-      Pop $2
-      ${IShellLink::GetPath} $0 '(.r2, ${MAX_PATH}, 0, ${SLGP_RAWPATH})'
-      ${If} $2 == "${target}"
-        StrCpy $3 1
-      ${EndIf}
-      System::Free $2
-      ${IUnknown::Release} $1 ""
-    ${EndIf}
-    ${IUnknown::Release} $0 ""
-  ${EndIf}
-  Push $3
-!macroend
+!include "shortcuts.nsh"
 
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
@@ -342,6 +296,8 @@ Function .onInit
   StrCpy $Installed 0
   ReadRegStr $R0 HKCU "${UNINSTKEY}" "UninstallString"
   ${IfThen} $R0 != "" ${|} StrCpy $Installed 1 ${|}
+  ; (Read before Install writes ours over it.)
+  ReadRegStr $OldMainBinaryName HKCU "${UNINSTKEY}" "MainBinaryName"
 
   ; No downgrades without someone to ask (Tauri's rule for silent, passive and update).
   ${If} ${Silent}
@@ -375,15 +331,15 @@ Section Install
   !insertmacro CheckIfAppIsRunning
 
   ; What the last install left: this installer's own list, or the Tauri app's files (its
-  ; program, under the name it was registered with, and its two resources).
+  ; program, hifi-desktop.exe under the name it was registered with, and its two resources).
   ${If} ${FileExists} "$INSTDIR\${FILELIST}"
     !insertmacro RemoveListedFiles
   ${Else}
-    ReadRegStr $R0 HKCU "${UNINSTKEY}" "MainBinaryName"
-    ${If} $R0 != ""
-    ${AndIf} $R0 != "${MAINBINARYNAME}.exe"
-      Delete "$INSTDIR\$R0"
+    ${If} $OldMainBinaryName != ""
+    ${AndIf} $OldMainBinaryName != "${MAINBINARYNAME}.exe"
+      Delete "$INSTDIR\$OldMainBinaryName"
     ${EndIf}
+    Delete "$INSTDIR\${TAURIBINARY}"
     Delete "$INSTDIR\${MAINBINARYNAME}.exe"
     Delete "$INSTDIR\LICENSE"
     Delete "$INSTDIR\NOTICE"
@@ -393,6 +349,10 @@ Section Install
   File /r "${SOURCE}\*.*"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
+
+  ; The shortcuts to the Tauri app's program, now gone, go to this one: every mode, update
+  ; included (the user's shortcuts and pins stay where they are, they only change program).
+  Call RetargetShortcuts
 
   ; Tauri's registry: where it is, and Apps & features.
   WriteRegStr HKCU "${MANUPRODUCTKEY}" "" $INSTDIR
@@ -444,6 +404,43 @@ FunctionEnd
 Function SkipIfPassiveOrInstalled
   ${IfThen} $PassiveMode = 1 ${|} Abort ${|}
   ${IfThen} $Installed = 1 ${|} Abort ${|}
+FunctionEnd
+
+; Start's and the desktop's BitSpring.lnk, and every taskbar pin, when they start the Tauri
+; app's program (hifi-desktop.exe, or whatever the uninstall key named).
+Function RetargetShortcuts
+  StrCpy $R9 "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+  Call RetargetShortcut
+  StrCpy $R9 "$DESKTOP\${PRODUCTNAME}.lnk"
+  Call RetargetShortcut
+  ClearErrors
+  FindFirst $R7 $R8 "${TASKBARPINS}\*.lnk"
+  ${DoWhile} $R8 != ""
+    StrCpy $R9 "${TASKBARPINS}\$R8"
+    Call RetargetShortcut
+    ClearErrors
+    FindNext $R7 $R8
+    ${IfThen} ${Errors} ${|} ${ExitDo} ${|}
+  ${Loop}
+  FindClose $R7
+FunctionEnd
+
+; $R9: the shortcut. Its AppUserModelID is set again when it changes (Tauri's, dev.local.hifi).
+Function RetargetShortcut
+  ${IfNot} ${FileExists} $R9
+    Return
+  ${EndIf}
+  !insertmacro RetargetShortcut "$R9" "$INSTDIR\${TAURIBINARY}" "$INSTDIR\${MAINBINARYNAME}.exe"
+  ${If} $OldMainBinaryName != ""
+  ${AndIf} $OldMainBinaryName != "${MAINBINARYNAME}.exe"
+  ${AndIf} $OldMainBinaryName != "${TAURIBINARY}"
+    !insertmacro RetargetShortcut "$R9" "$INSTDIR\$OldMainBinaryName" "$INSTDIR\${MAINBINARYNAME}.exe"
+  ${EndIf}
+  !insertmacro IsShortcutTarget "$R9" "$INSTDIR\${MAINBINARYNAME}.exe"
+  Pop $0
+  ${If} $0 = 1
+    !insertmacro SetLnkAppUserModelId "$R9"
+  ${EndIf}
 FunctionEnd
 
 Function CreateOrUpdateStartMenuShortcut
@@ -507,6 +504,11 @@ Section Uninstall
     ${EndIf}
     ; (Tauri's: a start-at-login entry, should there be one.)
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+    ; Where the app was and the installer's language (Tauri's clean-up of its key): an install
+    ; after this one starts afresh, in %LOCALAPPDATA%\BitSpring. The app's data stays.
+    DeleteRegValue HKCU "${MANUPRODUCTKEY}" "Installer Language"
+    DeleteRegKey HKCU "${MANUPRODUCTKEY}"
+    DeleteRegKey /ifempty HKCU "${MANUKEY}"
   ${EndIf}
 
   DeleteRegKey HKCU "${UNINSTKEY}"
