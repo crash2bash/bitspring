@@ -285,6 +285,8 @@
   "dev.dopHelp": "DSD 파일을 {device}에 그대로 보냅니다(최대 DSD{max}). DAC가 DoP를 지원할 때만 켜세요. 그렇지 않으면 음악 대신 작은 잡음이 들립니다. 끄면 DSD를 PCM으로 변환합니다. ‘사운드 조정’의 DSD 출력에도 필요합니다.",
   "dev.test": "좌우 채널 확인",
   "dev.testHelp": "먼저 왼쪽에서 낮은 음, 이어서 오른쪽에서 높은 음이 나옵니다.",
+  "dev.log": "출력 로그",
+  "dev.logHelp": "BitSpring이 Android에 요청한 것과 실제로 받은 것. 소리가 이상하면 저희에게 보내 주세요.",
   "dev.speaker": "스피커",
   "dev.headphones": "헤드폰",
   "dev.dock": "도크",

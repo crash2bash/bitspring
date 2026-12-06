@@ -285,6 +285,8 @@
   "dev.dopHelp": "DSD-tiedostot menevät laitteelle {device} sellaisinaan, enintään DSD{max}. Kytke tämä päälle vain, jos DAC tukee DoP:ta: muuten kuulet musiikin sijaan hiljaista kohinaa. Kun asetus on pois päältä, DSD muunnetaan PCM:ksi. Myös Parannusten DSD-lähtö tarvitsee sen.",
   "dev.test": "Testaa vasen ja oikea kanava",
   "dev.testHelp": "Ensin matala ääni vasemmalla, sitten korkea oikealla.",
+  "dev.log": "Lähtöloki",
+  "dev.logHelp": "Mitä BitSpring pyysi Androidilta ja mitä se sai. Lähetä se meille, jos ääni ei ole kunnossa.",
   "dev.speaker": "Kaiutin",
   "dev.headphones": "Kuulokkeet",
   "dev.dock": "Telakka",

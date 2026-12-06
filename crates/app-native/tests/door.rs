@@ -135,6 +135,9 @@ fn the_simple_queries_answer_as_api_ts_says() {
 
     let report = ok("crash_report", json!({}));
     assert!(report.is_null() || report.is_string());
+
+    // Android keeps the output log; here it is one line saying so, still a string.
+    assert!(ok("output_log", json!({})).is_string());
 }
 
 #[test]

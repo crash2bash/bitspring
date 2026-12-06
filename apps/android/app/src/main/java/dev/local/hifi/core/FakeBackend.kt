@@ -195,6 +195,7 @@ class FakeBackend(coverDir: File) : Backend {
             "now_playing" -> json.encodeToString(now)
             "list_devices" -> json.encodeToString(listOf(q7, speaker))
             "system_locales" -> "[]"
+            "output_log" -> "\"BitSpring output log\\nThe stand-in backend keeps none.\\n\""
             "meter" -> json.encodeToString(meter())
             "set_queue" -> {
                 queue = args.getValue("paths").jsonArray.map { it.jsonPrimitive.content }

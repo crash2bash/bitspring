@@ -285,6 +285,8 @@
   "dev.dopHelp": "DSDファイルを{device}へそのまま送ります（DSD{max}まで）。DACがDoPに対応している場合のみオンにしてください。非対応だと音楽の代わりに小さなノイズが聞こえます。オフのときはDSDをPCMに変換します。「サウンド調整」のDSD出力にも必要です。",
   "dev.test": "左右のチャンネルをチェック",
   "dev.testHelp": "まず左から低い音、次に右から高い音が鳴ります。",
+  "dev.log": "出力ログ",
+  "dev.logHelp": "BitSpring が Android に求めたものと、実際に得たもの。音がおかしいときは送ってください。",
   "dev.speaker": "スピーカー",
   "dev.headphones": "ヘッドホン",
   "dev.dock": "ドック",

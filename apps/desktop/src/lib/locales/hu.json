@@ -285,6 +285,8 @@
   "dev.dopHelp": "{device} változatlanul kapja meg a DSD-fájlokat, egészen DSD{max}-ig. Csak akkor kapcsold be, ha a DAC támogatja a DoP-t: különben zene helyett halk zajt hallasz. Kikapcsolt állapotban a DSD PCM-mé alakul. A Hangfeldolgozás DSD-kimenetének is szüksége van rá.",
   "dev.test": "Bal és jobb csatorna ellenőrzése",
   "dev.testHelp": "Először mély hang bal oldalon, aztán magas jobb oldalon.",
+  "dev.log": "Kimeneti napló",
+  "dev.logHelp": "Mit kért a BitSpring az Androidtól, és mit kapott. Küldd el nekünk, ha nem jó a hang.",
   "dev.speaker": "Hangszóró",
   "dev.headphones": "Fejhallgató",
   "dev.dock": "Dokkoló",

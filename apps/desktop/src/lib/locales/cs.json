@@ -285,6 +285,8 @@
   "dev.dopHelp": "Soubory DSD jdou do zařízení {device} tak, jak jsou, až do DSD{max}. Zapínejte jen tehdy, když DAC podporuje DoP: jinak místo hudby uslyšíte tichý šum. Když je volba vypnutá, DSD se převádí na PCM. Potřebuje ho i výstup DSD ve Vylepšeních.",
   "dev.test": "Otestovat levý a pravý kanál",
   "dev.testHelp": "Nejdřív hluboký tón vlevo, pak vysoký vpravo.",
+  "dev.log": "Protokol výstupu",
+  "dev.logHelp": "Oč BitSpring Android požádal a co dostal. Pošlete nám ho, pokud zvuk není v pořádku.",
   "dev.speaker": "Reproduktor",
   "dev.headphones": "Sluchátka",
   "dev.dock": "Dok",

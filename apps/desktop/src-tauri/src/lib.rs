@@ -21,6 +21,9 @@ mod eq;
 mod folders;
 mod headphone_hint;
 mod library;
+/// The logger's last lines, for the output log a tester sends (Android; tested everywhere).
+#[cfg(any(target_os = "android", test))]
+mod log_ring;
 mod loudness;
 mod lyrics;
 mod marks;

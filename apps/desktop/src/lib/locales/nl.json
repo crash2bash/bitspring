@@ -285,6 +285,8 @@
   "dev.dopHelp": "DSD-bestanden gaan ongewijzigd naar {device}, tot DSD{max}. Zet dit alleen aan als de DAC DoP ondersteunt: anders hoor je zachte ruis in plaats van muziek. Staat het uit, dan wordt DSD omgezet naar PCM. DSD-uitvoer in Verbeteringen heeft het ook nodig.",
   "dev.test": "Linker- en rechterkanaal testen",
   "dev.testHelp": "Eerst een lage toon links, dan een hoge rechts.",
+  "dev.log": "Uitvoerlogboek",
+  "dev.logHelp": "Wat BitSpring aan Android vroeg en wat het kreeg. Stuur het ons als het geluid niet klopt.",
   "dev.speaker": "Luidspreker",
   "dev.headphones": "Koptelefoon",
   "dev.dock": "Dock",

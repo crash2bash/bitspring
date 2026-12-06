@@ -285,6 +285,8 @@
   "dev.dopHelp": "Fișierele DSD ajung la {device} așa cum sunt, până la DSD{max}. Activează opțiunea doar dacă DAC-ul acceptă DoP: altfel vei auzi un zgomot slab în loc de muzică. Când e dezactivată, DSD este convertit în PCM. Și ieșirea DSD din Îmbunătățiri are nevoie de ea.",
   "dev.test": "Verifică canalele stâng și drept",
   "dev.testHelp": "Întâi un ton grav în stânga, apoi unul acut în dreapta.",
+  "dev.log": "Jurnal de ieșire",
+  "dev.logHelp": "Ce a cerut BitSpring de la Android și ce a primit. Trimite-ni-l dacă sunetul nu e în regulă.",
   "dev.speaker": "Difuzor",
   "dev.headphones": "Căști",
   "dev.dock": "Dock",

@@ -18,7 +18,7 @@
 //!   `library`, `marks`, `remote`, and here also `streaming-login` (below).
 //! - [`shutdown`] when the process ends: lets go of the DAC.
 //!
-//! Three commands exist only here, for what the web view did itself or the native UI alone offers:
+//! Four commands exist only here, for what the web view did itself or the native UI alone offers:
 //! - `cover_path { id, small }`: the file the `cover://localhost/<id>[/small]` address serves
 //!   in the Tauri app (the grid's small copy made if it isn't yet), or null.
 //! - `streaming_login_result { url }`: a streaming sign-in shows the service's page in a web
@@ -30,6 +30,8 @@
 //! - `usb_ask_again { uid }` (Android): forget that our USB driver was refused output `uid` (every
 //!   USB DAC for null), so the next playback there asks for access again instead of playing
 //!   through Android until the DAC is replugged. The UI then restarts what plays, if anything.
+//! - `output_log` (Android): the app and device, then the logger's last lines, as one text for
+//!   a tester to send us (no adb needed). Elsewhere a line saying there is none.
 
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
@@ -64,7 +66,7 @@ static CORE: OnceLock<AppHandle> = OnceLock::new();
 /// The command list (lib.rs) and the commands only a native UI has, for macro `$m`.
 macro_rules! native_commands {
     ($($m:tt)*) => {
-        crate::with_commands!([$($m)*] cover_path, streaming_login_result, usb_ask_again)
+        crate::with_commands!([$($m)*] cover_path, streaming_login_result, usb_ask_again, output_log)
     };
 }
 
@@ -217,4 +219,16 @@ fn usb_ask_again(uid: Option<String>) {
     hifi_engine::android_out::forget_refusal(uid.as_deref());
     #[cfg(not(target_os = "android"))]
     let _ = uid;
+}
+
+/// Android: the output log (`android_media::output_log`). Elsewhere nothing keeps one.
+#[tauri::command]
+fn output_log(app: AppHandle) -> String {
+    #[cfg(target_os = "android")]
+    return crate::android_media::output_log(&app.package_info().version);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        "The output log is kept on Android only.".into()
+    }
 }

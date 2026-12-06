@@ -285,6 +285,8 @@
   "dev.dopHelp": "I file DSD arrivano a {device} così come sono, fino a DSD{max}. Attivalo solo se il DAC supporta DoP: altrimenti sentirai un leggero fruscio al posto della musica. Se è disattivato, il DSD viene convertito in PCM. Serve anche all’uscita DSD dei Miglioramenti.",
   "dev.test": "Verifica i canali sinistro e destro",
   "dev.testHelp": "Prima un tono grave a sinistra, poi uno acuto a destra.",
+  "dev.log": "Registro di uscita",
+  "dev.logHelp": "Cosa BitSpring ha chiesto ad Android e cosa ha ottenuto. Inviacelo se l’audio non va.",
   "dev.speaker": "Altoparlante",
   "dev.headphones": "Cuffie",
   "dev.dock": "Dock",

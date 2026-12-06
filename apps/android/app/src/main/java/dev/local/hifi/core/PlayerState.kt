@@ -235,6 +235,9 @@ class PlayerState(
         }
     }
 
+    /** The output log to send us ([PlayerApi.outputLog]); empty when the core couldn't answer. */
+    suspend fun outputLog(): String = runCatching { api.outputLog() }.getOrDefault("")
+
     // ---- processing, per output ----------------------------------------------------------------
 
     /** Each output's processing, by settings key. An output without an entry has the defaults. */

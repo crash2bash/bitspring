@@ -285,6 +285,8 @@
   "dev.dopHelp": "DSD dosyaları, en fazla DSD{max} olmak üzere, olduğu gibi {device} aygıtına gider. Bunu yalnızca DAC DoP'yi destekliyorsa aç: aksi hâlde müzik yerine hafif bir parazit duyarsın. Kapalıyken DSD, PCM'e dönüştürülür. İyileştirmeler'deki DSD çıkışı da buna ihtiyaç duyar.",
   "dev.test": "Sol ve sağ kanalları test et",
   "dev.testHelp": "Önce solda pes bir ton, sonra sağda tiz bir ton.",
+  "dev.log": "Çıkış günlüğü",
+  "dev.logHelp": "BitSpring’in Android’den ne istediği ve ne aldığı. Ses doğru değilse bize gönder.",
   "dev.speaker": "Hoparlör",
   "dev.headphones": "Kulaklık",
   "dev.dock": "Yuva",

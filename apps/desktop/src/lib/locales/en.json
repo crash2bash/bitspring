@@ -285,6 +285,8 @@
   "dev.dopHelp": "DSD files go to {device} as they are, up to DSD{max}. Turn this on only if the DAC supports DoP: otherwise you'll hear quiet noise instead of music. When it's off, DSD is converted to PCM. DSD output in Enhancers needs it too.",
   "dev.test": "Check left and right channels",
   "dev.testHelp": "First a low tone on the left, then a high one on the right.",
+  "dev.log": "Output log",
+  "dev.logHelp": "What BitSpring asked Android for and what it got. Send it to us if the sound isn't right.",
   "dev.speaker": "Speaker",
   "dev.headphones": "Headphones",
   "dev.dock": "Dock",

@@ -285,6 +285,8 @@
   "dev.dopHelp": "DSD-filer sendes til {device} som de er, opptil DSD{max}. Slå dette på bare hvis DAC-en støtter DoP: ellers hører du svak støy i stedet for musikk. Når det er av, konverteres DSD til PCM. DSD-utgangen under Forbedringer trenger det også.",
   "dev.test": "Test venstre og høyre kanal",
   "dev.testHelp": "Først en dyp tone til venstre, så en lys til høyre.",
+  "dev.log": "Utgangslogg",
+  "dev.logHelp": "Hva BitSpring ba Android om, og hva den fikk. Send den til oss hvis lyden ikke er riktig.",
   "dev.speaker": "Høyttaler",
   "dev.headphones": "Hodetelefoner",
   "dev.dock": "Dokk",

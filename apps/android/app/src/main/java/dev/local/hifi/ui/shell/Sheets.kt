@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import android.content.ClipData
+import androidx.annotation.DrawableRes
 import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -142,10 +143,13 @@ fun OutputSheetContent(player: PlayerState, onPicked: () -> Unit) {
     // By settings key: on Android the uid changes each time the DAC is plugged in, the key doesn't.
     if (current != null && (offersDop(current) || current.nativeDsd != null)) DsdModeRow(player, current)
     if (current != null && current.transport == "Usb" && player.exclusive) DacReportRow(player, current)
-    ChannelTestRow(enabled = current != null) {
+    // "Check left and right channels": a low tone on the left, then a high one on the right. The
+    // sheet closes, and the player shows the test while it plays.
+    ToolRow(R.drawable.ic_headphones, s.t("dev.test"), s.t("dev.testHelp"), enabled = current != null) {
         onPicked()
         player.channelTest(s.t("test.title"), s.t("test.subtitle"))
     }
+    OutputLogRow(player)
 }
 
 /**
@@ -159,10 +163,6 @@ private fun DsdModeRow(player: PlayerState, device: Device) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     val native = device.nativeDsd
-    // Native goes only over our own driver ("Bit-perfect for USB DACs"): without it a Native
-    // choice stays as it was (shown, and the reason it plays as PCM said), but none is made and
-    // no listening check starts.
-    val nativeOn = native != null && player.exclusive
     val mode = player.dsdModeOf(device.key).let { if (it == "native" && native == null) "pcm" else if (it == "dop" && !offersDop(device)) "pcm" else it }
     val check = player.listening?.takeIf { it.uid == device.uid }
     Text(s.t("dev.dsdMode"), style = Type.bodyLarge, color = c.on, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
@@ -170,13 +170,12 @@ private fun DsdModeRow(player: PlayerState, device: Device) {
         listOf(
             Segment("pcm", s.t("dev.dsdPcm")),
             Segment("dop", "DoP", enabled = offersDop(device)),
-            Segment("native", s.t("dev.dsdNative"), enabled = nativeOn),
+            Segment("native", s.t("dev.dsdNative"), enabled = native != null),
         ),
         selected = if (check != null) "native" else mode,
         onSelect = { m ->
             when {
                 check != null -> {}
-                m == "native" && !nativeOn -> {}
                 m == "native" && native?.confirmed == false -> player.startListeningCheck()
                 else -> player.setDsdMode(m)
             }
@@ -188,7 +187,6 @@ private fun DsdModeRow(player: PlayerState, device: Device) {
     val help = when {
         check != null -> null
         mode == "dop" -> s.t("dev.dopHelp", "device" to label, "max" to device.maxDop)
-        native != null && !player.exclusive -> s.t("dev.nativeNeedsBitPerfect", "device" to label, "setting" to s.t("dev.androidExclusive"))
         mode == "native" && native?.confirmed == true -> s.t("dev.nativeConfirmed", "device" to label, "max" to dsdUpTo(native.rates))
         mode == "native" -> s.t("dev.nativeShouldWork", "device" to label)
         native != null -> s.t(if (native.confirmed) "dev.nativeOfferedConfirmed" else "dev.nativeOffered", "device" to label, "max" to dsdUpTo(native.rates))
@@ -286,23 +284,42 @@ private fun DacReportRow(player: PlayerState, device: Device) {
     }
 }
 
-/** "Check left and right channels": a low tone on the left, then a high one on the right. The
- *  sheet closes, and the player shows the test while it plays. */
+/** "Output log": what the app asked Android for and what it got, to the share sheet, for a
+ *  tester without adb to send us. The sheet stays open behind it. */
 @Composable
-private fun ChannelTestRow(enabled: Boolean, onTest: () -> Unit) {
+private fun OutputLogRow(player: PlayerState) {
     val s = LocalStrings.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    ToolRow(R.drawable.ic_lyrics, s.t("dev.log"), s.t("dev.logHelp"), enabled = !busy) {
+        busy = true
+        scope.launch {
+            try {
+                val text = player.outputLog()
+                if (text.isNotEmpty()) shareOutputLog(context, text, s.t("dev.log"))
+            } finally {
+                busy = false
+            }
+        }
+    }
+}
+
+/** A row that does something when tapped: an icon, a title and a line of help. */
+@Composable
+private fun ToolRow(@DrawableRes icon: Int, title: String, help: String, enabled: Boolean, onClick: () -> Unit) {
     val c = LocalTokens.current.colors
     Row(
         Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(16.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onTest)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .alpha(if (enabled) 1f else 0.45f)
             .padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ic(R.drawable.ic_headphones, c.on, size = 24.dp)
+        Ic(icon, c.on, size = 24.dp)
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
-            Text(s.t("dev.test"), style = Type.bodyLarge, color = c.on)
-            Text(s.t("dev.testHelp"), style = Type.body, color = c.mist, modifier = Modifier.padding(top = 2.dp))
+            Text(title, style = Type.bodyLarge, color = c.on)
+            Text(help, style = Type.body, color = c.mist, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }

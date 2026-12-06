@@ -84,6 +84,9 @@ class PlayerApi(private val backend: Backend) {
     /** Android: forget that our USB driver was refused output [uid]'s DAC: the next playback
      *  there asks for access again (native only). */
     suspend fun usbAskAgain(uid: String?): Unit = run("usb_ask_again") { put("uid", uid) }
+    /** Android: the app, the device and the logger's last lines, as one text for a tester to
+     *  send us (native only). */
+    suspend fun outputLog(): String = call("output_log")
 
     suspend fun systemLocales(): List<String> = call("system_locales")
 

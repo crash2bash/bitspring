@@ -285,6 +285,8 @@
   "dev.dopHelp": "Pliki DSD trafiają na urządzenie {device} bez zmian, do DSD{max}. Włącz to tylko wtedy, gdy DAC obsługuje DoP: w przeciwnym razie zamiast muzyki usłyszysz cichy szum. Gdy opcja jest wyłączona, DSD jest konwertowane na PCM. Potrzebuje tego też wyjście DSD w Ulepszeniach.",
   "dev.test": "Sprawdź lewy i prawy kanał",
   "dev.testHelp": "Najpierw niski ton po lewej, potem wysoki po prawej.",
+  "dev.log": "Dziennik wyjścia",
+  "dev.logHelp": "O co BitSpring prosił Androida i co dostał. Wyślij go nam, jeśli dźwięk jest nie taki.",
   "dev.speaker": "Głośnik",
   "dev.headphones": "Słuchawki",
   "dev.dock": "Stacja dokująca",

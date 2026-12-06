@@ -285,6 +285,8 @@
   "dev.dopHelp": "DSD-Dateien gehen unverändert an {device}, bis DSD{max}. Schalte das nur ein, wenn der DAC DoP unterstützt: Sonst hörst du statt Musik leises Rauschen. Ist es aus, wird DSD in PCM umgewandelt. Auch die DSD-Ausgabe in den Klangoptionen braucht es.",
   "dev.test": "Linken und rechten Kanal prüfen",
   "dev.testHelp": "Erst ein tiefer Ton links, dann ein hoher rechts.",
+  "dev.log": "Ausgabeprotokoll",
+  "dev.logHelp": "Was BitSpring bei Android angefragt und was es bekommen hat. Schick es uns, wenn der Klang nicht stimmt.",
   "dev.speaker": "Lautsprecher",
   "dev.headphones": "Kopfhörer",
   "dev.dock": "Dock",
