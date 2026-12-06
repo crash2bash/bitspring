@@ -145,8 +145,118 @@ public sealed class PlayerApi(IBackend backend)
     /// <summary>A new address for the phone remote: phones that have the old one lose access.</summary>
     public Task<RemoteStatus> RemoteNewAddressAsync() => Need("remote_new_address", null, Json.RemoteStatus);
 
-    /// <summary>The EQ state: which preset plays on which output.</summary>
+    /// <summary>The EQ state: the presets, which one plays on which output.</summary>
     public Task<EqState> EqStateAsync() => Need("eq_state", null, Json.EqState);
+
+    /// <summary>
+    /// An earlier version's one EQ for every output becomes output <paramref name="deviceUid"/>'s
+    /// own (once; afterwards it changes nothing): what the web page does at its start.
+    /// </summary>
+    public Task<EqChanged> EqAdoptAsync(string deviceUid) =>
+        Need("eq_adopt", Args(w => w.WriteString("deviceUid", deviceUid)), Json.EqChanged);
+
+    /// <summary>
+    /// Preset <paramref name="id"/> as <paramref name="preset"/> (null id: a new one, playing on
+    /// output <paramref name="deviceUid"/>): heard at once, written to disk only with
+    /// <paramref name="persist"/> (a gesture's end).
+    /// </summary>
+    public Task<EqChanged> EqSaveAsync(string? id, EqPreset preset, bool persist, string? deviceUid) =>
+        Need("eq_save", Args(w =>
+        {
+            WriteString(w, "id", id);
+            w.WritePropertyName("preset");
+            JsonSerializer.Serialize(w, preset, Json.EqPreset);
+            w.WriteBoolean("persist", persist);
+            WriteString(w, "deviceUid", deviceUid);
+        }), Json.EqChanged);
+
+    public Task<EqChanged> EqDeleteAsync(string id) => Need("eq_delete", Args(w => w.WriteString("id", id)), Json.EqChanged);
+
+    /// <summary>Compare on (the music without the EQ, at its average loudness) or off.</summary>
+    public Task<EqChanged> EqSetBypassAsync(bool bypass) =>
+        Need("eq_set_bypass", Args(w => w.WriteBoolean("bypass", bypass)), Json.EqChanged);
+
+    /// <summary>What output <paramref name="deviceUid"/> plays: a preset, or none.</summary>
+    public Task<EqChanged> EqBindDeviceAsync(string deviceUid, DeviceEq binding) =>
+        Need("eq_bind_device", Args(w =>
+        {
+            w.WriteString("deviceUid", deviceUid);
+            w.WritePropertyName("binding");
+            JsonSerializer.Serialize(w, binding, Json.DeviceEq);
+        }), Json.EqChanged);
+
+    /// <summary>The presets in file <paramref name="path"/>, the first playing on output <paramref name="deviceUid"/>.</summary>
+    public Task<EqImported> EqImportFileAsync(string path, string? deviceUid) =>
+        Need("eq_import_file", Args(w =>
+        {
+            w.WriteString("path", path);
+            WriteString(w, "deviceUid", deviceUid);
+        }), Json.EqImported);
+
+    /// <summary>The presets in pasted <paramref name="text"/>, named <paramref name="name"/> where it doesn't say.</summary>
+    public Task<EqImported> EqImportTextAsync(string text, string name, string? deviceUid) =>
+        Need("eq_import_text", Args(w =>
+        {
+            w.WriteString("text", text);
+            w.WriteString("name", name);
+            WriteString(w, "deviceUid", deviceUid);
+        }), Json.EqImported);
+
+    /// <summary>The headphone profiles built into the core.</summary>
+    public Task<List<HeadphoneProfile>> EqHeadphonesAsync() => Need("eq_headphones", null, Json.ListHeadphoneProfile);
+
+    /// <summary>Built-in profile <paramref name="name"/> as a preset, playing on output <paramref name="deviceUid"/>.</summary>
+    public Task<EqImported> EqAddHeadphoneAsync(string name, string? deviceUid) =>
+        Need("eq_add_headphone", Args(w =>
+        {
+            w.WriteString("name", name);
+            WriteString(w, "deviceUid", deviceUid);
+        }), Json.EqImported);
+
+    /// <summary>
+    /// AutoEQ's whole catalogue: downloaded by the core once and kept for a month
+    /// (<paramref name="refresh"/>: fetched again now). Asked for only when the picker opens.
+    /// </summary>
+    public Task<List<CatalogEntry>> EqCatalogAsync(bool refresh) =>
+        Need("eq_catalog", Args(w => w.WriteBoolean("refresh", refresh)), Json.ListCatalogEntry);
+
+    /// <summary>
+    /// The headphones a Bluetooth output named <paramref name="name"/> is, when there are profiles
+    /// for them (from what the core has at hand; nothing is downloaded). Null: none, or unsure.
+    /// </summary>
+    public Task<string?> EqSuggestAsync(string name, string transport) =>
+        Ask("eq_suggest", Args(w =>
+        {
+            w.WriteString("name", name);
+            w.WriteString("transport", transport);
+        }), Json.String);
+
+    /// <summary>Catalogue entry <paramref name="index"/> (with its name and source, to be sure) as a preset, playing on output <paramref name="deviceUid"/>.</summary>
+    public Task<EqImported> EqAddCatalogAsync(int index, string name, string source, string? deviceUid) =>
+        Need("eq_add_catalog", Args(w =>
+        {
+            w.WriteNumber("index", index);
+            w.WriteString("name", name);
+            w.WriteString("source", source);
+            WriteString(w, "deviceUid", deviceUid);
+        }), Json.EqImported);
+
+    /// <summary>Presets <paramref name="ids"/> written by the core in <paramref name="format"/> to <paramref name="path"/>; answers where.</summary>
+    public Task<string> EqExportAsync(IReadOnlyList<string> ids, EqFormat format, string? path) =>
+        Need("eq_export", Args(w =>
+        {
+            WriteStrings(w, "ids", ids);
+            w.WriteString("format", format.Key());
+            WriteString(w, "path", path);
+        }), Json.String);
+
+    /// <summary>Presets <paramref name="ids"/> as the core writes them in <paramref name="format"/>.</summary>
+    public Task<string> EqExportTextAsync(IReadOnlyList<string> ids, EqFormat format) =>
+        Need("eq_export_text", Args(w =>
+        {
+            WriteStrings(w, "ids", ids);
+            w.WriteString("format", format.Key());
+        }), Json.String);
 
     public Task<Marks> MarksAsync() => Need("marks", null, Json.Marks);
 

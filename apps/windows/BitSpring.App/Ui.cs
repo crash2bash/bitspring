@@ -33,6 +33,18 @@ public static class Ui
     /// <summary>The seek bar moves a track with a length (waiting to resume, the place).</summary>
     public static bool CanSeek(NowPlaying? shown, double duration) => shown is not null && duration > 0;
 
+    /// <summary>The previous key: a track on show, and not while the output's left/right check plays.</summary>
+    public static bool CanPrev(NowPlaying? shown, bool testing) => shown is not null && !testing;
+
+    /// <summary>The next key: something after, and not while the left/right check plays.</summary>
+    public static bool CanNextKey(bool canNext, bool testing) => canNext && !testing;
+
+    /// <summary>The seek bar, kept still while the left/right check plays.</summary>
+    public static bool CanSeekNow(NowPlaying? shown, double duration, bool testing) => CanSeek(shown, duration) && !testing;
+
+    /// <summary>Shuffle and repeat wait while the left/right check plays.</summary>
+    public static bool NotTesting(bool testing) => !testing;
+
     /// <summary>The play key: not while a track is being started, and only with something to play.</summary>
     public static bool CanPlay(bool loading, NowPlaying? shown, int queued) => !loading && (shown is not null || queued > 0);
 
@@ -94,6 +106,12 @@ public static class Ui
 
     /// <summary>"Shuffle (S)"-style hints: the key's name and its shortcut.</summary>
     public static string WithKey(string label, string key) => $"{label} ({key})";
+
+    /// <summary>The headphone hint's words: "There are ready-made correction profiles for WH-1000XM5."</summary>
+    public static string EqHintText(Strings s, string? model) => model is null ? "" : s.T("eqHint.text", ("model", model));
+
+    /// <summary>A key's name with its shortcut: "Undo (Ctrl+Z)".</summary>
+    public static string KeyHint(Strings s, string key, string keys) => WithKey(s.T(key), keys);
 
     public static string PlayHint(Strings s, bool playing) => WithKey(PlayLabel(s, playing), s.T("keys.space"));
 

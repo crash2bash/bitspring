@@ -271,6 +271,41 @@ public sealed class ProcessingTests
     }
 
     [Fact]
+    public async Task TheChannelCheckEndsHoweverItStops()
+    {
+        // The queue cleared under it: over, the transport keys back.
+        var p = await Player.Loaded();
+        await p.Output.ChannelTestAsync();
+        Assert.True(p.Store.Testing);
+        p.Store.ClearQueue();
+        Assert.False(p.Store.Testing);
+
+        // Its output failed: over, said, and nothing plays after it.
+        p = await Player.Loaded();
+        await p.Output.ChannelTestAsync();
+        p.Core.Unplug();
+        p.Store.PollNow();
+        Assert.False(p.Store.Testing);
+        Assert.Equal("err.test", p.Store.Error?.Key);
+        Assert.Equal(0, p.Core.Plays);
+        Assert.Null(p.Store.Now);
+
+        // Stopped by the core (another app took the output, say): over too.
+        p = await Player.Loaded();
+        await p.Output.ChannelTestAsync();
+        await new PlayerApi(p.Core).StopAsync();
+        p.Store.PollNow();
+        Assert.False(p.Store.Testing);
+        Assert.Equal(0, p.Core.Plays);
+
+        // Still sounding: it goes on.
+        p = await Player.Loaded();
+        await p.Output.ChannelTestAsync();
+        p.Store.PollNow();
+        Assert.True(p.Store.Testing);
+    }
+
+    [Fact]
     public async Task VolumeLevellingMeasuresAndAsksBeforeWritingTags()
     {
         var p = await Player.Loaded();

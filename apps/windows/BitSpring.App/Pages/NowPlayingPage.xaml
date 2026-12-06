@@ -108,7 +108,7 @@
                     Grid.Column="1"
                     VerticalAlignment="Center"
                     AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'display.scrub'), Mode=OneWay}"
-                    IsEnabled="{x:Bind local:Ui.CanSeek(Store.Shown, Store.Duration), Mode=OneWay}"
+                    IsEnabled="{x:Bind local:Ui.CanSeekNow(Store.Shown, Store.Duration, Store.Testing), Mode=OneWay}"
                     LargeChange="30"
                     Maximum="1"
                     Minimum="0"
@@ -158,6 +158,7 @@
                     Height="40"
                     AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'common.shuffle'), Mode=OneWay}"
                     Command="{x:Bind Store.ToggleShuffleCommand}"
+                    IsEnabled="{x:Bind local:Ui.NotTesting(Store.Testing), Mode=OneWay}"
                     Foreground="{x:Bind local:Ui.KeyBrush(Store.Shuffle), Mode=OneWay}"
                     Style="{StaticResource SubtleButtonStyle}"
                     ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'common.shuffle'), Mode=OneWay}">
@@ -184,7 +185,7 @@
                     AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'common.prev'), Mode=OneWay}"
                     Command="{x:Bind Store.PreviousCommand}"
                     Foreground="{StaticResource PorcelainBrush}"
-                    IsEnabled="{x:Bind local:Ui.IsSet(Store.Shown), Mode=OneWay}"
+                    IsEnabled="{x:Bind local:Ui.CanPrev(Store.Shown, Store.Testing), Mode=OneWay}"
                     Style="{StaticResource SubtleButtonStyle}"
                     ToolTipService.ToolTip="{x:Bind local:Ui.PrevHint(Store.Strings), Mode=OneWay}">
                     <FontIcon FontSize="18" Glyph="&#xF8AC;" Style="{StaticResource GlyphIcon}" />
@@ -216,7 +217,7 @@
                     AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'common.next'), Mode=OneWay}"
                     Command="{x:Bind Store.NextCommand}"
                     Foreground="{StaticResource PorcelainBrush}"
-                    IsEnabled="{x:Bind Store.CanNext, Mode=OneWay}"
+                    IsEnabled="{x:Bind local:Ui.CanNextKey(Store.CanNext, Store.Testing), Mode=OneWay}"
                     Style="{StaticResource SubtleButtonStyle}"
                     ToolTipService.ToolTip="{x:Bind local:Ui.NextHint(Store.Strings), Mode=OneWay}">
                     <FontIcon FontSize="18" Glyph="&#xF8AD;" Style="{StaticResource GlyphIcon}" />
@@ -228,6 +229,7 @@
                     Height="40"
                     AutomationProperties.Name="{x:Bind local:Ui.RepeatLabel(Store.Strings, Store.Repeat), Mode=OneWay}"
                     Command="{x:Bind Store.CycleRepeatCommand}"
+                    IsEnabled="{x:Bind local:Ui.NotTesting(Store.Testing), Mode=OneWay}"
                     Foreground="{x:Bind local:Ui.RepeatBrush(Store.Repeat), Mode=OneWay}"
                     Style="{StaticResource SubtleButtonStyle}"
                     ToolTipService.ToolTip="{x:Bind local:Ui.RepeatLabel(Store.Strings, Store.Repeat), Mode=OneWay}">

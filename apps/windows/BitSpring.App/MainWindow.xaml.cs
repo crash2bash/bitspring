@@ -131,7 +131,9 @@ public sealed partial class MainWindow : Window
         };
 
         // (The command line can start in another section: --section=library, --view=, --open=album:…)
-        section = options.OpenAlbum is not null || options.Open == "folders" || options.View is not null ? 1 : options.Section;
+        section = options.OpenAlbum is not null || options.Open == "folders" || options.View is not null ? 1
+            : options.OpenHeadphones is not null ? 2
+            : options.Section;
         Pages.Navigate(PageOf(section), null, new SuppressNavigationTransitionInfo());
         Sections.SelectedItem = Sections.Items[section];
         ShowBar();
@@ -265,20 +267,40 @@ public sealed partial class MainWindow : Window
             ? new SlideNavigationTransitionInfo { Effect = forward ? SlideNavigationTransitionEffect.FromRight : SlideNavigationTransitionEffect.FromLeft }
             : new SuppressNavigationTransitionInfo();
         section = next;
-        Pages.Navigate(PageOf(next), next == 2 ? PlaceholderPage.Equalizer : null, slide);
+        Pages.Navigate(PageOf(next), null, slide);
         ShowBar();
     }
 
-    /// <summary>Now Playing, the Library, the Equalizer (a placeholder until its stage).</summary>
+    /// <summary>Now Playing, the Library, the Equalizer.</summary>
     private static Type PageOf(int section) => section switch
     {
         0 => typeof(NowPlayingPage),
         1 => typeof(LibraryPage),
-        _ => typeof(PlaceholderPage),
+        _ => typeof(EqualizerPage),
     };
 
     /// <summary>The bar at the foot: in the Library and the Equalizer while there is a track (Now Playing shows it whole; the settings have none).</summary>
     private void ShowBar() => Bar.Visibility = !inSettings && section != 0 && Store.Shown is not null ? Visibility.Visible : Visibility.Collapsed;
+
+    // MARK: The headphone hint
+
+    /// <summary>The hint's Choose: it has done its job (not offered here again), the profiles open on the equalizer with the model typed in.</summary>
+    private void OnEqHintPick(object sender, RoutedEventArgs e)
+    {
+        if (Store.EqHint is not { } model)
+        {
+            return;
+        }
+        Store.DismissEqHint(Store.SelectedKey);
+        if (inSettings)
+        {
+            CloseSettings();
+        }
+        Sections.SelectedItem = EqualizerSection;
+        session.AskHeadphones(model);
+    }
+
+    private void OnEqHintDismiss(object sender, RoutedEventArgs e) => Store.DismissEqHint(Store.SelectedKey);
 
     // MARK: The settings
 
@@ -318,7 +340,7 @@ public sealed partial class MainWindow : Window
         }
         inSettings = false;
         NavigationTransitionInfo back = Motion.Enabled ? new DrillInNavigationTransitionInfo() : new SuppressNavigationTransitionInfo();
-        Pages.Navigate(PageOf(section), section == 2 ? PlaceholderPage.Equalizer : null, back);
+        Pages.Navigate(PageOf(section), null, back);
         // (The section is the one shown: choosing it again navigates nowhere.)
         Sections.SelectedItem = Sections.Items[section];
         ShowBar();
@@ -429,6 +451,9 @@ public sealed partial class MainWindow : Window
         {
             case VirtualKey.Space when !ctrl:
                 Store.TogglePauseCommand.Execute(null);
+                break;
+            // (While the output's left/right check plays, only the play key, which stops it.)
+            case VirtualKey.Left or VirtualKey.Right when Store.Testing:
                 break;
             case VirtualKey.Left when ctrl:
                 Store.PreviousCommand.Execute(null);

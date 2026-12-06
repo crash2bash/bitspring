@@ -28,7 +28,8 @@ public enum CoreChoice
 /// <c>--open=output</c> opens the output key's panel first (<c>--open=enhancers</c> the
 /// Enhancers panel), <c>--open=settings</c> the settings page, <c>--open=folders</c> the music
 /// folders dialog, <c>--open=album:&lt;title&gt;</c> that album's page (a snapshot then has it
-/// too), and <c>--scroll=end</c> scrolls what is opened to its end; <c>--lang=&lt;code&gt;</c> sets the UI language (<c>ar</c>, <c>de</c>, ...) instead of
+/// too), <c>--open=headphones</c> the equalizer's headphone profiles (<c>headphones:&lt;search&gt;</c>
+/// with that typed in the search), and <c>--scroll=end</c> scrolls what is opened to its end; <c>--lang=&lt;code&gt;</c> sets the UI language (<c>ar</c>, <c>de</c>, ...) instead of
 /// the setting's; <c>--size=&lt;width&gt;x&lt;height&gt;</c> (or <c>--size=min</c>) the
 /// window's size; <c>--background</c> (implied by either snapshot) keeps the window out of sight:
 /// transparent, never activated, not in the taskbar or Alt+Tab.
@@ -59,7 +60,7 @@ public sealed record StartOptions
     /// </summary>
     public bool Background { get; init; }
 
-    /// <summary>What to open at the start: the output or Enhancers panel (<c>output</c>, <c>enhancers</c>), the settings (<c>settings</c>), the folders dialog (<c>folders</c>), an album's page (<c>album:</c> and its title); null: nothing.</summary>
+    /// <summary>What to open at the start: the output or Enhancers panel (<c>output</c>, <c>enhancers</c>), the settings (<c>settings</c>), the folders dialog (<c>folders</c>), the headphone profiles (<c>headphones</c>, <c>headphones:</c> and a search), an album's page (<c>album:</c> and its title); null: nothing.</summary>
     public string? Open { get; init; }
 
     /// <summary>What <see cref="Open"/> opens is scrolled to its end (<c>--scroll=end</c>), for a look at its foot.</summary>
@@ -70,6 +71,11 @@ public sealed record StartOptions
 
     /// <summary>The library's section to start in (<c>albums</c>, <c>tracks</c>, ...), over the saved one; null: the saved one.</summary>
     public LibView? View { get; init; }
+
+    /// <summary>What the headphone profiles' search starts with when <see cref="Open"/> opens them (<c>headphones</c>, <c>headphones:hd 6</c>); null: not opened.</summary>
+    public string? OpenHeadphones => Open is { } open && (open == "headphones" || open.StartsWith("headphones:", StringComparison.Ordinal))
+        ? open.Length > "headphones:".Length ? open["headphones:".Length..] : ""
+        : null;
 
     /// <summary>The album <see cref="Open"/> names (<c>album:Strings in Winter</c>), if it names one.</summary>
     public string? OpenAlbum => Open is { } open && open.StartsWith("album:", StringComparison.Ordinal) ? open["album:".Length..] : null;

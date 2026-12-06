@@ -213,6 +213,69 @@
                     x:Name="Bar"
                     Grid.Row="1"
                     Visibility="Collapsed" />
+                <!--
+                  The headphone hint (EqHint.svelte): the picked Bluetooth output looks like
+                  headphones with correction profiles, and its EQ was never set up. An offer only:
+                  Choose opens the profiles on the equalizer with the model typed in.
+                -->
+                <Border
+                    x:Name="EqHintCard"
+                    Width="340"
+                    Margin="18"
+                    Padding="16,14,16,14"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    AutomationProperties.LiveSetting="Polite"
+                    AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'eq.hpTitle'), Mode=OneWay}"
+                    Background="#20282E"
+                    BorderBrush="#1FFFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Visibility="{x:Bind local:Ui.ShownIf(Store.EqHint), Mode=OneWay}">
+                    <Border.Resources>
+                        <SolidColorBrush x:Key="AccentButtonBackground" Color="#EBE8EDEA" />
+                        <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#F5F2F6F4" />
+                        <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#D6D9DEDB" />
+                        <SolidColorBrush x:Key="AccentButtonForeground" Color="#11181C" />
+                        <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#11181C" />
+                        <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#3A4146" />
+                        <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="Transparent" />
+                        <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="Transparent" />
+                        <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="Transparent" />
+                    </Border.Resources>
+                    <StackPanel Spacing="12">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Ellipse
+                                Width="7"
+                                Height="7"
+                                Margin="0,7,0,0"
+                                VerticalAlignment="Top"
+                                Fill="{StaticResource VioletBrush}" />
+                            <TextBlock
+                                Grid.Column="1"
+                                FontFamily="{StaticResource BarlowSemiBold}"
+                                FontSize="13.5"
+                                LineHeight="19"
+                                Text="{x:Bind local:Ui.EqHintText(Store.Strings, Store.EqHint), Mode=OneWay}"
+                                TextWrapping="WrapWholeWords" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button
+                                Click="OnEqHintPick"
+                                Content="{x:Bind local:Ui.T(Store.Strings, 'eqHint.pick'), Mode=OneWay}"
+                                FontFamily="{StaticResource BarlowMedium}"
+                                Style="{StaticResource AccentButtonStyle}" />
+                            <Button
+                                Click="OnEqHintDismiss"
+                                Content="{x:Bind local:Ui.T(Store.Strings, 'eqHint.dismiss'), Mode=OneWay}"
+                                FontFamily="{StaticResource BarlowMedium}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
             </Grid>
         </Border>
     </Grid>

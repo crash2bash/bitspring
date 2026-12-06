@@ -124,6 +124,7 @@ public sealed partial class PlayerStore
         try
         {
             var signal = await OnUi(api.ChannelTestAsync(Selected));
+            testFrom = statusAsks;
             Testing = true;
             Error = null;
             Now = new NowPlaying

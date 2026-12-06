@@ -69,6 +69,10 @@ public sealed partial class PlayerStore : ObservableObject
     private long statusAt = Stopwatch.GetTimestamp();
     /// <summary>The core's nowRev shown; when it moves, the queue went on by itself.</summary>
     private long knownRev;
+    /// <summary>Status reads asked for so far, and the one <see cref="Status"/> came from: a read asked before the channel check began says nothing of it.</summary>
+    private int statusAsks, statusFrom;
+    /// <summary>The status read asked for last before the channel check began.</summary>
+    private int testFrom;
     /// <summary>Bumped when <c>set_dsp</c> answers a new signal path: a <c>now_playing</c> asked before it is older.</summary>
     private int signalSeq;
     /// <summary>What plays is to be read again at the next poll, whatever the core's nowRev says.</summary>
@@ -134,6 +138,8 @@ public sealed partial class PlayerStore : ObservableObject
         lastOutput = $"{Selected}|{Exclusive}";
         lastSelected = Selected;
         lastDopDevice = Selected;
+        launchDevice = Selected;
+        eqHintDismissed = [.. settings.StringList("eqHintDismissed")];
         Strings = strings;
         ready = true;
         Refresh();
@@ -389,6 +395,7 @@ public sealed partial class PlayerStore : ObservableObject
         OutputDot = SignalState != SignalState.None ? SignalState
             : Device?.BitPerfectCapable != false ? SignalState.BitPerfect : SignalState.Processed;
         RefreshQueueRows();
+        FollowEqHint();
         KeepIfChanged();
     }
 
@@ -600,18 +607,6 @@ public sealed partial class PlayerStore : ObservableObject
         }
     }
 
-    private async Task LoadEqAsync()
-    {
-        try
-        {
-            EqState = await OnUi(api.EqStateAsync());
-        }
-        catch (Exception)
-        {
-            // No EQ state: the title bar says what the output's own settings say.
-        }
-    }
-
     // MARK: Polling
 
     /// <summary>
@@ -670,6 +665,22 @@ public sealed partial class PlayerStore : ObservableObject
                 await PlayIndexNowAsync(q.Index);
             }
         }
+        // It ended any other way (stopped, or its output failed): over too, but nothing plays on
+        // after it; the output's error is said. (A read asked before the check began is no news.)
+        else if (Testing && statusFrom > testFrom && (!Status.Active || Status.Error is not null))
+        {
+            var failed = Status.Error;
+            Testing = false;
+            if (Status.Active)
+            {
+                await QuietlyAsync(api.StopAsync());
+            }
+            ShowNow(null);
+            if (failed is not null)
+            {
+                Error = new UiError("err.test", null, failed);
+            }
+        }
         polling = false;
         if (pollAgain)
         {
@@ -719,7 +730,9 @@ public sealed partial class PlayerStore : ObservableObject
     /// <summary>Fetches the status; when the core has moved on to another track by itself, shows it.</summary>
     private async Task CatchUpAsync()
     {
+        int asked = ++statusAsks;
         var s = await OnUi(api.StatusAsync());
+        statusFrom = Math.Max(statusFrom, asked);
         bool released = Status.Active && !s.Active && Now is not null && s.AdvanceError is null;
         statusAt = Stopwatch.GetTimestamp();
         if (s.Finished)
@@ -1002,7 +1015,7 @@ public sealed partial class PlayerStore : ObservableObject
             return;
         }
         SetQueue(rest);
-        if (current)
+        if (current && !Testing)
         {
             Quietly(api.StopAsync());
             ShowNow(null);
@@ -1017,6 +1030,7 @@ public sealed partial class PlayerStore : ObservableObject
     public void ClearQueue()
     {
         Quietly(api.StopAsync());
+        Testing = false;
         waiting = null;
         SetQueue(QueueState.Empty.Replacing([]) with { Index = -1, NextPlace = 0 });
         ShowNow(null);
@@ -1388,6 +1402,7 @@ public sealed partial class PlayerStore : ObservableObject
                 break;
             case "stop":
                 await QuietlyAsync(api.StopAsync());
+                Testing = false;
                 ShowNow(null);
                 break;
             case "next":

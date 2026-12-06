@@ -37,11 +37,13 @@ public sealed class Session
         Library = new LibraryStore(api, store, settings, ui);
         Enhancers = new EnhancersPanel(store, ui);
         Output = new OutputPanel(store, ui);
+        Eq = new EqStore(api, store, ui);
         Settings = new SettingsStore(store, api, settings, dictionaries, UiLocale.SystemTags(), Version);
         Meters = new LevelMeters(api);
         this.settings = settings;
         Options = options;
         Window = Win32Interop.GetWindowIdFromWindow(hwnd);
+        headphones = options.OpenHeadphones;
     }
 
     /// <summary>The session, once the window has made it. The pages and the XAML's helpers read it.</summary>
@@ -67,6 +69,9 @@ public sealed class Session
 
     /// <summary>The output panel's volume, DoP and channel check.</summary>
     public OutputPanel Output { get; }
+
+    /// <summary>The equalizer's editor: the draft, its undo, the presets' commands.</summary>
+    public EqStore Eq { get; }
 
     /// <summary>The settings page's model.</summary>
     public SettingsStore Settings { get; }
@@ -112,6 +117,11 @@ public sealed class Session
                 // The headphones with processing of their own, as the mock has them: something to copy from.
                 var headphones = new DspEntry { Name = "WH-1000XM5", Settings = DspSettings.Defaults };
                 byDevice[FakeBackend.Headphones] = System.Text.Json.JsonSerializer.SerializeToNode(headphones, ModelJson.Default.DspEntry);
+            }
+            if (options.Scene != FakeScene.Empty && (options.Section == 2 || options.OpenHeadphones is not null))
+            {
+                // The equalizer as its mock shows it: "Living room" plays on the Q7.
+                fake.PlayEqOnQ7();
             }
             var settings = new UiSettings(values);
             var api = new PlayerApi(fake);
@@ -160,6 +170,27 @@ public sealed class Session
 
     public void OpenPlayer() => ShowPlayer?.Invoke();
 
+    /// <summary>What the headphone profiles are to open with, asked for and not yet opened (the hint's model, or --open=headphones).</summary>
+    private string? headphones;
+
+    /// <summary>The headphone profiles were asked for: the equalizer opens them (it is shown first).</summary>
+    public event Action? HeadphonesAsked;
+
+    /// <summary>Opens the headphone profiles on the equalizer page, with <paramref name="query"/> typed in the search.</summary>
+    public void AskHeadphones(string query)
+    {
+        headphones = query;
+        HeadphonesAsked?.Invoke();
+    }
+
+    /// <summary>What the profiles were asked for with, once: null when they weren't.</summary>
+    public string? TakeHeadphones()
+    {
+        string? query = headphones;
+        headphones = null;
+        return query;
+    }
+
     /// <summary>Back from the settings to the section they were opened over (the page's back arrow, Escape).</summary>
     public event Action? SettingsLeft;
 
@@ -192,14 +223,16 @@ public sealed class Session
     }
 
     /// <summary>
-    /// The app is closing, on the UI thread: the place listening is at and the settings go to the
-    /// disk first (a moment at most), then the real core stops playing and gives the DAC back.
+    /// The app is closing, on the UI thread: the place listening is at, the settings and the EQ's
+    /// last edits go to the disk first (a moment at most), then the real core stops playing and
+    /// gives the DAC back.
     /// </summary>
     public void Shutdown()
     {
         try
         {
-            Task.WaitAll([Store.KeepNowAsync(), settings.FlushAsync()], SaveWait);
+            // (The EQ's edits not written yet go without the UI thread, which waits here.)
+            Task.WaitAll([Store.KeepNowAsync(), settings.FlushAsync(), Eq.FlushForQuitAsync()], SaveWait);
         }
         finally
         {

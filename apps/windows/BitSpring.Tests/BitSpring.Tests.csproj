@@ -25,6 +25,14 @@
     <Compile Include="..\BitSpring.App\StartOptions.cs" Link="App\StartOptions.cs" />
   </ItemGroup>
 
+  <!--
+    What the engine itself computes for every kind of band and for whole presets, the same file
+    the Apple app's EqMathTests read (made by Reference/eq-reference.rs): never copied here.
+  -->
+  <ItemGroup>
+    <Content Include="$(BitSpringRepoRoot)apps\apple\BitSpringKit\Tests\BitSpringModelTests\Reference\eq-reference.json" Link="Reference\eq-reference.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.v3" />

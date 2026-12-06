@@ -37,7 +37,7 @@ public enum FakeScene
 /// it, which is what makes the tests over it plain. Commands it doesn't know fail as the core's
 /// do (<see cref="CoreException"/>, code "other").
 /// </remarks>
-public sealed class FakeBackend : IBackend
+public sealed partial class FakeBackend : IBackend
 {
     /// <summary>The FiiO Q7's uid, as Windows names an output (the endpoint id).</summary>
     public const string Q7 = "{0.0.0.00000000}.{6f3a1d52-8c4e-4b17-9e2a-d05b7c13f6a8}";
@@ -172,6 +172,8 @@ public sealed class FakeBackend : IBackend
         queue = scene == FakeScene.Empty ? [] : [.. tracks.Select(t => t.Path)];
         active = scene != FakeScene.Empty;
         dsp[Q7] = DspOfScene(scene);
+        // The design's presets kept, off on the Q7 (it plays bit-perfect); none on a first start.
+        eq = scene == FakeScene.Empty ? new FakeEq() : new FakeEq(FakeEq.Design(Q7, playingOn: false));
         if (scene == FakeScene.Unplugged)
         {
             Unplug();
@@ -302,6 +304,10 @@ public sealed class FakeBackend : IBackend
     private byte[] Answer(string command, JsonElement args)
     {
         RunClock();
+        if (refused.Contains(command))
+        {
+            throw CoreException.Other($"{command} refused");
+        }
         switch (command)
         {
             case "status":
@@ -387,8 +393,10 @@ public sealed class FakeBackend : IBackend
                 return JsonSerializer.SerializeToUtf8Bytes(RemoteNow(), Json.RemoteStatus);
             case "set_dsp":
                 return JsonSerializer.SerializeToUtf8Bytes(SetDsp(args), Json.DspResult);
-            case "eq_state":
-                return JsonSerializer.SerializeToUtf8Bytes(new EqState { PerDevice = true }, Json.EqState);
+            case "eq_state" or "eq_adopt" or "eq_save" or "eq_delete" or "eq_set_bypass" or "eq_bind_device" or "eq_import_file"
+                or "eq_import_text" or "eq_headphones" or "eq_add_headphone" or "eq_catalog" or "eq_add_catalog" or "eq_export"
+                or "eq_export_text" or "eq_suggest":
+                return EqAnswer(command, args);
             case "marks":
                 return JsonSerializer.SerializeToUtf8Bytes(new Marks { Rev = marksRev, Tracks = new Dictionary<string, Mark>(marks), Albums = new Dictionary<string, AlbumMark>(albumMarks) }, Json.Marks);
             case "mark_album":
@@ -523,9 +531,15 @@ public sealed class FakeBackend : IBackend
             : track.Rate;
         bool resampled = rate != track.Rate;
         int? dsdOut = exclusive ? settings.DsdOut : null;
-        bool processed = resampled || dsdOut is not null || settings.Crossfeed is not null;
+        // The EQ that plays on the output (none during the channel check, which goes past it).
+        var eqPreset = track == test ? null : eq.State.Preset(eq.State.PlayingId(output.Key))?.Preset;
+        string? convolution = settings.Convolution is { } ir ? System.IO.Path.GetFileName(ir) : null;
+        bool processed = resampled || dsdOut is not null || settings.Crossfeed is not null || eqPreset is not null || convolution is not null;
         return new Signal
         {
+            Eq = eqPreset?.Name,
+            EqLinear = eqPreset?.Phase == EqPhase.Linear,
+            Convolution = convolution,
             SourceRate = track.Rate,
             SourceBits = track.Bits,
             DeviceRate = rate,
@@ -629,9 +643,21 @@ public sealed class FakeBackend : IBackend
     private DspResult SetDsp(JsonElement args)
     {
         string uid = args.GetProperty("deviceUid").GetString() ?? "";
-        dsp[uid] = args.Deserialize(Json.DspSettings) ?? DspSettings.Defaults;
+        var settings = args.Deserialize(Json.DspSettings) ?? DspSettings.Defaults;
+        // An impulse response is read (a made-up one: stereo, 48 kHz, half a second); a file
+        // that isn't there is the core's refusal.
+        IrInfo? ir = null;
+        if (settings.Convolution is { } file)
+        {
+            if (!File.Exists(file))
+            {
+                throw FakeEq.Error("irUnreadable", "the file isn't there");
+            }
+            ir = new IrInfo { Name = System.IO.Path.GetFileName(file), Channels = 2, Rate = 48000, Seconds = 0.5 };
+        }
+        dsp[uid] = settings;
         // What plays there continues with the new chain: its new signal path, as the core answers.
-        return uid == device && active ? new DspResult { Signal = SignalOf(Current) } : new DspResult();
+        return uid == device && active ? new DspResult { Signal = SignalOf(Current), Convolution = ir } : new DspResult { Convolution = ir };
     }
 
     private byte[] MarkFavorite(JsonElement args)

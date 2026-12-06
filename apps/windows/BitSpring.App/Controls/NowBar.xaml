@@ -114,7 +114,7 @@
                 AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'common.prev'), Mode=OneWay}"
                 Command="{x:Bind Store.PreviousCommand}"
                 Foreground="{StaticResource PorcelainBrush}"
-                IsEnabled="{x:Bind local:Ui.IsSet(Store.Shown), Mode=OneWay}"
+                IsEnabled="{x:Bind local:Ui.CanPrev(Store.Shown, Store.Testing), Mode=OneWay}"
                 Style="{StaticResource SubtleButtonStyle}"
                 ToolTipService.ToolTip="{x:Bind local:Ui.PrevHint(Store.Strings), Mode=OneWay}">
                 <FontIcon FontSize="15" Glyph="&#xF8AC;" Style="{StaticResource GlyphIcon}" />
@@ -136,7 +136,7 @@
                 AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'common.next'), Mode=OneWay}"
                 Command="{x:Bind Store.NextCommand}"
                 Foreground="{StaticResource PorcelainBrush}"
-                IsEnabled="{x:Bind Store.CanNext, Mode=OneWay}"
+                IsEnabled="{x:Bind local:Ui.CanNextKey(Store.CanNext, Store.Testing), Mode=OneWay}"
                 Style="{StaticResource SubtleButtonStyle}"
                 ToolTipService.ToolTip="{x:Bind local:Ui.NextHint(Store.Strings), Mode=OneWay}">
                 <FontIcon FontSize="15" Glyph="&#xF8AD;" Style="{StaticResource GlyphIcon}" />
