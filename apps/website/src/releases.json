@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.27.8",
+    "name": "BitSpring 0.27.8 for Android",
+    "date": "2026-12-06T04:56:08Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.27.8",
+    "notes": "- Skip tracks with the volume keys while the screen is off: hold volume up for the next track, volume down for the previous one. The phone ticks once when you can let go, and the volume stays where it was. A short press changes the volume as usual. Turn it off in **Settings → Playback → Skip tracks with volume keys**.\n- DSD inside WavPack files (.wv) plays, like DSF and DFF: as DoP, native DSD or converted to PCM, whichever your DAC and settings allow.\n- Album covers in the Tracks list.\n- Library → the folder icon now shows a clear card for **Allow access to all files** while Android hides DSD files, SACD ISO images and CUE sheets from the player.\n- Rename an equalizer preset with the pencil next to its name.\n- A more honest signal path: the \"truncated to 24\" note now says how many bits were cut, and it no longer appears for 32-bit files that hold 24-bit audio (the last 8 bits empty) or for 32-bit float files when the output keeps every sample intact.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.27.7",
     "name": "BitSpring 0.27.7 for Android",
     "date": "2026-12-05T07:57:01Z",
