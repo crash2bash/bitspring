@@ -105,6 +105,13 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
+            // (The sign-in page's window goes first, saying nothing: it can't keep the app alive
+            // once the core is shut down.)
+            if (login is { } window)
+            {
+                login = null;
+                window.CloseNow();
+            }
             session.SetVisible(false);
             session.Shutdown();
         };
@@ -131,9 +138,21 @@ public sealed partial class MainWindow : Window
         };
 
         // (The command line can start in another section: --section=library, --view=, --open=album:…)
-        section = options.OpenAlbum is not null || options.Open == "folders" || options.View is not null ? 1
-            : options.OpenHeadphones is not null ? 2
-            : options.Section;
+        section = options.StartSection;
+        session.ShowStreaming += () => Sections.SelectedItem = StreamingSection;
+        session.AbxAsked += OnAbxAsked;
+        session.Streaming.PropertyChanged += (_, e) =>
+        {
+            // (A build without the services, or they went: away from their section.)
+            if (e.PropertyName == nameof(StreamingStore.Available) && !session.Streaming.Available && section == 2 && !inSettings)
+            {
+                Sections.SelectedItem = PlayerSection;
+            }
+            else if (e.PropertyName == nameof(StreamingStore.Login))
+            {
+                ShowLogin();
+            }
+        };
         Pages.Navigate(PageOf(section), null, new SuppressNavigationTransitionInfo());
         Sections.SelectedItem = Sections.Items[section];
         ShowBar();
@@ -174,6 +193,10 @@ public sealed partial class MainWindow : Window
     }
 
     public PlayerStore Store => session.Store;
+
+    public StreamingStore Streaming => session.Streaming;
+
+    public PlaylistStore Playlists => session.Playlists;
 
     /// <summary>Whether the title bar is short of room (the keys then drop their second words).</summary>
     public TitleFit Fit { get; } = new();
@@ -271,13 +294,139 @@ public sealed partial class MainWindow : Window
         ShowBar();
     }
 
-    /// <summary>Now Playing, the Library, the Equalizer.</summary>
+    /// <summary>Now Playing, the Library, Streaming, the Equalizer.</summary>
     private static Type PageOf(int section) => section switch
     {
         0 => typeof(NowPlayingPage),
         1 => typeof(LibraryPage),
+        2 => typeof(StreamingPage),
         _ => typeof(EqualizerPage),
     };
+
+    // MARK: The sign-in page
+
+    private LoginWindow? login;
+
+    /// <summary>
+    /// The service's sign-in page, in a window of the app's own (WebView2), while the core waits
+    /// for it (wherever the listener has gone meanwhile); it goes when the model has its answer.
+    /// Never opened by an option, nor by the stand-in: only the listener's Sign in on the real core.
+    /// </summary>
+    private void ShowLogin()
+    {
+        if (session.Streaming.Login is { } page)
+        {
+            if (login is null && session.Rust is not null && !closed)
+            {
+                var window = new LoginWindow(page, session.Streaming, Store.Strings, () => !closed && !session.ShuttingDown);
+                window.Closed += (_, _) =>
+                {
+                    if (login == window)
+                    {
+                        login = null;
+                    }
+                };
+                login = window;
+                window.Activate();
+            }
+        }
+        else if (login is { } shown)
+        {
+            login = null;
+            shown.CloseQuietly();
+        }
+    }
+
+    // MARK: The blind test
+
+    private AbxDialog? abxDialog;
+
+    /// <summary>How long a dialog asked to close may take to go, before the blind test's is tried anyway.</summary>
+    private static readonly TimeSpan DialogGoneWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// A blind test asked for: its dialog over the window. One dialog at a time: any other up is
+    /// closed first and waited for until it has gone. If the test's still can't show, the window
+    /// says so for a moment (the request never just vanishes). With the window closed, nothing
+    /// more is asked of the core (the test isn't stopped into a track playing on).
+    /// </summary>
+    private async void OnAbxAsked(AbxRequest request)
+    {
+        if (abxDialog is not null || session.Abx.IsOpen || Root.XamlRoot is null || closed)
+        {
+            return;
+        }
+        if (EnhancersFlyout.IsOpen)
+        {
+            EnhancersFlyout.Hide();
+        }
+        var dialog = new AbxDialog(session, request) { XamlRoot = Root.XamlRoot };
+        abxDialog = dialog;
+        Exception? failed = null;
+        bool shown = false;
+        try
+        {
+            for (int attempt = 0; attempt < 3 && !shown && !closed; attempt++)
+            {
+                await OtherDialogsGoneAsync(dialog);
+                try
+                {
+                    await dialog.ShowAsync();
+                    shown = true;
+                }
+                catch (Exception e)
+                {
+                    // (Another dialog came up meanwhile: it is closed in turn, then the test's again.)
+                    failed = e;
+                }
+            }
+            if (!shown && !closed)
+            {
+                dialog.Forget();
+                session.Playlists.Tell(Store.Strings.T("abx.failed", ("error", failed?.Message ?? "")));
+            }
+        }
+        finally
+        {
+            abxDialog = null;
+            if (!closed && !session.ShuttingDown)
+            {
+                await session.Abx.CloseAsync();
+            }
+        }
+    }
+
+    /// <summary>Every other dialog up is asked to close, and waited for until it has (a moment at most).</summary>
+    private async Task OtherDialogsGoneAsync(ContentDialog keep)
+    {
+        if (Root.XamlRoot is null)
+        {
+            return;
+        }
+        var gone = new List<Task>();
+        foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot))
+        {
+            if (popup.Child is ContentDialog open && open != keep)
+            {
+                var closedNow = new TaskCompletionSource();
+                open.Closed += (_, _) => closedNow.TrySetResult();
+                open.Hide();
+                gone.Add(closedNow.Task);
+            }
+        }
+        if (gone.Count > 0)
+        {
+            try
+            {
+                await Task.WhenAll(gone).WaitAsync(DialogGoneWait);
+            }
+            catch (TimeoutException)
+            {
+            }
+            // (Its closing animation ends after Closed: the popup is gone a frame later.)
+            await Task.Delay(60);
+        }
+    }
 
     /// <summary>The bar at the foot: in the Library and the Equalizer while there is a track (Now Playing shows it whole; the settings have none).</summary>
     private void ShowBar() => Bar.Visibility = !inSettings && section != 0 && Store.Shown is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -432,6 +581,10 @@ public sealed partial class MainWindow : Window
 
     // MARK: The player's keys
 
+    /// <summary>A field has the focus: a letter is typed, not a key of the player's.</summary>
+    private bool Typing() =>
+        Root.XamlRoot is { } root && FocusManager.GetFocusedElement(root) is TextBox or PasswordBox or RichEditBox or AutoSuggestBox or NumberBox;
+
     /// <summary>
     /// Space plays and pauses, ← and → move 5 s in the track, Ctrl+← and Ctrl+→ go to the
     /// previous and next track: anywhere in the window, unless the control with focus took the
@@ -443,7 +596,8 @@ public sealed partial class MainWindow : Window
         bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
         bool other = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down)
             || InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
-        if (other)
+        // (A blind test has the keys: its dialog's own.)
+        if (other || Store.InBlindTest)
         {
             return;
         }
@@ -464,6 +618,14 @@ public sealed partial class MainWindow : Window
             case VirtualKey.Left or VirtualKey.Right when Store.Shown is not null && Store.Duration > 0:
                 double by = e.Key == VirtualKey.Right ? SeekStep : -SeekStep;
                 Store.SeekCommand.Execute(Math.Clamp(Store.PositionNow() + by, 0, Store.Duration));
+                break;
+            // L: the lyrics on or off, and the Now Playing screen where they show (+page.svelte's key).
+            case VirtualKey.L when !ctrl && session.Lyrics.CanShow && !Typing():
+                session.Lyrics.Toggle();
+                if (inSettings || section != 0)
+                {
+                    session.OpenPlayer();
+                }
                 break;
             default:
                 return;

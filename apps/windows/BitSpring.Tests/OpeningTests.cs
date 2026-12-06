@@ -76,7 +76,14 @@ public sealed class StartOptionsTests
         Assert.Equal(LibView.Tracks, o.View);
         Assert.Equal("Strings in Winter", o.OpenAlbum);
         Assert.Null(StartOptions.Parse(["--open=folders"]).OpenAlbum);
-        Assert.Equal(2, StartOptions.Parse(["--section=equalizer"]).Section);
+        Assert.Equal(3, StartOptions.Parse(["--section=equalizer"]).Section);
+        Assert.Equal(2, StartOptions.Parse(["--section=streaming"]).Section);
+        Assert.Equal(2, StartOptions.Parse(["--open=streaming:signin"]).StartSection);
+        Assert.Equal("Road trip", StartOptions.Parse(["--open=playlist:Road trip"]).OpenPlaylist);
+        Assert.Equal("II. Adagio", StartOptions.Parse(["--open=quality:II. Adagio"]).OpenQuality);
+        Assert.Equal(1, StartOptions.Parse(["--open=abx:result"]).StartSection);
+        Assert.Equal(0, StartOptions.Parse(["--open=lyrics:none"]).StartSection);
+        Assert.Equal(0, StartOptions.Parse(["--open=idle", "--section=library"]).StartSection);
         // Words it doesn't know: the defaults.
         Assert.Equal(0, StartOptions.Parse(["--section=elsewhere"]).Section);
         Assert.Null(StartOptions.Parse(["--view=shelves"]).View);

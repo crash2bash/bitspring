@@ -29,7 +29,14 @@ public enum CoreChoice
 /// Enhancers panel), <c>--open=settings</c> the settings page, <c>--open=folders</c> the music
 /// folders dialog, <c>--open=album:&lt;title&gt;</c> that album's page (a snapshot then has it
 /// too), <c>--open=headphones</c> the equalizer's headphone profiles (<c>headphones:&lt;search&gt;</c>
-/// with that typed in the search), and <c>--scroll=end</c> scrolls what is opened to its end; <c>--lang=&lt;code&gt;</c> sets the UI language (<c>ar</c>, <c>de</c>, ...) instead of
+/// with that typed in the search), <c>--open=playlist:&lt;name&gt;</c> that playlist
+/// (<c>smart</c> its smart rules' editor on "Jazz, newest first", <c>paste</c> the paste
+/// dialog, <c>picker</c> "Add to playlist" from an album's page), <c>--open=lyrics</c> the
+/// lyrics on Now Playing (<c>lyrics:plain</c>, <c>lyrics:none</c>, <c>lyrics:offline</c> their
+/// other states, on the stand-in), <c>--open=quality:&lt;track&gt;</c> the quality dialog of
+/// that track, <c>--open=abx</c> the blind test (<c>abx:result</c> answered through, on the
+/// stand-in only), <c>--open=streaming</c> the streaming section (<c>streaming:signin</c> on the
+/// service signed out of), and <c>--scroll=end</c> scrolls what is opened to its end; <c>--lang=&lt;code&gt;</c> sets the UI language (<c>ar</c>, <c>de</c>, ...) instead of
 /// the setting's; <c>--size=&lt;width&gt;x&lt;height&gt;</c> (or <c>--size=min</c>) the
 /// window's size; <c>--background</c> (implied by either snapshot) keeps the window out of sight:
 /// transparent, never activated, not in the taskbar or Alt+Tab.
@@ -66,7 +73,7 @@ public sealed record StartOptions
     /// <summary>What <see cref="Open"/> opens is scrolled to its end (<c>--scroll=end</c>), for a look at its foot.</summary>
     public bool ScrollToEnd { get; init; }
 
-    /// <summary>The section to start in: 0 Now Playing (the default), 1 the library, 2 the equalizer.</summary>
+    /// <summary>The section to start in: 0 Now Playing (the default), 1 the library, 2 streaming, 3 the equalizer.</summary>
     public int Section { get; init; }
 
     /// <summary>The library's section to start in (<c>albums</c>, <c>tracks</c>, ...), over the saved one; null: the saved one.</summary>
@@ -79,6 +86,27 @@ public sealed record StartOptions
 
     /// <summary>The album <see cref="Open"/> names (<c>album:Strings in Winter</c>), if it names one.</summary>
     public string? OpenAlbum => Open is { } open && open.StartsWith("album:", StringComparison.Ordinal) ? open["album:".Length..] : null;
+
+    /// <summary>The playlist <see cref="Open"/> names (<c>playlist:Road trip</c>); "" for the playlists with the first open (<c>smart</c>, <c>paste</c>); null: not the playlists.</summary>
+    public string? OpenPlaylist => Open switch
+    {
+        { } open when open.StartsWith("playlist:", StringComparison.Ordinal) => open["playlist:".Length..],
+        "playlists" or "smart" or "paste" => "",
+        _ => null,
+    };
+
+    /// <summary>The track whose quality dialog <see cref="Open"/> opens (<c>quality:II. Adagio</c>).</summary>
+    public string? OpenQuality => Open is { } open && open.StartsWith("quality:", StringComparison.Ordinal) ? open["quality:".Length..] : null;
+
+    /// <summary>The blind test is to open (<c>abx</c>, <c>abx:result</c>).</summary>
+    public bool OpenAbx => Open is "abx" or "abx:result";
+
+    /// <summary>The section <see cref="Open"/> or <see cref="Section"/> starts in.</summary>
+    public int StartSection => OpenAlbum is not null || Open is "folders" or "picker" || OpenPlaylist is not null || OpenQuality is not null || OpenAbx || View is not null ? 1
+        : Open is "streaming" or "streaming:signin" ? 2
+        : OpenHeadphones is not null ? 3
+        : Open is { } o && (o.StartsWith("lyrics", StringComparison.Ordinal) || o == "idle") ? 0
+        : Section;
 
     /// <summary>A UI language's code, over the <c>language</c> setting.</summary>
     public string? Language { get; init; }
@@ -140,7 +168,7 @@ public sealed record StartOptions
                     options = options with { ScrollToEnd = true };
                     break;
                 case "--section" when value is not null:
-                    options = options with { Section = value switch { "library" => 1, "equalizer" => 2, _ => 0 } };
+                    options = options with { Section = value switch { "library" => 1, "streaming" => 2, "equalizer" => 3, _ => 0 } };
                     break;
                 case "--view" when value is not null && Enum.TryParse(value, ignoreCase: true, out LibView view) && Enum.IsDefined(view):
                     options = options with { View = view };

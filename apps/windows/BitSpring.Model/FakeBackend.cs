@@ -430,10 +430,12 @@ public sealed partial class FakeBackend : IBackend
                 return JsonSerializer.SerializeToUtf8Bytes(Dynamics(args), Json.DynamicsUpdate);
             case "mark_favorite":
                 return MarkFavorite(args);
+            case "mark_rating":
+                return MarkRating(args);
             case "lyrics":
-                return JsonSerializer.SerializeToUtf8Bytes(LyricsOf(args.GetProperty("path").GetString()), Json.Lyrics);
+                return JsonSerializer.SerializeToUtf8Bytes(LyricsOf(args.GetProperty("path").GetString(), args.TryGetProperty("online", out var online) && online.GetBoolean()), Json.Lyrics);
             default:
-                throw CoreException.Other($"unknown command {command}");
+                return MoreAnswer(command, args) ?? throw CoreException.Other($"unknown command {command}");
         }
     }
 
@@ -663,9 +665,31 @@ public sealed partial class FakeBackend : IBackend
     private byte[] MarkFavorite(JsonElement args)
     {
         string path = args.GetProperty("path").GetString() ?? "";
-        if (args.GetProperty("on").GetBoolean())
+        var mark = (marks.GetValueOrDefault(path) ?? new Mark()) with
         {
-            marks[path] = new Mark { Fav = true, At = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
+            Fav = args.GetProperty("on").GetBoolean(),
+            At = args.GetProperty("on").GetBoolean() ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : 0,
+        };
+        if (mark.Fav || mark.Rating != 0)
+        {
+            marks[path] = mark;
+        }
+        else
+        {
+            marks.Remove(path);
+        }
+        marksRev++;
+        return JsonSerializer.SerializeToUtf8Bytes(marksRev, Json.Int64);
+    }
+
+    private byte[] MarkRating(JsonElement args)
+    {
+        string path = args.GetProperty("path").GetString() ?? "";
+        int rating = Math.Clamp(args.GetProperty("rating").GetInt32(), 0, 5);
+        var mark = (marks.GetValueOrDefault(path) ?? new Mark()) with { Rating = rating };
+        if (mark.Fav || mark.Rating != 0)
+        {
+            marks[path] = mark;
         }
         else
         {
@@ -693,11 +717,28 @@ public sealed partial class FakeBackend : IBackend
     /// <summary>The dynamics measured, as the core answers: nothing new when asked with the library's revision.</summary>
     private DynamicsUpdate Dynamics(JsonElement args)
     {
-        long rev = Library.Revision;
+        MakeMore();
+        long rev = Library.Revision * 1000 + measuredRev;
         bool same = args.TryGetProperty("rev", out var asked) && asked.ValueKind == JsonValueKind.Number && asked.GetInt64() == rev;
-        return same
-            ? new DynamicsUpdate { Rev = rev }
-            : new DynamicsUpdate { Rev = rev, Tracks = new Dictionary<string, Dynamics>(Library.TrackDynamics), Albums = new Dictionary<string, Dynamics>(Library.AlbumDynamics) };
+        if (same)
+        {
+            return new DynamicsUpdate { Rev = rev };
+        }
+        var tracksMeasured = new Dictionary<string, Dynamics>(Library.TrackDynamics);
+        foreach (var (path, d) in measured)
+        {
+            tracksMeasured.TryAdd(path, d);
+        }
+        var albums = new Dictionary<string, Dynamics>(Library.AlbumDynamics);
+        foreach (var album in Library.Albums.Where(a => !albums.ContainsKey(a.Id)))
+        {
+            var all = album.Tracks.Select(i => tracksMeasured.GetValueOrDefault(Library.Tracks[i].Path)).ToList();
+            if (all.Count > 0 && all.All(d => d?.Dr is not null))
+            {
+                albums[album.Id] = new Dynamics { Dr = Math.Round(all.Average(d => d!.Dr!.Value)), Lra = all.Max(d => d!.Lra) + 1.5 };
+            }
+        }
+        return new DynamicsUpdate { Rev = rev, Tracks = tracksMeasured, Albums = albums };
     }
 
     /// <summary>
@@ -718,22 +759,6 @@ public sealed partial class FakeBackend : IBackend
             Math.Min(-0.8, -15 + phrase + bowing * Math.Cos(offset) + offset + (jitter.NextDouble() - 0.5) * 4);
         return [Channel(0), Channel(1.3)];
     }
-
-    /// <summary>Lyrics for the first movement only (a quartet sings none; this is for the screens): the others have none.</summary>
-    private Lyrics? LyricsOf(string? path) => path != tracks[0].Path ? null : new Lyrics
-    {
-        Synced = true,
-        Source = "sidecar",
-        Lines =
-        [
-            new LyricsLine { Time = 0, Text = "" },
-            new LyricsLine { Time = 12.5, Text = "Snow on the river, the first light thin" },
-            new LyricsLine { Time = 19.8, Text = "Four bows rising, the cold let in" },
-            new LyricsLine { Time = 27.0, Text = "" },
-            new LyricsLine { Time = 64.3, Text = "Hold the long note, let it ring" },
-            new LyricsLine { Time = 71.9, Text = "Winter is a quiet thing" },
-        ],
-    };
 
     private static string? CoverUrl(string file) => File.Exists(file) ? new Uri(file).AbsoluteUri : null;
 

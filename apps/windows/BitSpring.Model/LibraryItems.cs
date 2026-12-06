@@ -75,6 +75,22 @@ public sealed partial class TrackItem(LibTrack track, string number, string arti
 
     [ObservableProperty]
     public partial bool IsFavorite { get; internal set; }
+
+    /// <summary>The quality check's verdict (the album page's badge), null: not checked.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(QualityTone))]
+    public partial QualityReport? Quality { get; internal set; }
+
+    /// <summary>"Upsampled", "Looks genuine": the badge's words (a tick shows for genuine).</summary>
+    [ObservableProperty]
+    public partial string QualityLabel { get; internal set; } = "";
+
+    /// <summary>How the badge looks; None: no badge.</summary>
+    public BadgeTone QualityTone => Quality is { } r ? Model.Quality.ToneOf(r.Verdict.Kind) : BadgeTone.None;
+
+    /// <summary>The listener's stars (0: none), shown where the ratings are on.</summary>
+    [ObservableProperty]
+    public partial int Rating { get; internal set; }
 }
 
 /// <summary>An entry of the Artists or Genres index: "All artists" (<see cref="Name"/> null) or a group, with how many albums.</summary>

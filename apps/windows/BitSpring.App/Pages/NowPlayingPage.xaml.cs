@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Numerics;
+using BitSpring.App.Controls;
 using BitSpring.App.Theme;
 using BitSpring.Model;
 using Microsoft.UI.Composition;
@@ -64,6 +65,31 @@ public sealed partial class NowPlayingPage : Page
     }
 
     public PlayerStore Store => session.Store;
+
+    public LyricsStore Lyrics => session.Lyrics;
+
+    public SettingsStore Settings => session.Settings;
+
+    private void OnLyricsKey(object sender, RoutedEventArgs e) => Lyrics.Toggle();
+
+    /// <summary>"Add to playlist": the track on show.</summary>
+    private void OnAddToPlaylist(object sender, RoutedEventArgs e)
+    {
+        if (Store.Shown is { } shown)
+        {
+            PlaylistPickerFlyout.Show(MoreKey, session.Playlists.EntriesOfPaths([shown.Path]), shown.Title, Store.Artist);
+        }
+    }
+
+    /// <summary>"Save the queue to a playlist": the whole queue, in its order.</summary>
+    private void OnSaveQueue(object sender, RoutedEventArgs e)
+    {
+        var entries = session.Playlists.QueueEntries();
+        if (entries.Count > 0)
+        {
+            PlaylistPickerFlyout.Show(MoreKey, entries, Store.Strings.T("pl.saveQueue"), Store.Strings.Tn("lib.nTracks", entries.Count));
+        }
+    }
 
     // MARK: Life
 

@@ -180,7 +180,7 @@
                 <!-- The phone remote: switched on, the core listens on the local network. -->
                 <toolkit:SettingsExpander
                     x:Name="RemoteCard"
-                    Description="{x:Bind local:Ui.Sentences(Store.Strings, 'remote.help', Settings.RemoteError), Mode=OneWay}"
+                    Description="{x:Bind Settings.RemoteHelp, Mode=OneWay}"
                     Header="{x:Bind local:Ui.T(Store.Strings, 'remote.setting'), Mode=OneWay}"
                     IsExpanded="{x:Bind Settings.RemoteOn, Mode=OneWay}">
                     <toolkit:SettingsExpander.HeaderIcon>
@@ -197,7 +197,7 @@
                         <Grid
                             Padding="58,12,16,14"
                             ColumnSpacing="16"
-                            Visibility="{x:Bind local:Ui.ShownIf(Settings.Remote.Url), Mode=OneWay}">
+                            Visibility="{x:Bind Settings.RemoteUrl, Mode=OneWay, Converter={StaticResource TextShown}}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -219,7 +219,7 @@
                                     FontSize="13"
                                     Foreground="{StaticResource PorcelainBrush}"
                                     IsTextSelectionEnabled="True"
-                                    Text="{x:Bind Settings.Remote.Url, Mode=OneWay}"
+                                    Text="{x:Bind Settings.RemoteUrl, Mode=OneWay}"
                                     TextWrapping="Wrap" />
                                 <TextBlock
                                     FontSize="12.5"

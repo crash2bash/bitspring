@@ -108,11 +108,18 @@ public sealed partial class LibraryStore : ObservableObject
 
     /// <summary>The language the lists are worded in (the player's).</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CheckLabel), nameof(QualityLine), nameof(OpenCoverName), nameof(FoldersTip))]
     public partial Strings Strings { get; private set; }
 
     /// <summary>The folders, the scan and the counts as last asked; null until the first answer.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FoldersTip))]
     public partial LibraryStatus? Status { get; private set; }
+
+    /// <summary>The counter's tip: "2,190 tracks in 2 folders"; "" before the first answer.</summary>
+    public string FoldersTip => Status is { } st
+        ? Strings.T("lib.foldersTip", ("tracks", Strings.Tn("lib.nTracks", st.Tracks)), ("folders", Strings.Tn("lib.inFolders", st.Folders.Count)))
+        : "";
 
     /// <summary>The albums and tracks have been fetched and indexed once.</summary>
     [ObservableProperty]
@@ -171,6 +178,7 @@ public sealed partial class LibraryStore : ObservableObject
 
     /// <summary>"10 albums" (or tracks): the list as shown, so a filter or a search is seen to work.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CountLine))]
     public partial string CountText { get; private set; } = "";
 
     /// <summary>"in 2 folders"</summary>
@@ -179,7 +187,14 @@ public sealed partial class LibraryStore : ObservableObject
 
     /// <summary>"Scanning 1,410 of 2,190" while a scan runs, else null.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CountLine), nameof(Scanning))]
     public partial string? ScanText { get; private set; }
+
+    /// <summary>The counter's words: the scan's progress while one runs, else the count.</summary>
+    public string CountLine => ScanText ?? CountText;
+
+    /// <summary>A scan runs (<see cref="ScanText"/> says how far), as a plain yes/no for the UI's bindings.</summary>
+    public bool Scanning => ScanText is not null;
 
     /// <summary>The scan's progress, 0 to 1.</summary>
     [ObservableProperty]
@@ -199,6 +214,20 @@ public sealed partial class LibraryStore : ObservableObject
 
     /// <summary>The library's own index (for the Now Playing screen's "open the album").</summary>
     public LibraryIndex Index => index;
+
+    /// <summary>The library's row of a file (a playlist line's, the quality check's), null when the library hasn't it.</summary>
+    public TrackItem? TrackOf(string? path) => path is not null ? trackItems.GetValueOrDefault(path) : null;
+
+    /// <summary>The album <paramref name="path"/> is on, null when the library hasn't it.</summary>
+    public AlbumItem? AlbumOfPath(string? path) =>
+        path is not null && index.AlbumOfPath.TryGetValue(path, out string? id) ? albumItems.GetValueOrDefault(id) : null;
+
+    /// <summary>The album of the library with this artist and title (a line of a playlist whose file isn't there, a service's track), null when there is none.</summary>
+    public AlbumItem? AlbumNamed(string? artist, string? title) =>
+        artist is { Length: > 0 } && title is { Length: > 0 } ? albumItems.GetValueOrDefault(FakeLibrary.AlbumId(artist, title)) : null;
+
+    /// <summary>The library was fetched anew (a scan, a folder): what names files by it looks again.</summary>
+    public event Action? Rebuilt;
 
     partial void OnViewChanged(LibView value)
     {
@@ -402,6 +431,7 @@ public sealed partial class LibraryStore : ObservableObject
                     s.TrackFormat(t), s.TrackBadge(t), Format.Clock(t.Duration))
                 {
                     IsFavorite = known.FavTracks.Contains(t.Path),
+                    Rating = known.Rating(t.Path),
                     Dr = dr.TryGetValue(t.Path, out double d) ? s.DrFigure(new Dynamics { Dr = d }) : "",
                 };
                 madeTracks.TryAdd(t.Path, item);
@@ -427,6 +457,7 @@ public sealed partial class LibraryStore : ObservableObject
             player.RememberTracks(tracks.Where(t => index.CueTitles.ContainsKey(t.Path)).Select(t => (t.Path, t.Title, (string?)t.ArtistOf, t.Duration)));
         }
         Loaded = true;
+        Rebuilt?.Invoke();
         // (After a scan the album open may have a new place in the list, or be gone.)
         OpenAlbum = OpenAlbum is { } open && albumItems.TryGetValue(open.Id, out var again) ? again : null;
         RefreshAlbumPage();
@@ -597,6 +628,7 @@ public sealed partial class LibraryStore : ObservableObject
         foreach (var item in trackItems.Values)
         {
             item.IsFavorite = marks.FavTracks.Contains(item.Path);
+            item.Rating = marks.Rating(item.Path);
         }
         AlbumFavorite = OpenAlbum is { } open && marks.FavAlbums.Contains(open.Id);
         if (FavOnly || TrackSort is TrackSort.Fav or TrackSort.Rating)

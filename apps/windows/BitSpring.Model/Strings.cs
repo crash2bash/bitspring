@@ -63,18 +63,46 @@ public sealed class Dictionaries(string folder)
 public sealed class Strings
 {
     /// <summary>
-    /// Strings only the native apps have, until they join the shared dictionaries. A key found in
-    /// a dictionary wins over this table, so moving a string there needs no change here beyond
-    /// deleting its line.
+    /// Strings only the native apps have, until they join the shared dictionaries: by key, then by
+    /// language code (English, "en", always there; a language missing falls back to it). A key
+    /// found in a dictionary wins over this table, so moving a string there needs no change here
+    /// beyond deleting its lines.
     /// </summary>
-    private static readonly Dictionary<string, string> NativeStrings = new()
+    private static readonly Dictionary<string, Dictionary<string, string>> NativeStrings = new()
     {
         // How the signal card's header names the way to the DAC on Windows ("FiiO Q7, WASAPI
         // exclusive"): the web UI names the connection there (USB), the design the audio API's mode.
-        ["native.wasapiExclusive"] = "WASAPI exclusive",
-        ["native.wasapiShared"] = "WASAPI shared",
-        // The name of a "…" key that opens a menu of more actions (the album page's), as the Apple app has it.
-        ["native.more"] = "More",
+        ["native.wasapiExclusive"] = new() { ["en"] = "WASAPI exclusive" },
+        ["native.wasapiShared"] = new() { ["en"] = "WASAPI shared" },
+        // The name of a "…" key that opens a menu of more actions (the album page's, a
+        // playlist's), as the Apple app has it: read out by a screen reader, shown as its tip.
+        ["native.more"] = new()
+        {
+            ["en"] = "More",
+            ["de"] = "Mehr",
+            ["fr"] = "Plus",
+            ["es"] = "Más",
+            ["it"] = "Altro",
+            ["pt-br"] = "Mais",
+            ["nl"] = "Meer",
+            ["sv"] = "Mer",
+            ["da"] = "Mere",
+            ["nb"] = "Mer",
+            ["fi"] = "Lisää",
+            ["pl"] = "Więcej",
+            ["cs"] = "Další",
+            ["hu"] = "Továbbiak",
+            ["ro"] = "Mai multe",
+            ["el"] = "Περισσότερα",
+            ["tr"] = "Daha fazla",
+            ["uk"] = "Більше",
+            ["ru"] = "Ещё",
+            ["ar"] = "المزيد",
+            ["zh-hans"] = "更多",
+            ["zh-hant"] = "更多",
+            ["ja"] = "その他",
+            ["ko"] = "더보기",
+        },
     };
 
     private readonly IReadOnlyDictionary<string, Dictionaries.Entry> dict;
@@ -101,8 +129,14 @@ public sealed class Strings
 
     private Dictionaries.Entry? Lookup(string key) =>
         dict.GetValueOrDefault(key)
+        ?? Native(key, Locale.Code)
         ?? english.GetValueOrDefault(key)
-        ?? (NativeStrings.TryGetValue(key, out string? native) ? new Dictionaries.Entry(native, null) : null);
+        ?? Native(key, UiLocale.English.Code);
+
+    private static Dictionaries.Entry? Native(string key, string code) =>
+        NativeStrings.TryGetValue(key, out var byCode) && byCode.TryGetValue(code, out string? text)
+            ? new Dictionaries.Entry(text, null)
+            : null;
 
     /// <summary>Translates <paramref name="key"/>, filling {placeholders}. Numbers go in as given: format them with <see cref="Num(double, int)"/>.</summary>
     public string T(string key, params ReadOnlySpan<(string Name, string? Value)> values)

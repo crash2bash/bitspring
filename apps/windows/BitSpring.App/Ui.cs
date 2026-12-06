@@ -23,30 +23,17 @@ public static class Ui
     public static Visibility ShownIf(string? text) => string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
 
     /// <summary>A title-bar key's second word: there while the title bar has room for it.</summary>
-    public static Visibility ShownIfRoomy(string? text, bool compact) => compact ? Visibility.Collapsed : ShownIf(text);
+    public static Visibility ShownIfRoomy(string text, bool compact) => compact ? Visibility.Collapsed : ShownIf(text);
+
+    public static Visibility WhenRoomy(bool has, bool compact) => Shown(has && !compact);
 
     public static Visibility ShownIfAny(int count) => count > 0 ? Visibility.Visible : Visibility.Collapsed;
-
-    /// <summary>A track is on show (loaded: playing, paused, or finished and kept; or waiting to resume).</summary>
-    public static bool IsSet(NowPlaying? shown) => shown is not null;
-
-    /// <summary>The seek bar moves a track with a length (waiting to resume, the place).</summary>
-    public static bool CanSeek(NowPlaying? shown, double duration) => shown is not null && duration > 0;
-
-    /// <summary>The previous key: a track on show, and not while the output's left/right check plays.</summary>
-    public static bool CanPrev(NowPlaying? shown, bool testing) => shown is not null && !testing;
 
     /// <summary>The next key: something after, and not while the left/right check plays.</summary>
     public static bool CanNextKey(bool canNext, bool testing) => canNext && !testing;
 
-    /// <summary>The seek bar, kept still while the left/right check plays.</summary>
-    public static bool CanSeekNow(NowPlaying? shown, double duration, bool testing) => CanSeek(shown, duration) && !testing;
-
     /// <summary>Shuffle and repeat wait while the left/right check plays.</summary>
     public static bool NotTesting(bool testing) => !testing;
-
-    /// <summary>The play key: not while a track is being started, and only with something to play.</summary>
-    public static bool CanPlay(bool loading, NowPlaying? shown, int queued) => !loading && (shown is not null || queued > 0);
 
     public static bool IsRepeating(RepeatMode mode) => mode != RepeatMode.Off;
 
@@ -57,7 +44,7 @@ public static class Ui
     public static double RepeatDot(RepeatMode mode) => Opaque(IsRepeating(mode));
 
     /// <summary>Nothing on show: the way in (the hint, the keys that add music).</summary>
-    public static Visibility WhenIdle(NowPlaying? shown) => Shown(shown is null);
+    public static Visibility WhenIdle(bool shown) => Shown(!shown);
 
     public static Visibility WhenNone(int count) => Shown(count == 0);
 
@@ -77,7 +64,7 @@ public static class Ui
     public static Brush RowNumber(bool current) => Resource(current ? "LiveBrush" : "MistDimBrush");
 
     /// <summary>The title with nothing playing is quiet: mist.</summary>
-    public static Brush TitleBrush(NowPlaying? shown) => Resource(shown is null ? "MistBrush" : "PorcelainBrush");
+    public static Brush TitleBrush(bool shown) => Resource(shown ? "PorcelainBrush" : "MistBrush");
 
     /// <summary>A key that is on (shuffle, repeat): the state's colour; off, mist.</summary>
     public static Brush KeyBrush(bool on) => Resource(on ? "LiveBrush" : "MistBrush");
@@ -107,9 +94,6 @@ public static class Ui
     /// <summary>"Shuffle (S)"-style hints: the key's name and its shortcut.</summary>
     public static string WithKey(string label, string key) => $"{label} ({key})";
 
-    /// <summary>The headphone hint's words: "There are ready-made correction profiles for WH-1000XM5."</summary>
-    public static string EqHintText(Strings s, string? model) => model is null ? "" : s.T("eqHint.text", ("model", model));
-
     /// <summary>A key's name with its shortcut: "Undo (Ctrl+Z)".</summary>
     public static string KeyHint(Strings s, string key, string keys) => WithKey(s.T(key), keys);
 
@@ -119,30 +103,13 @@ public static class Ui
 
     public static string NextHint(Strings s) => WithKey(s.T("common.next"), "Ctrl+→");
 
-    /// <summary>The cover's name for a screen reader: "Cover of Strings in Winter".</summary>
-    public static string CoverLabel(Strings s, NowPlaying? shown) =>
-        shown is null ? "" : s.T("common.cover", ("album", shown.Album ?? shown.Title));
-
-    /// <summary>With nothing playing, what the web UI says under the title: how to start, and the promise.</summary>
-    public static string IdleHint(Strings s, NowPlaying? shown) => shown is null ? s.Sentences(s.T("np.hint"), s.T("np.promise")) : "";
-
     // MARK: The panels and the settings
-
-    /// <summary><paramref name="text"/>, or the words of <paramref name="key"/> when there is none.</summary>
-    public static string OrText(string? text, Strings s, string key) => string.IsNullOrEmpty(text) ? s.T(key) : text;
 
     /// <summary>The equalizer row's name for a screen reader: "Equalizer, off".</summary>
     public static string EqRowName(Strings s, string state) => s.List(s.T("enh.eq"), state);
 
-    /// <summary>A key's words, then a sentence that may be there (a failure's).</summary>
-    public static string Sentences(Strings s, string key, string? more) => s.Sentences(s.T(key), more);
-
     /// <summary>A whole number as the language writes it.</summary>
     public static string Number(Strings s, int n) => s.Num(n);
-
-    public static double Fraction(double? value) => value ?? 0;
-
-    public static Visibility ShownIfValue(double? value) => Shown(value is not null);
 
     /// <summary>Violet while something processes the signal, brass while it goes untouched: those two only say that.</summary>
     public static Brush SignalBrush(bool processing) => Resource(processing ? "VioletBrush" : "BrassBrush");
@@ -150,25 +117,20 @@ public static class Ui
     // MARK: The output panel
 
     /// <summary>The outputs of this computer, as the panel lists them (the one played on ticked).</summary>
-    public static IReadOnlyList<OutputRow> LocalOutputs(IReadOnlyList<Device> devices, Device? picked, Strings s) =>
+    public static IReadOnlyList<OutputRow> LocalOutputs(IReadOnlyList<Device> devices, string picked, Strings s) =>
         [.. devices.Where(d => !d.Network).Select(d => OutputRow.Of(d, picked, s))];
 
     /// <summary>The network players found (UPnP/DLNA, Chromecast), in a group of their own.</summary>
-    public static IReadOnlyList<OutputRow> NetworkOutputs(IReadOnlyList<Device> devices, Device? picked, Strings s) =>
+    public static IReadOnlyList<OutputRow> NetworkOutputs(IReadOnlyList<Device> devices, string picked, Strings s) =>
         [.. devices.Where(d => d.Network).Select(d => OutputRow.Of(d, picked, s))];
 
     /// <summary>"Looking for Sonos, WiiM, …": while no network player has answered.</summary>
     public static Visibility WhenNoNetworkPlayer(IReadOnlyList<Device> devices) => Shown(!devices.Any(d => d.Network));
 
-    /// <summary>Exclusive access is a choice for this computer's outputs; a network player gets the file's samples over the network.</summary>
-    public static Visibility WhenLocalOutput(Device? picked) => Shown(picked?.Network != true);
-
-    public static Visibility WhenNetworkOutput(Device? picked) => Shown(picked?.Network == true);
-
     // MARK: Opening music
 
-    /// <summary>The track's own keys (lyrics, the heart, its place in the library): with a track on show.</summary>
-    public static Visibility WhenShown(NowPlaying? shown) => Shown(shown is not null);
+    /// <summary>The opposite of a plain yes: shown on no (exclusive access is a choice for this computer's outputs, not a network player's).</summary>
+    public static Visibility Unless(bool on) => Shown(!on);
 
     /// <summary>The lyrics key, only where the track has lyrics (their view comes with stage 7).</summary>
     public static Visibility WhenLyrics(NowPlaying? shown, bool hasLyrics) => Shown(shown is not null && hasLyrics);
@@ -182,7 +144,7 @@ public static class Ui
 /// </summary>
 public sealed record OutputRow(string Uid, string Title, string Detail, Brush Dot, bool Picked)
 {
-    public static OutputRow Of(Device d, Device? picked, Strings s)
+    public static OutputRow Of(Device d, string picked, Strings s)
     {
         string name = s.DeviceLabel(d.Name);
         string? upTo = d.Rates.Count > 0 ? s.T("dev.upTo", ("rate", s.Khz(d.Rates.Max()))) : null;
@@ -195,7 +157,7 @@ public sealed record OutputRow(string Uid, string Title, string Detail, Brush Do
             d.IsDefault ? s.T("dev.default", ("name", name)) : name,
             s.List([.. kind, d.BitPerfectCapable ? null : s.T("dev.noBitPerfect")]),
             new SolidColorBrush(dot),
-            d.Uid == picked?.Uid);
+            d.Uid == picked);
     }
 
     public Visibility Tick => Ui.Shown(Picked);

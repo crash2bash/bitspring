@@ -25,7 +25,13 @@ public sealed partial class PlayerStore
     /// search the profiles for. Null: nothing to offer.
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EqHintLine), nameof(HasEqHint))]
     public partial string? EqHint { get; private set; }
+
+    /// <summary>The hint's words ("Found a profile for …?"); "" with none.</summary>
+    public string EqHintLine => EqHint is { } model ? Strings.T("eqHint.text", ("model", model)) : "";
+
+    public bool HasEqHint => EqHint is not null;
 
     /// <summary>
     /// What the web page does once the outputs are known: an earlier version's EQ goes to the

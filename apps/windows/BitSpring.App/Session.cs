@@ -39,6 +39,10 @@ public sealed class Session
         Output = new OutputPanel(store, ui);
         Eq = new EqStore(api, store, ui);
         Settings = new SettingsStore(store, api, settings, dictionaries, UiLocale.SystemTags(), Version);
+        Streaming = new StreamingStore(api, store, settings, ui);
+        Playlists = new PlaylistStore(api, store, Library, Streaming, ui);
+        Lyrics = new LyricsStore(api, store, Settings, settings);
+        Abx = new AbxStore(api, store, ui);
         Meters = new LevelMeters(api);
         this.settings = settings;
         Options = options;
@@ -56,6 +60,9 @@ public sealed class Session
 
     /// <summary>The real core, when the app runs on it: shut down when the app closes.</summary>
     public RustBackend? Rust { get; }
+
+    /// <summary>The app is closing (<see cref="Shutdown"/> began): nothing more is asked of the core, nothing plays again.</summary>
+    public bool ShuttingDown { get; private set; }
 
     public PlayerStore Store { get; }
 
@@ -75,6 +82,29 @@ public sealed class Session
 
     /// <summary>The settings page's model.</summary>
     public SettingsStore Settings { get; }
+
+    /// <summary>Qobuz and TIDAL: the accounts, what is looked at, the album open.</summary>
+    public StreamingStore Streaming { get; }
+
+    /// <summary>The playlists: the list, the one open, the picker that adds to them from anywhere.</summary>
+    public PlaylistStore Playlists { get; }
+
+    /// <summary>The lyrics on the Now Playing screen.</summary>
+    public LyricsStore Lyrics { get; }
+
+    /// <summary>The blind test while one is open.</summary>
+    public AbxStore Abx { get; }
+
+    /// <summary>A blind test was asked for (the Enhancers, the quality dialog): the window opens its dialog.</summary>
+    public event Action<AbxRequest>? AbxAsked;
+
+    /// <summary>Opens a blind test of <paramref name="request"/> (one at a time).</summary>
+    public void AskAbx(AbxRequest request) => AbxAsked?.Invoke(request);
+
+    /// <summary>The streaming section was asked for (an album of a service, the playlists' "Find missing").</summary>
+    public event Action? ShowStreaming;
+
+    public void OpenStreaming() => ShowStreaming?.Invoke();
 
     public StartOptions Options { get; }
 
@@ -118,9 +148,10 @@ public sealed class Session
                 var headphones = new DspEntry { Name = "WH-1000XM5", Settings = DspSettings.Defaults };
                 byDevice[FakeBackend.Headphones] = System.Text.Json.JsonSerializer.SerializeToNode(headphones, ModelJson.Default.DspEntry);
             }
-            if (options.Scene != FakeScene.Empty && (options.Section == 2 || options.OpenHeadphones is not null))
+            if (options.Scene != FakeScene.Empty && (options.StartSection == 3 || options.OpenAbx))
             {
-                // The equalizer as its mock shows it: "Living room" plays on the Q7.
+                // The equalizer as its mock shows it: "Living room" plays on the Q7 (the blind
+                // test's mock has it on too: what is tested).
                 fake.PlayEqOnQ7();
             }
             var settings = new UiSettings(values);
@@ -157,6 +188,44 @@ public sealed class Session
         // (The library's first look, its albums indexed off the UI thread: the Now Playing
         // screen's "open the album" needs it too.)
         await Library.LoadAsync();
+        // (The services' state only: nothing is asked of Qobuz or TIDAL until the section is opened.)
+        await Streaming.LoadAsync();
+        await Playlists.LoadAsync();
+        await DesignStartAsync();
+    }
+
+    /// <summary>
+    /// The stand-in's states for a look at stage 7's screens (<c>--open=lyrics:none</c>,
+    /// <c>abx</c>, …): the track the mock shows, the switch it has; <c>idle</c> the queue
+    /// cleared, as the listener's Clear queue leaves it. Never on the real core.
+    /// </summary>
+    private async Task DesignStartAsync()
+    {
+        if (Rust is not null || Options.Open is not { } open)
+        {
+            return;
+        }
+        if (open == "idle")
+        {
+            Store.ClearQueue();
+        }
+        else if (open.StartsWith("lyrics", StringComparison.Ordinal))
+        {
+            Lyrics.SetOn(true);
+            if (open == "lyrics:none")
+            {
+                await Store.PlayIndexAsync(3);
+            }
+            else if (open == "lyrics:offline")
+            {
+                Settings.SetLyricsOnline(true);
+                await Store.PlayIndexAsync(2);
+            }
+            else if (open == "lyrics:plain")
+            {
+                await Store.PlayIndexAsync(1);
+            }
+        }
     }
 
     /// <summary>The album or artist of what plays, in the Library section (the Now Playing screen's menu, the bar at the foot).</summary>
@@ -229,6 +298,7 @@ public sealed class Session
     /// </summary>
     public void Shutdown()
     {
+        ShuttingDown = true;
         try
         {
             // (The EQ's edits not written yet go without the UI thread, which waits here.)

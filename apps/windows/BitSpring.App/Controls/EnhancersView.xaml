@@ -58,7 +58,7 @@
                     <TextBlock
                         AutomationProperties.HeadingLevel="Level2"
                         Style="{StaticResource HeadingText}"
-                        Text="{x:Bind local:Ui.OrText(Panel.Heading, Store.Strings, 'enh.dialog'), Mode=OneWay}"
+                        Text="{x:Bind Panel.HeadingText, Mode=OneWay}"
                         TextWrapping="WrapWholeWords" />
                     <TextBlock
                         FontSize="13"
@@ -99,7 +99,7 @@
                 Margin="0,7,0,0"
                 Style="{StaticResource HelpText}"
                 Text="{x:Bind Panel.DsdUpsamplingNote, Mode=OneWay}"
-                Visibility="{x:Bind local:Ui.ShownIf(Panel.DsdUpsamplingNote), Mode=OneWay}" />
+                Visibility="{x:Bind Panel.DsdUpsamplingNote, Mode=OneWay, Converter={StaticResource TextShown}}" />
             <StackPanel Margin="0,10,0,0" Visibility="{x:Bind local:Ui.Shown(Panel.ShowsFilter), Mode=OneWay}">
                 <StackPanel
                     x:Name="FilterRadios"
@@ -135,13 +135,23 @@
                     Style="{StaticResource DimHelpText}"
                     Text="{x:Bind Panel.FilterLoad, Mode=OneWay}"
                     Typography.NumeralAlignment="Tabular"
-                    Visibility="{x:Bind local:Ui.ShownIf(Panel.FilterLoad), Mode=OneWay}" />
+                    Visibility="{x:Bind Panel.FilterLoad, Mode=OneWay, Converter={StaticResource TextShown}}" />
                 <TextBlock
                     Margin="0,7,0,0"
                     AutomationProperties.LiveSetting="Polite"
                     Style="{StaticResource NoticeText}"
                     Text="{x:Bind Panel.FilterNotice, Mode=OneWay}"
-                    Visibility="{x:Bind local:Ui.ShownIf(Panel.FilterNotice), Mode=OneWay}" />
+                    Visibility="{x:Bind Panel.FilterNotice, Mode=OneWay, Converter={StaticResource TextShown}}" />
+                <!-- A blind test of the long filter against the standard one (Enhancers.svelte's filterTest). -->
+                <StackPanel x:Name="FilterTestRow" Margin="0,10,0,0" Spacing="3" Visibility="Collapsed">
+                    <Button
+                        x:Name="FilterTestKey"
+                        HorizontalAlignment="Left"
+                        AutomationProperties.HelpText="{x:Bind local:Ui.T(Store.Strings, 'enh.abxFilterHelp'), Mode=OneWay}"
+                        Click="OnFilterTest"
+                        Content="{x:Bind local:Ui.T(Store.Strings, 'enh.abxFilter'), Mode=OneWay}" />
+                    <TextBlock Style="{StaticResource DimHelpText}" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.abxFilterHelp'), Mode=OneWay}" />
+                </StackPanel>
             </StackPanel>
 
             <Rectangle Style="{StaticResource PanelRule}" />
@@ -176,13 +186,13 @@
                 Style="{StaticResource DimHelpText}"
                 Text="{x:Bind Panel.DsdLoad, Mode=OneWay}"
                 Typography.NumeralAlignment="Tabular"
-                Visibility="{x:Bind local:Ui.ShownIf(Panel.DsdLoad), Mode=OneWay}" />
+                Visibility="{x:Bind Panel.DsdLoad, Mode=OneWay, Converter={StaticResource TextShown}}" />
             <TextBlock
                 Margin="0,7,0,0"
                 AutomationProperties.LiveSetting="Polite"
                 Style="{StaticResource NoticeText}"
                 Text="{x:Bind Panel.DsdNotice, Mode=OneWay}"
-                Visibility="{x:Bind local:Ui.ShownIf(Panel.DsdNotice), Mode=OneWay}" />
+                Visibility="{x:Bind Panel.DsdNotice, Mode=OneWay, Converter={StaticResource TextShown}}" />
 
             <Rectangle Style="{StaticResource PanelRule}" />
 
@@ -222,7 +232,7 @@
                         <TextBlock
                             Style="{StaticResource HelpText}"
                             Text="{x:Bind Panel.IrLine, Mode=OneWay}"
-                            Visibility="{x:Bind local:Ui.ShownIf(Panel.IrLine), Mode=OneWay}" />
+                            Visibility="{x:Bind Panel.IrLine, Mode=OneWay, Converter={StaticResource TextShown}}" />
                     </StackPanel>
                     <StackPanel
                         Grid.Column="1"
@@ -267,8 +277,8 @@
                                     Typography.NumeralAlignment="Tabular" />
                                 <ProgressBar
                                     Maximum="1"
-                                    Value="{x:Bind local:Ui.Fraction(Progress)}"
-                                    Visibility="{x:Bind local:Ui.ShownIfValue(Progress)}" />
+                                    Value="{x:Bind Fraction}"
+                                    Visibility="{x:Bind HasProgress}" />
                             </StackPanel>
                             <Button
                                 Grid.Column="1"
@@ -281,7 +291,7 @@
                                 Foreground="{StaticResource PorcelainBrush}"
                                 Style="{StaticResource SubtleButtonStyle}"
                                 Tag="{x:Bind}"
-                                Visibility="{x:Bind local:Ui.ShownIf(ActionText)}" />
+                                Visibility="{x:Bind ActionText, Converter={StaticResource TextShown}}" />
                         </Grid>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
@@ -295,7 +305,7 @@
                 BorderThickness="1"
                 CornerRadius="4"
                 Spacing="10"
-                Visibility="{x:Bind local:Ui.ShownIf(Panel.TagsQuestion), Mode=OneWay}">
+                Visibility="{x:Bind Panel.TagsQuestion, Mode=OneWay, Converter={StaticResource TextShown}}">
                 <TextBlock Style="{StaticResource NoticeText}" Text="{x:Bind Panel.TagsQuestion, Mode=OneWay}" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Button
@@ -379,6 +389,17 @@
                 Margin="0,8,0,0"
                 Style="{StaticResource DimHelpText}"
                 Text="{x:Bind local:Ui.T(Store.Strings, 'enh.losslessNote'), Mode=OneWay}" />
+
+            <!-- "Blind test: do I hear it?" where processing that reshapes the sound is on (Enhancers.svelte's blindTest). -->
+            <StackPanel x:Name="ProcessingTestRow" Margin="0,12,0,0" Spacing="3" Visibility="Collapsed">
+                <Button
+                    x:Name="ProcessingTestKey"
+                    HorizontalAlignment="Left"
+                    AutomationProperties.HelpText="{x:Bind local:Ui.T(Store.Strings, 'enh.abxHelp'), Mode=OneWay}"
+                    Click="OnProcessingTest"
+                    Content="{x:Bind local:Ui.T(Store.Strings, 'enh.abx'), Mode=OneWay}" />
+                <TextBlock Style="{StaticResource DimHelpText}" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.abxHelp'), Mode=OneWay}" />
+            </StackPanel>
 
             <Rectangle Style="{StaticResource PanelRule}" />
 

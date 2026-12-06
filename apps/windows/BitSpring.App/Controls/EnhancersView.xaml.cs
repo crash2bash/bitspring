@@ -41,9 +41,14 @@ public sealed partial class EnhancersView : UserControl
         Loaded += (_, _) =>
         {
             Panel.PropertyChanged += OnPanelChanged;
+            Store.PropertyChanged += OnStoreChanged;
             Sync();
         };
-        Unloaded += (_, _) => Panel.PropertyChanged -= OnPanelChanged;
+        Unloaded += (_, _) =>
+        {
+            Panel.PropertyChanged -= OnPanelChanged;
+            Store.PropertyChanged -= OnStoreChanged;
+        };
     }
 
     public PlayerStore Store => session.Store;
@@ -67,6 +72,35 @@ public sealed partial class EnhancersView : UserControl
 
     private void OnPanelChanged(object? sender, PropertyChangedEventArgs e) => Sync();
 
+    private void OnStoreChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PlayerStore.Shown) or nameof(PlayerStore.Dsp) or nameof(PlayerStore.EqName))
+        {
+            SyncTests();
+        }
+    }
+
+    /// <summary>The blind tests on offer: the long filter's (it plays this track) and the processing's (some is on).</summary>
+    private void SyncTests()
+    {
+        var shown = Store.Shown;
+        FilterTestRow.Visibility = Ui.Shown(Abx.CanTestFilter(shown?.Path, shown?.Signal));
+        ProcessingTestRow.Visibility = Ui.Shown(Abx.CanTestProcessing(shown?.Path, Store.EqName, Store.Dsp));
+    }
+
+    private void OnFilterTest(object sender, RoutedEventArgs e) => AskTest(AbxKind.Filters);
+
+    private void OnProcessingTest(object sender, RoutedEventArgs e) => AskTest(AbxKind.Processing);
+
+    /// <summary>The test of <paramref name="kind"/> on the track on show (the window closes the panel for it).</summary>
+    private void AskTest(AbxKind kind)
+    {
+        if (Store.Shown is { } shown && Abx.IsFile(shown.Path))
+        {
+            session.AskAbx(new AbxRequest(kind, shown.Path, shown.Title));
+        }
+    }
+
     private void Sync()
     {
         syncing = true;
@@ -78,6 +112,7 @@ public sealed partial class EnhancersView : UserControl
             }
             SyncRadios(FilterRadios, filters, Panel.Filters, Panel.FilterIndex, "enh-filter", i => Panel.PickFilter(i));
             SyncRadios(ModulatorRadios, modulators, Panel.Modulators, Panel.ModulatorIndex, "enh-modulator", i => Panel.PickModulator(i));
+            SyncTests();
         }
         finally
         {

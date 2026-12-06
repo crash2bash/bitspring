@@ -35,6 +35,10 @@ public sealed partial class EnhancersPanel : ObservableObject
     [ObservableProperty]
     public partial string? Heading { get; private set; }
 
+    /// <summary>The panel's title: <see cref="Heading"/>, else "Enhancers".</summary>
+    [ObservableProperty]
+    public partial string HeadingText { get; private set; } = "";
+
     /// <summary>The other outputs with settings of their own, to copy from (none: no "Copy from…").</summary>
     [ObservableProperty]
     public partial IReadOnlyList<DspSource> Others { get; private set; } = [];
@@ -187,6 +191,7 @@ public sealed partial class EnhancersPanel : ObservableObject
         // What plays, unless it is the channel check (no track: its signal says nothing of the processing).
         var signal = player.Testing ? null : player.Now?.Signal;
         Heading = player.DspDeviceName is { } name ? s.T("enh.forDevice", ("device", s.DeviceLabel(name))) : null;
+        HeadingText = string.IsNullOrEmpty(Heading) ? s.T("enh.dialog") : Heading;
         var others = player.DspOthers;
         if (!others.SequenceEqual(Others))
         {

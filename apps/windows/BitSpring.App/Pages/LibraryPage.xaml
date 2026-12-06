@@ -222,12 +222,23 @@
                 Background="{x:Bind local:LibraryUi.RowFill(IsCurrent), Mode=OneWay}"
                 ColumnSpacing="10"
                 CornerRadius="4">
+                <Grid.ContextFlyout>
+                    <MenuFlyout>
+                        <MenuFlyoutItem Click="OnAlbumRowPlay" Tag="{x:Bind}" Text="{x:Bind local:LibraryUi.Word('common.play')}" />
+                        <MenuFlyoutItem Click="OnRowAddToPlaylist" Tag="{x:Bind}" Text="{x:Bind local:LibraryUi.Word('pl.add')}">
+                            <MenuFlyoutItem.Icon>
+                                <FontIcon Glyph="&#xE710;" />
+                            </MenuFlyoutItem.Icon>
+                        </MenuFlyoutItem>
+                    </MenuFlyout>
+                </Grid.ContextFlyout>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="28" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="80" />
                     <ColumnDefinition Width="44" />
                     <ColumnDefinition Width="52" />
+                    <ColumnDefinition Width="{x:Bind local:MoreUi.RatingsColumn()}" />
                     <ColumnDefinition Width="30" />
                 </Grid.ColumnDefinitions>
                 <Rectangle
@@ -243,18 +254,55 @@
                     Foreground="{x:Bind local:Ui.RowNumber(IsCurrent), Mode=OneWay}"
                     Style="{StaticResource CellText}"
                     Text="{x:Bind Number}" />
-                <TextBlock
+                <StackPanel
                     Grid.Column="1"
                     VerticalAlignment="Center"
-                    FontSize="14.5"
-                    Foreground="{x:Bind local:Ui.RowTitle(IsCurrent), Mode=OneWay}"
-                    Style="{StaticResource BodyText}"
-                    Text="{x:Bind Title}" />
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        FontSize="14.5"
+                        Foreground="{x:Bind local:Ui.RowTitle(IsCurrent), Mode=OneWay}"
+                        Style="{StaticResource BodyText}"
+                        Text="{x:Bind Title}"
+                        TextTrimming="CharacterEllipsis" />
+                    <!-- The quality check's verdict: a key that opens its report. -->
+                    <Button
+                        MinHeight="0"
+                        Padding="6,1,6,2"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="{x:Bind QualityLabel, Mode=OneWay}"
+                        Background="{x:Bind local:MoreUi.BadgeFill(QualityTone), Mode=OneWay}"
+                        BorderThickness="0"
+                        Click="OnQualityBadge"
+                        CornerRadius="4"
+                        FontSize="12"
+                        Foreground="{x:Bind local:MoreUi.BadgeBrush(QualityTone), Mode=OneWay}"
+                        Tag="{x:Bind}"
+                        ToolTipService.ToolTip="{x:Bind QualityLabel, Mode=OneWay}"
+                        Visibility="{x:Bind local:MoreUi.WhenBadge(QualityTone), Mode=OneWay}">
+                        <Grid>
+                            <TextBlock Text="{x:Bind local:MoreUi.BadgeText(QualityTone, QualityLabel), Mode=OneWay}" />
+                            <FontIcon
+                                FontSize="11"
+                                Glyph="&#xE73E;"
+                                Style="{StaticResource GlyphIcon}"
+                                Visibility="{x:Bind local:MoreUi.BadgeTick(QualityTone), Mode=OneWay}" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
                 <TextBlock Grid.Column="2" Style="{StaticResource CellText}" Text="{x:Bind Badge}" />
                 <TextBlock Grid.Column="3" Style="{StaticResource CellText}" Text="{x:Bind Dr, Mode=OneWay}" />
                 <TextBlock Grid.Column="4" Style="{StaticResource CellText}" Text="{x:Bind Time}" />
-                <Button
+                <controls:StarsView
                     Grid.Column="5"
+                    VerticalAlignment="Center"
+                    Path="{x:Bind Path}"
+                    Title="{x:Bind Title}"
+                    Value="{x:Bind Rating, Mode=OneWay}"
+                    Visibility="{x:Bind local:MoreUi.RatingsShown(Markable)}" />
+                <Button
+                    Grid.Column="6"
                     Width="30"
                     Height="30"
                     AutomationProperties.Name="{x:Bind local:LibraryUi.HeartName(IsFavorite), Mode=OneWay}"
@@ -363,7 +411,7 @@
                         Foreground="{StaticResource MistBrush}"
                         Glyph="&#xE8B7;"
                         Style="{StaticResource GlyphIcon}" />
-                    <controls:CoverView AlbumId="{x:Bind CoverAlbum}" Visibility="{x:Bind local:Ui.ShownIf(CoverAlbum)}" />
+                    <controls:CoverView AlbumId="{x:Bind CoverAlbum}" Visibility="{x:Bind CoverAlbum, Converter={StaticResource TextShown}}" />
                 </Grid>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                     <TextBlock
@@ -593,18 +641,18 @@
                     AutomationProperties.Name="{x:Bind local:Ui.T(Library.Strings, 'lib.foldersDialog'), Mode=OneWay}"
                     Click="OnCounterClick"
                     Style="{StaticResource SubtleButtonStyle}"
-                    ToolTipService.ToolTip="{x:Bind local:LibraryUi.FoldersTip(Library.Strings, Library.Status), Mode=OneWay}">
+                    ToolTipService.ToolTip="{x:Bind Library.FoldersTip, Mode=OneWay}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBlock
                             VerticalAlignment="Center"
                             Style="{StaticResource FigureText}"
-                            Text="{x:Bind local:LibraryUi.CountWords(Library.CountText, Library.ScanText), Mode=OneWay}" />
+                            Text="{x:Bind Library.CountLine, Mode=OneWay}" />
                         <TextBlock
                             VerticalAlignment="Center"
                             Foreground="{StaticResource MistDimBrush}"
                             Style="{StaticResource FigureText}"
                             Text="{x:Bind Library.FoldersText, Mode=OneWay}"
-                            Visibility="{x:Bind local:LibraryUi.WhenNotScanning(Library.ScanText), Mode=OneWay}" />
+                            Visibility="{x:Bind local:Ui.Unless(Library.Scanning), Mode=OneWay}" />
                         <FontIcon
                             FontSize="14"
                             Foreground="{StaticResource MistBrush}"
@@ -752,7 +800,7 @@
                         Content="{x:Bind local:Ui.T(Library.Strings, 'lib.playAll'), Mode=OneWay}"
                         FontFamily="{StaticResource BarlowMedium}"
                         FontSize="13.5"
-                        IsEnabled="{x:Bind local:LibraryUi.Has(Library.Folder), Mode=OneWay}" />
+                        IsEnabled="{x:Bind Library.Folder, Mode=OneWay, Converter={StaticResource IsSet}}" />
                     <Button
                         Grid.Column="4"
                         Height="32"
@@ -760,7 +808,7 @@
                         Content="{x:Bind local:Ui.T(Library.Strings, 'common.shuffle'), Mode=OneWay}"
                         FontFamily="{StaticResource BarlowMedium}"
                         FontSize="13.5"
-                        IsEnabled="{x:Bind local:LibraryUi.Has(Library.Folder), Mode=OneWay}" />
+                        IsEnabled="{x:Bind Library.Folder, Mode=OneWay, Converter={StaticResource IsSet}}" />
                 </Grid>
                 <ListView
                     x:Name="FolderList"
@@ -779,45 +827,8 @@
                 </ListView>
             </Grid>
 
-            <!-- Playlists: their place, until stage 7. -->
-            <StackPanel
-                x:Name="PlaylistsPane"
-                MaxWidth="440"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center">
-                <Grid
-                    Width="72"
-                    Height="72"
-                    HorizontalAlignment="Center"
-                    Background="{StaticResource CardFillBrush}"
-                    BorderBrush="{StaticResource CardEdgeBrush}"
-                    BorderThickness="1"
-                    CornerRadius="36">
-                    <FontIcon
-                        FontSize="28"
-                        Foreground="{StaticResource MistBrush}"
-                        Glyph="&#xE8FD;"
-                        Style="{StaticResource GlyphIcon}" />
-                </Grid>
-                <TextBlock
-                    Margin="0,22,0,0"
-                    HorizontalAlignment="Center"
-                    FontFamily="{StaticResource CondensedSemiBold}"
-                    FontSize="24"
-                    Foreground="{StaticResource PorcelainBrush}"
-                    Text="{x:Bind local:Ui.T(Library.Strings, 'pl.noneTitle'), Mode=OneWay}"
-                    TextAlignment="Center"
-                    TextWrapping="WrapWholeWords" />
-                <TextBlock
-                    Margin="0,8,0,0"
-                    HorizontalAlignment="Center"
-                    FontSize="14.5"
-                    Foreground="{StaticResource MistBrush}"
-                    LineHeight="21"
-                    Text="{x:Bind local:Ui.T(Library.Strings, 'pl.noneText'), Mode=OneWay}"
-                    TextAlignment="Center"
-                    TextWrapping="WrapWholeWords" />
-            </StackPanel>
+            <!-- Playlists: the list and the playlist open (Controls/PlaylistsView). -->
+            <controls:PlaylistsView x:Name="PlaylistsPane" />
 
             <!-- What a list says when it shows nothing. -->
             <TextBlock
@@ -924,9 +935,9 @@
                                 RadiusY="8" />
                         </Grid>
                         <Grid
-                            AutomationProperties.Name="{x:Bind local:LibraryUi.CoverName(Library.Strings, Library.OpenAlbum), Mode=OneWay}"
+                            AutomationProperties.Name="{x:Bind Library.OpenCoverName, Mode=OneWay}"
                             CornerRadius="8">
-                            <controls:CoverView AlbumId="{x:Bind local:LibraryUi.IdOf(Library.OpenAlbum), Mode=OneWay}" />
+                            <controls:CoverView AlbumId="{x:Bind Library.OpenId, Mode=OneWay}" />
                             <Border
                                 BorderBrush="{StaticResource CoverEdgeBrush}"
                                 BorderThickness="1"
@@ -991,7 +1002,7 @@
                         <TextBlock
                             AutomationProperties.HeadingLevel="Level1"
                             Style="{StaticResource TrackTitleText}"
-                            Text="{x:Bind local:LibraryUi.TitleOf(Library.OpenAlbum), Mode=OneWay}" />
+                            Text="{x:Bind Library.OpenTitle, Mode=OneWay}" />
                         <Button
                             Grid.Column="1"
                             Width="36"
@@ -1011,7 +1022,7 @@
                         Margin="-4,2,0,0"
                         Padding="4,1"
                         Click="OnAlbumArtist"
-                        Content="{x:Bind local:LibraryUi.ArtistOf(Library.OpenAlbum), Mode=OneWay}"
+                        Content="{x:Bind Library.OpenArtist, Mode=OneWay}"
                         FontSize="16"
                         Foreground="{StaticResource PorcelainBrush}" />
                     <TextBlock
@@ -1024,17 +1035,50 @@
                         <Run
                             x:Name="AlbumFormatRun"
                             FontFamily="{StaticResource BarlowMedium}"
-                            Foreground="{x:Bind local:LibraryUi.FormatBrush(Library.OpenAlbum), Mode=OneWay}"
+                            Foreground="{x:Bind local:LibraryUi.FormatBrush(Library.OpenHiRes), Mode=OneWay}"
                             Text="{x:Bind Library.AlbumFormat, Mode=OneWay}" />
                     </TextBlock>
-                    <TextBlock
-                        Grid.Row="3"
-                        Margin="0,6,0,0"
-                        FontSize="13"
-                        Foreground="{StaticResource MistDimBrush}"
-                        Style="{StaticResource FigureText}"
-                        Text="{x:Bind Library.AlbumDynamics, Mode=OneWay}"
-                        Visibility="{x:Bind local:Ui.ShownIf(Library.AlbumDynamics), Mode=OneWay}" />
+                    <StackPanel Grid.Row="3" Margin="0,6,0,0" Spacing="4">
+                        <TextBlock
+                            FontSize="13"
+                            Foreground="{StaticResource MistDimBrush}"
+                            Style="{StaticResource FigureText}"
+                            Text="{x:Bind Library.AlbumDynamics, Mode=OneWay}"
+                            ToolTipService.ToolTip="{x:Bind local:Ui.T(Library.Strings, 'dyn.help'), Mode=OneWay}"
+                            Visibility="{x:Bind Library.AlbumDynamics, Mode=OneWay, Converter={StaticResource TextShown}}" />
+                        <!-- The quality check: the verdicts once checked ("Quality: Upsampled (1), Looks genuine (4)"), its key until the album is checked whole. -->
+                        <TextBlock
+                            FontSize="13"
+                            Foreground="{StaticResource MistDimBrush}"
+                            Style="{StaticResource FigureText}"
+                            Text="{x:Bind Library.QualityLine, Mode=OneWay}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind Library.HasQualityText, Mode=OneWay}" />
+                        <TextBlock
+                            FontSize="13"
+                            Foreground="{StaticResource AlarmBrush}"
+                            Text="{x:Bind Library.QualityError, Mode=OneWay}"
+                            TextWrapping="WrapWholeWords"
+                            Visibility="{x:Bind Library.QualityError, Mode=OneWay, Converter={StaticResource TextShown}}" />
+                        <StackPanel Margin="-8,0,0,0" Orientation="Horizontal" Spacing="4">
+                            <HyperlinkButton
+                                x:Name="CheckQualityKey"
+                                Padding="8,2"
+                                Click="OnCheckQuality"
+                                Content="{x:Bind Library.CheckLabel, Mode=OneWay}"
+                                FontSize="13"
+                                Foreground="{StaticResource PorcelainBrush}"
+                                IsEnabled="{x:Bind local:MoreUi.Not(Library.CheckingQuality), Mode=OneWay}"
+                                Visibility="{x:Bind Library.CanCheckQuality, Mode=OneWay}" />
+                            <HyperlinkButton
+                                x:Name="AlbumAddKey"
+                                Padding="8,2"
+                                Click="OnAlbumAddToPlaylist"
+                                Content="{x:Bind local:Ui.T(Library.Strings, 'pl.add'), Mode=OneWay}"
+                                FontSize="13"
+                                Foreground="{StaticResource PorcelainBrush}" />
+                        </StackPanel>
+                    </StackPanel>
                     <Grid
                         Grid.Row="4"
                         Height="30"
@@ -1049,6 +1093,7 @@
                             <ColumnDefinition Width="80" />
                             <ColumnDefinition Width="44" />
                             <ColumnDefinition Width="52" />
+                            <ColumnDefinition Width="{x:Bind local:MoreUi.RatingsColumn()}" />
                             <ColumnDefinition Width="30" />
                         </Grid.ColumnDefinitions>
                         <TextBlock

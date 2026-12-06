@@ -105,7 +105,8 @@ public sealed class PlayerStoreTests
         Assert.Equal([false, true, false, false], s.QueueRows.Select(r => r.IsCurrent));
         // The rows stay the same objects: a list bound to them keeps its place.
         Assert.Same(first, s.QueueRows[0]);
-        Assert.False(s.HasLyrics);
+        // (Its tags carry words, untimed: the lyrics' plain state.)
+        Assert.True(s.HasLyrics);
 
         // Within its first 3 seconds, previous goes to the track before.
         await s.PreviousCommand.ExecuteAsync(null);
@@ -245,6 +246,46 @@ public sealed class PlayerStoreTests
         Assert.Equal("", s.QueueSummary);
         Assert.Empty(s.QueueRows);
         Assert.False(s.CanMark);
+    }
+
+    [Fact]
+    public async Task WhatTheScreensBindToFollowsTheTrackGoing()
+    {
+        // (The screens bind to these plain values, never through a function of Shown: a compiled
+        // binding doesn't pass a value gone back to null on to its function.)
+        var s = (await Player.Loaded(FakeScene.BitPerfect)).Store;
+        Assert.True(s.HasShown);
+        Assert.True(s.HasArtist);
+        Assert.True(s.HasAlbumLine);
+        Assert.True(s.CanPrevNow);
+        Assert.True(s.CanSeek);
+        Assert.True(s.CanPlayNow);
+        Assert.Equal("", s.IdleHint);
+        Assert.Equal("Cover of Strings in Winter", s.CoverLabel);
+        Assert.Equal("I. Allegro", s.ShownTitle);
+        Assert.NotEqual("", s.ShownPath);
+        Assert.True(s.HasOutputRate);
+        Assert.False(s.IsNetworkOutput);
+        Assert.NotEqual("", s.DeviceUid);
+        var said = new List<string?>();
+        s.PropertyChanged += (_, e) => said.Add(e.PropertyName);
+
+        s.ClearQueueCommand.Execute(null);
+        Assert.Null(s.Shown);
+        Assert.False(s.HasShown);
+        Assert.False(s.HasArtist);
+        Assert.False(s.HasAlbumLine);
+        Assert.False(s.CanPrevNow);
+        Assert.False(s.CanSeek);
+        Assert.False(s.CanPlayNow);
+        Assert.Equal("Drop an album onto the window or add files. Each track goes to the DAC unchanged.", s.IdleHint);
+        Assert.Equal("", s.CoverLabel);
+        Assert.Equal("", s.ShownTitle);
+        Assert.Equal("", s.ShownPath);
+        foreach (string name in new[] { nameof(PlayerStore.HasShown), nameof(PlayerStore.CanPlayNow), nameof(PlayerStore.IdleHint), nameof(PlayerStore.ShownPath), nameof(PlayerStore.CanPrevNow) })
+        {
+            Assert.Contains(name, said);
+        }
     }
 
     [Fact]

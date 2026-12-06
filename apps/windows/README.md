@@ -85,17 +85,28 @@ and click-through (a layered window at alpha 0) and never to be activated, then 
 activation at the bottom of the windows, so it never takes the focus or comes to the front; it is
 left out of the taskbar and Alt+Tab. It stays on a screen, where it would open (off every screen
 it would get 96 DPI and lay out at the wrong scale), so both snapshot options still draw it as it
-is. Both imply it, so a snapshot never shows up on the screen of whoever is at the machine. `--section=library` (or `equalizer`) starts in that section, `--view=albums|artists|tracks|genres|folders|playlists`
+is. Both imply it, so a snapshot never shows up on the screen of whoever is at the machine. `--section=library` (or `streaming`, `equalizer`) starts in that section, `--view=albums|artists|tracks|genres|folders|playlists`
 in that part of the library. `--open=output` opens the output panel first, `--open=enhancers` the Enhancers panel,
 `--open=settings` the settings page, `--open=folders` the music folders dialog,
 `--open=album:<title>` that album's page, `--open=headphones` the equalizer's headphone
-profiles (`--open=headphones:<search>` with that typed in); `--scroll=end` scrolls the panel or the page to its
+profiles (`--open=headphones:<search>` with that typed in), `--open=playlists` the playlists
+(`--open=playlist:<name>` with that one open, `smart` the smart playlist's rules, `paste` the
+"Paste a list" dialog, `picker` "Add to playlist" from an album's page), `--open=quality:<track>`
+that track's quality check, `--open=abx` the blind test (`abx:result` answered through, on the
+stand-in only), `--open=lyrics` the lyrics in the cover's place (`lyrics:none`, `lyrics:offline`,
+`lyrics:plain`: the other states, on the stand-in), `--open=idle` Now Playing after Clear queue
+(the stand-in's queue cleared), and `--open=streaming` the streaming section
+(`streaming:signin` on the stand-in's signed-out TIDAL); `--scroll=end` scrolls the panel or the page to its
 foot. With `--snapshot-xaml` a panel or dialog is drawn to `<file>-popup1.png` beside the
 window's picture. On the stand-in, `--open=settings` shows the crossfade on (4 s) and the phone
 remote on, `--open=enhancers` an output to copy from, and the equalizer section (or
 `--open=headphones`) "Living room" playing on the FiiO Q7 with its fifth band chosen, as the
 design mocks have them (`--fake=empty`: no preset yet, the equalizer's empty state); the real
-core's phone remote is never switched on by an option.
+core's phone remote is never switched on by an option. The stand-in also has the playlists of
+the mock (one smart, one with two tracks missing, one from TIDAL), synced lyrics for the first
+track, quality reports for the album's tracks, and Qobuz signed in with ten favourite albums
+(TIDAL signed out). A sign-in page, LRCLIB and the services are never reached by an option: the
+sign-in window (WebView2) opens only on the listener's Sign in, on the real core.
 
 ## How the UI uses the model
 

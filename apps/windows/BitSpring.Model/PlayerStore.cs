@@ -149,6 +149,7 @@ public sealed partial class PlayerStore : ObservableObject
 
     /// <summary>The language the store words things in; set it to switch language.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EqHintLine))]
     public partial Strings Strings { get; set; }
 
     /// <summary>The player's state as last polled.</summary>
@@ -211,6 +212,54 @@ public sealed partial class PlayerStore : ObservableObject
     [ObservableProperty]
     public partial NowPlaying? Shown { get; private set; }
 
+    // (What the screens bind to about the track on show, as plain values: a compiled binding never
+    // passes a value gone back to null on to its function, so none is bound through one.)
+
+    /// <summary>A track is on show (<see cref="Shown"/> isn't null).</summary>
+    [ObservableProperty]
+    public partial bool HasShown { get; private set; }
+
+    /// <summary>The track on show's path; "" with nothing.</summary>
+    [ObservableProperty]
+    public partial string ShownPath { get; private set; } = "";
+
+    /// <summary>The track on show's title; "" with nothing (the bar at the foot).</summary>
+    [ObservableProperty]
+    public partial string ShownTitle { get; private set; } = "";
+
+    [ObservableProperty]
+    public partial bool HasArtist { get; private set; }
+
+    [ObservableProperty]
+    public partial bool HasAlbumLine { get; private set; }
+
+    /// <summary>With nothing on show, what the web UI says under the title: how to start, and the promise; "" otherwise.</summary>
+    [ObservableProperty]
+    public partial string IdleHint { get; private set; } = "";
+
+    /// <summary>The cover's name for a screen reader: "Cover of Strings in Winter"; "" with nothing.</summary>
+    [ObservableProperty]
+    public partial string CoverLabel { get; private set; } = "";
+
+    /// <summary>Previous can be pressed: a track on show, no blind test running.</summary>
+    [ObservableProperty]
+    public partial bool CanPrevNow { get; private set; }
+
+    /// <summary>The position can be moved: a track on show with a length, no blind test running.</summary>
+    [ObservableProperty]
+    public partial bool CanSeek { get; private set; }
+
+    /// <summary>Play can be pressed: not loading, and a track on show or a queue.</summary>
+    [ObservableProperty]
+    public partial bool CanPlayNow { get; private set; }
+
+    /// <summary>The output picked is a network player (UPnP, Chromecast).</summary>
+    [ObservableProperty]
+    public partial bool IsNetworkOutput { get; private set; }
+
+    [ObservableProperty]
+    public partial bool HasOutputRate { get; private set; }
+
     /// <summary>Bit-perfect, processed, or nothing playing: the colour of the play key, the current row, the output's dot.</summary>
     [ObservableProperty]
     public partial SignalState SignalState { get; private set; }
@@ -266,7 +315,11 @@ public sealed partial class PlayerStore : ObservableObject
 
     /// <summary>The output played on, else the one picked, else the system's default.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DeviceUid))]
     public partial Device? Device { get; private set; }
+
+    /// <summary>The uid of <see cref="Device"/>; "" with none (for the bindings).</summary>
+    public string DeviceUid => Device?.Uid ?? "";
 
     /// <summary>The name of the output: the one playing, else the one picked.</summary>
     [ObservableProperty]
@@ -353,7 +406,11 @@ public sealed partial class PlayerStore : ObservableObject
     partial void OnDevicesChanged(IReadOnlyList<Device> value) => Refresh();
     partial void OnSelectedChanged(string value) => Refresh();
     partial void OnEqStateChanged(EqState? value) => Refresh();
-    partial void OnLoadingChanged(bool value) => KeepIfChanged();
+    partial void OnLoadingChanged(bool value)
+    {
+        CanPlayNow = !value && (Shown is not null || QueueRows.Count > 0);
+        KeepIfChanged();
+    }
     partial void OnPlayingChanged(bool value) => KeepWhilePlaying(value);
     partial void OnTestingChanged(bool value) => Refresh();
 
@@ -373,13 +430,23 @@ public sealed partial class PlayerStore : ObservableObject
         Playing = Status.HasLiveSignal && !Status.Paused;
         CanNext = q.Index < q.Paths.Count - 1 || (Repeat == RepeatMode.All && q.Paths.Count > 0);
         // (The track waiting to resume can carry the heart too: marks go by the file.)
-        CanMark = MarksStore.Markable(shown?.Path);
+        CanMark = !InBlindTest && MarksStore.Markable(shown?.Path);
         IsFavorite = CanMark && Marks.IsFavorite(shown!.Path);
+        Rating = CanMark ? Marks.RatingOf(shown!.Path) : 0;
         Title = shown?.Title ?? s.T("np.idle");
         Artist = shown?.Artist;
         AlbumLine = shown is null || s.List(shown.Album, shown.Year) is not { Length: > 0 } album ? null : album;
         Cover = shown?.Cover;
         Duration = Status.Active ? Status.Duration : shown?.Duration ?? 0;
+        HasShown = shown is not null;
+        ShownPath = shown?.Path ?? "";
+        ShownTitle = shown?.Title ?? "";
+        HasArtist = !string.IsNullOrEmpty(Artist);
+        HasAlbumLine = !string.IsNullOrEmpty(AlbumLine);
+        IdleHint = shown is null ? s.Sentences(s.T("np.hint"), s.T("np.promise")) : "";
+        CoverLabel = shown is null ? "" : s.T("common.cover", ("album", shown.Album ?? shown.Title));
+        CanPrevNow = shown is not null && !Testing;
+        CanSeek = shown is not null && Duration > 0 && !Testing;
         Position = Math.Clamp((Testing ? null : waiting?.Position) ?? Status.Position, 0, Math.Max(Duration, 0));
         PositionText = shown is null ? "–:––" : Format.Clock(Position);
         DurationText = shown is null ? "–:––" : Format.Clock(Duration);
@@ -390,6 +457,8 @@ public sealed partial class PlayerStore : ObservableObject
         OutputName = DeviceName.Length == 0 ? s.T("dev.choose") : s.DeviceLabel(DeviceName);
         string? nominal = Device is { NominalRate: > 0 } d ? $"{s.Khz(d.NominalRate)} {s.T("unit.khz")}" : null;
         OutputRate = Status.Finished ? null : s.LiveRate(live) ?? nominal;
+        HasOutputRate = !string.IsNullOrEmpty(OutputRate);
+        IsNetworkOutput = Device?.Network == true;
         SignalTag = SignalState == SignalState.None ? ""
             : s.List(s.T(SignalState == SignalState.BitPerfect ? "signal.bitPerfect" : "signal.processing"), s.LiveRate(live));
         OutputDot = SignalState != SignalState.None ? SignalState
@@ -469,6 +538,7 @@ public sealed partial class PlayerStore : ObservableObject
         {
             QueueRows.RemoveAt(QueueRows.Count - 1);
         }
+        CanPlayNow = !Loading && (Shown is not null || QueueRows.Count > 0);
     }
 
     // MARK: Start-up
@@ -1377,6 +1447,13 @@ public sealed partial class PlayerStore : ObservableObject
         if (!visible)
         {
             await CatchUpQuietlyAsync();
+        }
+        // The blind test's sound only pauses, resumes and seeks: a track started from outside
+        // would take the player from it.
+        if (InBlindTest)
+        {
+            await BlindTestRemoteAsync(c);
+            return;
         }
         switch (c.Kind)
         {

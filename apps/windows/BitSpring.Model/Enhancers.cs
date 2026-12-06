@@ -245,4 +245,10 @@ public enum LevellingAction
 }
 
 /// <summary>A line under volume levelling: what stands (and how far a run is, 0 to 1), and what it offers to do, in words.</summary>
-public sealed record LevellingLine(string Text, double? Progress, LevellingAction Action, string? ActionText);
+public sealed record LevellingLine(string Text, double? Progress, LevellingAction Action, string? ActionText)
+{
+    /// <summary>A run is under way (its bar shows), for the UI's bindings, which never pass a null on to a function.</summary>
+    public bool HasProgress => Progress is not null;
+
+    public double Fraction => Progress ?? 0;
+}

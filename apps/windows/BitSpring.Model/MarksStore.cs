@@ -20,6 +20,30 @@ public sealed partial class MarksStore(PlayerApi api, IUiDispatcher ui)
 
     public bool IsFavorite(string path) => tracks.TryGetValue(path, out var mark) && mark.Fav;
 
+    /// <summary>The stars on <paramref name="path"/>, 0 to 5.</summary>
+    public int RatingOf(string path) => tracks.TryGetValue(path, out var mark) ? mark.Rating : 0;
+
+    /// <summary>The stars on <paramref name="path"/> (0: none): shown at once, then the core's word on them.</summary>
+    public Task SetRatingAsync(string path, int rating)
+    {
+        if (!Markable(path))
+        {
+            return Task.CompletedTask;
+        }
+        rating = Math.Clamp(rating, 0, 5);
+        var mark = (tracks.GetValueOrDefault(path) ?? new Mark()) with { Rating = rating };
+        if (mark.Fav || mark.Rating != 0)
+        {
+            tracks[path] = mark;
+        }
+        else
+        {
+            tracks.Remove(path);
+        }
+        Changed?.Invoke();
+        return SettleAsync(api.MarkRatingAsync(path, rating));
+    }
+
     /// <summary>The album (by its library id) carries the listener's heart.</summary>
     public bool IsAlbumFavorite(string id) => albums.ContainsKey(id);
 

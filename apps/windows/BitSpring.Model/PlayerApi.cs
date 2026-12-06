@@ -13,7 +13,7 @@ namespace BitSpring.Model;
 /// PlayerApi.swift has them. Every call completes off the UI thread (the backend's own threads).
 /// A failure is a <see cref="CoreException"/>, an answer that doesn't read as its type included.
 /// </summary>
-public sealed class PlayerApi(IBackend backend)
+public sealed partial class PlayerApi(IBackend backend)
 {
     private static readonly ModelJson Json = ModelJson.Default;
 

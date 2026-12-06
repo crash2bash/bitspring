@@ -68,7 +68,7 @@
             TextWrapping="Wrap" />
 
         <!-- The library folders. -->
-        <StackPanel Margin="0,16,0,0" Visibility="{x:Bind local:LibraryUi.WhenNull(Library.SkipChoices), Mode=OneWay}">
+        <StackPanel Margin="0,16,0,0" Visibility="{x:Bind Library.SkipChoices, Mode=OneWay, Converter={StaticResource NullShown}}">
             <Border
                 Background="{StaticResource CardFillBrush}"
                 BorderBrush="{StaticResource CardEdgeBrush}"
@@ -106,7 +106,7 @@
                                             FontSize="13"
                                             Foreground="{StaticResource MistDimBrush}"
                                             Text="{x:Bind Facts}"
-                                            Visibility="{x:Bind local:Ui.ShownIf(Facts)}" />
+                                            Visibility="{x:Bind Facts, Converter={StaticResource TextShown}}" />
                                     </StackPanel>
                                     <Button
                                         Grid.Column="2"
@@ -169,7 +169,7 @@
         <StackPanel
             Margin="0,16,0,0"
             Spacing="10"
-            Visibility="{x:Bind local:LibraryUi.WhenSet(Library.SkipChoices), Mode=OneWay}">
+            Visibility="{x:Bind Library.SkipChoices, Mode=OneWay, Converter={StaticResource SetShown}}">
             <TextBlock
                 FontFamily="{StaticResource BarlowMedium}"
                 FontSize="15"
@@ -185,7 +185,7 @@
                 BorderBrush="{StaticResource CardEdgeBrush}"
                 BorderThickness="1"
                 CornerRadius="6"
-                Visibility="{x:Bind local:LibraryUi.WhenAny(Library.SkipChoices), Mode=OneWay}">
+                Visibility="{x:Bind Library.SkipChoices, Mode=OneWay, Converter={StaticResource AnyShown}}">
                 <ListView
                     x:Name="Choices"
                     MaxHeight="280"
@@ -252,14 +252,14 @@
             <TextBlock
                 Foreground="{StaticResource MistBrush}"
                 Text="{x:Bind local:Ui.T(Library.Strings, 'lib.skipNone'), Mode=OneWay}"
-                Visibility="{x:Bind local:LibraryUi.WhenNone(Library.SkipChoices), Mode=OneWay}" />
+                Visibility="{x:Bind Library.SkipChoices, Mode=OneWay, Converter={StaticResource NoneShown}}" />
         </StackPanel>
 
         <!-- The scan, the files it couldn't read, a command that failed. -->
         <StackPanel
             Margin="0,20,0,0"
             Spacing="10"
-            Visibility="{x:Bind local:Ui.ShownIf(Library.ScanText), Mode=OneWay}">
+            Visibility="{x:Bind Library.ScanText, Mode=OneWay, Converter={StaticResource TextShown}}">
             <TextBlock FontSize="14" Text="{x:Bind Library.ScanText, Mode=OneWay}" />
             <ProgressBar
                 Height="3"
@@ -277,13 +277,13 @@
             Foreground="{StaticResource MistDimBrush}"
             Text="{x:Bind Library.FailedText, Mode=OneWay}"
             TextWrapping="Wrap"
-            Visibility="{x:Bind local:Ui.ShownIf(Library.FailedText), Mode=OneWay}" />
+            Visibility="{x:Bind Library.FailedText, Mode=OneWay, Converter={StaticResource TextShown}}" />
         <TextBlock
             Margin="0,14,0,0"
             FontSize="13.5"
             Foreground="{StaticResource AlarmBrush}"
             Text="{x:Bind Library.FolderError, Mode=OneWay}"
             TextWrapping="Wrap"
-            Visibility="{x:Bind local:Ui.ShownIf(Library.FolderError), Mode=OneWay}" />
+            Visibility="{x:Bind Library.FolderError, Mode=OneWay, Converter={StaticResource TextShown}}" />
     </StackPanel>
 </ContentDialog>

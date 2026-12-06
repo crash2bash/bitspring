@@ -191,7 +191,7 @@ public sealed class FakeLibrary
                 });
                 if (spec.Dr?[i] is double dr)
                 {
-                    TrackDynamics[path] = new Dynamics { Dr = dr, Lra = 9 };
+                    TrackDynamics[path] = new Dynamics { Dr = dr, Lra = 9, Lufs = -24 + dr / 2 - i * 0.4 };
                 }
             }
             if (indices.Count == 0)
@@ -237,10 +237,10 @@ public sealed class FakeLibrary
                 Paths: [.. new[] { "01 I. Allegro", "02 II. Adagio", "03 III. Scherzo", "04 IV. Finale", "05 Encore Vinterlys" }.Select(f => Path.Join(winter, f + ".flac"))],
                 Dr: [13, 12, 13, 12, 13]),
             new(HiRes, "Halvorsen Quartet", "Surround Sessions", "2023", "Chamber", 96000, 24, "FLAC", "design-surround-sessions", T("Front", "Centre", "Rear", "Height")),
-            new(Music, "Nordlys Ensemble", "Quiet Harbour", "2019", "Ambient", 44100, 16, "FLAC", "design-quiet-harbour", T("Moorings", "Fog Bell", "Low Light", "Harbour")),
+            new(Music, "Nordlys Ensemble", "Quiet Harbour", "2019", "Ambient", 44100, 16, "FLAC", "design-quiet-harbour", T("Moorings", "Fog Bell", "Low Light", "Harbour Lights")),
             new(Music, "Fennel", "City Rain", "2015", "Rock", 44100, 16, "FLAC", "design-city-rain", T("Umbrellas", "City Rain", "Neon", "Puddles")),
-            new(HiRes, "Clara Voss", "Glasshouse", "2022", "Classical", 96000, 24, "FLAC", "design-glasshouse", T("Panes", "Glasshouse", "Ferns")),
-            new(Music, "Ada Marlow", "Low Tide", "2012", "Jazz", 44100, 16, "FLAC", "design-low-tide", T("Low Tide", "Shells", "Breakwater")),
+            new(HiRes, "Clara Voss", "Glasshouse", "2022", "Classical", 96000, 24, "FLAC", "design-glasshouse", T("Panes", "Glasshouse", "Glass Garden")),
+            new(Music, "Ada Marlow", "Low Tide", "2012", "Jazz", 44100, 16, "FLAC", "design-low-tide", T("Low Tide", "Ebb", "Breakwater")),
             new(Music, "Echo Field", "After Hours", "2018", "Electronic", 48000, 24, "FLAC", "design-after-hours", T("After Hours", "Night Bus", "Static")),
             new(Music, "Ada Marlow", "Paper Moons II", "2019", "Jazz", 48000, 24, "FLAC", "design-paper-moons", T("Kites", "Paper Moons II", "Fold")),
         ];

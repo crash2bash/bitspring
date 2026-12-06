@@ -83,7 +83,7 @@
                 <TextBlock
                     FontFamily="{StaticResource BarlowSemiBold}"
                     FontSize="14"
-                    Text="{x:Bind local:LibraryUi.NowTitle(Store.Shown), Mode=OneWay}"
+                    Text="{x:Bind Store.ShownTitle, Mode=OneWay}"
                     TextTrimming="CharacterEllipsis" />
                 <HyperlinkButton
                     Margin="-2,-1,0,0"
@@ -92,10 +92,10 @@
                     AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'np.openArtist'), Mode=OneWay}"
                     Click="OnArtistClick"
                     Foreground="{StaticResource MistBrush}"
-                    Visibility="{x:Bind local:LibraryUi.NowArtistShown(Store.Shown), Mode=OneWay}">
+                    Visibility="{x:Bind Store.HasArtist, Mode=OneWay}">
                     <TextBlock
                         FontSize="13"
-                        Text="{x:Bind local:LibraryUi.NowArtist(Store.Shown), Mode=OneWay}"
+                        Text="{x:Bind Store.Artist, Mode=OneWay}"
                         TextTrimming="CharacterEllipsis" />
                 </HyperlinkButton>
             </StackPanel>
@@ -114,7 +114,7 @@
                 AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'common.prev'), Mode=OneWay}"
                 Command="{x:Bind Store.PreviousCommand}"
                 Foreground="{StaticResource PorcelainBrush}"
-                IsEnabled="{x:Bind local:Ui.CanPrev(Store.Shown, Store.Testing), Mode=OneWay}"
+                IsEnabled="{x:Bind Store.CanPrevNow, Mode=OneWay}"
                 Style="{StaticResource SubtleButtonStyle}"
                 ToolTipService.ToolTip="{x:Bind local:Ui.PrevHint(Store.Strings), Mode=OneWay}">
                 <FontIcon FontSize="15" Glyph="&#xF8AC;" Style="{StaticResource GlyphIcon}" />
@@ -125,7 +125,7 @@
                 AutomationProperties.Name="{x:Bind local:Ui.PlayLabel(Store.Strings, Store.Playing), Mode=OneWay}"
                 Command="{x:Bind Store.TogglePauseCommand}"
                 CornerRadius="20"
-                IsEnabled="{x:Bind local:Ui.CanPlay(Store.Loading, Store.Shown, Store.QueueRows.Count), Mode=OneWay}"
+                IsEnabled="{x:Bind Store.CanPlayNow, Mode=OneWay}"
                 Style="{StaticResource PlayButtonStyle}"
                 ToolTipService.ToolTip="{x:Bind local:Ui.PlayHint(Store.Strings, Store.Playing), Mode=OneWay}">
                 <FontIcon FontSize="15" Glyph="{x:Bind local:Ui.PlayPause(Store.Playing), Mode=OneWay}" Style="{StaticResource GlyphIcon}" />
@@ -153,7 +153,7 @@
                 VerticalAlignment="Center"
                 Orientation="Horizontal"
                 Spacing="8"
-                Visibility="{x:Bind local:Ui.ShownIf(Store.SignalTag), Mode=OneWay}">
+                Visibility="{x:Bind Store.SignalTag, Mode=OneWay, Converter={StaticResource TextShown}}">
                 <Ellipse
                     Width="7"
                     Height="7"

@@ -52,7 +52,7 @@
                 Height="430"
                 HorizontalAlignment="Center">
                 <!-- The cover's depth: a soft shadow below it (Composition). -->
-                <Grid x:Name="CoverShadowHost">
+                <Grid x:Name="CoverShadowHost" Visibility="{x:Bind local:MoreUi.Unless(Lyrics.Showing), Mode=OneWay}">
                     <Rectangle
                         x:Name="CoverShadowShape"
                         Fill="Black"
@@ -61,9 +61,10 @@
                 </Grid>
                 <Border
                     x:Name="CoverFrame"
-                    AutomationProperties.Name="{x:Bind local:Ui.CoverLabel(Store.Strings, Store.Shown), Mode=OneWay}"
+                    AutomationProperties.Name="{x:Bind Store.CoverLabel, Mode=OneWay}"
                     Background="{StaticResource EmptyCoverBrush}"
-                    CornerRadius="8">
+                    CornerRadius="8"
+                    Visibility="{x:Bind local:MoreUi.Unless(Lyrics.Showing), Mode=OneWay}">
                     <Grid>
                         <FontIcon
                             x:Name="EmptyCoverGlyph"
@@ -84,7 +85,10 @@
                     BorderBrush="{StaticResource CoverEdgeBrush}"
                     BorderThickness="1"
                     CornerRadius="8"
-                    IsHitTestVisible="False" />
+                    IsHitTestVisible="False"
+                    Visibility="{x:Bind local:MoreUi.Unless(Lyrics.Showing), Mode=OneWay}" />
+                <!-- The lyrics in the cover's place while their key is on. -->
+                <controls:LyricsView x:Name="LyricsFace" Visibility="{x:Bind Lyrics.Showing, Mode=OneWay}" />
             </Grid>
 
             <!-- Where the track is: a timeline, left to right in every language. -->
@@ -108,7 +112,7 @@
                     Grid.Column="1"
                     VerticalAlignment="Center"
                     AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'display.scrub'), Mode=OneWay}"
-                    IsEnabled="{x:Bind local:Ui.CanSeekNow(Store.Shown, Store.Duration, Store.Testing), Mode=OneWay}"
+                    IsEnabled="{x:Bind Store.CanSeek, Mode=OneWay}"
                     LargeChange="30"
                     Maximum="1"
                     Minimum="0"
@@ -185,7 +189,7 @@
                     AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'common.prev'), Mode=OneWay}"
                     Command="{x:Bind Store.PreviousCommand}"
                     Foreground="{StaticResource PorcelainBrush}"
-                    IsEnabled="{x:Bind local:Ui.CanPrev(Store.Shown, Store.Testing), Mode=OneWay}"
+                    IsEnabled="{x:Bind Store.CanPrevNow, Mode=OneWay}"
                     Style="{StaticResource SubtleButtonStyle}"
                     ToolTipService.ToolTip="{x:Bind local:Ui.PrevHint(Store.Strings), Mode=OneWay}">
                     <FontIcon FontSize="18" Glyph="&#xF8AC;" Style="{StaticResource GlyphIcon}" />
@@ -203,7 +207,7 @@
                         x:Name="PlayKey"
                         AutomationProperties.Name="{x:Bind local:Ui.PlayLabel(Store.Strings, Store.Playing), Mode=OneWay}"
                         Command="{x:Bind Store.TogglePauseCommand}"
-                        IsEnabled="{x:Bind local:Ui.CanPlay(Store.Loading, Store.Shown, Store.QueueRows.Count), Mode=OneWay}"
+                        IsEnabled="{x:Bind Store.CanPlayNow, Mode=OneWay}"
                         Style="{StaticResource PlayButtonStyle}"
                         ToolTipService.ToolTip="{x:Bind local:Ui.PlayHint(Store.Strings, Store.Playing), Mode=OneWay}">
                         <FontIcon FontSize="20" Glyph="{x:Bind local:Ui.PlayPause(Store.Playing), Mode=OneWay}" Style="{StaticResource GlyphIcon}" />
@@ -276,7 +280,7 @@
                     <StackPanel>
                         <TextBlock
                             Margin="0,-3,0,0"
-                            Foreground="{x:Bind local:Ui.TitleBrush(Store.Shown), Mode=OneWay}"
+                            Foreground="{x:Bind local:Ui.TitleBrush(Store.HasShown), Mode=OneWay}"
                             Style="{StaticResource TrackTitleText}"
                             Text="{x:Bind Store.Title, Mode=OneWay}" />
                         <TextBlock
@@ -284,20 +288,28 @@
                             FontSize="16"
                             Style="{StaticResource BodyText}"
                             Text="{x:Bind Store.Artist, Mode=OneWay}"
-                            Visibility="{x:Bind local:Ui.ShownIf(Store.Artist), Mode=OneWay}" />
+                            Visibility="{x:Bind Store.HasArtist, Mode=OneWay}" />
                         <TextBlock
                             Margin="0,1,0,0"
                             FontSize="14.5"
                             Style="{StaticResource MistText}"
                             Text="{x:Bind Store.AlbumLine, Mode=OneWay}"
-                            Visibility="{x:Bind local:Ui.ShownIf(Store.AlbumLine), Mode=OneWay}" />
+                            Visibility="{x:Bind Store.HasAlbumLine, Mode=OneWay}" />
+                        <!-- The track's rating, where the ratings are on (Stars.svelte, large). -->
+                        <controls:StarsView
+                            Margin="-6,6,0,0"
+                            Large="True"
+                            Path="{x:Bind Store.ShownPath, Mode=OneWay}"
+                            Title="{x:Bind Store.Title, Mode=OneWay}"
+                            Value="{x:Bind Store.Rating, Mode=OneWay}"
+                            Visibility="{x:Bind local:MoreUi.NowStars(Settings.Ratings, Store.CanMark), Mode=OneWay}" />
                         <!-- Nothing to play (the web page's words): how to start, and the promise; then the ways in. -->
-                        <StackPanel Visibility="{x:Bind local:Ui.WhenIdle(Store.Shown), Mode=OneWay}">
+                        <StackPanel Visibility="{x:Bind local:Ui.WhenIdle(Store.HasShown), Mode=OneWay}">
                             <TextBlock
                                 Margin="0,6,0,0"
                                 FontSize="14.5"
                                 Style="{StaticResource MistText}"
-                                Text="{x:Bind local:Ui.IdleHint(Store.Strings, Store.Shown), Mode=OneWay}"
+                                Text="{x:Bind Store.IdleHint, Mode=OneWay}"
                                 TextWrapping="Wrap" />
                             <StackPanel
                                 Margin="0,16,0,0"
@@ -313,14 +325,17 @@
                         VerticalAlignment="Top"
                         Orientation="Horizontal"
                         Spacing="2">
-                        <!-- Lyrics, where the track has them: the face that shows them comes with stage 7. -->
+                        <!-- The lyrics key (L): they show in the cover's place; a quiet fill while they do. -->
                         <Button
                             Width="36"
                             Height="36"
-                            AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'lyrics.show'), Mode=OneWay}"
+                            AutomationProperties.Name="{x:Bind local:MoreUi.LyricsKeyName(Store.Strings, Lyrics.On), Mode=OneWay}"
+                            Background="{x:Bind local:MoreUi.KeyFill(Lyrics.On), Mode=OneWay}"
+                            Click="OnLyricsKey"
+                            IsEnabled="{x:Bind Lyrics.CanShow, Mode=OneWay}"
                             Style="{StaticResource SubtleButtonStyle}"
-                            ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'lyrics.show'), Mode=OneWay}"
-                            Visibility="{x:Bind local:Ui.WhenLyrics(Store.Shown, Store.HasLyrics), Mode=OneWay}">
+                            ToolTipService.ToolTip="{x:Bind local:MoreUi.LyricsKeyName(Store.Strings, Lyrics.On), Mode=OneWay}"
+                            Visibility="{x:Bind Store.HasShown, Mode=OneWay}">
                             <FontIcon FontSize="18" Glyph="&#xE8BD;" Style="{StaticResource GlyphIcon}" />
                         </Button>
                         <Button
@@ -331,11 +346,12 @@
                             IsEnabled="{x:Bind Store.CanMark, Mode=OneWay}"
                             Style="{StaticResource SubtleButtonStyle}"
                             ToolTipService.ToolTip="{x:Bind local:Ui.HeartLabel(Store.Strings, Store.IsFavorite), Mode=OneWay}"
-                            Visibility="{x:Bind local:Ui.WhenShown(Store.Shown), Mode=OneWay}">
+                            Visibility="{x:Bind Store.HasShown, Mode=OneWay}">
                             <FontIcon FontSize="18" Glyph="{x:Bind local:Ui.HeartGlyph(Store.IsFavorite), Mode=OneWay}" Style="{StaticResource GlyphIcon}" />
                         </Button>
-                        <!-- More: music into the queue; where the track is in the library (stage 4). -->
+                        <!-- More: music into the queue; where the track is in the library; into a playlist. -->
                         <Button
+                            x:Name="MoreKey"
                             Width="36"
                             Height="36"
                             AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'np.gotoMenu'), Mode=OneWay}"
@@ -354,15 +370,32 @@
                                             <FontIcon Glyph="&#xE838;" />
                                         </MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>
-                                    <MenuFlyoutSeparator Visibility="{x:Bind local:Ui.WhenShown(Store.Shown), Mode=OneWay}" />
+                                    <MenuFlyoutSeparator Visibility="{x:Bind Store.HasShown, Mode=OneWay}" />
                                     <MenuFlyoutItem
                                         Click="OnOpenAlbum"
                                         Text="{x:Bind local:Ui.T(Store.Strings, 'np.openAlbum'), Mode=OneWay}"
-                                        Visibility="{x:Bind local:Ui.WhenShown(Store.Shown), Mode=OneWay}" />
+                                        Visibility="{x:Bind Store.HasShown, Mode=OneWay}" />
                                     <MenuFlyoutItem
                                         Click="OnOpenArtist"
                                         Text="{x:Bind local:Ui.T(Store.Strings, 'np.openArtist'), Mode=OneWay}"
-                                        Visibility="{x:Bind local:Ui.WhenShown(Store.Shown), Mode=OneWay}" />
+                                        Visibility="{x:Bind Store.HasShown, Mode=OneWay}" />
+                                    <MenuFlyoutSeparator Visibility="{x:Bind Store.HasShown, Mode=OneWay}" />
+                                    <MenuFlyoutItem
+                                        Click="OnAddToPlaylist"
+                                        Text="{x:Bind local:Ui.T(Store.Strings, 'pl.add'), Mode=OneWay}"
+                                        Visibility="{x:Bind Store.HasShown, Mode=OneWay}">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE710;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem
+                                        Click="OnSaveQueue"
+                                        Text="{x:Bind local:Ui.T(Store.Strings, 'pl.saveQueue'), Mode=OneWay}"
+                                        Visibility="{x:Bind Store.HasShown, Mode=OneWay}">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE90B;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
                                 </MenuFlyout>
                             </Button.Flyout>
                         </Button>

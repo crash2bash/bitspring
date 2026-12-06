@@ -86,7 +86,7 @@
                 ItemClick="OnOutputClick"
                 ItemContainerStyle="{StaticResource OutputRowStyle}"
                 ItemTemplate="{StaticResource OutputRowTemplate}"
-                ItemsSource="{x:Bind local:Ui.LocalOutputs(Store.Devices, Store.Device, Store.Strings), Mode=OneWay}"
+                ItemsSource="{x:Bind local:Ui.LocalOutputs(Store.Devices, Store.DeviceUid, Store.Strings), Mode=OneWay}"
                 SelectionMode="None" />
 
             <!-- Network players: looked for while the panel is open. -->
@@ -112,7 +112,7 @@
                 ItemClick="OnOutputClick"
                 ItemContainerStyle="{StaticResource OutputRowStyle}"
                 ItemTemplate="{StaticResource OutputRowTemplate}"
-                ItemsSource="{x:Bind local:Ui.NetworkOutputs(Store.Devices, Store.Device, Store.Strings), Mode=OneWay}"
+                ItemsSource="{x:Bind local:Ui.NetworkOutputs(Store.Devices, Store.DeviceUid, Store.Strings), Mode=OneWay}"
                 SelectionMode="None" />
             <TextBlock
                 Margin="10,6,10,0"
@@ -120,7 +120,7 @@
                 Style="{StaticResource MistText}"
                 Text="{x:Bind local:Ui.T(Store.Strings, 'dev.networkHelp'), Mode=OneWay}"
                 TextWrapping="Wrap"
-                Visibility="{x:Bind local:Ui.WhenNetworkOutput(Store.Device), Mode=OneWay}" />
+                Visibility="{x:Bind Store.IsNetworkOutput, Mode=OneWay}" />
 
             <!--
               The volume: only where the core has one to show (a network player's own, or the
@@ -169,11 +169,11 @@
                     Margin="0,2,0,0"
                     Style="{StaticResource HelpText}"
                     Text="{x:Bind Output.VolumeHelp, Mode=OneWay}"
-                    Visibility="{x:Bind local:Ui.ShownIf(Output.VolumeHelp), Mode=OneWay}" />
+                    Visibility="{x:Bind Output.VolumeHelp, Mode=OneWay, Converter={StaticResource TextShown}}" />
             </StackPanel>
 
             <!-- Exclusive access (this computer's outputs only) and DSD over DoP (a DAC that takes it). -->
-            <StackPanel Margin="10,0" Visibility="{x:Bind local:Ui.WhenLocalOutput(Store.Device), Mode=OneWay}">
+            <StackPanel Margin="10,0" Visibility="{x:Bind local:Ui.Unless(Store.IsNetworkOutput), Mode=OneWay}">
                 <Rectangle Margin="-18,12" Style="{StaticResource OutputRule}" />
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>

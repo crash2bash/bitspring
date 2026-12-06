@@ -75,7 +75,11 @@ public sealed partial class SettingsStore : ObservableObject
 
     /// <summary>The phone remote as the core says (null: not asked yet, or no answer).</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RemoteUrl))]
     public partial RemoteStatus? Remote { get; private set; }
+
+    /// <summary>The remote's address ("" with none), for the bindings: a path through a null <see cref="Remote"/> isn't followed.</summary>
+    public string RemoteUrl => Remote?.Url ?? "";
 
     [ObservableProperty]
     public partial bool RemoteOn { get; private set; }
@@ -83,6 +87,10 @@ public sealed partial class SettingsStore : ObservableObject
     /// <summary>Why the remote didn't start, in words.</summary>
     [ObservableProperty]
     public partial string? RemoteError { get; private set; }
+
+    /// <summary>The remote's card's words: what it does, then why it didn't start (if it didn't).</summary>
+    [ObservableProperty]
+    public partial string RemoteHelp { get; private set; } = "";
 
     /// <summary>The remote's code, read from the core's picture of it (null: none to show).</summary>
     [ObservableProperty]
@@ -126,6 +134,7 @@ public sealed partial class SettingsStore : ObservableObject
         LanguageIndex = Math.Max(0, LanguageCodes.ToList().IndexOf(Language));
         RemoteOn = Remote?.Enabled == true;
         RemoteError = Remote?.Error is { } error ? s.T("remote.failed", ("error", error)) : null;
+        RemoteHelp = s.Sentences(s.T("remote.help"), RemoteError);
         RemoteCode = Remote is { Enabled: true } r ? QrCode.Read(r.Qr) : null;
         VersionLine = s.T("upd.version", ("version", Version));
     }

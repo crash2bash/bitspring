@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
+using BitSpring.App.Controls;
 using BitSpring.App.Theme;
 using BitSpring.Model;
 using Microsoft.UI.Xaml;
@@ -109,6 +110,101 @@ public sealed partial class LibraryPage : Page
         {
             ShowFolders();
         }
+        if (options.OpenPlaylist is { } playlist)
+        {
+            Library.View = LibView.Playlists;
+            _ = OpenPlaylistAsync(playlist, options.Open);
+        }
+        if (options.OpenQuality is { } track)
+        {
+            _ = OpenQualityAsync(track);
+        }
+        if (options.Open == "picker" || options.OpenAbx)
+        {
+            Library.Goto(new LibraryGoto(false, "", null, "Strings in Winter"));
+            if (options.Open == "picker")
+            {
+                _ = OpenPickerAsync();
+            }
+            else
+            {
+                _ = OpenAbxAsync();
+            }
+        }
+    }
+
+    /// <summary>The blind test of the processing on the track playing (--open=abx, on the stand-in only: it plays by nature).</summary>
+    private async Task OpenAbxAsync()
+    {
+        if (session.Rust is not null)
+        {
+            return;
+        }
+        for (int i = 0; i < 100 && session.Store.Shown is null; i++)
+        {
+            await Task.Delay(50);
+        }
+        await Task.Delay(600);
+        if (session.Store.Shown is { } shown)
+        {
+            session.AskAbx(new AbxRequest(AbxKind.Processing, shown.Path, shown.Title));
+        }
+    }
+
+    /// <summary>A playlist by its name (--open=playlist:…), its smart rules' editor or the paste dialog, once the playlists are there.</summary>
+    private async Task OpenPlaylistAsync(string name, string? open)
+    {
+        var playlists = session.Playlists;
+        for (int i = 0; i < 100 && !playlists.Loaded; i++)
+        {
+            await Task.Delay(50);
+        }
+        string want = open == "smart" ? "Jazz, newest first" : name;
+        if (playlists.Lists.FirstOrDefault(l => l.Name == want) is { } item)
+        {
+            playlists.Open(item.Id);
+        }
+        await Task.Delay(400);
+        if (open == "smart" && playlists.EditSmart() is { } draft)
+        {
+            _ = PlaylistsPane.ShowSmartAsync(draft);
+        }
+        else if (open == "paste")
+        {
+            _ = PlaylistsPane.ShowPasteAsync();
+        }
+    }
+
+    /// <summary>The quality dialog of a track by its title (--open=quality:…): its album's page, the track checked, the dialog.</summary>
+    private async Task OpenQualityAsync(string title)
+    {
+        for (int i = 0; i < 100 && !Library.Loaded; i++)
+        {
+            await Task.Delay(50);
+        }
+        var path = Library.Shelf.SelectMany(a => Library.Index.TracksOf(a.Album)).FirstOrDefault(t => t.Title == title)?.Path;
+        if (Library.TrackOf(path) is not { } row || Library.AlbumOfPath(row.Path) is not { } album)
+        {
+            return;
+        }
+        Library.Open(album);
+        await Library.QualityLoadedAsync();
+        if (Library.QualityOf(row) is null)
+        {
+            await Library.CheckQualityAsync();
+        }
+        await Task.Delay(300);
+        await ShowQualityAsync(row);
+    }
+
+    private async Task OpenPickerAsync()
+    {
+        for (int i = 0; i < 100 && Library.OpenAlbum is null; i++)
+        {
+            await Task.Delay(50);
+        }
+        await Task.Delay(400);
+        OnAlbumAddToPlaylist(AlbumAddKey, new RoutedEventArgs());
     }
 
     private void OnLibraryChanged(object? sender, PropertyChangedEventArgs e)
@@ -567,6 +663,60 @@ public sealed partial class LibraryPage : Page
     }
 
     private void OnAlbumShowInFolders(object sender, RoutedEventArgs e) => Library.ShowInFolders();
+
+    /// <summary>"Add to playlist": the album's tracks.</summary>
+    private void OnAlbumAddToPlaylist(object sender, RoutedEventArgs e)
+    {
+        if (Library.OpenAlbum is { } album && sender is FrameworkElement key)
+        {
+            PlaylistPickerFlyout.Show(key, PlaylistStore.EntriesOf(Library.AlbumTracks), album.Title, album.Artist, inWindow: session.Options.Snapshot is not null);
+        }
+    }
+
+    private void OnRowAddToPlaylist(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is TrackItem row)
+        {
+            var near = (FrameworkElement?)AlbumTrackList.ContainerFromItem(row) ?? (FrameworkElement?)TrackList.ContainerFromItem(row) ?? AlbumAddKey;
+            PlaylistPickerFlyout.Show(near, PlaylistStore.EntriesOf([row]), row.Title, row.Artist);
+        }
+    }
+
+    private void OnAlbumRowPlay(object sender, RoutedEventArgs e) => PlayAlbumFrom((sender as FrameworkElement)?.Tag as TrackItem);
+
+    private void OnCheckQuality(object sender, RoutedEventArgs e) => _ = Library.CheckQualityAsync();
+
+    private void OnQualityBadge(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is TrackItem row)
+        {
+            _ = ShowQualityAsync(row);
+        }
+    }
+
+    private bool qualityUp;
+
+    /// <summary>A track's quality report, in its dialog (one at a time).</summary>
+    private async Task ShowQualityAsync(TrackItem row)
+    {
+        if (qualityUp || XamlRoot is null || Library.QualityOf(row) is not { } report)
+        {
+            return;
+        }
+        qualityUp = true;
+        try
+        {
+            await new QualityDialog(session, row, report, Library.DynamicsOf(row.Path)) { XamlRoot = XamlRoot }.ShowAsync();
+        }
+        catch (Exception)
+        {
+            // (Another dialog was up.)
+        }
+        finally
+        {
+            qualityUp = false;
+        }
+    }
 
     private void OnAlbumHeart(object sender, RoutedEventArgs e) => _ = Library.ToggleAlbumFavoriteAsync();
 

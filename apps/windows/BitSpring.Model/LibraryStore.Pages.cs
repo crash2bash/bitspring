@@ -12,7 +12,22 @@ public sealed partial class LibraryStore
 
     /// <summary>The album whose page is open; null: the section's list.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OpenTitle), nameof(OpenArtist), nameof(OpenId), nameof(OpenHiRes), nameof(OpenCoverName))]
     public partial AlbumItem? OpenAlbum { get; private set; }
+
+    // (Plain values for the UI's bindings, which never pass a value gone back to null on to a function.)
+
+    public string OpenTitle => OpenAlbum?.Title ?? "";
+
+    public string OpenArtist => OpenAlbum?.Artist ?? "";
+
+    public string? OpenId => OpenAlbum?.Id;
+
+    /// <summary>The album open is hi-res (its format line is brighter).</summary>
+    public bool OpenHiRes => OpenAlbum?.Album.HiRes == true;
+
+    /// <summary>The open album's cover for a screen reader: "Cover of Strings in Winter".</summary>
+    public string OpenCoverName => OpenAlbum is { } a ? Strings.T("common.cover", ("album", a.Title)) : "";
 
     /// <summary>Its tracks, in play order.</summary>
     [ObservableProperty]
@@ -55,6 +70,7 @@ public sealed partial class LibraryStore
             AlbumTracks = [];
             AlbumFacts = AlbumFormat = AlbumDynamics = "";
             AlbumFavorite = false;
+            QualityWords();
             return;
         }
         AlbumTracks = TracksOf(open.Album);
@@ -62,6 +78,7 @@ public sealed partial class LibraryStore
         AlbumFormat = s.AlbumFormat(open.Album);
         AlbumDynamics = s.DynamicsLine(albumDynamics.GetValueOrDefault(open.Id));
         AlbumFavorite = marks.FavAlbums.Contains(open.Id);
+        QualityOnOpen();
     }
 
     /// <summary>The heart beside the album's title.</summary>

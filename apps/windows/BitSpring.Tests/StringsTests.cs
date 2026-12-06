@@ -58,6 +58,18 @@ public sealed class StringsTests
     }
 
     [Fact]
+    public void TheMoreKeyIsNamedInEveryLanguage()
+    {
+        Assert.Equal("More", Texts.English.T("native.more"));
+        Assert.Equal("Ещё", Texts.Russian.T("native.more"));
+        Assert.Equal("المزيد", Texts.Arabic.T("native.more"));
+        foreach (var locale in UiLocale.All.Skip(1))
+        {
+            Assert.NotEqual("More", Texts.In(locale.Code).T("native.more"));
+        }
+    }
+
+    [Fact]
     public void PluralCategories()
     {
         Assert.Equal("one", PluralRules.Category(1, "ru"));
