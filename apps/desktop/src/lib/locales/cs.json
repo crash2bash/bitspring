@@ -281,7 +281,7 @@
   "dev.androidExclusive": "Bit-perfect pro USB převodníky",
   "dev.androidExclusiveHelp": "BitSpring ovládá USB převodník sám, mimo Android: bez mixéru Androidu, bez systémové hlasitosti a frekvence převodníku se řídí každou skladbou. Funguje na každém telefonu; po připojení převodníku se Android jednou zeptá, zda k němu povolit přístup. Během přehrávání zní ostatní aplikace z reproduktoru telefonu; hlasitost regulujte na převodníku.",
   "dev.nativeRate": "Vlastní frekvence souboru na vestavěném převodníku",
-  "dev.nativeRateHelp": "Pro přehrávače a telefony s hi-fi převodníkem, které stream ve vlastní frekvenci souboru propustí beze změny. Auto: tam, kde to Android potvrdí (Android 14+), jinak jako dosud. Vždy: bez této kontroly, pro přehrávače se starším Androidem.",
+  "dev.nativeRateHelp": "Pro přehrávače a telefony s hi-fi převodníkem, které stream ve vlastní frekvenci souboru propustí beze změny. Auto: tam, kde Android potvrdí frekvenci výstupu (Android 14+), jinak jako dosud. Vždy: bez této kontroly, pro přehrávače se starším Androidem.",
   "dev.nativeRate.off": "Vyp.",
   "dev.nativeRate.auto": "Auto",
   "dev.nativeRate.always": "Vždy",

@@ -281,7 +281,7 @@
   "dev.androidExclusive": "Bit-perfect USB-DAC:eille",
   "dev.androidExclusiveHelp": "BitSpring ohjaa USB-DAC:ia itse, Androidin ohi: ei Androidin mikseriä, ei järjestelmän äänenvoimakkuutta, ja DAC:n näytetaajuus seuraa jokaista kappaletta. Toimii millä tahansa puhelimella; kun DAC kytketään, Android kysyy kerran luvan käyttää sitä. Musiikin soidessa muiden appien ääni kuuluu puhelimen kaiuttimesta; säädä voimakkuutta DAC:sta.",
   "dev.nativeRate": "Tiedoston oma näytetaajuus sisäisessä DAC:ssa",
-  "dev.nativeRateHelp": "Soittimille ja puhelimille, joiden hi-fi-DAC päästää tiedoston omalla taajuudella tulevan äänen läpi muuttamatta. Auto: kun Android vahvistaa sen (Android 14+), muuten kuten ennenkin. Aina: ilman tätä tarkistusta, vanhemman Androidin soittimille.",
+  "dev.nativeRateHelp": "Soittimille ja puhelimille, joiden hi-fi-DAC päästää tiedoston omalla taajuudella tulevan äänen läpi muuttamatta. Auto: kun Android vahvistaa lähdön taajuuden (Android 14+), muuten kuten ennenkin. Aina: ilman tätä tarkistusta, vanhemman Androidin soittimille.",
   "dev.nativeRate.off": "Pois",
   "dev.nativeRate.auto": "Auto",
   "dev.nativeRate.always": "Aina",

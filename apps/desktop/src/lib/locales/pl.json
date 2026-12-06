@@ -281,7 +281,7 @@
   "dev.androidExclusive": "Bit-perfect dla przetworników USB",
   "dev.androidExclusiveHelp": "BitSpring sam steruje przetwornikiem USB, z pominięciem Androida: bez miksera Androida, bez głośności systemowej, a częstotliwość przetwornika podąża za każdym utworem. Działa na każdym telefonie; po podłączeniu przetwornika Android raz pyta o zgodę na dostęp do niego. Gdy gra muzyka, dźwięk innych aplikacji płynie z głośnika telefonu; głośność reguluj na przetworniku.",
   "dev.nativeRate": "Własna częstotliwość pliku na wbudowanym przetworniku",
-  "dev.nativeRateHelp": "Dla odtwarzaczy i telefonów z przetwornikiem hi-fi, które przepuszczają bez zmian strumień z własną częstotliwością pliku. Auto: tam, gdzie Android to potwierdza (Android 14+), w przeciwnym razie jak dotąd. Zawsze: bez tego sprawdzenia, dla odtwarzaczy ze starszym Androidem.",
+  "dev.nativeRateHelp": "Dla odtwarzaczy i telefonów z przetwornikiem hi-fi, które przepuszczają bez zmian strumień z własną częstotliwością pliku. Auto: tam, gdzie Android potwierdza częstotliwość wyjścia (Android 14+), w przeciwnym razie jak dotąd. Zawsze: bez tego sprawdzenia, dla odtwarzaczy ze starszym Androidem.",
   "dev.nativeRate.off": "Wył.",
   "dev.nativeRate.auto": "Auto",
   "dev.nativeRate.always": "Zawsze",

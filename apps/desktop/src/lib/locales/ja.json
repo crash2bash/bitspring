@@ -281,7 +281,7 @@
   "dev.androidExclusive": "USB DACでBit-perfect",
   "dev.androidExclusiveHelp": "BitSpringはAndroidを通さず、USB DACを自分で直接駆動します。Androidのミキサーもシステム音量も通らず、DACのレートは曲ごとに切り替わります。どのスマートフォンでも使え、DACをつなぐとAndroidがアクセスの許可を一度だけ求めます。再生中、ほかのアプリの音はスマートフォンのスピーカーから出ます。音量はDAC側で調整してください。",
   "dev.nativeRate": "内蔵DACでファイル本来のレート",
-  "dev.nativeRateHelp": "ファイル本来のレートのストリームをそのまま通す、hi-fi DAC搭載のプレーヤーやスマートフォン向けです。自動：Androidが確認できる場合に使います（Android 14+）。それ以外は従来どおりです。常に：この確認なしで使います（古いAndroidのプレーヤー向け）。",
+  "dev.nativeRateHelp": "ファイル本来のレートのストリームをそのまま通す、hi-fi DAC搭載のプレーヤーやスマートフォン向けです。自動：Androidが出力のレートを確認できる場合に使います（Android 14+）。それ以外は従来どおりです。常に：この確認なしで使います（古いAndroidのプレーヤー向け）。",
   "dev.nativeRate.off": "オフ",
   "dev.nativeRate.auto": "自動",
   "dev.nativeRate.always": "常に",

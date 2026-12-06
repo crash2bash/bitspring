@@ -281,7 +281,7 @@
   "dev.androidExclusive": "USB DAC Bit-perfect",
   "dev.androidExclusiveHelp": "BitSpring이 Android를 거치지 않고 USB DAC를 직접 구동합니다. Android 믹서와 시스템 볼륨을 거치지 않고, DAC 샘플레이트가 곡마다 바뀝니다. 어떤 휴대폰에서도 작동하며, DAC를 연결하면 Android가 접근 허용을 한 번 묻습니다. 재생 중에는 다른 앱의 소리가 휴대폰 스피커로 나오니, 볼륨은 DAC에서 조절하세요.",
   "dev.nativeRate": "내장 DAC에서 파일 고유 샘플레이트",
-  "dev.nativeRateHelp": "파일 고유 샘플레이트의 스트림을 그대로 통과시키는 hi-fi DAC 플레이어와 휴대폰용입니다. 자동: Android가 이를 확인하는 경우에 사용합니다(Android 14+). 그 외에는 이전과 같습니다. 항상: 이 확인 없이 사용합니다(구형 Android 플레이어용).",
+  "dev.nativeRateHelp": "파일 고유 샘플레이트의 스트림을 그대로 통과시키는 hi-fi DAC 플레이어와 휴대폰용입니다. 자동: Android가 출력 샘플레이트를 확인하는 경우에 사용합니다(Android 14+). 그 외에는 이전과 같습니다. 항상: 이 확인 없이 사용합니다(구형 Android 플레이어용).",
   "dev.nativeRate.off": "끔",
   "dev.nativeRate.auto": "자동",
   "dev.nativeRate.always": "항상",

@@ -281,7 +281,7 @@
   "dev.androidExclusive": "USB DAC Bit-perfect 输出",
   "dev.androidExclusiveHelp": "BitSpring 绕过 Android，直接驱动 USB DAC：不经 Android 混音器，不受系统音量影响，DAC 的采样率随每首曲目切换。任何手机都能用；插入 DAC 后，Android 会询问一次是否允许访问它。播放音乐时，其他应用的声音从手机扬声器发出；请在 DAC 上调节音量。",
   "dev.nativeRate": "内置 DAC 按文件原始采样率输出",
-  "dev.nativeRateHelp": "适用于让文件原始采样率的音频流原样通过的 hi-fi DAC 播放器和手机。自动：在 Android 确认时（Android 14+）这样输出，否则与以前相同。始终：不做此项确认，适用于旧版 Android 的播放器。",
+  "dev.nativeRateHelp": "适用于让文件原始采样率的音频流原样通过的 hi-fi DAC 播放器和手机。自动：在 Android 确认输出采样率时（Android 14+）这样输出，否则与以前相同。始终：不做此项确认，适用于旧版 Android 的播放器。",
   "dev.nativeRate.off": "关",
   "dev.nativeRate.auto": "自动",
   "dev.nativeRate.always": "始终",

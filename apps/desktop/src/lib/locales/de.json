@@ -281,7 +281,7 @@
   "dev.androidExclusive": "Bit-perfect für USB-DACs",
   "dev.androidExclusiveHelp": "BitSpring steuert den USB-DAC selbst, an Android vorbei: kein Android-Mixer, keine Systemlautstärke, und die Rate des DAC folgt jedem Titel. Das klappt mit jedem Telefon; nach dem Anstecken fragt Android einmal, ob der Zugriff auf den DAC erlaubt ist. Während Musik läuft, kommt der Ton anderer Apps aus dem Lautsprecher des Telefons; regle die Lautstärke am DAC.",
   "dev.nativeRate": "Eigene Rate der Datei am eingebauten DAC",
-  "dev.nativeRateHelp": "Für Player und Telefone mit Hi-Fi-DAC, die einen Stream in der eigenen Rate der Datei unverändert durchlassen. Auto: wo Android das bestätigt (Android 14+), sonst wie bisher. Immer: ohne diese Prüfung, für Player mit älterem Android.",
+  "dev.nativeRateHelp": "Für Player und Telefone mit Hi-Fi-DAC, die einen Stream in der eigenen Rate der Datei unverändert durchlassen. Auto: wo Android die Rate des Ausgangs bestätigt (Android 14+), sonst wie bisher. Immer: ohne diese Prüfung, für Player mit älterem Android.",
   "dev.nativeRate.off": "Aus",
   "dev.nativeRate.auto": "Auto",
   "dev.nativeRate.always": "Immer",

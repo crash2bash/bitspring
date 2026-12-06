@@ -281,7 +281,7 @@
   "dev.androidExclusive": "USB DAC'lar için bit-perfect",
   "dev.androidExclusiveHelp": "BitSpring USB DAC'ı Android'i atlayarak kendisi sürer: Android mikseri yok, sistem ses seviyesi yok ve DAC'ın hızı her parçaya uyar. Her telefonda çalışır; DAC takıldığında Android ona erişim için bir kez izin ister. Müzik çalarken diğer uygulamaların sesi telefonun hoparlöründen gelir; sesi DAC'tan ayarla.",
   "dev.nativeRate": "Yerleşik DAC'ta dosyanın kendi hızı",
-  "dev.nativeRateHelp": "Dosyanın kendi hızındaki akışı dokunmadan geçiren hi-fi DAC'lı çalarlar ve telefonlar için. Otomatik: Android'in bunu doğruladığı yerde (Android 14+), aksi halde eskisi gibi. Her zaman: bu denetim olmadan, eski Android'li çalarlar için.",
+  "dev.nativeRateHelp": "Dosyanın kendi hızındaki akışı dokunmadan geçiren hi-fi DAC'lı çalarlar ve telefonlar için. Otomatik: Android'in çıkış hızını doğruladığı yerde (Android 14+), aksi halde eskisi gibi. Her zaman: bu denetim olmadan, eski Android'li çalarlar için.",
   "dev.nativeRate.off": "Kapalı",
   "dev.nativeRate.auto": "Otomatik",
   "dev.nativeRate.always": "Her zaman",

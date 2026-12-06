@@ -281,7 +281,7 @@
   "dev.androidExclusive": "Bit-perfect pour les DAC USB",
   "dev.androidExclusiveHelp": "BitSpring pilote lui-même le DAC USB, sans passer par Android : pas de mixeur Android, pas de volume système, et la fréquence du DAC suit chaque morceau. Cela fonctionne sur tous les téléphones ; une fois le DAC branché, Android demande une seule fois d’en autoriser l’accès. Pendant la lecture, le son des autres apps sort du haut-parleur du téléphone ; réglez le volume sur le DAC.",
   "dev.nativeRate": "Fréquence propre du fichier sur le DAC intégré",
-  "dev.nativeRateHelp": "Pour les baladeurs et téléphones à DAC hi-fi qui laissent intact un flux à la fréquence propre du fichier. Auto : là où Android le confirme (Android 14+), sinon comme avant. Toujours : sans cette vérification, pour les baladeurs sous un Android plus ancien.",
+  "dev.nativeRateHelp": "Pour les baladeurs et téléphones à DAC hi-fi qui laissent intact un flux à la fréquence propre du fichier. Auto : là où Android confirme la fréquence de la sortie (Android 14+), sinon comme avant. Toujours : sans cette vérification, pour les baladeurs sous un Android plus ancien.",
   "dev.nativeRate.off": "Non",
   "dev.nativeRate.auto": "Auto",
   "dev.nativeRate.always": "Toujours",
