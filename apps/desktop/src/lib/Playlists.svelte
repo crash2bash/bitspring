@@ -91,7 +91,7 @@
         const base: LibTrack = lib ?? {
           path: e.uri ?? `missing:${i}`, title: e.title, artist: e.artist, albumArtist: null, album: e.album, genre: null, year: null,
           trackNumber: null, discNumber: null, duration: e.duration ?? 0, sampleRate: 0, bits: null, channels: 2,
-          format: svc ? SERVICE_NAME[svc] : e.uri ? t("pl.file") : t("pl.missing"), lossless: !!svc, hasCover: false, size: 0, mtime: 0, albumId: "", hiRes: false,
+          format: svc ? SERVICE_NAME[svc] : e.uri ? t("pl.file") : t("pl.missing"), lossless: !!svc, hasCover: false, size: 0, mtime: 0, albumId: "", hiRes: false, tagsEditable: false,
         };
         return { ...base, title: e.title, artist: e.artist, album: e.album, trackNumber: i + 1, entry: i, available: e.available };
       })

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, systemVolumeAtUnity, transportLabel, type Level, type NowPlaying, type Status } from "./api";
+  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, signalNow, systemVolumeAtUnity, transportLabel, type Level, type NowPlaying, type Status } from "./api";
   import { list, num, sentences, t } from "./i18n.svelte";
   import { sheetCovers } from "./sheet";
   import Scrub from "./Scrub.svelte";
@@ -79,14 +79,16 @@
     return steps;
   });
 
+  /** Bit-perfect, and bits cut on the way in, as they stand now. */
+  let bits = $derived(now ? signalNow(now, status) : null);
   /** The path is bit-perfect and no software volume scales the samples now. */
-  let exactAtUnity = $derived(!!signal?.bitPerfect && status.volumeDb === null);
+  let exactAtUnity = $derived(!!bits?.bitPerfect && status.volumeDb === null);
   /** …and iOS's own volume doesn't either: the DAC gets the file's own samples. */
   let exact = $derived(exactAtUnity && systemVolumeAtUnity(status));
 
   let links = $derived.by(() => {
     if (!signal) return null;
-    const decode = signal.sourceBits !== null && signal.sourceBits > 24 ? t("step.truncate") : null;
+    const decode = bits?.sourceTruncated ? t("step.truncate", { bits: signal.sourceBits ?? 32 }) : null;
     const parts = [...processing];
     if (!signal.exclusive) parts.push(osMixer());
     const toDac = parts.length ? list(parts) : null;

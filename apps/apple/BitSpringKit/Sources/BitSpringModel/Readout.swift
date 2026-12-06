@@ -21,11 +21,25 @@ public enum SignalState: Sendable, Hashable {
             self = .none
             return
         }
-        if now.signal.bitPerfect && status.volumeDb == nil && status.systemVolumeAtUnity(platform) && !status.crossfading {
+        if now.signalNow(status).bitPerfect && status.volumeDb == nil && status.systemVolumeAtUnity(platform) && !status.crossfading {
             self = .bitPerfect
         } else {
             self = .processed
         }
+    }
+}
+
+extension NowPlaying {
+    /// Whether the path is bit-perfect and the source loses bits on the way in, as it stands now
+    /// (as api.ts `signalNow`): a 32-bit file's significant bits are known only once some of it
+    /// is decoded, which can be a moment after the start, so the status says where it stands
+    /// (once it speaks of this track); else the signal's own count.
+    public func signalNow(_ status: Status) -> (bitPerfect: Bool, sourceTruncated: Bool) {
+        let live = status.active && rev == status.nowRev
+        return (
+            bitPerfect: (live ? status.bitPerfect : nil) ?? signal.bitPerfect,
+            sourceTruncated: (live ? status.sourceTruncated : nil) ?? signal.sourceTruncated
+        )
     }
 }
 
@@ -115,9 +129,10 @@ public struct Readout: Sendable, Hashable {
 
         // The path is bit-perfect and no software volume scales the samples; `exact` when the
         // iPhone's own volume doesn't either.
-        let exactAtUnity = signal?.bitPerfect == true && status.volumeDb == nil
+        let live = signal != nil ? now?.signalNow(status) : nil
+        let exactAtUnity = live?.bitPerfect == true && status.volumeDb == nil
         let exact = exactAtUnity && status.systemVolumeAtUnity(platform)
-        let decode = (signal?.sourceBits ?? 0) > 24 ? s.t("step.truncate") : nil
+        let decode = live?.sourceTruncated == true ? s.t("step.truncate", ["bits": String(signal?.sourceBits ?? 32)]) : nil
         let toDac: String? = signal.flatMap { signal in
             let all = s.list(processing + [signal.exclusive ? nil : s.osMixer(platform)])
             return all.isEmpty ? nil : all

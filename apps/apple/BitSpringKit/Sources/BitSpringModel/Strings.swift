@@ -55,7 +55,7 @@ let nativeStrings: [String: String] = [
     "native.libSortFilter": "Sort and filter",
     // Settings: the licences page (the web UI has none) and what it says.
     "native.licences": "Licences",
-    "native.licenceApp": "BitSpring is open source, under the MIT License.",
+    "native.licenceApp": "BitSpring is open source, under the GNU General Public License, version 3.",
     "native.licenceFonts": "The app's type is Barlow and Barlow Semi Condensed by the Barlow Project Authors, under the SIL Open Font License.",
     // The Equalizer tab: the help that says how to work the curve by touch (the web UI's says
     // double-click, scroll and keys), and the share sheet in the Export menu.

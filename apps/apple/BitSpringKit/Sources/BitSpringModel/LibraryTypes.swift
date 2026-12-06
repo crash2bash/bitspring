@@ -72,6 +72,10 @@ public struct LibTrack: Codable, Sendable, Hashable, Identifiable {
     public var mtime: Int64
     public var albumId: String
     public var hiRes: Bool
+    /// The core can write its tags (`tagsEditable`, the engine's `can_edit_track`): not DSD
+    /// (DSF, DFF, DSD in WavPack), not a part of a CUE image or SACD ISO, a format it writes.
+    /// Nil from a core that doesn't say (``TagDraft`` then goes by the name and the bits).
+    public var tagsEditable: Bool?
 
     public var id: String { path }
 
@@ -79,8 +83,9 @@ public struct LibTrack: Codable, Sendable, Hashable, Identifiable {
         path: String, title: String, artist: String?, albumArtist: String? = nil, album: String?, genre: String? = nil,
         year: String? = nil, trackNumber: Int?, discNumber: Int? = nil, duration: Double, sampleRate: Int, bits: Int?,
         channels: Int = 2, format: String, lossless: Bool, hasCover: Bool = false, size: Int64 = 0, mtime: Int64 = 0,
-        albumId: String, hiRes: Bool
+        albumId: String, hiRes: Bool, tagsEditable: Bool? = nil
     ) {
+        self.tagsEditable = tagsEditable
         self.path = path
         self.title = title
         self.artist = artist

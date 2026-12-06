@@ -32,6 +32,7 @@ pub mod store;
 pub mod tags;
 pub mod testsignal;
 pub mod usb_audio;
+pub mod wavpack_dsd;
 
 #[cfg(target_os = "macos")]
 pub mod coreaudio;

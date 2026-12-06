@@ -175,7 +175,9 @@ enum AppStart {
             // On the main actor, as Tauri's setup ran: the system's media controls hook up there.
             let backend = try RustBackend.start(folders: folders, version: version)
             let settings = UiSettings(file: settingsFile)
-            let model = AppModel(backend: backend, settings: settings, dictionaries: Dictionaries.locate(), version: version)
+            // Where listening stopped, beside the settings: the next start comes back to it.
+            let resume = ResumeStore(dir: folders.data)
+            let model = AppModel(backend: backend, settings: settings, dictionaries: Dictionaries.locate(), version: version, resume: resume)
             #if os(iOS)
             // A picked impulse response is the picker's copy, gone soon: kept in the core's folder.
             model.irFolder = folders.data.appending(path: "impulse-responses", directoryHint: .isDirectory)
@@ -254,6 +256,36 @@ enum DebugChecks {
         if let kind = d.string(forKey: "abx").flatMap(AbxRequest.Kind.init(rawValue:)) {
             Task { await blindTest(model, kind: kind, loaded: loaded) }
         }
+        if let title = d.string(forKey: "libraryReturn") {
+            Task { await libraryReturn(model, title: title) }
+        }
+    }
+
+    /// The album grid's place, through another section and back, then an album's page opened
+    /// over it and closed: the grid is to show the same albums at each step (the log says which
+    /// album it has at its top; `-snapshot` shows it on the Mac).
+    private static func libraryReturn(_ model: AppModel, title: String) async {
+        let library = model.library
+        for _ in 0..<400 where !library.shelf.contains(where: { $0.title == title }) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard let album = library.shelf.first(where: { $0.title == title }) else { return log("libraryReturn: no album \(title)") }
+        let key = ListPlace.of(LibView.albums)
+        func top() -> String { library.places[key].flatMap { id in library.album(id)?.title } ?? "the top" }
+        model.tab = .library
+        library.view = .artists
+        try? await Task.sleep(for: .seconds(1))
+        // Where the grid was left: built again, it opens there.
+        library.places[key] = album.id
+        library.view = .albums
+        try? await Task.sleep(for: .seconds(4))
+        log("libraryReturn: back in the albums, at \(top())")
+        library.openAlbum = album.id
+        try? await Task.sleep(for: .seconds(4))
+        log("libraryReturn: \(title) open, the grid under it at \(top())")
+        library.openAlbum = nil
+        try? await Task.sleep(for: .seconds(4))
+        log("libraryReturn: closed, the grid at \(top())")
     }
 
     private static func checkAlbum(_ model: AppModel, title: String, report: String?) async {

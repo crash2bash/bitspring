@@ -323,7 +323,12 @@ impl From<&Output> for DeviceDto {
 #[serde(rename_all = "camelCase")]
 struct SignalDto {
     source_rate: u32,
+    /// As stored (32 for a float file too).
     source_bits: Option<u32>,
+    /// PCM with more significant bits than the engine's 24 carry: the lowest are cut. A 32-bit
+    /// float file, or 24-bit audio padded out to 32, is not (see `Track::significant_bits`).
+    /// Can settle after the start: the status has it as it is now.
+    source_truncated: bool,
     device_rate: f64,
     dac_bits: Option<u32>,
     dac_float: bool,
@@ -390,6 +395,7 @@ impl From<&SignalPath> for SignalDto {
         Self {
             source_rate: p.source_rate,
             source_bits: p.source_bits,
+            source_truncated: p.source_truncated,
             device_rate: p.device_rate,
             dac_bits: p.physical.map(|f| f.bits),
             dac_float: p.physical.is_some_and(|f| f.float),
@@ -488,6 +494,12 @@ struct StatusDto {
     /// moment after the start: the readout shows this rather than the signal path's copy.
     /// The player's software volume is not part of it.
     level: Option<LevelDto>,
+    /// `signal.bit_perfect` and `signal.source_truncated` as they are now: what a 32-bit file's
+    /// samples carry is known only once some are decoded, which can be a moment after the
+    /// start (see `Track::significant_bits`). None when nothing plays, or the track heard isn't
+    /// `now_playing`'s yet; then the signal's own count.
+    bit_perfect: Option<bool>,
+    source_truncated: Option<bool>,
 }
 
 /// A track's gain as the readout shows it (see `SignalDto`'s `level_*`).
@@ -1290,26 +1302,43 @@ pub(crate) fn jump(state: &AppState, delta: i64) {
     let _one = state.play_lock.lock().unwrap();
     // (A player given back its output in a pause may be due to start elsewhere: see `resume_at`.)
     let resume_at = *state.resume_at.lock().unwrap();
-    let restart_here = {
+    let past_start = {
         let player = state.player.lock().unwrap();
-        match player.as_ref() {
-            Some(p) if delta < 0 && resume_at.unwrap_or_else(|| p.position_secs()) > 3.0 => Some(p.seek(0.0)),
-            _ => None,
-        }
+        player.as_ref().is_some_and(|p| resume_at.unwrap_or_else(|| p.position_secs()) > 3.0)
     };
-    match restart_here {
-        Some(true) => {
-            *state.resume_at.lock().unwrap() = None;
-            return;
-        }
-        Some(false) => {
-            let _ = restart_locked(state, Some(0.0));
-            return;
-        }
-        None => {}
+    if delta < 0 && past_start {
+        restart_from_top(state);
+        return;
     }
     let Some(i) = state.queue.lock().unwrap().step(delta) else { return };
     play_queue_at(state, i);
+}
+
+/// The previous queue entry, however far into the track (Android's long press of the volume
+/// down key: "previous track", not the button's restart). Shuffle and repeat lead where the
+/// buttons' previous does; at the first entry with nowhere before it the track starts over.
+#[cfg_attr(desktop, allow(dead_code))]
+pub(crate) fn previous_entry(state: &AppState) {
+    let _one = state.play_lock.lock().unwrap();
+    let before = state.queue.lock().unwrap().step(-1);
+    match before {
+        Some(i) => play_queue_at(state, i),
+        None => restart_from_top(state),
+    }
+}
+
+/// The track that plays starts over (in place if the player can, else anew at 0). Call with
+/// `play_lock` held.
+#[cfg_attr(desktop, allow(dead_code))]
+fn restart_from_top(state: &AppState) {
+    let seeked = state.player.lock().unwrap().as_ref().map(|p| p.seek(0.0));
+    match seeked {
+        Some(true) => *state.resume_at.lock().unwrap() = None,
+        Some(false) => {
+            let _ = restart_locked(state, Some(0.0));
+        }
+        None => {}
+    }
 }
 
 #[tauri::command(async)]
@@ -1360,6 +1389,8 @@ impl StatusDto {
             crossfading: false,
             volume_db: None,
             level: None,
+            bit_perfect: None,
+            source_truncated: None,
         }
     }
 }
@@ -1379,16 +1410,22 @@ fn status(state: State<'_, AppState>) -> StatusDto {
         // was finished is being replaced).
         let last = state.last_status.lock().unwrap().clone();
         return match last {
-            Some(s) => StatusDto { buffering: true, finished: false, queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step, ..s },
+            // (Not its signal: that may be the track before's.)
+            Some(s) => StatusDto { buffering: true, finished: false, queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step, bit_perfect: None, source_truncated: None, ..s },
             None => StatusDto { buffering: true, ..StatusDto::idle(queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step) },
         };
     };
-    let s = match player.as_ref() {
+    let mut heard = None;
+    let mut s = match player.as_ref() {
         Some(p) => {
             // (First: on Android it pauses a player whose DAC was pulled out.)
             let output_error = p.output_error();
             let failed = output_error.is_some();
             let error = p.source_error().map(UserError::other).or(output_error);
+            let track = p.heard();
+            let (bit_perfect, source_truncated) = p.path.now(&track);
+            let level = p.path.level_of(&track).map(|l| LevelDto { db: l.gain_db(), basis: l.basis, limited: l.limited });
+            heard = Some(track);
             StatusDto {
                 active: true,
                 position: resume_at.unwrap_or_else(|| p.position_secs()),
@@ -1413,14 +1450,39 @@ fn status(state: State<'_, AppState>) -> StatusDto {
                 dsd_step,
                 crossfading: p.crossfading(),
                 volume_db: p.volume_db(),
-                level: p.path.level_of(&p.heard()).map(|l| LevelDto { db: l.gain_db(), basis: l.basis, limited: l.limited }),
+                level,
+                bit_perfect: Some(bit_perfect),
+                source_truncated: Some(source_truncated),
             }
         }
         None => StatusDto::idle(queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step),
     };
     drop(player);
+    // Only for the track `now_playing` names (one that just joined on isn't yet); then its
+    // signal follows too, for whoever reads it next. A restart holds `current` while it finds
+    // the device and starts it (seconds): no answer then, rather than a wait.
+    let ours = heard.is_some_and(|h| current_is(&state, &h) == Some(true));
+    if !ours {
+        (s.bit_perfect, s.source_truncated) = (None, None);
+    } else if let (Some(bit_perfect), Some(truncated)) = (s.bit_perfect, s.source_truncated)
+        && let Some(n) = state.now.lock().unwrap().as_mut().filter(|n| n.rev == now_rev)
+    {
+        n.signal.bit_perfect = bit_perfect;
+        n.signal.source_truncated = truncated;
+    }
     *state.last_status.lock().unwrap() = Some(s.clone());
     s
+}
+
+/// Whether `track` is the one `current` holds; None while a restart holds `current` (see
+/// `restart_with`), for callers that mustn't wait for it.
+fn current_is(state: &AppState, track: &Arc<Track>) -> Option<bool> {
+    let current = match state.current.try_lock() {
+        Ok(g) => g,
+        Err(TryLockError::WouldBlock) => return None,
+        Err(TryLockError::Poisoned(p)) => p.into_inner(),
+    };
+    Some(current.as_ref().is_some_and(|c| Arc::ptr_eq(&c.track, track)))
 }
 
 /// Peak level per channel (dBFS, floored at −90) since the previous call.
@@ -2188,6 +2250,19 @@ mod tests {
         assert_eq!(release_paused_output(&state), Some(false));
         assert!(matches!(restart_with(&state, Some(12.0), None), Ok(None)));
         assert_eq!(*state.resume_at.lock().unwrap(), None);
+    }
+
+    /// `status` asks whether the heard track is the current one without waiting for a
+    /// restart that holds `current` (it finds the device and starts it, seconds).
+    #[test]
+    fn status_does_not_wait_for_a_restart() {
+        let state = AppState::default();
+        let track = Arc::new(Track::from_samples(48_000, 2, Some(24), &[0.0; 96], Default::default()));
+        assert_eq!(current_is(&state, &track), Some(false));
+        let held = state.current.lock().unwrap();
+        assert_eq!(current_is(&state, &track), None);
+        drop(held);
+        assert_eq!(current_is(&state, &track), Some(false));
     }
 
     /// Levelling by album holds while albums play through; a shuffled queue is levelled

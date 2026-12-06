@@ -33,10 +33,17 @@ public struct UiError: Sendable, Hashable {
 @MainActor
 @Observable
 public final class PlayerStore {
-    public private(set) var status = Status()
+    /// The core's state, read at every poll (four times a second while music plays): a view that
+    /// reads it is drawn again each time. The lists read ``signal``, ``playing`` and
+    /// ``hasLiveSignal`` instead, which change only when they change.
+    public private(set) var status = Status() {
+        didSet { settleSignal() }
+    }
     /// When ``status`` was read: the position runs on from there while playing.
     public private(set) var statusAt = ContinuousClock.now
-    public private(set) var now: NowPlaying?
+    public private(set) var now: NowPlaying? {
+        didSet { settleSignal() }
+    }
     public private(set) var error: UiError?
     /// A track is being started (the play key waits).
     public private(set) var loading = false
@@ -47,6 +54,12 @@ public final class PlayerStore {
     /// still, and what comes from outside (the system's media keys, the phone remote) only
     /// pauses, resumes or seeks the test's sound.
     public private(set) var inBlindTest = false
+    /// The player waits to resume (see Resume.swift): the app started with a place to come back
+    /// to. The queue's entry ``index`` is shown as paused at the place, and nothing is loaded in
+    /// the core: no output opened, no DAC asked for, until Play starts it there
+    /// (``togglePause()``). Meanwhile ``now`` is a stand-in for the track, with no signal: the
+    /// lamp and the readout see nothing playing.
+    public private(set) var waiting: Waiting?
 
     // MARK: The queue
 
@@ -97,9 +110,24 @@ public final class PlayerStore {
 
     // MARK: What the screens read
 
-    public var signal: SignalState { SignalState(now: now, status: status) }
-    public var liveNow: NowPlaying? { status.hasLiveSignal ? now : nil }
-    public var playing: Bool { status.hasLiveSignal && !status.paused }
+    /// What reaches the DAC, kept apart from the status it comes from: a list's rows show it
+    /// (the playing row in the signal's colour) and are drawn again only when it changes, not at
+    /// every poll of the position.
+    public private(set) var signal: SignalState = .none
+    /// A track is loaded and not finished (`status.hasLiveSignal`), likewise kept apart.
+    public private(set) var hasLiveSignal = false
+    public private(set) var playing = false
+    public var liveNow: NowPlaying? { hasLiveSignal ? now : nil }
+
+    /// The three above after a change of the status or the track, each set only when it moves
+    /// (an equal value set would still wake whoever reads it).
+    private func settleSignal() {
+        let next = SignalState(now: now, status: status)
+        if next != signal { signal = next }
+        if status.hasLiveSignal != hasLiveSignal { hasLiveSignal = status.hasLiveSignal }
+        let sounding = status.hasLiveSignal && !status.paused
+        if sounding != playing { playing = sounding }
+    }
 
     /// The playing track can carry the listener's heart (a file, not a streaming track).
     public var canMark: Bool { !testing && !inBlindTest && markable(now?.path) }
@@ -108,10 +136,12 @@ public final class PlayerStore {
     /// The track's length as the screens show it: the core's while it plays, else the track's own.
     public var duration: Double { status.active ? status.duration : (now?.duration ?? 0) }
 
-    /// The position at `instant`, between two polls.
+    /// The position at `instant`, between two polls; waiting to resume, the place. While the
+    /// core buffers (a stream that stalls) the position stands still: the core's own.
     public func position(at instant: ContinuousClock.Instant = .now) -> Double {
+        if let waiting, !testing { return waiting.position }
         var p = status.position
-        if status.active && !status.paused {
+        if status.active && !status.paused && !status.buffering {
             let elapsed = statusAt.duration(to: instant)
             p += Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
         }
@@ -186,11 +216,18 @@ public final class PlayerStore {
     public let platform: Platform
     @ObservationIgnored private let api: PlayerApi
     @ObservationIgnored private let settings: UiSettings
+    /// Where listening stopped is kept (nil: nowhere, the stand-in's demo and the tests).
+    @ObservationIgnored private let resume: ResumeStore?
+    /// The access held to music handed over from outside the library (the Mac App Store's
+    /// sandbox), kept with the place for the queue's entries in it.
+    @ObservationIgnored public let access: FileAccess
 
-    public init(api: PlayerApi, settings: UiSettings, platform: Platform = .current) {
+    public init(api: PlayerApi, settings: UiSettings, platform: Platform = .current, resume: ResumeStore? = nil, access: FileAccess? = nil) {
         self.api = api
         self.settings = settings
         self.platform = platform
+        self.resume = resume
+        self.access = access ?? FileAccess(.none)
         self.marks = MarksStore(api: api)
         shuffle = settings.bool("shuffle", false)
         repeatMode = settings.choice("repeat", repeatModes, "off")
@@ -295,7 +332,11 @@ public final class PlayerStore {
                 }
             }
         }
+        let cameBack = Task { await comeBack() }
+        self.cameBack = cameBack
         return Task {
+            // The place kept last time first: what follows goes by the queue it brings back.
+            await cameBack.value
             async let marks: Void = marks.load()
             // The devices first, so the picked output and whose settings to send are known.
             await refreshDevices()
@@ -318,6 +359,11 @@ public final class PlayerStore {
         guard next != q else { return }
         q = next
         mirrorQueue()
+        // (Music handed over that left the queue: its access is let go.)
+        access.settle(q.paths)
+        // (Waiting to resume, the stand-in follows the entry waited at.)
+        if waiting != nil { showWaiting() }
+        keepIfChanged()
     }
 
     private func setIndex(_ i: Int) {
@@ -420,7 +466,9 @@ public final class PlayerStore {
                     testing = false
                     try? await api.stop()
                     showNow(nil)
-                    if q.index >= 0 { await playIndexNow(q.index) }
+                    // (Waiting to resume, nothing played before the test: the place goes on
+                    // waiting.)
+                    if waiting != nil { showWaiting() } else if q.index >= 0 { await playIndexNow(q.index) }
                 }
             }
             polling = false
@@ -454,9 +502,11 @@ public final class PlayerStore {
     /// Fetch the status; when the core has moved on to another track by itself, show it.
     private func catchUp() async throws {
         let s = try await api.status()
-        let released = status.active && !s.active && now != nil && s.advanceError == nil
+        let released = status.active && !s.active && now != nil && s.advanceError == nil && waiting == nil
         status = s
         statusAt = .now
+        if s.finished && !testing { ended = true }
+        defer { keepIfChanged() }
         // At the end of the queue the Mac releases the DAC and restores its system rate.
         if platform == .mac && released { Task { await refreshDevices() } }
         adoptFilterStep(s.filterStep)
@@ -473,15 +523,24 @@ public final class PlayerStore {
         // The queue stopped at a track it couldn't open: nothing is loaded (the core still
         // names the track before it), the player shows that track and why. (The channel test
         // is no track: it stays on show until it ends.)
-        if !testing { showNow(s.advanceError != nil && !s.active ? nil : n) }
-        if let i = s.queueIndex { setIndex(i) }
+        if !testing && !(waiting != nil && n == nil) {
+            showNow(s.advanceError != nil && !s.active ? nil : n)
+            // A track the core started itself: what it plays wins over a place waited at.
+            if n != nil {
+                setWaiting(nil)
+                ended = s.finished
+            }
+        }
+        // (Waiting to resume with nothing loaded, the entry waited at stays the queue's.)
+        if n != nil || waiting == nil, let i = s.queueIndex { setIndex(i) }
         if let advance = s.advanceError { error = UiError(key: "err.play", name: advance.name, cause: advance.error) }
     }
 
     private func showNow(_ next: NowPlaying?) {
-        let had = now != nil
+        let had = now != nil && !showingStandIn
         let next = next.map(retagged)
         now = next
+        showingStandIn = false
         // The track's own title from its tags, for its queue row from now on.
         // (A file without a title in its tags is named after its file by the core: left to the
         // queue's own way of naming it.)
@@ -493,11 +552,277 @@ public final class PlayerStore {
         if had && next == nil { Task { await refreshDevices() } }
     }
 
+    // MARK: Where listening stopped
+
+    /// The start's look at the place kept is over (``comeBack()``): what follows it may go on.
+    @ObservationIgnored private var cameBack: Task<Void, Never>?
+    /// The place is kept from now on (after the start's look at the place kept before).
+    @ObservationIgnored private var keeping = false
+    /// The queue played to its end (the last track finished, its output perhaps let go since):
+    /// what is kept is its first track from the start. Until a track starts again.
+    @ObservationIgnored private var ended = false
+    /// ``now`` is the stand-in for the track waiting to resume, not what the core plays.
+    @ObservationIgnored private var showingStandIn = false
+    /// The artists of the entries the library may not know, as the place kept named them.
+    @ObservationIgnored private var keptArtists: [String: String] = [:]
+    /// The library's artwork of the tracks waited at, by path (empty: asked, or none).
+    @ObservationIgnored private var standInCovers: [String: String] = [:]
+    /// What the place was last kept for (or looked at, while it couldn't be kept).
+    @ObservationIgnored private var keptFor: KeptFor?
+    /// The ten-second saves, while music plays.
+    @ObservationIgnored private var keepTimer: Task<Void, Never>?
+
+    /// The library's track at a path, for the track waiting to resume (``LibraryStore`` sets it).
+    @ObservationIgnored public var libraryTrack: (@MainActor (String) -> LibTrack?)?
+    /// The library's folders (nil: not known yet), for the bookmarks kept with the place
+    /// (``LibraryStore`` sets it).
+    @ObservationIgnored public var libraryFolders: (@MainActor () -> [String]?)?
+
+    /// Everything but the position: a change of any of it keeps the place at once.
+    private struct KeptFor: Equatable {
+        var queue: QueueState
+        var waiting: Waiting?
+        var rev: Int64?
+        var active: Bool
+        var paused: Bool
+        var finished: Bool
+        var loading: Bool
+        var testing: Bool
+        var inBlindTest: Bool
+    }
+
+    static let keepEvery: Duration = .seconds(10)
+
+    /// At the start: the place kept last time comes back as a queue waiting to resume, when the
+    /// core has nothing loaded and nothing was queued meanwhile (the stand-in's demo queue, a
+    /// file handed over at launch). A core that already plays keeps what it plays. From then on
+    /// the place is kept as it changes.
+    private func comeBack() async {
+        defer {
+            keeping = true
+            keepIfChanged()
+        }
+        guard let resume else { return }
+        let saved = await Task.detached(priority: .userInitiated) {
+            // (On the iPhone the app's folder may have moved with an update: its files are found there.)
+            resume.load()?.relocated(home: NSHomeDirectory()) { FileManager.default.fileExists(atPath: $0) }
+        }.value
+        let core = try? await api.status()
+        let untouched = q.paths.isEmpty && now == nil && !loading && !testing
+        guard var saved, untouched, core?.active != true else { return }
+        // Music handed over from outside the library: its access back through the bookmarks
+        // kept, before anything asks whether its files are still there (folders that moved
+        // followed).
+        if let bookmarks = saved.bookmarks {
+            saved = saved.moving(await access.restore(bookmarks))
+            guard q.paths.isEmpty && now == nil && !loading && !testing else {
+                access.settle(q.paths)
+                return
+            }
+        }
+        labels.merge(saved.labels.mapValues(\.title)) { mine, _ in mine }
+        keptArtists = saved.labels.compactMapValues(\.artist)
+        waiting = Waiting(position: saved.position, duration: saved.duration, album: saved.album, cover: saved.cover)
+        setQueue(saved.queue)
+        showWaiting()
+        NSLog("BitSpring: listening place back: entry %d of %d at %.1f s; nothing is opened until Play", saved.index + 1, saved.paths.count, saved.position)
+    }
+
+    private func setWaiting(_ next: Waiting?) {
+        guard next != waiting else { return }
+        waiting = next
+        if next != nil {
+            showWaiting()
+        } else if showingStandIn {
+            showingStandIn = false
+            now = nil
+        }
+        keepIfChanged()
+    }
+
+    /// The track waiting to resume, as the screens show it: as the library knows it, else as the
+    /// queue names it, with the album and the artwork kept with it; its artwork otherwise the
+    /// library's album's. No signal: nothing plays.
+    private func showWaiting() {
+        guard let w = waiting, !testing, q.paths.indices.contains(q.index) else { return }
+        let path = q.paths[q.index]
+        let t = libraryTrack?(path)
+        let cover = w.cover ?? standInCovers[path].flatMap { $0.isEmpty ? nil : $0 }
+        let signal = Signal(sourceRate: t?.sampleRate ?? 0, sourceBits: t?.bits, deviceRate: 0, dacBits: nil, transport: "", bitPerfect: false)
+        now = retagged(NowPlaying(
+            path: path,
+            title: t?.title ?? label(of: path),
+            artist: t?.artist ?? keptArtists[path],
+            album: t?.album ?? w.album,
+            year: t?.year,
+            cover: cover,
+            channels: t?.channels ?? 2,
+            duration: w.duration > 0 ? w.duration : t?.duration ?? 0,
+            deviceName: "",
+            signal: signal,
+            rev: -1
+        ))
+        showingStandIn = true
+        // (Embedded art isn't kept: the library's copy of the album's artwork, asked for once.)
+        if cover == nil, let t, standInCovers[path] == nil {
+            standInCovers[path] = ""
+            let api = api
+            Task {
+                guard let file = (try? await api.coverPath(t.albumId, small: false)) ?? nil else { return }
+                standInCovers[path] = file
+                if waiting != nil, showingStandIn, now?.path == path { showWaiting() }
+            }
+        }
+    }
+
+    /// The library's lists changed: the track waiting to resume is shown as it knows it now.
+    public func libraryChanged() {
+        if waiting != nil { showWaiting() }
+    }
+
+    /// The library's first whole look at this start is in (`known`: its tracks' paths): the
+    /// remembered queue loses the entries that are gone, quietly (see ``dropGone(_:waiting:keep:)``,
+    /// ``stillThere(_:known:signedIn:exists:)``). Only while it still waits to resume: once
+    /// something plays, the queue is the listener's, and a track that can't be found says so
+    /// when it comes.
+    public func dropGoneEntries(known: Set<String>) async {
+        await cameBack?.value
+        guard let w = waiting else { return }
+        let before = q
+        // (The services signed in; nil when the core couldn't say: their tracks stay, not knowing.)
+        var signedIn: Set<String>? = []
+        if before.paths.contains(where: { serviceOf($0) != nil }) {
+            do {
+                let st = try await api.streamingStatus()
+                signedIn = st.available ? Set(st.accounts.filter(\.signedIn).map(\.service)) : []
+            } catch {
+                signedIn = nil
+            }
+        }
+        let paths = Set(before.paths)
+        let unreachable = access.unreachable
+        let there = await Task.detached(priority: .utility) { [signedIn] in
+            Dictionary(uniqueKeysWithValues: paths.map { p in (p, stillThere(p, known: known, signedIn: signedIn, unreachable: unreachable) { FileManager.default.fileExists(atPath: $0) }) })
+        }.value
+        // (Changed meanwhile: the listener's doing, which comes first.)
+        guard q == before, waiting == w else { return }
+        guard let kept = dropGone(before, waiting: w, keep: { there[$0] ?? true }) else {
+            var empty = QueueState()
+            empty.index = -1
+            setWaiting(nil)
+            setQueue(empty)
+            NSLog("BitSpring: listening place gone: none of its %d tracks is there any more", before.paths.count)
+            return
+        }
+        guard kept.queue != before else { return }
+        waiting = kept.waiting
+        setQueue(kept.queue)
+        showWaiting()
+        keepIfChanged()
+        NSLog("BitSpring: listening place: %d of %d tracks gone, left out", before.paths.count - kept.queue.paths.count, before.paths.count)
+    }
+
+    /// Keep the place if anything but the position changed since it was last kept: the queue or
+    /// its entry, the track, playing / paused / finished / nothing loaded, the place waited at,
+    /// a track done starting. The position, which moves all the time, is kept every ten seconds
+    /// while music plays (the process can end without a word), and when the app goes out of
+    /// sight or quits (``keepNow()``).
+    private func keepIfChanged() {
+        guard keeping else { return }
+        let key = KeptFor(queue: q, waiting: waiting, rev: showingStandIn ? nil : now?.rev, active: status.active, paused: status.paused, finished: status.finished, loading: loading, testing: testing, inBlindTest: inBlindTest)
+        let sounding = status.hasLiveSignal && !status.paused && !testing && waiting == nil
+        if sounding, keepTimer == nil {
+            keepTimer = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: Self.keepEvery)
+                    guard !Task.isCancelled else { return }
+                    // (The core's position now: with the app out of sight the polls stop, and
+                    // the time since the last one isn't music heard if the stream stalled.)
+                    await self?.lookAgain()
+                    guard !Task.isCancelled else { return }
+                    self?.keep()
+                }
+            }
+        } else if !sounding, let timer = keepTimer {
+            timer.cancel()
+            keepTimer = nil
+        }
+        guard key != keptFor else { return }
+        keptFor = key
+        keep()
+    }
+
+    /// Keep the place as it stands. Not while a track starts, the channel test plays or a blind
+    /// test has the player: the status is then not the queue's track's.
+    private func keep() {
+        guard keeping, let resume, !loading, !testing, !inBlindTest else { return }
+        resume.save(placeNow())
+    }
+
+    /// Keep the place now, on disk before this returns: the app quits (or goes out of sight,
+    /// see ``keepGoingAway()``).
+    public func keepNow() {
+        guard keeping, let resume, !loading, !testing, !inBlindTest else { return }
+        resume.saveNow(placeNow())
+    }
+
+    /// The app goes out of sight (the system may end it there): the place kept at once, then
+    /// again with the core's position read afresh (the last poll's, run on to now, may not be
+    /// what was heard: a stream that stalled meanwhile).
+    @discardableResult
+    public func keepGoingAway() -> Task<Void, Never> {
+        keepNow()
+        return Task {
+            await lookAgain()
+            keepNow()
+        }
+    }
+
+    /// The status read again, quietly (a failure leaves the last one).
+    private func lookAgain() async {
+        try? await catchUp()
+    }
+
+    /// The place as it stands now (see ``spotToKeep(_:waiting:loaded:ended:position:duration:)``),
+    /// with what the queue calls its entries.
+    private func placeNow() -> SavedPlace? {
+        let n = testing || showingStandIn ? nil : now
+        let loaded = n != nil && status.active && !status.finished && !loading ? n?.path : nil
+        let length = status.duration > 0 ? status.duration : n?.duration ?? 0
+        // (Buffering, the core's own position: nothing is heard meanwhile.)
+        let at = status.buffering ? status.position : position()
+        guard let spot = spotToKeep(q, waiting: waiting, loaded: loaded, ended: ended, position: at, duration: length) else { return nil }
+        let path = q.paths[spot.index]
+        let w = spot.index == q.index ? waiting : nil
+        let track = spot.index == q.index && n?.path == path ? n : nil
+        var words: [String: SavedLabel] = [:]
+        for p in q.paths {
+            if let title = labels[p] { words[p] = SavedLabel(title: title, artist: keptArtists[p]) }
+        }
+        // (A streaming track's artist, which no library knows.)
+        if let track, serviceOf(path) != nil, let artist = track.artist { words[path] = SavedLabel(title: words[path]?.title ?? track.title, artist: artist) }
+        return SavedPlace(
+            paths: q.paths,
+            straight: q.straight,
+            nextPlace: q.nextPlace,
+            index: spot.index,
+            position: spot.position,
+            duration: spot.duration,
+            savedAt: Int64((Date().timeIntervalSince1970 * 1000).rounded()),
+            labels: words,
+            album: track?.album ?? w?.album,
+            // (Embedded art is the file's own, found again from the library; an address is kept.)
+            cover: (track?.cover ?? w?.cover).flatMap { $0.hasPrefix("data:") ? nil : $0 },
+            bookmarks: access.bookmarks(for: q.paths, libraryFolders: libraryFolders?())
+        )
+    }
+
     // MARK: Playing
 
     private func playIndexNow(_ i: Int, startAt: Double = 0, paused: Bool = false) async {
         guard q.paths.indices.contains(i), !selected.isEmpty else { return }
         let path = q.paths[i]
+        let from = q.index
         loading = true
         testing = false
         do {
@@ -514,13 +839,19 @@ public final class PlayerStore {
             status.duration = n.duration
             status.nowRev = n.rev
             statusAt = .now
+            setWaiting(nil)
+            ended = false
             setIndex(i)
             error = nil
         } catch {
             self.error = UiError(key: "err.play", name: label(of: path), cause: engineError(error))
+            // Waiting to resume, the place stays; another entry that didn't start waits in its
+            // stead, from its start (as the play key would try it next).
+            if waiting != nil && i != from { setWaiting(.start) }
             setIndex(i)
         }
         loading = false
+        keepIfChanged()
         // (The web page follows by the `player` event; this shows the new state at once.)
         pollNow()
     }
@@ -576,7 +907,8 @@ public final class PlayerStore {
     private func enqueueNow(_ paths: [String]) async {
         let first = q.paths.count
         setQueue(q.appending(paths))
-        if !status.active || status.finished { await playIndexNow(first) }
+        // (Waiting to resume, a track is there, paused: what is added waits behind it.)
+        if waiting == nil && (!status.active || status.finished) { await playIndexNow(first) }
     }
 
     // MARK: Opening files
@@ -645,6 +977,14 @@ public final class PlayerStore {
     public func remove(at i: Int) {
         guard q.paths.indices.contains(i) else { return }
         let (rest, current) = q.removing(at: i)
+        if current && waiting != nil {
+            // The track waited at taken out: the next one waits in its place, from its start
+            // (nothing is loaded to stop).
+            let next = waitingAfterRemoval(rest, removed: i)
+            setWaiting(next != nil ? .start : nil)
+            setQueue(next ?? rest)
+            return
+        }
         setQueue(rest)
         if current {
             quietly { try await $0.stop() }
@@ -658,6 +998,9 @@ public final class PlayerStore {
     }
 
     public func clearQueue() {
+        // (The place kept goes with the queue: that is what the listener means.)
+        setWaiting(nil)
+        ended = false
         quietly { try await $0.stop() }
         var empty = q.replacing(with: [])
         empty.index = -1
@@ -671,6 +1014,12 @@ public final class PlayerStore {
     }
 
     private func togglePauseNow() async {
+        // Waiting to resume: the track starts at the place, through the usual start.
+        if let w = waiting, !testing {
+            guard !loading else { return }
+            if let move = waitingPlay(q, w) { await waitingMove(move) }
+            return
+        }
         guard status.hasLiveSignal else {
             if !q.paths.isEmpty { await playIndexNow(max(q.index, 0)) }
             return
@@ -686,7 +1035,17 @@ public final class PlayerStore {
         Task { await nextNow() }
     }
 
+    /// A key's doing while waiting to resume (see ``WaitingMove``).
+    private func waitingMove(_ move: WaitingMove) async {
+        if let i = move.index { await playIndexNow(i, startAt: move.at) } else { await seekNow(move.at) }
+    }
+
     private func nextNow() async {
+        if waiting != nil && !testing {
+            // Waiting to resume: the track after, from its start.
+            if let move = waitingNext(q, repeatMode: repeatMode) { await waitingMove(move) }
+            return
+        }
         if q.index < q.paths.count - 1 {
             await playIndexNow(q.index + 1)
         } else if repeatMode == "all" && !q.paths.isEmpty {
@@ -701,6 +1060,12 @@ public final class PlayerStore {
     }
 
     private func previousNow() async {
+        if waiting != nil && !testing {
+            // Waiting to resume: the track before, from its start (at the queue's first, the
+            // place goes back to its start, still without a sound).
+            await waitingMove(waitingPrevious(q, repeatMode: repeatMode))
+            return
+        }
         if position() > 3 || (q.index <= 0 && repeatMode != "all") {
             await seekNow(0)
         } else {
@@ -710,6 +1075,11 @@ public final class PlayerStore {
 
     @discardableResult
     public func seek(_ seconds: Double) -> Task<Void, Never> {
+        // Waiting to resume, the place moves (and is kept), nothing more: no sound.
+        if let w = waiting, !testing {
+            setWaiting(w.seek(seconds, length: duration))
+            return Task {}
+        }
         // Shown at once, so the thumb doesn't jump back while the core catches up.
         status.position = seconds
         statusAt = .now
@@ -717,9 +1087,15 @@ public final class PlayerStore {
     }
 
     private func seekNow(_ seconds: Double) async {
+        if let w = waiting, !testing {
+            setWaiting(w.seek(seconds, length: duration))
+            return
+        }
         status.position = seconds
         statusAt = .now
         try? await api.seek(seconds)
+        // (A seek moves the place by more than the ten-second saves would catch up with.)
+        keep()
     }
 
     // MARK: Shuffle and repeat
@@ -1072,6 +1448,7 @@ public final class PlayerStore {
     /// A blind test takes the player (`true`) or gives it back.
     public func handOver(_ on: Bool) {
         inBlindTest = on
+        keepIfChanged()
         pollNow()
     }
 
@@ -1196,13 +1573,16 @@ public final class PlayerStore {
         case "pause":
             if status.active && !status.paused { try? await api.setPaused(true) }
         case "stop":
-            try? await api.stop()
-            showNow(nil)
+            // (Waiting to resume, nothing is loaded to stop: the place stays.)
+            if waiting == nil {
+                try? await api.stop()
+                showNow(nil)
+            }
         case "next": await nextNow()
         case "prev": await previousNow()
         case "shuffle": await setShuffleNow(c.on ?? !shuffle)
         case "repeat": pickRepeat(c.mode ?? nextRepeat(repeatMode))
-        case "seek": if let secs = c.secs { try? await api.seek(secs) }
+        case "seek": if let secs = c.secs { await seekNow(secs) }
         case "jump": if let i = c.index { await playIndexNow(i) }
         case "play": if let paths = c.paths { await playPathsNow(paths, start: c.index ?? 0) }
         case "enqueue": if let paths = c.paths { await enqueueNow(paths) }

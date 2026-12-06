@@ -49,7 +49,12 @@ data class Downmix(val to: String, val gainDb: Double)
 @Serializable
 data class Signal(
     val sourceRate: Int,
+    /** As stored (32 for a float file too). */
     val sourceBits: Int? = null,
+    /** PCM with more significant bits than the engine's 24 carry: the lowest are cut. Not a 32-bit
+     *  float file, nor 24-bit audio padded out to 32. Can settle after the start: see [signalNow].
+     *  (Missing from an older engine: false.) */
+    val sourceTruncated: Boolean = false,
     /** f64 on the Rust side ("96000.0"). */
     val deviceRate: Double,
     val dacBits: Int? = null,
@@ -161,6 +166,10 @@ data class Status(
     val crossfading: Boolean = false,
     val volumeDb: Double? = null,
     val level: Level? = null,
+    /** The signal's bitPerfect and sourceTruncated as they are now (see [signalNow]); null when
+     *  nothing plays or the track heard isn't now_playing's yet. */
+    val bitPerfect: Boolean? = null,
+    val sourceTruncated: Boolean? = null,
 ) {
     // A finished track can still hold its output briefly, but it is no longer playing.
     val playing: Boolean get() = active && !paused && !finished

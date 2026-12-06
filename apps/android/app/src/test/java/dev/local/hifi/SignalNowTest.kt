@@ -1,0 +1,45 @@
+package dev.local.hifi
+
+import dev.local.hifi.core.NowPlaying
+import dev.local.hifi.core.PlayerApi
+import dev.local.hifi.core.Signal
+import dev.local.hifi.core.SignalNow
+import dev.local.hifi.core.SignalState
+import dev.local.hifi.core.Status
+import dev.local.hifi.core.signalNow
+import dev.local.hifi.core.signalState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** "Cut to 24" and bit-perfect go by what a file's samples carry, and can settle after the start. */
+class SignalNowTest {
+    private val json = PlayerApi.json
+
+    /** A 32-bit file at its start: cut, as far as anything was decoded. */
+    private val now = NowPlaying(
+        path = "/a.wav", title = "a", channels = 2, duration = 60.0, deviceName = "DAC", rev = 7,
+        signal = Signal(sourceRate = 44100, sourceBits = 32, sourceTruncated = true, deviceRate = 44100.0, dacBits = 32, transport = "Usb", exclusive = true, bitPerfect = false),
+    )
+
+    @Test
+    fun anOlderEngineCutsNothing() {
+        val s = json.decodeFromString(Signal.serializer(), """{"sourceRate":44100,"sourceBits":32,"deviceRate":44100.0,"transport":"Usb","bitPerfect":true}""")
+        assertFalse(s.sourceTruncated)
+        val st = json.decodeFromString(Status.serializer(), """{"active":true,"nowRev":7}""")
+        assertNull(st.bitPerfect)
+        assertNull(st.sourceTruncated)
+    }
+
+    @Test
+    fun theStatusSaysWhereItStandsNow() {
+        val settled = Status(active = true, nowRev = 7, bitPerfect = true, sourceTruncated = false)
+        assertEquals(SignalNow(bitPerfect = true, sourceTruncated = false), signalNow(now, settled))
+        assertEquals(SignalState.BitPerfect, signalState(now, settled))
+        // A status of another track, or none of it: the signal's own.
+        assertEquals(SignalNow(bitPerfect = false, sourceTruncated = true), signalNow(now, settled.copy(nowRev = 8)))
+        assertEquals(SignalNow(bitPerfect = false, sourceTruncated = true), signalNow(now, Status(active = true, nowRev = 7)))
+        assertEquals(SignalState.Processed, signalState(now, settled.copy(active = false)))
+    }
+}

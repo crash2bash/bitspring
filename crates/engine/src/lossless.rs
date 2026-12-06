@@ -147,7 +147,8 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
         cover: meta.cover.or(file_meta.cover),
         gain: if range.is_some() { file_meta.gain.of_image() } else { file_meta.gain },
     };
-    let track = Track::new(rate, info.channels, Some(info.bits), false, meta, length as usize);
+    let mut track = Track::new(rate, info.channels, Some(info.bits), false, meta, length as usize);
+    track.float = info.float;
     let track = Arc::new(track.starting_at(start as usize).windowed(WINDOW_BYTES));
     let mine = track.clone();
     let scale = 1.0 / (1u64 << (info.bits - 1)) as f32;
@@ -172,7 +173,9 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
                 pcm.clear();
                 if float {
                     pcm.extend(part.iter().map(|&v| f32::from_bits(v as u32)));
+                    mine.note_f32([&pcm[..]]);
                 } else {
+                    mine.note_int32([part]);
                     pcm.extend(part.iter().map(|&v| v as f32 * scale));
                 }
                 if !mine.push(&pcm) {
@@ -345,7 +348,7 @@ impl Source for Tta {
 // ---------------------------------------------------------------------------------------------
 
 /// APEv2 tags (all three formats use them), else ID3v2 (some TTA files).
-fn read_tags(path: &Path) -> Result<TrackMeta> {
+pub(crate) fn read_tags(path: &Path) -> Result<TrackMeta> {
     let mut f = File::open(path)?;
     let mut m = TrackMeta::default();
     if let Some(tag) = ape_decoder::read_tag(&mut f).ok().flatten() {

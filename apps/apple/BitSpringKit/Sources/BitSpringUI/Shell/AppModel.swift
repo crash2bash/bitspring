@@ -132,10 +132,11 @@ public final class AppModel {
     @ObservationIgnored private var stringsCache: [String: Strings] = [:]
     @ObservationIgnored private let api: PlayerApi
 
-    public init(backend: any Backend, settings: UiSettings, dictionaries: Dictionaries, version: String, demo: DemoScene? = nil, platform: Platform = .current, systemTags: [String] = Locale.preferredLanguages) {
+    public init(backend: any Backend, settings: UiSettings, dictionaries: Dictionaries, version: String, demo: DemoScene? = nil, platform: Platform = .current, systemTags: [String] = Locale.preferredLanguages, resume: ResumeStore? = nil) {
         self.settings = settings
         let api = PlayerApi(backend: backend)
-        let store = PlayerStore(api: api, settings: settings, platform: platform)
+        // (The demo keeps nothing: no bookmarks either.)
+        let store = PlayerStore(api: api, settings: settings, platform: platform, resume: resume, access: FileAccess(resume != nil ? .system : .none))
         self.store = store
         let locale = UiLocale.resolve(settings.string("language", UiLocale.auto), systemTags: systemTags)
         library = LibraryStore(api: api, settings: settings, player: store, strings: Strings(locale: locale, dictionaries: dictionaries))

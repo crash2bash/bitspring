@@ -2,10 +2,12 @@ package dev.local.hifi.ui.library
 
 import dev.local.hifi.ui.components.MarqueeText
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,10 +21,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
 import dev.local.hifi.R
 import dev.local.hifi.core.LibTrack
 import dev.local.hifi.core.MarksStore
@@ -56,7 +63,7 @@ fun playlistSwipe(s: Strings, picker: PlaylistPickerState, tr: LibTrack, entry: 
 
 /**
  * A library track in a list (TrackTable's phone columns): its number (the playing mark when it
- * plays), the title (under it [sub], when given), the length and the heart. Swiped right it
+ * plays) or its album's cover ([cover]), the title (under it [sub], when given), the length and the heart. Swiped right it
  * takes or leaves the heart, swiped left it goes to a playlist; a tap plays it.
  */
 @Composable
@@ -74,6 +81,8 @@ fun TrackLine(
     marker: (@Composable () -> Unit)? = null,
     /** What goes into a playlist (a streamed track's carries its recording code). */
     entry: PlaylistEntry? = null,
+    /** The album's cover instead of the number (the Tracks tab, where rows of every album meet). */
+    cover: Boolean = false,
 ) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
@@ -88,9 +97,13 @@ fun TrackLine(
                 .padding(start = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.width(30.dp), contentAlignment = Alignment.CenterEnd) {
-                if (current) Ic(if (playing) R.drawable.ic_graphic_eq else R.drawable.ic_pause_fill, live.text, size = 16.dp, label = s.t(if (playing) "common.playing" else "common.paused"))
-                else Text(tr.trackNumber?.let { s.num(it) } ?: "–", style = Type.figures, color = c.mistDim, textAlign = TextAlign.End)
+            if (cover) {
+                RowCover(tr, current, playing)
+            } else {
+                Box(Modifier.width(30.dp), contentAlignment = Alignment.CenterEnd) {
+                    if (current) Ic(if (playing) R.drawable.ic_graphic_eq else R.drawable.ic_pause_fill, live.text, size = 16.dp, label = s.t(if (playing) "common.playing" else "common.paused"))
+                    else Text(tr.trackNumber?.let { s.num(it) } ?: "–", style = Type.figures, color = c.mistDim, textAlign = TextAlign.End)
+                }
             }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -119,6 +132,47 @@ fun TrackLine(
                 Box(Modifier.width(12.dp))
             }
         }
+    }
+}
+
+/** The cover's side in a row (the Tracks tab's first column, and its empty head). */
+val ROW_COVER_SIZE = 42.dp
+
+private val RowCoverShape = RoundedCornerShape(9.dp)
+
+/**
+ * A row's album cover: the grid's small copy, asked for at the row's own size (decoded before
+ * the row is laid out, and little of it). A note on a quiet tile stands under it, so a track
+ * without artwork, or one whose artwork fails to load, shows the note (and a row needs no state
+ * of its own for it). The current track's cover goes dark under a ring in the signal's colour,
+ * with the playing or paused mark on it.
+ */
+@Composable
+private fun RowCover(tr: LibTrack, current: Boolean, playing: Boolean) {
+    val c = LocalTokens.current.colors
+    val context = LocalPlatformContext.current
+    val px = with(LocalDensity.current) { ROW_COVER_SIZE.roundToPx() }
+    val request = remember(tr.albumId, tr.hasCover, px) {
+        if (tr.hasCover && tr.albumId.isNotEmpty()) ImageRequest.Builder(context).data(AlbumCover(tr.albumId, small = true)).size(px).build() else null
+    }
+    Box(Modifier.size(ROW_COVER_SIZE).clip(RowCoverShape).background(c.control), contentAlignment = Alignment.Center) {
+        Ic(R.drawable.ic_music_note, c.mistDim, size = 20.dp)
+        if (request != null) AsyncImage(request, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (current) PlayingVeil(playing)
+    }
+}
+
+/** Over the current track's cover: a dark veil, the live ring, the playing or paused mark. */
+@Composable
+private fun PlayingVeil(playing: Boolean) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    val live = LocalLive.current
+    Box(
+        Modifier.fillMaxSize().background(c.raised.copy(alpha = 0.55f)).border(1.5.dp, live.live, RowCoverShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Ic(if (playing) R.drawable.ic_graphic_eq else R.drawable.ic_pause_fill, live.text, size = 20.dp, label = s.t(if (playing) "common.playing" else "common.paused"))
     }
 }
 

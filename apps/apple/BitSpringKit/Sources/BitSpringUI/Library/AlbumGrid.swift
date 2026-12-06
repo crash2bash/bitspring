@@ -35,6 +35,7 @@ struct AlbumGrid: View {
                             AlbumTile(album: album, side: side)
                         }
                     }
+                    .scrollTargetLayout()
                 }
             }
             // No least width: the tiles are a fixed size, and a scroll view is as wide as its
@@ -46,9 +47,12 @@ struct AlbumGrid: View {
             .padding(.horizontal, Self.padding)
             .padding(.bottom, 24)
         }
-        // The scroll view's own width, not its content's.
-        .onGeometry({ $0.size.width }) { width = $0 }
+        // The scroll view's own width, not its content's. (Never none: a moment without a width
+        // would take the grid away and the scroll view, left with nothing, back to its top.)
+        .onGeometry({ $0.size.width }) { if $0 > 0 { width = $0 } }
         .scrollDismissesKeyboard(.immediately)
+        // Its own place (the section's, an artist's, a genre's): kept when it is built again.
+        .keepsPlace(route.map(ListPlace.of) ?? ListPlace.of(.albums), in: library)
     }
 
     /// How many columns fit `width`, and each tile's side (whole points).
@@ -140,6 +144,7 @@ struct AlbumTile: View {
     @Environment(\.live) private var live
 
     var body: some View {
+        let _ = BodyCounts.tick("AlbumTile")
         let library = model.library
         let playing = library.playingAlbum == album.id
         let favorite = library.marks.isAlbumFavorite(album.id)

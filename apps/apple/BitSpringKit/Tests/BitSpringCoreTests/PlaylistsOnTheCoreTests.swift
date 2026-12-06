@@ -206,12 +206,15 @@ struct PlaylistsOnTheCoreTests {
         let before = try await api.libraryStatus().revision
         let tracks = try await api.libraryTracks()
         let mka = try #require(tracks.first { $0.path == files["mka"] }, "the scanner reads the Matroska file")
+        // The library says the Matroska file can't be written: the editor leaves it out.
+        #expect(mka.tagsEditable == false)
+        #expect(tracks.first { $0.path == files["spare"] }?.tagsEditable == true)
         var draft = TagDraft(tracks: [tracks.first { $0.path == files["spare"] }!, mka])
-        #expect(draft.readOnly == 0)
+        #expect(draft.readOnly == 1)
         draft.rows[0].title = "Spare (edited)"
-        draft.rows[1].title = "Refused"
         draft.setAlbum(.genre, "Hush")
-        let failed = try await api.editTags(draft.edits)
+        // Sent anyway (as from a core whose library didn't say): refused with its reason.
+        let failed = try await api.editTags(draft.edits + [(files["mka"]!, TagEdit(title: "Refused"))])
         #expect(failed.map(\.path) == [files["mka"]!])
         #expect(failed.first?.error.contains("can't be edited") == true)
         try await SilentMusic.scanned(api, after: before)

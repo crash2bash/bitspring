@@ -14,6 +14,22 @@ public enum LibraryRoute: Hashable, Sendable {
     case playlist(String)
 }
 
+/// The library's lists whose places are kept (``LibraryStore/places``): a section's own list, or
+/// the albums of an artist's, a genre's or every artist's page.
+public enum ListPlace {
+    public static func of(_ view: LibView) -> String { "section:\(view.rawValue)" }
+
+    public static func of(_ route: LibraryRoute) -> String {
+        switch route {
+        case .artist(let name): "artist:\(name)"
+        case .genre(let name): "genre:\(name)"
+        case .all(let byGenre): byGenre ? "all:genres" : "all:artists"
+        case .album(let id): "album:\(id)"
+        case .playlist(let id): "playlist:\(id)"
+        }
+    }
+}
+
 /// The library as Library.svelte keeps it (Android's LibraryState and LibraryNav): its status
 /// (folders, scan progress, counts), the albums and tracks (fetched again only when the
 /// library's revision moves), the lists' settings under the web UI's keys (`lib.view`,
@@ -51,6 +67,7 @@ public final class LibraryStore {
         didSet {
             guard albumSort != oldValue else { return }
             settings.put("lib.albumSort", albumSort.rawValue)
+            fromTheTop()
             computeAlbums()
         }
     }
@@ -62,6 +79,7 @@ public final class LibraryStore {
         didSet {
             guard hiResOnly != oldValue else { return }
             settings.put("lib.hiResOnly", hiResOnly)
+            fromTheTop()
             listsChanged()
         }
     }
@@ -72,6 +90,7 @@ public final class LibraryStore {
         didSet {
             guard favOnly != oldValue else { return }
             settings.put("lib.favOnly", favOnly)
+            fromTheTop()
             listsChanged()
         }
     }
@@ -79,7 +98,10 @@ public final class LibraryStore {
     /// The search as typed. Not kept: a new launch starts with the whole library.
     public var query = "" {
         didSet {
-            if searchTerm(query) != searchTerm(oldValue) { listsChanged() }
+            if searchTerm(query) != searchTerm(oldValue) {
+                fromTheTop()
+                listsChanged()
+            }
         }
     }
 
@@ -101,6 +123,11 @@ public final class LibraryStore {
     public private(set) var genreGroups: [AlbumGroup] = []
     /// The track list as it shows: what "Shuffle" over it plays.
     public private(set) var shownTracks: [LibTrack] = []
+    /// Move on each time the album lists (the grid, the artists, the genres) or the track list
+    /// are made again, whatever they hold: a list's rows ranked in its order (``RowRanks``) go
+    /// by them. Not observed: the lists themselves are.
+    @ObservationIgnored public private(set) var albumListsRevision = 0
+    @ObservationIgnored public private(set) var trackListRevision = 0
     /// The lists have been worked out once (until then nothing is said about them being empty).
     public private(set) var albumsReady = false
     public private(set) var tracksReady = false
@@ -122,6 +149,20 @@ public final class LibraryStore {
     public private(set) var anyDynamics = false
 
     // MARK: Where the screens are
+
+    /// Where each list was left: the id of the row at its top, by list (``ListPlace``). Each
+    /// section keeps its own (Android's LibraryNav keeps a list state per list), so a list built
+    /// again (another section and back, a page closed over it) opens where it was. Not observed:
+    /// the lists write it as they scroll and read it only when they are built.
+    @ObservationIgnored public var places: [String: String] = [:]
+    /// Moves on when a search, a filter or an order makes new lists: they start at their top
+    /// (as on Android), and the places kept are forgotten.
+    public private(set) var listsFromTop = 0
+
+    private func fromTheTop() {
+        places.removeAll()
+        listsFromTop += 1
+    }
 
     /// The pages pushed over the section's list (an artist's albums, a genre's).
     public var browse: [LibraryRoute] = []
@@ -151,6 +192,11 @@ public final class LibraryStore {
         trackAscending = settings.bool("lib.trackAsc", true)
         hiResOnly = settings.bool("lib.hiResOnly", false)
         favOnly = settings.bool("lib.favOnly", false)
+        // The track waiting to resume is shown as the library knows it.
+        player.libraryTrack = { [weak self] path in self?.track(path) }
+        // (Music handed over from inside these needs no bookmark of its own kept: the core
+        // opens them again.)
+        player.libraryFolders = { [weak self] in self?.status?.folders }
     }
 
     // MARK: Start-up and refreshing
@@ -181,6 +227,8 @@ public final class LibraryStore {
         }
     }
 
+    /// The library's revision whose lists are in ``index``: advanced only once both lists of
+    /// it are installed (a fetch that failed leaves the one before, and the next look asks again).
     @ObservationIgnored private var revision: Int64 = -1
     @ObservationIgnored private var dynamicsRev: Int64?
     @ObservationIgnored private var ticks = 0
@@ -245,13 +293,27 @@ public final class LibraryStore {
         ticks += 1
         guard s.revision != revision else {
             applyGoto()
+            lookedAtWhole(s)
             return
         }
-        revision = s.revision
         async let albums = api.libraryAlbums()
         async let tracks = api.libraryTracks()
         let (a, t) = try await (albums, tracks)
         await adopt(albums: a, tracks: t)
+        revision = s.revision
+        lookedAtWhole(s)
+    }
+
+    /// The library has been looked at whole once at this start (no scan under way, its lists
+    /// in): the queue waiting to resume loses what is gone. Not before: an empty or half-scanned
+    /// list would take good tracks with it.
+    @ObservationIgnored private var wholeLookDone = false
+
+    private func lookedAtWhole(_ s: LibraryStatus) {
+        guard !wholeLookDone, s.scanning == nil, s.revision == revision else { return }
+        wholeLookDone = true
+        let known = Set(index.tracks.map(\.path))
+        Task { await player.dropGoneEntries(known: known) }
     }
 
     /// New lists from the core: their sort keys made off the main actor, then shown.
@@ -260,6 +322,7 @@ public final class LibraryStore {
         index = next
         // The queue names tracks by their files; a CUE track's file is its whole album.
         if !next.cueTitles.isEmpty { player.remember(labels: next.cueTitles) }
+        player.libraryChanged()
         // Tags just edited on the album open: the page follows its tracks to the album they make
         // now (a new title or artist is another album, with another id). Otherwise an album gone
         // (its files removed) closes.
@@ -336,6 +399,7 @@ public final class LibraryStore {
             artistGroups = out.artists
             artistSections = out.sections
             genreGroups = out.genres
+            albumListsRevision += 1
             albumsReady = true
         }
     }
@@ -348,6 +412,7 @@ public final class LibraryStore {
         tracksJob = Task {
             guard let out = await Self.trackList(index, filter, sort, ascending, marks, dr), !Task.isCancelled else { return }
             shownTracks = out
+            trackListRevision += 1
             tracksReady = true
         }
     }
@@ -385,6 +450,7 @@ public final class LibraryStore {
         trackAscending = up
         settings.put("lib.trackSort", next.rawValue)
         settings.put("lib.trackAsc", up)
+        fromTheTop()
         if view == .tracks { computeTracks() } else { tracksStale = true }
     }
 
