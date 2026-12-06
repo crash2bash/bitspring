@@ -41,9 +41,10 @@ mod upsampling;
 #[cfg_attr(not(all(feature = "streaming", not(target_os = "ios"))), path = "stream_off.rs")]
 mod stream;
 /// Updating from GitHub Releases: the real thing in website builds, nothing in App Store ones.
-/// Without Tauri only Android's (its own) updater is there: the desktop one is Tauri's plugin.
-#[cfg_attr(all(feature = "updater", not(target_os = "ios"), any(not(native_shell), target_os = "android")), path = "update_on.rs")]
-#[cfg_attr(not(all(feature = "updater", not(target_os = "ios"), any(not(native_shell), target_os = "android"))), path = "update_off.rs")]
+/// Without Tauri, Android and Windows have updaters of their own (the APK's; the native Windows
+/// app's, crates/updater); the Mac's and the Tauri desktop's is Tauri's plugin.
+#[cfg_attr(all(feature = "updater", not(target_os = "ios"), any(not(native_shell), target_os = "android", windows)), path = "update_on.rs")]
+#[cfg_attr(not(all(feature = "updater", not(target_os = "ios"), any(not(native_shell), target_os = "android", windows))), path = "update_off.rs")]
 mod update;
 /// The system's player (lock screen, notification, Control Center, media keys) and the remote
 /// controls that come from it, per OS. `cfg(system_media)` (set in build.rs) where there is one.

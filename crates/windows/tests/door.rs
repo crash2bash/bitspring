@@ -68,7 +68,7 @@ fn start(data: Option<&CStr>, cache: Option<&CStr>, local: Option<&CStr>, versio
     let p = |s: Option<&CStr>| s.map_or(ptr::null(), CStr::as_ptr);
     // SAFETY: NULL or C strings that outlive the call; the callback and the context live forever.
     let answer = unsafe {
-        bitspring_start(p(data), p(cache), p(local), ptr::null(), ptr::null(), p(version), ptr::null_mut(), Some(on_event), context())
+        bitspring_start(p(data), p(cache), p(local), ptr::null(), ptr::null(), p(version), ptr::null(), ptr::null_mut(), Some(on_event), context())
     };
     (!answer.is_null()).then(|| take(answer))
 }
@@ -99,6 +99,7 @@ fn core() -> &'static Core {
                 documents.as_ptr(),
                 ptr::null(),
                 version.as_ptr(),
+                ptr::null(),
                 ptr::null_mut(),
                 Some(on_event),
                 context(),
@@ -277,12 +278,31 @@ fn a_required_argument_null_or_empty_is_an_error() {
             ptr::null(),
             ptr::null(),
             version.as_ptr(),
+            ptr::null(),
             ptr::null_mut(),
             None,
             ptr::null_mut(),
         )
     };
     is_other(&take(answer), "on_event is missing");
+    // Nor a channel the app doesn't have.
+    let nonsense = c("nonsense");
+    // SAFETY: C strings that outlive the call; the callback and the context live forever.
+    let answer = unsafe {
+        bitspring_start(
+            dir.as_ptr(),
+            dir.as_ptr(),
+            dir.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            version.as_ptr(),
+            nonsense.as_ptr(),
+            ptr::null_mut(),
+            Some(on_event),
+            context(),
+        )
+    };
+    is_other(&take(answer), "no such channel: nonsense");
     // None of them used up the start (run alone, this test is the first to start the core here).
     core();
     ok("system_locales", json!({}));

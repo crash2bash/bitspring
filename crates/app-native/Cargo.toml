@@ -43,6 +43,8 @@ objc2-media-player = { version = "0.3", default-features = false, features = ["s
 # the native UI hands over (`native::set_window`).
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Foundation", "Media", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT"] }
+# The native Windows app's updater (update_on.rs, feature `updater`): Tauri's manifests and key.
+bitspring-updater = { path = "../updater", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
@@ -51,11 +53,12 @@ ndk-context = "0.1"
 
 # As in the Tauri app: Qobuz and TIDAL, and updating from GitHub Releases, on by default; the
 # store builds go without both (`--no-default-features`). Here the updater exists on Android
-# only (the APK updater in update_on.rs): a native Mac app would update another way.
+# (the APK updater in update_on.rs) and Windows (the native app's, crates/updater, in its
+# website build only): a native Mac app updates another way (Sparkle).
 [features]
 default = ["streaming", "updater"]
 streaming = ["dep:hifi-streaming"]
-updater = []
+updater = ["dep:bitspring-updater"]
 
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 hifi-streaming = { path = "../streaming", optional = true }

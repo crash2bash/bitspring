@@ -39,7 +39,8 @@ public sealed class Session
         Output = new OutputPanel(store, ui);
         Eq = new EqStore(api, store, ui);
         Settings = new SettingsStore(store, api, settings, dictionaries, UiLocale.SystemTags(), Version);
-        Streaming = new StreamingStore(api, store, settings, ui);
+        Streaming = new StreamingStore(api, store, settings, ui) { Allowed = options.Channel.HasStreaming() };
+        Updates = new UpdateStore(api, store, ui);
         Playlists = new PlaylistStore(api, store, Library, Streaming, ui);
         Lyrics = new LyricsStore(api, store, Settings, settings);
         Abx = new AbxStore(api, store, ui);
@@ -53,7 +54,7 @@ public sealed class Session
     /// <summary>The session, once the window has made it. The pages and the XAML's helpers read it.</summary>
     public static Session Current { get; private set; } = null!;
 
-    /// <summary>"0.27.6": the app's version, from its assembly (set in BitSpring.App.csproj only).</summary>
+    /// <summary>"0.28.0": the app's version, from its assembly (BitSpringVersion in Directory.Build.props).</summary>
     public static string Version { get; } = VersionOf(typeof(Session).Assembly);
 
     public IBackend Backend { get; }
@@ -95,6 +96,12 @@ public sealed class Session
     /// <summary>The blind test while one is open.</summary>
     public AbxStore Abx { get; }
 
+    /// <summary>The website build's updates (a build that doesn't update itself shows none of them).</summary>
+    public UpdateStore Updates { get; }
+
+    /// <summary>The quiet update checks, stopped when the app closes.</summary>
+    private IDisposable? updateChecks;
+
     /// <summary>A blind test was asked for (the Enhancers, the quality dialog): the window opens its dialog.</summary>
     public event Action<AbxRequest>? AbxAsked;
 
@@ -127,7 +134,7 @@ public sealed class Session
         if (options.Core == CoreChoice.Real)
         {
             var folders = CoreFolders.Standard(options.Folders);
-            var rust = RustBackend.Start(folders, Version, hwnd);
+            var rust = RustBackend.Start(folders, Version, options.Channel, hwnd);
             var settings = UiSettings.InFolder(folders.Data);
             var api = new PlayerApi(rust);
             var store = new PlayerStore(api, settings, StringsFor(options, settings, dictionaries), ui, new ResumeStore(folders.Data));
@@ -135,7 +142,7 @@ public sealed class Session
         }
         else
         {
-            var fake = new FakeBackend(options.Scene);
+            var fake = new FakeBackend(options.Scene) { StreamingAvailable = options.Channel.HasStreaming(), Update = options.Update, AppVersion = Version };
             var values = fake.UiSettingsValues();
             if (options.Open == "settings")
             {
@@ -192,6 +199,12 @@ public sealed class Session
         await Streaming.LoadAsync();
         await Playlists.LoadAsync();
         await DesignStartAsync();
+        // A little after the start, then daily (the core answers at once, and says nothing, in a
+        // build that doesn't update itself; the stand-in with --update= is asked at once).
+        if (!ShuttingDown)
+        {
+            updateChecks = Updates.StartChecks();
+        }
     }
 
     /// <summary>
@@ -201,7 +214,25 @@ public sealed class Session
     /// </summary>
     private async Task DesignStartAsync()
     {
-        if (Rust is not null || Options.Open is not { } open)
+        if (Rust is not null)
+        {
+            return;
+        }
+        if (Options.Update != FakeUpdate.None)
+        {
+            // (As a check by hand: Settings → About then says what it found.)
+            await Updates.CheckAsync(manual: true);
+            if (Options.Update == FakeUpdate.Installing)
+            {
+                _ = Updates.InstallAsync();
+            }
+            else if (Options.Open == "settings" && Updates.NoticeShown)
+            {
+                // (Settings → About with the update put off: its "Show the update" key.)
+                Updates.Later();
+            }
+        }
+        if (Options.Open is not { } open)
         {
             return;
         }
@@ -299,6 +330,8 @@ public sealed class Session
     public void Shutdown()
     {
         ShuttingDown = true;
+        updateChecks?.Dispose();
+        Updates.Stop();
         try
         {
             // (The EQ's edits not written yet go without the UI thread, which waits here.)

@@ -87,6 +87,7 @@ public sealed partial class FakeBackend
             "abx_again" => AbxAgain(),
             "abx_stop" => AbxStop(),
             _ when command.StartsWith("streaming_", StringComparison.Ordinal) => StreamingAnswer(command, args),
+            _ when command.StartsWith("update_", StringComparison.Ordinal) => UpdateAnswer(command),
             _ => null,
         };
     }

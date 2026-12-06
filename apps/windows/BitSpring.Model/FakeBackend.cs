@@ -288,6 +288,10 @@ public sealed partial class FakeBackend : IBackend
             lock (gate)
             {
                 Asked.Add((command, argsJson ?? "{}"));
+                if (HangingInstall(command) is { } hanging)
+                {
+                    return hanging;
+                }
                 return Task.FromResult(Answer(command, args.RootElement));
             }
         }

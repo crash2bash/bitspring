@@ -2,8 +2,26 @@
 
 The native Windows app: WinUI 3 and C# on .NET 10, over the same Rust core as every other
 BitSpring app, reached through the C door of `bitspring_windows.dll` (`crates/windows`). It
-replaces the Tauri app on Windows step by step (see the plan below); until the switch, releases
-still ship the Tauri build.
+replaces the Tauri app on Windows (see the plan below): the website's installer and the Store's
+package of the native app are prepared (`release/`, with the owner's release steps in
+`release/README.md`); until the owner releases them, releases still ship the Tauri build.
+
+## Builds
+
+Which app a build is, is decided when it is built: `BitSpringChannel` in `Directory.Build.props`
+(kept in the assembly, read as `App.Build`), and the version is `BitSpringVersion` there, the one
+place for the exe, the installer, the MSIX and Settings → About.
+
+| Channel | Folders | Updates | Streaming |
+| --- | --- | --- | --- |
+| `Dev` (every local build, the default) | `app.bitspring.dev`; `--folders=` may pick another's | none | yes |
+| `Website` (the installer, `release/build-installer.ps1`) | `dev.local.hifi` (the Tauri app's) | its own (`crates/updater`): a notice 8 s after start and daily, Settings → About | yes |
+| `Store` (the MSIX, `release/pack-msix.ps1`) | `app.bitspring.player` (the Tauri Store app's, in its package) | the Store | none: no Qobuz/TIDAL in the core, no Streaming section |
+
+The website's and the Store's builds take the Tauri app's web UI settings over at their first
+start, once (`WebImport`, `WebProfile`): a copy of the old WebView2 profile's Local Storage, read
+by a WebView2 that is never shown; nothing there, or no WebView2, and the settings start empty.
+On Windows 10 (1809 and later) the window has a solid ground where Mica is missing.
 
 ## What is here
 
@@ -25,8 +43,12 @@ runs from any folder, with the `cargo` and `dotnet` (.NET 10 SDK) on the PATH:
 ```powershell
 apps\windows\build.ps1                          # Debug
 apps\windows\build.ps1 -Configuration Release   # target\release, .NET Release
-apps\windows\build.ps1 -Store                   # the Store build: cargo --no-default-features
+apps\windows\build.ps1 -Channel Website         # the website's build (Debug: it never updates itself)
+apps\windows\build.ps1 -Channel Store           # the Store build: cargo --no-default-features, in target\store
 ```
+
+The installer and the Store package: `release\build-installer.ps1` and `release\pack-msix.ps1`
+(`release/README.md`).
 
 Or by hand: `cargo build -p bitspring-windows [--release]`, then
 `dotnet build apps/windows/BitSpring.slnx` and `dotnet test apps/windows/BitSpring.slnx`. The
@@ -47,7 +69,7 @@ Program Files, set `DOTNET_ROOT` to it first.
   folders, CUE sheets) are queued as if dropped on the window, without a sound: with nothing on
   show the first of them waits, paused at its start, for Play. The app never starts playing
   by itself.
-- `--folders=dev|website|store`: whose folders the core keeps its data in (settings, library,
+- `--folders=dev|website|store` (development builds only): whose folders the core keeps its data in (settings, library,
   playlists, the place listening stopped at). `dev`, the default, is the native app's own, so a
   development build never touches the data of a Tauri app installed on the same machine:
 
@@ -58,16 +80,18 @@ Program Files, set `DOTNET_ROOT` to it first.
   | `store` | `app.bitspring.player` (the Tauri app from the Store) | `%APPDATA%\app.bitspring.player` | `%LOCALAPPDATA%\app.bitspring.player` |
 
   `website` and `store` are the Tauri app's very folders: the native app run with them reads
-  and writes that app's library and settings. Stage 8 flips the default: the
-  installed app takes the website's or the Store's folders by how it was installed (the
-  website's installer, or the Store's MSIX with the old package identity).
+  and writes that app's library and settings. The released builds take theirs by their channel
+  (the website's installer, or the Store's MSIX with the old package identity), and no option
+  changes them.
 - `--fake`: the stand-in core, bit-perfect; `--fake=processing`, upsampled; `--fake=empty`,
   nothing queued and no library (the first start); `--fake=unplugged`, the DAC pulled out
   mid-track; `--fake=scanning`, a library scan under way, with a folder skipped and files that
   couldn't be read. The stand-in has four outputs (the FiiO Q7 over USB, the system's speakers,
   Bluetooth headphones, a network player), answers the channel check with three silent seconds,
   the levelling with a library part measured, and the phone remote with a made-up address. The stand-in's library is the design mock's ten albums in two folders. Nothing
-  is opened, nothing plays, nothing is kept.
+  is opened, nothing plays, nothing is kept. With it (in a development build), `--channel=website|store`
+  shows another build's app (the Store's without Streaming) and `--update=available|latest|installing`
+  the updater's states (the notice, About up to date, the download under way).
 
 Where listening stopped is kept beside `ui-settings.json`, as the Android app keeps it:
 `resume.json` (the queue, the entry, the position, what the queue calls its entries), written
@@ -110,7 +134,7 @@ sign-in window (WebView2) opens only on the listener's Sign in, on the real core
 
 ## How the UI uses the model
 
-- **Construct.** The real core: `RustBackend.Start(CoreFolders.Standard(options.Folders), version, hwnd)`
+- **Construct.** The real core: `RustBackend.Start(CoreFolders.Standard(options.Folders), version, options.Channel, hwnd)`
   once, on the UI thread after the main window exists (the window's handle is what the
   system's media controls are bound to), with `UiSettings.InFolder(folders.Data)` and
   `new ResumeStore(folders.Data)`. The stand-in: `new FakeBackend(FakeScene.BitPerfect)` (or
@@ -156,8 +180,13 @@ sign-in window (WebView2) opens only on the listener's Sign in, on the real core
   The settings page binds to `SettingsStore`: smooth pause and seek (`set_fades`), crossfade
   (`set_crossfade`), the language (the strings swapped live), star ratings and lyrics online
   (kept for stage 7), the phone remote (`remote_enable`, `remote_new_address`, asked about
-  first). There is no update check: the core's `update_check` says it is off in this shell, so
-  About shows the version alone (stage 8 brings the updater).
+  first). Updates: `UpdateStore` (`Session.Updates`) asks the core's `update_check` 8 s after
+  start and daily, quietly; a newer version shows a notice at the window's foot (what's new,
+  Install, Later), and Settings → About says the version, checks on request and shows the update
+  again. `update_install` downloads and checks the installer (`update_progress` for the bar); then
+  the window closes, the session writes what it keeps, and the core's shutdown starts the
+  installer (`/P /UPDATE /R /ARGS`), which starts the app again. Only the website's release build
+  updates itself: in the others `update_check` says it is off, and About shows the version alone.
 - **Equalizer.** `EqStore` (built once, in `Session.Eq`) over the player's EQ state:
   `PlayerStore.LoadAsync` adopts the earlier versions' one EQ (`eq_adopt`, for the output the
   app started on) and reads `eq_state`; the page asks again (`EqStore.OpenAsync`) when it comes
@@ -181,4 +210,4 @@ sign-in window (WebView2) opens only on the listener's Sign in, on the real core
 - **5**: enhancers, output, settings
 - **6**: equalizer
 - **7**: playlists, lyrics, quality, ABX, streaming
-- **8**: settings import, MSIX with the old Store identity, the website installer, the updater, and the release switch
+- **8**: settings import, MSIX with the old Store identity, the website installer, the updater, and the release switch (prepared: the owner releases it, `release/README.md`)

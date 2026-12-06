@@ -194,7 +194,13 @@ public sealed partial class StreamingStore : ObservableObject
     public partial string OpenBadge { get; private set; } = "";
 
     /// <summary>The build has the services.</summary>
-    public bool Available => Status?.Available == true;
+    public bool Available => Allowed && Status?.Available == true;
+
+    /// <summary>
+    /// This build of the app may show the services (false for the Microsoft Store's: no section,
+    /// no service named anywhere, whatever the core says).
+    /// </summary>
+    public bool Allowed { get; init; } = true;
 
     public StreamingAccount? Account => Status?.Accounts.FirstOrDefault(a => a.Service == Service);
 
@@ -265,7 +271,8 @@ public sealed partial class StreamingStore : ObservableObject
         StreamingStatus status;
         try
         {
-            status = await OnUi(api.StreamingStatusAsync());
+            // (A build without the services, the Store's, never asks: its core has none either.)
+            status = Allowed ? await OnUi(api.StreamingStatusAsync()) : new StreamingStatus { Available = false };
         }
         catch (Exception)
         {

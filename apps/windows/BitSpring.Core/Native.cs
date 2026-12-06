@@ -16,7 +16,7 @@ internal static unsafe partial class Native
     /// <summary>
     /// <c>bitspring_start</c>: NULL when the core started, else the error as JSON. Once per
     /// process. <paramref name="onEvent"/> and <paramref name="context"/> are kept by the core for
-    /// the rest of the process.
+    /// the rest of the process. <paramref name="channel"/>: <c>dev</c> (also NULL), <c>website</c> or <c>store</c>.
     /// </summary>
     [LibraryImport(Library, EntryPoint = "bitspring_start", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -27,6 +27,7 @@ internal static unsafe partial class Native
         string? documentDir,
         string? downloadDir,
         string version,
+        string? channel,
         nint hwnd,
         delegate* unmanaged[Cdecl]<byte*, byte*, nint, void> onEvent,
         nint context);

@@ -112,6 +112,7 @@ unsafe fn start(
     document_dir: *const c_char,
     download_dir: *const c_char,
     version: *const c_char,
+    channel: *const c_char,
     hwnd: *mut c_void,
     on_event: Option<EventFn>,
     context: *mut c_void,
@@ -128,12 +129,19 @@ unsafe fn start(
         download_dir: unsafe { path(download_dir, "download_dir") }?,
         version: unsafe { text(version, "version") }?.ok_or_else(|| other("version is missing"))?,
     };
+    // SAFETY: bitspring_start's caller promises NULL or a C string.
+    let website = match unsafe { text(channel, "channel") }?.as_deref() {
+        None | Some("dev") | Some("store") => false,
+        Some("website") => true,
+        Some(other_channel) => return Err(other(format!("no such channel: {other_channel} (dev, website or store)"))),
+    };
     let on_event = on_event.ok_or_else(|| other("on_event is missing"))?;
     let listener = Listener { on_event, context };
     // Before `start`, which hooks the system media controls up to it. A second start changes
     // nothing here either: only the first window given counts.
     // SAFETY: bitspring_start's caller promises NULL or the live main window.
     unsafe { native::set_window(hwnd) };
+    native::set_update_channel(website);
     native::start(config, Box::new(move |name, payload| listener.deliver(name, payload)))
 }
 
@@ -142,7 +150,8 @@ unsafe fn start(
 ///
 /// # Safety
 /// Every `*const c_char` is NULL or a NUL-terminated string valid for the call (`data_dir`,
-/// `cache_dir`, `local_data_dir` and `version` must not be NULL: that is an error). `hwnd` is
+/// `cache_dir`, `local_data_dir` and `version` must not be NULL: that is an error; `channel` is
+/// NULL, `dev`, `website` or `store`, and only `website` updates itself). `hwnd` is
 /// NULL (no system media controls) or the app's main top-level window, made on this thread and
 /// alive for the rest of the process. `on_event` and `context` must be usable from any thread for
 /// the rest of the process (see `Listener`).
@@ -155,6 +164,7 @@ pub unsafe extern "C" fn bitspring_start(
     document_dir: *const c_char,
     download_dir: *const c_char,
     version: *const c_char,
+    channel: *const c_char,
     hwnd: *mut c_void,
     on_event: Option<EventFn>,
     context: *mut c_void,
@@ -162,7 +172,7 @@ pub unsafe extern "C" fn bitspring_start(
     let result = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: as this function's caller promises.
         unsafe {
-            start(data_dir, cache_dir, local_data_dir, document_dir, download_dir, version, hwnd, on_event, context)
+            start(data_dir, cache_dir, local_data_dir, document_dir, download_dir, version, channel, hwnd, on_event, context)
         }
     }));
     match result {

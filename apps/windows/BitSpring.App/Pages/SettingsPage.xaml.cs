@@ -39,6 +39,12 @@ public sealed partial class SettingsPage : Page
 
     public SettingsStore Settings => session.Settings;
 
+    public UpdateStore Updates => session.Updates;
+
+    private void OnCheckUpdates(object sender, RoutedEventArgs e) => _ = Updates.CheckAsync(manual: true);
+
+    private void OnShowUpdate(object sender, RoutedEventArgs e) => Updates.ShowAgain();
+
     private void ScrollOnce(object? sender, object e)
     {
         if (Scroller.ScrollableHeight > 0)

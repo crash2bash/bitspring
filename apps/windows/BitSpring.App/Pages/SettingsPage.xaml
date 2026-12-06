@@ -243,14 +243,40 @@
                     AutomationProperties.HeadingLevel="Level2"
                     Style="{StaticResource SectionHeadText}"
                     Text="{x:Bind local:Ui.T(Store.Strings, 'settings.about'), Mode=OneWay}" />
-                <toolkit:SettingsCard Description="{x:Bind Settings.VersionLine, Mode=OneWay}">
+                <!--
+                  The version and, in the website's build, the updates (Settings.svelte's About):
+                  Check for updates, then what it found; "Show the update" brings back a notice
+                  put off with Later. A build that doesn't update itself shows the version only.
+                -->
+                <toolkit:SettingsCard x:Name="AboutCard">
                     <toolkit:SettingsCard.Header>
                         <!-- The brand's name: the one word not translated. -->
                         <TextBlock Text="BitSpring" />
                     </toolkit:SettingsCard.Header>
+                    <toolkit:SettingsCard.Description>
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="{x:Bind Settings.VersionLine, Mode=OneWay}" />
+                            <TextBlock
+                                x:Name="UpdateStatus"
+                                Text="{x:Bind Updates.AboutStatus, Mode=OneWay}"
+                                TextWrapping="WrapWholeWords"
+                                Visibility="{x:Bind Updates.HasAboutStatus, Mode=OneWay}" />
+                        </StackPanel>
+                    </toolkit:SettingsCard.Description>
                     <toolkit:SettingsCard.HeaderIcon>
                         <ImageIcon Source="ms-appx:///Assets/BitSpring-64.png" />
                     </toolkit:SettingsCard.HeaderIcon>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button
+                            Click="OnCheckUpdates"
+                            Content="{x:Bind Updates.CheckLabel, Mode=OneWay}"
+                            IsEnabled="{x:Bind Updates.CheckIdle, Mode=OneWay}"
+                            Visibility="{x:Bind Updates.CheckOffered, Mode=OneWay}" />
+                        <Button
+                            Click="OnShowUpdate"
+                            Content="{x:Bind Updates.ShowAgainLabel, Mode=OneWay}"
+                            Visibility="{x:Bind Updates.ShowAgainOffered, Mode=OneWay}" />
+                    </StackPanel>
                 </toolkit:SettingsCard>
             </StackPanel>
         </Grid>

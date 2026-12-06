@@ -9,7 +9,8 @@ public enum AppBuild
     /// The native app in development: identifier <c>app.bitspring.dev</c>, folders of its own
     /// under the same known folders. It never writes into a Tauri app's data, which the Tauri
     /// app installed on the same machine reads (and an older Tauri build may not read what a
-    /// newer core wrote). The default until the native app replaces the Tauri one (stage 8).
+    /// newer core wrote). Every local build's (BitSpringChannel Dev, Directory.Build.props): the
+    /// website's and the Store's builds are made for a release only (apps/windows/release).
     /// </summary>
     Development,
 
@@ -24,8 +25,8 @@ public enum AppBuild
 /// Where the core keeps its files: the five folders Tauri gave the command layer
 /// (<c>app.path()</c> in apps/desktop/src-tauri/src). The released app's must be the very folders
 /// the Tauri app used, or users lose their library, playlists and settings when the native app
-/// replaces it (crates/windows/README.md, Folders, has how Tauri found them); until then the
-/// native app keeps to folders of its own (<see cref="AppBuild.Development"/>).
+/// replaces it (crates/windows/README.md, Folders, has how Tauri found them); a development
+/// build keeps to folders of its own (<see cref="AppBuild.Development"/>).
 /// </summary>
 /// <param name="Data">Settings, the library index, playlists, favourites, crash reports (Tauri's <c>app_data_dir</c>).</param>
 /// <param name="Cache">Covers and other copies that can be made again (<c>app_cache_dir</c>).</param>

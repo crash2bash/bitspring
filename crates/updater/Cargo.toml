@@ -1,0 +1,25 @@
+[package]
+name = "bitspring-updater"
+description = "The native Windows app's updater: Tauri's update manifest and signatures, without Tauri"
+version.workspace = true
+edition.workspace = true
+license = "GPL-3.0-only"
+publish = false
+
+# What the website's native Windows app (WinUI 3) updates itself with: the same latest.json and
+# the same minisign key the Tauri app's updater reads (apps/desktop/src-tauri/tauri.conf.json),
+# under a platform key installed Tauri copies never read. The command layer
+# (crates/app-native, feature `updater`, on Windows) calls it for `update_check` and
+# `update_install`; the feeds, the key and the addresses it may download from are the caller's,
+# so tests run it against a server on 127.0.0.1 with a key of their own.
+[dependencies]
+serde_json = "1"
+ureq = "3"
+minisign-verify = "=0.3.0"
+base64 = "0.23.1"
+
+[dev-dependencies]
+# Signs the tests' installers with a throwaway key (minisign's legacy mode, which Tauri's
+# updater and this crate accept; the prehashed mode is checked against minisign's own sample).
+ed25519-compact = { version = "2", default-features = false }
+tempfile = "3"

@@ -16,9 +16,12 @@ public enum CoreChoice
 
 /// <summary>
 /// What the command line asks for. For use: the paths of files and folders to queue (as if
-/// dropped on the window; nothing starts by itself); <c>--folders=dev|website|store</c>, whose
-/// folders the core keeps its data in (<see cref="AppBuild"/>; <c>dev</c>, the native app's own,
-/// is the default until stage 8). For design work: <c>--fake</c> or <c>--fake=processing</c>
+/// dropped on the window; nothing starts by itself). The build (<see cref="AppBuild"/>, set when
+/// it was built) decides whose folders the core keeps its data in; only the development build
+/// hears <c>--folders=dev|website|store</c>, to look at another build's. For design work, in the
+/// development build and with the stand-in only: <c>--channel=website|store</c> runs as that
+/// build (the Store's without streaming), <c>--update=latest|available|installing</c> has the
+/// stand-in say that of updates and checks at once. <c>--fake</c> or <c>--fake=processing</c>
 /// (also <c>empty</c>, <c>unplugged</c>, <c>scanning</c>), the stand-in core in that scene;
 /// <c>--core</c>, the real one (the default). For development only: <c>--snapshot
 /// &lt;file.png&gt;</c> draws the window once and writes it there, then quits
@@ -47,8 +50,24 @@ public sealed record StartOptions
 
     public FakeScene Scene { get; init; } = FakeScene.BitPerfect;
 
-    /// <summary>Whose folders the real core keeps its data in.</summary>
+    /// <summary>The build this runs as: the one it was built as (<c>--channel=</c> only for a look at another, on the stand-in).</summary>
+    public AppBuild Channel { get; init; } = AppBuild.Development;
+
+    /// <summary>Whose folders the real core keeps its data in: the build's own (the development build may be told another's).</summary>
     public AppBuild Folders { get; init; } = AppBuild.Development;
+
+    /// <summary>What the stand-in says of updates (<c>--update=</c>); <see cref="FakeUpdate.None"/>: as a build that doesn't update itself.</summary>
+    public FakeUpdate Update { get; init; } = FakeUpdate.None;
+
+    /// <summary>
+    /// Debug builds only, for the tests: a task run instead of the app (no window, no core).
+    /// <c>--web-profile-make=&lt;folder&gt;</c> with <c>--web-values=&lt;file.json&gt;</c> writes
+    /// those localStorage values into a new WebView2 profile at the folder, as the Tauri app's web
+    /// UI kept them (WebView2 puts it in <c>&lt;folder&gt;\EBWebView</c>); <c>--web-import-check=&lt;folder&gt;</c>
+    /// takes the settings over from the profile in <c>&lt;folder&gt;\local</c> into <c>&lt;folder&gt;\data</c>
+    /// as a first start does.
+    /// </summary>
+    public (string Task, string Folder, string? Values)? DebugTask { get; init; }
 
     /// <summary>Files and folders to queue at the start.</summary>
     public IReadOnlyList<string> Paths { get; init; } = [];
@@ -114,9 +133,12 @@ public sealed record StartOptions
     /// <summary>The window's size in DIPs, over the default; (0, 0) for the minimum.</summary>
     public (double Width, double Height)? Size { get; init; }
 
-    public static StartOptions Parse(IReadOnlyList<string> args)
+    /// <summary>The command line <paramref name="args"/> of the <paramref name="build"/> this is.</summary>
+    public static StartOptions Parse(IReadOnlyList<string> args, AppBuild build = AppBuild.Development)
     {
-        var options = new StartOptions();
+        var options = new StartOptions { Channel = build, Folders = build };
+        AppBuild? lookAs = null;
+        string? webValues = null;
         List<string> paths = [];
         for (int i = 0; i < args.Count; i++)
         {
@@ -150,8 +172,29 @@ public sealed record StartOptions
                 case "--background":
                     options = options with { Background = true };
                     break;
-                case "--folders" when FoldersOf(value) is { } folders:
+                case "--folders" when FoldersOf(value) is { } folders && build.LetsFoldersChange():
                     options = options with { Folders = folders };
+                    break;
+                case "--channel" when FoldersOf(value) is { } channel && build == AppBuild.Development:
+                    lookAs = channel;
+                    break;
+                case "--update" when value is not null:
+                    options = options with
+                    {
+                        Update = value switch
+                        {
+                            "latest" => FakeUpdate.Latest,
+                            "available" => FakeUpdate.Available,
+                            "installing" => FakeUpdate.Installing,
+                            _ => FakeUpdate.None,
+                        },
+                    };
+                    break;
+                case "--web-profile-make" or "--web-import-check" when !string.IsNullOrEmpty(value):
+                    options = options with { DebugTask = (name[2..], Path.GetFullPath(value), null) };
+                    break;
+                case "--web-values" when !string.IsNullOrEmpty(value):
+                    webValues = Path.GetFullPath(value);
                     break;
                 case "--snapshot" or "--snapshot-xaml":
                     string? path = value ?? (i + 1 < args.Count ? args[++i] : null);
@@ -180,6 +223,19 @@ public sealed record StartOptions
                     options = options with { Size = SizeOf(value) };
                     break;
             }
+        }
+        if (options.DebugTask is { } task)
+        {
+            options = options with { DebugTask = task with { Values = webValues } };
+        }
+        if (options.Core == CoreChoice.Fake && lookAs is { } look)
+        {
+            // (A look at another build, on the stand-in only: the real core keeps to the build's own.)
+            options = options with { Channel = look };
+        }
+        if (options.Core != CoreChoice.Fake)
+        {
+            options = options with { Update = FakeUpdate.None };
         }
         return options with { Paths = paths, Background = options.Background || options.Snapshot is not null };
     }

@@ -45,8 +45,10 @@ typedef void (*bitspring_event_fn)(const char *name, const char *payload_json, v
  * Start the core: once per process, on the UI thread, after the main window exists (as Tauri's
  * setup ran; the system media controls bind to that window). The folders must be the ones Tauri
  * gave the old app, or users lose their library, playlists and settings (README.md has them);
- * document_dir and download_dir may be NULL. version is the app's ("0.27.6"). hwnd is the main
- * window's HWND, alive for the rest of the process, or NULL for no system media controls (media
+ * document_dir and download_dir may be NULL. version is the app's ("0.28.0"). channel is the
+ * build's: "website" (the website's installer: the only one that updates itself, and only as a
+ * release build), "store" (the Microsoft Store's MSIX) or "dev" (a development build); NULL is
+ * "dev", anything else an error. hwnd is the main window's HWND, alive for the rest of the process, or NULL for no system media controls (media
  * keys, the volume flyout's player). on_event and context must stay usable, from any thread, for
  * the rest of the process: the core keeps them and never lets them go.
  *
@@ -59,6 +61,7 @@ char *bitspring_start(const char *data_dir,
                       const char *document_dir, /* nullable */
                       const char *download_dir, /* nullable */
                       const char *version,
+                      const char *channel,      /* nullable: "dev" */
                       void *hwnd,               /* nullable: no system media controls */
                       bitspring_event_fn on_event,
                       void *context);           /* nullable */

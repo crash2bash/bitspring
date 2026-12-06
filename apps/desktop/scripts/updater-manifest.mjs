@@ -7,6 +7,19 @@
 //     --mac-sig <BitSpring.app.tar.gz.sig> --win-sig <BitSpring-windows-setup.exe.sig> \
 //     [--linux-sig <BitSpring-linux.AppImage.sig>] [--changed android,mac] > latest.json
 //
+// From the release that switches Windows to the native app (apps/windows/release/README.md):
+//
+//   node scripts/updater-manifest.mjs --version 0.28.0 --notes notes.md \
+//     --mac-sig <BitSpring.app.tar.gz.sig> --win-native-sig <BitSpring-windows-setup.exe.sig> > latest.json
+//
+// --win-native-sig is the signature of the native app's NSIS installer (apps/windows/release),
+// published as BitSpring-windows-setup.exe. It goes under `windows-native-x86_64`, the key the
+// native app's updater reads (crates/updater), and under `windows-x86_64` too (the two share the
+// one asset, so --win-sig goes): installed Tauri copies then download the native installer,
+// which takes the Tauri updater's arguments and installs over them in place. Both keys count
+// as `windows` for --changed. No bridge release is needed on Windows: the Tauri updater runs any
+// NSIS installer the key signed, with /P /UPDATE /R /ARGS, and the native one takes them.
+//
 // --changed names the platforms this release changes anything for (mac, windows, linux,
 // android; default: all of them). Every platform's entry carries `changed_in`, the last
 // version that changed it: this one for a platform named, else what the previous release's
@@ -18,7 +31,7 @@
 //
 // Expects these release assets (names are what the URLs below point at):
 //   BitSpring-mac.app.tar.gz   the updater archive of the universal Mac app (bundle/macos/BitSpring.app.tar.gz)
-//   BitSpring-windows-setup.exe  the NSIS installer (signed by the same build: .exe.sig)
+//   BitSpring-windows-setup.exe  the NSIS installer (the Tauri app's, or from the switch on the native app's)
 //   BitSpring-android.apk      the release-signed APK (Android checks the signing key itself)
 //   BitSpring-linux.AppImage   the AppImage (it replaces itself on update; .deb installs don't update)
 // --base overrides the download address (for testing against a local server).
@@ -34,9 +47,13 @@ const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
 );
 const swift = Object.hasOwn(args, "mac-swift-sig");
-const required = swift ? ["version", "mac-swift-sig"] : ["version", "mac-sig", "win-sig"];
+const native = Object.hasOwn(args, "win-native-sig");
+const required = swift ? ["version", "mac-swift-sig"] : ["version", "mac-sig", native ? "win-native-sig" : "win-sig"];
 for (const k of required) if (!args[k]) throw new Error(`--${k} is required`);
-if (swift && ["mac-sig", "win-sig", "linux-sig", "changed", "previous"].some((key) => Object.hasOwn(args, key))) {
+if (native && Object.hasOwn(args, "win-sig")) {
+  throw new Error("--win-native-sig signs the one Windows installer: leave --win-sig out");
+}
+if (swift && ["mac-sig", "win-sig", "win-native-sig", "linux-sig", "changed", "previous"].some((key) => Object.hasOwn(args, key))) {
   throw new Error("--mac-swift-sig generates a separate macOS migration manifest");
 }
 
@@ -95,7 +112,7 @@ async function sharedManifest() {
   // Which platform keys each --changed name stands for.
   const NAMES = {
     mac: ["darwin-aarch64", "darwin-x86_64"],
-    windows: ["windows-x86_64"],
+    windows: ["windows-x86_64", "windows-native-x86_64"],
     linux: ["linux-x86_64"],
     android: ["android-aarch64"],
   };
@@ -125,12 +142,16 @@ async function sharedManifest() {
       // One universal app serves both Mac architectures.
       "darwin-aarch64": mac,
       "darwin-x86_64": mac,
-      "windows-x86_64": { signature: sig(args["win-sig"], "Windows"), url: `${base}/BitSpring-windows-setup.exe` },
+      "windows-x86_64": { signature: sig(native ? args["win-native-sig"] : args["win-sig"], "Windows"), url: `${base}/BitSpring-windows-setup.exe` },
       // Read by our own Android updater (Tauri's has no Android); no signature field: Android
       // only installs an update signed with the same key as the installed app.
       "android-aarch64": { signature: "", url: `${androidBase(changedIn("android-aarch64"))}/BitSpring-android.apk` },
     },
   };
+  // The native Windows app (WinUI 3) from its first release on: its own key, the same installer.
+  if (native) {
+    manifest.platforms["windows-native-x86_64"] = { signature: sig(args["win-native-sig"], "Windows (native)"), url: `${base}/BitSpring-windows-setup.exe` };
+  }
   // Linux from 0.18.4 on: the AppImage, signed like the others.
   if (args["linux-sig"]) {
     manifest.platforms["linux-x86_64"] = { signature: sig(args["linux-sig"], "Linux"), url: `${base}/BitSpring-linux.AppImage` };

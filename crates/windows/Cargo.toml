@@ -29,8 +29,8 @@ tempfile = "3"
 
 # As in bitspring-native: Qobuz and TIDAL, and the updater, on by default; the Microsoft Store
 # build goes without both (`--no-default-features`), as the Tauri one does (`build:msstore`).
-# `updater` changes nothing on Windows today: without Tauri only Android has an updater (lib.rs,
-# `mod update`), and the native Windows app's own comes later.
+# `updater` is the native app's own (crates/updater, update_on.rs); it updates only when the app
+# starts the core with channel `website`, in a release build.
 [features]
 default = ["streaming", "updater"]
 streaming = ["bitspring-native/streaming"]

@@ -60,7 +60,10 @@ internal static class Snapshot
         using var device = Interop.CreateDevice();
         using var pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 1, item.Size);
         using var session = pool.CreateCaptureSession(item);
-        session.IsCursorCaptureEnabled = false;
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+        {
+            session.IsCursorCaptureEnabled = false;
+        }
         try
         {
             // No yellow frame around the window while it is captured: the window is unseen, and so is this.

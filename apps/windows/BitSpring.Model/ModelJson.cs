@@ -62,4 +62,6 @@ namespace BitSpring.Model;
 [JsonSerializable(typeof(List<SPlaylist>))]
 [JsonSerializable(typeof(StreamPlaylistPage))]
 [JsonSerializable(typeof(LoginPage))]
+[JsonSerializable(typeof(UpdateCheck))]
+[JsonSerializable(typeof(List<long>))]
 public sealed partial class ModelJson : JsonSerializerContext;

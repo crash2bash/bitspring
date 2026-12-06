@@ -141,6 +141,7 @@ public sealed partial class MainWindow : Window
         section = options.StartSection;
         session.ShowStreaming += () => Sections.SelectedItem = StreamingSection;
         session.AbxAsked += OnAbxAsked;
+        session.Updates.ReadyToQuit += OnUpdateReady;
         session.Streaming.PropertyChanged += (_, e) =>
         {
             // (A build without the services, or they went: away from their section.)
@@ -197,6 +198,8 @@ public sealed partial class MainWindow : Window
     public StreamingStore Streaming => session.Streaming;
 
     public PlaylistStore Playlists => session.Playlists;
+
+    public UpdateStore Updates => session.Updates;
 
     /// <summary>Whether the title bar is short of room (the keys then drop their second words).</summary>
     public TitleFit Fit { get; } = new();
@@ -450,6 +453,28 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnEqHintDismiss(object sender, RoutedEventArgs e) => Store.DismissEqHint(Store.SelectedKey);
+
+    // MARK: The update notice
+
+    private void OnWhatsNew(object sender, RoutedEventArgs e) =>
+        UpdateNotes.Visibility = UpdateNotes.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+
+    private void OnUpdateInstall(object sender, RoutedEventArgs e) => _ = Updates.InstallAsync();
+
+    private void OnUpdateLater(object sender, RoutedEventArgs e) => Updates.Later();
+
+    /// <summary>
+    /// The update is downloaded and checked: the window closes as on any close (the place, the
+    /// settings and the EQ saved first, then the core shut down, which starts the installer); the
+    /// installer waits for the app to be gone, then starts the new version.
+    /// </summary>
+    private void OnUpdateReady()
+    {
+        if (!closed)
+        {
+            Close();
+        }
+    }
 
     // MARK: The settings
 
@@ -739,7 +764,11 @@ public sealed partial class TitleFit : System.ComponentModel.INotifyPropertyChan
     }
 }
 
-/// <summary>The window's material: Mica where the system has it, else Desktop Acrylic, else the brand's ground.</summary>
+/// <summary>
+/// The window's material: Mica where the system has it (Windows 11), else the brand's ground,
+/// solid (Windows 10, which has no Mica; acrylic would let the desktop through in colours the
+/// design never meant).
+/// </summary>
 internal static class Backdrops
 {
     public static SystemBackdrop? Best(Panel root)
@@ -748,11 +777,6 @@ internal static class Backdrops
         {
             return new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.Base };
         }
-        if (Microsoft.UI.Composition.SystemBackdrops.DesktopAcrylicController.IsSupported())
-        {
-            return new DesktopAcrylicBackdrop();
-        }
-        // (Windows 10 without either: the ground the brand is drawn on.)
         root.Background = new SolidColorBrush(Palette.Ground);
         return null;
     }

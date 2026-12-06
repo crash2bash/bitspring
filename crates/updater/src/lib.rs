@@ -1,0 +1,382 @@
+//! The native Windows app's updater, on the Tauri app's scheme (apps/desktop/src-tauri/src/
+//! update_on.rs): every release carries `latest.json` (and the website a copy per platform),
+//! with the version, its notes and, per platform, a download and its minisign signature made
+//! with the updater key. Nothing is installed that the key didn't sign.
+//!
+//! What differs from Tauri's updater, on purpose:
+//!
+//! - The platform key is the caller's: the native app reads [`WINDOWS_NATIVE`]
+//!   (`windows-native-x86_64`), which installed Tauri copies never read (they look up
+//!   `windows-x86_64-nsis`, then `windows-x86_64`), as the Swift Mac app read `darwin-swift`.
+//! - A feed that has no entry for that key is passed over for the next one (the website's copy
+//!   may lag behind GitHub's), where Tauri stops at the first manifest it can read.
+//! - The download must start with one of the caller's addresses, and is written to disk only
+//!   once its signature checks out.
+//! - Nothing here runs the installer by itself: [`launch`] does, when the app has shut down.
+//!
+//! As in update_on.rs, a platform's entry may say `changed_in`, the last version that changed
+//! it: a copy already there isn't offered the release (scripts/updater-manifest.mjs).
+
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use minisign_verify::{PublicKey, Signature};
+use serde_json::Value;
+
+/// The native Windows app's (x64) entry in the update manifest.
+pub const WINDOWS_NATIVE: &str = "windows-native-x86_64";
+
+/// What the installer is run with: Tauri's updater's own arguments for an NSIS update in its
+/// passive mode (tauri-plugin-updater 2.14, `updater_parameters`): a progress bar only (`/P`), an
+/// update in place (`/UPDATE`), the app started again when done (`/R`) with no arguments of
+/// its own (`/ARGS`, nothing after it). The website's installer (apps/windows/release) takes
+/// exactly these, from Tauri copies and from the native app alike.
+pub const INSTALLER_ARGS: [&str; 4] = ["/P", "/UPDATE", "/R", "/ARGS"];
+
+/// More than any installer of ours will be: stops a runaway download.
+const MAX_INSTALLER: u64 = 1 << 30;
+
+/// More than any manifest will be.
+const MAX_MANIFEST: u64 = 1 << 20;
+
+/// What went wrong, in words (the UI shows it after "the update failed: ").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error(pub String);
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+fn error(e: impl std::fmt::Display) -> Error {
+    Error(e.to_string())
+}
+
+/// Where and how to look for updates.
+#[derive(Debug, Clone, Copy)]
+pub struct Feed<'a> {
+    /// The manifests' addresses, asked in this order.
+    pub endpoints: &'a [&'a str],
+    /// This app's key under `platforms` ([`WINDOWS_NATIVE`]).
+    pub target: &'a str,
+    /// The updater's public key as Tauri's configuration holds it: the minisign `.pub` file's
+    /// text, in base64.
+    pub public_key: &'a str,
+    /// The only addresses a download may start with.
+    pub downloads: &'a [&'a str],
+}
+
+/// A newer version this app may install.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    pub version: String,
+    pub notes: Option<String>,
+    pub date: Option<String>,
+    /// The installer.
+    pub url: String,
+    /// Its minisign signature, as the manifest has it (the `.sig` file's text, in base64).
+    pub signature: String,
+}
+
+// ---------------------------------------------------------------------------------------------
+// The manifest
+// ---------------------------------------------------------------------------------------------
+
+/// "0.10.2" → ([0, 10, 2], true). The flag is "a release": "0.3.0-beta.1" sorts before
+/// "0.3.0", as in semver. Build metadata ("+…") is ignored. (update_on.rs's `parse`.)
+pub fn version_key(v: &str) -> (Vec<u64>, bool) {
+    let v = v.trim().trim_start_matches('v').split('+').next().unwrap_or("");
+    let (core, pre) = match v.split_once('-') {
+        Some((c, _)) => (c, true),
+        None => (v, false),
+    };
+    let mut parts: Vec<u64> = core.split('.').map(|p| p.parse().unwrap_or(0)).collect();
+    // "1.0" and "1.0.0" are the same version.
+    while parts.len() > 1 && parts.last() == Some(&0) {
+        parts.pop();
+    }
+    (parts, !pre)
+}
+
+/// Is `candidate` newer than `current`?
+pub fn newer(candidate: &str, current: &str) -> bool {
+    version_key(candidate) > version_key(current)
+}
+
+/// Does the release in `manifest` change anything for `platform` over version `current`?
+/// Without a `changed_in` every newer release does. (update_on.rs's `changes_for`.)
+pub fn changes_for(manifest: &Value, platform: &str, current: &str) -> bool {
+    let changed_in = manifest.pointer(&format!("/platforms/{platform}/changed_in")).and_then(Value::as_str);
+    changed_in.is_none_or(|v| newer(v, current))
+}
+
+/// What a manifest offers this app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Offer {
+    /// A newer version, with something new for this platform.
+    Update(Release),
+    /// Nothing newer for this platform (the release isn't newer, or changes nothing here).
+    UpToDate,
+    /// The manifest has no entry for this platform.
+    NoEntry,
+}
+
+/// What `manifest` offers the app at version `current` reading key `target`.
+pub fn offer(manifest: &Value, target: &str, current: &str) -> Result<Offer, Error> {
+    let version = manifest.get("version").and_then(Value::as_str).ok_or_else(|| error("the update manifest has no version"))?;
+    let Some(entry) = manifest.pointer(&format!("/platforms/{target}")) else {
+        return Ok(Offer::NoEntry);
+    };
+    let url = entry.get("url").and_then(Value::as_str).filter(|u| !u.is_empty());
+    let signature = entry.get("signature").and_then(Value::as_str).filter(|s| !s.is_empty());
+    let (Some(url), Some(signature)) = (url, signature) else {
+        // (An entry without a download or a signature can't be installed: as if there were none.)
+        return Ok(Offer::NoEntry);
+    };
+    if !newer(version, current) || !changes_for(manifest, target, current) {
+        return Ok(Offer::UpToDate);
+    }
+    let text = |k: &str| manifest.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from);
+    Ok(Offer::Update(Release {
+        version: version.trim_start_matches('v').to_owned(),
+        notes: text("notes"),
+        date: text("pub_date"),
+        url: url.to_owned(),
+        signature: signature.to_owned(),
+    }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// The signature
+// ---------------------------------------------------------------------------------------------
+
+/// Checks that `data` is what the updater key signed for version `version`, as Tauri's updater
+/// does (`verify_signature`): the minisign signature (prehashed, or legacy as Tauri allows), then
+/// the version the trusted comment names, if it names one (`tauri signer sign --app-version`
+/// writes it), which must be the one announced.
+pub fn verify(data: &[u8], signature: &str, public_key: &str, version: &str) -> Result<(), Error> {
+    let text = |b64: &str, what: &str| -> Result<String, Error> {
+        let bytes = STANDARD.decode(b64.trim()).map_err(|_| error(format!("the {what} isn't base64")))?;
+        String::from_utf8(bytes).map_err(|_| error(format!("the {what} isn't text")))
+    };
+    let key = PublicKey::decode(&text(public_key, "public key")?).map_err(|e| error(format!("the public key: {e}")))?;
+    let signature = Signature::decode(&text(signature, "signature")?).map_err(|e| error(format!("the signature: {e}")))?;
+    key.verify(data, &signature, true).map_err(|e| error(format!("the installer's signature doesn't check out: {e}")))?;
+    // Only now is the trusted comment worth anything: the global signature covers it.
+    if let Some(signed) = signature.trusted_comment().split('\t').find_map(|f| f.strip_prefix("version:"))
+        && version_key(signed) != version_key(version)
+    {
+        return Err(error(format!("the installer was signed for {signed}, not {version}")));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// The network
+// ---------------------------------------------------------------------------------------------
+
+/// An HTTP client for the feeds and the download, saying it is BitSpring `version`.
+pub fn agent(version: &str) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        // A stalled download ends with an error instead of hanging for ever.
+        .timeout_recv_body(Some(Duration::from_secs(30 * 60)))
+        .user_agent(format!("BitSpring/{version}"))
+        .build()
+        .into()
+}
+
+/// The newest release for this app, from the first of `feed`'s manifests that has an entry for
+/// it. `None`: up to date. An error only when no manifest could be read at all.
+pub fn check(feed: &Feed, current: &str, agent: &ureq::Agent) -> Result<Option<Release>, Error> {
+    let mut failure = None;
+    for endpoint in feed.endpoints {
+        let manifest = match fetch_manifest(agent, endpoint) {
+            Ok(Some(m)) => m,
+            Ok(None) => continue,
+            Err(e) => {
+                failure = Some(e);
+                continue;
+            }
+        };
+        match offer(&manifest, feed.target, current) {
+            Ok(Offer::Update(release)) => return Ok(Some(release)),
+            Ok(Offer::UpToDate) => return Ok(None),
+            Ok(Offer::NoEntry) => {
+                // (Read, so not a failure: the next feed may have the entry.)
+                failure = None;
+            }
+            Err(e) => failure = Some(e),
+        }
+    }
+    failure.map_or(Ok(None), Err)
+}
+
+/// One manifest; `None` when the address has none (HTTP 204 or 404).
+fn fetch_manifest(agent: &ureq::Agent, url: &str) -> Result<Option<Value>, Error> {
+    let mut response = match agent.get(url).header("Accept", "application/json").call() {
+        Ok(r) => r,
+        Err(ureq::Error::StatusCode(404)) => return Ok(None),
+        Err(e) => return Err(error(format!("{url}: {e}"))),
+    };
+    if response.status() == 204 {
+        return Ok(None);
+    }
+    let bytes = response.body_mut().with_config().limit(MAX_MANIFEST).read_to_vec().map_err(|e| error(format!("{url}: {e}")))?;
+    serde_json::from_slice(&bytes).map(Some).map_err(|e| error(format!("{url}: {e}")))
+}
+
+/// Downloads `release`'s installer into `folder` (made anew), reporting `(done, total)` bytes as
+/// they come (total 0 while unknown), and checks its signature against `feed`'s key. Answers
+/// the installer's path; nothing is left there under an `.exe` name that didn't check out.
+pub fn download(feed: &Feed, release: &Release, agent: &ureq::Agent, folder: &Path, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf, Error> {
+    if !feed.downloads.iter().any(|prefix| release.url.starts_with(prefix)) {
+        return Err(error(format!("unexpected download address: {}", release.url)));
+    }
+    let _ = fs::remove_dir_all(folder);
+    fs::create_dir_all(folder).map_err(error)?;
+    let installer = folder.join(format!("BitSpring-{}-setup.exe", release.version));
+    let part = folder.join(format!("BitSpring-{}-setup.part", release.version));
+
+    let response = agent.get(&release.url).call().map_err(|e| error(format!("{}: {e}", release.url)))?;
+    let total = response.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    progress(0, total);
+    let mut body = response.into_body().into_with_config().limit(MAX_INSTALLER).reader();
+    let mut data = Vec::with_capacity(usize::try_from(total).unwrap_or(0).min(MAX_INSTALLER as usize));
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = body.read(&mut buf).map_err(error)?;
+        if n == 0 {
+            break;
+        }
+        data.extend_from_slice(&buf[..n]);
+        progress(data.len() as u64, total);
+    }
+    if total > 0 && data.len() as u64 != total {
+        return Err(error(format!("the download stopped at {} of {total} bytes", data.len())));
+    }
+    verify(&data, &release.signature, feed.public_key, &release.version)?;
+    if !data.starts_with(b"MZ") {
+        return Err(error("the download isn't a Windows program"));
+    }
+    let mut file = fs::File::create(&part).map_err(error)?;
+    file.write_all(&data).map_err(error)?;
+    file.sync_all().map_err(error)?;
+    drop(file);
+    fs::rename(&part, &installer).map_err(error)?;
+    Ok(installer)
+}
+
+/// Runs the installer with [`INSTALLER_ARGS`], on its own (it outlives the app, which must
+/// quit next: the installer waits for it, then replaces it and starts it again).
+#[cfg(windows)]
+pub fn launch(installer: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    // Not a child that goes with us: a process group and no console of its own.
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    Command::new(installer)
+        .args(INSTALLER_ARGS)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+        .spawn()
+        .map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn versions_compare_as_numbers() {
+        assert!(newer("0.10.0", "0.9.3"));
+        assert!(newer("v1.0.0", "0.99.99"));
+        assert!(!newer("0.2.0", "0.2.0"));
+        assert!(newer("0.3.0", "0.3.0-beta.1"));
+        assert!(newer("0.3.0-beta.1", "0.2.9"));
+        assert!(!newer("0.3.0+build5", "0.3.0"));
+        assert!(!newer("0.28", "0.28.0"));
+        assert!(newer("0.28.0", "0.27.6"));
+    }
+
+    fn manifest() -> Value {
+        json!({
+            "version": "0.28.1",
+            "notes": "Fixes",
+            "pub_date": "2026-12-20T10:00:00Z",
+            "platforms": {
+                "windows-x86_64": { "url": "https://github.com/crash2bash/bitspring/releases/download/v0.28.1/BitSpring-windows-setup.exe", "signature": "tauri", "changed_in": "0.28.1" },
+                "windows-native-x86_64": { "url": "https://github.com/crash2bash/bitspring/releases/download/v0.28.1/BitSpring-windows-setup.exe", "signature": "native", "changed_in": "0.28.1" },
+                "android-aarch64": { "url": "u", "signature": "", "changed_in": "0.28.1" },
+            }
+        })
+    }
+
+    #[test]
+    fn the_native_app_reads_its_own_key_only() {
+        let Offer::Update(r) = offer(&manifest(), WINDOWS_NATIVE, "0.28.0").unwrap() else { panic!() };
+        assert_eq!(r.signature, "native", "never the entry Tauri copies read");
+        assert_eq!(r.version, "0.28.1");
+        assert_eq!(r.notes.as_deref(), Some("Fixes"));
+        assert_eq!(r.date.as_deref(), Some("2026-12-20T10:00:00Z"));
+
+        let mut tauri_only = manifest();
+        tauri_only["platforms"].as_object_mut().unwrap().remove(WINDOWS_NATIVE);
+        assert_eq!(offer(&tauri_only, WINDOWS_NATIVE, "0.28.0").unwrap(), Offer::NoEntry, "a Tauri installer is never offered to the native app");
+    }
+
+    #[test]
+    fn an_entry_without_a_signature_or_download_is_no_entry() {
+        let mut m = manifest();
+        m["platforms"][WINDOWS_NATIVE]["signature"] = json!("");
+        assert_eq!(offer(&m, WINDOWS_NATIVE, "0.28.0").unwrap(), Offer::NoEntry);
+        assert_eq!(offer(&m, "android-aarch64", "0.28.0").unwrap(), Offer::NoEntry);
+        assert!(offer(&json!({ "platforms": {} }), WINDOWS_NATIVE, "0.28.0").is_err(), "no version: not a manifest");
+    }
+
+    #[test]
+    fn not_newer_is_up_to_date() {
+        assert_eq!(offer(&manifest(), WINDOWS_NATIVE, "0.28.1").unwrap(), Offer::UpToDate);
+        assert_eq!(offer(&manifest(), WINDOWS_NATIVE, "0.29.0").unwrap(), Offer::UpToDate);
+    }
+
+    #[test]
+    fn a_release_that_changes_nothing_for_the_native_app_is_not_offered() {
+        let mut m = manifest();
+        m["platforms"][WINDOWS_NATIVE]["changed_in"] = json!("0.28.0");
+        assert_eq!(offer(&m, WINDOWS_NATIVE, "0.28.0").unwrap(), Offer::UpToDate);
+        assert!(matches!(offer(&m, WINDOWS_NATIVE, "0.27.9").unwrap(), Offer::Update(_)), "older than the last change: offered");
+        m["platforms"][WINDOWS_NATIVE].as_object_mut().unwrap().remove("changed_in");
+        assert!(matches!(offer(&m, WINDOWS_NATIVE, "0.28.0").unwrap(), Offer::Update(_)), "no changed_in: every newer release counts");
+    }
+
+    // minisign's own sample (minisign-verify's tests): "test" signed in prehashed mode, as
+    // `tauri signer sign` signs.
+    const SAMPLE_KEY: &str = "untrusted comment: minisign public key E7620F1842B4E81F\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3\n";
+    const SAMPLE_PREHASHED: &str = "untrusted comment: signature from minisign secret key\nRUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\ntrusted comment: timestamp:1556193335\tfile:test\ny/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+bHwhEBg==\n";
+
+    fn b64(s: &str) -> String {
+        STANDARD.encode(s)
+    }
+
+    #[test]
+    fn a_prehashed_signature_checks_out_and_a_changed_file_does_not() {
+        verify(b"test", &b64(SAMPLE_PREHASHED), &b64(SAMPLE_KEY), "1.0.0").expect("the sample verifies");
+        let e = verify(b"Test", &b64(SAMPLE_PREHASHED), &b64(SAMPLE_KEY), "1.0.0").unwrap_err();
+        assert!(e.0.contains("doesn't check out"), "{e}");
+        assert!(verify(b"test", "not base64!", &b64(SAMPLE_KEY), "1.0.0").is_err());
+        assert!(verify(b"test", &b64(SAMPLE_PREHASHED), &b64("untrusted comment: x\nRWQ=\n"), "1.0.0").is_err());
+    }
+}

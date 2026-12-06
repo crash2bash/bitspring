@@ -24,4 +24,21 @@ fn main() {
     if matches!(os.as_str(), "ios" | "android" | "macos" | "windows" | "linux") {
         println!("cargo:rustc-cfg=system_media");
     }
+    updater_key();
+}
+
+/// The Tauri updater's public key, from where the Tauri app keeps it (tauri.conf.json,
+/// `plugins.updater.pubkey`), for the native Windows app's updater (update_on.rs): one key, one
+/// place. The value is base64, so a plain look for the field does.
+fn updater_key() {
+    let conf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src-tauri/tauri.conf.json");
+    println!("cargo:rerun-if-changed={}", conf.display());
+    let text = std::fs::read_to_string(&conf).unwrap_or_else(|e| panic!("{}: {e}", conf.display()));
+    let key = text
+        .split("\"pubkey\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').nth(1))
+        .filter(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)))
+        .unwrap_or_else(|| panic!("{}: no updater pubkey", conf.display()));
+    println!("cargo:rustc-env=BITSPRING_UPDATER_PUBKEY={key}");
 }

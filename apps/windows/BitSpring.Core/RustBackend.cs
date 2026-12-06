@@ -25,13 +25,14 @@ public sealed unsafe class RustBackend : IBackend
 
     /// <summary>
     /// Starts the core with its <paramref name="folders"/> (<see cref="CoreFolders.Standard"/>)
-    /// and the app's <paramref name="version"/> ("0.27.6"). <paramref name="hwnd"/> is the main
+    /// and the app's <paramref name="version"/> ("0.28.0"), as the <paramref name="build"/> it is (the
+    /// website's updates itself; see <see cref="Channels"/>). <paramref name="hwnd"/> is the main
     /// window's handle (<c>WindowNative.GetWindowHandle</c>): the system media controls bind to
     /// it; 0 means none. Once per process: a second start throws (<see cref="CoreException"/>,
     /// code <c>"other"</c>) and changes nothing. Events sent while starting reach nobody yet:
     /// subscribe, then ask for the state.
     /// </summary>
-    public static RustBackend Start(CoreFolders folders, string version, nint hwnd = 0)
+    public static RustBackend Start(CoreFolders folders, string version, AppBuild build = AppBuild.Development, nint hwnd = 0)
     {
         var hub = new EventHub();
         // The core keeps this handle, and calls back with it from its threads, for the rest of
@@ -45,6 +46,7 @@ public sealed unsafe class RustBackend : IBackend
             folders.Documents,
             folders.Downloads,
             version,
+            build.CoreName(),
             hwnd,
             &OnEvent,
             context);

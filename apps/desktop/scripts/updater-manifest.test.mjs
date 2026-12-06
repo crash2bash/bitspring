@@ -89,3 +89,45 @@ test("a release that leaves Android alone points old Android copies at the APK t
   assert.equal(JSON.parse(withAndroid.stdout).platforms["android-aarch64"].url,
     "https://github.com/crash2bash/hi-fi/releases/download/v0.28.0/BitSpring-android.apk");
 });
+
+test("the native Windows installer serves both Windows keys", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "bitspring-manifest-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const sig = join(dir, "update.sig");
+  const signature = Buffer.from(
+    "untrusted comment: test fixture\nsignature\n" +
+    "trusted comment: timestamp:1\tfile:BitSpring-windows-setup.exe\tversion:0.28.0\nglobal signature\n",
+  ).toString("base64");
+  writeFileSync(sig, signature);
+  const previous = join(dir, "previous.json");
+  writeFileSync(previous, JSON.stringify({
+    version: "0.27.6",
+    platforms: { "windows-x86_64": { signature: "", url: "x", changed_in: "0.27.5" } },
+  }));
+  const run = (...flags) => spawnSync(process.execPath, [
+    generator, "--version", "0.28.0", "--mac-sig", sig, ...flags,
+  ], { encoding: "utf8" });
+
+  const switched = run("--win-native-sig", sig);
+  assert.equal(switched.status, 0, switched.stderr);
+  const platforms = JSON.parse(switched.stdout).platforms;
+  const url = "https://github.com/crash2bash/bitspring/releases/download/v0.28.0/BitSpring-windows-setup.exe";
+  assert.deepEqual(platforms["windows-native-x86_64"], { signature, url, changed_in: "0.28.0" });
+  assert.deepEqual(platforms["windows-x86_64"], { signature, url, changed_in: "0.28.0" });
+  assert.deepEqual(platforms.windows, platforms["windows-x86_64"]);
+
+  // A release that leaves Windows alone keeps both keys' changed_in where they were.
+  const macOnly = run("--win-native-sig", sig, "--changed", "mac", "--previous", previous);
+  assert.equal(macOnly.status, 0, macOnly.stderr);
+  const kept = JSON.parse(macOnly.stdout).platforms;
+  assert.equal(kept["windows-x86_64"].changed_in, "0.27.5");
+  assert.equal(kept["windows-native-x86_64"].changed_in, "0.28.0", "no earlier native entry: this release");
+
+  const both = run("--win-native-sig", sig, "--win-sig", sig);
+  assert.notEqual(both.status, 0);
+  assert.match(both.stderr, /leave --win-sig out/);
+
+  const tauriOnly = run("--win-sig", sig);
+  assert.equal(tauriOnly.status, 0, tauriOnly.stderr);
+  assert.equal(JSON.parse(tauriOnly.stdout).platforms["windows-native-x86_64"], undefined);
+});

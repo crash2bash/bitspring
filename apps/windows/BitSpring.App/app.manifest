@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-  <assemblyIdentity version="0.27.6.0" name="BitSpring.app"/>
+  <!-- The version is stamped at build time (BitSpring.App.csproj, BitSpringStampManifest). -->
+  <assemblyIdentity version="0.0.0.0" name="BitSpring.app"/>
 
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>

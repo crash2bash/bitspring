@@ -19,7 +19,7 @@ or Linux builds it without complaint.
 
 | C | What it does |
 |---|---|
-| `bitspring_start(data_dir, cache_dir, local_data_dir, document_dir?, download_dir?, version, hwnd?, on_event, context?)` | Once per process, on the UI thread, after the main window exists: starts the core. `NULL` on success, else the error JSON. A second call is such an error and changes nothing. |
+| `bitspring_start(data_dir, cache_dir, local_data_dir, document_dir?, download_dir?, version, channel?, hwnd?, on_event, context?)` | Once per process, on the UI thread, after the main window exists: starts the core. `NULL` on success, else the error JSON. A second call is such an error and changes nothing. |
 | `bitspring_invoke(command, args_json?, &ok?)` | Runs a command by its web UI name with its JSON arguments (`NULL` or `""` for none); returns the answer or the error JSON, never `NULL`; `ok` says which. |
 | `bitspring_free(json?)` | Gives back a string the two above returned. `NULL` does nothing. |
 | `bitspring_shutdown()` | The process is ending: playback stops, the DAC goes back to the system. |
@@ -28,7 +28,10 @@ or Linux builds it without complaint.
 `?` marks what may be `NULL`. `hwnd` is the main window's `HWND`
 (`WindowNative.GetWindowHandle(window)`): the system media controls (SMTC: the media keys, the
 player in the volume flyout and on the lock screen) bind to it. `NULL` means no system media
-controls; nothing else changes (the tests start that way).
+controls; nothing else changes (the tests start that way). `channel` is the build the app is: `dev`
+(the default for `NULL`), `website` or `store` (anything else is an error); only `website` lets
+`update_check` and `update_install` work, and only in a release DLL built with the `updater`
+feature (see Building).
 
 In C# every function is a `static partial` method with `[LibraryImport("bitspring_windows",
 StringMarshalling = StringMarshalling.Utf8)]`, but the returned strings are `IntPtr` (or `byte*`),
@@ -141,9 +144,12 @@ cargo build -p bitspring-windows --release
 gives `target\release\bitspring_windows.dll`, which goes next to the app's executable (C#
 finds `bitspring_windows` there). For the Microsoft Store build add `--no-default-features`: no
 Qobuz/TIDAL, as the Tauri Store build (`npm run build:msstore`, which passes the same flag; the
-Store updates the app itself). The `updater` feature changes nothing on Windows yet: without
-Tauri only Android has an updater (`mod update` in `lib.rs`), and the native Windows app's own
-comes later.
+Store updates the app itself; build it into its own `--target-dir`, as `apps\windows\build.ps1`
+does, so the two DLLs never overwrite each other). The `updater` feature is the native app's
+updater (`crates/updater`, used by `update_on.rs`): Tauri's manifests, the platform key
+`windows-native-x86_64`, the Tauri updater's public key (read from `tauri.conf.json` at build
+time by `crates/app-native/build.rs`). `update_install` downloads and checks the installer;
+`bitspring_shutdown` then starts it with the Tauri updater's arguments (`/P /UPDATE /R /ARGS`).
 
 Check the exports (four functions, nothing else) from a Developer PowerShell for VS:
 
@@ -151,5 +157,6 @@ Check the exports (four functions, nothing else) from a Developer PowerShell for
 dumpbin /exports target\release\bitspring_windows.dll
 ```
 
-Tests: `cargo test -p bitspring-windows` (the door) and `cargo test -p bitspring-native` (the
-commands); CI runs both on Windows (`.github/workflows/windows-native.yml`).
+Tests: `cargo test -p bitspring-windows` (the door), `cargo test -p bitspring-native` (the
+commands) and `cargo test -p bitspring-updater` (manifests, signatures, downloads, against a local
+server and a throwaway key); CI runs both on Windows (`.github/workflows/windows-native.yml`).

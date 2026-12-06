@@ -107,6 +107,18 @@ pub unsafe fn set_window(hwnd: *mut std::ffi::c_void) {
     unsafe { windows_media::set_window(hwnd) }
 }
 
+/// Windows: whether this is the native app's website build, the one that updates itself
+/// (`update_check` says `enabled` only then, and only in a release build). The Microsoft Store's
+/// is built without the updater (`--no-default-features`), and a development build updates
+/// nothing. Call it before [`start`]; the default is no.
+#[cfg(windows)]
+pub fn set_update_channel(website: bool) {
+    #[cfg(feature = "updater")]
+    update::set_website(website);
+    #[cfg(not(feature = "updater"))]
+    let _ = website;
+}
+
 /// Run `command` with `args_json` (a JSON object, as `invoke` takes it in api.ts; empty for
 /// none). `Ok`: the answer as JSON. `Err`: the error as JSON, as the web UI would get it (a
 /// `UserError` is `{code, ...}`); an unknown command or arguments that don't fit give
@@ -148,10 +160,14 @@ pub fn commands() -> &'static [&'static str] {
 }
 
 /// The process is ending: what the Tauri app does on exit (the DAC goes back to the system).
+/// Windows: then an update installed with `update_install` starts its installer, which waits for
+/// the app to be gone (the UI quits next).
 pub fn shutdown() {
     if let Some(app) = CORE.get() {
         shut_down(app);
     }
+    #[cfg(all(windows, feature = "updater"))]
+    update::launch_staged();
 }
 
 /// The file the `cover://localhost/<id>[/small]` address serves in the Tauri app, if any.
