@@ -53,7 +53,7 @@ import dev.local.hifi.ui.theme.focusRingOnly
 data class Segment<T>(val value: T, val label: String, val enabled: Boolean = true, val description: String? = null)
 
 /**
- * A row of mutually exclusive choices (the player's Cover / Signal / Lyrics, the look).
+ * A row of mutually exclusive choices (the look, the ABX trials).
  * Material: a connected button group whose chosen segment grows into a full pill. Glass: a
  * capsule with a lit pane that slides to the chosen segment.
  */

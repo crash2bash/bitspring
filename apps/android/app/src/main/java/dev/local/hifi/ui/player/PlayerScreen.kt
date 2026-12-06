@@ -1,16 +1,10 @@
 package dev.local.hifi.ui.player
 
-import dev.local.hifi.ui.shell.CoverGoto
 import androidx.compose.ui.draw.clipToBounds
 import dev.local.hifi.ui.components.marquee
 import dev.local.hifi.ui.components.LocalMarqueeClock
 import dev.local.hifi.ui.components.MarqueeText
 import dev.local.hifi.ui.components.CountCompositions
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,8 +45,6 @@ import dev.local.hifi.core.readout
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.ui.components.Ic
 import dev.local.hifi.ui.components.Stars
-import dev.local.hifi.ui.components.Segment
-import dev.local.hifi.ui.components.SegmentedRow
 import dev.local.hifi.ui.theme.LocalTokens
 import dev.local.hifi.ui.theme.Look
 import dev.local.hifi.ui.theme.Type
@@ -65,6 +57,28 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import dev.local.hifi.ui.components.groupLabel
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.offset
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** What the player shows above the title. */
 enum class Face(val id: String) { Cover("cover"), Signal("signal"), Lyrics("lyrics") }
@@ -110,33 +124,36 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
         s.readout(now, status, player.deviceName, error?.let { s.errorLine(it) }, testing, restoredTitle)
     }
     val lyricsOn = shown != null && !testing
-    val segments = remember(s, lyricsOn) {
-        listOf(
-            Segment(Face.Cover, s.t("np.face.cover")),
-            Segment(Face.Signal, s.t("np.face.signal")),
-            Segment(Face.Lyrics, s.t("np.face.lyrics"), enabled = lyricsOn),
-        )
-    }
+    // The faces are the pager's pages, in Face's order: Lyrics only while there are words to wait for.
+    val pages = if (lyricsOn) 3 else 2
+    val pager = rememberPagerState(initialPage = face.ordinal) { pages }
+    KeepFace(pager, face, pages, settings)
+    // How much of the signal's strip shows: none on the Signal page (the readout is there in
+    // full), all of it a page away, in between as the finger goes. Read in layout and drawing
+    // only, so a swipe moves it every frame without composing the screen again.
+    val strip = { min(abs(pager.currentPage + pager.currentPageOffsetFraction - Face.Signal.ordinal), 1f) }
+    val stripGone by remember(pager) { derivedStateOf { strip() == 0f } }
 
-    val faces = @Composable { m: Modifier ->
-        SegmentedRow(
-            segments = segments,
-            selected = face,
-            onSelect = settings::pickFace,
-            modifier = m.groupLabel(s.t("np.faces")),
-        )
-    }
     val faceContent = @Composable { m: Modifier ->
-        AnimatedContent(face, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, modifier = m, label = "face") { f ->
-            when (f) {
+        HorizontalPager(pager, m.bleed(PAGE_GUTTER), contentPadding = PaddingValues(horizontal = PAGE_GUTTER), pageSpacing = PAGE_GUTTER) { page ->
+            when (Face.entries[page]) {
                 Face.Signal -> Column(Modifier.fillMaxSize().fadeWhereMore(rememberScrollState())) {
                     SignalCard(readout, player.playing, player::meter, notice = player.usbNoAccess?.let { name -> { UsbNoAccessNotice(name, player::askUsbAgain) } })
                 }
                 // (The test's stand-in has no album: its initial on the slate square, no link.)
-                Face.Cover -> CoverFace(shown, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize(), onGoto = onGoto, linked = !testing)
-                Face.Lyrics -> LyricsFace(player, settings, readout, onOpenSignal = { settings.pickFace(Face.Signal) }, Modifier.fillMaxSize())
+                Face.Cover -> CoverFace(shown, Modifier.fillMaxSize(), onGoto = onGoto, linked = !testing)
+                Face.Lyrics -> LyricsFace(player, settings, Modifier.fillMaxSize())
             }
         }
+    }
+    val dots = @Composable { m: Modifier -> FaceDots(pager, lyricsOn, settings::pickFace, m) }
+    val signalStrip = @Composable {
+        SignalStrip(
+            readout,
+            onOpen = { settings.pickFace(Face.Signal) },
+            modifier = Modifier.foldAway(strip).then(if (stripGone) Modifier.clearAndSetSemantics { } else Modifier).padding(top = 8.dp),
+            enabled = !stripGone,
+        )
     }
     val controls = @Composable {
         TitleRow(player, onGoto)
@@ -168,22 +185,127 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
     if (landscape) {
         Row(modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                faces(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp))
-                faceContent(Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp))
+                faceContent(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp))
+                dots(Modifier.padding(top = 6.dp))
+                signalStrip()
+                Spacer(Modifier.height(12.dp))
             }
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) { controls() }
         }
     } else {
-        val glass = LocalTokens.current.look == Look.Glass
         Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            faces(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp).padding(horizontal = if (glass) 44.dp else 0.dp))
-            faceContent(Modifier.weight(1f).fillMaxWidth().padding(bottom = 16.dp))
+            faceContent(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp))
+            dots(Modifier.padding(top = 6.dp))
+            signalStrip()
+            Spacer(Modifier.height(16.dp))
             controls()
         }
     }
 }
 
-/** Cover thumbnail, title, "artist · album" and the heart; with nothing playing, what to do. */
+/** The screen's side margin: the pager reaches into it (see [bleed]). */
+private val PAGE_GUTTER = 16.dp
+
+/**
+ * Lays the pager out [gutter] past each side of its place, with as much content padding, so a
+ * page at rest is where it would be anyway. A pager clips sideways: at its own width it cut the
+ * cover's shadow off at the sides, and the next page came in at the margin, not the screen's edge.
+ */
+private fun Modifier.bleed(gutter: Dp): Modifier = layout { measurable, constraints ->
+    val g = gutter.roundToPx()
+    val p = measurable.measure(constraints.offset(horizontal = 2 * g))
+    layout(p.width - 2 * g, p.height) { p.place(-g, 0) }
+}
+
+/**
+ * Keeps the pager and the kept face ([UiSettings.face]) together. A swipe that comes to rest on
+ * a page keeps its face; a face picked otherwise (a dot, the strip, the local API) turns the
+ * pager to it, unless a finger holds the pager.
+ */
+@Composable
+private fun KeepFace(pager: PagerState, face: Face, pages: Int, settings: UiSettings) {
+    val kept by rememberUpdatedState(face)
+    val dragged = pager.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(pager, settings) {
+        // Only where a finger left it: the pager also comes to rest where it is turned to below
+        // (the kept face already), and on the page before Lyrics when that page goes away (the
+        // face falls back on its own, and the lyrics switch stays on for the next track).
+        var swiped = false
+        launch { pager.interactionSource.interactions.collect { if (it is DragInteraction.Start) swiped = true } }
+        var last = pager.settledPage
+        snapshotFlow { pager.settledPage }.collect { page ->
+            val gone = last >= pager.pageCount
+            last = page
+            if (swiped && !gone) Face.entries.getOrNull(page)?.takeIf { it != kept }?.let(settings::pickFace)
+            swiped = false
+        }
+    }
+    val lastPages = remember { intArrayOf(pages) }
+    LaunchedEffect(face, pages) {
+        // A page that came or went (a track started, the queue ended): straight to the face, as
+        // the faces changed before they were pages. Otherwise the pager turns to it.
+        val counted = pages != lastPages[0]
+        lastPages[0] = pages
+        val target = face.ordinal
+        if (target >= pages || dragged.value) return@LaunchedEffect
+        if (pager.currentPage == target && pager.currentPageOffsetFraction == 0f) return@LaunchedEffect
+        if (counted || pager.currentPage >= pages) pager.scrollToPage(target) else pager.animateScrollToPage(target)
+    }
+}
+
+/** The faces' icons, in the pager's order, with what a screen reader calls them. */
+private val FACE_ICONS = listOf(
+    Triple(Face.Cover, R.drawable.ic_album, "np.face.cover"),
+    Triple(Face.Signal, R.drawable.ic_wave, "np.face.signal"),
+    Triple(Face.Lyrics, R.drawable.ic_lyrics, "np.face.lyrics"),
+)
+
+/**
+ * Under the pager, where the face tabs were: an icon for each page, the shown one lit, a tap
+ * turns to it. Lyrics is dimmed while there is no page for it (nothing to play, the channel test).
+ */
+@Composable
+private fun FaceDots(pager: PagerState, lyrics: Boolean, onPick: (Face) -> Unit, modifier: Modifier = Modifier) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    Row(
+        modifier.fillMaxWidth().height(32.dp).groupLabel(s.t("np.faces")).selectableGroup(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FACE_ICONS.forEach { (f, icon, key) ->
+            val on = pager.currentPage == f.ordinal
+            val enabled = f != Face.Lyrics || lyrics
+            val label = s.t(key)
+            Box(
+                Modifier.size(48.dp, 32.dp).alpha(if (enabled) 1f else 0.38f).clip(RoundedCornerShape(16.dp))
+                    .selectable(selected = on, enabled = enabled, role = Role.Tab) { onPick(f) }
+                    .semantics { contentDescription = label },
+                contentAlignment = Alignment.Center,
+            ) {
+                Ic(icon, if (on) c.on else c.mistDim, size = 18.dp)
+            }
+        }
+    }
+}
+
+/**
+ * Shows [shown] (0 to 1) of what it wraps: that share of its height, as faded, the rest cut off
+ * at its top. What shows stays where it is; the room above it closes, as if the pager's edge
+ * came down over it.
+ */
+private fun Modifier.foldAway(shown: () -> Float): Modifier =
+    graphicsLayer {
+        val v = shown()
+        alpha = v
+        clip = v < 1f
+    }.layout { measurable, constraints ->
+        val p = measurable.measure(constraints)
+        val h = (p.height * shown()).roundToInt()
+        layout(p.width, h) { p.place(0, h - p.height) }
+    }
+
+/** Title, "artist · album" and the heart; with nothing playing, what to do. */
 @Composable
 private fun TitleRow(player: PlayerState, onGoto: (LibraryGoto.Kind) -> Unit) {
     CountCompositions("TitleRow")
@@ -194,10 +316,9 @@ private fun TitleRow(player: PlayerState, onGoto: (LibraryGoto.Kind) -> Unit) {
     // The channel test's names are words, not links.
     val links = now != null && !player.testing
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        // The cover goes back to where the queue was started (a long press: album, artist or
-        // folder); the album's name opens the album, the artist's the artist.
-        CoverGoto(links, onGoto) { tap -> CoverArt(now, Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).then(tap)) }
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+        // The album's name opens the album, the artist's the artist (the big cover goes back to
+        // where the queue was started).
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
             if (now != null) {
                 MarqueeText(now.title, Type.title, color = c.on)
                 if (now.artist != null || now.album != null) {
