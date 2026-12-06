@@ -663,6 +663,7 @@ public sealed partial class FakeBackend
     /// </summary>
     private AbxInfo AbxStart(JsonElement args)
     {
+        TakePlayer(args);
         var kind = Text(args, "kind") switch
         {
             "files" => AbxKind.Files,

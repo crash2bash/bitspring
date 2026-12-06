@@ -47,9 +47,27 @@ public sealed partial class PlayerStore
     /// <summary>A blind test takes the player (<c>true</c>) or gives it back.</summary>
     public void HandOver(bool on)
     {
+        if (on)
+        {
+            // The place in the music is kept as it is now, before the test's sound takes the
+            // status over (nothing is kept from that: Keep); a track still being started is no
+            // longer wanted: its answer isn't shown, and the test, sent with this number
+            // (PlayGeneration), keeps it from beginning in the core.
+            Keep();
+            playSeq++;
+            starting = -1;
+            Loading = false;
+        }
         InBlindTest = on;
         PollNow();
     }
+
+    /// <summary>
+    /// The number of the latest start or of what took the player from it (<see cref="playSeq"/>):
+    /// a blind test sends the core the one it took the player at, so that a track still opening
+    /// never begins over the test's sound.
+    /// </summary>
+    public int PlayGeneration => playSeq;
 
     /// <summary>Plays on what a blind test interrupted, from where it was, paused if it was.</summary>
     public Task ResumeAsync(Interrupted was) => PlayIndexNowAsync(was.Index, was.Position, was.Paused);

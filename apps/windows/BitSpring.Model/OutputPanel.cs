@@ -23,6 +23,8 @@ public sealed partial class OutputPanel : ObservableObject
     private CancellationTokenSource? sending;
     /// <summary>A level picked and not sent yet: a read meanwhile doesn't move the slider back.</summary>
     private int? pending;
+    /// <summary>The output that level was picked for: it goes there, even if another is picked before it is sent.</summary>
+    private string pendingUid = "";
 
     public OutputPanel(PlayerStore player, IUiDispatcher ui)
     {
@@ -70,6 +72,14 @@ public sealed partial class OutputPanel : ObservableObject
             or nameof(PlayerStore.Devices) or nameof(PlayerStore.Dop) or nameof(PlayerStore.Now))
         {
             Refresh();
+        }
+        if (e.PropertyName == nameof(PlayerStore.Selected) && pending is not null)
+        {
+            // A level still to go out is the last output's: sent to it now, and the slider is
+            // the new output's from here on.
+            sending?.Cancel();
+            sending = null;
+            _ = SendVolumeNowAsync();
         }
         if (e.PropertyName == nameof(PlayerStore.Selected) && reading is not null)
         {
@@ -162,6 +172,7 @@ public sealed partial class OutputPanel : ObservableObject
             return;
         }
         pending = level;
+        pendingUid = player.Selected;
         VolumeLevel = level;
         sending?.Cancel();
         sending = new CancellationTokenSource();
@@ -193,8 +204,10 @@ public sealed partial class OutputPanel : ObservableObject
             return;
         }
         pending = null;
-        await player.SetOutputVolumeAsync(level);
-        if (Volume is { } v)
+        string uid = pendingUid;
+        await player.SetOutputVolumeAsync(uid, level);
+        // (The volume shown is another output's once another is picked.)
+        if (Volume is { } v && uid == player.Selected)
         {
             Volume = v with { Level = level };
         }

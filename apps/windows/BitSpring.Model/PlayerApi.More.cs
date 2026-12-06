@@ -116,8 +116,12 @@ public sealed partial class PlayerApi
 
     // MARK: The blind test
 
-    /// <summary>Prepares a blind test and starts playing A (takes a while: both sides are decoded).</summary>
-    public Task<AbxInfo> AbxStartAsync(AbxKind kind, string a, string? b, string deviceUid, bool exclusive, int trials) =>
+    /// <summary>
+    /// Prepares a blind test and starts playing A (takes a while: both sides are decoded).
+    /// <paramref name="generation"/>: the player's start number as the test took the player
+    /// (<see cref="PlayerStore.PlayGeneration"/>): a track still opening doesn't begin over it.
+    /// </summary>
+    public Task<AbxInfo> AbxStartAsync(AbxKind kind, string a, string? b, string deviceUid, bool exclusive, int trials, int? generation = null) =>
         Need("abx_start", Args(w =>
         {
             w.WriteString("kind", kind.Name());
@@ -126,6 +130,7 @@ public sealed partial class PlayerApi
             w.WriteString("deviceUid", deviceUid);
             w.WriteBoolean("exclusive", exclusive);
             w.WriteNumber("trials", trials);
+            WriteNumber(w, "generation", generation);
         }), Json.AbxInfo);
 
     public Task AbxListenAsync(AbxWhich which) => Run("abx_listen", Args(w => w.WriteString("which", which.Name())));

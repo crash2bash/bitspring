@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json.Nodes;
 using BitSpring.Core;
 using BitSpring.Model;
@@ -12,67 +11,6 @@ namespace BitSpring.Tests;
 public sealed class EqSavesTests
 {
     private static readonly Strings En = Texts.English;
-
-    /// <summary>The stand-in core, whose answers to some commands wait until let go (in the order asked); the core does them then.</summary>
-    private sealed class SlowCore(FakeBackend core) : IBackend
-    {
-        private readonly Queue<(string Command, string? Args, TaskCompletionSource<byte[]> Answer)> waiting = new();
-        private readonly Dictionary<TaskCompletionSource<byte[]>, Task<byte[]>> done = [];
-
-        public HashSet<string> Held { get; } = [];
-
-        /// <summary>The core does a held command when asked (only its answer waits); else when let go.</summary>
-        public bool DoneWhenAsked { get; set; }
-
-        /// <summary>No output at all (a computer without any).</summary>
-        public bool NoOutputs { get; set; }
-
-        public int Waiting => waiting.Count;
-
-        public Task<byte[]> InvokeAsync(string command, string? argsJson = null)
-        {
-            if (NoOutputs && command == "list_devices")
-            {
-                return Task.FromResult(Encoding.UTF8.GetBytes("[]"));
-            }
-            if (!Held.Contains(command))
-            {
-                return core.InvokeAsync(command, argsJson);
-            }
-            var answer = new TaskCompletionSource<byte[]>();
-            waiting.Enqueue((command, argsJson, answer));
-            if (DoneWhenAsked)
-            {
-                done[answer] = core.InvokeAsync(command, argsJson);
-            }
-            return answer.Task;
-        }
-
-        /// <summary>The first held command done by the core and answered.</summary>
-        public async Task ReleaseAsync()
-        {
-            var (command, args, answer) = waiting.Dequeue();
-            try
-            {
-                var did = done.Remove(answer, out var already) ? already : core.InvokeAsync(command, args);
-                answer.SetResult(await did);
-            }
-            catch (Exception e)
-            {
-                answer.SetException(e);
-            }
-        }
-
-        public async Task ReleaseAllAsync()
-        {
-            while (waiting.Count > 0)
-            {
-                await ReleaseAsync();
-            }
-        }
-
-        public IDisposable Subscribe(Action<CoreEvent> onEvent) => core.Subscribe(onEvent);
-    }
 
     private sealed record Scene(EqStore Eq, PlayerStore Player, FakeBackend Core, SlowCore Slow);
 

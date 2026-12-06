@@ -88,7 +88,7 @@ public sealed partial class AbxStore(PlayerApi api, PlayerStore player, IUiDispa
     {
         try
         {
-            var info = await api.AbxStartAsync(next.Kind, next.A, next.Kind == AbxKind.Files ? next.B : null, player.Selected, player.Exclusive, View.Total)
+            var info = await api.AbxStartAsync(next.Kind, next.A, next.Kind == AbxKind.Files ? next.B : null, player.Selected, player.Exclusive, View.Total, player.PlayGeneration)
                 .ConfigureAwait(false);
             await ui.Resume();
             if (mine == generation)

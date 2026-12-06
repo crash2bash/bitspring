@@ -199,11 +199,10 @@ mod platform {
 #[cfg(all(windows, native_shell))]
 mod platform {
     use super::*;
-    use std::path::PathBuf;
     use std::sync::Mutex;
     use std::sync::atomic::AtomicBool;
 
-    use bitspring_updater::{Feed, Release, WINDOWS_NATIVE};
+    use bitspring_updater::{Feed, Release, Staged, WINDOWS_NATIVE};
 
     /// Where Tauri's updater looks (tauri.conf.json, `{{target}}` being `windows`), in its order.
     const ENDPOINTS: &[&str] = &["https://bitspring.app/updates/windows.json", "https://github.com/crash2bash/bitspring/releases/latest/download/latest.json"];
@@ -215,19 +214,27 @@ mod platform {
 
     /// This is the website's build (`native::set_update_channel`, before the start).
     static WEBSITE: AtomicBool = AtomicBool::new(false);
-    /// The installer downloaded and checked, for the shutdown to run.
-    static STAGED: Mutex<Option<PathBuf>> = Mutex::new(None);
+    /// The installer downloaded and checked (and held open), for the shutdown to run.
+    static STAGED: Mutex<Option<Staged>> = Mutex::new(None);
 
     pub fn set_website(on: bool) {
         WEBSITE.store(on, Ordering::Relaxed);
-        if on {
-            // What earlier updates downloaded: the installer that ran (it may still be ending,
-            // having started this app: a minute first) or one never run.
-            std::thread::spawn(|| {
-                std::thread::sleep(std::time::Duration::from_secs(60));
-                bitspring_updater::remove_stale_downloads(&std::env::temp_dir());
-            });
+    }
+
+    /// The core started at version `current` (native.rs). The website build then clears what
+    /// earlier updates downloaded, up to this version only: the installer that ran (it may
+    /// still be ending, having started this app: a minute first) or one never run that this
+    /// version overtook. A newer version's folder is left alone, since that is where an install
+    /// started in this minute downloads to.
+    pub fn started(current: &str) {
+        if !website() {
+            return;
         }
+        let current = current.to_owned();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            bitspring_updater::remove_stale_downloads(&std::env::temp_dir(), &current);
+        });
     }
 
     pub fn website() -> bool {
@@ -262,7 +269,7 @@ mod platform {
             // (The manifest's version was checked to be one: offer() refuses anything else.)
             let folder = std::env::temp_dir().join(bitspring_updater::download_folder_name(&release.version).ok_or_else(|| failed("not a version"))?);
             let agent = bitspring_updater::agent(&current);
-            let installer = bitspring_updater::download(&feed(), &release, &agent, &folder, |done, total| {
+            let installer = bitspring_updater::download(&feed(), &release, &current, &agent, &folder, |done, total| {
                 DONE.store(done, Ordering::Relaxed);
                 TOTAL.store(total, Ordering::Relaxed);
             })
@@ -278,17 +285,18 @@ mod platform {
     /// installer staged by [`install`], if any, starts, waits for the app to be gone, replaces
     /// it and starts it again.
     pub fn launch_staged() {
-        if let Some(installer) = STAGED.lock().unwrap().take()
-            && let Err(e) = bitspring_updater::launch(&installer)
-        {
-            eprintln!("update: the installer {} didn't start: {e}", installer.display());
+        if let Some(installer) = STAGED.lock().unwrap().take() {
+            let path = installer.path().display().to_string();
+            if let Err(e) = bitspring_updater::launch(installer) {
+                eprintln!("update: the installer {path} didn't start: {e}");
+            }
         }
     }
 }
 
 /// The native Windows app's channel and the installer it leaves for its shutdown (native.rs).
 #[cfg(all(windows, native_shell))]
-pub use platform::{launch_staged, set_website};
+pub use platform::{launch_staged, set_website, started};
 
 #[cfg(target_os = "android")]
 mod platform {

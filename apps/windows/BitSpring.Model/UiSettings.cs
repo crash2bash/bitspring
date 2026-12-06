@@ -17,8 +17,18 @@ public sealed class UiSettings
 {
     public const string FileName = "ui-settings.json";
 
+    /// <summary>
+    /// While the old web UI's settings are still to be taken over (<see cref="WebImport"/>: its
+    /// read failed or ran out of time at this start), the settings the listener changed meanwhile:
+    /// a key → <c>true</c>, or for a setting kept per output (<c>dspByDevice</c>) a key → the
+    /// outputs whose entry changed. The import leaves those as they are, and takes this away.
+    /// </summary>
+    public const string TouchedKey = "import.touched";
+
     private readonly string? file;
     private readonly JsonObject values;
+    /// <summary>The import is owed: changes are noted under <see cref="TouchedKey"/>.</summary>
+    private readonly bool noteTouched;
     private Task saving = Task.CompletedTask;
 
     /// <summary>The settings in <paramref name="file"/> (none yet, or unreadable: empty).</summary>
@@ -26,6 +36,7 @@ public sealed class UiSettings
     {
         this.file = file;
         values = Read(file) ?? [];
+        noteTouched = Path.GetDirectoryName(file) is { } folder && File.Exists(Path.Join(folder, WebImport.CounterFile));
     }
 
     /// <summary>Settings in memory only, starting from <paramref name="values"/> (design work, tests).</summary>
@@ -74,25 +85,34 @@ public sealed class UiSettings
         }
     }
 
-    public void Put(string key, string value) => Set(key, JsonValue.Create(value));
+    // (byUser false: a value the app set by itself, not the listener's choice: the output it fell
+    // back to, a name brought up to date, a step the core took. The old settings' import may
+    // still go over it.)
 
-    public void Put(string key, bool value) => Set(key, JsonValue.Create(value));
+    public void Put(string key, string value, bool byUser = true) => Set(key, JsonValue.Create(value), byUser);
 
-    public void Put(string key, double value) => Set(key, JsonValue.Create(value));
+    public void Put(string key, bool value) => Set(key, JsonValue.Create(value), true);
 
-    public void Put(string key, IEnumerable<string> value) => Set(key, new JsonArray([.. value.Select(v => (JsonNode)JsonValue.Create(v))]));
+    public void Put(string key, double value) => Set(key, JsonValue.Create(value), true);
+
+    public void Put(string key, IEnumerable<string> value) => Set(key, new JsonArray([.. value.Select(v => (JsonNode)JsonValue.Create(v))]), true);
 
     /// <summary>Keeps <paramref name="value"/> under <paramref name="key"/> as the JSON it writes.</summary>
-    public void Put<T>(string key, T value, JsonTypeInfo<T> type) => Set(key, JsonSerializer.SerializeToNode(value, type));
+    public void Put<T>(string key, T value, JsonTypeInfo<T> type, bool byUser = true) => Set(key, JsonSerializer.SerializeToNode(value, type), byUser);
 
     /// <summary>Completes once every change made so far is on disk.</summary>
     public Task FlushAsync() => saving;
 
-    private void Set(string key, JsonNode? value)
+    private void Set(string key, JsonNode? value, bool byUser)
     {
-        if (JsonNode.DeepEquals(values[key], value) && values.ContainsKey(key))
+        var before = values[key];
+        if (JsonNode.DeepEquals(before, value) && values.ContainsKey(key))
         {
             return;
+        }
+        if (noteTouched && byUser)
+        {
+            Touched(key, before, value);
         }
         values[key] = value;
         if (file is null)
@@ -104,6 +124,39 @@ public sealed class UiSettings
         string text = values.ToJsonString();
         string path = file;
         saving = saving.ContinueWith(_ => Write(path, text), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+    }
+
+    /// <summary>Notes <paramref name="key"/> as the listener's (for a value kept per output, the outputs whose entry changed) under <see cref="TouchedKey"/>.</summary>
+    private void Touched(string key, JsonNode? before, JsonNode? after)
+    {
+        if (values[TouchedKey] is not JsonObject touched)
+        {
+            touched = [];
+            values[TouchedKey] = touched;
+        }
+        if (touched[key] is JsonValue)
+        {
+            return;
+        }
+        // (A setting kept per output that wasn't there yet: every entry in it is new.)
+        if (after is JsonObject now && (before ?? new JsonObject()) is JsonObject old)
+        {
+            if (touched[key] is not JsonArray entries)
+            {
+                entries = [];
+                touched[key] = entries;
+            }
+            var noted = entries.OfType<JsonValue>().Select(e => e.TryGetValue(out string? s) ? s : null).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            foreach (string entry in old.Select(p => p.Key).Union(now.Select(p => p.Key)))
+            {
+                if (!JsonNode.DeepEquals(old[entry], now[entry]) && noted.Add(entry))
+                {
+                    entries.Add((JsonNode)JsonValue.Create(entry));
+                }
+            }
+            return;
+        }
+        touched[key] = true;
     }
 
     private static JsonObject? Read(string file)

@@ -443,6 +443,87 @@ public sealed class PlaylistTests
     }
 
     [Fact]
+    public async Task ALineMovedWhileMissingOnesAreLookedForKeepsWhatWasFound()
+    {
+        HeldWrites? held = null;
+        var w = await World.Loaded(wrap: core => held = new HeldWrites(core, "streaming_find_missing"));
+        // A playlist whose second line is gone from the disk, and on Qobuz.
+        var made = await w.Api.PlaylistCreateAsync("Gaps",
+        [
+            new PlaylistEntry { Uri = FakeLibrary.PlayerAlbum[0], Title = "I. Allegro" },
+            new PlaylistEntry { Uri = @"D:\Gone\Aurora.flac", Title = "Aurora", Artist = "Clara Voss" },
+            new PlaylistEntry { Uri = FakeLibrary.PlayerAlbum[1], Title = "II. Adagio" },
+        ]);
+        await w.Playlists.RefreshAsync();
+        w.Open("Gaps");
+        Assert.False(w.Playlists.Entries[1].Available);
+        var find = w.Playlists.FindMissingAsync("qobuz");
+        // While the look runs, the last line is moved to the top.
+        var move = w.Playlists.MoveAsync([2], 0);
+        Assert.Equal(["II. Adagio", "I. Allegro", "Aurora"], w.Playlists.Entries.Select(e => e.Title));
+        held!.Release(0);
+        await Task.WhenAll(find, move);
+        var saved = await w.Api.PlaylistAsync(made.Id);
+        Assert.Equal(["II. Adagio", "I. Allegro", "Aurora"], saved.Entries.Select(e => e.Title));
+        // The track found stays in its line.
+        Assert.Equal("qobuz", Streaming.ServiceOf(saved.Entries[2].Uri!));
+    }
+
+    [Fact]
+    public async Task ALineRemovedWhileMissingOnesAreLookedForComesBackFound()
+    {
+        HeldWrites? held = null;
+        var w = await World.Loaded(wrap: core => held = new HeldWrites(core, "streaming_find_missing"));
+        var made = await w.Api.PlaylistCreateAsync("Gaps",
+        [
+            new PlaylistEntry { Uri = FakeLibrary.PlayerAlbum[0], Title = "I. Allegro" },
+            new PlaylistEntry { Uri = @"D:\Gone\Aurora.flac", Title = "Aurora", Artist = "Clara Voss" },
+            new PlaylistEntry { Uri = FakeLibrary.PlayerAlbum[1], Title = "II. Adagio" },
+        ]);
+        await w.Playlists.RefreshAsync();
+        w.Open("Gaps");
+        var find = w.Playlists.FindMissingAsync("qobuz");
+        // The missing line taken out while the look runs, then put back.
+        var remove = w.Playlists.RemoveAsync(1);
+        var back = w.Playlists.PutBackAsync();
+        held!.Release(0);
+        await Task.WhenAll(find, remove, back);
+        var saved = await w.Api.PlaylistAsync(made.Id);
+        Assert.Equal(["I. Allegro", "Aurora", "II. Adagio"], saved.Entries.Select(e => e.Title));
+        // It comes back as found, not as it was when taken out.
+        Assert.Equal("qobuz", Streaming.ServiceOf(saved.Entries[1].Uri!));
+    }
+
+    [Fact]
+    public async Task PlaylistChangesReachTheCoreWithoutTheUiThread()
+    {
+        // At close the UI thread is busy closing: the changes still asked for go out all the same.
+        var core = new FakeBackend(FakeScene.BitPerfect, new ManualTime());
+        var api = new PlayerApi(core);
+        var ui = new StalledDispatcher();
+        var settings = new UiSettings(core.UiSettingsValues());
+        var player = new PlayerStore(api, settings, Texts.English, ui);
+        var library = new LibraryStore(api, player, settings, ui);
+        var streaming = new StreamingStore(api, player, settings, ui);
+        var playlists = new PlaylistStore(api, player, library, streaming, ui);
+        var made = await api.PlaylistCreateAsync("Late", []);
+        _ = playlists.RenameAsync(made.Id, "Kept");
+        var flushed = playlists.FlushAsync();
+        Assert.Same(flushed, await Task.WhenAny(flushed, Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)));
+        Assert.Equal("Kept", (await api.PlaylistAsync(made.Id)).Name);
+    }
+
+    /// <summary>A UI thread that never gets to what is posted to it (busy closing).</summary>
+    private sealed class StalledDispatcher : IUiDispatcher
+    {
+        public bool HasThreadAccess => false;
+
+        public void Post(Action action)
+        {
+        }
+    }
+
+    [Fact]
     public async Task RussianAndArabicWords()
     {
         var ru = await World.Loaded(strings: Texts.Russian);
@@ -765,6 +846,26 @@ public sealed class AbxTests
         Assert.Equal(1, w.Count("abx_stop"));
         Assert.Equal(plays + 1, w.Count("play_file"));
         Assert.Equal(was!.Position, w.Last("play_file").GetProperty("startAt").GetDouble(), 0.5);
+    }
+
+    [Fact]
+    public async Task AStartStillOpeningNeverBeginsOverABlindTest()
+    {
+        SlowCore? slow = null;
+        var w = await World.Loaded(wrap: core => slow = new SlowCore(core));
+        slow!.Held.Add("play_file");
+        int plays = w.Core.Plays;
+        var start = w.Player.PlayPathsAsync([@"C:\Music\Near\01 Uno.flac"], 0);
+        await w.Abx.StartAsync(new AbxRequest(AbxKind.Processing, FakeLibrary.PlayerAlbum[0], "I. Allegro"));
+        Assert.True(w.Player.InBlindTest);
+        Assert.False(w.Player.Loading);
+        // The file opens at last: it doesn't begin over the test's sound, and says nothing.
+        await slow.ReleaseAsync();
+        await start;
+        Assert.Equal(plays, w.Core.Plays);
+        Assert.True(w.Player.InBlindTest);
+        Assert.False(w.Player.Loading);
+        Assert.Null(w.Player.Error);
     }
 
     [Fact]

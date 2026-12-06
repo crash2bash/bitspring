@@ -346,7 +346,9 @@ public static class WebImport
             File.WriteAllText(counter, count.ToString(System.Globalization.CultureInfo.InvariantCulture));
             return WebImportResult.Failed;
         }
-        Write(dataFolder, Saved(dataFolder));
+        var saved = Saved(dataFolder);
+        saved.Remove(UiSettings.TouchedKey);
+        Write(dataFolder, saved);
         File.Delete(counter);
         return WebImportResult.GaveUp;
     }
@@ -362,13 +364,43 @@ public static class WebImport
     public static int Count(string? text) =>
         int.TryParse(text?.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int n) ? n : 1;
 
-    /// <summary>What the app saved while the import was owed, with the old settings over it (they are the user's own choices; the app ran on defaults).</summary>
+    /// <summary>
+    /// What the app saved while the import was owed, with the old settings over it (they are the
+    /// user's own choices; the app ran on defaults), except those the listener changed meanwhile
+    /// (<see cref="UiSettings.TouchedKey"/>: newer choices of theirs): a setting, or an output's
+    /// own entry of a setting kept per output. The note of them goes: the import is done.
+    /// </summary>
     public static JsonObject Merge(JsonObject saved, JsonObject imported)
     {
         var merged = saved.DeepClone().AsObject();
+        var touched = merged[UiSettings.TouchedKey] as JsonObject;
+        merged.Remove(UiSettings.TouchedKey);
         foreach (var (key, value) in imported)
         {
-            merged[key] = value?.DeepClone();
+            switch (touched?[key])
+            {
+                case JsonValue:
+                    break;
+                case JsonArray entries when value is JsonObject old:
+                    var mine = saved[key] as JsonObject;
+                    var both = old.DeepClone().AsObject();
+                    foreach (string entry in entries.OfType<JsonValue>().Select(e => e.TryGetValue(out string? s) ? s : null).OfType<string>())
+                    {
+                        if (mine?[entry] is { } kept)
+                        {
+                            both[entry] = kept.DeepClone();
+                        }
+                        else
+                        {
+                            both.Remove(entry);
+                        }
+                    }
+                    merged[key] = both;
+                    break;
+                default:
+                    merged[key] = value?.DeepClone();
+                    break;
+            }
         }
         return merged;
     }

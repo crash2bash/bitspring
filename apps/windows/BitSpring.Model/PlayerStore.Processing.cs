@@ -121,9 +121,24 @@ public sealed partial class PlayerStore
         {
             return;
         }
+        // Numbered as the starts are: a track still opening, asked for before the check, never
+        // begins over it, nor has its answer shown in its place. That track is the one the check
+        // gives way to when it ends, from its start (as it would have, started a moment sooner).
+        int mine = ++playSeq;
+        string? clicked = Loading && starting >= 0 && starting < q.Paths.Count ? q.Paths[starting] : null;
+        int clickedAt = starting;
+        starting = -1;
+        Loading = false;
+        // The place in the music is kept as it is now: while the check plays, what the core says
+        // is the check's, and nothing is kept from it (Keep).
+        Keep();
         try
         {
-            var signal = await OnUi(api.ChannelTestAsync(Selected));
+            var signal = await OnUi(api.ChannelTestAsync(Selected, mine));
+            if (mine != playSeq)
+            {
+                return;
+            }
             testFrom = statusAsks;
             Testing = true;
             Error = null;
@@ -137,10 +152,18 @@ public sealed partial class PlayerStore
                 Signal = signal,
                 Rev = knownRev,
             };
+            if (clicked is not null && clickedAt < q.Paths.Count && q.Paths[clickedAt] == clicked)
+            {
+                waiting = null;
+                SetIndex(clickedAt);
+            }
         }
         catch (Exception e)
         {
-            Error = new UiError("err.test", null, PlayerApi.EngineErrorOf(e));
+            if (mine == playSeq)
+            {
+                Error = new UiError("err.test", null, PlayerApi.EngineErrorOf(e));
+            }
             return;
         }
         PollNow();
@@ -164,8 +187,11 @@ public sealed partial class PlayerStore
     }
 
     /// <summary>Sets the picked output's volume, 0 to 100.</summary>
-    public Task SetOutputVolumeAsync(int volume) =>
-        Selected.Length == 0 ? Task.CompletedTask : QuietlyAsync(api.SetOutputVolumeAsync(Selected, Math.Clamp(volume, 0, 100)));
+    public Task SetOutputVolumeAsync(int volume) => SetOutputVolumeAsync(Selected, volume);
+
+    /// <summary>Sets output <paramref name="uid"/>'s volume, 0 to 100 (a level picked for it, sent after another was picked).</summary>
+    public Task SetOutputVolumeAsync(string uid, int volume) =>
+        uid.Length == 0 ? Task.CompletedTask : QuietlyAsync(api.SetOutputVolumeAsync(uid, Math.Clamp(volume, 0, 100)));
 
     /// <summary>How much of the library volume levelling has measured, and its runs; null when the core doesn't say.</summary>
     public async Task<LoudnessStatus?> LoudnessStatusAsync()
@@ -198,12 +224,12 @@ public sealed partial class PlayerStore
             return;
         }
         filterStepSeen = step.Seq;
-        var cur = DspOf(step.DeviceKey);
+        var cur = StoredDspOf(step.DeviceKey);
         StoreDsp(step.DeviceKey, cur with
         {
             UpsampleFilter = step.Filter,
             UpsampleTaps = step.Taps is 65536 or 1_048_576 ? step.Taps.Value : cur.UpsampleTaps,
-        });
+        }, byUser: false);
         if (step.DeviceKey == SelectedKey)
         {
             FilterStepped = new FilterStepped(step.Filter, step.Taps);
@@ -220,13 +246,13 @@ public sealed partial class PlayerStore
             return;
         }
         dsdStepSeen = step.Seq;
-        var cur = DspOf(step.DeviceKey);
+        var cur = StoredDspOf(step.DeviceKey);
         // A lower rate keeps the modulator, so a change of order means the order was the step.
         // What played before tells it (with the setting, for a step taken while no screen was up).
         int before = Now?.Signal.DsdOutOrder ?? cur.DsdOrder;
         string kind = step.DsdOut is null ? "off" : step.Order is int o && o != before ? "order" : "rate";
         int? dsdOut = step.DsdOut is 64 or 128 or 256 ? step.DsdOut : null;
-        StoreDsp(step.DeviceKey, cur with { DsdOut = dsdOut, DsdOrder = step.Order is 5 or 7 ? step.Order.Value : cur.DsdOrder });
+        StoreDsp(step.DeviceKey, cur with { DsdOut = dsdOut, DsdOrder = step.Order is 5 or 7 ? step.Order.Value : cur.DsdOrder }, byUser: false);
         if (step.DeviceKey == SelectedKey)
         {
             DsdStepped = new DsdStepped(dsdOut, step.Order, kind);

@@ -150,9 +150,14 @@ fn an_update_is_found_downloaded_and_verified() {
 
     let folder = tempfile::tempdir().unwrap();
     let mut seen = Vec::new();
-    let path = download(&feed, &release, &agent, folder.path(), |done, total| seen.push((done, total))).unwrap();
-    assert_eq!(std::fs::read(&path).unwrap(), s.exe);
+    let staged = download(&feed, &release, "0.28.0", &agent, folder.path(), |done, total| seen.push((done, total))).unwrap();
+    let path = staged.path();
+    assert_eq!(std::fs::read(path).unwrap(), s.exe);
     assert_eq!(path.extension().unwrap(), "exe");
+    // In a folder of its own inside the one given, held until it runs.
+    assert_eq!(path.parent().unwrap().parent(), Some(folder.path()));
+    #[cfg(windows)]
+    assert!(std::fs::OpenOptions::new().write(true).open(path).is_err(), "held: nobody can change it");
     assert_eq!(seen.last(), Some(&(s.exe.len() as u64, s.exe.len() as u64)), "the progress reaches the whole");
     // Where an installed app would hand over to the installer.
     println!("verified, would run {} {}", path.display(), INSTALLER_ARGS.join(" "));
@@ -165,8 +170,8 @@ fn a_bad_signature_leaves_nothing_to_run() {
     let stranger = TestKey::new(9);
     // Signed by another key; then the right key over other bytes.
     for signature in [
-        stranger.sign(&s.exe, "timestamp:1\tfile:BitSpring-windows-setup.exe"),
-        s.key.sign(b"another installer", "timestamp:1\tfile:BitSpring-windows-setup.exe"),
+        stranger.sign(&s.exe, "timestamp:1\tfile:BitSpring-windows-setup.exe\tversion:0.28.1"),
+        s.key.sign(b"another installer", "timestamp:1\tfile:BitSpring-windows-setup.exe\tversion:0.28.1"),
     ] {
         s.put("/latest.json", 200, s.manifest("0.28.1", &signature, true).to_string());
         s.put("/download/v0.28.1/BitSpring-windows-setup.exe", 200, s.exe.clone());
@@ -179,7 +184,7 @@ fn a_bad_signature_leaves_nothing_to_run() {
         let agent = agent("0.28.0");
         let release = check(&feed, "0.28.0", &agent).unwrap().unwrap();
         let folder = tempfile::tempdir().unwrap();
-        let e = download(&feed, &release, &agent, folder.path(), |_, _| {}).unwrap_err();
+        let e = download(&feed, &release, "0.28.0", &agent, folder.path(), |_, _| {}).unwrap_err();
         assert!(e.0.contains("signature") || e.0.contains("different key"), "{e}");
         let left: Vec<_> = std::fs::read_dir(folder.path()).unwrap().flatten().map(|e| e.file_name()).collect();
         assert!(left.is_empty(), "nothing written: {left:?}");
@@ -191,17 +196,51 @@ fn a_signature_for_another_version_is_refused() {
     let s = Setup::new();
     let older = s.key.sign(&s.exe, "timestamp:1\tfile:BitSpring-windows-setup.exe\tversion:0.28.0");
     let public = s.key.public();
-    let e = verify(&s.exe, &older, &public, "0.28.1").unwrap_err();
+    let e = verify(&s.exe, &older, &public, "0.28.1", "0.27.9").unwrap_err();
     assert!(e.0.contains("signed for 0.28.0"), "{e}");
-    // Without a version in the trusted comment (signatures from before --app-version): accepted, as Tauri does.
+    let right = s.key.sign(&s.exe, "timestamp:1\tfile:BitSpring-windows-setup.exe\tversion:0.28.1");
+    verify(&s.exe, &right, &public, "0.28.1", "0.28.0").unwrap();
+    verify(&s.exe, &right, &public, "v0.28.1", "0.28.0").unwrap();
+    // Without a version in the trusted comment (every Tauri installer's signature, from before
+    // --app-version): refused, unlike Tauri's updater, since the manifest could otherwise pair
+    // any of them with a newer version number and take the app back to it.
     let unversioned = s.key.sign(&s.exe, "timestamp:1\tfile:BitSpring-windows-setup.exe");
-    verify(&s.exe, &unversioned, &public, "0.28.1").unwrap();
+    let e = verify(&s.exe, &unversioned, &public, "0.28.1", "0.28.0").unwrap_err();
+    assert!(e.0.contains("names no version"), "{e}");
+}
+
+#[test]
+fn a_signed_version_no_newer_than_the_running_one_is_refused() {
+    let s = Setup::new();
+    let public = s.key.public();
+    let signed = s.key.sign(&s.exe, "timestamp:1\tfile:BitSpring-windows-setup.exe\tversion:0.28.1");
+    for current in ["0.28.1", "0.29.0"] {
+        let e = verify(&s.exe, &signed, &public, "0.28.1", current).unwrap_err();
+        assert!(e.0.contains("isn't newer"), "{current}: {e}");
+    }
+    // Through download too, for a Release made by hand (check() would not offer it).
+    s.put("/download/v0.28.1/BitSpring-windows-setup.exe", 200, s.exe.clone());
+    let allowed = format!("{}/download/", s.base);
+    let downloads = [allowed.as_str()];
+    let feed = feed(&[], &public, &downloads);
+    let release = bitspring_updater::Release {
+        version: "0.28.1".into(),
+        notes: None,
+        date: None,
+        url: format!("{}/download/v0.28.1/BitSpring-windows-setup.exe", s.base),
+        signature: signed,
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let e = download(&feed, &release, "0.28.1", &agent("0.28.1"), folder.path(), |_, _| {}).unwrap_err();
+    assert!(e.0.contains("isn't newer"), "{e}");
+    let left: Vec<_> = std::fs::read_dir(folder.path()).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert!(left.is_empty(), "nothing written: {left:?}");
 }
 
 #[test]
 fn downloads_come_only_from_the_given_addresses() {
     let s = Setup::new();
-    let signature = s.key.sign(&s.exe, "timestamp:1\tfile:x");
+    let signature = s.key.sign(&s.exe, "timestamp:1\tfile:x\tversion:0.28.1");
     s.put("/latest.json", 200, s.manifest("0.28.1", &signature, true).to_string());
     let endpoint = format!("{}/latest.json", s.base);
     let endpoints = [endpoint.as_str()];
@@ -211,7 +250,7 @@ fn downloads_come_only_from_the_given_addresses() {
     let agent = agent("0.28.0");
     let release = check(&feed, "0.28.0", &agent).unwrap().unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let e = download(&feed, &release, &agent, folder.path(), |_, _| {}).unwrap_err();
+    let e = download(&feed, &release, "0.28.0", &agent, folder.path(), |_, _| {}).unwrap_err();
     assert!(e.0.contains("unexpected download address"), "{e}");
 }
 

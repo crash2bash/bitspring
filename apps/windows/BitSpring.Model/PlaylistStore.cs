@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BitSpring.Model;
@@ -146,6 +147,12 @@ public sealed partial class PlaylistStore : ObservableObject
     /// <summary>The line just removed, until it is put back or another playlist opens.</summary>
     [ObservableProperty]
     public partial RemovedEntry? Undo { get; private set; }
+
+    /// <summary>
+    /// The line the removal took out of the playlist as it stood when saved (not as shown: a
+    /// missing line found meanwhile comes back found); null until then.
+    /// </summary>
+    private StrongBox<PlaylistEntry?> undoTaken = new();
 
     /// <summary>"Removed “Ebb”"</summary>
     [ObservableProperty]
@@ -531,17 +538,33 @@ public sealed partial class PlaylistStore : ObservableObject
         await RefreshAsync();
     }
 
-    /// <summary>The open playlist's lines replaced (a reorder, a removal): shown at once (an older look's answer can't bring the old order back), then saved.</summary>
-    private Task SaveAsync(IReadOnlyList<DetailEntry> shown)
+    /// <summary>
+    /// The open playlist's lines changed by <paramref name="edit"/> (a reorder, a removal, one put
+    /// back): shown at once (an older look's answer can't bring the old order back), then saved.
+    /// A change sent before it may still be on its way ("Find missing" puts the tracks it found
+    /// in place of missing lines): so the edit is made again, in its turn, on the lines as the
+    /// core has them then, and what that change wrote isn't overwritten with the lines seen here.
+    /// </summary>
+    private Task SaveAsync(Func<IReadOnlyList<DetailEntry>, IReadOnlyList<DetailEntry>> edit)
     {
         if (Detail is not { } d)
         {
             return Task.CompletedTask;
         }
+        var seen = d.Entries;
+        var shown = edit(seen);
         detailSeq++;
         SetDetail(d with { Entries = shown });
-        var entries = shown.Select(e => e.Entry).ToList();
-        return RunAsync(() => api.PlaylistUpdateAsync(d.Id, entries: entries));
+        string id = d.Id;
+        return RunAsync(async () =>
+        {
+            var now = await api.PlaylistAsync(id).ConfigureAwait(false);
+            // (The edit goes by line numbers: lines put in place of others keep theirs. Lines
+            // added or taken out meanwhile, by another window or the phone, leave it nothing to go
+            // by: what was shown is saved, as before.)
+            var lines = now.Entries.Count == seen.Count ? edit(now.Entries) : shown;
+            await api.PlaylistUpdateAsync(id, entries: lines.Select(e => e.Entry).ToList()).ConfigureAwait(false);
+        });
     }
 
     /// <summary>The lines at <paramref name="from"/> moved to before line <paramref name="to"/> (a drag; a smart playlist picks its own order).</summary>
@@ -551,13 +574,13 @@ public sealed partial class PlaylistStore : ObservableObject
         {
             return Task.CompletedTask;
         }
-        var moved = PlaylistEdits.Moved(d.Entries, from, to);
-        if (moved.SequenceEqual(d.Entries))
+        var picked = from.ToList();
+        if (PlaylistEdits.Moved(d.Entries, picked, to).SequenceEqual(d.Entries))
         {
             return Task.CompletedTask;
         }
         Undo = null;
-        return SaveAsync(moved);
+        return SaveAsync(lines => PlaylistEdits.Moved(lines, picked, to));
     }
 
     /// <summary>Line <paramref name="index"/> a place up (−1) or down (+1): its Move up and Move down keys.</summary>
@@ -579,11 +602,15 @@ public sealed partial class PlaylistStore : ObservableObject
         {
             return Task.CompletedTask;
         }
-        var shown = d.Entries.ToList();
-        var gone = shown[index];
-        shown.RemoveAt(index);
-        Undo = new RemovedEntry(d.Id, index, gone.Entry);
-        return SaveAsync(shown);
+        Undo = new RemovedEntry(d.Id, index, d.Entries[index].Entry);
+        var taken = undoTaken = new();
+        return SaveAsync(lines =>
+        {
+            var left = lines.ToList();
+            taken.Value = left[index].Entry;
+            left.RemoveAt(index);
+            return left;
+        });
     }
 
     partial void OnUndoChanged(RemovedEntry? value) => UndoText = value is null ? null : S.T("pl.removed", ("title", value.Entry.Title));
@@ -596,9 +623,15 @@ public sealed partial class PlaylistStore : ObservableObject
             return Task.CompletedTask;
         }
         Undo = null;
-        var shown = d.Entries.ToList();
-        shown.Insert(Math.Min(u.At, shown.Count), DetailEntry.Of(u.Entry, available: u.Entry.Uri is not null));
-        return SaveAsync(shown);
+        // (Saved after the removal, in turn: by then the line it took out is known.)
+        var taken = undoTaken;
+        return SaveAsync(lines =>
+        {
+            var entry = taken.Value ?? u.Entry;
+            var all = lines.ToList();
+            all.Insert(Math.Min(u.At, all.Count), DetailEntry.Of(entry, available: entry.Uri is not null));
+            return all;
+        });
     }
 
     /// <summary>A new, empty playlist ("New playlist"), opened.</summary>
@@ -1042,9 +1075,11 @@ public sealed partial class PlaylistStore : ObservableObject
     private Task<T> WriteAsync<T>(Func<Task<T>> command)
     {
         writesPending++;
-        var run = RunAfterAsync(writes, command);
-        writes = run.ContinueWith(static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-        return run;
+        var sent = SendAfterAsync(writes, command);
+        // (The chain the next change waits on, and the app's close: the core's answer, not the
+        // way back to the UI thread, which is busy closing then.)
+        writes = sent.ContinueWith(static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return BackOnUiAsync(sent);
     }
 
     private Task WriteAsync(Func<Task> command) => WriteAsync(async () =>
@@ -1053,12 +1088,17 @@ public sealed partial class PlaylistStore : ObservableObject
         return true;
     });
 
-    private async Task<T> RunAfterAsync<T>(Task before, Func<Task<T>> command)
+    private static async Task<T> SendAfterAsync<T>(Task before, Func<Task<T>> command)
+    {
+        await before.ConfigureAwait(false);
+        return await command().ConfigureAwait(false);
+    }
+
+    private async Task<T> BackOnUiAsync<T>(Task<T> sent)
     {
         try
         {
-            await before.ConfigureAwait(false);
-            return await command().ConfigureAwait(false);
+            return await sent.ConfigureAwait(false);
         }
         finally
         {
@@ -1066,6 +1106,12 @@ public sealed partial class PlaylistStore : ObservableObject
             writesPending--;
         }
     }
+
+    /// <summary>
+    /// Completes once every change asked for so far is done by the core (whether it worked or
+    /// not), without the UI thread: the app's close waits on it there.
+    /// </summary>
+    public Task FlushAsync() => writes;
 
     private async Task<T> OnUi<T>(Task<T> call)
     {

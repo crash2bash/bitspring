@@ -13,8 +13,11 @@
 //     --mac-sig <BitSpring.app.tar.gz.sig> --win-native-sig <BitSpring-windows-setup.exe.sig> > latest.json
 //
 // --win-native-sig is the signature of the native app's NSIS installer (apps/windows/release),
-// published as BitSpring-windows-setup.exe. It goes under `windows-native-x86_64`, the key the
-// native app's updater reads (crates/updater), and under `windows-x86_64` too (the two share the
+// published as BitSpring-windows-setup.exe, and must name this release's version
+// (`tauri signer sign --app-version <version>`): the native app's updater refuses a signature
+// without one, so that a manifest can't pair a new version number with an older installer.
+// It goes under `windows-native-x86_64`, the key the native app's updater reads
+// (crates/updater), and under `windows-x86_64` too (the two share the
 // one asset, so --win-sig goes): installed Tauri copies then download the native installer,
 // which takes the Tauri updater's arguments and installs over them in place. Both keys count
 // as `windows` for --changed. No bridge release is needed on Windows: the Tauri updater runs any
@@ -67,7 +70,7 @@ const swiftArchive = "BitSpring-mac-swift.app.tar.gz";
 // It points at the release that last changed Android (see changedIn below): a release that
 // leaves Android alone carries no APK, and old copies would otherwise be sent to a 404.
 const androidBase = (v) => args.base ?? `https://github.com/crash2bash/hi-fi/releases/download/v${v}`;
-function sig(path, platform, swiftOnly = false) {
+function sig(path, platform, swiftOnly = false, versionRequired = false) {
   const encoded = readFileSync(path, "utf8").trim();
   const comment = Buffer.from(encoded, "base64").toString("utf8")
     .split(/\r?\n/).find((line) => line.startsWith("trusted comment: "));
@@ -82,6 +85,11 @@ function sig(path, platform, swiftOnly = false) {
   }
   if (swiftOnly && (signedFile !== swiftArchive || signedVersion === undefined)) {
     throw new Error(`Sign ${swiftArchive} with --app-version ${args.version}`);
+  }
+  // The native Windows app's updater (crates/updater) installs nothing whose signature doesn't
+  // name the version: a manifest it can't use is caught here, not on users' machines.
+  if (versionRequired && signedVersion === undefined) {
+    throw new Error(`${platform}: sign the installer with --app-version ${args.version}`);
   }
   if (!swiftOnly && signedFile === swiftArchive) {
     throw new Error("The Swift archive can only be used with --mac-swift-sig");
@@ -154,7 +162,7 @@ async function sharedManifest() {
       // One universal app serves both Mac architectures.
       "darwin-aarch64": mac,
       "darwin-x86_64": mac,
-      "windows-x86_64": { signature: sig(native ? args["win-native-sig"] : args["win-sig"], "Windows"), url: `${base}/BitSpring-windows-setup.exe` },
+      "windows-x86_64": { signature: sig(native ? args["win-native-sig"] : args["win-sig"], "Windows", false, native), url: `${base}/BitSpring-windows-setup.exe` },
       // Read by our own Android updater (Tauri's has no Android); no signature field: Android
       // only installs an update signed with the same key as the installed app.
       "android-aarch64": { signature: "", url: `${androidBase(changedIn("android-aarch64"))}/BitSpring-android.apk` },
@@ -162,7 +170,7 @@ async function sharedManifest() {
   };
   // The native Windows app (WinUI 3) from its first release on: its own key, the same installer.
   if (native) {
-    manifest.platforms["windows-native-x86_64"] = { signature: sig(args["win-native-sig"], "Windows (native)"), url: `${base}/BitSpring-windows-setup.exe` };
+    manifest.platforms["windows-native-x86_64"] = { signature: sig(args["win-native-sig"], "Windows (native)", false, true), url: `${base}/BitSpring-windows-setup.exe` };
   }
   // Linux from 0.18.4 on: the AppImage, signed like the others.
   if (args["linux-sig"]) {

@@ -289,6 +289,46 @@ public sealed class WebImportTests : IDisposable
     }
 
     [Fact]
+    public async Task WhatTheListenerChangedWhileTheImportWasOwedStaysTheirs()
+    {
+        // The first start's read ran out of time: the app ran on its defaults.
+        var never = new TaskCompletionSource<WebStorage>();
+        Assert.Equal(WebImportResult.TimedOut, await WebImport.RunAsync(data, _ => never.Task, TimeSpan.FromMilliseconds(50)));
+        var settings = UiSettings.InFolder(data);
+        // The app's own fallback, then the listener's choices: exclusive mode off, and crossfeed
+        // on the DAC (one output's entry of the processing kept per output).
+        settings.Put("device", "speakers", byUser: false);
+        settings.Put("exclusive", false);
+        var mine = new Dictionary<string, DspEntry> { ["dac"] = new() { Name = "DAC", Settings = DspSettings.Defaults with { Crossfeed = Crossfeed.Light } } };
+        settings.Put("dspByDevice", mine, ModelJson.Default.DictionaryStringDspEntry);
+        await settings.FlushAsync();
+
+        // The next start's read works: the old settings go over the app's, not the listener's.
+        var old = new Dictionary<string, DspEntry>
+        {
+            ["dac"] = new() { Name = "DAC", Settings = DspSettings.Defaults with { Crossfeed = Crossfeed.Medium } },
+            ["usb"] = new() { Name = "USB", Settings = DspSettings.Defaults with { Crossfeed = Crossfeed.Strong } },
+        };
+        string oldDsp = JsonSerializer.Serialize(old, ModelJson.Default.DictionaryStringDspEntry);
+        Assert.Equal(WebImportResult.Imported, await WebImport.RunAsync(data, Reads(("device", "\"dac\""), ("exclusive", "true"), ("fades", "false"), ("dspByDevice", oldDsp))));
+        var saved = Saved();
+        Assert.Equal("dac", saved["device"]!.GetValue<string>());
+        Assert.False(saved["exclusive"]!.GetValue<bool>());
+        Assert.False(saved["fades"]!.GetValue<bool>());
+        var dsp = saved["dspByDevice"].Deserialize(ModelJson.Default.DictionaryStringDspEntry)!;
+        Assert.Equal(Crossfeed.Light, dsp["dac"].Settings.Crossfeed);
+        Assert.Equal(Crossfeed.Strong, dsp["usb"].Settings.Crossfeed);
+        // Done: the note of what was changed goes with the counter.
+        Assert.False(saved.ContainsKey(UiSettings.TouchedKey));
+        Assert.False(File.Exists(Counter));
+        // From now on nothing is noted.
+        var later = UiSettings.InFolder(data);
+        later.Put("fades", true);
+        await later.FlushAsync();
+        Assert.False(Saved().ContainsKey(UiSettings.TouchedKey));
+    }
+
+    [Fact]
     public async Task AReadPastTheTimeBoxIsTriedAgainUncounted()
     {
         var never = new TaskCompletionSource<WebStorage>();

@@ -136,6 +136,28 @@ test("the native Windows installer serves both Windows keys", (t) => {
   assert.equal(JSON.parse(tauriOnly.stdout).platforms["windows-native-x86_64"], undefined);
 });
 
+test("the native Windows installer's signature must name the version", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "bitspring-manifest-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const mac = join(dir, "mac.sig");
+  writeFileSync(mac, Buffer.from(
+    "untrusted comment: test fixture\nsignature\n" +
+    "trusted comment: timestamp:1\tfile:BitSpring.app.tar.gz\tversion:0.28.0\nglobal signature\n",
+  ).toString("base64"));
+  // As `tauri signer sign` writes it without --app-version.
+  const unversioned = join(dir, "win.sig");
+  writeFileSync(unversioned, Buffer.from(
+    "untrusted comment: test fixture\nsignature\n" +
+    "trusted comment: timestamp:1\tfile:BitSpring-windows-setup.exe\nglobal signature\n",
+  ).toString("base64"));
+  const result = spawnSync(process.execPath, [
+    generator, "--version", "0.28.0", "--mac-sig", mac, "--win-native-sig", unversioned,
+  ], { encoding: "utf8" });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /sign the installer with --app-version 0\.28\.0/);
+  assert.equal(result.stdout, "");
+});
+
 test("once a release served the native Windows app, a later one can't drop it", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "bitspring-manifest-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

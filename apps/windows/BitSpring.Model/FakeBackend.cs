@@ -117,6 +117,8 @@ public sealed partial class FakeBackend : IBackend
     private List<string> queue;
     private int index;
     private long nowRev = 1;
+    /// <summary>As the core's <c>PlayGenerations</c>: the newest numbered start seen, and the number a stop, the channel check or a blind test took the player at.</summary>
+    private long playSeen, playBarrier;
     private bool active = true;
     private bool paused;
     private bool finished;
@@ -230,6 +232,12 @@ public sealed partial class FakeBackend : IBackend
 
     /// <summary>How many tracks were started (<c>play_file</c>): none, for a start that must stay silent.</summary>
     public int Plays { get; private set; }
+
+    /// <summary>The status says two tracks cross into each other now, until the next start (a test sets it).</summary>
+    public bool Crossfading { get; set; }
+
+    /// <summary>The status says the source's lowest bits are cut at the output, until the next start (a test sets it).</summary>
+    public bool Truncating { get; set; }
 
     /// <summary>
     /// What <c>expand_paths</c> turns a path into: a folder's audio files in order, or an album
@@ -349,6 +357,7 @@ public sealed partial class FakeBackend : IBackend
                 position = Math.Clamp(args.GetProperty("seconds").GetDouble(), 0, Current.Duration);
                 return Null;
             case "stop":
+                TakePlayer(args);
                 test = null;
                 active = false;
                 paused = false;
@@ -376,6 +385,7 @@ public sealed partial class FakeBackend : IBackend
                 }
                 return Null;
             case "channel_test":
+                TakePlayer(args);
                 return JsonSerializer.SerializeToUtf8Bytes(ChannelTest(args), Json.Signal);
             case "loudness_status":
                 return JsonSerializer.SerializeToUtf8Bytes(Loudness, Json.LoudnessStatus);
@@ -509,6 +519,9 @@ public sealed partial class FakeBackend : IBackend
         Load = SignalOf(Current).BitPerfect ? null : 0.07,
         FilterStep = filterStep,
         DsdStep = dsdStep,
+        Crossfading = Crossfading,
+        BitPerfect = Truncating ? false : null,
+        SourceTruncated = Truncating ? true : null,
     };
 
     private NowPlaying? NowPlayingNow() => active || finished ? NowOf(Current) : null;
@@ -598,9 +611,49 @@ public sealed partial class FakeBackend : IBackend
         return Math.Max(rate, source);
     }
 
+    /// <summary>
+    /// Command <paramref name="command"/> heard but not done yet (a file slow to open): the core
+    /// notes a numbered start, or a stop, check or test, as it arrives, before its slow part.
+    /// </summary>
+    public void Arrived(string command, string? argsJson)
+    {
+        using var args = JsonDocument.Parse(argsJson ?? "{}");
+        lock (gate)
+        {
+            if (command == "play_file" && args.RootElement.TryGetProperty("generation", out var g) && g.ValueKind == JsonValueKind.Number)
+            {
+                playSeen = Math.Max(playSeen, g.GetInt64());
+            }
+            else if (command is "stop" or "channel_test" or "abx_start")
+            {
+                TakePlayer(args.RootElement);
+            }
+        }
+    }
+
+    /// <summary>A stop, the channel check or a blind test numbered by the app: starts numbered up to it don't begin any more.</summary>
+    private void TakePlayer(JsonElement args)
+    {
+        if (args.TryGetProperty("generation", out var g) && g.ValueKind == JsonValueKind.Number)
+        {
+            playBarrier = Math.Max(playBarrier, g.GetInt64());
+        }
+    }
+
     private NowPlaying Play(JsonElement args)
     {
         string path = args.GetProperty("path").GetString() ?? "";
+        // A numbered start overtaken (the stand-in opens a file at once: by one done before it
+        // that was asked for after it, or by a stop, a check or a test): it doesn't begin.
+        if (args.TryGetProperty("generation", out var gen) && gen.ValueKind == JsonValueKind.Number)
+        {
+            long g = gen.GetInt64();
+            playSeen = Math.Max(playSeen, g);
+            if (g < playSeen || g <= playBarrier)
+            {
+                throw CoreException.FromJson("""{"code":"playSuperseded"}"""u8);
+            }
+        }
         device = args.GetProperty("deviceUid").GetString() ?? Q7;
         if (DeviceList.All(d => d.Uid != device))
         {
@@ -619,6 +672,8 @@ public sealed partial class FakeBackend : IBackend
         }
         index = at;
         test = null;
+        Crossfading = false;
+        Truncating = false;
         active = true;
         finished = false;
         outputError = null;

@@ -384,8 +384,9 @@ public sealed class Session
         Updates.Stop();
         try
         {
-            // (The EQ's edits not written yet go without the UI thread, which waits here.)
-            Task.WaitAll([Store.KeepNowAsync(), settings.FlushAsync(), Eq.FlushForQuitAsync()], SaveWait);
+            // (The EQ's edits not written yet go without the UI thread, which waits here; so do
+            // the playlists' changes on their way.)
+            Task.WaitAll([Store.KeepNowAsync(), settings.FlushAsync(), Eq.FlushForQuitAsync(), Playlists.FlushAsync()], SaveWait);
         }
         finally
         {

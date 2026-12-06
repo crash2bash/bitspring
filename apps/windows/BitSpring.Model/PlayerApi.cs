@@ -57,8 +57,11 @@ public sealed partial class PlayerApi(IBackend backend)
     /// Plays entry <paramref name="index"/> of the queue (its file <paramref name="path"/>) on
     /// output <paramref name="deviceUid"/>, from <paramref name="startAt"/> seconds, held there
     /// when <paramref name="paused"/>; <paramref name="dop"/>: DSD goes to the output as DoP.
+    /// <paramref name="generation"/>: the start's number (<see cref="PlayerStore"/> numbers what
+    /// it starts): overtaken by a newer one while its file opened, it doesn't begin and fails
+    /// with code <c>playSuperseded</c>.
     /// </summary>
-    public Task<NowPlaying> PlayFileAsync(string path, string deviceUid, bool exclusive, double startAt = 0, bool dop = false, int? index = null, bool paused = false) =>
+    public Task<NowPlaying> PlayFileAsync(string path, string deviceUid, bool exclusive, double startAt = 0, bool dop = false, int? index = null, bool paused = false, int? generation = null) =>
         Need("play_file", Args(w =>
         {
             w.WriteString("path", path);
@@ -68,6 +71,7 @@ public sealed partial class PlayerApi(IBackend backend)
             w.WriteBoolean("dop", dop);
             WriteNumber(w, "index", index);
             w.WriteBoolean("paused", paused);
+            WriteNumber(w, "generation", generation);
         }), Json.NowPlaying);
 
     /// <summary>Fade over a few ms at pause, seek, stop and a change of track (applies at once).</summary>
@@ -80,7 +84,9 @@ public sealed partial class PlayerApi(IBackend backend)
 
     public Task SeekAsync(double seconds) => Run("seek", Args(w => w.WriteNumber("seconds", seconds)));
 
-    public Task StopAsync() => Run("stop", null);
+    /// <summary>Stops. <paramref name="generation"/>: the number it was asked at: a start numbered before it, still opening, doesn't begin after it.</summary>
+    public Task StopAsync(int? generation = null) =>
+        Run("stop", generation is null ? null : Args(w => WriteNumber(w, "generation", generation)));
 
     /// <summary>How shuffle and repeat stand: the core goes by them when a track ends.</summary>
     public Task SetPlayModesAsync(bool shuffle, RepeatMode repeat) =>
@@ -123,8 +129,12 @@ public sealed partial class PlayerApi(IBackend backend)
     /// then a high one on the right, three seconds, past any processing. Answers its signal path.
     /// It sounds: only ever on the listener's asking.
     /// </summary>
-    public Task<Signal> ChannelTestAsync(string deviceUid) =>
-        Need("channel_test", Args(w => w.WriteString("deviceUid", deviceUid)), Json.Signal);
+    public Task<Signal> ChannelTestAsync(string deviceUid, int? generation = null) =>
+        Need("channel_test", Args(w =>
+        {
+            w.WriteString("deviceUid", deviceUid);
+            WriteNumber(w, "generation", generation);
+        }), Json.Signal);
 
     /// <summary>How much of the library has its loudness measured, and the tags written.</summary>
     public Task<LoudnessStatus> LoudnessStatusAsync() => Need("loudness_status", null, Json.LoudnessStatus);

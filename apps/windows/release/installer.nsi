@@ -14,11 +14,15 @@
 ;   - the Tauri app's program is hifi-desktop.exe, not BitSpring.exe: tauri.conf.json has no
 ;     mainBinaryName, so tauri-cli kept the cargo package's name (interface/rust.rs get_binaries,
 ;     rust/desktop.rs rename_app) and the uninstall key's MainBinaryName says so. This installer
-;     deletes it and points every shortcut that targets it (Start, the desktop, taskbar pins) at
-;     BitSpring.exe, in update mode too, keeping their AppUserModelID;
-;   - closes a running BitSpring from this folder first (Restart Manager, as Tauri did: either
+;     deletes it (whether or not a file list is there) and points every shortcut that targets it
+;     (Start, the desktop, taskbar pins) at BitSpring.exe, in update mode too, keeping their
+;     AppUserModelID;
+;   - closes a running BitSpring from this folder (Restart Manager, as Tauri did: either
 ;     program), after waiting a few seconds in update mode for the app that started the update
-;     to end;
+;     to end; unlike Tauri's, it does so right before the swap, after the extraction, and then
+;     stops if a process still runs either program (running.nsh), whatever Restart Manager said;
+;   - starts the app as the signed-in user, never elevated, even when the installer is
+;     (run-as-user.nsh: Tauri's did so with a plugin of its own);
 ;   - runs the Tauri app's hooks (apps/desktop/src-tauri/nsis/hooks.nsh: the old "Hifi" install).
 ; What it leaves out: no reinstall page (an install always goes over the one there is), no
 ; WebView2 (the native app doesn't need it: only the one-time settings import uses it when it is
@@ -26,7 +30,13 @@
 ;
 ; Every file it installs is listed in bitspring-files.txt beside them (build-installer.ps1 writes
 ; it): the next install and the uninstaller remove exactly those, so nothing a release drops is
-; left behind, and nothing else in the folder is touched.
+; left behind, and nothing else in the folder is touched. A line of it that could reach outside
+; the folder or name more than one file is skipped (files.nsh, SafeListLine).
+;
+; Nothing old goes before everything new is there: the app is extracted into a folder of its own
+; (.bitspring-new) first, then swapped in by renames, the old files kept aside (.bitspring-old)
+; until every new one is in place, and moved back should one not move (files.nsh, SwapInFiles).
+; A failed install leaves the app that was there as it was.
 ;
 ; makensis /DVERSION=0.28.0 /DSOURCE=<the published app> /DOUTFILE=<installer.exe> installer.nsi
 ; (build-installer.ps1 does all of it.)
@@ -68,6 +78,11 @@ SetCompressor /SOLID lzma
 !define MANUKEY "Software\${MANUFACTURER}"
 !define MANUPRODUCTKEY "${MANUKEY}\${PRODUCTNAME}"
 !define FILELIST "bitspring-files.txt"
+; In the install folder while installing: the new files, extracted, and the old ones, kept aside.
+!define STAGING ".bitspring-new"
+!define BACKUP ".bitspring-old"
+; (What an install that stopped half way left in BACKUP, kept until one gets to its end.)
+!define EARLIER ".bitspring-earlier-"
 !define ICON "..\..\desktop\src-tauri\icons\icon.ico"
 ; The Tauri app's program (the cargo package's name: see above).
 !define TAURIBINARY "hifi-desktop.exe"
@@ -167,18 +182,21 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   ${EndIf}
 !macroend
 
-; Up to ten seconds for a program to end (a running program can't be opened for writing;
-; nothing is written). Nothing to wait for when the file isn't there.
+
+; Up to ten seconds for the program `file` to end, if it runs. $0: 1 if it still does. Uses
+; $R5, $R9 and IsRunningFrom's.
 !macro WaitForExit file
+  StrCpy $0 0
   ${If} ${FileExists} "${file}"
+    StrCpy $R9 "${file}"
     StrCpy $R5 0
     ${Do}
-      ClearErrors
-      FileOpen $R4 "${file}" a
-      ${IfNot} ${Errors}
-        FileClose $R4
-        ${ExitDo}
-      ${EndIf}
+      !ifdef __UNINSTALL__
+        Call un.IsRunningFrom
+      !else
+        Call IsRunningFrom
+      !endif
+      ${IfThen} $0 = 0 ${|} ${ExitDo} ${|}
       IntOp $R5 $R5 + 1
       ${IfThen} $R5 >= 20 ${|} ${ExitDo} ${|}
       Sleep 500
@@ -186,9 +204,20 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   ${EndIf}
 !macroend
 
+; Stops the install ($R1: appRunning's text) if the program `file` still runs after up to ten
+; seconds. The proof that nothing runs from the folder, whatever Restart Manager could say.
+!macro AbortIfRunning file
+  !insertmacro WaitForExit "${file}"
+  ${IfThen} $0 = 1 ${|} Abort $R1 ${|}
+!macroend
+
 ; Closes BitSpring if it runs from this folder, either program: this one or the Tauri app's
 ; (Tauri's CheckIfAppIsRunning, with its strings). In update mode the app that started the
-; update is on its way out: a few seconds for it first.
+; update is on its way out: a few seconds for it first. When Restart Manager can't help (no
+; session, say, while another installer holds it; a program it can't register; a list it can't
+; get), it is passed over, as in Tauri's. Then, unlike Tauri's, each program is checked not to
+; run from the folder (the processes' own paths: AbortIfRunning), whatever Restart Manager said;
+; the install stops if one does.
 !macro CheckIfAppIsRunning
   !define UniqueID ${__LINE__}
   ${If} $UpdateMode = 1
@@ -205,20 +234,22 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
   !insertmacro RestartManager_StartSession $R0
   ${If} $R0 != ""
-    ; Every program the folder has held: what runs any of them is what has to close.
+    ; Every program the folder has held: what runs any of them is what has to close. (A program
+    ; that isn't there registers all the same.) $R6: 0 while every one registered.
     !insertmacro RestartManager_RegisterFile $R0 "$INSTDIR\${MAINBINARYNAME}.exe"
     StrCpy $R6 $0
     !insertmacro RestartManager_RegisterFile $R0 "$INSTDIR\${TAURIBINARY}"
-    IntOp $R6 $R6 | $0
+    ${IfThen} $0 != 0 ${|} StrCpy $R6 $0 ${|}
     ${If} $OldMainBinaryName != ""
     ${AndIf} $OldMainBinaryName != "${MAINBINARYNAME}.exe"
     ${AndIf} $OldMainBinaryName != "${TAURIBINARY}"
       !insertmacro RestartManager_RegisterFile $R0 "$INSTDIR\$OldMainBinaryName"
-      IntOp $R6 $R6 | $0
+      ${IfThen} $0 != 0 ${|} StrCpy $R6 $0 ${|}
     ${EndIf}
     ${If} $R6 = 0
       System::Call 'RSTRTMGR::RmGetList(i R0, *i .r1, *i .r2, p 0, *i .r3) i .r0'
-      ; ERROR_MORE_DATA (234): something runs it.
+      ; ERROR_MORE_DATA (234): something runs them. (0: nothing does; anything else: Restart
+      ; Manager can't tell, and AbortIfRunning below has the last word.)
       ${If} $0 = 234
         IfSilent kill_${UniqueID} 0
         ${IfThen} $PassiveMode != 1 ${|} MessageBox MB_OKCANCEL $R2 IDOK kill_${UniqueID} IDCANCEL cancel_${UniqueID} ${|}
@@ -239,11 +270,18 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
     ${EndIf}
     !insertmacro RestartManager_EndSession $R0
   ${EndIf}
+
+  !insertmacro AbortIfRunning "$INSTDIR\${MAINBINARYNAME}.exe"
+  !insertmacro AbortIfRunning "$INSTDIR\${TAURIBINARY}"
+  ${If} $OldMainBinaryName != ""
+    !insertmacro AbortIfRunning "$INSTDIR\$OldMainBinaryName"
+  ${EndIf}
   !undef UniqueID
 !macroend
 
 ; Removes what the last install put here (its bitspring-files.txt): files, then their folders
-; when empty, deepest first. Folders are the lines ending in a backslash.
+; when empty, deepest first. Folders are the lines ending in a backslash. (The uninstaller's: an
+; install swaps files instead, files.nsh.)
 !macro RemoveListedFiles
   ClearErrors
   FileOpen $R8 "$INSTDIR\${FILELIST}" r
@@ -253,6 +291,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
       FileRead $R8 $R7
       ${IfThen} ${Errors} ${|} ${ExitDo} ${|}
       ${TrimNewLines} "$R7" $R7
+      !insertmacro SafeListLine $R7
       ${If} $R7 != ""
         StrCpy $R6 $R7 1 -1
         ${If} $R6 == "\"
@@ -269,6 +308,9 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !macroend
 
 !include "shortcuts.nsh"
+!include "files.nsh"
+!include "run-as-user.nsh"
+!include "running.nsh"
 
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
@@ -296,8 +338,11 @@ Function .onInit
   StrCpy $Installed 0
   ReadRegStr $R0 HKCU "${UNINSTKEY}" "UninstallString"
   ${IfThen} $R0 != "" ${|} StrCpy $Installed 1 ${|}
-  ; (Read before Install writes ours over it.)
+  ; (Read before Install writes ours over it.) A name in the folder, or none.
   ReadRegStr $OldMainBinaryName HKCU "${UNINSTKEY}" "MainBinaryName"
+  !insertmacro SafeListLine $OldMainBinaryName
+  StrCpy $R0 $OldMainBinaryName 1 -1
+  ${IfThen} $R0 == "\" ${|} StrCpy $OldMainBinaryName "" ${|}
 
   ; No downgrades without someone to ask (Tauri's rule for silent, passive and update).
   ${If} ${Silent}
@@ -323,30 +368,55 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-Section Install
+Section Install SecInstall
   SetOutPath $INSTDIR
 
   !insertmacro NSIS_HOOK_PREINSTALL
 
-  !insertmacro CheckIfAppIsRunning
+  ; What an install that didn't get to its end may have left: its new files go, its old ones
+  ; come back (files.nsh, RecoverBackup; nothing old is deleted here).
+  RMDir /r "$INSTDIR\${STAGING}"
+  Call RecoverBackup
 
-  ; What the last install left: this installer's own list, or the Tauri app's files (its
-  ; program, hifi-desktop.exe under the name it was registered with, and its two resources).
-  ${If} ${FileExists} "$INSTDIR\${FILELIST}"
-    !insertmacro RemoveListedFiles
-  ${Else}
-    ${If} $OldMainBinaryName != ""
-    ${AndIf} $OldMainBinaryName != "${MAINBINARYNAME}.exe"
-      Delete "$INSTDIR\$OldMainBinaryName"
+  ; Room for the whole app beside the one there (which goes only once this one is all out).
+  SectionGetSize ${SecInstall} $0
+  StrCpy $3 $INSTDIR
+  System::Call 'kernel32::GetDiskFreeSpaceExW(w r3, *l .r1, p 0, p 0) i .r2'
+  ${If} $2 <> 0
+    System::Int64Op $1 / 1024
+    Pop $1
+    System::Int64Op $1 < $0
+    Pop $2
+    ${If} $2 <> 0
+      Abort "$(^SpaceRequired)$0 KB, $(^SpaceAvailable)$1 KB"
     ${EndIf}
-    Delete "$INSTDIR\${TAURIBINARY}"
-    Delete "$INSTDIR\${MAINBINARYNAME}.exe"
-    Delete "$INSTDIR\LICENSE"
-    Delete "$INSTDIR\NOTICE"
   ${EndIf}
 
-  ; The app (the published folder, bitspring-files.txt among it).
+  ; The app (the published folder, bitspring-files.txt among it), into a folder of its own.
+  SetOutPath "$INSTDIR\${STAGING}"
+  ClearErrors
   File /r "${SOURCE}\*.*"
+  ${If} ${Errors}
+    SetOutPath $INSTDIR
+    RMDir /r "$INSTDIR\${STAGING}"
+    Abort "$(^CantWrite)$INSTDIR\${STAGING}"
+  ${EndIf}
+  SetOutPath $INSTDIR
+
+  ; Only now, right before the swap, BitSpring is closed and checked not to run: one started
+  ; while the app was being extracted would otherwise keep running from the backup folder
+  ; (Windows lets a running program be renamed).
+  !insertmacro CheckIfAppIsRunning
+
+  ; Then in place of what the last install left: this installer's list, the Tauri app's program
+  ; (hifi-desktop.exe, under the name it was registered with) and whatever has a new file's name
+  ; (the Tauri app's two resources). Undone, should anything not move.
+  InitPluginsDir
+  Call SwapInFiles
+  ${If} $SwapFailed != ""
+    RMDir /r "$INSTDIR\${STAGING}"
+    Abort "$(^CantWrite)$SwapFailed"
+  ${EndIf}
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -387,14 +457,23 @@ Function .onInstSuccess
   ${OrIf} ${Silent}
     ${GetOptions} $CMDLINE "/R" $R0
     ${IfNot} ${Errors}
-      ${GetOptions} $CMDLINE "/ARGS" $R0
-      Exec '"$INSTDIR\${MAINBINARYNAME}.exe" $R0'
+      ${GetOptions} $CMDLINE "/ARGS" $R1
+      StrCpy $R0 "$INSTDIR\${MAINBINARYNAME}.exe"
+      Call RunAsUser
     ${EndIf}
   ${EndIf}
 FunctionEnd
 
+; An install that stopped (an Abort, or a file NSIS couldn't extract and was told to give up on)
+; may leave the new files' folder; the app there was left as it was, or put back.
+Function .onInstFailed
+  RMDir /r "$INSTDIR\${STAGING}"
+FunctionEnd
+
 Function RunMainBinary
-  Exec '"$INSTDIR\${MAINBINARYNAME}.exe"'
+  StrCpy $R0 "$INSTDIR\${MAINBINARYNAME}.exe"
+  StrCpy $R1 ""
+  Call RunAsUser
 FunctionEnd
 
 Function SkipIfPassive
@@ -486,6 +565,10 @@ Section Uninstall
   ; (%APPDATA% and %LOCALAPPDATA%\dev.local.hifi) and stay, as with the Tauri app.
   !insertmacro RemoveListedFiles
   Delete "$INSTDIR\uninstall.exe"
+  ; (An install that didn't get to its end may have left these: the app is going, all of it.)
+  RMDir /r "$INSTDIR\${STAGING}"
+  RMDir /r "$INSTDIR\${BACKUP}"
+  Call un.RemoveEarlierBackups
   RMDir "$INSTDIR"
 
   ${If} $UpdateMode <> 1

@@ -80,12 +80,28 @@ public sealed partial class PlayerStore : ObservableObject
 
     /// <summary>Each output's processing, by settings key (<c>dspByDevice</c>). An output without an entry has the defaults.</summary>
     private readonly Dictionary<string, DspEntry> dspByDevice;
+    /// <summary>The processing last picked for an output, by settings key, until the core has answered that pick (its number: <see cref="dspAsks"/>).</summary>
+    private readonly Dictionary<string, (int Seq, DspSettings Settings)> dspWanted = [];
+    private int dspAsks;
+    /// <summary>Per output (settings key), the last pick sent or waiting: the next for that output goes to the core once it is answered.</summary>
+    private readonly Dictionary<string, Task> dspTurns = [];
     /// <summary>The settings keys of the outputs DoP is switched on for: DSD goes to them as DoP, not PCM.</summary>
     private List<string> dopDevices;
     private string lastOutput;
     private string lastSelected;
     /// <summary>Bumped on every switch of output: only the latest one goes on to restart the track.</summary>
     private int switches;
+    /// <summary>
+    /// Bumped by every start of a track or of the channel check, and by what takes the player
+    /// from them (the queue cleared, a blind test): each is sent to the core with its number,
+    /// and an older start neither begins there nor has its answer shown here.
+    /// </summary>
+    private int playSeq;
+    /// <summary>The queue entry the latest start is starting (−1: none on its way): the channel check overtaking it plays it afterwards.</summary>
+    private int starting = -1;
+
+    /// <summary>The core's error for a numbered start overtaken while its file opened (it didn't begin).</summary>
+    private const string Superseded = "playSuperseded";
 
     private bool visible;
     private bool polling;
@@ -929,26 +945,39 @@ public sealed partial class PlayerStore : ObservableObject
             return;
         }
         string path = q.Paths[i];
-        int from = q.Index;
+        // Numbered, and sent at once: the core begins only the latest start once its file is
+        // open (one on a slow disk never begins over a later one, nor keeps it waiting), and
+        // only the latest one's answer is shown here.
+        int mine = ++playSeq;
+        starting = i;
         Loading = true;
         Testing = false;
+        int from = q.Index;
+        NowPlaying n;
         try
         {
             await OnUi(api.SetQueueAsync(q.Paths, i, knownRev));
-            var n = await OnUi(api.PlayFileAsync(path, Selected, Exclusive, startAt, Dop, i, paused));
-            ShowNow(n);
-            knownRev = n.Rev;
-            ended = false;
-            waiting = null;
-            // Where the new track starts, until the next poll says more: the position, the seek
-            // bar and "previous" go by it in the meantime, not by the old track's.
-            statusAt = Stopwatch.GetTimestamp();
-            Status = Status with { Active = true, Paused = paused, Finished = false, Position = startAt, Duration = n.Duration, NowRev = n.Rev };
-            SetIndex(i);
-            Error = null;
+            if (mine != playSeq)
+            {
+                return;
+            }
+            n = await OnUi(api.PlayFileAsync(path, Selected, Exclusive, startAt, Dop, i, paused, mine));
         }
         catch (Exception e)
         {
+            // Overtaken (the core then says so, or what failed is no longer what the listener
+            // asked for): the newer start, the cleared queue or the test has the player.
+            if (mine != playSeq)
+            {
+                return;
+            }
+            starting = -1;
+            if (e is CoreException { Code: Superseded })
+            {
+                Loading = false;
+                PollNow();
+                return;
+            }
             Error = new UiError("err.play", Label(path), PlayerApi.EngineErrorOf(e));
             // Waiting to resume, the place stays; another entry that didn't start waits in its
             // stead, from its start (as Play would try it next).
@@ -958,7 +987,39 @@ public sealed partial class PlayerStore : ObservableObject
             }
             SetIndex(i);
             Refresh();
+            Loading = false;
+            PollNow();
+            return;
         }
+        // Overtaken after the core began it: what overtook it (a newer start, a stop, the
+        // check, a blind test, all numbered) replaces it in the core; nothing here is shown.
+        if (mine != playSeq)
+        {
+            return;
+        }
+        starting = -1;
+        ShowNow(n);
+        knownRev = n.Rev;
+        ended = false;
+        waiting = null;
+        // Where the new track starts, until the next poll says more: the position, the seek
+        // bar and "previous" go by it in the meantime, not by the old track's (nor its signal's
+        // verdict, nor a crossfade into it).
+        statusAt = Stopwatch.GetTimestamp();
+        Status = Status with
+        {
+            Active = true,
+            Paused = paused,
+            Finished = false,
+            Position = startAt,
+            Duration = n.Duration,
+            NowRev = n.Rev,
+            BitPerfect = null,
+            SourceTruncated = null,
+            Crossfading = false,
+        };
+        SetIndex(i);
+        Error = null;
         Loading = false;
         // (The core's `player` event follows too; this shows the new state at once.)
         PollNow();
@@ -1133,7 +1194,13 @@ public sealed partial class PlayerStore : ObservableObject
     [RelayCommand]
     public void ClearQueue()
     {
-        Quietly(api.StopAsync());
+        // A track still being started is no longer wanted: numbered, the stop keeps it from
+        // beginning in the core (whichever of their calls comes in first), and its answer isn't
+        // shown here.
+        int mine = ++playSeq;
+        Quietly(api.StopAsync(mine));
+        starting = -1;
+        Loading = false;
         Testing = false;
         waiting = null;
         SetQueue(QueueState.Empty.Replacing([]) with { Index = -1, NextPlace = 0 });
@@ -1292,11 +1359,13 @@ public sealed partial class PlayerStore : ObservableObject
                 Selected = fallback;
                 lastSelected = fallback;
                 lastOutput = $"{fallback}|{Exclusive}";
-                settings.Put("device", fallback);
+                settings.Put("device", fallback, byUser: false);
             }
             else
             {
-                SelectOutput(fallback);
+                // (The listener's pick is gone, not changed by them: a settings import still owed
+                // may set the output.)
+                SelectOutput(fallback, byUser: false);
             }
         }
         // Settings kept for an output take its name as the list has it now (they may have been
@@ -1312,7 +1381,7 @@ public sealed partial class PlayerStore : ObservableObject
         }
         if (renamed)
         {
-            settings.Put("dspByDevice", dspByDevice, ModelJson.Default.DictionaryStringDspEntry);
+            settings.Put("dspByDevice", dspByDevice, ModelJson.Default.DictionaryStringDspEntry, byUser: false);
         }
     }
 
@@ -1331,21 +1400,21 @@ public sealed partial class PlayerStore : ObservableObject
         OutputChanged();
     }
 
-    private void SelectOutput(string uid)
+    private void SelectOutput(string uid, bool byUser = true)
     {
         if (uid == Selected)
         {
             return;
         }
         Selected = uid;
-        OutputChanged();
+        OutputChanged(byUser);
         DopChanged();
     }
 
     /// <summary>Switching output or mode mid-track: the same track goes on on the new output.</summary>
-    private void OutputChanged()
+    private void OutputChanged(bool byUser = true)
     {
-        settings.Put("device", Selected);
+        settings.Put("device", Selected, byUser);
         settings.Put("exclusive", Exclusive);
         string key = $"{Selected}|{Exclusive}";
         if (key == lastOutput)
@@ -1384,12 +1453,19 @@ public sealed partial class PlayerStore : ObservableObject
     /// <summary>The settings key of output <paramref name="uid"/>: the list's, else the uid itself.</summary>
     private string KeyOf(string uid) => Devices.FirstOrDefault(d => d.Uid == uid)?.SettingsKey ?? uid;
 
-    private DspSettings DspOf(string key) => dspByDevice.GetValueOrDefault(key)?.Settings ?? DspSettings.Defaults;
+    /// <summary>An output's processing: as last picked, while the core hasn't answered that pick yet; else as kept.</summary>
+    private DspSettings DspOf(string key) => dspWanted.TryGetValue(key, out var wanted) ? wanted.Settings : StoredDspOf(key);
+
+    /// <summary>An output's processing as kept (what the core last took for it).</summary>
+    private DspSettings StoredDspOf(string key) => dspByDevice.GetValueOrDefault(key)?.Settings ?? DspSettings.Defaults;
 
     /// <summary>
     /// Sends the processing settings of output <paramref name="uid"/> (the picked one unless
     /// said) to the core and keeps them as its own; a track playing there continues in place with
-    /// the new chain. Completes when the core has answered.
+    /// the new chain. Completes when the core has answered. The settings are the output's at
+    /// once (<see cref="Dsp"/>), so a second pick made before the core answers the first starts
+    /// from it; the picks go to the core one at a time, and of picks waiting their turn only the
+    /// latest is sent (each sends the whole set). What is kept is what the core took.
     /// </summary>
     public async Task ApplyDspAsync(DspSettings next, string? uid = null)
     {
@@ -1401,6 +1477,9 @@ public sealed partial class PlayerStore : ObservableObject
         }
         string key = KeyOf(uid);
         var before = DspOf(key);
+        // (What the core took last: an impulse response only picked, not answered yet, is no
+        // reason to retry without it.)
+        var kept = StoredDspOf(key);
         // A step down is said only while its filter (or DSD rate) is the one chosen.
         if (key == SelectedKey)
         {
@@ -1413,6 +1492,42 @@ public sealed partial class PlayerStore : ObservableObject
                 DsdStepped = null;
             }
         }
+        int mine = ++dspAsks;
+        dspWanted[key] = (mine, next);
+        Refresh();
+        // (One output's picks wait for each other only: another output's go at once.)
+        var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waitFor = dspTurns.GetValueOrDefault(key) ?? Task.CompletedTask;
+        dspTurns[key] = turn.Task;
+        bool retry = false;
+        try
+        {
+            await waitFor.ConfigureAwait(false);
+            await ui.Resume();
+            // A later pick for this output is waiting: it sends the whole set, this one nothing.
+            if (Latest(key, mine))
+            {
+                retry = await SendDspAsync(key, mine, uid, next, kept);
+            }
+        }
+        finally
+        {
+            turn.SetResult();
+            if (dspTurns.GetValueOrDefault(key) == turn.Task)
+            {
+                dspTurns.Remove(key);
+            }
+        }
+        // (Out of the turn: the retry takes one of its own.)
+        if (retry)
+        {
+            await ApplyDspAsync(next with { Convolution = null }, uid);
+        }
+    }
+
+    /// <summary>One pick to the core, in its turn, and kept once taken (before the next pick's turn: what the core took last is what stays kept). True: to send again without the impulse response, which failed.</summary>
+    private async Task<bool> SendDspAsync(string key, int mine, string uid, DspSettings next, DspSettings kept)
+    {
         DspResult result;
         try
         {
@@ -1420,14 +1535,31 @@ public sealed partial class PlayerStore : ObservableObject
         }
         catch (Exception e)
         {
+            // (Picked over meanwhile: the later pick's answer says how it went.)
+            if (!Latest(key, mine))
+            {
+                return false;
+            }
+            dspWanted.Remove(key);
             Error = new UiError("err.dsp", null, PlayerApi.EngineErrorOf(e));
+            Refresh();
             // An unreadable impulse response shouldn't take the rest of the settings down with
             // it (one just picked is the panel's to say).
-            if (next.Convolution is not null && next.Convolution == before.Convolution)
-            {
-                await ApplyDspAsync(next with { Convolution = null }, uid);
-            }
-            return;
+            return next.Convolution is not null && next.Convolution == kept.Convolution;
+        }
+        Took(key, mine, next, result);
+        return false;
+    }
+
+    /// <summary>The pick <paramref name="mine"/> is the latest made for output <paramref name="key"/> and not answered yet.</summary>
+    private bool Latest(string key, int mine) => dspWanted.TryGetValue(key, out var wanted) && wanted.Seq == mine;
+
+    /// <summary>The core took processing <paramref name="next"/> for output <paramref name="key"/> (pick <paramref name="mine"/>): kept, and its signal shown.</summary>
+    private void Took(string key, int mine, DspSettings next, DspResult result)
+    {
+        if (Latest(key, mine))
+        {
+            dspWanted.Remove(key);
         }
         // An output that has only ever had the defaults gets no entry: nothing to copy from it.
         if (dspByDevice.ContainsKey(key) || next != DspSettings.Defaults)
@@ -1466,11 +1598,11 @@ public sealed partial class PlayerStore : ObservableObject
     }
 
     /// <summary>Keeps <paramref name="next"/> as the output <paramref name="key"/>'s own, under the name the list has for it.</summary>
-    private void StoreDsp(string key, DspSettings next)
+    private void StoreDsp(string key, DspSettings next, bool byUser = true)
     {
         string name = Devices.FirstOrDefault(d => d.SettingsKey == key)?.Name ?? dspByDevice.GetValueOrDefault(key)?.Name ?? key;
         dspByDevice[key] = new DspEntry { Name = name, Settings = next };
-        settings.Put("dspByDevice", dspByDevice, ModelJson.Default.DictionaryStringDspEntry);
+        settings.Put("dspByDevice", dspByDevice, ModelJson.Default.DictionaryStringDspEntry, byUser);
     }
 
     // MARK: The phone remote and the local API
@@ -1564,10 +1696,14 @@ public sealed partial class PlayerStore : ObservableObject
         Keep();
     }
 
-    /// <summary>Keeps the place as it stands. Not while a track starts: the status is then not the queue's track's.</summary>
+    /// <summary>
+    /// Keeps the place as it stands. Not while a track starts, nor while the channel check or a
+    /// blind test has the player: the status is then not the queue's track's (the place was kept
+    /// as the test took over, and stays so).
+    /// </summary>
     private void Keep()
     {
-        if (!keeping || Loading || Testing || resume is null)
+        if (!keeping || Loading || Testing || InBlindTest || resume is null)
         {
             return;
         }
@@ -1576,7 +1712,8 @@ public sealed partial class PlayerStore : ObservableObject
 
     /// <summary>
     /// The app is closing: the place as it stands, on disk before the core lets go of the DAC.
-    /// Completes when it is written.
+    /// Completes when it is written. Closed during the channel check or a blind test, the place
+    /// kept as it took over is the one written: the music it interrupted, not the test's sound.
     /// </summary>
     public Task KeepNowAsync()
     {
@@ -1584,7 +1721,10 @@ public sealed partial class PlayerStore : ObservableObject
         {
             return Task.CompletedTask;
         }
-        resume.Save(PlaceNow());
+        if (!Testing && !InBlindTest)
+        {
+            resume.Save(PlaceNow());
+        }
         return resume.FlushAsync();
     }
 

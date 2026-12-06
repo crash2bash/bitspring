@@ -11,7 +11,11 @@
 //! - A feed that has no entry for that key is passed over for the next one (the website's copy
 //!   may lag behind GitHub's), where Tauri stops at the first manifest it can read.
 //! - The download must start with one of the caller's addresses, and is written to disk only
-//!   once its signature checks out.
+//!   once its signature checks out, into a folder of its own with a name nobody can guess, and
+//!   held open there so that nothing can change or remove it before it runs ([`Staged`]).
+//! - The signature must name the version it was signed for (`tauri signer sign --app-version`),
+//!   and that must be the version the manifest announces and newer than the running one:
+//!   [`verify`]. Tauri's updater takes signatures without one.
 //! - Nothing here runs the installer by itself: [`launch`] does, when the app has shut down.
 //!
 //! As in update_on.rs, a platform's entry may say `changed_in`, the last version that changed
@@ -179,11 +183,24 @@ pub fn offer(manifest: &Value, target: &str, current: &str) -> Result<Offer, Err
 // The signature
 // ---------------------------------------------------------------------------------------------
 
-/// Checks that `data` is what the updater key signed for version `version`, as Tauri's updater
-/// does (`verify_signature`): the minisign signature (prehashed, or legacy as Tauri allows), then
-/// the version the trusted comment names, if it names one (`tauri signer sign --app-version`
-/// writes it), which must be the one announced.
-pub fn verify(data: &[u8], signature: &str, public_key: &str, version: &str) -> Result<(), Error> {
+/// The same version, pre-release included ("0.28" is "0.28.0"; "0.30.0-beta.1" isn't
+/// "0.30.0-beta.2"). Build metadata ("+…") is ignored, as in [`version_key`].
+fn same_version(a: &str, b: &str) -> bool {
+    let pre = |v: &str| v.trim().split('+').next().unwrap_or("").split_once('-').map(|(_, p)| p.to_owned());
+    version_key(a) == version_key(b) && pre(a) == pre(b)
+}
+
+/// Checks that `data` is what the updater key signed for version `version`, and that `version`
+/// is newer than `current`, the running one. First the minisign signature (prehashed, or legacy
+/// as Tauri allows), as Tauri's updater does (`verify_signature`); then the version in its
+/// trusted comment (`version:`, which `tauri signer sign --app-version` writes), which must be
+/// there, must be `version` and must be newer than `current`.
+///
+/// Tauri's updater lets a signature without a version through (unless `requireSignedVersion`).
+/// This one doesn't: the manifest itself isn't signed, so a feed that isn't ours could otherwise
+/// pair a newer version number with any older installer the key once signed (every Tauri one,
+/// and Tauri's NSIS installer goes back a version without asking), and have it installed.
+pub fn verify(data: &[u8], signature: &str, public_key: &str, version: &str, current: &str) -> Result<(), Error> {
     let text = |b64: &str, what: &str| -> Result<String, Error> {
         let bytes = STANDARD.decode(b64.trim()).map_err(|_| error(format!("the {what} isn't base64")))?;
         String::from_utf8(bytes).map_err(|_| error(format!("the {what} isn't text")))
@@ -192,10 +209,14 @@ pub fn verify(data: &[u8], signature: &str, public_key: &str, version: &str) -> 
     let signature = Signature::decode(&text(signature, "signature")?).map_err(|e| error(format!("the signature: {e}")))?;
     key.verify(data, &signature, true).map_err(|e| error(format!("the installer's signature doesn't check out: {e}")))?;
     // Only now is the trusted comment worth anything: the global signature covers it.
-    if let Some(signed) = signature.trusted_comment().split('\t').find_map(|f| f.strip_prefix("version:"))
-        && version_key(signed) != version_key(version)
-    {
+    let Some(signed) = signature.trusted_comment().split('\t').find_map(|f| f.strip_prefix("version:")) else {
+        return Err(error("the installer's signature names no version (sign it with --app-version)"));
+    };
+    if !valid_version(signed) || !same_version(signed, version) {
         return Err(error(format!("the installer was signed for {signed}, not {version}")));
+    }
+    if !newer(signed, current) {
+        return Err(error(format!("the installer is for {signed}, which isn't newer than {current}")));
     }
     Ok(())
 }
@@ -256,10 +277,97 @@ fn fetch_manifest(agent: &ureq::Agent, url: &str) -> Result<Option<Value>, Error
     serde_json::from_slice(&bytes).map(Some).map_err(|e| error(format!("{url}: {e}")))
 }
 
-/// Downloads `release`'s installer into `folder` (made anew), reporting `(done, total)` bytes as
-/// they come (total 0 while unknown), and checks its signature against `feed`'s key. Answers
-/// the installer's path; nothing is left there under an `.exe` name that didn't check out.
-pub fn download(feed: &Feed, release: &Release, agent: &ureq::Agent, folder: &Path, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf, Error> {
+/// A downloaded installer that checked out, on disk and held open until [`launch`] runs it.
+///
+/// It sits in a folder of its own whose name nobody can guess, made for this download alone,
+/// and the open handle lets others read it (Windows must, to run it) but not write, delete or
+/// rename it: what runs is what was verified, even though it waits there until the app quits.
+#[derive(Debug)]
+pub struct Staged {
+    path: PathBuf,
+    /// (Held, never read again.)
+    _hold: fs::File,
+}
+
+impl Staged {
+    /// The installer.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// A new folder in `parent` with a random name (64 bits from the standard library's
+/// OS-seeded hash keys): made here, so never one that was there before.
+fn private_folder(parent: &Path) -> Result<PathBuf, Error> {
+    use std::collections::hash_map::RandomState;
+    use std::hash::BuildHasher;
+    for attempt in 0..16u32 {
+        let name = RandomState::new().hash_one((std::process::id(), attempt, std::time::SystemTime::now()));
+        let folder = parent.join(format!("{name:016x}"));
+        match fs::create_dir(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(error(e)),
+        }
+    }
+    Err(error("no new folder for the download"))
+}
+
+/// Opens `path` for writing, a new file that nobody else may open meanwhile.
+fn create_alone(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+    options.open(path)
+}
+
+/// Opens `path` for reading, letting others read it too but not write, delete or rename it
+/// (no FILE_SHARE_WRITE, no FILE_SHARE_DELETE) for as long as the handle lives.
+fn open_held(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0x0000_0001); // FILE_SHARE_READ
+    options.open(path)
+}
+
+/// Writes `data` (verified) to `folder\<random>\name` and holds it: see [`Staged`].
+fn stage(folder: &Path, name: &str, data: &[u8]) -> Result<Staged, Error> {
+    // (Made again if something removed it while the download ran.)
+    fs::create_dir_all(folder).map_err(error)?;
+    let private = private_folder(folder)?;
+    let path = private.join(name);
+    let held = (|| -> std::io::Result<fs::File> {
+        let mut file = create_alone(&path)?;
+        file.write_all(data)?;
+        file.sync_all()?;
+        drop(file);
+        // Between that close and this open the file is unheld for a moment: what is held is
+        // read back and compared, so a change made in that moment is caught.
+        let mut held = open_held(&path)?;
+        let mut back = Vec::with_capacity(data.len());
+        held.read_to_end(&mut back)?;
+        if back != data {
+            return Err(std::io::Error::other("the installer changed on disk"));
+        }
+        Ok(held)
+    })();
+    match held {
+        Ok(hold) => Ok(Staged { path, _hold: hold }),
+        Err(e) => {
+            let _ = fs::remove_dir_all(&private);
+            Err(error(e))
+        }
+    }
+}
+
+/// Downloads `release`'s installer, reporting `(done, total)` bytes as they come (total 0 while
+/// unknown), and checks it against `feed`'s key and the running version `current` ([`verify`]).
+/// Only then is it written, into a new folder of its own in `folder` (which is made anew:
+/// earlier attempts go), and held there ([`Staged`]). Nothing is left on disk that didn't check
+/// out.
+pub fn download(feed: &Feed, release: &Release, current: &str, agent: &ureq::Agent, folder: &Path, mut progress: impl FnMut(u64, u64)) -> Result<Staged, Error> {
     if !feed.downloads.iter().any(|prefix| release.url.starts_with(prefix)) {
         return Err(error(format!("unexpected download address: {}", release.url)));
     }
@@ -269,9 +377,6 @@ pub fn download(feed: &Feed, release: &Release, agent: &ureq::Agent, folder: &Pa
     }
     let _ = fs::remove_dir_all(folder);
     fs::create_dir_all(folder).map_err(error)?;
-    let installer = folder.join(format!("BitSpring-{}-setup.exe", release.version));
-    let part = folder.join(format!("BitSpring-{}-setup.part", release.version));
-
     let response = agent.get(&release.url).call().map_err(|e| error(format!("{}: {e}", release.url)))?;
     let total = response.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     progress(0, total);
@@ -289,16 +394,11 @@ pub fn download(feed: &Feed, release: &Release, agent: &ureq::Agent, folder: &Pa
     if total > 0 && data.len() as u64 != total {
         return Err(error(format!("the download stopped at {} of {total} bytes", data.len())));
     }
-    verify(&data, &release.signature, feed.public_key, &release.version)?;
+    verify(&data, &release.signature, feed.public_key, &release.version, current)?;
     if !data.starts_with(b"MZ") {
         return Err(error("the download isn't a Windows program"));
     }
-    let mut file = fs::File::create(&part).map_err(error)?;
-    file.write_all(&data).map_err(error)?;
-    file.sync_all().map_err(error)?;
-    drop(file);
-    fs::rename(&part, &installer).map_err(error)?;
-    Ok(installer)
+    stage(folder, &format!("BitSpring-{}-setup.exe", release.version), &data)
 }
 
 /// The name of the folder in the temporary folder a download of `version` goes to
@@ -308,9 +408,12 @@ pub fn download_folder_name(version: &str) -> Option<String> {
 }
 
 /// The folders earlier downloads left in `temp` (`BitSpring-<version>-update`, the version a
-/// real one): an installer that ran, or one never run because the app was closed another way.
-/// Only those: anything else in the temporary folder is never looked at twice.
-pub fn stale_downloads(temp: &Path) -> Vec<PathBuf> {
+/// real one) for versions up to `current`, the running one: the installer that ran, or one
+/// never run that this version has overtaken. A newer version's folder stays: it may be a
+/// download running right now (the only kind there is, a check offering only newer versions),
+/// or one waiting for the app to quit. Only those: anything else in the temporary folder is
+/// never looked at twice.
+pub fn stale_downloads(temp: &Path, current: &str) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(temp) else {
         return Vec::new();
     };
@@ -322,37 +425,40 @@ pub fn stale_downloads(temp: &Path) -> Vec<PathBuf> {
                 .to_str()
                 .and_then(|n| n.strip_prefix("BitSpring-"))
                 .and_then(|n| n.strip_suffix("-update"))
-                .is_some_and(|v| !v.starts_with('v') && valid_version(v))
+                .is_some_and(|v| !v.starts_with('v') && valid_version(v) && !newer(v, current))
         })
         .map(|e| e.path())
         .collect()
 }
 
-/// Deletes [`stale_downloads`] (what can be: an installer still running from one stays till the
-/// next start).
-pub fn remove_stale_downloads(temp: &Path) {
-    for folder in stale_downloads(temp) {
+/// Deletes [`stale_downloads`] (what can be: an installer still running from one, or one still
+/// held by a [`Staged`], stays till the next start).
+pub fn remove_stale_downloads(temp: &Path, current: &str) {
+    for folder in stale_downloads(temp, current) {
         let _ = fs::remove_dir_all(folder);
     }
 }
 
 /// Runs the installer with [`INSTALLER_ARGS`], on its own (it outlives the app, which must
-/// quit next: the installer waits for it, then replaces it and starts it again).
+/// quit next: the installer waits for it, then replaces it and starts it again). The file is
+/// held until it has started, then let go.
 #[cfg(windows)]
-pub fn launch(installer: &Path) -> std::io::Result<()> {
+pub fn launch(installer: Staged) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     // Not a child that goes with us: a process group and no console of its own.
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    Command::new(installer)
+    let started = Command::new(installer.path())
         .args(INSTALLER_ARGS)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
         .spawn()
-        .map(drop)
+        .map(drop);
+    drop(installer);
+    started
 }
 
 #[cfg(test)]
@@ -435,7 +541,7 @@ mod tests {
         fs::write(folder.join("x"), b"x").unwrap();
         let feed = Feed { endpoints: &[], target: WINDOWS_NATIVE, public_key: "", downloads: &["http://127.0.0.1/"] };
         let release = Release { version: "../..".into(), notes: None, date: None, url: "http://127.0.0.1/x.exe".into(), signature: String::new() };
-        let e = download(&feed, &release, &agent("0.28.0"), &folder, |_, _| {}).unwrap_err();
+        let e = download(&feed, &release, "0.28.0", &agent("0.28.0"), &folder, |_, _| {}).unwrap_err();
         assert!(e.0.contains("not a version"), "{e}");
         assert!(folder.join("x").exists(), "the folder was left alone");
         let _ = fs::remove_dir_all(&temp);
@@ -445,19 +551,22 @@ mod tests {
     fn stale_downloads_are_the_updaters_own_folders_only() {
         let temp = std::env::temp_dir().join(format!("bitspring-updater-stale-{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp);
-        for d in ["BitSpring-0.28.1-update", "BitSpring-0.29.0-beta.1-update", "BitSpring-update", "BitSpring-x-update", "BitSpring-0.28.1-updates", "BitSpring-v0.28.1-update", "Other-0.28.1-update", "BitSpring-web-import-1234"] {
+        for d in ["BitSpring-0.28.1-update", "BitSpring-0.29.0-beta.1-update", "BitSpring-0.29.0-update", "BitSpring-0.29.1-update", "BitSpring-update", "BitSpring-x-update", "BitSpring-0.28.1-updates", "BitSpring-v0.28.1-update", "Other-0.28.1-update", "BitSpring-web-import-1234"] {
             fs::create_dir_all(temp.join(d)).unwrap();
             fs::write(temp.join(d).join("BitSpring-setup.exe"), b"MZ").unwrap();
         }
         // A file of that name is not a download's folder.
         fs::write(temp.join("BitSpring-0.27.0-update"), b"").unwrap();
-        let mut found: Vec<String> = stale_downloads(&temp).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        // Running 0.29.0: its own installer's folder and older ones go; 0.29.1's may be a
+        // download running now, and stays.
+        let mut found: Vec<String> = stale_downloads(&temp, "0.29.0").iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         found.sort();
-        assert_eq!(found, ["BitSpring-0.28.1-update", "BitSpring-0.29.0-beta.1-update"]);
-        remove_stale_downloads(&temp);
+        assert_eq!(found, ["BitSpring-0.28.1-update", "BitSpring-0.29.0-beta.1-update", "BitSpring-0.29.0-update"]);
+        remove_stale_downloads(&temp, "0.29.0");
         assert!(!temp.join("BitSpring-0.28.1-update").exists());
         assert!(!temp.join("BitSpring-0.29.0-beta.1-update").exists());
-        for kept in ["BitSpring-update", "BitSpring-x-update", "BitSpring-0.28.1-updates", "BitSpring-v0.28.1-update", "Other-0.28.1-update", "BitSpring-web-import-1234", "BitSpring-0.27.0-update"] {
+        assert!(!temp.join("BitSpring-0.29.0-update").exists());
+        for kept in ["BitSpring-0.29.1-update", "BitSpring-update", "BitSpring-x-update", "BitSpring-0.28.1-updates", "BitSpring-v0.28.1-update", "Other-0.28.1-update", "BitSpring-web-import-1234", "BitSpring-0.27.0-update"] {
             assert!(temp.join(kept).exists(), "{kept} stays");
         }
         assert_eq!(download_folder_name("v0.28.1").as_deref(), Some("BitSpring-0.28.1-update"));
@@ -492,10 +601,59 @@ mod tests {
 
     #[test]
     fn a_prehashed_signature_checks_out_and_a_changed_file_does_not() {
-        verify(b"test", &b64(SAMPLE_PREHASHED), &b64(SAMPLE_KEY), "1.0.0").expect("the sample verifies");
-        let e = verify(b"Test", &b64(SAMPLE_PREHASHED), &b64(SAMPLE_KEY), "1.0.0").unwrap_err();
+        // The sample's signature is good, but names no version: refused for that alone.
+        let e = verify(b"test", &b64(SAMPLE_PREHASHED), &b64(SAMPLE_KEY), "1.0.0", "0.9.0").unwrap_err();
+        assert!(e.0.contains("names no version"), "{e}");
+        let e = verify(b"Test", &b64(SAMPLE_PREHASHED), &b64(SAMPLE_KEY), "1.0.0", "0.9.0").unwrap_err();
         assert!(e.0.contains("doesn't check out"), "{e}");
-        assert!(verify(b"test", "not base64!", &b64(SAMPLE_KEY), "1.0.0").is_err());
-        assert!(verify(b"test", &b64(SAMPLE_PREHASHED), &b64("untrusted comment: x\nRWQ=\n"), "1.0.0").is_err());
+        assert!(verify(b"test", "not base64!", &b64(SAMPLE_KEY), "1.0.0", "0.9.0").is_err());
+        assert!(verify(b"test", &b64(SAMPLE_PREHASHED), &b64("untrusted comment: x\nRWQ=\n"), "1.0.0", "0.9.0").is_err());
+    }
+
+    #[test]
+    fn versions_are_the_same_with_their_pre_release() {
+        assert!(same_version("0.28.1", "v0.28.1"));
+        assert!(same_version("0.28", "0.28.0"));
+        assert!(same_version("0.30.0-beta.1", "0.30.0-beta.1+build"));
+        assert!(!same_version("0.30.0-beta.1", "0.30.0-beta.2"));
+        assert!(!same_version("0.30.0-beta.1", "0.30.0"));
+        assert!(!same_version("0.28.1", "0.28.0"));
+    }
+
+    #[test]
+    fn a_staged_installer_is_held_and_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("BitSpring-0.28.1-update");
+        let a = stage(&folder, "BitSpring-0.28.1-setup.exe", b"MZ one").unwrap();
+        let b = stage(&folder, "BitSpring-0.28.1-setup.exe", b"MZ two").unwrap();
+        // Each in a new folder of its own, inside `folder`.
+        assert_ne!(a.path().parent(), b.path().parent());
+        assert_eq!(a.path().parent().unwrap().parent(), Some(folder.as_path()));
+        assert_eq!(fs::read(a.path()).unwrap(), b"MZ one", "others may read it");
+        #[cfg(windows)]
+        {
+            assert!(fs::OpenOptions::new().write(true).open(a.path()).is_err(), "nobody may write it");
+            assert!(fs::remove_file(a.path()).is_err(), "nor delete it");
+            assert!(fs::rename(a.path(), folder.join("x.exe")).is_err(), "nor move it");
+            assert!(fs::remove_dir_all(&folder).is_err(), "nor the folders around it");
+        }
+        let path = a.path().to_owned();
+        drop(a);
+        fs::remove_file(&path).expect("let go once dropped");
+        drop(b);
+    }
+
+    /// What is held can still be run: Windows opens the program to read and execute, which the
+    /// hold allows. (A copy of the system's cmd.exe, run with `/c exit 7`.)
+    #[cfg(windows)]
+    #[test]
+    fn a_held_installer_can_still_be_run() {
+        let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let cmd = fs::read(system.join("System32").join("cmd.exe")).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let staged = stage(temp.path(), "cmd-copy.exe", &cmd).unwrap();
+        let status = std::process::Command::new(staged.path()).args(["/c", "exit 7"]).status().unwrap();
+        assert_eq!(status.code(), Some(7));
+        assert!(fs::remove_file(staged.path()).is_err(), "still held after it ran");
     }
 }

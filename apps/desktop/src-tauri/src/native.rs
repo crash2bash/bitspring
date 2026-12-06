@@ -89,6 +89,9 @@ pub fn start(config: Config, on_event: Box<dyn Fn(&str, &str) + Send + Sync>) ->
     let app = AppHandle::new(PackageInfo { name: "BitSpring".into(), version: config.version }, paths, on_event);
     app.manage(AppState::default());
     start_up(&app).map_err(other)?;
+    // Windows: the website build clears old update downloads, which takes the version.
+    #[cfg(all(windows, feature = "updater"))]
+    update::started(&app.package_info().version);
     let _ = CORE.set(app);
     Ok(())
 }

@@ -126,6 +126,9 @@ pub enum UserError {
     RendererRefused { device: String, detail: String },
     /// The network player `device` was told to play but never fetched the stream.
     RendererSilent { device: String },
+    /// A start overtaken by a newer one while its file opened: it didn't begin, and there is
+    /// nothing to tell the listener (only a UI that numbers its starts is ever answered so).
+    PlaySuperseded,
     /// Anything else, in the words of whatever failed.
     Other { message: String },
 }
@@ -216,6 +219,7 @@ impl fmt::Display for UserError {
             RendererUnreachable { device } => write!(f, "{device} doesn't answer: is it on and on this network?"),
             RendererRefused { device, detail } => write!(f, "{device} refused to play: {detail}"),
             RendererSilent { device } => write!(f, "{device} didn't start playing: it may not be able to play streams from this device"),
+            PlaySuperseded => write!(f, "a newer start took its place"),
             Other { message } => f.write_str(message),
         }
     }

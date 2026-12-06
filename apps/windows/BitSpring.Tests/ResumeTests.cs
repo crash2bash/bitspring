@@ -275,4 +275,43 @@ public sealed class ResumeTests : IDisposable
         // Stopped: the entry Play would start, from its start.
         Assert.Equal(new Spot(1, 0, 0), ResumeRules.SpotToKeep(q, null, loaded: false, ended: false, 42, 300));
     }
+
+    [Fact]
+    public async Task ClosedDuringTheChannelCheckTheMusicsPlaceIsKept()
+    {
+        var core = new FakeBackend(FakeScene.BitPerfect, new ManualTime());
+        var s = new PlayerStore(new PlayerApi(core), new UiSettings(core.UiSettingsValues()), Texts.English, InlineDispatcher.Instance, Files());
+        s.AdoptQueue(core.SampleQueue, core.StartIndex);
+        await s.LoadAsync();
+        await s.NextCommand.ExecuteAsync(null);
+        await s.SeekAsync(100);
+        await s.ChannelTestAsync();
+        Assert.True(s.Testing);
+        await s.KeepNowAsync();
+
+        var (_, after) = await Restart();
+        Assert.Equal(1, after.Index);
+        Assert.Equal("II. Adagio", after.Shown?.Title);
+        Assert.Equal("1:40", after.PositionText);
+    }
+
+    [Fact]
+    public async Task ClosedDuringABlindTestTheMusicsPlaceIsKept()
+    {
+        var core = new FakeBackend(FakeScene.BitPerfect, new ManualTime());
+        var s = new PlayerStore(new PlayerApi(core), new UiSettings(core.UiSettingsValues()), Texts.English, InlineDispatcher.Instance, Files());
+        s.AdoptQueue(core.SampleQueue, core.StartIndex);
+        await s.LoadAsync();
+        await s.NextCommand.ExecuteAsync(null);
+        await s.SeekAsync(100);
+        s.HandOver(true);
+        // The test's sound moves on in the core: nothing of it is kept.
+        await new PlayerApi(core).SeekAsync(5);
+        await s.RefreshAsync();
+        await s.KeepNowAsync();
+
+        var (_, after) = await Restart();
+        Assert.Equal(1, after.Index);
+        Assert.Equal("1:40", after.PositionText);
+    }
 }

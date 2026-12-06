@@ -445,4 +445,83 @@ public sealed class ProcessingTests
         var p = await Player.Loaded();
         Assert.Equal("Version 0.27.6", p.SettingsPage().VersionLine);
     }
+
+    [Fact]
+    public async Task PicksMadeBeforeTheCoreAnswersAreNotLost()
+    {
+        // A filter that takes a while to build, and two more picks meanwhile.
+        var core = new FakeBackend(FakeScene.BitPerfect, new ManualTime());
+        var slow = new SlowCore(core);
+        var settings = new UiSettings(core.UiSettingsValues());
+        var store = new PlayerStore(new PlayerApi(slow), settings, Texts.English, InlineDispatcher.Instance);
+        store.AdoptQueue(core.SampleQueue, core.StartIndex);
+        var panel = new EnhancersPanel(store, InlineDispatcher.Instance);
+        await store.LoadAsync();
+        core.Asked.Clear();
+        slow.Held.Add("set_dsp");
+        var filter = panel.PickFilter(2);
+        var crossfeed = panel.PickCrossfeed(1);
+        var level = panel.PickLevel(2);
+        // Each shows at once, on top of the one before.
+        Assert.Equal(UpsampleFilter.Minimum, store.Dsp.UpsampleFilter);
+        Assert.Equal(Crossfeed.Light, store.Dsp.Crossfeed);
+        Assert.Equal(LevelMode.Album, store.Dsp.Level);
+        Assert.Equal(1, panel.CrossfeedIndex);
+        // One at a time: the first is on its way; of the two waiting, only the latest goes.
+        Assert.Equal(1, slow.Waiting);
+        await slow.ReleaseAsync();
+        await World.Until(() => slow.Waiting == 1);
+        await slow.ReleaseAsync();
+        await Task.WhenAll(filter, crossfeed, level);
+        var sent = core.Asked.Where(a => a.Command == "set_dsp").Select(a => JsonNode.Parse(a.Args)!).ToList();
+        Assert.Equal(2, sent.Count);
+        Assert.Equal("minimum", (string?)sent[1]["upsampleFilter"]);
+        Assert.Equal("light", (string?)sent[1]["crossfeed"]);
+        var kept = settings.Decoded("dspByDevice", ModelJson.Default.DictionaryStringDspEntry)![FakeBackend.Q7].Settings;
+        Assert.Equal(UpsampleFilter.Minimum, kept.UpsampleFilter);
+        Assert.Equal(Crossfeed.Light, kept.Crossfeed);
+        Assert.Equal(LevelMode.Album, kept.Level);
+        Assert.Equal(kept, store.Dsp);
+    }
+
+    [Fact]
+    public async Task AnotherOutputsFilterDoesNotHoldUpASwitch()
+    {
+        // A long filter still building for the FiiO, and the speakers picked meanwhile.
+        var core = new FakeBackend(FakeScene.BitPerfect, new ManualTime());
+        var slow = new SlowCore(core);
+        var store = new PlayerStore(new PlayerApi(slow), new UiSettings(core.UiSettingsValues()), Texts.English, InlineDispatcher.Instance);
+        store.AdoptQueue(core.SampleQueue, core.StartIndex);
+        var panel = new EnhancersPanel(store, InlineDispatcher.Instance);
+        await store.LoadAsync();
+        core.Asked.Clear();
+        slow.Held.Add("set_dsp");
+        var filter = panel.PickFilter(2);
+        Assert.Equal(1, slow.Waiting);
+        store.PickDevice(FakeBackend.Speakers);
+        // The speakers' settings go at once: they don't wait for the FiiO's filter.
+        Assert.Equal(2, slow.Waiting);
+        await slow.ReleaseAsync(1);
+        await slow.ReleaseAsync();
+        await filter;
+        Assert.Equal(2, core.Asked.Count(a => a.Command == "set_dsp"));
+    }
+
+    [Fact]
+    public async Task AVolumeStillToGoOutGoesToTheOutputItWasPickedFor()
+    {
+        var p = await Player.Loaded();
+        var o = p.Output;
+        await o.ReadVolumeAsync();
+        o.PickVolume(40);
+        Assert.Empty(p.Sent("set_output_volume"));
+        // Another output picked before the slider rested: the level is the Q7's, sent to it.
+        p.Store.PickDevice(FakeBackend.Speakers);
+        var sent = JsonNode.Parse(Assert.Single(p.Sent("set_output_volume")))!;
+        Assert.Equal(FakeBackend.Q7, (string?)sent["uid"]);
+        Assert.Equal(40, (int?)sent["volume"]);
+        // Nothing left for the speakers.
+        await o.SendVolumeNowAsync();
+        Assert.Single(p.Sent("set_output_volume"));
+    }
 }

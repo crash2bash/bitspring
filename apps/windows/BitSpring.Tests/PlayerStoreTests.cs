@@ -324,4 +324,149 @@ public sealed class PlayerStoreTests
         Assert.DoesNotContain(nameof(PlayerStore.Title), changed);
         Assert.DoesNotContain(nameof(PlayerStore.PositionText), changed);
     }
+
+    private sealed record SlowStart(FakeBackend Core, SlowCore Slow, PlayerStore Store, ManualTime Time);
+
+    /// <summary>A player whose files are slow to open: each start waits until let go.</summary>
+    private static async Task<SlowStart> SlowStarts()
+    {
+        var time = new ManualTime();
+        var core = new FakeBackend(FakeScene.BitPerfect, time);
+        var slow = new SlowCore(core);
+        var s = new PlayerStore(new PlayerApi(slow), new UiSettings(core.UiSettingsValues()), Texts.English, InlineDispatcher.Instance);
+        s.AdoptQueue(core.SampleQueue, core.StartIndex);
+        await s.LoadAsync();
+        core.Asked.Clear();
+        slow.Held.Add("play_file");
+        return new SlowStart(core, slow, s, time);
+    }
+
+    private static readonly string[] Nas = [@"N:\Music\Far\01 One.flac", @"N:\Music\Far\02 Two.flac"];
+    private static readonly string[] Near = [@"C:\Music\Near\01 Uno.flac", @"C:\Music\Near\02 Dos.flac", @"C:\Music\Near\03 Tres.flac"];
+
+    [Fact]
+    public async Task ANewTrackShowsNothingOfTheLastOnesCrossfadeOrCut()
+    {
+        var core = new FakeBackend(FakeScene.BitPerfect, new ManualTime());
+        var slow = new SlowCore(core);
+        var s = new PlayerStore(new PlayerApi(slow), new UiSettings(core.UiSettingsValues()), Texts.English, InlineDispatcher.Instance);
+        s.AdoptQueue(core.SampleQueue, core.StartIndex);
+        await s.LoadAsync();
+        core.Crossfading = true;
+        core.Truncating = true;
+        await s.RefreshAsync();
+        Assert.True(s.Status.Crossfading);
+        Assert.True(s.Status.SourceTruncated);
+        Assert.False(s.Status.BitPerfect);
+        // Next, and the core slow to say how the new track goes: until it does, the old track's
+        // crossfade and cut bits aren't the new one's.
+        slow.Held.Add("status");
+        await s.NextCommand.ExecuteAsync(null);
+        Assert.Equal(1, s.Index);
+        Assert.False(s.Status.Crossfading);
+        Assert.Null(s.Status.SourceTruncated);
+        Assert.Null(s.Status.BitPerfect);
+        Assert.NotEqual("Crossfade", s.Readout.Lamp);
+    }
+
+    [Fact]
+    public async Task AnOlderStartAnsweredLateDoesNotMixTheQueues()
+    {
+        // An album on a slow disk asked for, then another before the first has opened.
+        var (core, slow, s, _) = await SlowStarts();
+        var first = s.PlayPathsAsync(Nas, 0);
+        Assert.True(s.Loading);
+        var second = s.PlayPathsAsync(Near, 1);
+        // Both go to the core at once: the slow disk keeps nothing waiting.
+        Assert.Equal(2, slow.Waiting);
+        // The second opens first and plays.
+        await slow.ReleaseAsync(1);
+        await second;
+        Assert.False(s.Loading);
+        Assert.Equal(Near, s.Queue);
+        Assert.Equal(1, s.Index);
+        Assert.Equal(Near[1], s.Now?.Path);
+        // The first, open at last, doesn't begin over it, and says nothing.
+        int plays = core.Plays;
+        await slow.ReleaseAsync();
+        await first;
+        Assert.Equal(plays, core.Plays);
+        Assert.False(s.Loading);
+        Assert.Null(s.Error);
+        Assert.Equal(Near, s.Queue);
+        Assert.Equal(1, s.Index);
+        Assert.Equal(Near[1], s.Now?.Path);
+        Assert.Equal(Near[1], (await new PlayerApi(core).NowPlayingAsync())?.Path);
+        // Next goes on in the second album.
+        slow.Held.Clear();
+        await s.NextCommand.ExecuteAsync(null);
+        Assert.Equal(Near[2], s.Now?.Path);
+        Assert.Equal(2, s.Index);
+    }
+
+    [Fact]
+    public async Task AnOlderStartOpenedFirstGivesWayToTheNewer()
+    {
+        var (core, slow, s, _) = await SlowStarts();
+        var first = s.PlayPathsAsync(Nas, 0);
+        var second = s.PlayPathsAsync(Near, 1);
+        // The first opens first: the core knows of the second by then, and doesn't begin it.
+        await slow.ReleaseAsync();
+        await first;
+        Assert.Equal(0, core.Plays);
+        Assert.True(s.Loading);
+        Assert.Null(s.Error);
+        Assert.NotEqual(Nas[0], s.Now?.Path);
+        await slow.ReleaseAsync();
+        await second;
+        Assert.Equal(1, core.Plays);
+        Assert.False(s.Loading);
+        Assert.Equal(Near, s.Queue);
+        Assert.Equal(Near[1], s.Now?.Path);
+    }
+
+    [Fact]
+    public async Task AStartOvertakenByAClearedQueueNeverBegins()
+    {
+        var (core, slow, s, _) = await SlowStarts();
+        var start = s.PlayPathsAsync([Nas[0]], 0);
+        s.ClearQueue();
+        Assert.False(s.Loading);
+        await slow.ReleaseAsync();
+        await start;
+        Assert.Equal(0, core.Plays);
+        Assert.False(s.Loading);
+        Assert.Empty(s.Queue);
+        Assert.Null(s.Now);
+        Assert.False((await new PlayerApi(core).StatusAsync()).Active);
+        // Files added afterwards, not to play: still nothing plays.
+        await s.AddPathsAsync([Near[0]], play: false);
+        Assert.Equal(0, core.Plays);
+        Assert.False((await new PlayerApi(core).StatusAsync()).Active);
+    }
+
+    [Fact]
+    public async Task AChannelCheckOvertakingAStartGivesWayToThatTrack()
+    {
+        var (core, slow, s, time) = await SlowStarts();
+        var start = s.PlayPathsAsync(Near, 1);
+        await s.ChannelTestAsync();
+        Assert.True(s.Testing);
+        Assert.False(s.Loading);
+        await slow.ReleaseAsync();
+        await start;
+        // The track asked for doesn't begin over the check...
+        Assert.Equal(0, core.Plays);
+        Assert.True(s.Testing);
+        Assert.Equal(Near, s.Queue);
+        Assert.Equal(1, s.Index);
+        // ...and is the one that comes when it ends, from its start.
+        slow.Held.Clear();
+        time.Advance(TimeSpan.FromSeconds(4));
+        s.PollNow();
+        Assert.False(s.Testing);
+        Assert.Equal(1, core.Plays);
+        Assert.Equal(Near[1], s.Now?.Path);
+        Assert.Equal(0, (double?)JsonNode.Parse(core.Asked.Last(a => a.Command == "play_file").Args)!["startAt"]);
+    }
 }
