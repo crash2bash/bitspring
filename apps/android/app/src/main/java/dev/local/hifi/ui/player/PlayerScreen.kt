@@ -137,8 +137,13 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
     val faceContent = @Composable { m: Modifier ->
         HorizontalPager(pager, m.bleed(PAGE_GUTTER), contentPadding = PaddingValues(horizontal = PAGE_GUTTER), pageSpacing = PAGE_GUTTER) { page ->
             when (Face.entries[page]) {
-                Face.Signal -> Column(Modifier.fillMaxSize().fadeWhereMore(rememberScrollState())) {
-                    SignalCard(readout, player.playing, player::meter, notice = player.usbNoAccess?.let { name -> { UsbNoAccessNotice(name, player::askUsbAgain) } })
+                // Centred in its page, as the cover is: the strip's room is the page's here, and a
+                // card at the top left a hole above the icons. Taller than the page (large text,
+                // landscape), the column takes the page's height and scrolls, as before.
+                Face.Signal -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(Modifier.fillMaxWidth().fadeWhereMore(rememberScrollState())) {
+                        SignalCard(readout, player.playing, player::meter, notice = player.usbNoAccess?.let { name -> { UsbNoAccessNotice(name, player::askUsbAgain) } })
+                    }
                 }
                 // (The test's stand-in has no album: its initial on the slate square, no link.)
                 Face.Cover -> CoverFace(shown, Modifier.fillMaxSize(), onGoto = onGoto, linked = !testing)
@@ -280,7 +285,7 @@ private fun FaceDots(pager: PagerState, lyrics: Boolean, onPick: (Face) -> Unit,
             val enabled = f != Face.Lyrics || lyrics
             val label = s.t(key)
             Box(
-                Modifier.size(48.dp, 32.dp).alpha(if (enabled) 1f else 0.38f).clip(RoundedCornerShape(16.dp))
+                Modifier.size(36.dp, 32.dp).alpha(if (enabled) 1f else 0.38f).clip(RoundedCornerShape(16.dp))
                     .selectable(selected = on, enabled = enabled, role = Role.Tab) { onPick(f) }
                     .semantics { contentDescription = label },
                 contentAlignment = Alignment.Center,
