@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.27.11",
+    "name": "BitSpring 0.27.11 for Android",
+    "date": "2026-12-06T16:54:12Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.27.11",
+    "notes": "- The player screen is simpler. The Cover, Signal and Lyrics tabs are gone: swipe between the three, or tap one of the three small icons under them. The signal line under the icons still opens Signal with a tap.\n- The small cover next to the track title is gone. The big cover still takes you back to where playback started, and a long press still offers the album, artist or folder.\n- On its own page, the Signal card now fills the cover's space.\n- An album folder with a single picture and no file named cover, folder or front now shows that picture as the cover. A lone back or inlay scan is not taken for one.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.27.10",
     "name": "BitSpring 0.27.10",
     "date": "2026-12-06T13:22:44Z",

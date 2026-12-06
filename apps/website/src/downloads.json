@@ -8,8 +8,8 @@
     "url": "https://github.com/crash2bash/bitspring/releases/download/v0.27.1/BitSpring-windows-setup.exe"
   },
   "android": {
-    "version": "0.27.9",
-    "url": "https://github.com/crash2bash/bitspring/releases/download/v0.27.9/BitSpring-android.apk"
+    "version": "0.27.11",
+    "url": "https://github.com/crash2bash/bitspring/releases/download/v0.27.11/BitSpring-android.apk"
   },
   "linuxFile": {
     "version": "0.27.10",
