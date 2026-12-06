@@ -538,8 +538,9 @@ pub fn folder_image(track_path: &Path) -> Option<PathBuf> {
 /// nothing, a space, a digit or punctuation (so "Coverage.jpg" is not one), in any case.
 /// Cover beats folder beats front; a back or inlay scan comes last; then the lowest number.
 /// With none of those, the one picture in `dir` if there is exactly one and it is not a back
-/// or inlay scan; two or more odd ones are not guessed between. Hidden files ("._x.jpg") and
-/// folders are skipped. One pass over the folder.
+/// or inlay scan (one of those words standing alone in its name, so "Backstreet Boys.jpg" is
+/// picked and "scan_back.jpg" is not); two or more odd ones are not guessed between. Hidden
+/// files ("._x.jpg") and folders are skipped. One pass over the folder.
 fn loose_folder_image(dir: &Path) -> Option<PathBuf> {
     const WORDS: [&str; 3] = ["cover", "folder", "front"];
     const OTHER_SIDE: [&str; 5] = ["back", "inlay", "inside", "rear", "tray"];
@@ -556,7 +557,11 @@ fn loose_folder_image(dir: &Path) -> Option<PathBuf> {
         }
         let Some(stem) = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()) else { continue };
         pictures += 1;
-        only = (!OTHER_SIDE.iter().any(|w| stem.contains(w))).then(|| p.clone());
+        // Whole words here, as nothing else in the name vouches for it ("back2" is still one).
+        let other_side_word = |t: &str| {
+            OTHER_SIDE.iter().any(|w| t.strip_prefix(w).is_some_and(|r| r.chars().all(|c| c.is_ascii_digit())))
+        };
+        only = (!stem.split(|c: char| !c.is_alphanumeric()).any(other_side_word)).then(|| p.clone());
         let Some((rank, rest)) = WORDS.iter().enumerate().find_map(|(i, w)| Some((i, stem.strip_prefix(w)?))) else {
             continue;
         };
@@ -778,6 +783,15 @@ mod tests {
         assert_eq!(pick(), None);
         fresh(&["01.flac", "back.jpg", "scan.jpg"]);
         assert_eq!(pick(), None);
+        fresh(&["01.flac", "scan_back.jpg"]);
+        assert_eq!(pick(), None);
+        fresh(&["01.flac", "Inlay 2.jpg"]);
+        assert_eq!(pick(), None);
+        // Only as whole words: a band or a title that starts with one is still the cover.
+        fresh(&["01.flac", "Backstreet Boys.jpg"]);
+        assert_eq!(pick().as_deref(), Some("Backstreet Boys.jpg"));
+        fresh(&["01.flac", "Rearview.png"]);
+        assert_eq!(pick().as_deref(), Some("Rearview.png"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

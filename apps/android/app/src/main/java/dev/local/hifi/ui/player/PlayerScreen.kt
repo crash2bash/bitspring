@@ -57,7 +57,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import dev.local.hifi.ui.components.groupLabel
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.pager.HorizontalPager
@@ -69,13 +68,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.offset
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.drop
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -218,26 +218,28 @@ private fun Modifier.bleed(gutter: Dp): Modifier = layout { measurable, constrai
 }
 
 /**
- * Keeps the pager and the kept face ([UiSettings.face]) together. A swipe that comes to rest on
- * a page keeps its face; a face picked otherwise (a dot, the strip, the local API) turns the
- * pager to it, unless a finger holds the pager.
+ * Keeps the pager and the kept face ([UiSettings.face]) together. Wherever the pager stops
+ * scrolling (a swipe, a screen reader's page action, a turn cut short by a finger), that page's
+ * face is kept; a face picked otherwise (a dot, the strip, the local API) turns the pager to it,
+ * unless a finger holds the pager.
  */
 @Composable
 private fun KeepFace(pager: PagerState, face: Face, pages: Int, settings: UiSettings) {
     val kept by rememberUpdatedState(face)
     val dragged = pager.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(pager, settings) {
-        // Only where a finger left it: the pager also comes to rest where it is turned to below
-        // (the kept face already), and on the page before Lyrics when that page goes away (the
-        // face falls back on its own, and the lyrics switch stays on for the next track).
-        var swiped = false
-        launch { pager.interactionSource.interactions.collect { if (it is DragInteraction.Start) swiped = true } }
-        var last = pager.settledPage
-        snapshotFlow { pager.settledPage }.collect { page ->
-            val gone = last >= pager.pageCount
-            last = page
-            if (swiped && !gone) Face.entries.getOrNull(page)?.takeIf { it != kept }?.let(settings::pickFace)
-            swiped = false
+        // On each stop (the first value is none), not on a drag: a screen reader's page action
+        // turns it with no finger, and a turn cut short by one may settle back where it started.
+        // Looked at again a frame on: a turn cancelled by a newer one (two quick taps) stops and
+        // starts again in between. A page that goes away (the lyrics' at the track's end) is let
+        // go in layout, not by a scroll, so nothing is kept for it: the face falls back on its
+        // own and the lyrics switch stays on for the next track.
+        snapshotFlow { pager.isScrollInProgress }.drop(1).collect { moving ->
+            if (moving) return@collect
+            withFrameNanos { }
+            if (pager.isScrollInProgress || dragged.value) return@collect
+            val page = pager.currentPage
+            if (page < pager.pageCount) Face.entries.getOrNull(page)?.takeIf { it != kept }?.let(settings::pickFace)
         }
     }
     val lastPages = remember { intArrayOf(pages) }
