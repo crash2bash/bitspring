@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -363,7 +364,8 @@ private fun SortHeader(nav: LibraryNav, modifier: Modifier = Modifier) {
         // Over the covers: no head (the rows of every album show no numbers to sort by).
         Spacer(Modifier.width(ROW_COVER_SIZE))
         Head(TrackSort.Title, s.t("col.title"), Modifier.weight(1f).padding(start = 12.dp))
-        Head(TrackSort.Duration, s.t("col.duration"), Modifier.padding(start = 8.dp).width(40.dp), TextAlign.End)
+        // (At least the rows' time column; wider when the word is, as "Время" in Material's type.)
+        Head(TrackSort.Duration, s.t("col.duration"), Modifier.padding(start = 8.dp).widthIn(min = 40.dp), TextAlign.End)
         val favOn = key == TrackSort.Fav
         Box(
             Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClickLabel = s.t("col.fav")) { sortBy(TrackSort.Fav) },
