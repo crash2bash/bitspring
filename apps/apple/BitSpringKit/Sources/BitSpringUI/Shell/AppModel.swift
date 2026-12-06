@@ -254,11 +254,41 @@ public final class AppModel {
         return store.load()
     }
 
-    /// Show the playing track's album or artist in the library (the web UI's `goToLibrary`).
+    /// Show the playing track's album, artist or folder in the library (the web UI's
+    /// `goToLibrary`; the folder: Android's).
     public func goToLibrary(_ kind: LibraryGoto.Kind) {
         guard let now = store.now, !store.testing else { return }
         library.show(LibraryGoto(kind: kind, path: now.path, artist: now.artist, album: now.album))
         tab = .library
+    }
+
+    /// The playing track's cover tapped (clicked on the Mac): back to where the queue was
+    /// started, while the track still belongs to it (``coverPlace(_:trackPath:)``): its folder,
+    /// the track list, its playlist; else its album.
+    public func goToSource() {
+        guard let now = store.now, !store.testing else { return }
+        switch coverPlace(store.playedFrom, trackPath: now.path) {
+        case .album:
+            goToLibrary(.album)
+        case .folder:
+            goToLibrary(.folder)
+        case .tracks:
+            library.openAlbum = nil
+            library.view = .tracks
+            library.browse = []
+            tab = .library
+        case .playlist(let id):
+            library.openAlbum = nil
+            library.view = .playlists
+            library.browse = []
+            playlists.openId = id
+            tab = .library
+        }
+    }
+
+    /// The playing track is one of the library's: its folder can be shown.
+    var nowInLibrary: Bool {
+        store.now.map { library.track($0.path) != nil } ?? false
     }
 
     private func prepareStreamingScene(_ scene: DemoScene) async {
@@ -309,6 +339,9 @@ public final class AppModel {
             library.openAlbum = nil
         } else if libraryWide, library.view == .playlists, playlists.openId != nil {
             playlists.openId = nil
+        } else if library.view == .folders, library.folder != nil, library.shownFolder.map({ $0 !== library.folderTree?.start }) ?? false {
+            // (Back where the section starts, as on Android.)
+            library.foldersHome()
         } else {
             libraryHome += 1
         }

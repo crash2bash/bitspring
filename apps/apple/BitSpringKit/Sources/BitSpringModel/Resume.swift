@@ -150,12 +150,10 @@ extension SavedPlace {
     /// taken to `home` (this run's folder) when the file is there (`exists`); anything else is
     /// left as it is (the Mac's paths, a file that is gone).
     public func relocated(home: String, exists: (String) -> Bool) -> SavedPlace {
-        guard let mine = appFolder(home) else { return self }
+        guard appFolder(home) != nil else { return self }
         var moved: [String: String] = [:]
         for p in paths where moved[p] == nil {
-            guard let theirs = appFolder(p), theirs != mine else { continue }
-            let next = mine + p.dropFirst(theirs.count)
-            if exists(Format.filePath(next)) { moved[p] = next }
+            if let next = relocatedPath(p, home: home, exists: exists) { moved[p] = next }
         }
         guard !moved.isEmpty else { return self }
         var out = self
@@ -163,6 +161,16 @@ extension SavedPlace {
         out.labels = Dictionary(labels.map { (moved[$0.key] ?? $0.key, $0.value) }) { a, _ in a }
         return out
     }
+}
+
+/// `path` (a file, a CUE track, a folder) in another of iOS's app data folders, taken to `home`'s
+/// (this run's) when it is there (`exists`, asked of the file or folder itself); nil otherwise
+/// (the Mac's paths, this run's own, something gone). What follows the app's folder after an
+/// update: the queue kept, the folder open in Folders, the folder a queue was started from.
+public func relocatedPath(_ path: String, home: String, exists: (String) -> Bool) -> String? {
+    guard let mine = appFolder(home), let theirs = appFolder(path), theirs != mine else { return nil }
+    let next = mine + path.dropFirst(theirs.count)
+    return exists(Format.filePath(next)) ? next : nil
 }
 
 /// `…/Data/Application/<id>` at the start of `path`, if it is in an app's data folder.

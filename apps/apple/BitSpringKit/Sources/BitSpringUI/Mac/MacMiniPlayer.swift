@@ -21,7 +21,9 @@ struct MacMiniPlayer: View {
             let live = Web.live(store.signal)
             let exact = store.signal == .bitPerfect
             HStack(spacing: 14) {
-                Button { model.goToLibrary(.album) } label: {
+                // The cover: back to where the queue was started; its menu (a right-click) offers
+                // its album, artist and folder.
+                Button { model.goToSource() } label: {
                     ZStack {
                         Web.slate700
                         if let cover = model.cover {
@@ -38,8 +40,10 @@ struct MacMiniPlayer: View {
                 }
                 .buttonStyle(MacKeyStyle())
                 .disabled(store.testing)
-                .help(s.t("mini.openAlbum"))
-                .accessibilityLabel(now.album.map { s.t("mini.openAlbumNamed", ["album": $0]) } ?? s.t("mini.openAlbum"))
+                .help(s.t("np.openSource"))
+                .accessibilityLabel(s.t("np.openSource"))
+                .accessibilityValue(now.album ?? "")
+                .contextMenu { if !store.testing { GoToLibrary(openAlbum: "mini.openAlbum", openArtist: "mini.openArtist") } }
                 VStack(alignment: .leading, spacing: 3) {
                     Button { model.tab = .player } label: {
                         Text(now.title)

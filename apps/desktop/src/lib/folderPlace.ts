@@ -3,22 +3,8 @@
 import { isAndroid } from "./api";
 import { t } from "./i18n.svelte";
 
-export const folderParts = (path: string) => path.split(/[\\/]+/).filter(Boolean);
-export const folderName = (path: string) => folderParts(path).at(-1) ?? path;
-
-/** The folder a path is in; a root stays itself. */
-export function parentOf(path: string): string {
-  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  if (cut < 0) return path;
-  return cut === 0 ? path[0] : path.slice(0, cut);
-}
-
-/** Whether `path` is `folder` or something inside it ("/a/bc" is not inside "/a/b"). */
-export function isInside(path: string, folder: string): boolean {
-  if (path === folder) return true;
-  const f = /[\\/]$/.test(folder) ? folder : folder + (folder.includes("\\") ? "\\" : "/");
-  return path.startsWith(f);
-}
+export { folderParts, folderName, parentOf, isInside } from "./paths";
+import { folderParts } from "./paths";
 
 /** Android: the storage a path is on (internal, or a card or USB drive by its id), and
  *  the folders below that storage's root. Null for any other path. */

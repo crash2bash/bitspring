@@ -320,7 +320,7 @@ public final class PlaylistStore {
         let (ok, start) = playableFrom(detail.entries, from: from)
         guard !ok.isEmpty else { return Task {} }
         remember(ok)
-        return player.playPaths(ok.compactMap(\.uri), start: start)
+        return player.playPaths(ok.compactMap(\.uri), start: start, from: PlayedFrom(.playlist, detail.id))
     }
 
     @discardableResult
@@ -329,7 +329,7 @@ public final class PlaylistStore {
         let ok = playableFrom(detail.entries).entries
         guard !ok.isEmpty else { return Task {} }
         remember(ok)
-        return player.playShuffled(ok.compactMap(\.uri))
+        return player.playShuffled(ok.compactMap(\.uri), from: PlayedFrom(.playlist, detail.id))
     }
 
     @discardableResult

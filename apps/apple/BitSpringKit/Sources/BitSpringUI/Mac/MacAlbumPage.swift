@@ -129,6 +129,11 @@ private struct AlbumMenu: View {
             Label(s.t(favorite ? "fav.removeAlbum" : "fav.addAlbum"), systemImage: favorite ? "heart.slash" : "heart")
         }
         Button { library.showArtist(album.artist) } label: { Label(s.t("mini.openArtist"), systemImage: "music.mic") }
+        // "Show in Folders": the folder all its files are in (a library folder itself too).
+        if let place = FolderPlace.common(tracks.map(\.path)) {
+            Button { library.showInFolders(album) } label: { Label(s.t("lib.showInFolders"), systemImage: "folder") }
+                .help(FolderPlace.label(place, folders: folders, platform: model.platform))
+        }
         if let folder {
             Divider()
             Button { hiding = folder } label: {

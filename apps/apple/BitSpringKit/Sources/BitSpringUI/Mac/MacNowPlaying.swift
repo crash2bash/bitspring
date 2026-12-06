@@ -57,15 +57,17 @@ private struct MacRecord: View {
     var body: some View {
         let store = model.store
         VStack(spacing: 0) {
-            Button { model.goToLibrary(.album) } label: {
+            // The cover: back to where the queue was started; its menu (a right-click) offers its
+            // album, artist and folder.
+            Button { model.goToSource() } label: {
                 RecordCover(image: store.now == nil ? nil : model.cover, side: side)
                     .macLaunchPart(0, scale: MacMotion.launchScale)
             }
             .buttonStyle(.plain)
             .disabled(store.now == nil || store.testing)
-            .help(s.t("np.openAlbum"))
+            .help(s.t("np.openSource"))
             .accessibilityLabel(s.t("common.cover", ["album": store.now?.album ?? store.now?.title ?? ""]))
-            .accessibilityHint(s.t("np.openAlbum"))
+            .accessibilityHint(s.t("np.openSource"))
             .accessibilityHidden(store.now == nil)
             .contextMenu { if store.now != nil && !store.testing { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
             .frame(maxWidth: .infinity)

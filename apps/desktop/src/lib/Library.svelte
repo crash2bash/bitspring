@@ -17,32 +17,45 @@
   import Playlists from "./Playlists.svelte";
   import LibraryFolders from "./LibraryFolders.svelte";
   import { folderLabel, folderName, isInside, parentOf } from "./folderPlace";
+  import { filePath } from "./paths";
+  import { FolderTree, commonFolder } from "./folderTree";
+  import type { PlayedFrom } from "./playedFrom";
+  import FolderBrowser from "./FolderBrowser.svelte";
   import TrackTable, { type SortKey } from "./TrackTable.svelte";
   import Heart from "./Heart.svelte";
   import { marks, setAlbumFavorite } from "./marks.svelte";
 
   let {
     currentPath = null,
+    playing = false,
     goto = null,
     home = 0,
     streaming = null,
     onplay,
     onshuffle,
     onenqueue,
+    ongoto,
   }: {
     currentPath?: string | null;
+    /** The current track plays (not paused, not stopped). */
+    playing?: boolean;
     streaming?: StreamingStatus | null;
-    /** Show this artist or album (from a click on the now-playing track). */
+    /** Show this artist, album or folder, or where the queue was started (from a click on the
+     *  now-playing track). */
     goto?: LibraryGoto | null;
     /** Goes up when the Library tab is tapped while open: back out of an album, or up to the top. */
     home?: number;
-    onplay: (paths: string[], start: number) => void;
+    /** `from`: where in the library it was started (the cover leads back there). */
+    onplay: (paths: string[], start: number, from?: PlayedFrom | null) => void;
     /** Play these in a random order. */
-    onshuffle: (paths: string[]) => void;
+    onshuffle: (paths: string[], from?: PlayedFrom | null) => void;
     onenqueue: (paths: string[]) => void;
+    /** Request `n` of `goto` has been carried out: the page lets it go, so the library doesn't
+     *  carry it out again when it is opened anew. */
+    ongoto?: (n: number) => void;
   } = $props();
 
-  type View = "albums" | "artists" | "tracks" | "genres" | "playlists";
+  type View = "albums" | "artists" | "tracks" | "genres" | "folders" | "playlists";
   type AlbumSort = "artist" | "title" | "year" | "added";
 
   function load<T>(key: string, fallback: T): T {
@@ -62,6 +75,9 @@
   let status = $state<LibraryStatus | null>(null);
   let albums = $state<Album[]>([]);
   let tracks = $state<LibTrack[]>([]);
+  /** The library's tracks have come at least once (until then the Folders section would be an
+   *  empty tree, and its scroll would be put back against nothing). */
+  let tracksLoaded = $state(false);
   let view = $state<View>(load("view", "albums"));
   let albumSort = $state<AlbumSort>(load("albumSort", "artist"));
   let trackSort = $state<SortKey>(load("trackSort", "artist"));
@@ -75,6 +91,13 @@
   let artist = $state<string | null>(null);
   let genre = $state<string | null>(null);
   let foldersOpen = $state(false);
+  /** The folder open in the Folders section (its path; null: where the section starts). Kept
+   *  between visits and launches: the next visit opens where the last one left. */
+  let folder = $state<string | null>(load("folder", null));
+  /** A playlist to open in the Playlists section (from the playing cover), until that section
+   *  takes the request; `n` counts the requests, so the same one asked again is new. */
+  let playlistGoto = $state<{ id: string; n: number } | null>(null);
+  let playlistAsks = 0;
   let foldersRoot = $state<HTMLElement>();
   let body: HTMLElement;
 
@@ -85,6 +108,7 @@
     save("trackAsc", trackAsc);
     save("hiResOnly", hiResOnly);
     save("favOnly", favOnly);
+    save("folder", folder);
   });
 
   const collator = $derived(makeCollator());
@@ -132,6 +156,77 @@
     if (q) list = list.filter((t) => `${t.title} ${t.artist ?? ""} ${t.album ?? ""}`.toLowerCase().includes(q));
     return list;
   });
+
+  // ---- the Folders section ---------------------------------------------------------------------
+  /** Albums with a cover to show: a folder's stands for it, a track row shows its album's. */
+  let covered = $derived(new Set(albums.filter((a) => a.hasCover).map((a) => a.id)));
+  const trackCover = (tr: LibTrack) => (covered.has(tr.albumId) ? coverUrl(tr.albumId, true) : null);
+  /** The library folders as one value: the status is asked for again every few seconds, and the
+   *  tree is worked out anew only when they change. */
+  let libraryFolders = $derived(status ? JSON.stringify(status.folders) : null);
+  /** The tree, while the section is open: the library's tracks under its folders, less what the
+   *  hi-res and heart filters leave out (a folder with nothing left goes). */
+  let folderTree = $derived.by(() => {
+    if (view !== "folders" || libraryFolders === null) return null;
+    const kept = hiResOnly || favOnly ? tracks.filter((tr) => (!hiResOnly || tr.hiRes) && (!favOnly || marks.fav(tr.path))) : tracks;
+    return FolderTree.build(kept, JSON.parse(libraryFolders) as string[], collator.compare, (id) => covered.has(id));
+  });
+  /** The folder shown: the one kept, if it is still there, else the nearest one above it. */
+  let folderNode = $derived(folderTree?.nearest(folder) ?? null);
+  /** A search's finds in the open folder and below. */
+  let folderFound = $derived(folderTree && q ? folderTree.search(folderNode, q) : null);
+
+  function openFolder(path: string | null) {
+    query = "";
+    folder = path;
+  }
+  /** Back and Backspace climb a level, until where the section starts. */
+  function folderBack(): boolean {
+    if (!folderTree || !folderNode || folderNode === folderTree.start) return false;
+    openFolder(folderTree.up(folderNode)?.path ?? null);
+    return true;
+  }
+  // Android's Back climbs a level, as Up does (a new entry for each level).
+  let upKey = $derived(view === "folders" && !openAlbum && folderTree && folderNode && folderNode !== folderTree.start ? folderNode.path : null);
+  $effect(() => {
+    if (upKey !== null) return backCloses(() => folderBack());
+  });
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== "Backspace" || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || view !== "folders" || openAlbum) return;
+    const el = e.target instanceof Element ? e.target : null;
+    if (el?.closest("input, textarea, select, [contenteditable], [role=dialog], [role=menu]")) return;
+    if (folderBack()) e.preventDefault();
+  }
+
+  /** Where each folder's list was scrolled, by path: "Up" lands where the folder below was, and
+   *  a later visit (or launch) where the last one left. */
+  const folderScroll: Record<string, number> = load("folderScroll", {});
+  let scrollKey = $derived(view === "folders" && !openAlbum && !q && folderTree && tracksLoaded ? (folderNode?.path ?? "") : null);
+  let scrollSave: ReturnType<typeof setTimeout> | undefined;
+  function onBodyScroll() {
+    if (scrollKey === null || !body) return;
+    const key = scrollKey;
+    delete folderScroll[key];
+    folderScroll[key] = body.scrollTop;
+    clearTimeout(scrollSave);
+    scrollSave = setTimeout(() => {
+      // (The folders looked at last: a library's worth of paths isn't kept for ever.)
+      const keys = Object.keys(folderScroll);
+      for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete folderScroll[k];
+      save("folderScroll", folderScroll);
+    }, 400);
+  }
+  $effect(() => {
+    const key = scrollKey;
+    if (key === null) return;
+    untrack(() => tick().then(() => body?.scrollTo({ top: folderScroll[key] ?? 0 })));
+  });
+
+  async function skipFolder(path: string) {
+    status = await api.librarySkipFolder(path);
+    // Out of a folder now gone from the list.
+    if (folder && isInside(folder, path)) folder = parentOf(path);
+  }
 
   function groupBy(key: (a: Album) => string | null) {
     const m = new Map<string, Album[]>();
@@ -220,11 +315,40 @@
   /** What the counter says: the list as it is shown, so a filter or a search is seen to work
    *  (playlists are not the library's own list: there it stays the library's size). */
   let shownCount = $derived(
-    view === "tracks" ? tn("lib.nTracks", visibleTracks.length) : view === "playlists" ? tn("lib.nAlbums", status?.albums ?? 0) : tn("lib.nAlbums", shelf.length),
+    view === "tracks"
+      ? tn("lib.nTracks", visibleTracks.length)
+      : view === "folders"
+        ? folderCount()
+        : view === "playlists"
+          ? tn("lib.nAlbums", status?.albums ?? 0)
+          : tn("lib.nAlbums", shelf.length),
   );
+  /** The folders of the level shown; in a folder of files only, its tracks. A search's finds:
+   *  the tracks found, or the folders when only folders were. */
+  function folderCount(): string {
+    if (!folderTree) return "";
+    if (folderFound) return folderFound.tracks.length || !folderFound.folders.length ? tn("lib.nTracks", folderFound.tracks.length) : tn("lib.nFolders", folderFound.folders.length);
+    if (!folderNode) return tn("lib.nFolders", folderTree.roots.length);
+    return folderNode.folders.length ? tn("lib.nFolders", folderNode.folders.length) : tn("lib.nTracks", folderNode.tracks.length);
+  }
 
   let currentAlbumId = $derived(tracks.find((t) => t.path === currentPath)?.albumId ?? null);
   let albumTracks = $derived(openAlbum ? openAlbum.tracks.map((i) => tracks[i]).filter(Boolean) : []);
+  /** The folder all of the open album's files are in (a library folder itself too): "Show in Folders". */
+  const albumPlace = $derived(albumTracks.length ? commonFolder(albumTracks.map((tr) => tr.path)) : null);
+  function showInFolders() {
+    const place = albumPlace;
+    if (!place) return;
+    query = "";
+    // The folder in sight: no filter that would leave none of its tracks.
+    if (!albumTracks.some((tr) => (!hiResOnly || tr.hiRes) && (!favOnly || marks.fav(tr.path)))) {
+      hiResOnly = false;
+      favOnly = false;
+    }
+    view = "folders";
+    folder = place;
+    openAlbum = null;
+  }
 
   // ---- quality check --------------------------------------------------------------------------
   let quality = $state<Record<string, QualityReport>>({});
@@ -392,7 +516,7 @@
   let showRip = $derived(!!ripText && !ripping);
   let showQuality = $derived(albumQuality.length > 0 && !checking);
   /** Anything for the strip under the album's head. */
-  let fileFacts = $derived(ripAsking || !!ripError || !!qualityError || showRip || showQuality || !!openDynamics || !!albumFolder);
+  let fileFacts = $derived(ripAsking || !!ripError || !!qualityError || showRip || showQuality || !!openDynamics || !!albumFolder || !!albumPlace);
   /** Tracks the database's rips disagree with. */
   const ripMiss = (i: number) => rip?.kind === "checked" && rip.status === "partly" && rip.tracks[i] === false;
 
@@ -410,6 +534,7 @@
       // (Albums may have regrouped: their figures are worked out again.)
       dynamicsRev = null;
       [albums, tracks] = await Promise.all([api.libraryAlbums(), api.libraryTracks()]);
+      tracksLoaded = true;
       // The queue names tracks by their files; a CUE track's file is its whole album.
       remember(tracks.filter((t) => t.path.includes("#cue:")));
       if (openAlbum) {
@@ -469,10 +594,17 @@
   let applied = 0;
   $effect(() => {
     const g = goto;
-    // Wait until the library has loaded (it may have only just been mounted).
-    if (!g || g.n === applied || !status || (status.folders.length > 0 && tracks.length === 0)) return;
+    if (!g || g.n === applied) return;
+    // The track list or a playlist needs nothing of the library's tracks (a playlist may hold
+    // streams only); the rest waits until the library has loaded (it may have only just been
+    // mounted).
+    const now = g.kind === "tracks" || g.kind === "playlist";
+    if (!now && (!status || (status.folders.length > 0 && tracks.length === 0))) return;
     applied = g.n;
-    untrack(() => show(g));
+    untrack(() => {
+      show(g);
+      ongoto?.(g.n);
+    });
   });
 
   const same = (a: string | null | undefined, b: string | null | undefined) =>
@@ -498,6 +630,8 @@
     homeSeen = home;
     untrack(() => {
       if (openAlbum) leaveAlbum();
+      // (The Folders section: back where it starts.)
+      else if (view === "folders" && folderTree && folderNode !== folderTree.start) openFolder(null);
       else body?.scrollTo({ top: 0, behavior: "smooth" });
     });
   });
@@ -508,17 +642,38 @@
   });
 
   function show(g: LibraryGoto) {
+    // Where the queue was started: the track list, a playlist.
+    if (g.kind === "tracks") {
+      openAlbum = null;
+      view = "tracks";
+      return;
+    }
+    if (g.kind === "playlist") {
+      openAlbum = null;
+      view = "playlists";
+      if (g.playlist) playlistGoto = { id: g.playlist, n: ++playlistAsks };
+      return;
+    }
     query = "";
     // The playing file's own library entry knows its album; a file played from outside the
     // library falls back to matching by name.
     const t = tracks.find((x) => x.path === g.path);
+    // The folder its file is in, in the Folders section (not in the library: its album, if any).
+    if (g.kind === "folder" && t) {
+      if (!t.hiRes) hiResOnly = false;
+      if (!marks.fav(t.path)) favOnly = false;
+      openAlbum = null;
+      view = "folders";
+      folder = parentOf(filePath(t.path));
+      return;
+    }
     const album =
       (t && albums.find((a) => a.id === t.albumId)) ??
       albums.find((a) => same(a.title, g.album) && (!g.artist || same(a.artist, g.artist))) ??
       null;
     if (album && !album.hiRes) hiResOnly = false;
     if (album && !favAlbum(album)) favOnly = false;
-    if (g.kind === "album") {
+    if (g.kind === "album" || g.kind === "folder") {
       if (album) {
         openAlbum = album;
       } else if (g.album) {
@@ -573,19 +728,21 @@
   }
 
   function playAlbum(a: Album, start = 0) {
-    onplay(a.tracks.map((i) => tracks[i].path), start);
+    onplay(a.tracks.map((i) => tracks[i].path), start, { kind: "album", value: a.id });
   }
 
   function onWindowClick(e: MouseEvent) {
     if (foldersOpen && foldersRoot && !e.composedPath().includes(foldersRoot)) foldersOpen = false;
   }
 
-  const VIEWS: View[] = ["albums", "artists", "tracks", "genres", "playlists"];
+  const VIEWS: View[] = ["albums", "artists", "tracks", "genres", "folders", "playlists"];
   // (With "Favourites" on and nothing marked yet, say where the heart is.)
-  const nothing = $derived(q ? t("lib.nothingFor", { q: query.trim() }) : favOnly ? t(view === "tracks" ? "fav.noTracks" : "fav.noAlbums") : t("lib.nothing"));
+  const nothing = $derived(
+    q ? t("lib.nothingFor", { q: query.trim() }) : favOnly ? t(view === "tracks" || view === "folders" ? "fav.noTracks" : "fav.noAlbums") : t("lib.nothing"),
+  );
 </script>
 
-<svelte:window onclick={onWindowClick} />
+<svelte:window onclick={onWindowClick} onkeydown={onKey} />
 
 <section class="library" aria-label={t("lib.label")}>
   <!-- An open album has its own Back button; the tabs, search and filters belong to the lists. -->
@@ -597,9 +754,9 @@
       {/each}
     </div>
 
-    <input class="search" type="search" placeholder={t("lib.search")} bind:value={query} aria-label={t("lib.searchLabel")} />
+    <input class="search" type="search" placeholder={t(view === "folders" ? "lib.searchFolders" : "lib.search")} bind:value={query} aria-label={t("lib.searchLabel")} />
 
-    {#if view !== "tracks" && view !== "playlists"}
+    {#if view !== "tracks" && view !== "playlists" && view !== "folders"}
       <label class="sort">
         <select bind:value={albumSort} aria-label={t("lib.sortLabel")}>
           {#each ["artist", "title", "year", "added"] as k (k)}
@@ -611,7 +768,7 @@
 
     {#if view === "tracks"}
       <!-- everything listed: the whole library, or what the search and the filter leave of it -->
-      <button class="shuffle-all" onclick={() => onshuffle(shownTracks.map((t) => t.path))} disabled={!visibleTracks.length}>{t("common.shuffle")}</button>
+      <button class="shuffle-all" onclick={() => onshuffle(shownTracks.map((t) => t.path), { kind: "tracks", value: "" })} disabled={!visibleTracks.length}>{t("common.shuffle")}</button>
     {/if}
 
     {#if view !== "playlists"}
@@ -650,9 +807,9 @@
   </div>
   {/if}
 
-  <div class="body" bind:this={body}>
+  <div class="body" bind:this={body} onscroll={onBodyScroll}>
     {#if view === "playlists" && !openAlbum}
-      <Playlists {tracks} {currentPath} {query} {streaming} {onplay} {onshuffle} {onenqueue} />
+      <Playlists {tracks} {currentPath} {query} {streaming} open={playlistGoto} onopened={() => (playlistGoto = null)} {onplay} {onshuffle} {onenqueue} />
     {:else if isAndroid && status && status.tracks === 0 && !status.scanning}
       <div class="empty">
         <p class="empty-title">{t("lib.empty")}</p>
@@ -719,7 +876,7 @@
           </div>
           <div class="album-actions">
             <button class="primary" onclick={() => playAlbum(openAlbum!)}>{t("common.play")}</button>
-            <button class="ghost" onclick={() => onshuffle(openAlbum!.tracks.map((i) => tracks[i].path))}>{t("common.shuffle")}</button>
+            <button class="ghost" onclick={() => onshuffle(openAlbum!.tracks.map((i) => tracks[i].path), { kind: "album", value: openAlbum!.id })}>{t("common.shuffle")}</button>
             <button class="ghost" onclick={() => onenqueue(openAlbum!.tracks.map((i) => tracks[i].path))}>{t("lib.enqueue")}</button>
             <AddToPlaylist entries={() => albumTracks.map(entryFromTrack)} />
             {#if !isIOS && !isAndroid}
@@ -783,8 +940,15 @@
                   </span>
                 {:else}
                   <span class="folder-path" title={albumFolder}>{folderLabel(albumFolder)}</span>
+                  <button class="quiet-link" onclick={showInFolders}>{t("lib.showInFolders")}</button>
                   <button class="quiet-link" onclick={() => (hiding = true)}>{t("lib.hideFolder")}</button>
                 {/if}
+              </p>
+            {:else if albumPlace}
+              <!-- (A library folder itself: it is removed in the folders panel, not skipped.) -->
+              <p class="facts folder">
+                <span class="folder-path" title={albumPlace}>{folderLabel(albumPlace)}</span>
+                <button class="quiet-link" onclick={showInFolders}>{t("lib.showInFolders")}</button>
               </p>
             {/if}
             {#if sheetFolder}
@@ -841,18 +1005,38 @@
         <TrackTable
           tracks={visibleTracks}
           {currentPath}
-          columns={anyDynamics ? ["number", "title", "artist", "album", "year", "duration", "dr", "format"] : undefined}
+          columns={anyDynamics ? ["title", "artist", "album", "year", "duration", "dr", "format"] : ["title", "artist", "album", "year", "duration", "format"]}
+          cover={trackCover}
           {dynamics}
           bind:sortKey={trackSort}
           bind:sortAsc={trackAsc}
           bind:shown={shownTracks}
-          onplay={(list, i) => onplay(list.map((t) => t.path), i)}
+          onplay={(list, i) => onplay(list.map((t) => t.path), i, { kind: "tracks", value: "" })}
           swipeLeft={(tr) => playlistSwipe(() => entryFromTrack(tr))}
         >
           {#snippet actions(tr)}<AddToPlaylist compact entries={() => [entryFromTrack(tr)]} />{/snippet}
         </TrackTable>
       {:else}
         <p class="none">{nothing}</p>
+      {/if}
+    {:else if view === "folders"}
+      {#if folderTree}
+        <FolderBrowser
+          tree={folderTree}
+          node={folderNode}
+          found={folderFound}
+          query={q}
+          {currentPath}
+          {playing}
+          {albums}
+          {nothing}
+          onopen={openFolder}
+          {onplay}
+          {onshuffle}
+          {onenqueue}
+          onalbum={enterAlbum}
+          onskip={skipFolder}
+        />
       {/if}
     {:else}
       <div class="browse" class:split={view === "artists" || view === "genres"}>

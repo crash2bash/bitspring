@@ -71,6 +71,16 @@ public final class PlayerStore {
     public private(set) var shuffle: Bool
     public private(set) var repeatMode: String
 
+    /// Where in the library the queue was started (nil: elsewhere: a file opened, the phone
+    /// remote, streaming), kept across starts under `playedFrom` as Android keeps it: where a tap
+    /// on the playing track's cover leads (``coverPlace(_:trackPath:)``).
+    public private(set) var playedFrom: PlayedFrom? {
+        didSet {
+            guard playedFrom != oldValue else { return }
+            settings.put("playedFrom", playedFrom?.encoded ?? "")
+        }
+    }
+
     public var canNext: Bool { index < queue.count - 1 || (repeatMode == "all" && !queue.isEmpty) }
 
     /// What to call queue entries whose file names don't say it (labels.svelte.ts): CUE tracks,
@@ -222,8 +232,13 @@ public final class PlayerStore {
     /// sandbox), kept with the place for the queue's entries in it.
     @ObservationIgnored public let access: FileAccess
 
-    public init(api: PlayerApi, settings: UiSettings, platform: Platform = .current, resume: ResumeStore? = nil, access: FileAccess? = nil) {
+    /// This run's home folder: on the iPhone, where what was kept with an earlier one's paths is
+    /// found again after an update gave the app's folder another id (tests give their own).
+    @ObservationIgnored public let home: String
+
+    public init(api: PlayerApi, settings: UiSettings, platform: Platform = .current, resume: ResumeStore? = nil, access: FileAccess? = nil, home: String = NSHomeDirectory()) {
         self.api = api
+        self.home = home
         self.settings = settings
         self.platform = platform
         self.resume = resume
@@ -231,6 +246,11 @@ public final class PlayerStore {
         self.marks = MarksStore(api: api)
         shuffle = settings.bool("shuffle", false)
         repeatMode = settings.choice("repeat", repeatModes, "off")
+        // (A folder kept by an earlier version of the app, its folder since moved: followed there.)
+        let from = PlayedFrom.decode(settings.string("playedFrom", ""))
+        let moved = from?.relocated(home: home) { FileManager.default.fileExists(atPath: $0) }
+        if moved != from, let moved { settings.put("playedFrom", moved.encoded) }
+        playedFrom = moved
         let device = settings.string("device", "")
         let exclusive = settings.bool("exclusive", true)
         let dopDevices = settings.stringList("dopDevices")
@@ -358,6 +378,8 @@ public final class PlayerStore {
     private func setQueue(_ next: QueueState) {
         guard next != q else { return }
         q = next
+        // (An empty queue was started nowhere: what is added next leads to its own album.)
+        if q.paths.isEmpty { playedFrom = nil }
         mirrorQueue()
         // (Music handed over that left the queue: its access is let go.)
         access.settle(q.paths)
@@ -603,9 +625,10 @@ public final class PlayerStore {
             keepIfChanged()
         }
         guard let resume else { return }
+        let home = home
         let saved = await Task.detached(priority: .userInitiated) {
             // (On the iPhone the app's folder may have moved with an update: its files are found there.)
-            resume.load()?.relocated(home: NSHomeDirectory()) { FileManager.default.fileExists(atPath: $0) }
+            resume.load()?.relocated(home: home) { FileManager.default.fileExists(atPath: $0) }
         }.value
         let core = try? await api.status()
         let untouched = q.paths.isEmpty && now == nil && !loading && !testing
@@ -862,10 +885,12 @@ public final class PlayerStore {
     }
 
     /// Replace the queue with `paths` and play from `start` (library "Play"). With shuffle on,
-    /// the rest follows in a random order.
+    /// the rest follows in a random order. `from`: where in the library it was started (nil:
+    /// elsewhere).
     @discardableResult
-    public func playPaths(_ paths: [String], start: Int) -> Task<Void, Never> {
-        Task { await playPathsNow(paths, start: start) }
+    public func playPaths(_ paths: [String], start: Int, from: PlayedFrom? = nil) -> Task<Void, Never> {
+        playedFrom = from
+        return Task { await playPathsNow(paths, start: start) }
     }
 
     private func playPathsNow(_ paths: [String], start: Int) async {
@@ -883,8 +908,9 @@ public final class PlayerStore {
     /// Replace the queue with `paths` in a random order and play it (library "Shuffle"):
     /// shuffle switches on.
     @discardableResult
-    public func playShuffled(_ paths: [String]) -> Task<Void, Never> {
-        Task { await playShuffledNow(paths) }
+    public func playShuffled(_ paths: [String], from: PlayedFrom? = nil) -> Task<Void, Never> {
+        if !paths.isEmpty { playedFrom = from }
+        return Task { await playShuffledNow(paths) }
     }
 
     private func playShuffledNow(_ paths: [String]) async {
@@ -906,6 +932,9 @@ public final class PlayerStore {
 
     private func enqueueNow(_ paths: [String]) async {
         let first = q.paths.count
+        // A fresh queue (nothing left of the one before, or none since the start): started from
+        // nowhere in the library. Added to a queue still there, where it was started stays.
+        if q.paths.isEmpty { playedFrom = nil }
         setQueue(q.appending(paths))
         // (Waiting to resume, a track is there, paused: what is added waits behind it.)
         if waiting == nil && (!status.active || status.finished) { await playIndexNow(first) }
@@ -942,6 +971,8 @@ public final class PlayerStore {
         // Tracks of an album ripped to one file get their names from its CUE sheet.
         remember(labels: Dictionary(expanded.compactMap { f in f.title.map { (f.path, $0) } }) { _, new in new })
         let files = expanded.map(\.path)
+        // (Opened from outside the library: the cover leads to the album.)
+        if play { playedFrom = nil }
         if play && paused {
             // (Loaded and held at its start: nothing is heard.)
             setQueue(q.replacing(with: files))
@@ -1000,6 +1031,7 @@ public final class PlayerStore {
     public func clearQueue() {
         // (The place kept goes with the queue: that is what the listener means.)
         setWaiting(nil)
+        playedFrom = nil
         ended = false
         quietly { try await $0.stop() }
         var empty = q.replacing(with: [])
@@ -1584,7 +1616,11 @@ public final class PlayerStore {
         case "repeat": pickRepeat(c.mode ?? nextRepeat(repeatMode))
         case "seek": if let secs = c.secs { await seekNow(secs) }
         case "jump": if let i = c.index { await playIndexNow(i) }
-        case "play": if let paths = c.paths { await playPathsNow(paths, start: c.index ?? 0) }
+        case "play":
+            if let paths = c.paths {
+                playedFrom = nil
+                await playPathsNow(paths, start: c.index ?? 0)
+            }
         case "enqueue": if let paths = c.paths { await enqueueNow(paths) }
         default: break
         }
