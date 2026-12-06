@@ -494,13 +494,18 @@ public sealed partial class PlaylistStore : ObservableObject
             return Task.CompletedTask;
         }
         var (ok, start) = PlaylistEdits.PlayableFrom(d.Entries, from);
-        return ok.Count == 0 ? Task.CompletedTask : player.PlayPathsAsync(Hand(ok), start);
+        // (The cover leads back to the playlist's page.)
+        return ok.Count == 0 ? Task.CompletedTask : player.PlayPathsAsync(Hand(ok), start, new PlayedFrom(PlayedFromKind.Playlist, d.Id));
     }
 
     public Task ShuffleAsync()
     {
-        var ok = Detail is { } d ? PlaylistEdits.PlayableFrom(d.Entries).Entries : [];
-        return ok.Count == 0 ? Task.CompletedTask : player.PlayShuffledAsync(Hand(ok));
+        if (Detail is not { } d)
+        {
+            return Task.CompletedTask;
+        }
+        var ok = PlaylistEdits.PlayableFrom(d.Entries).Entries;
+        return ok.Count == 0 ? Task.CompletedTask : player.PlayShuffledAsync(Hand(ok), new PlayedFrom(PlayedFromKind.Playlist, d.Id));
     }
 
     public Task EnqueueAsync()

@@ -42,6 +42,15 @@ public static class LibraryUi
 
     public static Visibility WhenText(string? text) => Ui.ShownIf(text);
 
+    /// <summary>The search's words: "Search in folders" in Folders (it looks below the folder open), else "Search".</summary>
+    public static string SearchHint(Strings s, LibView view) => s.T(view == LibView.Folders ? "lib.searchFolders" : "lib.search");
+
+    /// <summary>The mark on the current track's cover in a row: the play sign while it plays, the pause sign while it waits.</summary>
+    public static string CoverMark(bool paused) => paused ? Ui.PauseGlyph : Ui.PlayGlyph;
+
+    /// <summary>The Folders section's files have an Album column while a search finds them anywhere below.</summary>
+    public static GridLength AlbumColumn(bool shown) => shown ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
+
     /// <summary>Something is there (a folder shown: its Play all and Shuffle).</summary>
     public static bool Has(object? thing) => thing is not null;
 

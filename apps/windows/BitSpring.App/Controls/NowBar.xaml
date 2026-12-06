@@ -2,7 +2,8 @@
 <!--
   What plays, in reach from the Library and the Equalizer (design/mock/win-library.html, .mini):
   72 high at the foot of the content layer, a thin line along its top that fills as the track
-  goes, the cover with the title and artist (each a way into the library), the previous, play and
+  goes, the cover with the title and artist (each a way into the library: the cover back to where
+  the queue was started, its menu to the album, artist or folder), the previous, play and
   next keys in the middle, and the signal's words and the queue's key at the end.
 -->
 <UserControl
@@ -48,16 +49,18 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
+            <!-- The cover: back to where the queue was started; its menu (a right-click) offers its album, artist and folder. -->
             <Button
+                x:Name="CoverKey"
                 Width="44"
                 Height="44"
                 Padding="0"
-                AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'lib.openAlbum'), Mode=OneWay}"
+                AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'np.openSource'), Mode=OneWay}"
                 Background="Transparent"
                 BorderThickness="0"
                 Click="OnCoverClick"
                 CornerRadius="4"
-                ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'lib.openAlbum'), Mode=OneWay}">
+                ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'np.openSource'), Mode=OneWay}">
                 <Grid
                     Width="44"
                     Height="44"

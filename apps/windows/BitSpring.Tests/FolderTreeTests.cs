@@ -115,6 +115,52 @@ public sealed class FolderTreeTests
     }
 
     [Fact]
+    public void PlayAllGoesThroughTheSubfoldersInTheOrderShown()
+    {
+        var tree = FolderTree.Build(
+            [Track(@"D:\Music\Spirit\2. Bonus CD\01.flac"), Track(@"D:\Music\Spirit\1. Main CD\01.flac"), Track(@"D:\Music\Spirit\liner.flac")],
+            [@"D:\Music"], TextOrder.English, _ => false);
+        var spirit = tree.Find(@"D:\Music\Spirit")!;
+        Assert.Equal(["1. Main CD", "2. Bonus CD"], spirit.Folders.Select(f => f.Name));
+        // The folders first, then the files right in the folder.
+        Assert.Equal([@"D:\Music\Spirit\1. Main CD\01.flac", @"D:\Music\Spirit\2. Bonus CD\01.flac", @"D:\Music\Spirit\liner.flac"], spirit.AllTracks().Select(t => t.Path));
+        Assert.Equal(3, tree.Start!.TrackCount);
+    }
+
+    [Fact]
+    public void TheResolutionShownIsOneTracksNotAMixOfTwo()
+    {
+        var tree = FolderTree.Build(
+            [Track(@"D:\Music\Mixed\a.flac", rate: 48000, bits: 24), Track(@"D:\Music\Mixed\b.flac", rate: 96000, bits: 16), Track(@"D:\Music\Mixed\Sub\c.dsf", rate: 2822400, bits: 1, format: "DSF")],
+            [@"D:\Music"], TextOrder.English, _ => false);
+        var mixed = tree.Find(@"D:\Music\Mixed")!;
+        Assert.Equal((24, 48000), (mixed.MaxBits, mixed.MaxRate));
+        // DSD alone shows as DSD.
+        Assert.Equal((1, 2822400), (tree.Find(@"D:\Music\Mixed\Sub")!.MaxBits, tree.Find(@"D:\Music\Mixed\Sub")!.MaxRate));
+    }
+
+    [Fact]
+    public void TheCoverIsTheFirstAlbumWithOneItsOwnFilesFirst()
+    {
+        var tree = FolderTree.Build(
+            [Track(@"D:\Music\Artist\One\1.flac", "one"), Track(@"D:\Music\Artist\Two\1.flac", "two"), Track(@"D:\Music\Artist\x.flac", "own")],
+            [@"D:\Music"], TextOrder.English, id => id is "two" or "own");
+        Assert.Equal("own", tree.Find(@"D:\Music\Artist")!.CoverAlbum);
+        Assert.Null(tree.Find(@"D:\Music\Artist\One")!.CoverAlbum);
+        // The row shows a cover for a folder of files only; a folder of folders shows the folder sign.
+        Assert.Equal("own", new FolderItem(tree.Find(@"D:\Music\Artist")!, "Artist", "").CoverAlbum);
+        Assert.Null(new FolderItem(tree.Start!, "Music", "").CoverAlbum);
+    }
+
+    [Fact]
+    public void ATrackOutsideTheLibraryFoldersHasItsOwnTop()
+    {
+        var tree = FolderTree.Build([Track(@"D:\Music\A\1.flac"), Track(@"F:\Elsewhere\x.dsf", rate: 2822400, bits: 1, format: "DSF")], [@"D:\Music"], TextOrder.English, _ => false);
+        Assert.Equal(2, tree.Roots.Count);
+        Assert.Equal(@"F:\Elsewhere", tree.FolderOf(@"F:\Elsewhere\x.dsf")?.Path);
+    }
+
+    [Fact]
     public void TheLibraryInWords()
     {
         var s = Texts.English;

@@ -140,6 +140,7 @@ public sealed partial class PlayerStore : ObservableObject
         lastDopDevice = Selected;
         launchDevice = Selected;
         eqHintDismissed = [.. settings.StringList("eqHintDismissed")];
+        PlayedFrom = PlayedFrom.Decode(settings.String("playedFrom", ""));
         Strings = strings;
         ready = true;
         Refresh();
@@ -197,6 +198,22 @@ public sealed partial class PlayerStore : ObservableObject
     /// <summary>The EQ state (which preset plays where), once read.</summary>
     [ObservableProperty]
     public partial EqState? EqState { get; private set; }
+
+    /// <summary>
+    /// Where in the library the queue was started (null: elsewhere: a file opened, the phone
+    /// remote, streaming), kept from launch to launch under <c>playedFrom</c> as Android and the
+    /// Apple app keep it: where a click on the playing track's cover leads (<see cref="CoverPlace.Of"/>).
+    /// </summary>
+    [ObservableProperty]
+    public partial PlayedFrom? PlayedFrom { get; private set; }
+
+    partial void OnPlayedFromChanged(PlayedFrom? value)
+    {
+        if (ready)
+        {
+            settings.Put("playedFrom", value?.Encoded ?? "");
+        }
+    }
 
     /// <summary>The playing track has lyrics of its own (an .lrc file beside it, or its tags).</summary>
     [ObservableProperty]
@@ -951,9 +968,14 @@ public sealed partial class PlayerStore : ObservableObject
     [RelayCommand(AllowConcurrentExecutions = true)]
     public Task PlayIndexAsync(int index) => PlayIndexNowAsync(index);
 
-    /// <summary>Replaces the queue with <paramref name="paths"/> and plays from <paramref name="start"/>. With shuffle on, the rest follows in a random order.</summary>
-    public async Task PlayPathsAsync(IReadOnlyList<string> paths, int start)
+    /// <summary>
+    /// Replaces the queue with <paramref name="paths"/> and plays from <paramref name="start"/>.
+    /// With shuffle on, the rest follows in a random order. <paramref name="source"/>: where in
+    /// the library it was started (null: elsewhere).
+    /// </summary>
+    public async Task PlayPathsAsync(IReadOnlyList<string> paths, int start, PlayedFrom? source = null)
     {
+        PlayedFrom = source;
         int from = start;
         SetQueue(q.Replacing(paths));
         if (Shuffle)
@@ -969,6 +991,12 @@ public sealed partial class PlayerStore : ObservableObject
     public async Task EnqueueAsync(IReadOnlyList<string> paths)
     {
         int first = q.Paths.Count;
+        // A fresh queue (nothing left of the one before, or none since the start): started from
+        // nowhere in the library. Added to a queue still there, where it was started stays.
+        if (first == 0)
+        {
+            PlayedFrom = null;
+        }
         SetQueue(q.Appending(paths));
         if (waiting is null && (!Status.Active || Status.Finished))
         {
@@ -980,13 +1008,15 @@ public sealed partial class PlayerStore : ObservableObject
     /// Plays <paramref name="paths"/> in a random order (the library's Shuffle): shuffle goes on
     /// and stays on, the queue becomes them, shuffled whole, and the first plays. The core hears
     /// of shuffle first: volume levelling treats a shuffled queue track by track.
+    /// <paramref name="source"/>: where in the library it was started (null: elsewhere).
     /// </summary>
-    public async Task PlayShuffledAsync(IReadOnlyList<string> paths)
+    public async Task PlayShuffledAsync(IReadOnlyList<string> paths, PlayedFrom? source = null)
     {
         if (paths.Count == 0)
         {
             return;
         }
+        PlayedFrom = source;
         if (!Shuffle)
         {
             Shuffle = true;
@@ -1059,6 +1089,10 @@ public sealed partial class PlayerStore : ObservableObject
             return;
         }
         int first = q.Paths.Count;
+        if (first == 0)
+        {
+            PlayedFrom = null;
+        }
         SetQueue(q.Appending(added));
         if (waiting is null && Now is null)
         {
@@ -1639,6 +1673,11 @@ public sealed partial class PlayerStore : ObservableObject
         }
         q = next;
         queueVersion++;
+        // (An empty queue was started nowhere: what is added next leads to its own album.)
+        if (q.Paths.Count == 0)
+        {
+            PlayedFrom = null;
+        }
         Queue = q.Paths;
         Index = q.Index;
         MirrorQueue();

@@ -59,27 +59,45 @@
                         RadiusX="8"
                         RadiusY="8" />
                 </Grid>
-                <Border
-                    x:Name="CoverFrame"
+                <!--
+                    A click (or Enter) leads back to where the queue was started; its menu (a right-click,
+                    Shift+F10 or the menu key) offers the album, the artist and the folder.
+                -->
+                <Button
+                    x:Name="CoverKey"
+                    Padding="0"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    VerticalContentAlignment="Stretch"
+                    AutomationProperties.HelpText="{x:Bind local:Ui.T(Store.Strings, 'np.openSource'), Mode=OneWay}"
                     AutomationProperties.Name="{x:Bind Store.CoverLabel, Mode=OneWay}"
-                    Background="{StaticResource EmptyCoverBrush}"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Click="OnCoverClick"
                     CornerRadius="8"
+                    ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'np.openSource'), Mode=OneWay}"
                     Visibility="{x:Bind local:MoreUi.Unless(Lyrics.Showing), Mode=OneWay}">
-                    <Grid>
-                        <FontIcon
-                            x:Name="EmptyCoverGlyph"
-                            FontSize="56"
-                            Foreground="{StaticResource MistDimBrush}"
-                            Glyph="&#xE8D6;"
-                            Opacity="0.55"
-                            Style="{StaticResource GlyphIcon}" />
-                        <Image x:Name="CoverImage" Opacity="0" Stretch="UniformToFill">
-                            <Image.OpacityTransition>
-                                <ScalarTransition Duration="0:0:0.25" />
-                            </Image.OpacityTransition>
-                        </Image>
-                    </Grid>
-                </Border>
+                    <Border
+                        x:Name="CoverFrame"
+                        Background="{StaticResource EmptyCoverBrush}"
+                        CornerRadius="8">
+                        <Grid>
+                            <FontIcon
+                                x:Name="EmptyCoverGlyph"
+                                FontSize="56"
+                                Foreground="{StaticResource MistDimBrush}"
+                                Glyph="&#xE8D6;"
+                                Opacity="0.55"
+                                Style="{StaticResource GlyphIcon}" />
+                            <Image x:Name="CoverImage" Opacity="0" Stretch="UniformToFill">
+                                <Image.OpacityTransition>
+                                    <ScalarTransition Duration="0:0:0.25" />
+                                </Image.OpacityTransition>
+                            </Image>
+                        </Grid>
+                    </Border>
+                </Button>
                 <!-- Its hairline edge, over the picture. -->
                 <Border
                     BorderBrush="{StaticResource CoverEdgeBrush}"

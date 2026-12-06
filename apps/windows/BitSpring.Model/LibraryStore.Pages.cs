@@ -2,8 +2,11 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BitSpring.Model;
 
-/// <summary>A folder of the Folders section as shown: the folder (null: the list of library folders), what is in it, the way down to it.</summary>
-public sealed record FolderView(FolderNode? Node, IReadOnlyList<FolderItem> Rows, IReadOnlyList<TrackItem> Tracks, IReadOnlyList<FolderNode> Chain);
+/// <summary>
+/// A folder of the Folders section as shown: the folder (null: the list of library folders), what
+/// is in it (or what a search below it found: <paramref name="Searching"/>), the way down to it.
+/// </summary>
+public sealed record FolderView(FolderNode? Node, IReadOnlyList<FolderItem> Rows, IReadOnlyList<TrackItem> Tracks, IReadOnlyList<FolderNode> Chain, bool Searching);
 
 // The album page and the Folders section (Library.svelte's album view; Android's FoldersPage).
 public sealed partial class LibraryStore
@@ -119,9 +122,15 @@ public sealed partial class LibraryStore
 
     // MARK: The Folders section
 
-    /// <summary>The folder walked to (null: where the section starts).</summary>
+    /// <summary>
+    /// The folder walked to (null: where the section starts). Kept between visits and launches
+    /// (<c>lib.folder</c>, as on Android and the Mac): a folder gone meanwhile shows the nearest
+    /// one above it.
+    /// </summary>
     [ObservableProperty]
     public partial string? FolderPath { get; private set; }
+
+    partial void OnFolderPathChanged(string? value) => settings.Put("lib.folder", value ?? "");
 
     /// <summary>The folder shown; null: the list of library folders (several of them).</summary>
     [ObservableProperty]
@@ -139,9 +148,13 @@ public sealed partial class LibraryStore
     [ObservableProperty]
     public partial IReadOnlyList<FolderNode> FolderChain { get; private set; } = [];
 
-    /// <summary>"3 folders, 72 tracks"</summary>
+    /// <summary>The path bar's facts of the folder shown: "3 folders, 14 tracks, 1 h 12 min".</summary>
     [ObservableProperty]
     public partial string FolderFacts { get; private set; } = "";
+
+    /// <summary>A search is looking below the folder shown: its finds come from anywhere below (the files say their album).</summary>
+    [ObservableProperty]
+    public partial bool FolderSearching { get; private set; }
 
     /// <summary>There is a level above (the start has none).</summary>
     [ObservableProperty]
@@ -165,8 +178,53 @@ public sealed partial class LibraryStore
     }
 
     /// <summary>Every track in the folder shown and below, in the order shown (its Play all, its Shuffle).</summary>
-    public IReadOnlyList<TrackItem> FolderAllTracks() =>
-        Folder is { } f ? [.. f.AllTracks().Select(t => trackItems.GetValueOrDefault(t.Path)).OfType<TrackItem>()] : [];
+    public IReadOnlyList<TrackItem> FolderAllTracks() => Folder is { } f ? AllTracksOf(f) : [];
+
+    /// <summary>Every track in <paramref name="folder"/> and below, in the order shown.</summary>
+    public IReadOnlyList<TrackItem> AllTracksOf(FolderNode folder) =>
+        [.. folder.AllTracks().Select(t => trackItems.GetValueOrDefault(t.Path)).OfType<TrackItem>()];
+
+    /// <summary>The album page <paramref name="folder"/>'s "Open the album" opens: its one album, if the library has it.</summary>
+    public AlbumItem? AlbumOf(FolderNode folder) => folder.AlbumId is { } id ? albumItems.GetValueOrDefault(id) : null;
+
+    /// <summary>Everything below a folder, in the order shown, played; the cover leads back to the folder.</summary>
+    public Task PlayFolderAsync(FolderNode folder) =>
+        player.PlayPathsAsync(Hand(AllTracksOf(folder)), 0, new PlayedFrom(PlayedFromKind.Folder, folder.Path));
+
+    public Task ShuffleFolderAsync(FolderNode folder) =>
+        player.PlayShuffledAsync(Hand(AllTracksOf(folder)), new PlayedFrom(PlayedFromKind.Folder, folder.Path));
+
+    public Task EnqueueFolderAsync(FolderNode folder) => player.EnqueueAsync(Hand(AllTracksOf(folder)));
+
+    /// <summary>
+    /// A file of the Folders section played (a double click, Return): the files listed (the open
+    /// folder's, or a search's finds) from that one, the cover leading back to the open folder
+    /// (from a search through every library folder: the track's own).
+    /// </summary>
+    public Task PlayInFolderAsync(IReadOnlyList<TrackItem> list, int start)
+    {
+        if (start < 0 || start >= list.Count)
+        {
+            return Task.CompletedTask;
+        }
+        string? home = Folder?.Path ?? tree.FolderOf(list[start].Path)?.Path;
+        return player.PlayPathsAsync(Hand(list), start, home is not null ? new PlayedFrom(PlayedFromKind.Folder, home) : null);
+    }
+
+    /// <summary>
+    /// "Don't show this folder" (the Folders section's menu): skipped, with everything in it, as
+    /// the music folders dialog skips one; the section steps out of it if it was inside.
+    /// </summary>
+    public async Task SkipFolderAsync(FolderNode folder)
+    {
+        string? parent = folder.Parent?.Path;
+        await FolderCommandAsync(api.LibrarySkipFolderAsync(folder.Path));
+        if (FolderError is null && FolderPath is { } open && FolderPlace.IsInside(open, folder.Path))
+        {
+            FolderPath = parent;
+            Recompute();
+        }
+    }
 
     private static FolderView MakeFolder(Strings s, FolderTree shown, string? path, string term, IReadOnlyDictionary<string, TrackItem> rows)
     {
@@ -186,7 +244,7 @@ public sealed partial class LibraryStore
         // A library folder in the list of them by its whole path (two can share a name); one inside, by its name.
         List<FolderItem> items = [.. folders.Select(f => new FolderItem(f, f.Parent is null && node is null ? f.Path : f.Name, s.FolderFacts(f)))];
         List<TrackItem> files = [.. tracks.Select(t => rows.GetValueOrDefault(t.Path)).OfType<TrackItem>()];
-        return new FolderView(node, items, files, node?.Chain() ?? []);
+        return new FolderView(node, items, files, node?.Chain() ?? [], term.Length > 0);
     }
 
     private void ShowFolder(FolderView? view)
@@ -195,7 +253,8 @@ public sealed partial class LibraryStore
         FolderRows = view?.Rows ?? [];
         FolderTracks = view?.Tracks ?? [];
         FolderChain = view?.Chain ?? [];
-        FolderFacts = view?.Node is { } node ? Strings.FolderFacts(node) : "";
+        FolderFacts = view?.Node is { } node ? Strings.List(Strings.FolderFacts(node), Strings.LongDuration(node.Duration)) : "";
+        FolderSearching = view?.Searching == true;
         CanGoUp = view?.Node is { } n && n != tree.Start && (n.Parent is not null || tree.Roots.Count > 1);
         MarkPlayingFolders();
     }

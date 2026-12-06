@@ -4,8 +4,12 @@ using BitSpring.App.Controls;
 using BitSpring.App.Theme;
 using BitSpring.Model;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Windows.System;
 
 namespace BitSpring.App.Pages;
@@ -49,6 +53,13 @@ public sealed partial class LibraryPage : Page
             e.Handled = true;
         };
         AlbumPage.KeyboardAccelerators.Add(back);
+        // Up a level in Folders: Escape, Alt+Left, Alt+Up (the Mac's Escape, ⌘[ and ⌘↑).
+        foreach (var (key, with) in new[] { (VirtualKey.Escape, VirtualKeyModifiers.None), (VirtualKey.Left, VirtualKeyModifiers.Menu), (VirtualKey.Up, VirtualKeyModifiers.Menu) })
+        {
+            var up = new KeyboardAccelerator { Key = key, Modifiers = with };
+            up.Invoked += OnFolderUpKey;
+            FoldersPane.KeyboardAccelerators.Add(up);
+        }
         Bar.SizeChanged += (_, _) => FitBar();
         Views.SizeChanged += (_, _) => FitBar();
         Loaded += OnLoaded;
@@ -109,6 +120,16 @@ public sealed partial class LibraryPage : Page
         if (options.Open == "folders")
         {
             ShowFolders();
+        }
+        if (options.Open == "playing")
+        {
+            Library.View = LibView.Tracks;
+            _ = ShowPlayingRowAsync();
+        }
+        if (options.OpenFolder is { } folder)
+        {
+            Library.View = LibView.Folders;
+            _ = OpenFolderAsync(folder, options.FolderMenu is not null);
         }
         if (options.OpenPlaylist is { } playlist)
         {
@@ -197,6 +218,41 @@ public sealed partial class LibraryPage : Page
         await ShowQualityAsync(row);
     }
 
+    /// <summary>A folder by its path (--open=folder:…), once the library is there; with folder-menu:, its row's menu in the folder above it.</summary>
+    /// <summary>The Tracks section scrolled to the track playing (--open=playing): its cover's ring in sight.</summary>
+    private async Task ShowPlayingRowAsync()
+    {
+        for (int i = 0; i < 100 && Library.TrackList.FirstOrDefault(t => t.IsCurrent) is null; i++)
+        {
+            await Task.Delay(50);
+        }
+        if (Library.TrackList.FirstOrDefault(t => t.IsCurrent) is { } row)
+        {
+            TrackList.ScrollIntoView(row, ScrollIntoViewAlignment.Leading);
+        }
+    }
+
+    private async Task OpenFolderAsync(string path, bool menu)
+    {
+        for (int i = 0; i < 100 && !Library.Loaded; i++)
+        {
+            await Task.Delay(50);
+        }
+        Library.OpenFolder(menu ? FolderPlace.Parent(path) : path);
+        if (!menu)
+        {
+            return;
+        }
+        await Task.Delay(600);
+        if (Library.FolderRows.FirstOrDefault(f => f.Path == path) is { } row && FolderList.ContainerFromItem(row) is ListViewItem item
+            && item.ContentTemplateRoot is FrameworkElement root && root.ContextFlyout is MenuFlyout flyout)
+        {
+            // (Kept inside the window, where --snapshot-xaml can take its picture.)
+            flyout.ShouldConstrainToRootBounds = true;
+            flyout.ShowAt(root, new FlyoutShowOptions { Position = new Windows.Foundation.Point(root.ActualWidth * 0.48, root.ActualHeight * 0.75) });
+        }
+    }
+
     private async Task OpenPickerAsync()
     {
         for (int i = 0; i < 100 && Library.OpenAlbum is null; i++)
@@ -244,8 +300,11 @@ public sealed partial class LibraryPage : Page
                 ShowFolder();
                 ShowAlbumCrumbs();
                 break;
-            case nameof(LibraryStore.FolderRows) or nameof(LibraryStore.FolderTracks) or nameof(LibraryStore.FolderChain):
-                ShowFolder();
+            case nameof(LibraryStore.FolderRows) or nameof(LibraryStore.FolderTracks) or nameof(LibraryStore.FolderChain) or nameof(LibraryStore.FolderSearching):
+                ShowFolderSoon();
+                break;
+            case nameof(LibraryStore.CanGoUp):
+                FitFolderBar();
                 break;
             case nameof(LibraryStore.AlbumCrumb):
                 ShowAlbumCrumbs();
@@ -356,7 +415,7 @@ public sealed partial class LibraryPage : Page
         }
     }
 
-    private void OnShuffleAll(object sender, RoutedEventArgs e) => _ = Library.ShuffleAsync(Library.TrackList);
+    private void OnShuffleAll(object sender, RoutedEventArgs e) => _ = Library.ShuffleAsync(Library.TrackList, TracksSource);
 
     private void OnCounterClick(object sender, RoutedEventArgs e) => ShowFolders();
 
@@ -510,7 +569,8 @@ public sealed partial class LibraryPage : Page
             {
                 Content = inside,
                 Style = (Style)Resources["HeadButtonStyle"],
-                HorizontalContentAlignment = figure ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                // (The number's head over the covers, centred as the mock's .heads3.)
+                HorizontalContentAlignment = column == TrackSort.Number ? HorizontalAlignment.Center : figure ? HorizontalAlignment.Right : HorizontalAlignment.Left,
                 Tag = column,
                 Margin = new Thickness(-4, 0, -4, 0),
             };
@@ -524,24 +584,61 @@ public sealed partial class LibraryPage : Page
 
     private static TrackItem? RowOf(RoutedEventArgs e) => (e.OriginalSource as FrameworkElement)?.DataContext as TrackItem;
 
-    private void OnTrackDoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => PlayIn(Library.TrackList, RowOf(e));
+    /// <summary>Played from the Tracks section: the cover leads back to it.</summary>
+    private static readonly PlayedFrom TracksSource = new(PlayedFromKind.Tracks);
+
+    private void OnTrackDoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => PlayIn(Library.TrackList, RowOf(e), TracksSource);
 
     private void OnTrackKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Enter && TrackList.SelectedItem is TrackItem row)
         {
-            PlayIn(Library.TrackList, row);
+            PlayIn(Library.TrackList, row, TracksSource);
             e.Handled = true;
         }
     }
 
+    private void OnTrackRowPlay(object sender, RoutedEventArgs e) => PlayIn(Library.TrackList, (sender as FrameworkElement)?.Tag as TrackItem, TracksSource);
+
+    /// <summary>A click on a row's cover plays the list from it.</summary>
+    private void OnRowCoverTapped(object sender, TappedRoutedEventArgs e)
+    {
+        PlayIn(Library.TrackList, (sender as FrameworkElement)?.Tag as TrackItem, TracksSource);
+        e.Handled = true;
+    }
+
+    /// <summary>A double click on the cover: its first click has played already; the list's double tap mustn't play again.</summary>
+    private void OnRowCoverDoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => e.Handled = true;
+
+    private void OnRowPointerEntered(object sender, PointerRoutedEventArgs e) => ShowCoverHover(sender, true);
+
+    private void OnRowPointerExited(object sender, PointerRoutedEventArgs e) => ShowCoverHover(sender, false);
+
+    /// <summary>A row taken for another track starts without the pointer's darkening (it may have left unseen, by the wheel).</summary>
+    private void OnTrackContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.Phase == 0)
+        {
+            ShowCoverHover(args.ItemContainer.ContentTemplateRoot, false);
+        }
+    }
+
+    /// <summary>Under the pointer a row's cover darkens under the play sign (the current one keeps its own mark).</summary>
+    private static void ShowCoverHover(object row, bool on)
+    {
+        if (row is FrameworkElement root && root.FindName("CoverHover") is UIElement hover)
+        {
+            hover.Opacity = on && root.DataContext is TrackItem { IsCurrent: false } ? 1 : 0;
+        }
+    }
+
     /// <summary>A row picked: its list plays, from it.</summary>
-    private void PlayIn(IReadOnlyList<TrackItem> list, TrackItem? row)
+    private void PlayIn(IReadOnlyList<TrackItem> list, TrackItem? row, PlayedFrom? source = null)
     {
         int at = row is null ? -1 : IndexOf(list, row);
         if (at >= 0)
         {
-            _ = Library.PlayFromAsync(list, at);
+            _ = Library.PlayFromAsync(list, at, source);
         }
     }
 
@@ -567,29 +664,159 @@ public sealed partial class LibraryPage : Page
 
     // MARK: Folders
 
-    /// <summary>The path bar (the library folders' list first, where there are several) and the folders and files of the folder shown.</summary>
-    private void ShowFolder()
+    /// <summary>
+    /// Each folder's place in its list, by path ("" the list of library folders): "Up" lands where
+    /// the folder below was. A search's finds keep none: each new search starts at the top.
+    /// </summary>
+    private readonly Dictionary<string, double> folderPlaces = [];
+    private string? folderShown;
+    private string? folderShownPath;
+    private bool folderPending;
+    private bool hidingFolder;
+
+    /// <summary>The store sets the folder's parts one after another: the list is made once they are all in.</summary>
+    private void ShowFolderSoon()
     {
-        var s = Library.Strings;
-        var chain = Library.FolderChain;
-        List<Crumb> crumbs = [];
-        bool several = chain.Count == 0 || chain[0].Parent is null && Library.Folder is not null && !IsOnlyRoot(chain[0]);
-        if (several)
+        if (folderPending)
         {
-            crumbs.Add(new Crumb(s.T("lib.folders"), null));
+            return;
         }
-        crumbs.AddRange(chain.Select((f, i) => new Crumb(i == 0 ? f.Path : f.Name, f.Path)));
-        FolderCrumbs.ItemsSource = crumbs;
-        List<object> entries = [.. Library.FolderRows, .. Library.FolderTracks];
-        FolderList.ItemsSource = entries;
+        folderPending = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            folderPending = false;
+            ShowFolder();
+        });
     }
 
-    /// <summary>The one library folder (the section starts inside it: no list of them above).</summary>
-    private bool IsOnlyRoot(FolderNode node) => Library.Status is { Folders.Count: 1 } && node.Parent is null;
+    /// <summary>
+    /// The path bar (the open folder and the folders above it, each a step back) and the folder's
+    /// list: its folders, then its files under their column heads; the place in the list kept for
+    /// each folder, and taken again when it shows. The keyboard's focus, when it was in the list,
+    /// stays there: on the folder just left after a step up, else on the list.
+    /// </summary>
+    private void ShowFolder()
+    {
+        var chain = Library.FolderChain;
+        // The library folder at the top by its whole path (C:\Users\Alex\Music), the folders inside by their names.
+        FolderCrumbs.ItemsSource = chain.Select((f, i) => new Crumb(i == 0 ? f.Path : f.Name, f.Path)).ToList();
+        List<object> entries = [.. Library.FolderRows];
+        if (Library.FolderTracks.Count > 0)
+        {
+            entries.Add(new FolderHeads(Library.FolderSearching));
+            entries.AddRange(Library.FolderTracks);
+        }
+        string path = Library.Folder?.Path ?? "";
+        // (A search's key has its term: a new term's finds start at the top.)
+        string key = Library.FolderSearching ? path + "\n?" + Library.Query : path;
+        var scroller = ScrollerOf(FolderList);
+        // The place left is kept only for a folder's own list in sight (not a search's, not the
+        // empty list the other sections leave, which would put the library folders' at the top).
+        if (folderShown is not null && folderShown == folderShownPath && scroller is not null
+            && FolderList.Items.Count > 0 && Library.View == LibView.Folders && FoldersPane.Visibility == Visibility.Visible)
+        {
+            folderPlaces[folderShown] = scroller.VerticalOffset;
+        }
+        bool moved = key != folderShown;
+        string? left = folderShownPath;
+        var focus = moved ? FocusInFolderList() : null;
+        folderShown = key;
+        folderShownPath = Library.FolderSearching ? null : path;
+        ((FolderEntryTemplates)Resources["FolderEntryTemplates"]).Searching = Library.FolderSearching;
+        FolderList.ItemsSource = entries;
+        // Back where this folder's list was left (a new list of the same folder: where it is).
+        double place = Library.FolderSearching ? 0 : folderPlaces.GetValueOrDefault(key);
+        if (scroller is not null && (place > 0 || moved))
+        {
+            FolderList.UpdateLayout();
+            scroller.ChangeView(null, place, null, true);
+        }
+        if (focus is { } how)
+        {
+            FocusFolderList(how, UpFrom(left, path));
+        }
+        FitFolderBar();
+    }
+
+    /// <summary>How the keyboard's focus is in the folder list (a row of it), or null: elsewhere.</summary>
+    private FocusState? FocusInFolderList()
+    {
+        if (XamlRoot is null || FocusManager.GetFocusedElement(XamlRoot) is not DependencyObject focused)
+        {
+            return null;
+        }
+        for (var at = focused; at is not null; at = VisualTreeHelper.GetParent(at))
+        {
+            if (at == FolderList)
+            {
+                return focused is Control { FocusState: FocusState.Keyboard } ? FocusState.Keyboard : FocusState.Programmatic;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>After a step up from <paramref name="left"/> to <paramref name="now"/>: the row of the folder left (or of the one holding it), else null.</summary>
+    private FolderItem? UpFrom(string? left, string now)
+    {
+        if (left is not { Length: > 0 } || left == now || (now.Length > 0 && !FolderPlace.IsInside(left, now)))
+        {
+            return null;
+        }
+        return Library.FolderRows.FirstOrDefault(r => r.Path == left || FolderPlace.IsInside(left, r.Path));
+    }
+
+    /// <summary>The focus back in the list just made: on <paramref name="row"/> (in sight), else on the list's first row.</summary>
+    private void FocusFolderList(FocusState how, FolderItem? row)
+    {
+        if (row is not null)
+        {
+            FolderList.SelectedItem = row;
+            if (FolderList.ContainerFromItem(row) is not ListViewItem)
+            {
+                FolderList.ScrollIntoView(row);
+                FolderList.UpdateLayout();
+            }
+            if (FolderList.ContainerFromItem(row) is ListViewItem item && item.Focus(how))
+            {
+                return;
+            }
+        }
+        FolderList.Focus(how);
+    }
+
+    private static ScrollViewer? ScrollerOf(DependencyObject root)
+    {
+        if (root is ScrollViewer found)
+        {
+            return found;
+        }
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            if (ScrollerOf(VisualTreeHelper.GetChild(root, i)) is { } inside)
+            {
+                return inside;
+            }
+        }
+        return null;
+    }
+
+    private void OnFolderBarSizeChanged(object sender, SizeChangedEventArgs e) => FitFolderBar();
+
+    /// <summary>A long path gives way first (the bar ends in "…" steps), then the facts: the keys keep their room.</summary>
+    private void FitFolderBar()
+    {
+        if (FolderBar.ActualWidth < 1)
+        {
+            return;
+        }
+        static double Width(FrameworkElement e) => e.Visibility == Visibility.Visible ? e.ActualWidth + 6 : 0;
+        double keys = Width(FolderUpKey) + Width(FolderPlayAll) + Width(FolderShuffleKey) + Width(FolderMoreKey);
+        FolderCrumbs.MaxWidth = Math.Max(80, FolderBar.ActualWidth - keys - 6);
+    }
 
     private void OnFolderCrumbClicked(BreadcrumbBar sender, BreadcrumbBarItemClickedEventArgs args)
     {
-        if (args.Item is Crumb crumb)
+        if (args.Item is Crumb crumb && crumb.Path != Library.FolderPath)
         {
             Library.OpenFolder(crumb.Path);
         }
@@ -597,21 +824,63 @@ public sealed partial class LibraryPage : Page
 
     private void OnFolderUp(object sender, RoutedEventArgs e) => Library.FolderUp();
 
+    /// <summary>Escape, Alt+Left, Alt+Up: a level up (not while typing in the search, whose Escape is its own).</summary>
+    private void OnFolderUpKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (Library.OpenAlbum is not null || !Library.CanGoUp || XamlRoot is null
+            || (sender.Key == VirtualKey.Escape && FocusManager.GetFocusedElement(XamlRoot) is TextBox))
+        {
+            return;
+        }
+        Library.FolderUp();
+        args.Handled = true;
+    }
+
     private void OnFolderItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is FolderItem folder)
         {
             Library.OpenFolder(folder.Path);
         }
+        else if (e.ClickedItem is TrackItem file)
+        {
+            // (A click picks the file; a double click or Return plays.)
+            FolderList.SelectedItem = file;
+        }
     }
 
-    private void OnFolderDoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => PlayIn(Library.FolderTracks, RowOf(e));
+    /// <summary>
+    /// The column heads take no pointer, no focus and no place among the rows Narrator reads: they
+    /// are no row (a container used again for a row has all of these back). A hairline rule is
+    /// over each folder but the first.
+    /// </summary>
+    private void OnFolderContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        bool heads = args.Item is FolderHeads;
+        var container = args.ItemContainer;
+        container.IsHitTestVisible = !heads;
+        container.IsTabStop = !heads;
+        if (heads)
+        {
+            AutomationProperties.SetAccessibilityView(container, AccessibilityView.Raw);
+        }
+        else
+        {
+            container.ClearValue(AutomationProperties.AccessibilityViewProperty);
+        }
+        if (container.ContentTemplateRoot is FrameworkElement root && root.FindName("FolderRule") is UIElement rule)
+        {
+            rule.Visibility = Ui.Shown(args.ItemIndex > 0);
+        }
+    }
+
+    private void OnFolderDoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => PlayInFolder(RowOf(e));
 
     private void OnFolderKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Enter && FolderList.SelectedItem is TrackItem row)
         {
-            PlayIn(Library.FolderTracks, row);
+            PlayInFolder(row);
             e.Handled = true;
         }
         else if (e.Key == VirtualKey.Back && Library.CanGoUp)
@@ -621,9 +890,121 @@ public sealed partial class LibraryPage : Page
         }
     }
 
-    private void OnFolderPlayAll(object sender, RoutedEventArgs e) => _ = Library.PlayFromAsync(Library.FolderAllTracks(), 0);
+    private void OnFolderFilePlay(object sender, RoutedEventArgs e) => PlayInFolder((sender as FrameworkElement)?.Tag as TrackItem);
 
-    private void OnFolderShuffle(object sender, RoutedEventArgs e) => _ = Library.ShuffleAsync(Library.FolderAllTracks());
+    /// <summary>A file of the folder played: the files listed, from that one.</summary>
+    private void PlayInFolder(TrackItem? row)
+    {
+        int at = row is null ? -1 : IndexOf(Library.FolderTracks, row);
+        if (at >= 0)
+        {
+            _ = Library.PlayInFolderAsync(Library.FolderTracks, at);
+        }
+    }
+
+    private void OnFolderPlayAll(object sender, RoutedEventArgs e)
+    {
+        if (Library.Folder is { } folder)
+        {
+            _ = Library.PlayFolderAsync(folder);
+        }
+    }
+
+    private void OnFolderShuffle(object sender, RoutedEventArgs e)
+    {
+        if (Library.Folder is { } folder)
+        {
+            _ = Library.ShuffleFolderAsync(folder);
+        }
+    }
+
+    /// <summary>The open folder's "…": its actions but Play and Shuffle, which are keys beside it.</summary>
+    private void OnFolderBarMenuOpening(object sender, object e)
+    {
+        if (sender is MenuFlyout menu && Library.Folder is { } folder)
+        {
+            FillFolderMenu(menu, folder, FolderMoreKey, playKeys: false);
+        }
+    }
+
+    /// <summary>A folder row's menu (a right-click), made as it opens.</summary>
+    private void OnFolderMenuOpening(object sender, object e)
+    {
+        if (sender is MenuFlyout { Target: FrameworkElement { DataContext: FolderItem row } at } menu)
+        {
+            FillFolderMenu(menu, row.Node, at, playKeys: true);
+        }
+    }
+
+    /// <summary>
+    /// A folder's actions (the Mac's FolderActions): Play, Shuffle, Add to queue, Add to playlist,
+    /// Open the album (when every track in it is from one), and, for a folder inside a library
+    /// folder, "Don't show this folder".
+    /// </summary>
+    private void FillFolderMenu(MenuFlyout menu, FolderNode folder, FrameworkElement near, bool playKeys)
+    {
+        var s = Library.Strings;
+        menu.Items.Clear();
+        void Add(string key, string glyph, Action act)
+        {
+            var item = new MenuFlyoutItem { Text = s.T(key), Icon = new FontIcon { Glyph = glyph } };
+            item.Click += (_, _) => act();
+            menu.Items.Add(item);
+        }
+        if (playKeys)
+        {
+            Add("common.play", "\uE768", () => _ = Library.PlayFolderAsync(folder));
+            Add("common.shuffle", "\uE8B1", () => _ = Library.ShuffleFolderAsync(folder));
+        }
+        Add("lib.enqueue", "\uE710", () => _ = Library.EnqueueFolderAsync(folder));
+        Add("pl.add", "\uE90B", () =>
+            PlaylistPickerFlyout.Show(near, PlaylistStore.EntriesOf(Library.AllTracksOf(folder)), folder.Name, s.Tn("lib.nTracks", folder.TrackCount), inWindow: session.Options.Snapshot is not null));
+        if (Library.AlbumOf(folder) is { } album)
+        {
+            Add("lib.openAlbum", "\uE93C", () => Library.Open(album));
+        }
+        if (folder.Parent is not null)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            Add("lib.hideFolder", "\uED1A", () => _ = HideFolderAsync(folder));
+        }
+    }
+
+    /// <summary>"Don't show this folder": asked first ("Skip the folder “Live” with everything in it?"), then skipped as the music folders dialog skips one.</summary>
+    private async Task HideFolderAsync(FolderNode folder)
+    {
+        if (hidingFolder || XamlRoot is null)
+        {
+            return;
+        }
+        hidingFolder = true;
+        var s = Library.Strings;
+        var ask = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = s.T("lib.hideFolderAsk", ("name", folder.Name)),
+            PrimaryButtonText = s.T("lib.skip"),
+            CloseButtonText = s.T("pl.cancel"),
+            DefaultButton = ContentDialogButton.Close,
+            FlowDirection = Ui.FlowOf(s),
+            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+        };
+        try
+        {
+            if (await ask.ShowAsync() == ContentDialogResult.Primary)
+            {
+                await Library.SkipFolderAsync(folder);
+            }
+        }
+        catch (Exception)
+        {
+            // (Another dialog was up.)
+        }
+        finally
+        {
+            hidingFolder = false;
+        }
+    }
 
     // MARK: The album page
 
@@ -677,7 +1058,7 @@ public sealed partial class LibraryPage : Page
     {
         if ((sender as FrameworkElement)?.Tag is TrackItem row)
         {
-            var near = (FrameworkElement?)AlbumTrackList.ContainerFromItem(row) ?? (FrameworkElement?)TrackList.ContainerFromItem(row) ?? AlbumAddKey;
+            var near = (FrameworkElement?)AlbumTrackList.ContainerFromItem(row) ?? (FrameworkElement?)TrackList.ContainerFromItem(row) ?? (FrameworkElement?)FolderList.ContainerFromItem(row) ?? AlbumAddKey;
             PlaylistPickerFlyout.Show(near, PlaylistStore.EntriesOf(new[] { row }), row.Title, row.Artist);
         }
     }
@@ -749,14 +1130,29 @@ public sealed partial class LibraryPage : Page
     }
 }
 
-/// <summary>The Folders section's list holds folders and tracks: each its own row.</summary>
+/// <summary>The files' column heads in the Folders section's list, between its folders and its files: <paramref name="WithAlbum"/> while a search finds them.</summary>
+public sealed record FolderHeads(bool WithAlbum);
+
+/// <summary>The Folders section's list holds folders, the files' heads and the files: each its own row (a search's files say their album).</summary>
 public sealed partial class FolderEntryTemplates : DataTemplateSelector
 {
     public DataTemplate? Folder { get; set; }
 
+    public DataTemplate? Heads { get; set; }
+
     public DataTemplate? Track { get; set; }
 
-    protected override DataTemplate? SelectTemplateCore(object item) => item is FolderItem ? Folder : Track;
+    public DataTemplate? Hit { get; set; }
+
+    /// <summary>The list shows a search's finds (set by the page before it hands the list over).</summary>
+    public bool Searching { get; set; }
+
+    protected override DataTemplate? SelectTemplateCore(object item) => item switch
+    {
+        FolderItem => Folder,
+        FolderHeads => Heads,
+        _ => Searching ? Hit : Track,
+    };
 
     protected override DataTemplate? SelectTemplateCore(object item, DependencyObject container) => SelectTemplateCore(item);
 }

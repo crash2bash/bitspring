@@ -208,8 +208,12 @@ public sealed record AlbumGroup(string Name, IReadOnlyList<Album> Albums);
 /// <summary>One disc of an album: its number (null: untagged) and tracks, in play order.</summary>
 public sealed record Disc(int? Number, IReadOnlyList<LibTrack> Tracks);
 
-/// <summary>A request to show the album or artist of what plays (api.ts's <c>LibraryGoto</c>).</summary>
-public sealed record LibraryGoto(bool Artist, string Path, string? ArtistName, string? AlbumTitle);
+/// <summary>A request to show the album, artist or folder of what plays (api.ts's <c>LibraryGoto</c>; the folder: Android's).</summary>
+public sealed record LibraryGoto(bool Artist, string Path, string? ArtistName, string? AlbumTitle)
+{
+    /// <summary>The folder its file is in, in the Folders section (a file the library doesn't know: its album, as without it).</summary>
+    public bool Folder { get; init; }
+}
 
 /// <summary>Where a "go to" leads.</summary>
 public abstract record GotoResult

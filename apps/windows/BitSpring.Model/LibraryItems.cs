@@ -51,6 +51,9 @@ public sealed partial class TrackItem(LibTrack track, string number, string arti
 
     public string AlbumTitle => Track.Album ?? "";
 
+    /// <summary>The album whose cover the Tracks section's row shows ("" for a track without one: the empty cover).</summary>
+    public string AlbumId => Track.AlbumId;
+
     public string Year => Track.Year ?? "";
 
     /// <summary>"FLAC 24/96" (the track list's Format column).</summary>
@@ -72,6 +75,10 @@ public sealed partial class TrackItem(LibTrack track, string number, string arti
     /// <summary>The track on show (playing, paused, or waiting to resume).</summary>
     [ObservableProperty]
     public partial bool IsCurrent { get; internal set; }
+
+    /// <summary>The track on show doesn't play now (paused, waiting): its cover's mark is the pause sign, not the play sign.</summary>
+    [ObservableProperty]
+    public partial bool Paused { get; internal set; }
 
     [ObservableProperty]
     public partial bool IsFavorite { get; internal set; }
@@ -110,6 +117,9 @@ public sealed partial class FolderItem(FolderNode node, string label, string fac
 
     /// <summary>The album whose cover the row shows: a folder of files only (a folder of folders shows the folder sign).</summary>
     public string? CoverAlbum => Node.Tracks.Count > 0 ? Node.CoverAlbum : null;
+
+    /// <summary>A CD image right in it is cut by its CUE sheet: the row says "CUE".</summary>
+    public bool Cue => Node.Cue;
 
     /// <summary>The track on show is in here, or somewhere below.</summary>
     [ObservableProperty]

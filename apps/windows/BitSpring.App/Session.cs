@@ -135,7 +135,8 @@ public sealed class Session
         {
             var folders = CoreFolders.Standard(options.Folders);
             var rust = RustBackend.Start(folders, Version, options.Channel, hwnd);
-            var settings = UiSettings.InFolder(folders.Data);
+            // (A snapshot's start options, --open=folder: and the like, mustn't stay as the user's settings.)
+            var settings = options.Snapshot is null ? UiSettings.InFolder(folders.Data) : UiSettings.ReadFromFolder(folders.Data);
             var api = new PlayerApi(rust);
             var store = new PlayerStore(api, settings, StringsFor(options, settings, dictionaries), ui, new ResumeStore(folders.Data));
             session = new Session(rust, rust, store, api, settings, dictionaries, options, hwnd, ui);
@@ -264,6 +265,55 @@ public sealed class Session
 
     /// <summary>Shows <paramref name="where"/> in the library: the window goes to the section, the library to the album or artist.</summary>
     public void Goto(LibraryGoto where) => GotoLibrary?.Invoke(where);
+
+    /// <summary>The Library section, as the library has been set (the cover's way back to the track list or a playlist).</summary>
+    public event Action? ShowLibrary;
+
+    /// <summary>The album, the artist or the folder of the track on show, in the library (the covers' menus; the folder: Android's).</summary>
+    public void GotoNow(bool artist = false, bool folder = false)
+    {
+        if (Store.Shown is not { } shown || Store.Testing)
+        {
+            return;
+        }
+        Goto(artist ? new LibraryGoto(true, shown.Path, shown.Artist, null) : new LibraryGoto(false, shown.Path, null, shown.Album) { Folder = folder });
+    }
+
+    /// <summary>
+    /// The playing track's cover clicked (the bar at the foot's, Now Playing's): back to where the
+    /// queue was started, while the track still belongs to it (<see cref="CoverPlace.Of"/>): its
+    /// folder, the track list, its playlist; else its album.
+    /// </summary>
+    public void GoToSource()
+    {
+        if (Store.Shown is not { } shown || Store.Testing)
+        {
+            return;
+        }
+        switch (CoverPlace.Of(Store.PlayedFrom, shown.Path))
+        {
+            case CoverPlace.Folder:
+                GotoNow(folder: true);
+                break;
+            case CoverPlace.Tracks:
+                Library.CloseAlbum();
+                Library.View = LibView.Tracks;
+                ShowLibrary?.Invoke();
+                break;
+            case CoverPlace.Playlist playlist:
+                Library.CloseAlbum();
+                Library.View = LibView.Playlists;
+                Playlists.Open(playlist.Id);
+                ShowLibrary?.Invoke();
+                break;
+            default:
+                GotoNow();
+                break;
+        }
+    }
+
+    /// <summary>The track on show is one of the library's: its folder can be shown.</summary>
+    public bool NowInLibrary => Store.Shown is { } shown && Library.TrackOf(shown.Path) is not null;
 
     /// <summary>The way to the Now Playing section (the bar at the foot's queue key).</summary>
     public event Action? ShowPlayer;

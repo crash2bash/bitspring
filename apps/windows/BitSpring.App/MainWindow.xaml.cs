@@ -133,6 +133,7 @@ public sealed partial class MainWindow : Window
             session.Library.Goto(where);
         };
         session.ShowPlayer += () => Sections.SelectedItem = PlayerSection;
+        session.ShowLibrary += () => Sections.SelectedItem = LibrarySection;
         session.SettingsLeft += CloseSettings;
         OutputPanel.Done += () => OutputFlyout.Hide();
         EnhancersPanel.OpenEqualizer += () =>

@@ -83,6 +83,8 @@ public sealed partial class LibraryStore : ObservableObject
         TrackAscending = settings.Bool("lib.trackAsc", true);
         HiResOnly = settings.Bool("lib.hiResOnly", false);
         FavOnly = settings.Bool("lib.favOnly", false);
+        // (The folder open last time: the next visit opens where the last one left, as on Android and the Mac.)
+        FolderPath = settings.String("lib.folder", "") is { Length: > 0 } folder ? folder : null;
         Strings = player.Strings;
         marks = player.Marks.Snapshot();
         player.Marks.Changed += OnMarksChanged;
@@ -91,6 +93,10 @@ public sealed partial class LibraryStore : ObservableObject
             if (e.PropertyName == nameof(PlayerStore.Shown))
             {
                 ShowPlaying(player.Shown?.Path);
+            }
+            else if (e.PropertyName == nameof(PlayerStore.Playing))
+            {
+                currentTrack?.Paused = !player.Playing;
             }
             else if (e.PropertyName == nameof(PlayerStore.Strings))
             {
@@ -609,9 +615,11 @@ public sealed partial class LibraryStore : ObservableObject
         if (track != currentTrack)
         {
             currentTrack?.IsCurrent = false;
+            currentTrack?.Paused = false;
             track?.IsCurrent = true;
             currentTrack = track;
         }
+        currentTrack?.Paused = !player.Playing;
         var album = path is not null && index.AlbumOfPath.TryGetValue(path, out string? id) ? albumItems.GetValueOrDefault(id) : null;
         if (album != currentAlbum)
         {
@@ -716,30 +724,35 @@ public sealed partial class LibraryStore : ObservableObject
     private IReadOnlyList<TrackItem> TracksOf(Album album) =>
         [.. index.TracksOf(album).Select(t => trackItems.GetValueOrDefault(t.Path)).OfType<TrackItem>()];
 
-    /// <summary>The album from its first track (or <paramref name="start"/>).</summary>
-    public Task PlayAlbumAsync(AlbumItem album, int start = 0) => player.PlayPathsAsync(Hand(TracksOf(album.Album)), start);
+    /// <summary>The album from its first track (or <paramref name="start"/>); the cover leads back to its page.</summary>
+    public Task PlayAlbumAsync(AlbumItem album, int start = 0) =>
+        player.PlayPathsAsync(Hand(TracksOf(album.Album)), start, new PlayedFrom(PlayedFromKind.Album, album.Id));
 
     /// <summary>The album in a random order (shuffle goes on).</summary>
-    public Task ShuffleAlbumAsync(AlbumItem album) => player.PlayShuffledAsync(Hand(TracksOf(album.Album)));
+    public Task ShuffleAlbumAsync(AlbumItem album) =>
+        player.PlayShuffledAsync(Hand(TracksOf(album.Album)), new PlayedFrom(PlayedFromKind.Album, album.Id));
 
     /// <summary>The album to the end of the queue.</summary>
     public Task EnqueueAlbumAsync(AlbumItem album) => player.EnqueueAsync(Hand(TracksOf(album.Album)));
 
-    /// <summary>A row picked in a list: the list plays, from that row (TrackTable's <c>onplay(sorted, i)</c>).</summary>
-    public Task PlayFromAsync(IReadOnlyList<TrackItem> list, int start) =>
-        start < 0 || start >= list.Count ? Task.CompletedTask : player.PlayPathsAsync(Hand(list), start);
+    /// <summary>
+    /// A row picked in a list: the list plays, from that row (TrackTable's <c>onplay(sorted, i)</c>).
+    /// <paramref name="source"/>: where in the library it was started (the Tracks section; null: its album).
+    /// </summary>
+    public Task PlayFromAsync(IReadOnlyList<TrackItem> list, int start, PlayedFrom? source = null) =>
+        start < 0 || start >= list.Count ? Task.CompletedTask : player.PlayPathsAsync(Hand(list), start, source);
 
-    /// <summary>Every track listed, in a random order (the Tracks section's Shuffle, a folder's).</summary>
-    public Task ShuffleAsync(IReadOnlyList<TrackItem> list) => player.PlayShuffledAsync(Hand(list));
+    /// <summary>Every track listed, in a random order (the Tracks section's Shuffle).</summary>
+    public Task ShuffleAsync(IReadOnlyList<TrackItem> list, PlayedFrom? source = null) => player.PlayShuffledAsync(Hand(list), source);
 
     public Task EnqueueAsync(IReadOnlyList<TrackItem> list) => player.EnqueueAsync(Hand(list));
 
     // MARK: Going to an album or an artist
 
     /// <summary>
-    /// The album or the artist of what plays (the Now Playing screen's menu, the bar at the foot):
-    /// its page, its group, or the albums searched for its name when it isn't in the library.
-    /// The filters let it show.
+    /// The album, the artist or the folder of what plays (the Now Playing screen's menu, the bar
+    /// at the foot, their covers): its page, its group, its folder, or the albums searched for its
+    /// name when it isn't in the library. The filters let it show.
     /// </summary>
     public void Goto(LibraryGoto g)
     {
@@ -748,6 +761,25 @@ public sealed partial class LibraryStore : ObservableObject
             // Not indexed yet (the core's first answer can come before its database is read):
             // done once the albums are there.
             pendingGoto = g;
+            return;
+        }
+        // The folder its file is in, in the Folders section (a file the library doesn't know: its
+        // album, if any). Filters that would hide it are switched off.
+        if (g.Folder && trackItems.GetValueOrDefault(g.Path) is { } track)
+        {
+            if (HiResOnly && !track.Track.HiRes)
+            {
+                HiResOnly = false;
+            }
+            if (FavOnly && !marks.FavTracks.Contains(track.Path))
+            {
+                FavOnly = false;
+            }
+            Query = "";
+            OpenAlbum = null;
+            FolderPath = FolderPlace.Parent(Format.FilePath(track.Path));
+            View = LibView.Folders;
+            Recompute();
             return;
         }
         var (album, result) = Library.ResolveGoto(g, index);

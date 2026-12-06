@@ -37,7 +37,9 @@ public enum CoreChoice
 /// dialog, <c>picker</c> "Add to playlist" from an album's page), <c>--open=lyrics</c> the
 /// lyrics on Now Playing (<c>lyrics:plain</c>, <c>lyrics:none</c>, <c>lyrics:offline</c> their
 /// other states, on the stand-in), <c>--open=quality:&lt;track&gt;</c> the quality dialog of
-/// that track, <c>--open=abx</c> the blind test (<c>abx:result</c> answered through, on the
+/// that track, <c>--open=folder:&lt;path&gt;</c> that folder in the Folders section
+/// (<c>folder-menu:&lt;path&gt;</c> with its row's menu open), <c>--open=cover-menu</c> the
+/// menu of the bar's cover, <c>--open=playing</c> the Tracks section at the track playing,<c>--open=abx</c> the blind test (<c>abx:result</c> answered through, on the
 /// stand-in only), <c>--open=streaming</c> the streaming section (<c>streaming:signin</c> on the
 /// service signed out of), and <c>--scroll=end</c> scrolls what is opened to its end; <c>--lang=&lt;code&gt;</c> sets the UI language (<c>ar</c>, <c>de</c>, ...) instead of
 /// the setting's; <c>--size=&lt;width&gt;x&lt;height&gt;</c> (or <c>--size=min</c>) the
@@ -114,6 +116,15 @@ public sealed record StartOptions
         _ => null,
     };
 
+    /// <summary>
+    /// The folder <see cref="Open"/> opens in the Folders section (<c>folder:C:\Users\Alex\Music\Classical</c>);
+    /// <see cref="FolderMenu"/>'s too.
+    /// </summary>
+    public string? OpenFolder => Open is { } open && open.StartsWith("folder:", StringComparison.Ordinal) ? open["folder:".Length..] : FolderMenu;
+
+    /// <summary>The folder whose row's menu opens at the start, in the folder above it (<c>folder-menu:</c> and its path).</summary>
+    public string? FolderMenu => Open is { } open && open.StartsWith("folder-menu:", StringComparison.Ordinal) ? open["folder-menu:".Length..] : null;
+
     /// <summary>The track whose quality dialog <see cref="Open"/> opens (<c>quality:II. Adagio</c>).</summary>
     public string? OpenQuality => Open is { } open && open.StartsWith("quality:", StringComparison.Ordinal) ? open["quality:".Length..] : null;
 
@@ -121,7 +132,7 @@ public sealed record StartOptions
     public bool OpenAbx => Open is "abx" or "abx:result";
 
     /// <summary>The section <see cref="Open"/> or <see cref="Section"/> starts in.</summary>
-    public int StartSection => OpenAlbum is not null || Open is "folders" or "picker" || OpenPlaylist is not null || OpenQuality is not null || OpenAbx || View is not null ? 1
+    public int StartSection => OpenAlbum is not null || OpenFolder is not null || Open is "folders" or "picker" or "cover-menu" or "playing" || OpenPlaylist is not null || OpenQuality is not null || OpenAbx || View is not null ? 1
         : Open is "streaming" or "streaming:signin" ? 2
         : OpenHeadphones is not null ? 3
         : Open is { } o && (o.StartsWith("lyrics", StringComparison.Ordinal) || o == "idle") ? 0

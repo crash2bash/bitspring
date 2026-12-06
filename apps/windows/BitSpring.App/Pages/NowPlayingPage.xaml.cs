@@ -52,6 +52,7 @@ public sealed partial class NowPlayingPage : Page
     {
         InitializeComponent();
         links = [Link0, Link1, Link2];
+        NowCover.Attach(CoverKey, "np.openAlbum", "np.openArtist");
 
         Seek.ThumbToolTipValueConverter = new ClockText();
         // The pointer on the seek bar: the thumb is the user's until it is let go (the position's
@@ -513,6 +514,9 @@ public sealed partial class NowPlayingPage : Page
     }
 
     // MARK: Into the library
+
+    /// <summary>The cover: back to where the queue was started (its album when that was elsewhere).</summary>
+    private void OnCoverClick(object sender, RoutedEventArgs e) => session.GoToSource();
 
     /// <summary>The "…" menu's "Open album": the album playing, on its page in the Library.</summary>
     private void OnOpenAlbum(object sender, RoutedEventArgs e)

@@ -27,6 +27,7 @@ public sealed partial class NowBar : UserControl
         ticks = DispatcherQueue.CreateTimer();
         ticks.Interval = TimeSpan.FromMilliseconds(250);
         ticks.Tick += (_, _) => ShowProgress();
+        NowCover.Attach(CoverKey, "mini.openAlbum", "mini.openArtist");
         Loaded += (_, _) =>
         {
             Store.PropertyChanged += OnStoreChanged;
@@ -34,6 +35,11 @@ public sealed partial class NowBar : UserControl
             ShowCover();
             ShowProgress();
             UpdateTicks();
+            if (session.Options.Open == "cover-menu" && !menuShown)
+            {
+                menuShown = true;
+                _ = ShowMenuAsync();
+            }
         };
         Unloaded += (_, _) =>
         {
@@ -127,12 +133,30 @@ public sealed partial class NowBar : UserControl
         }
     }
 
-    private void OnCoverClick(object sender, RoutedEventArgs e)
+    /// <summary>Back to where the queue was started (its album when that was elsewhere).</summary>
+    private void OnCoverClick(object sender, RoutedEventArgs e) => session.GoToSource();
+
+    private bool menuShown;
+
+    /// <summary>The cover's menu at the start (--open=cover-menu, design work), once the track is on show.</summary>
+    private async Task ShowMenuAsync()
     {
-        if (Store.Shown is { } shown)
+        for (int i = 0; i < 100 && Store.Shown is null; i++)
         {
-            session.Goto(new LibraryGoto(false, shown.Path, null, shown.Album));
+            await Task.Delay(50);
         }
+        await Task.Delay(600);
+        // (Kept inside the window, where --snapshot-xaml can take its picture.)
+        if (NowCover.Menu(CoverKey, "mini.openAlbum", "mini.openArtist") is not { } menu)
+        {
+            return;
+        }
+        menu.ShouldConstrainToRootBounds = true;
+        menu.ShowAt(CoverKey, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions
+        {
+            Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedLeft,
+            ShowMode = Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowMode.Standard,
+        });
     }
 
     private void OnArtistClick(object sender, RoutedEventArgs e)

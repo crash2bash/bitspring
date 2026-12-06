@@ -37,6 +37,9 @@ public sealed class UiSettings
     /// <summary>The settings in the core's data folder (<see cref="Core.CoreFolders.Data"/>).</summary>
     public static UiSettings InFolder(string dataFolder) => new(Path.Join(dataFolder, FileName));
 
+    /// <summary>The settings in the core's data folder, read but never written back (a development snapshot: what it opens for its picture is not kept).</summary>
+    public static UiSettings ReadFromFolder(string dataFolder) => new(Read(Path.Join(dataFolder, FileName)) ?? []);
+
     public string String(string key, string fallback) =>
         values[key] is JsonValue v && v.TryGetValue(out string? s) ? s : fallback;
 

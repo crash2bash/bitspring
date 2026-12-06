@@ -281,7 +281,7 @@ public sealed class LibraryStoreTests
         Assert.True(lib.CanGoUp);
         Assert.Contains(lib.FolderRows, f => f.Label == "Halvorsen Quartet" && f.IsPlaying);
         lib.OpenFolder(Path.GetDirectoryName(FakeLibrary.PlayerAlbum[0]));
-        Assert.Equal("5 tracks, 24/192", lib.FolderFacts);
+        Assert.Equal("5 tracks, 24/192, 27 min", lib.FolderFacts);
         Assert.Equal(5, lib.FolderTracks.Count);
         Assert.Equal([FakeLibrary.Music, Path.Join(FakeLibrary.Music, "Halvorsen Quartet"), Path.GetDirectoryName(FakeLibrary.PlayerAlbum[0])], lib.FolderChain.Select(f => f.Path));
         Assert.Equal(5, lib.FolderAllTracks().Count);
