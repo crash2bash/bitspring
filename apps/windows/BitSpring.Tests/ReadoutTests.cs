@@ -161,6 +161,30 @@ public sealed class ReadoutTests
     }
 
     [Fact]
+    public async Task TruncationGoesByTheEnginesSignificantBitsNotTheStoredWidth()
+    {
+        var (bp, status) = await Scenes.StateOf(FakeScene.BitPerfect);
+        // 24-bit audio padded out to 32 (or a 32-bit float file): nothing is cut, still bit-perfect.
+        var padded = bp! with { Signal = bp.Signal with { SourceBits = 32, SourceTruncated = false, BitPerfect = true } };
+        var r = Readout.Of(padded, status, "FiiO Q7", En);
+        Assert.Null(r.Links[0]);
+        Assert.Equal("Bit-perfect", r.Lamp);
+        Assert.Equal(SignalState.BitPerfect, Signals.StateOf(padded, status));
+
+        // Real 32-bit integer audio: the status settles on cut, and the note names the width.
+        var cut = status with { NowRev = padded.Rev, BitPerfect = false, SourceTruncated = true };
+        r = Readout.Of(padded, cut, "FiiO Q7", En);
+        Assert.Equal("32 bits truncated to 24", r.Links[0]);
+        Assert.NotEqual("Bit-perfect", r.Lamp);
+        Assert.Equal(SignalState.Processed, Signals.StateOf(padded, cut));
+
+        // A status about another track (an older rev) doesn't speak for this one.
+        var other = cut with { NowRev = padded.Rev + 1 };
+        Assert.Null(Readout.Of(padded, other, "FiiO Q7", En).Links[0]);
+        Assert.Equal(SignalState.BitPerfect, Signals.StateOf(padded, other));
+    }
+
+    [Fact]
     public async Task InRussianAndArabic()
     {
         var (now, status) = await Scenes.StateOf(FakeScene.Processing);

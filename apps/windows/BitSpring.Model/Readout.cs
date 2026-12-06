@@ -147,8 +147,9 @@ public sealed record Readout
         }
 
         // The DAC gets the file's own samples: the path is bit-perfect and no software volume scales them.
-        bool exact = signal?.BitPerfect == true && status.VolumeDb is null;
-        string? decode = (signal?.SourceBits ?? 0) > 24 ? s.T("step.truncate") : null;
+        var held = now is null ? (SignalNow?)null : Signals.Now(now, status);
+        bool exact = held?.BitPerfect == true && status.VolumeDb is null;
+        string? decode = held?.SourceTruncated == true ? s.T("step.truncate", ("bits", (signal?.SourceBits ?? 32).ToString(CultureInfo.InvariantCulture))) : null;
         string? toDac = null;
         if (signal is not null)
         {
@@ -284,6 +285,22 @@ public static class Signals
         {
             return SignalState.None;
         }
-        return now.Signal.BitPerfect && status.VolumeDb is null && !status.Crossfading ? SignalState.BitPerfect : SignalState.Processed;
+        return Now(now, status).BitPerfect && status.VolumeDb is null && !status.Crossfading ? SignalState.BitPerfect : SignalState.Processed;
+    }
+
+    /// <summary>
+    /// As api.ts <c>signalNow</c>: a 32-bit file's significant bits are known only once some of
+    /// it is decoded, which can be a moment after the start, so the status says where it stands
+    /// (once it speaks of this track); else the signal's own count.
+    /// </summary>
+    public static SignalNow Now(NowPlaying now, Status status)
+    {
+        bool live = status.Active && status.NowRev == now.Rev;
+        return new SignalNow(
+            (live ? status.BitPerfect : null) ?? now.Signal.BitPerfect,
+            (live ? status.SourceTruncated : null) ?? now.Signal.SourceTruncated);
     }
 }
+
+/// <summary>Whether the path is bit-perfect and the source loses bits on the way in, as it stands now.</summary>
+public readonly record struct SignalNow(bool BitPerfect, bool SourceTruncated);

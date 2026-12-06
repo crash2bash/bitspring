@@ -147,7 +147,14 @@ public sealed record Downmix
 public sealed record Signal
 {
     public int SourceRate { get; set; }
+    /// <summary>As stored (32 for a float file too).</summary>
     public int? SourceBits { get; set; }
+    /// <summary>
+    /// PCM with more significant bits than the engine's 24 carry: the lowest are cut. Not a
+    /// 32-bit float file, nor 24-bit audio padded out to 32. Can settle after the start: see
+    /// <see cref="Signals.Now"/>. (Missing from an older engine: false.)
+    /// </summary>
+    public bool SourceTruncated { get; set; }
     /// <summary>f64 on the Rust side ("96000.0").</summary>
     public double DeviceRate { get; set; }
     public int? DacBits { get; set; }
@@ -279,6 +286,13 @@ public sealed record Status
     /// <summary>The player's software volume below 100, in dB (Android's USB driver); null elsewhere.</summary>
     public double? VolumeDb { get; set; }
     public Level? Level { get; set; }
+    /// <summary>
+    /// The signal's <c>bitPerfect</c> and <c>sourceTruncated</c> as they are now (see
+    /// <see cref="Signals.Now"/>); null when nothing plays or the track heard isn't
+    /// <c>now_playing</c>'s yet.
+    /// </summary>
+    public bool? BitPerfect { get; set; }
+    public bool? SourceTruncated { get; set; }
 
     /// <summary>Something is loaded and not over: what the readout and the meters show.</summary>
     [JsonIgnore]
