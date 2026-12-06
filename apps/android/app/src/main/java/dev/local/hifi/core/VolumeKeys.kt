@@ -24,9 +24,10 @@ data class VolumeUndo(val route: Any?, val before: Int, val after: Int) {
  * volume receives (PlaybackService's providers). What Android sends there for a key
  * (MediaSessionService.dispatchVolumeKeyEventLocked, Android 9 to 17 alike): a step of +1 / -1
  * when the key goes down, the same again for each of the key's repeats, and a step of 0 when it
- * comes up. Repeats come only while the screen is on (the window's key handling sends them, from
- * the long-press delay, 400 ms by default and up to 1.5 s with Accessibility's "touch & hold
- * delay", every 50 ms); with the screen off only the press and the release arrive.
+ * comes up. Repeats come from the long-press delay (400 ms by default, up to 1.5 s with
+ * Accessibility's "touch & hold delay"), every 50 ms; some phones send them with the screen off
+ * too (the Nothing Phone does), others only the press and the release. Either way a repeat only
+ * counts towards the hold: the volume moves once per press.
  *
  * A media controller (a watch, another app: MediaController.adjustVolume) sends a lone ±1 and
  * never the 0 of a release. PlaybackService keeps those away from here by their sender, but

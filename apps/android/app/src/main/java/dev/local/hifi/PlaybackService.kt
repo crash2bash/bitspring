@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
@@ -415,10 +416,13 @@ class PlaybackService : Service() {
      * onAdjustVolume: MediaSession runs it from its callback handler, which keeps the caller for
      * getCurrentControllerInfo, Android 9 on). A key reaches the session from the system:
      * MediaSessionService dispatches it for the window manager (or for our window, "as system
-     * service"), and MediaSessionRecord reports it as SYSTEM_UID. A media controller's
-     * adjustVolume (a watch, another app) comes under that app's own uid: a plain step, never
-     * part of a long press, and it sends no release. Should Android not say who it was, the step
-     * counts as a key's: a lone ±1 still can't skip, as only a release does (see [VolumeKeyHold]).
+     * service"), and MediaSessionRecord reports it as SYSTEM_UID; with the screen off the system
+     * UI may be the one passing it on (on the Nothing Phone, from the dozing lock screen:
+     * com.android.systemui, its own uid). So a step from the system or a system app counts as a
+     * key's. A media controller's adjustVolume (a watch, another app) comes under that app's own
+     * uid: a plain step, never part of a long press, and it sends no release. Should Android not
+     * say who it was, the step counts as a key's: a lone ±1 still can't skip, as only a release
+     * does (see [VolumeKeyHold]).
      */
     private fun fromKeys(direction: Int): Boolean {
       val caller = try {
@@ -426,14 +430,23 @@ class PlaybackService : Service() {
       } catch (e: IllegalStateException) {
         null
       } ?: return true
-      if (caller.uid == Process.SYSTEM_UID) return true
+      if (caller.uid == Process.SYSTEM_UID || isSystemApp(caller.packageName)) return true
       Log.i("BitSpring", "volume step $direction from ${caller.packageName} (a controller, not a key): one step, no skip")
       return false
     }
 
+    /** Whether [pkg] came with the phone (the system UI, the phone's own apps), not installed. */
+    private fun isSystemApp(pkg: String): Boolean {
+      // (By name first: Android 11 on may hide other apps' package info from us.)
+      if (pkg == "com.android.systemui") return true
+      val ctx = app ?: return false
+      val info = runCatching { ctx.packageManager.getApplicationInfo(pkg, 0) }.getOrNull() ?: return false
+      return info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+    }
+
     /**
-     * A step the session got for a volume key ([direction]: +1 or -1 pressed, 0 released; with
-     * the screen off a key held sends nothing in between) on [provider], with long presses
+     * A step the session got for a volume key ([direction]: +1 or -1 pressed, 0 released; repeats
+     * of a key held in between, where a phone sends them) on [provider], with long presses
      * skipping. A press's first step goes through [apply] at once, so a short press is as quick
      * as without the app. Held [VolumeKeyHold.LONG_MS] the phone ticks; on its release the step
      * is taken back by [undo] and the track skips, once, if the music still plays and the keys
