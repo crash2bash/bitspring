@@ -295,6 +295,7 @@
   "dev.testHelp": "Najpierw niski ton po lewej, potem wysoki po prawej.",
   "dev.log": "Dziennik wyjścia",
   "dev.logHelp": "O co BitSpring prosił Androida i co dostał. Wyślij go nam, jeśli dźwięk jest nie taki.",
+  "dev.logFailed": "Nie udało się wysłać dziennika",
   "dev.speaker": "Głośnik",
   "dev.headphones": "Słuchawki",
   "dev.dock": "Stacja dokująca",

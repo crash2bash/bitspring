@@ -295,6 +295,7 @@
   "dev.testHelp": "Önce solda pes bir ton, sonra sağda tiz bir ton.",
   "dev.log": "Çıkış günlüğü",
   "dev.logHelp": "BitSpring’in Android’den ne istediği ve ne aldığı. Ses doğru değilse bize gönder.",
+  "dev.logFailed": "Günlük gönderilemedi",
   "dev.speaker": "Hoparlör",
   "dev.headphones": "Kulaklık",
   "dev.dock": "Yuva",

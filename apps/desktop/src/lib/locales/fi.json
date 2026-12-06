@@ -295,6 +295,7 @@
   "dev.testHelp": "Ensin matala ääni vasemmalla, sitten korkea oikealla.",
   "dev.log": "Lähtöloki",
   "dev.logHelp": "Mitä BitSpring pyysi Androidilta ja mitä se sai. Lähetä se meille, jos ääni ei ole kunnossa.",
+  "dev.logFailed": "Lokin lähettäminen ei onnistunut",
   "dev.speaker": "Kaiutin",
   "dev.headphones": "Kuulokkeet",
   "dev.dock": "Telakka",

@@ -295,6 +295,7 @@
   "dev.testHelp": "Nejdřív hluboký tón vlevo, pak vysoký vpravo.",
   "dev.log": "Protokol výstupu",
   "dev.logHelp": "Oč BitSpring Android požádal a co dostal. Pošlete nám ho, pokud zvuk není v pořádku.",
+  "dev.logFailed": "Protokol se nepodařilo odeslat",
   "dev.speaker": "Reproduktor",
   "dev.headphones": "Sluchátka",
   "dev.dock": "Dok",

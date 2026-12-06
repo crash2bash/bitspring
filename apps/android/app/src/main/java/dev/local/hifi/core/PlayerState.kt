@@ -333,7 +333,8 @@ class PlayerState(
      *  which the page never had.) */
     fun load() {
         // First, before anything can start a track: the engine opens Android's output by it.
-        quietly { api.setNativeRate(nativeRate) }
+        // (In turn with the choices made after it: see [pickNativeRate].)
+        quietly { nativeRateSends.withLock { api.setNativeRate(nativeRate) } }
         scope.launch {
             refreshDevices()
             // The EQ of an earlier version needs the device list too; nothing here waits for it.
@@ -1460,12 +1461,24 @@ class PlayerState(
         nativeRate = mode
         settings.putString("nativeRate", mode)
         val restart = canRestartQueueTrack && offersNativeRate(device)
-        val (i, at, paused) = Triple(q.index, status.position, status.paused)
+        val i = q.index
+        val mine = ++nativeRateChoices
         scope.launch {
-            runCatching { api.setNativeRate(mode) }
-            if (restart) playIndexNow(i, at, paused)
+            // The engine gets the choices in the order they were made (the lock is fair), so
+            // the last one stays.
+            nativeRateSends.withLock { runCatching { api.setNativeRate(mode) } }
+            // Only the latest choice restarts, and only the track it was made on, as it is now.
+            if (restart && mine == nativeRateChoices && q.index == i && canRestartQueueTrack) {
+                playIndexNow(i, status.position, status.paused)
+            }
         }
     }
+
+    /** Native-rate sends to the engine, one at a time in the order made. */
+    private val nativeRateSends = Mutex()
+
+    /** Bumped on every native-rate choice: only the latest one restarts the track. */
+    private var nativeRateChoices = 0
 
     // ---- the phone remote ----------------------------------------------------------------------
 

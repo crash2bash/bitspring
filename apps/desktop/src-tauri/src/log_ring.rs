@@ -31,6 +31,8 @@ impl LogRing {
             }
             line.truncate(end);
             line.push('…');
+            // (Or the huge message's whole allocation stays in the ring.)
+            line.shrink_to_fit();
         }
         self.bytes += line.len();
         self.lines.push_back(line);
@@ -103,6 +105,9 @@ mod tests {
         let t = r.text();
         assert!(t.len() < MAX_LINE + 8);
         assert!(t.ends_with("…\n"));
+        // The cut line doesn't keep the huge message's allocation.
+        r.push("z".repeat(1 << 20));
+        assert!(r.lines.back().unwrap().capacity() < 2 * MAX_LINE);
     }
 
     #[test]

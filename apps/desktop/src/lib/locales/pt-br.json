@@ -295,6 +295,7 @@
   "dev.testHelp": "Primeiro um tom grave à esquerda, depois um agudo à direita.",
   "dev.log": "Registro de saída",
   "dev.logHelp": "O que o BitSpring pediu ao Android e o que recebeu. Envie para nós se o som não estiver certo.",
+  "dev.logFailed": "Não foi possível enviar o registro",
   "dev.speaker": "Alto-falante",
   "dev.headphones": "Fones de ouvido",
   "dev.dock": "Dock",

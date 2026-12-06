@@ -295,6 +295,7 @@
   "dev.testHelp": "Først en dyb tone til venstre, så en lys til højre.",
   "dev.log": "Udgangslog",
   "dev.logHelp": "Hvad BitSpring bad Android om, og hvad den fik. Send den til os, hvis lyden ikke er rigtig.",
+  "dev.logFailed": "Loggen kunne ikke sendes",
   "dev.speaker": "Højttaler",
   "dev.headphones": "Hovedtelefoner",
   "dev.dock": "Dock",

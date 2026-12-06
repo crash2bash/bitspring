@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.shell
 
+import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -54,6 +55,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
 import dev.local.hifi.core.Device
 import dev.local.hifi.ui.components.Segment
 import dev.local.hifi.ui.components.SegmentedRow
@@ -320,12 +322,21 @@ private fun OutputLogRow(player: PlayerState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    ToolRow(R.drawable.ic_lyrics, s.t("dev.log"), s.t("dev.logHelp"), enabled = !busy) {
+    // A send that failed says so in the row (the app's toasts show under the sheet) till the next tap.
+    var failed by remember { mutableStateOf(false) }
+    ToolRow(R.drawable.ic_lyrics, s.t("dev.log"), s.t(if (failed) "dev.logFailed" else "dev.logHelp"), enabled = !busy) {
         busy = true
+        failed = false
         scope.launch {
             try {
                 val text = player.outputLog()
                 if (text.isNotEmpty()) shareOutputLog(context, text, s.t("dev.log"))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // (No room in the cache, no app to share to…)
+                Log.w("BitSpring", "output log: couldn't send it", e)
+                failed = true
             } finally {
                 busy = false
             }

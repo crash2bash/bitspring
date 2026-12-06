@@ -295,6 +295,7 @@
   "dev.testHelp": "Eerst een lage toon links, dan een hoge rechts.",
   "dev.log": "Uitvoerlogboek",
   "dev.logHelp": "Wat BitSpring aan Android vroeg en wat het kreeg. Stuur het ons als het geluid niet klopt.",
+  "dev.logFailed": "Het logboek kon niet worden verzonden",
   "dev.speaker": "Luidspreker",
   "dev.headphones": "Koptelefoon",
   "dev.dock": "Dock",

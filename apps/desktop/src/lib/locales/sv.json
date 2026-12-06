@@ -295,6 +295,7 @@
   "dev.testHelp": "Först en låg ton till vänster, sedan en hög till höger.",
   "dev.log": "Utdatalogg",
   "dev.logHelp": "Vad BitSpring bad Android om och vad den fick. Skicka den till oss om ljudet inte låter rätt.",
+  "dev.logFailed": "Loggen kunde inte skickas",
   "dev.speaker": "Högtalare",
   "dev.headphones": "Hörlurar",
   "dev.dock": "Dockningsstation",

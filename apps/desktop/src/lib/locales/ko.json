@@ -295,6 +295,7 @@
   "dev.testHelp": "먼저 왼쪽에서 낮은 음, 이어서 오른쪽에서 높은 음이 나옵니다.",
   "dev.log": "출력 로그",
   "dev.logHelp": "BitSpring이 Android에 요청한 것과 실제로 받은 것. 소리가 이상하면 저희에게 보내 주세요.",
+  "dev.logFailed": "로그를 보내지 못했습니다",
   "dev.speaker": "스피커",
   "dev.headphones": "헤드폰",
   "dev.dock": "도크",

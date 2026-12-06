@@ -295,6 +295,7 @@
   "dev.testHelp": "D’abord un son grave à gauche, puis un aigu à droite.",
   "dev.log": "Journal de sortie",
   "dev.logHelp": "Ce que BitSpring a demandé à Android et ce qu’il a obtenu. Envoyez-le-nous si le son ne va pas.",
+  "dev.logFailed": "Impossible d'envoyer le journal",
   "dev.speaker": "Haut-parleur",
   "dev.headphones": "Casque",
   "dev.dock": "Dock",

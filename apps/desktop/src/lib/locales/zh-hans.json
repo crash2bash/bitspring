@@ -295,6 +295,7 @@
   "dev.testHelp": "先是左侧的低音，然后是右侧的高音。",
   "dev.log": "输出日志",
   "dev.logHelp": "BitSpring 向 Android 请求了什么、实际得到了什么。声音不对时请发给我们。",
+  "dev.logFailed": "无法发送日志",
   "dev.speaker": "扬声器",
   "dev.headphones": "耳机",
   "dev.dock": "基座",

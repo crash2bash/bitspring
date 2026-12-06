@@ -181,8 +181,9 @@ pub fn hardware_text(hardware: Option<Hardware>, sdk: i32) -> String {
 /// Only Android's own outputs: built-in (speaker, wired headphones and headsets) and the
 /// others (line out, dock). Not USB (our driver, or Android's bit-perfect mixer, does that
 /// better), not Bluetooth or HDMI (re-encoded or the sink's own rate). Not a device with a
-/// bit-perfect mixer (that path is better), not DoP (DSD bits need the bit-perfect path).
-pub fn eligible(transport: Transport, bit_perfect_device: bool, dop: bool, rate: u32) -> Result<(), String> {
+/// bit-perfect mixer (that path is better), not DoP (DSD bits need the bit-perfect path), not
+/// while upsampling is on (the user asked for another rate than the track's).
+pub fn eligible(transport: Transport, bit_perfect_device: bool, dop: bool, upsampling: bool, rate: u32) -> Result<(), String> {
     match transport {
         Transport::BuiltIn | Transport::Other(_) => {}
         t => return Err(format!("not for a {t:?} output")),
@@ -192,6 +193,9 @@ pub fn eligible(transport: Transport, bit_perfect_device: bool, dop: bool, rate:
     }
     if dop {
         return Err("DoP needs the bit-perfect path".into());
+    }
+    if upsampling {
+        return Err("upsampling is on".into());
     }
     if !(MIN_RATE..=MAX_RATE).contains(&rate) {
         return Err(format!("{rate} Hz is outside {MIN_RATE}..{MAX_RATE} Hz"));
@@ -236,7 +240,13 @@ pub enum Decision {
     Keep { confirmed: bool },
     /// The 24-bit stream didn't open as asked: try float at the track's rate. Why.
     TryFloat(String),
-    /// Play through the mixer path as before. Why.
+    /// Android runs the output at another rate than the track's: the stream came back at it,
+    /// or Android reported it. Play through the mixer path as before, and don't try this
+    /// output at this rate again (see [`Cache`]). Why.
+    NotNative(String),
+    /// Play through the mixer path as before, for this track only: nothing was measured (the
+    /// stream didn't open, which can be a passing shortage, or came back in another format,
+    /// or Android didn't report the rate). Why.
     Fallback(String),
 }
 
@@ -252,14 +262,14 @@ pub fn decide(asked: &Asked, got: Result<Got, String>, hardware: Option<Hardware
     };
     if got.rate != asked.rate {
         // (A float stream would come back at that rate as well.)
-        return Decision::Fallback(format!("the stream opened at {} Hz, not {} Hz", got.rate, asked.rate));
+        return Decision::NotNative(format!("the stream opened at {} Hz, not {} Hz", got.rate, asked.rate));
     }
     if got.format != asked.format.aaudio() {
         return not_as_asked(format!("the stream opened in {}, not {}", format_name(got.format), format_name(asked.format.aaudio())));
     }
     match hardware {
         Some(hw) if hw.rate == asked.rate => Decision::Keep { confirmed: true },
-        Some(hw) => Decision::Fallback(format!("Android runs the output at {} Hz", hw.rate)),
+        Some(hw) => Decision::NotNative(format!("Android runs the output at {} Hz", hw.rate)),
         None if asked.mode == Mode::Always => Decision::Keep { confirmed: false },
         None => Decision::Fallback("Android didn't report the hardware rate (mode auto)".into()),
     }
@@ -269,7 +279,7 @@ pub fn decide(asked: &Asked, got: Result<Got, String>, hardware: Option<Hardware
 /// doesn't open a stream that is going to be dropped again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Learned {
-    /// Fell back: not native at this rate.
+    /// Android ran it at another rate: not native at this rate.
     NotNative,
     /// Only float opened at this rate: start with it.
     FloatOnly,
@@ -292,16 +302,18 @@ impl Cache {
         }
     }
 
-    /// Note how a try in `asked` ended.
+    /// Note how a try in `asked` ended. Only what Android measured is remembered: another
+    /// rate (not native), or float kept where 24-bit wasn't (float only). A stream that
+    /// didn't open gets another try with the next track.
     pub fn learn(&mut self, device: i32, rate: u32, asked: Format, decision: &Decision) {
         match decision {
-            Decision::Fallback(_) => {
+            Decision::NotNative(_) => {
                 self.found.insert((device, rate), Learned::NotNative);
             }
             Decision::Keep { .. } if asked == Format::Float => {
                 self.found.insert((device, rate), Learned::FloatOnly);
             }
-            Decision::Keep { .. } | Decision::TryFloat(_) => {}
+            Decision::Keep { .. } | Decision::TryFloat(_) | Decision::Fallback(_) => {}
         }
     }
 
@@ -383,7 +395,7 @@ mod tests {
     #[test]
     fn auto_with_the_hardware_at_another_rate_falls_back() {
         let d = decide(&asked(Mode::Auto, 36, Format::I24Packed), got(44_100, Format::I24Packed), hw(48_000));
-        let Decision::Fallback(why) = d else { panic!("{d:?}") };
+        let Decision::NotNative(why) = d else { panic!("{d:?}") };
         assert!(why.contains("48000 Hz"), "{why}");
     }
 
@@ -405,7 +417,7 @@ mod tests {
     #[test]
     fn always_with_the_hardware_at_another_rate_still_falls_back() {
         let d = decide(&asked(Mode::Always, 36, Format::I24Packed), got(44_100, Format::I24Packed), hw(48_000));
-        assert!(matches!(d, Decision::Fallback(_)), "{d:?}");
+        assert!(matches!(d, Decision::NotNative(_)), "{d:?}");
         let d = decide(&asked(Mode::Always, 36, Format::I24Packed), got(44_100, Format::I24Packed), hw(44_100));
         assert_eq!(d, Decision::Keep { confirmed: true });
     }
@@ -432,7 +444,7 @@ mod tests {
     #[test]
     fn another_rate_than_asked_falls_back_at_once() {
         let d = decide(&asked(Mode::Always, 36, Format::I24Packed), got(48_000, Format::I24Packed), hw(48_000));
-        let Decision::Fallback(why) = d else { panic!("{d:?}") };
+        let Decision::NotNative(why) = d else { panic!("{d:?}") };
         assert!(why.contains("48000 Hz"), "{why}");
     }
 
@@ -447,8 +459,8 @@ mod tests {
         c.learn(5, 44_100, Format::Float, &Decision::Keep { confirmed: true });
         assert_eq!(c.first_format(5, 44_100), Some(Format::Float));
 
-        // A fallback: not tried again for that output and rate, others untouched.
-        c.learn(5, 48_000, Format::I24Packed, &Decision::Fallback("Android runs the output at 96000 Hz".into()));
+        // Another rate measured: not tried again for that output and rate, others untouched.
+        c.learn(5, 48_000, Format::I24Packed, &Decision::NotNative("Android runs the output at 96000 Hz".into()));
         assert_eq!(c.first_format(5, 48_000), None);
         assert_eq!(c.first_format(6, 48_000), Some(Format::I24Packed));
         assert_eq!(c.first_format(5, 96_000), Some(Format::I24Packed));
@@ -463,19 +475,47 @@ mod tests {
     }
 
     #[test]
+    fn the_cache_forgets_streams_that_didnt_open() {
+        let mut c = Cache::default();
+        // Neither 24-bit nor float opened (maybe a passing shortage): the next track tries again.
+        let a = asked(Mode::Auto, 36, Format::I24Packed);
+        let d = decide(&a, Err("AAUDIO_ERROR_NO_SERVICE".into()), None);
+        c.learn(5, 44_100, Format::I24Packed, &d);
+        let f = asked(Mode::Auto, 36, Format::Float);
+        let d = decide(&f, Err("AAUDIO_ERROR_NO_SERVICE".into()), None);
+        assert!(matches!(d, Decision::Fallback(_)), "{d:?}");
+        c.learn(5, 44_100, Format::Float, &d);
+        assert_eq!(c.first_format(5, 44_100), Some(Format::I24Packed));
+        // Nothing measured otherwise either: float in another format, no rate reported.
+        c.learn(5, 44_100, Format::Float, &decide(&f, got(44_100, Format::I24Packed), hw(44_100)));
+        c.learn(5, 44_100, Format::I24Packed, &decide(&a, got(44_100, Format::I24Packed), None));
+        assert_eq!(c.first_format(5, 44_100), Some(Format::I24Packed));
+        // The stream came back at another rate: measured, remembered.
+        c.learn(5, 44_100, Format::I24Packed, &decide(&a, got(48_000, Format::I24Packed), None));
+        assert_eq!(c.first_format(5, 44_100), None);
+    }
+
+    #[test]
     fn only_androids_own_outputs_qualify() {
-        assert!(eligible(Transport::BuiltIn, false, false, 44_100).is_ok());
-        assert!(eligible(Transport::Other(5), false, false, 96_000).is_ok());
+        assert!(eligible(Transport::BuiltIn, false, false, false, 44_100).is_ok());
+        assert!(eligible(Transport::Other(5), false, false, false, 96_000).is_ok());
         for t in [Transport::Usb, Transport::Bluetooth, Transport::Hdmi, Transport::Network] {
-            assert!(eligible(t, false, false, 44_100).is_err(), "{t:?}");
+            assert!(eligible(t, false, false, false, 44_100).is_err(), "{t:?}");
         }
         // A device with a bit-perfect mixer, DoP, rates out of range.
-        assert!(eligible(Transport::BuiltIn, true, false, 44_100).is_err());
-        assert!(eligible(Transport::BuiltIn, false, true, 176_400).is_err());
-        assert!(eligible(Transport::BuiltIn, false, false, 7_999).is_err());
-        assert!(eligible(Transport::BuiltIn, false, false, 705_600).is_err());
-        assert!(eligible(Transport::BuiltIn, false, false, MIN_RATE).is_ok());
-        assert!(eligible(Transport::BuiltIn, false, false, MAX_RATE).is_ok());
+        assert!(eligible(Transport::BuiltIn, true, false, false, 44_100).is_err());
+        assert!(eligible(Transport::BuiltIn, false, true, false, 176_400).is_err());
+        assert!(eligible(Transport::BuiltIn, false, false, false, 7_999).is_err());
+        assert!(eligible(Transport::BuiltIn, false, false, false, 705_600).is_err());
+        assert!(eligible(Transport::BuiltIn, false, false, false, MIN_RATE).is_ok());
+        assert!(eligible(Transport::BuiltIn, false, false, false, MAX_RATE).is_ok());
+    }
+
+    #[test]
+    fn upsampling_keeps_the_mixer_path() {
+        let why = eligible(Transport::BuiltIn, false, false, true, 44_100).unwrap_err();
+        assert_eq!(why, "upsampling is on");
+        assert!(eligible(Transport::Other(5), false, false, true, 96_000).is_err());
     }
 
     #[test]

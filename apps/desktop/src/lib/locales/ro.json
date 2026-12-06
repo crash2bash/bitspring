@@ -295,6 +295,7 @@
   "dev.testHelp": "Întâi un ton grav în stânga, apoi unul acut în dreapta.",
   "dev.log": "Jurnal de ieșire",
   "dev.logHelp": "Ce a cerut BitSpring de la Android și ce a primit. Trimite-ni-l dacă sunetul nu e în regulă.",
+  "dev.logFailed": "Jurnalul nu a putut fi trimis",
   "dev.speaker": "Difuzor",
   "dev.headphones": "Căști",
   "dev.dock": "Dock",

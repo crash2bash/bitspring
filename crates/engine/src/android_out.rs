@@ -49,6 +49,7 @@ use ndk::audio::{
 use crate::UserError;
 use crate::decode::Track;
 use crate::native_feed::NativeFeed;
+use crate::dsp::Upsample;
 use crate::native_rate::{self, Asked, Decision, Format, Got, Hardware, Mode, NativeRate};
 use crate::output::{self, NativeWire, OutBuf, OutFormat, PlayOptions, Playback, SignalPath, SoftVolume, StreamFormat, Transport};
 use crate::player::{OutputVolume, VolumeKind};
@@ -2496,7 +2497,8 @@ impl Player {
         let mode = Mode::from_u8(NATIVE_MODE.load(Ordering::Acquire));
         let sdk = sdk();
         let dop = output::wire_dsd_rate(track, opts).is_some();
-        let allowed = native_rate::eligible(info.transport, !info.bit_perfect.is_empty(), dop, rate)
+        let upsampling = matches!(opts.dsp.upsample, Upsample::UpTo(_));
+        let allowed = native_rate::eligible(info.transport, !info.bit_perfect.is_empty(), dop, upsampling, rate)
             .and_then(|()| native_rate::should_try(mode, sdk, aaudio::can_report_hardware(sdk)));
         if let Err(why) = allowed {
             log::info!("Native rate: not tried on {name} (id {android_id}): {why}");
@@ -2523,6 +2525,14 @@ impl Player {
             );
             let config = aaudio::Config { device_id: android_id, rate, channels: 2, format: format.aaudio() };
             let opened = aaudio::open(&config, native_data(io_addr.clone()), native_error(io_addr.clone(), failure.clone()));
+            // The device id is only a request: on another output, what the stream and its
+            // hardware report say nothing of this one (nothing learned, nothing seen). (0 is
+            // AAUDIO_UNSPECIFIED: Android didn't say, which isn't a different output.)
+            if let Some(routed) = opened.as_ref().ok().map(|s| s.device_id()).filter(|&d| d > 0 && d != android_id) {
+                log::info!("Native rate: Android routed the stream to device {routed}, not {android_id}");
+                log::info!("Native rate: fallback: not the output asked for ({mixer_note})");
+                return NativeTry::Mixer { hardware: seen };
+            }
             let hardware = opened.as_ref().ok().and_then(|s| s.hardware(sdk));
             seen = hardware.or(seen);
             let got = match &opened {
@@ -2550,7 +2560,7 @@ impl Player {
                     log::info!("Native rate: {why}; trying float");
                     format = Format::Float;
                 }
-                (Decision::Fallback(why), _) => {
+                (Decision::NotNative(why) | Decision::Fallback(why), _) => {
                     log::info!("Native rate: fallback: {why} ({mixer_note})");
                     return NativeTry::Mixer { hardware: seen };
                 }
@@ -2601,6 +2611,9 @@ impl Player {
         };
         let mut path = output::signal_path(track, &opts_eff, &plan, rate as f64, Some(physical), out_format, false, info.transport);
         path.native_rate = Some(NativeRate { confirmed });
+        // Integers go to Android, but nothing proves its mixer stays out of the way: shown as
+        // through the HAL, not "integer, direct".
+        path.integer_mode = false;
         if let Err(e) = stream.request_start() {
             // The stream closes (no callback after that) before the state it would read.
             drop(stream);

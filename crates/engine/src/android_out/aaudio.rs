@@ -169,6 +169,12 @@ impl Stream {
         unsafe { ffi::AAudioStream_getChannelCount(self.raw()) }.max(0) as u32
     }
 
+    /// The output Android actually opened the stream on (the builder's device id is only a
+    /// request).
+    pub fn device_id(&self) -> i32 {
+        unsafe { ffi::AAudioStream_getDeviceId(self.raw()) }
+    }
+
     /// The output's real configuration at open, where Android reports it (see
     /// [`can_report_hardware`]).
     pub fn hardware(&self, sdk: i32) -> Option<Hardware> {

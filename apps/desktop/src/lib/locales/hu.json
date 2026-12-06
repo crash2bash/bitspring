@@ -295,6 +295,7 @@
   "dev.testHelp": "Először mély hang bal oldalon, aztán magas jobb oldalon.",
   "dev.log": "Kimeneti napló",
   "dev.logHelp": "Mit kért a BitSpring az Androidtól, és mit kapott. Küldd el nekünk, ha nem jó a hang.",
+  "dev.logFailed": "Nem sikerült elküldeni a naplót",
   "dev.speaker": "Hangszóró",
   "dev.headphones": "Fejhallgató",
   "dev.dock": "Dokkoló",
