@@ -73,6 +73,27 @@ fn file_stamp(p: &Path) -> Option<(u64, u64)> {
 }
 
 /// Read tags and stream parameters only — no audio is decoded, so this takes milliseconds.
+/// A file's length in seconds from its header alone, its tags and audio left unread (what a
+/// CUE sheet's guess is checked against). None when the header doesn't say, or for DSD.
+pub(crate) fn header_duration(path: &Path) -> Option<f64> {
+    if crate::dsd::is_dsd_path(path) {
+        return None;
+    }
+    let (frames, rate) = if crate::lossless::is_lossless_extra(path) {
+        crate::lossless::header_length(path)?
+    } else {
+        let mss = MediaSourceStream::new(Box::new(File::open(path).ok()?), Default::default());
+        let mut hint = Hint::new();
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            hint.with_extension(&ext.to_ascii_lowercase());
+        }
+        let format = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).ok()?;
+        let track = format.default_track(TrackType::Audio)?;
+        (track.num_frames?, track.codec_params.as_ref().and_then(|p| p.audio())?.sample_rate?)
+    };
+    (rate > 0).then(|| frames as f64 / rate as f64)
+}
+
 pub fn scan_file(path: &Path) -> Result<(TrackInfo, Option<Cover>)> {
     let (size, mtime) = file_stamp(path).ok_or_else(|| anyhow!("cannot stat {}", path.display()))?;
     if crate::dsd::is_dsd_path(path) {

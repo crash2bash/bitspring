@@ -6,16 +6,19 @@
 //! coding doesn't make it smaller. Frames are coded on every core. The file gets a CRC per
 //! frame and a DSTI index; at the end it is read back through the engine and compared.
 //! A last partial frame is filled up with DSD silence (DST frames are always whole). Tags are
-//! not copied; the speakers the source names are. The file is written as `<out.dff>.tmp` and
-//! takes its name only once it has read back right, and never replaces the input.
+//! not copied; the speakers the source names (DSDIFF channel IDs, DSF channel type) are, where
+//! DSDIFF's channel IDs can name them, and the output says when they can't. The file is
+//! written to a temporary file of its own beside the output (`<out.dff>.<pid>.tmp`), takes its
+//! name only once it has read back right, and never replaces the input.
 
 #[path = "../src/dst_enc.rs"]
 mod dst_enc;
 
+use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use hifi_engine::dsd::{DSD64, DstDffWriter, probe, read_runs};
+use hifi_engine::dsd::{DSD64, DstDffWriter, dff_ids, dff_names, probe, read_runs};
 
 const FL: usize = 4704;
 
@@ -48,15 +51,12 @@ fn main() -> anyhow::Result<()> {
     let output = PathBuf::from(args.get(2).expect(usage));
     let order: usize = args.get(3).map(|s| s.parse().expect(usage)).unwrap_or(32);
     anyhow::ensure!((1..=128).contains(&order), "order is 1 to 128");
-    let mut tmp = output.clone().into_os_string();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    for o in [&output, &tmp] {
-        anyhow::ensure!(!same_file(&input, o), "{} is the input file: give another name for the output", o.display());
-    }
-    match convert(&input, &tmp, order) {
+    anyhow::ensure!(!same_file(&input, &output), "{} is the input file: give another name for the output", output.display());
+    let (tmp, file) = temp_beside(&output)?;
+    // From here on `tmp` is this run's own file: the only one it ever removes.
+    let done = convert(&input, &tmp, file, order).and_then(|()| std::fs::rename(&tmp, &output).map_err(Into::into));
+    match done {
         Ok(()) => {
-            std::fs::rename(&tmp, &output)?;
             eprintln!("{}: written", output.display());
             Ok(())
         }
@@ -67,8 +67,25 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
-/// Code `input` into `output` and read it back.
-fn convert(input: &Path, output: &Path, order: usize) -> anyhow::Result<()> {
+/// A new file of this run's own beside `output` (`<output>.<pid>.tmp`, `<output>.<pid>.<n>.tmp`
+/// when that is taken), made with `create_new` so nothing that is already there is touched.
+fn temp_beside(output: &Path) -> anyhow::Result<(PathBuf, File)> {
+    let pid = std::process::id();
+    for n in 0..1000u32 {
+        let mut name = output.as_os_str().to_owned();
+        name.push(if n == 0 { format!(".{pid}.tmp") } else { format!(".{pid}.{n}.tmp") });
+        let path = PathBuf::from(name);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(f) => return Ok((path, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(anyhow::anyhow!("{}: {e}", path.display())),
+        }
+    }
+    anyhow::bail!("{}: no free name for a temporary file beside it", output.display())
+}
+
+/// Code `input` into `output` (open as `file`) and read it back.
+fn convert(input: &Path, output: &Path, file: File, order: usize) -> anyhow::Result<()> {
     let h = probe(input)?;
     anyhow::ensure!(h.rate == DSD64, "DST is defined for DSD64 only, this is {}", hifi_engine::dsd::dsd_name(h.rate));
     anyhow::ensure!((1..=6).contains(&h.channels), "DST codes 1 to 6 channels, this has {}", h.channels);
@@ -78,7 +95,13 @@ fn convert(input: &Path, output: &Path, order: usize) -> anyhow::Result<()> {
     eprintln!("{}: {} ch, {:.1} s; coding with order {order} on {threads} threads", input.display(), ch, h.duration_secs());
 
     let started = Instant::now();
-    let mut w = DstDffWriter::create(output, DSD64, ch, h.speakers.as_deref())?;
+    let ids: Vec<String> = dff_ids(ch, h.speakers.as_deref()).iter().map(|id| String::from_utf8_lossy(id).trim_end().to_string()).collect();
+    match h.speakers.as_deref() {
+        Some(s) if dff_names(s) => eprintln!("speakers {:?} kept: channel IDs {}", s, ids.join(" ")),
+        Some(s) => eprintln!("speakers {:?} can't be named with DSDIFF channel IDs: written as {} (positions lost)", s, ids.join(" ")),
+        None => eprintln!("the source doesn't name its speakers: channel IDs {}", ids.join(" ")),
+    }
+    let mut w = DstDffWriter::from_file(file, DSD64, ch, h.speakers.as_deref())?;
     let mut pending: Vec<Vec<u8>> = vec![Vec::new(); ch];
     let mut hashes = vec![0xcbf2_9ce4_8422_2325u64; ch];
     let mut total = 0u64; // bytes per channel read
