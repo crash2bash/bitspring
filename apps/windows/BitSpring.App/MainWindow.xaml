@@ -39,11 +39,13 @@
                         VerticalAlignment="Center"
                         AutomationProperties.AccessibilityView="Raw"
                         Source="ms-appx:///Assets/BitSpring-64.png" />
-                    <!-- The brand's name: the one word not translated. -->
+                    <!-- The brand's name: the one word not translated. (The last to give way to the sections, the sign stays: TitleFit.) -->
                     <TextBlock
+                        x:Name="Wordmark"
                         VerticalAlignment="Center"
                         Style="{StaticResource WordmarkText}"
-                        Text="BitSpring" />
+                        Text="BitSpring"
+                        Visibility="{x:Bind local:Ui.Unless(Fit.Bare), Mode=OneWay}" />
                 </StackPanel>
             </TitleBar.LeftHeader>
 
@@ -93,7 +95,17 @@
                         Style="{StaticResource TitleKeyStyle}"
                         ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'enh.dialog'), Mode=OneWay}">
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock VerticalAlignment="Center" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.button'), Mode=OneWay}" />
+                            <!-- (The word gives way to a sign when even that leaves the sections short: TitleFit.) -->
+                            <FontIcon
+                                VerticalAlignment="Center"
+                                FontSize="16"
+                                Glyph="&#xE9E9;"
+                                Visibility="{x:Bind local:Ui.Shown(Fit.Tight), Mode=OneWay}" />
+                            <TextBlock
+                                x:Name="EnhancersLabel"
+                                VerticalAlignment="Center"
+                                Text="{x:Bind local:Ui.T(Store.Strings, 'enh.button'), Mode=OneWay}"
+                                Visibility="{x:Bind local:Ui.Unless(Fit.Tight), Mode=OneWay}" />
                             <TextBlock
                                 x:Name="EnhancersWord"
                                 VerticalAlignment="Center"
@@ -142,7 +154,9 @@
                                 VerticalAlignment="Center">
                                 <Ellipse x:Name="OutputDot" Fill="{x:Bind local:Ui.DotBrush(Store.OutputDot), Mode=OneWay}" />
                             </Grid>
+                            <!-- (Its width gives way to the sections when the bar is short: TitleFit.) -->
                             <TextBlock
+                                x:Name="OutputNameWord"
                                 MaxWidth="220"
                                 VerticalAlignment="Center"
                                 Text="{x:Bind Store.OutputName, Mode=OneWay}"

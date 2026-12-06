@@ -64,7 +64,7 @@ public sealed partial class MainWindow : Window
         AppTitleBar.Loaded += (_, _) =>
         {
             refitInsets = CaptionInsets.Mend(AppTitleBar, AppWindow);
-            Fit.Watch(Sections, EnhancersWord, RateWord);
+            Fit.Watch(Sections, Wordmark, OutputNameWord, EnhancersLabel, EnhancersWord, RateWord);
         };
         PaintCaptionButtons();
         SystemBackdrop = Backdrops.Best(Root);
@@ -737,9 +737,11 @@ internal static class CaptionInsets
 }
 
 /// <summary>
-/// Whether the title bar has room for the keys' second words (what the Enhancers do, the rate):
-/// when the sections would be cut short (a narrow window, a long language) they go, and they come
-/// back once there is room for them again.
+/// Whether the title bar has room for the sections whole: when they would be cut short (a narrow
+/// window, a long language, a DAC with a long name) the keys' second words go first (what the
+/// Enhancers do, the rate), then the output's name gives way, down to a few words and an
+/// ellipsis, then the Enhancers key's word gives way to its sign, then the brand's name (the
+/// narrowest window, in a long language); all come back, in the other order, once there is room.
 /// </summary>
 public sealed partial class TitleFit : System.ComponentModel.INotifyPropertyChanged
 {
@@ -749,18 +751,43 @@ public sealed partial class TitleFit : System.ComponentModel.INotifyPropertyChan
     /// <summary>The keys' spacing, which goes with each word.</summary>
     private const double Spacing = 8;
 
+    /// <summary>The output's name at most, and the least it gives way to (a word or two, then "…").</summary>
+    private const double NameFull = 220;
+    private const double NameLeast = 96;
+
+    /// <summary>The Enhancers key's sign, in place of its word.</summary>
+    private const double SignWidth = 16;
+
+    /// <summary>The brand's sign and name stand this far apart (the left header's spacing).</summary>
+    private const double BrandSpacing = 10;
+
     private SelectorBar? sections;
+    private FrameworkElement? wordmark;
+    private TextBlock? name;
+    private FrameworkElement? enhancers;
     private FrameworkElement[] words = [];
     private double freed;
+    private double tightFreed;
+    private double bareFreed;
 
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 
+    /// <summary>The keys' second words are gone (and the output's name may be cut short).</summary>
     public bool Compact { get; private set; }
 
+    /// <summary>Shorter still: the Enhancers key shows its sign, not its word.</summary>
+    public bool Tight { get; private set; }
+
+    /// <summary>The shortest: the brand's sign without its name.</summary>
+    public bool Bare { get; private set; }
+
     /// <summary>Follows the room the title bar gives the sections (its content).</summary>
-    public void Watch(SelectorBar bar, params FrameworkElement[] secondWords)
+    public void Watch(SelectorBar bar, FrameworkElement brandName, TextBlock outputName, FrameworkElement enhancersWord, params FrameworkElement[] secondWords)
     {
         sections = bar;
+        wordmark = brandName;
+        name = outputName;
+        enhancers = enhancersWord;
         words = secondWords;
         if (VisualTreeHelper.GetParent(bar) is FrameworkElement presenter && VisualTreeHelper.GetParent(presenter) is FrameworkElement room)
         {
@@ -781,15 +808,90 @@ public sealed partial class TitleFit : System.ComponentModel.INotifyPropertyChan
         {
             needed += item.ActualWidth + item.Margin.Left + item.Margin.Right;
         }
-        if (!Compact && room < needed)
+        double spare = room - needed;
+        if (!Compact)
         {
+            if (spare >= 0)
+            {
+                return;
+            }
             freed = words.Sum(word => word.Visibility == Visibility.Visible ? word.ActualWidth + Spacing : 0);
             Set(true);
+            // (Words that were shown: the room changes, and the next look goes on from there. None
+            // shown: nothing moves, so this one goes on.)
+            if (freed > 0)
+            {
+                return;
+            }
         }
-        else if (Compact && room - freed >= needed + Slack)
+        // Down to the brand's sign: its name comes back first, once that fits.
+        if (Bare)
+        {
+            if (spare - bareFreed >= Slack)
+            {
+                SetBare(false);
+            }
+            return;
+        }
+        // The Enhancers key is down to its sign: still short, the brand's name goes too; with room,
+        // the key gets its word back first.
+        if (Tight)
+        {
+            if (spare < 0 && wordmark is not null)
+            {
+                bareFreed = wordmark.ActualWidth + BrandSpacing;
+                SetBare(true);
+            }
+            else if (spare - tightFreed >= Slack)
+            {
+                SetTight(false);
+            }
+            return;
+        }
+        // The second words are gone: the name takes what is short or spare (the room changes by as
+        // much, so the next look finds nothing to do).
+        if (name is not null)
+        {
+            double fit = Math.Clamp(name.ActualWidth + spare, NameLeast, NameFull);
+            if (Math.Abs(fit - name.MaxWidth) >= 1)
+            {
+                // (Only a name cut shorter, or one cut that now gets more, moves the bar: then the
+                // room changes and the next look goes on from there.)
+                bool moves = fit < name.ActualWidth - 0.5 || (name.IsTextTrimmed && fit > name.ActualWidth + 0.5);
+                name.MaxWidth = fit;
+                if (moves)
+                {
+                    return;
+                }
+            }
+        }
+        // The name is as short as it goes and the sections are still cut: the word gives way to its sign.
+        if (spare < 0)
+        {
+            if (enhancers is not null)
+            {
+                tightFreed = Math.Max(0, enhancers.ActualWidth - SignWidth);
+                SetTight(true);
+            }
+            return;
+        }
+        bool nameWhole = name is null || name.MaxWidth >= NameFull || !name.IsTextTrimmed;
+        if (nameWhole && spare - freed >= Slack)
         {
             Set(false);
         }
+    }
+
+    private void SetBare(bool bare)
+    {
+        Bare = bare;
+        PropertyChanged?.Invoke(this, new(nameof(Bare)));
+    }
+
+    private void SetTight(bool tight)
+    {
+        Tight = tight;
+        PropertyChanged?.Invoke(this, new(nameof(Tight)));
     }
 
     private void Set(bool compact)
