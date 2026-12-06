@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -140,9 +142,13 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
                 // Centred in its page, as the cover is: the strip's room is the page's here, and a
                 // card at the top left a hole above the icons. Taller than the page (large text,
                 // landscape), the column takes the page's height and scrolls, as before.
-                Face.Signal -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                // The card takes the cover's room: as tall as the page is wide, or the whole page
+                // when that is shorter (landscape). Taller content scrolls. A margin above and below
+                // keeps the glass pane's shadow inside the scrolling column, which clips it.
+                Face.Signal -> BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val room = minOf(maxWidth, maxHeight) - 1.dp // a pixel short: rounding must not make it scroll
                     Column(Modifier.fillMaxWidth().fadeWhereMore(rememberScrollState())) {
-                        SignalCard(readout, player.playing, player::meter, notice = player.usbNoAccess?.let { name -> { UsbNoAccessNotice(name, player::askUsbAgain) } })
+                        SignalCard(readout, player.playing, player::meter, Modifier.padding(vertical = SHADOW_ROOM).heightIn(min = room - SHADOW_ROOM * 2), notice = player.usbNoAccess?.let { name -> { UsbNoAccessNotice(name, player::askUsbAgain) } })
                     }
                 }
                 // (The test's stand-in has no album: its initial on the slate square, no link.)
@@ -210,6 +216,8 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
 
 /** The screen's side margin: the pager reaches into it (see [bleed]). */
 private val PAGE_GUTTER = 16.dp
+/** Room above and below the Signal card for the glass pane's shadow. */
+private val SHADOW_ROOM = 8.dp
 
 /**
  * Lays the pager out [gutter] past each side of its place, with as much content padding, so a
