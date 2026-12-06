@@ -31,15 +31,18 @@ struct MiniPlayer: View {
             let art: CGFloat = placement == .accessory ? (compact ? 28 : 36) : 40
             let largeText = placement == .inset && dynamicTypeSize.isAccessibilitySize
             HStack(spacing: 12) {
-                // The cover: the album in the library (not the channel test's).
-                Button { model.goToLibrary(.album) } label: {
+                // The cover: back to where the queue was started in the library (not the channel
+                // test's); a long press offers its album, artist and folder.
+                Button { model.goToSource() } label: {
                     CoverThumb(image: model.cover, size: art, corner: art / 2)
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .disabled(store.testing)
-                .help(s.t("mini.openAlbum"))
-                .accessibilityLabel(now.album.map { s.t("mini.openAlbumNamed", ["album": $0]) } ?? s.t("mini.openAlbum"))
+                .help(s.t("np.openSource"))
+                .accessibilityLabel(s.t("np.openSource"))
+                .accessibilityValue(now.album ?? "")
+                .contextMenu { if !store.testing { GoToLibrary(openAlbum: "mini.openAlbum", openArtist: "mini.openArtist") } }
                 VStack(alignment: .leading, spacing: 1) {
                     Button { openPlayer() } label: {
                         Text(now.title)

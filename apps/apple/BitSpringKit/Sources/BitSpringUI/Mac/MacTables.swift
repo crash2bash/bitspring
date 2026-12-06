@@ -9,12 +9,15 @@ import SwiftUI
 
 /// A column of a track table.
 enum TrackCell: Hashable {
-    case number, title, artist, album, format, resolution, dr, time, rating, heart
+    /// `cover`: the album's cover in place of the number (the track list, where rows of every
+    /// album meet: Android's Tracks tab); its header is still the number's, and orders by it.
+    case number, cover, title, artist, album, format, resolution, dr, time, rating, heart
 
     /// Its fixed width; nil: it shares what is left (by ``weight``).
     var width: CGFloat? {
         switch self {
         case .number: 22
+        case .cover: 28
         case .format: 86
         case .resolution: 70
         case .dr: 44
@@ -36,7 +39,7 @@ enum TrackCell: Hashable {
     /// The order it sorts the track list by (TrackTable.svelte's headers).
     var sort: TrackSort? {
         switch self {
-        case .number: .number
+        case .number, .cover: .number
         case .title: .title
         case .artist: .artist
         case .album: .album
@@ -134,7 +137,7 @@ struct MacTableHeader: View {
 
     private func label(_ cell: TrackCell) -> String {
         switch cell {
-        case .number: pick == nil ? "" : s.t("col.number")
+        case .number, .cover: pick == nil ? "" : s.t("col.number")
         case .title: s.t("col.title")
         case .artist: s.t("col.artist")
         case .album: s.t("col.album")
@@ -272,6 +275,12 @@ struct MacTrackRow: View {
                 .animation(Motion.hover, value: over)
                 .frame(width: 22, height: 22, alignment: .trailing)
                 .contentShape(Rectangle())
+            }
+            .buttonStyle(MacKeyStyle())
+            .accessibilityLabel(s.t("track.play", ["title": track.title]))
+        case .cover:
+            Button(action: play) {
+                MacRowCover(track: track, current: current, over: over, live: live)
             }
             .buttonStyle(MacKeyStyle())
             .accessibilityLabel(s.t("track.play", ["title": track.title]))
@@ -441,7 +450,7 @@ struct MacTrackTable: View {
         let library = model.library
         let tracks = library.shownTracks
         let paths = tracks.map(\.path)
-        let cells: [TrackCell] = [.number, .title, .artist, .album, .format] + (library.anyDynamics ? [.dr] : []) + [.time] + (library.ratingsShown ? [.rating] : []) + [.heart]
+        let cells: [TrackCell] = [.cover, .title, .artist, .album, .format] + (library.anyDynamics ? [.dr] : []) + [.time] + (library.ratingsShown ? [.rating] : []) + [.heart]
         let cols = TrackCols(cells, width: width > 0 ? width : outer)
         let now = model.store.now?.path
         VStack(alignment: .leading, spacing: 0) {
@@ -508,7 +517,50 @@ struct MacTrackTable: View {
         let library = model.library
         let tracks = library.shownTracks
         guard let i = tracks.firstIndex(where: { $0.path == track.path }) else { return }
-        library.play(tracks, from: i)
+        library.play(tracks, from: i, source: PlayedFrom(.tracks))
+    }
+}
+
+/// A track's album cover in a table's first column (28, radius 6): the grid's small copy, the
+/// album's letter on the slate where it has none. Under the pointer it darkens under the play
+/// mark; the current track's goes dark under a ring in the signal's colour, with the playing or
+/// paused mark on it.
+struct MacRowCover: View {
+    let track: LibTrack
+    let current: Bool
+    let over: Bool
+    let live: Color
+    @Environment(AppModel.self) private var model
+
+    static let side: CGFloat = 28
+    private static let corner: CGFloat = 6
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Self.corner, style: .circular)
+        ZStack {
+            if let album = model.library.album(track.albumId) {
+                MacArt(album: album, side: Self.side, corner: Self.corner)
+            } else {
+                Web.slate700
+            }
+            if current {
+                shape.fill(Color.black.opacity(0.5))
+                shape.strokeBorder(live, lineWidth: 1.5)
+                SVGIcon(layers: model.store.playing ? WebIcon.Mock.play : WebIcon.Mock.pause, box: CGSize(width: 20, height: 20), width: 10)
+                    .foregroundStyle(live)
+            } else {
+                shape.fill(Color.black.opacity(0.45))
+                    .opacity(over ? 1 : 0)
+                SVGIcon(layers: WebIcon.Mock.play, box: CGSize(width: 20, height: 20), width: 10)
+                    .foregroundStyle(Web.porcelain)
+                    .opacity(over ? 1 : 0)
+            }
+        }
+        .animation(Motion.hover, value: over)
+        .frame(width: Self.side, height: Self.side)
+        .clipShape(shape)
+        .boxShadows(shape, [.outer(0, 0, 0, 1, .white.opacity(0.07))])
+        .contentShape(shape)
     }
 }
 #endif

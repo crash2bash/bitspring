@@ -223,13 +223,13 @@ private struct Record: View {
         GeometryReader { geo in
             let side = max(120, min(geo.size.width, geo.size.height - (20 + 28 + 16 + 68), 400))
             VStack(spacing: 0) {
-                Button { model.goToLibrary(.album) } label: {
+                Button { model.goToSource() } label: {
                     BigCover(image: store.now == nil ? nil : model.cover, side: side, corner: 14)
                 }
                 .buttonStyle(.plain)
                 .disabled(store.now == nil || store.testing)
                 .accessibilityLabel(s.t("common.cover", ["album": store.now?.album ?? store.now?.title ?? ""]))
-                .accessibilityHint(s.t("np.openAlbum"))
+                .accessibilityHint(s.t("np.openSource"))
                 .accessibilityHidden(store.now == nil)
                 .contextMenu { if store.now != nil && !store.testing { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
                 SeekBar(beside: true)
@@ -387,14 +387,14 @@ private struct CoverFace: View {
             // start): with nothing loaded an output's error is said nowhere else.
             let titleSays = store.now == nil && store.error != nil && store.queue.indices.contains(store.index)
             VStack(spacing: 0) {
-                Button { model.goToLibrary(.album) } label: {
+                Button { model.goToSource() } label: {
                     BigCover(image: store.now == nil ? nil : model.cover, side: side, corner: 18)
                 }
                 .buttonStyle(.plain)
                 .disabled(store.now == nil || store.testing)
-                .help(s.t("np.openAlbum"))
+                .help(s.t("np.openSource"))
                 .accessibilityLabel(s.t("common.cover", ["album": store.now?.album ?? store.now?.title ?? ""]))
-                .accessibilityHint(s.t("np.openAlbum"))
+                .accessibilityHint(s.t("np.openSource"))
                 .accessibilityHidden(store.now == nil || store.testing)
                 .contextMenu { if store.now != nil { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
                 .overlay(alignment: .bottom) {

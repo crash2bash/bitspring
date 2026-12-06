@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { mock, mockCover } from "./mock";
 import { num, t, tn } from "./i18n.svelte";
 import type { Repeat } from "./playOrder";
+import { filePath, folderName } from "./paths";
 
 export interface Device {
   uid: string;
@@ -537,9 +538,12 @@ export interface DynamicsUpdate {
   albums: Record<string, Dynamics> | null;
 }
 
-/** A request to show something in the library ("go to this artist / album"). */
+/** A request to show something in the library ("go to this artist / album / folder"), or where
+ *  the queue was started (the Tracks section, a playlist). */
 export interface LibraryGoto {
-  kind: "artist" | "album";
+  kind: "artist" | "album" | "folder" | "tracks" | "playlist";
+  /** kind "playlist": which one. */
+  playlist?: string;
   /** The playing file — the surest way to find its album in the library. */
   path: string;
   artist: string | null;
@@ -918,14 +922,11 @@ export function clock(secs: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** The file a path reads: a CUE track's path ("…/Image.flac#cue:17266-39553") names its
- *  album's image file and its part of it. */
-export function filePath(p: string): string {
-  return p.replace(/#cue:\d+-\d*$/, "").replace(/#sacd:\d+$/, "");
-}
+export { filePath };
 
 export function fileName(p: string): string {
-  return filePath(p).split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? p;
+  // (A backslash parts folders in a Windows path only: see paths.ts.)
+  return folderName(filePath(p)).replace(/\.[^.]+$/, "");
 }
 
 /** File name without a leading track number ("01 So What" → "So What"). */

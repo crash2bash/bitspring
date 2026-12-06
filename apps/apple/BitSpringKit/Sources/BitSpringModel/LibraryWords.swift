@@ -59,4 +59,24 @@ extension Strings {
     public func libraryCount(_ status: LibraryStatus?) -> String {
         tn("lib.nAlbums", Double(status?.albums ?? 0))
     }
+
+    /// A folder's facts in its row: "3 folders, 72 tracks", or for a folder of files
+    /// "12 tracks, 24/96" ("MP3" when lossy). (Android's `folderFacts`.)
+    public func folderFacts(_ f: FolderNode) -> String {
+        if !f.folders.isEmpty {
+            return list(tn("lib.nFolders", Double(f.folders.count)), tn("lib.nTracks", Double(f.trackCount)))
+        }
+        return list(tn("lib.nTracks", Double(f.trackCount)), f.maxBits.map { resolution($0, f.maxRate) } ?? f.format)
+    }
+
+    /// The Folders section's count: the folders of the level shown, a folder of files' tracks; a
+    /// search's finds (the tracks found, or the folders when only folders were).
+    public func foldersCount(_ tree: FolderTree?, shown: FolderNode?, hits: FolderHits?) -> String {
+        guard let tree else { return "" }
+        if let hits {
+            return hits.tracks.isEmpty && !hits.folders.isEmpty ? tn("lib.nFolders", Double(hits.folders.count)) : tn("lib.nTracks", Double(hits.tracks.count))
+        }
+        guard let shown else { return tn("lib.nFolders", Double(tree.roots.count)) }
+        return shown.folders.isEmpty ? tn("lib.nTracks", Double(shown.tracks.count)) : tn("lib.nFolders", Double(shown.folders.count))
+    }
 }
