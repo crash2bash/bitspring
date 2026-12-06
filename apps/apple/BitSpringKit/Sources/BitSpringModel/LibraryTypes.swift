@@ -72,6 +72,10 @@ public struct LibTrack: Codable, Sendable, Hashable, Identifiable {
     public var mtime: Int64
     public var albumId: String
     public var hiRes: Bool
+    /// The core can write its tags (`tagsEditable`, the engine's `can_edit_track`): not DSD
+    /// (DSF, DFF, DSD in WavPack), not a part of a CUE image or SACD ISO, a format it writes.
+    /// Nil from a core that doesn't say (``TagDraft`` then goes by the name and the bits).
+    public var tagsEditable: Bool?
 
     public var id: String { path }
 
@@ -79,8 +83,9 @@ public struct LibTrack: Codable, Sendable, Hashable, Identifiable {
         path: String, title: String, artist: String?, albumArtist: String? = nil, album: String?, genre: String? = nil,
         year: String? = nil, trackNumber: Int?, discNumber: Int? = nil, duration: Double, sampleRate: Int, bits: Int?,
         channels: Int = 2, format: String, lossless: Bool, hasCover: Bool = false, size: Int64 = 0, mtime: Int64 = 0,
-        albumId: String, hiRes: Bool
+        albumId: String, hiRes: Bool, tagsEditable: Bool? = nil
     ) {
+        self.tagsEditable = tagsEditable
         self.path = path
         self.title = title
         self.artist = artist
@@ -173,10 +178,12 @@ public struct LibrarySubfolder: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// A request to show something of what plays in the library ("go to this artist / album"),
-/// api.ts's `LibraryGoto`.
+/// A request to show something of what plays in the library ("go to this artist / album /
+/// folder"), api.ts's `LibraryGoto` (the folder: Android's).
 public struct LibraryGoto: Sendable, Hashable {
-    public enum Kind: String, Sendable { case album, artist }
+    /// `folder`: the folder its file is in, in the Folders section (a file the library doesn't
+    /// know: its album, as `album`).
+    public enum Kind: String, Sendable { case album, artist, folder }
 
     public var kind: Kind
     /// The playing file: the surest way to find its album in the library.
@@ -192,17 +199,19 @@ public struct LibraryGoto: Sendable, Hashable {
     }
 }
 
-// Folder paths in the user's words (folderPlace.ts).
+// Folder paths in the user's words (folderPlace.ts). Apple's paths only: "/" is the one
+// separator (a backslash is a character a file's name may hold, "Live\Set.flac"), where the web
+// UI's helpers also take Windows paths apart.
 public enum FolderPlace {
     public static func parts(_ path: String) -> [String] {
-        path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).map(String.init)
+        path.split(separator: "/").map(String.init)
     }
 
     public static func name(_ path: String) -> String { parts(path).last ?? path }
 
     /// The folder a path is in; a root stays itself.
     public static func parent(_ path: String) -> String {
-        guard let cut = path.lastIndex(where: { $0 == "/" || $0 == "\\" }) else { return path }
+        guard let cut = path.lastIndex(of: "/") else { return path }
         return cut == path.startIndex ? String(path[cut]) : String(path[..<cut])
     }
 
@@ -229,7 +238,7 @@ public enum FolderPlace {
     /// Whether `path` is `folder` or something inside it ("/a/bc" is not inside "/a/b").
     public static func isInside(_ path: String, _ folder: String) -> Bool {
         if path == folder { return true }
-        let f = folder.hasSuffix("/") || folder.hasSuffix("\\") ? folder : folder + (folder.contains("\\") ? "\\" : "/")
+        let f = folder.hasSuffix("/") ? folder : folder + "/"
         return path.hasPrefix(f)
     }
 }

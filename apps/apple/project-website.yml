@@ -25,17 +25,13 @@ packages:
     exactVersion: 2.10.1
 targets:
   BitSpring-macOS:
-    sources:
-      - path: ../../LICENSE
-        buildPhase: resources
-      - path: ../../NOTICE
-        buildPhase: resources
+    # (LICENSE and NOTICE: project.yml's, every build carries them.)
     dependencies:
       - package: Sparkle
     settings:
       configs:
         ReleaseWebsite:
-          MARKETING_VERSION: "0.27.5"
-          CURRENT_PROJECT_VERSION: "0.27.5"
+          MARKETING_VERSION: "0.27.10"
+          CURRENT_PROJECT_VERSION: "0.27.10"
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BITSPRING_WEBSITE_UPDATER"
           INFOPLIST_FILE: target/WebsiteInfo.plist

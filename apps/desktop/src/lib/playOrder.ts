@@ -33,3 +33,12 @@ export function shuffledOrder(length: number, first: number, random: () => numbe
 export function straightOrder(places: number[]): number[] {
   return places.map((_, i) => i).sort((a, b) => places[a] - places[b]);
 }
+
+/** How many entries go into one push: a whole folder's worth spread into one call (a hundred
+ *  thousand paths) overflows the stack. */
+const CHUNK = 10_000;
+
+/** Add `items` to the end of `into`, however many there are. */
+export function appendAll<T>(into: T[], items: readonly T[]): void {
+  for (let i = 0; i < items.length; i += CHUNK) into.push(...items.slice(i, i + CHUNK));
+}

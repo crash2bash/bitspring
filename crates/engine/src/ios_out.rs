@@ -79,6 +79,14 @@ pub fn system_volume() -> Option<f32> {
     (!current_route().is_some_and(|r| r.wired)).then(slider_volume)
 }
 
+/// The slider's position on a wired output, where [`system_volume`] reports nothing. Only for
+/// the UI's reminder: a DAC whose volume the iPhone's keys move may get scaled samples below
+/// maximum, while one without a volume of its own (iOS locks the keys) gets them untouched,
+/// and the two can't be told apart here.
+pub fn wired_slider_volume() -> Option<f32> {
+    current_route().is_some_and(|r| r.wired).then(slider_volume)
+}
+
 /// Why DSD can't go out as DoP right now, if something system-wide prevents it.
 pub fn dop_blocker() -> Option<UserError> {
     (slider_volume() < FULL_VOLUME).then_some(UserError::DopVolume)
@@ -284,19 +292,55 @@ impl Player {
         // iOS can't list a route's rates, so on a wired output ask for the file's own rate (or
         // the upsampling target) and read back what iOS took: a refused rate is resampled to
         // below. The speaker, Bluetooth and AirPlay keep the rates they have been seen at.
-        let mut rates: Vec<RateRange> = info.rates;
+        let layout = crate::channels::default_layout(2);
+        // Only rates the resampler can reach from this track (an odd source rate can't go to
+        // every one); the track's own rate always.
+        let src = track.sample_rate;
+        let feasible = |hz: &f64| {
+            let r = hz.round() as u32;
+            r == src || crate::dsp::resample::phases(src, r) <= crate::dsp::resample::MAX_PHASES
+        };
+        let seen: Vec<RateRange> = info.rates.into_iter().filter(|r| feasible(&r.min)).collect();
+        let mut rates = seen.clone();
         if info.wired {
-            rates.extend(USB_RATES.into_iter().chain([f64::from(track.sample_rate)]).map(RateRange::exact));
+            rates.extend(USB_RATES.into_iter().chain([f64::from(src)]).filter(feasible).map(RateRange::exact));
         }
-        let mut plan = output::plan(&track, opts, &rates, &info.name, dop_ok, &crate::channels::default_layout(2))?;
-        let device_rate = activate_at(plan.target)?;
+        let mut plan = match output::plan(&track, opts, &rates, &info.name, dop_ok, &layout) {
+            Ok(plan) => plan,
+            // A guessed rate can ask the resampler for more than it does (an odd source rate
+            // upsampled to 192 kHz): then plan among the rates the route is known to run at, as
+            // before the guesses.
+            Err(e) if info.wired => output::plan(&track, opts, &seen, &info.name, dop_ok, &layout).map_err(|_| e)?,
+            Err(e) => return Err(e),
+        };
+        let mut device_rate = activate_at(plan.target)?;
         remember_rate(&info.uid, device_rate);
         if (device_rate - plan.target).abs() >= 0.5 {
             if plan.dop {
                 failed_dop().lock().unwrap().entry(info.uid.clone()).or_default().push(plan.target as u32);
                 return Err(output::dop_error(&info.name, (plan.target * 16.0).round() as u32));
             }
-            plan = output::plan(&track, opts, &[RateRange::exact(device_rate)], &info.name, false, &crate::channels::default_layout(2))?;
+            // iOS kept another rate: plan again among the rates this route is known to take (the
+            // one it kept among them), so a refused 768 kHz still gets 384 kHz if that was seen
+            // here, and ask once more when that is another rate.
+            // (Not the rate just refused: the one retry tries another.)
+            let refused = plan.target;
+            let known: Vec<RateRange> = seen_rates().lock().unwrap().get(&info.uid).cloned().unwrap_or_default().into_iter()
+                .filter(|hz| (hz - refused).abs() >= 0.5 && feasible(hz))
+                .map(RateRange::exact)
+                .collect();
+            if let Ok(retry) = output::plan(&track, opts, &known, &info.name, false, &layout) {
+                if (retry.target - device_rate).abs() >= 0.5 {
+                    device_rate = activate_at(retry.target)?;
+                    remember_rate(&info.uid, device_rate);
+                }
+                if (retry.target - device_rate).abs() < 0.5 {
+                    plan = retry;
+                }
+            }
+            if (plan.target - device_rate).abs() >= 0.5 {
+                plan = output::plan(&track, opts, &[RateRange::exact(device_rate)], &info.name, false, &layout)?;
+            }
         }
 
         let channels = 2u32;

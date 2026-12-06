@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, systemVolumeAtUnity, transportLabel, type Level, type NowPlaying, type Status } from "./api";
+  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, signalNow, systemVolumeAtUnity, transportLabel, type Level, type NowPlaying, type Status } from "./api";
   import { list, num, sentences, t } from "./i18n.svelte";
   import { sheetCovers } from "./sheet";
   import Scrub from "./Scrub.svelte";
@@ -79,14 +79,16 @@
     return steps;
   });
 
+  /** Bit-perfect, and bits cut on the way in, as they stand now. */
+  let bits = $derived(now ? signalNow(now, status) : null);
   /** The path is bit-perfect and no software volume scales the samples now. */
-  let exactAtUnity = $derived(!!signal?.bitPerfect && status.volumeDb === null);
+  let exactAtUnity = $derived(!!bits?.bitPerfect && status.volumeDb === null);
   /** …and iOS's own volume doesn't either: the DAC gets the file's own samples. */
   let exact = $derived(exactAtUnity && systemVolumeAtUnity(status));
 
   let links = $derived.by(() => {
     if (!signal) return null;
-    const decode = signal.sourceBits !== null && signal.sourceBits > 24 ? t("step.truncate") : null;
+    const decode = bits?.sourceTruncated ? t("step.truncate", { bits: signal.sourceBits ?? 32 }) : null;
     const parts = [...processing];
     if (!signal.exclusive) parts.push(osMixer());
     const toDac = parts.length ? list(parts) : null;
@@ -132,7 +134,10 @@
     // iOS may scale the samples by the system volume (unless the DAC takes the volume itself).
     if (exactAtUnity && !systemVolumeAtUnity(status))
       return sentences([t("verdict.iosVolume"), noDsdOut]);
-    if (exact) return sentences([t(signal.transport === "Network" ? "verdict.network" : "verdict.bitPerfect"), noDsdOut]);
+    // A wired DAC on the iPhone with the slider below maximum: iOS may scale the samples if
+    // the keys move this DAC's volume (and doesn't if it locks them, as for the FiiO Q7).
+    const wiredHint = status.wiredVolume != null && status.wiredVolume < 0.999 && t("verdict.iosVolumeWired");
+    if (exact) return sentences([t(signal.transport === "Network" ? "verdict.network" : "verdict.bitPerfect"), wiredHint, noDsdOut]);
     const reasons = list([links.decode, links.toDac, links.out]);
     if (!reasons && signal.sourceLossy) return sentences([t("verdict.lossy"), noDsdOut]);
     return sentences([

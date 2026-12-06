@@ -853,10 +853,13 @@ private struct EqSideColumn: View {
                 .frame(height: 28)
                 .padding(.bottom, 8)
                 let presets = eq.eqs?.presets ?? []
-                ForEach(Array(presets.enumerated()), id: \.element.id) { i, p in
-                    let on = p.id == eq.editId
-                    let previousOn = i > 0 && presets[i - 1].id == eq.editId
-                    PresetRow(name: p.name, meta: p.preset, on: on, live: on && eq.heard, rule: i > 0 && !on && !previousOn) { eq.choose(p.id) }
+                // (Made as they scroll into sight: imported headphone profiles add up.)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(presets.enumerated()), id: \.element.id) { i, p in
+                        let on = p.id == eq.editId
+                        let previousOn = i > 0 && presets[i - 1].id == eq.editId
+                        PresetRow(name: p.name, meta: p.preset, on: on, live: on && eq.heard, rule: i > 0 && !on && !previousOn) { eq.choose(p.id) }
+                    }
                 }
                 Button { eq.exporting = EqExport(format: .hifi, all: true) } label: {
                     Hovering { over in

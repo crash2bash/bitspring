@@ -160,6 +160,20 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    /** Back from the system's "All files access" switch (or anywhere else): when what the app
+     *  can read changed since the last scan, the library scans again, now seeing the files
+     *  Android hid, or no longer. (App.onCreate notes what the first scan sees.) */
+    override fun onResume() {
+        super.onResume()
+        val now = AllFilesAccess.readsAll(this)
+        if (now == AllFilesAccess.granted.value) return
+        AllFilesAccess.granted.value = now
+        try {
+            nativeStorageGranted()
+        } catch (_: UnsatisfiedLinkError) {
+        }
+    }
+
     override fun onDestroy() {
         if (current?.get() === this) current = null
         super.onDestroy()
@@ -363,7 +377,8 @@ class MainActivity : ComponentActivity() {
      * Playlists (with libView playlists): playlist (a playlist's id or part of its name: its page
      * opens; "-" back to the list), plEdit (true|false: the page's edit mode), paste (text, its lines
      * apart by " | ": the paste form, filled) with pasteName, smart (new, or a playlist as for `playlist`: the smart playlist editor), and
-     * lyricsOnline (true|false: Settings' "Find lyrics online").
+     * lyricsOnline (true|false: Settings' "Find lyrics online"), volumeSkip (true|false: Settings'
+     * "Skip tracks with volume keys").
      * Processing and playback settings: dsp (a JSON object of DspSettings fields, put over the
      * picked output's, e.g. `{"upsampleKhz":192,"upsampleFilter":"minimum"}`; with dspReset true
      * over the defaults), stepped (the panel's step-down notices without a step:
@@ -487,6 +502,7 @@ class MainActivity : ComponentActivity() {
         }
         val playlists = model.shell.playlists
         x.getString("lyricsOnline")?.let { model.settings.putBool("lyricsOnline", it == "true") }
+        x.getString("volumeSkip")?.let { model.settings.putBool("volumeSkip", it == "true") }
         x.getString("paste")?.let { text ->
             playlists.pasting = true
             // (" | " between lines: a shell can't pass a line break.)

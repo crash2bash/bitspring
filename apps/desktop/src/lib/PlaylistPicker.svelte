@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Which playlist a track goes into, opened by swiping its row to the left on a touch screen.
-  // A playlist that holds the track already says so and takes it out instead: a track is in a
-  // playlist once.
+  // Which playlist a track goes into, opened by swiping its row to the left on a touch screen
+  // (or a whole folder, from its menu). A playlist that holds the one track already says so and
+  // takes it out instead: a track is in a playlist once.
   import { onMount } from "svelte";
   import { api, errorText, type PlaylistEntry, type PlaylistSummary } from "./api";
   import { t, tn } from "./i18n.svelte";
@@ -9,12 +9,18 @@
   import SheetBar from "./SheetBar.svelte";
 
   let {
-    entry,
+    entries,
+    title,
+    sub = null,
     onclose,
     ondone,
   }: {
-    /** The track (with its file path or stream id as `uri`). */
-    entry: PlaylistEntry;
+    /** The tracks (each with its file path or stream id as `uri`): one, or a folder's. */
+    entries: PlaylistEntry[];
+    /** What is added, in the head: the track's title, or the folder's name. */
+    title: string;
+    /** Under it: the artist. */
+    sub?: string | null;
     onclose: () => void;
     /** What was done, in words, for the page to show. */
     ondone: (said: string) => void;
@@ -27,9 +33,12 @@
   let busy = $state(false);
   let failed = $state<string | null>(null);
 
+  /** The one track's file or stream id, when one track is added (a playlist that has it already can take it out). */
+  const single = $derived(entries.length === 1 ? (entries[0].uri ?? null) : null);
+
   onMount(async () => {
     try {
-      const [all, with_] = await Promise.all([api.playlists(), entry.uri ? api.playlistsWith(entry.uri) : Promise.resolve([])]);
+      const [all, with_] = await Promise.all([api.playlists(), single ? api.playlistsWith(single) : Promise.resolve([])]);
       // A smart playlist picks its own tracks.
       lists = all.filter((l) => !l.smart);
       having = new Set(with_);
@@ -41,15 +50,16 @@
   });
 
   async function act(p: PlaylistSummary) {
-    if (busy || !entry.uri) return;
+    if (busy || !entries.some((e) => e.uri)) return;
     busy = true;
     try {
-      if (having.has(p.id)) {
-        await api.playlistRemoveUri(p.id, entry.uri);
+      if (single && having.has(p.id)) {
+        await api.playlistRemoveUri(p.id, single);
         ondone(t("pl.removedFrom", { name: p.name }));
       } else {
-        await api.playlistAdd(p.id, [entry]);
-        ondone(t("pl.added", { name: p.name }));
+        const s = await api.playlistAdd(p.id, entries);
+        // Everything was there already (a folder added twice): nothing new went in.
+        ondone(s.count === p.count ? t("pl.alreadyIn", { name: p.name }) : t("pl.added", { name: p.name }));
       }
       onclose();
     } catch (e) {
@@ -63,7 +73,7 @@
     if (busy) return;
     busy = true;
     try {
-      const s = await api.playlistCreate(name.trim() || t("pl.defaultName"), [entry]);
+      const s = await api.playlistCreate(name.trim() || t("pl.defaultName"), entries);
       ondone(t("pl.created", { name: s.name }));
       onclose();
     } catch (e) {
@@ -77,7 +87,7 @@
 <div class="picker sheet" role="dialog" aria-modal="true" aria-labelledby="pp-title" tabindex="-1" use:sheet={onclose} onkeydown={(e) => e.key === "Escape" && onclose()}>
   <SheetBar title={t("pl.addDialog")} {onclose} />
   <h2 id="pp-title" class="desk-title">{t("pl.addDialog")}</h2>
-  <p class="track"><span class="ttl">{entry.title}</span>{#if entry.artist}<span class="by">{entry.artist}</span>{/if}</p>
+  <p class="track"><span class="ttl">{title}</span>{#if sub}<span class="by">{sub}</span>{/if}</p>
 
   {#if naming}
     <form class="new-form" onsubmit={(e) => (e.preventDefault(), create())}>
@@ -95,7 +105,7 @@
   {#if lists?.length}
     <ul>
       {#each lists as p (p.id)}
-        {@const here = having.has(p.id)}
+        {@const here = !!single && having.has(p.id)}
         <li>
           <button class="row" class:here disabled={busy} onclick={() => act(p)} aria-label={here ? t("pl.removeFrom", { name: p.name }) : t("pl.addTo", { name: p.name })}>
             <span class="mark" aria-hidden="true">

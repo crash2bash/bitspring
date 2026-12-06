@@ -11,8 +11,9 @@ import AppKit
 // - Mac: the open panel (files and folders, several at once), files and folders dropped on the
 //   window, and files Finder hands the app. The paths go to the core as they are
 //   (`expand_paths` walks the folders). The website's build isn't sandboxed; for the Mac App
-//   Store's, the access the panel or a drop grants is held for as long as the app runs (the
-//   queue may play the file any time until then).
+//   Store's, the access the panel or a drop grants is held while the queue has music from it,
+//   and its bookmark is kept with the listening place, so the queue waiting to resume after a
+//   quit can still play it (``FileAccess``).
 // - iPhone: the system's document picker, any file (the Files app knows no type for DSF and
 //   DFF: what isn't audio is left out afterwards, as the web UI does), and files opened in the
 //   app from Files or another app. Each is copied while its security-scoped access is held,
@@ -57,8 +58,9 @@ extension AppModel {
             return
         }
         #if os(macOS)
-        // (Held until the app quits: see above. Outside a sandbox this grants nothing new.)
-        for url in files { _ = url.startAccessingSecurityScopedResource() }
+        // (Held while the queue has music from it, and across a quit through its bookmark kept
+        // with the listening place: see above. Outside a sandbox this grants nothing new.)
+        for url in files { store.access.grant(url) }
         store.addPaths(files.map { $0.path(percentEncoded: false) })
         #else
         // Picked with the library's "Add files": into the library only (LibraryFolders.svelte's

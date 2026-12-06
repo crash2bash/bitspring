@@ -14,7 +14,7 @@ let nativeKeys = """
     lamp.unchanged lamp.altered lamp.crossfade source.file source.bits source.waiting chain.file chain.test
     chain.engine chain.processing chain.unchanged chain.integer chain.float chain.hal chain.headphones chain.lossy
     chain.lossless verdict.empty verdict.dop verdict.bitPerfect verdict.network verdict.lossy verdict.processed
-    verdict.changed verdict.iosVolume unit.khz unit.mhz unit.bit dev.choose dev.dialog dev.default dev.upTo
+    verdict.changed verdict.iosVolume verdict.iosVolumeWired unit.khz unit.mhz unit.bit dev.choose dev.dialog dev.default dev.upTo
     dev.noBitPerfect dev.exclusive dev.exclusiveHelp dev.iosNote dev.speaker transport.BuiltIn enh.button enh.dialog
     enh.forDevice enh.perDevice enh.eq enh.eqHelp eq.title settings.label settings.language settings.system
     settings.about common.play common.pause common.next common.prev common.shuffle common.cover repeat.off repeat.all

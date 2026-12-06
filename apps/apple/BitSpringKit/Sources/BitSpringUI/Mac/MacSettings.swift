@@ -219,7 +219,8 @@ private struct MacRemote: View {
     }
 }
 
-/// The version, the website, the licences (the app's, the fonts', the headphone profiles').
+/// The version, the website, the licences (the app's, the fonts', the headphone profiles', the
+/// third-party notices).
 private struct MacAbout: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
@@ -252,7 +253,7 @@ private struct MacAbout: View {
                     .foregroundStyle(Web.porcelain)
                 PopHint(s.t("native.licenceApp"))
                 Link(destination: URL(string: "https://github.com/crash2bash/bitspring/blob/main/LICENSE")!) {
-                    Text(verbatim: "MIT License").font(Web.font(.medium, 13)).foregroundStyle(Web.porcelain).underline()
+                    Text(verbatim: "GNU GPL v3").font(Web.font(.medium, 13)).foregroundStyle(Web.porcelain).underline()
                 }
                 PopHint(s.t("native.licenceFonts")).padding(.top, 4)
                 ForEach(["Barlow-OFL", "BarlowSemiCondensed-OFL"], id: \.self) { file in
@@ -271,6 +272,23 @@ private struct MacAbout: View {
                     .tint(Web.mist)
                 }
                 PopHint(s.t("eq.hpCredit")).padding(.top, 4)
+                // The third-party notices the bundle carries (WavPack's DSD decoder, AutoEQ).
+                if let notices = BrandFonts.notices() {
+                    DisclosureGroup(isExpanded: Binding(get: { shown == "NOTICE" }, set: { shown = $0 ? "NOTICE" : nil })) {
+                        Text(verbatim: notices)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Web.mist)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .environment(\.layoutDirection, .leftToRight)
+                    } label: {
+                        Text(verbatim: "NOTICE: WavPack, AutoEQ")
+                            .font(Web.font(.regular, 13.5))
+                            .foregroundStyle(Web.porcelain)
+                    }
+                    .tint(Web.mist)
+                    .padding(.top, 4)
+                }
             }
             .padding(.top, 16)
         }

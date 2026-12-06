@@ -54,6 +54,8 @@ class App : Application(), SingletonImageLoader.Factory {
         // also holds the native methods of MainActivity, PlaybackService and UsbAudio, and the
         // service, the USB receiver or the notification's keys may be what started the process.
         val backend = RustBackend()
+        // What the library's first scan, which the core starts, will see (MainActivity.onResume).
+        AllFilesAccess.granted.value = AllFilesAccess.readsAll(this)
         try {
             Native.start(
                 this,

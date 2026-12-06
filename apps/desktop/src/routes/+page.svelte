@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { trackSafeArea } from "$lib/safeArea";
   import { trackTouch } from "$lib/touch";
-  import { api, clock, isNetworkUid, inTauri, isMac, isIOS, isAndroid, isLinux, khz, dsdName, artistLabel, errorText, systemVolumeAtUnity, AUDIO_EXTENSIONS, type Device, type DspSettings, type DsdStep, type FilterStep, type UpsampleFilter, type LibraryGoto, type EqState, type IrInfo, type NowPlaying, type PlaylistEntry, type Status, type StreamingStatus, type RemoteCommand } from "$lib/api";
+  import { api, clock, isNetworkUid, inTauri, isMac, isIOS, isAndroid, isLinux, khz, dsdName, artistLabel, errorText, signalNow, systemVolumeAtUnity, AUDIO_EXTENSIONS, type Device, type DspSettings, type DsdStep, type FilterStep, type UpsampleFilter, type LibraryGoto, type EqState, type IrInfo, type NowPlaying, type PlaylistEntry, type Status, type StreamingStatus, type RemoteCommand } from "$lib/api";
   import { i18n, sentences, t } from "$lib/i18n.svelte";
   import Settings from "$lib/Settings.svelte";
   import Heart from "$lib/Heart.svelte";
@@ -35,8 +35,11 @@
   import { lens } from "$lib/lens";
   import { fitRow } from "$lib/fitRow";
   import { startGamepad } from "$lib/gamepad";
-  import { nextRepeat, shuffledOrder, straightOrder, type Repeat } from "$lib/playOrder";
+  import { appendAll, nextRepeat, shuffledOrder, straightOrder, type Repeat } from "$lib/playOrder";
   import { framed, onScrollOrResize, pitchOf, rowsInSight } from "$lib/inSight";
+  import { coverPlace, type PlayedFrom } from "$lib/playedFrom";
+  import PopMenu from "$lib/PopMenu.svelte";
+  import { hold } from "$lib/hold";
 
   // --- persisted preferences (per machine) ---
   function load<T>(key: string, fallback: T): T {
@@ -80,7 +83,7 @@
   let repeat = $state<Repeat>(load("repeat", "off"));
   let canNext = $derived(index < queue.length - 1 || (repeat === "all" && queue.length > 0));
   let now = $state<NowPlaying | null>(null);
-  let status = $state<Status>({ active: false, position: 0, duration: 0, paused: false, finished: false, peakDb: null, underruns: 0, buffering: false, buffered: 0, error: null, queueIndex: null, nowRev: 0, advanceError: null, systemVolume: null, load: null, filterStep: null, dsdStep: null, crossfading: false, volumeDb: null, level: null });
+  let status = $state<Status>({ active: false, position: 0, duration: 0, paused: false, finished: false, peakDb: null, underruns: 0, buffering: false, buffered: 0, error: null, queueIndex: null, nowRev: 0, advanceError: null, systemVolume: null, wiredVolume: null, load: null, filterStep: null, dsdStep: null, crossfading: false, volumeDb: null, level: null });
   /** The backend's nowRev we are showing; when it moves, the queue went on by itself. */
   let knownRev = 0;
   let lastOutputError: string | null = null;
@@ -317,12 +320,27 @@
   }
   let libGoto = $state<LibraryGoto | null>(null);
   let gotoCount = 0;
-  /** Open the playing track's artist or album in the library. */
-  function goToLibrary(kind: LibraryGoto["kind"]) {
+  /** Where in the library the queue was started (null: elsewhere): where a click on the playing
+   *  cover leads. It belongs to that queue and goes with it: the queue starts empty at launch (so
+   *  nothing is kept for the next one), and an emptied queue, or one started afresh by adding to
+   *  an empty one, came from nowhere in particular. */
+  let playedFrom = $state<PlayedFrom | null>(null);
+  /** Open the playing track's artist, album or folder in the library; "here", the cover's click:
+   *  back to where the queue was started (its folder, the track list, its playlist; else its album). */
+  function goToLibrary(kind: LibraryGoto["kind"] | "here") {
     if (!now) return;
-    libGoto = { kind, path: now.path, artist: now.artist, album: now.album, n: ++gotoCount };
+    gotoMenu = null;
+    let playlist: string | undefined;
+    if (kind === "here") {
+      const place = coverPlace(playedFrom, now.path);
+      kind = place.kind;
+      if (place.kind === "playlist") playlist = place.id;
+    }
+    libGoto = { kind, playlist, path: now.path, artist: now.artist, album: now.album, n: ++gotoCount };
     screen = "library";
   }
+  /** The playing cover's menu (a right-click, a long press): its album, artist and folder. */
+  let gotoMenu = $state<{ x: number; y: number } | null>(null);
   // (Not the settings: the app opens on a screen with music in it.)
   $effect(() => {
     if (screen !== "settings") save("screen", screen);
@@ -341,8 +359,8 @@
   });
 
   /** The glass backdrop glows with the signal's colour: brass untouched, violet processed. */
-  let exact = $derived(!!now?.signal.bitPerfect && status.volumeDb === null && systemVolumeAtUnity(status) && !status.crossfading);
-  let signalState = $derived(!now || testing ? null : exact ? "bp" : "dsp");
+  let exact = $derived(!!now && signalNow(now, status).bitPerfect && status.volumeDb === null && systemVolumeAtUnity(status) && !status.crossfading);
+  let signalState = $derived(!now || testing || status.error ? null : exact ? "bp" : "dsp");
   /** What the output runs at for the loaded track, as the display has it (the device list's own
    *  rate is as old as the list, and upsampling or another track has changed it since). */
   let liveRate = $derived.by(() => {
@@ -446,8 +464,10 @@
 
   /** Add to the end of the queue — of a shuffled one too: what was just added plays last. */
   function append(paths: string[]) {
-    queue.push(...paths);
-    for (let i = 0; i < paths.length; i++) straight.push(nextPlace++);
+    // (Added to an empty queue: a new one, not the one a library page started.)
+    if (!queue.length) playedFrom = null;
+    appendAll(queue, paths);
+    appendAll(straight, paths.map(() => nextPlace++));
   }
 
   function replaceQueue(paths: string[]) {
@@ -464,8 +484,10 @@
     if (index >= 0) index = order.indexOf(index);
   }
 
-  /** Replace the queue with `paths` and play from `start` (library "Play"). With shuffle on, the rest follows in a random order. */
-  async function playPaths(paths: string[], start: number) {
+  /** Replace the queue with `paths` and play from `start` (library "Play"). With shuffle on, the rest follows in a random order.
+   *  `from`: where in the library it was started (null: elsewhere, streaming say). */
+  async function playPaths(paths: string[], start: number, from: PlayedFrom | null = null) {
+    playedFrom = from;
     replaceQueue(paths);
     if (shuffle) {
       index = -1;
@@ -476,8 +498,9 @@
   }
 
   /** Replace the queue with `paths` in a random order and play it (library "Shuffle"): shuffle switches on. */
-  async function playShuffled(paths: string[]) {
+  async function playShuffled(paths: string[], from: PlayedFrom | null = null) {
     if (!paths.length) return;
+    playedFrom = from;
     shuffle = true;
     replaceQueue(paths);
     index = -1;
@@ -506,6 +529,7 @@
   function removeAt(i: number) {
     queue.splice(i, 1);
     straight.splice(i, 1);
+    if (!queue.length) playedFrom = null;
     if (i < index) index--;
     else if (i === index) {
       api.stop();
@@ -517,6 +541,7 @@
   function clearQueue() {
     api.stop();
     replaceQueue([]);
+    playedFrom = null;
     index = -1;
     now = null;
   }
@@ -839,6 +864,8 @@
     const t = e.target as HTMLElement;
     // Handled already (an EQ band moved by the arrow keys), or typing in a field.
     if (e.defaultPrevented || t.tagName === "SELECT" || t.tagName === "TEXTAREA") return;
+    // A menu's keys are its own (Space presses the item there, not pause).
+    if (t.closest?.('[role="menu"]')) return;
     if (t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range") return;
     // ⌘ on the Mac, Ctrl elsewhere — as in Music and most players.
     const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
@@ -1171,7 +1198,7 @@
       {:else if face === "signal"}
         <Display {now} {status} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} {sweepKey} part="readout" onseek={(s) => api.seek(s)} />
       {:else if now && !testing}
-        <button class="cover" onclick={() => goToLibrary("album")} title={t("np.openAlbum")}>
+        <button class="cover" onclick={() => goToLibrary("here")} use:hold={(x, y) => (gotoMenu = { x, y })} title={t("np.openSource")} aria-haspopup="menu">
           {#if now.cover}
             <img src={now.cover} alt={t("common.cover", { album: now.album ?? now.title })} />
           {:else}
@@ -1219,7 +1246,7 @@
   <main class="panel" class:phone-hidden={screen === "queue"} class:with-lyrics={showLyrics}>
     <div class="np">
       {#if now && !testing}
-        <button class="cover" onclick={() => goToLibrary("album")} title={t("np.openAlbum")}>
+        <button class="cover" onclick={() => goToLibrary("here")} use:hold={(x, y) => (gotoMenu = { x, y })} title={t("np.openSource")} aria-haspopup="menu">
           {#if now.cover}
             <img src={now.cover} alt={t("common.cover", { album: now.album ?? now.title })} />
           {:else}
@@ -1286,14 +1313,14 @@
     </main>
   {:else}
     <main class="lib">
-      <Library currentPath={testing ? null : (now?.path ?? null)} goto={libGoto} home={tabAgain} {streaming} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
+      <Library currentPath={testing ? null : (now?.path ?? null)} playing={!!now && !testing && status.active && !status.paused} goto={libGoto} ongoto={(n) => libGoto?.n === n && (libGoto = null)} home={tabAgain} {streaming} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
     </main>
   {/if}
 
   {#if now && screen !== "player"}
     <div class="mini" style={`--p: ${status.duration ? (status.position / status.duration) * 100 : 0}%`}>
       <div class="mini-np">
-        <button class="mini-art" onclick={() => goToLibrary("album")} title={t("mini.openAlbum")} aria-label={now.album ? t("mini.openAlbumNamed", { album: now.album }) : t("mini.openAlbum")}>
+        <button class="mini-art" onclick={() => goToLibrary("here")} use:hold={(x, y) => (gotoMenu = { x, y })} title={t("np.openSource")} aria-label={t("np.openSource")} aria-haspopup="menu">
           {#if now.cover}<img src={now.cover} alt="" />{/if}
         </button>
         <span class="mini-text">
@@ -1301,9 +1328,12 @@
           {#if now.artist}<button class="mini-artist" onclick={() => goToLibrary("artist")} title={t("mini.openArtist")}>{artistLabel(now.artist)}</button>{/if}
         </span>
       </div>
+      <!-- (Nothing reaches the DAC while the output has an error: no signal label then.) -->
+      {#if !status.error}
       <span class="mini-sig" class:ok={exact}>
         <i aria-hidden="true"></i>{t(exact ? "signal.bitPerfect" : "signal.processing")}{t("list.sep")}{#if now.signal.dop && now.signal.dsdRate}{dsdName(now.signal.dsdRate)} DoP{:else if now.signal.dsdOut}DSD{now.signal.dsdOut} DoP{:else}{khz(now.signal.deviceRate)} {t("unit.khz")}{/if}
       </span>
+      {/if}
       <div class="mini-keys" dir="ltr">
         <button onclick={prev} aria-label={t("common.prev")} title={hint(t("common.prev"), `${modKey}←`)} disabled={testing}>
           <svg width="14" height="14" viewBox="0 0 22 22" aria-hidden="true"><path d="M6 4v14M18 4L8 11l10 7z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
@@ -1352,10 +1382,17 @@
     <AbxDialog request={abx.request} device={selected} {exclusive} onclose={endAbx} />
   {/if}
   <CrashNotice bind:showing={crashShowing} />
-  {#if picker.entry}
-    <!-- a picker per track: what it knows of the playlists is that track's -->
-    {#key picker.entry}
-      <PlaylistPicker entry={picker.entry} onclose={() => (picker.entry = null)} ondone={say} />
+  {#if gotoMenu && now && !testing}
+    <PopMenu at={gotoMenu} label={t("np.gotoMenu")} onclose={() => (gotoMenu = null)}>
+      <button role="menuitem" onclick={() => goToLibrary("album")}>{t("mini.openAlbum")}</button>
+      {#if now.artist}<button role="menuitem" onclick={() => goToLibrary("artist")}>{t("mini.openArtist")}</button>{/if}
+      <button role="menuitem" onclick={() => goToLibrary("folder")}>{t("mini.openFolder")}</button>
+    </PopMenu>
+  {/if}
+  {#if picker.entries}
+    <!-- a picker per track (or folder): what it knows of the playlists is that track's -->
+    {#key picker.entries}
+      <PlaylistPicker entries={picker.entries} title={picker.title} sub={picker.sub} onclose={() => (picker.entries = null)} ondone={say} />
     {/key}
   {/if}
   {#if picker.said}<p class="said" role="status">{picker.said}</p>{/if}
@@ -1490,6 +1527,8 @@
     height: 40px;
     border-radius: var(--r-sm);
     overflow: hidden;
+    /* a long press opens the cover's own menu, not the system's for the picture */
+    -webkit-touch-callout: none;
     flex: none;
     background:
       repeating-linear-gradient(90deg, rgba(232, 237, 234, 0.05) 0 2px, transparent 2px 6px),
@@ -1767,6 +1806,7 @@
     aspect-ratio: 1;
     border-radius: var(--r-md);
     overflow: hidden;
+    -webkit-touch-callout: none;
     background:
       repeating-linear-gradient(90deg, rgba(232, 237, 234, 0.05) 0 2px, transparent 2px 8px),
       var(--slate-700);

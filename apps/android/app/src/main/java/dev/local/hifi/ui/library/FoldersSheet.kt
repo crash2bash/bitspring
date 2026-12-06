@@ -1,6 +1,7 @@
 package dev.local.hifi.ui.library
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,10 +30,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.local.hifi.AllFilesAccess
 import dev.local.hifi.R
 import dev.local.hifi.core.FolderRow
 import dev.local.hifi.core.LibraryState
@@ -51,7 +54,9 @@ import dev.local.hifi.ui.components.Ic
 import dev.local.hifi.ui.components.QuietLink
 import dev.local.hifi.ui.components.ToolChip
 import dev.local.hifi.ui.theme.LocalTokens
+import dev.local.hifi.ui.theme.Look
 import dev.local.hifi.ui.theme.Type
+import dev.local.hifi.ui.theme.glass
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -59,7 +64,8 @@ import kotlinx.coroutines.launch
  * The library's folders (LibraryFolders.svelte), behind the count in the toolbar: the folders
  * scanned, under the storage they are on; the folders inside them that are skipped ("Music,
  * except Recordings"); a walk through the folders that hold music to skip one; removing a folder,
- * adding one through Android's picker, scanning again, and access to the CUE sheets Android hides.
+ * adding one through Android's picker, scanning again, and access to the CUE sheets Android hides
+ * (a folder at a time, or every file at once: [AllFilesCard]).
  */
 @Composable
 fun FoldersSheet(library: LibraryState) {
@@ -124,6 +130,7 @@ fun FoldersSheet(library: LibraryState) {
                 run { librarySkipFolder(f.path) }
             })
         } else {
+            AllFilesCard()
             Text(s.t("lib.androidTitle"), style = Type.section, color = c.on, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
             val cards = removableCount(status)
             folderGroups(status).forEach { g ->
@@ -153,6 +160,9 @@ fun FoldersSheet(library: LibraryState) {
 private fun FolderItem(r: FolderRow, info: LibrarySubfolder?, onRun: (suspend PlayerApi.() -> LibraryStatus?) -> Unit, onEnter: () -> Unit) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
+    // A build that asks for every file: that one switch (the card on top) covers the CUE sheets
+    // and the DSD files, so neither the folder's own link nor the own folder's hint is shown.
+    val allFiles = rememberAllFilesOffered()
     val name = if (r.own) s.t("lib.ownFolder") else folderName(r.path)
     val where = r.volume?.inside?.dropLast(1)?.joinToString(" / ") ?: r.path.substringBeforeLast('/')
     val facts = s.list(
@@ -162,7 +172,12 @@ private fun FolderItem(r: FolderRow, info: LibrarySubfolder?, onRun: (suspend Pl
             info != null && !(r.own && info.tracks == 0) -> s.tn("lib.nTracks", info.tracks)
             else -> null
         },
-        if (r.own) s.t("lib.ownFolderHelp", "path" to (r.volume?.inside?.joinToString("/") ?: r.path)) else where,
+        // (Its help says Android hides DSD elsewhere: where all files can be allowed, the card says so.)
+        when {
+            !r.own -> where
+            allFiles -> r.volume?.inside?.joinToString("/") ?: r.path
+            else -> s.t("lib.ownFolderHelp", "path" to (r.volume?.inside?.joinToString("/") ?: r.path))
+        },
     )
     val canSkipInside = info?.hasSubfolders == true
     Column(Modifier.fillMaxWidth()) {
@@ -196,12 +211,53 @@ private fun FolderItem(r: FolderRow, info: LibrarySubfolder?, onRun: (suspend Pl
             QuietLink(s.t("lib.skipFolder"), onClick = onEnter, modifier = Modifier.padding(bottom = 4.dp))
         }
         // Android: why albums ripped to one file play whole here, and the way to fix it.
-        if (r.hidden) {
+        if (r.hidden && !allFiles) {
             FlowRow(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(s.t("lib.sheetsHidden"), style = Type.body, color = c.mist, modifier = Modifier.padding(top = 10.dp))
                 QuietLink(s.t("lib.allowAccess"), onClick = { onRun { libraryAllowFolder(r.path) } })
             }
         }
+    }
+}
+
+/** Whether this build asks for "All files access" (the website and 4PDA builds, on Android 11+). */
+@Composable
+private fun rememberAllFilesOffered(): Boolean {
+    val ctx = LocalContext.current
+    return remember { AllFilesAccess.offered(ctx) }
+}
+
+/**
+ * The website and 4PDA builds on Android 11+, first in the sheet until the access is on: what
+ * Android hides from the audio permission (DSD files, SACD images, CUE sheets) and the system's
+ * switch that shows it all; the library scans again when the app comes back (MainActivity.onResume).
+ * A card, not a line at the bottom: it is the one thing here that finds more of the music.
+ */
+@Composable
+private fun AllFilesCard() {
+    val s = LocalStrings.current
+    val t = LocalTokens.current
+    val c = t.colors
+    val ctx = LocalContext.current
+    if (!rememberAllFilesOffered() || AllFilesAccess.granted.value) return
+    val glass = t.look == Look.Glass
+    val shape = RoundedCornerShape(t.shapes.inset)
+    // Glass: a pane inside the (opaque) sheet, with no shadow and nothing to blur. Material: a tonal fill.
+    val surface = if (glass) Modifier.glass(shape, lift = false, blur = false) else Modifier.clip(shape).background(c.raised)
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 18.dp).then(surface).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.Top) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(if (glass) c.control else c.indicator), contentAlignment = Alignment.Center) {
+                Ic(R.drawable.ic_folder_open, c.on, size = 22.dp)
+            }
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(s.t("lib.allFilesTitle"), style = Type.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.on, modifier = Modifier.padding(top = 1.dp, bottom = 4.dp))
+                Text(s.t("lib.allFilesCard"), style = Type.body, color = c.mist)
+            }
+        }
+        PillButton(
+            s.t("lib.allowAllFiles"), primary = true, solid = true, icon = R.drawable.ic_lock_open,
+            modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+        ) { AllFilesAccess.open(ctx) }
     }
 }
 

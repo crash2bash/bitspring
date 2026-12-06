@@ -46,6 +46,8 @@ struct Inner {
     /// Android: look at every granted folder's sheets on the next scan, not only at the folders
     /// changed since the last look (a rescan the user asked for).
     recheck: bool,
+    /// Android: the app reads every file (`android_media::sees_all_files`), so nothing is hidden.
+    all_files: bool,
 }
 
 #[derive(Default, Clone)]
@@ -83,6 +85,9 @@ pub struct TrackDto {
     track: TrackInfo,
     album_id: String,
     hi_res: bool,
+    /// Its tags can be written (`hifi_engine::tags::can_edit_track`): not DSD (DSF, DFF, DSD
+    /// in WavPack), not a part of a CUE image or SACD ISO, a format we write.
+    tags_editable: bool,
 }
 
 fn index_path(app: &AppHandle) -> Option<PathBuf> {
@@ -193,7 +198,9 @@ impl Library {
             if let Some(d) = hidden_sheets_dir(app) {
                 hifi_engine::cue::keep_hidden_sheets_in(d);
             }
-            lib.0.lock().unwrap().granted = crate::android_media::granted_folders();
+            let mut g = lib.0.lock().unwrap();
+            g.granted = crate::android_media::granted_folders();
+            g.all_files = crate::android_media::sees_all_files();
         }
         lib.rescan(app.clone());
         lib
@@ -297,15 +304,24 @@ impl Library {
     fn copy_hidden_sheets(&self, app: &AppHandle, folders: &[PathBuf], skipped: &[PathBuf]) {
         let Some(root) = hidden_sheets_dir(app) else { return };
         let granted = crate::android_media::granted_folders();
+        let all_files = crate::android_media::sees_all_files();
         let all = {
             let mut g = self.0.lock().unwrap();
             g.granted = granted.clone();
+            g.all_files = all_files;
             std::mem::take(&mut g.recheck)
         };
+        let record = root.with_extension("json");
+        // Every sheet is read where it is: copies would only outlive the sheets they copy. They
+        // are made again, all of them, if the access is taken back.
+        if all_files {
+            let _ = std::fs::remove_dir_all(&root);
+            let _ = std::fs::remove_file(&record);
+            return;
+        }
         if granted.is_empty() {
             return;
         }
-        let record = root.with_extension("json");
         let mut looked: HashMap<String, u64> =
             if all { HashMap::new() } else { hifi_engine::store::load_json(&record).unwrap_or_default() };
         let time = |d: &Path| {
@@ -337,8 +353,9 @@ impl Library {
 
     fn status(&self) -> LibraryStatus {
         let g = self.0.lock().unwrap();
-        // (a phone's own app folder, under Android/data, is ours to read whole)
-        let hidden = if cfg!(target_os = "android") {
+        // (a phone's own app folder, under Android/data, is ours to read whole, and so is every
+        // folder with "All files access")
+        let hidden = if cfg!(target_os = "android") && !g.all_files {
             g.folders
                 .iter()
                 .filter(|f| !f.contains("/Android/data/") && !g.granted.iter().any(|d| Path::new(f.as_str()).starts_with(d)))
@@ -608,7 +625,12 @@ pub fn library_tracks(lib: State<'_, Library>) -> Vec<TrackDto> {
     tracks
         .iter()
         .enumerate()
-        .map(|(i, t)| TrackDto { album_id: owner.get(&i).unwrap_or(&"").to_string(), hi_res: t.hi_res(), track: t.clone() })
+        .map(|(i, t)| TrackDto {
+            album_id: owner.get(&i).unwrap_or(&"").to_string(),
+            hi_res: t.hi_res(),
+            tags_editable: hifi_engine::tags::can_edit_track(t),
+            track: t.clone(),
+        })
         .collect()
 }
 

@@ -190,6 +190,26 @@ pub fn music_dirs() -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// Whether the app reads every file of shared storage by path, not only the ones Android takes
+/// for audio and images (which leave out CUE sheets, SACD images and, before Android 17, DSD):
+/// "All files access" on 11 and later; the storage permission on 9, and on 10 under
+/// requestLegacyExternalStorage (AllFilesAccess.kt `readsAll`, the same rule).
+pub fn sees_all_files() -> bool {
+    with_env(|env, ctx| {
+        let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
+        if sdk >= 30 {
+            return env.call_static_method("android/os/Environment", "isExternalStorageManager", "()Z", &[])?.z();
+        }
+        if sdk == 29 && !env.call_static_method("android/os/Environment", "isExternalStorageLegacy", "()Z", &[])?.z()? {
+            return Ok(false);
+        }
+        let read = env.new_string("android.permission.READ_EXTERNAL_STORAGE")?;
+        // PackageManager.PERMISSION_GRANTED
+        Ok(env.call_method(ctx, "checkSelfPermission", "(Ljava/lang/String;)I", &[JValue::Object(&read)])?.i()? == 0)
+    })
+    .unwrap_or(false)
+}
+
 /// The root of internal storage ("/storage/emulated/0"), which the folder picker calls
 /// `primary`.
 pub fn storage_root() -> Option<String> {
@@ -391,7 +411,8 @@ pub fn sync(_app: &AppHandle, rev: u64, position: f64, paused: bool) {
 pub fn install(_app: &AppHandle) {}
 
 /// Buttons in the media notification, on the lock screen, on headphones.
-/// 0 toggle, 1 play, 2 pause, 3 next, 4 previous, 5 seek to `arg` seconds.
+/// 0 toggle, 1 play, 2 pause, 3 next, 4 previous (restarts the track past 3 s), 5 seek to
+/// `arg` seconds, 6 the previous queue entry (a long press of the volume down key).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeCommand(_env: JNIEnv, _class: JClass, cmd: jint, arg: jdouble) {
     let Some(app) = crate::APP.get() else { return };
@@ -414,6 +435,8 @@ pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeCommand(_env: J
             }
             3 => crate::jump(&state, 1),
             4 => crate::jump(&state, -1),
+            // A long press of the volume down key: the previous entry, not the button's restart.
+            6 => crate::previous_entry(&state),
             5 => {
                 crate::seek_to(&state, arg);
             }

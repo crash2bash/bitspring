@@ -9,9 +9,13 @@ struct GroupList: View {
     let byGenre: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @State private var sight = RowsInSight()
 
     var body: some View {
         let library = model.library
+        let key = ListPlace.of(byGenre ? LibView.genres : .artists)
+        let _ = sight.order([LibraryBar.top] + groups.map(\.name), revision: [byGenre ? 1 : 0, library.albumListsRevision])
+        ScrollViewReader { proxy in
         List {
             if groups.isEmpty {
                 if library.albumsReady {
@@ -23,15 +27,19 @@ struct GroupList: View {
                 }
             } else if byGenre {
                 AllRow(byGenre: true).id(LibraryBar.top)
+                    .inSight(LibraryBar.top, sight, key: key, library: library)
                 ForEach(groups) { group in
                     GroupRow(group: group, route: .genre(group.name))
+                        .inSight(group.name, sight, key: key, library: library)
                 }
             } else {
                 AllRow(byGenre: false).id(LibraryBar.top)
+                    .inSight(LibraryBar.top, sight, key: key, library: library)
                 ForEach(library.artistSections) { section in
                     Section {
                         ForEach(section.groups) { group in
                             GroupRow(group: group, route: .artist(group.name))
+                                .inSight(group.name, sight, key: key, library: library)
                         }
                     } header: {
                         Text(section.letter)
@@ -52,6 +60,9 @@ struct GroupList: View {
         .listSectionSpacing(0)
         #endif
         .modifier(IndexShown(shown: !byGenre && library.artistSections.count > 8))
+        // Each of the two lists opens where it was left (another section and back).
+        .returnsToPlace(key, sight, library: library, proxy: proxy)
+        }
     }
 }
 
@@ -132,6 +143,7 @@ private struct GroupRow: View {
     @Environment(\.strings) private var s
 
     var body: some View {
+        let _ = BodyCounts.tick("GroupRow")
         let library = model.library
         NavigationLink(value: route) {
             HStack(spacing: 12) {
@@ -181,10 +193,15 @@ struct TrackList: View {
     @Environment(\.strings) private var s
     /// The list's own width: where the DR figure goes on its rows.
     @State private var width: CGFloat = 400
+    @State private var sight = RowsInSight()
 
     var body: some View {
+        let _ = BodyCounts.tick("TrackList")
         let library = model.library
         let tracks = library.shownTracks
+        let key = ListPlace.of(LibView.tracks)
+        let _ = sight.order(tracks.map(\.path), revision: library.trackListRevision)
+        ScrollViewReader { proxy in
         List {
             if tracks.isEmpty {
                 if library.tracksReady {
@@ -195,9 +212,12 @@ struct TrackList: View {
                         .listRowSeparator(.hidden)
                 }
             } else {
+                // (No `.id` of their own: the rows are the ForEach's by path, which is what
+                // scrolls to them. An `.id` on each row made the list work out all of them,
+                // thousands, at every change, where it otherwise makes those in sight.)
                 ForEach(tracks) { track in
-                    TrackRow(track: track, inAlbum: false, showsDr: library.anyDynamics, wide: width >= 520) { play(track) }
-                        .id(track.path == tracks.first?.path ? LibraryBar.top : track.path)
+                    TrackRow(track: track, inAlbum: false, showsDr: library.anyDynamics, wide: width >= 520, cover: true) { play(track) }
+                        .inSight(track.path, sight, key: key, library: library)
                 }
             }
         }
@@ -206,6 +226,16 @@ struct TrackList: View {
         .scrollDismissesKeyboard(.immediately)
         .environment(\.defaultMinListRowHeight, 52)
         .onGeometry({ $0.size.width }) { width = $0 }
+        // It opens where it was left (another section and back), as Android's track list does.
+        .returnsToPlace(key, sight, library: library, proxy: proxy)
+        // Up to its first track: the tab tapped again, or a new search, filter or order.
+        .onChange(of: model.libraryHome) {
+            if let first = library.shownTracks.first { withAnimation(Motion.content) { proxy.scrollTo(first.path, anchor: .top) } }
+        }
+        .onChange(of: library.listsFromTop) {
+            if let first = library.shownTracks.first { proxy.scrollTo(first.path, anchor: .top) }
+        }
+        }
     }
 
     /// The list as it shows, from `track` on (found when tapped: thirty thousand rows carry no
@@ -214,6 +244,6 @@ struct TrackList: View {
         let library = model.library
         let tracks = library.shownTracks
         guard let i = tracks.firstIndex(where: { $0.path == track.path }) else { return }
-        library.play(tracks, from: i)
+        library.play(tracks, from: i, source: PlayedFrom(.tracks))
     }
 }

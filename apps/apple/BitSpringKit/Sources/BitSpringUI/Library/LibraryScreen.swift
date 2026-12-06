@@ -53,9 +53,9 @@ private struct LibrarySearch: ViewModifier {
         if shown {
             #if os(iOS)
             // Always there over the lists, as the web UI's field is.
-            content.searchable(text: $library.query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(s.t("lib.search")))
+            content.searchable(text: $library.query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(s.t(library.view == .folders ? "lib.searchFolders" : "lib.search")))
             #else
-            content.searchable(text: $library.query, prompt: Text(s.t("lib.search")))
+            content.searchable(text: $library.query, prompt: Text(s.t(library.view == .folders ? "lib.searchFolders" : "lib.search")))
             #endif
         } else {
             content
@@ -240,6 +240,7 @@ private struct LibraryLists: View {
                         case .artists: GroupList(groups: library.artistGroups, byGenre: false)
                         case .genres: GroupList(groups: library.genreGroups, byGenre: true)
                         case .tracks: TrackList()
+                        case .folders: FolderList()
                         case .playlists: PlaylistIndex()
                         }
                     }
@@ -250,6 +251,10 @@ private struct LibraryLists: View {
                 .onChange(of: model.libraryHome) {
                     guard route == nil else { return }
                     withAnimation(Motion.content) { proxy.scrollTo(LibraryBar.top, anchor: .top) }
+                }
+                // Another search, filter or order: the list starts at its top (as on Android).
+                .onChange(of: library.listsFromTop) {
+                    proxy.scrollTo(LibraryBar.top, anchor: .top)
                 }
             }
             .frame(maxHeight: .infinity)
@@ -374,6 +379,8 @@ struct SortMenu: View {
                     if library.status != nil {
                         let count = library.view == .playlists
                             ? s.libraryCount(library.status)
+                            : library.view == .folders
+                            ? s.foldersCount(library.folderTree, shown: library.shownFolder, hits: searchTerm(library.query).isEmpty ? nil : library.folderHits)
                             : s.libraryCount(library.view, albums: library.shelf.count, tracks: library.shownTracks.count)
                         Text(count)
                     }
@@ -381,7 +388,7 @@ struct SortMenu: View {
                         Label(s.t("lib.foldersDialog"), systemImage: "folder")
                     }
                     if library.view == .tracks {
-                        Button { library.shuffle(library.shownTracks) } label: {
+                        Button { library.shuffle(library.shownTracks, source: PlayedFrom(.tracks)) } label: {
                             Label(s.t("common.shuffle"), systemImage: "shuffle")
                         }
                         .disabled(library.shownTracks.isEmpty)
@@ -401,7 +408,7 @@ struct SortMenu: View {
                         }
                     }
                 }
-            } else if library.view != .playlists {
+            } else if library.view != .playlists && library.view != .folders {
                 Picker(s.t("lib.sortLabel"), selection: $library.albumSort) {
                     ForEach(AlbumSort.allCases, id: \.self) { sort in
                         Text(s.t("lib.sort.\(sort.rawValue)")).tag(sort)
@@ -440,7 +447,7 @@ struct SortMenu: View {
 @MainActor
 func nothingText(_ s: Strings, _ library: LibraryStore) -> String {
     if !searchTerm(library.query).isEmpty { return s.t("lib.nothingFor", ["q": library.query.trimmingCharacters(in: .whitespaces)]) }
-    if library.favOnly { return s.t(library.view == .tracks ? "fav.noTracks" : "fav.noAlbums") }
+    if library.favOnly { return s.t(library.view == .tracks || library.view == .folders ? "fav.noTracks" : "fav.noAlbums") }
     return s.t("lib.nothing")
 }
 

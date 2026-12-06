@@ -71,7 +71,7 @@ pub(crate) fn out_format_for(alt: &StreamAlt) -> Option<OutFormat> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Want {
     pub rate: u32,
-    /// The source's significant bits (16, 24; 32 for float).
+    /// The source's significant bits (16, 24; 32 for a 32-bit integer source or processing).
     pub source_bits: u32,
     /// DoP: 24-bit words that must reach the DAC untouched.
     pub dop: bool,

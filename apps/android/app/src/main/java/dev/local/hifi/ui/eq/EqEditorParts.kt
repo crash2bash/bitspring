@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -71,6 +73,7 @@ import dev.local.hifi.core.parseTyped
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.i18n.Strings
 import dev.local.hifi.ui.components.ChipText
+import dev.local.hifi.ui.components.Ic
 import dev.local.hifi.ui.components.QuietLink
 import dev.local.hifi.ui.components.Segment
 import dev.local.hifi.ui.components.SegmentedRow
@@ -176,7 +179,7 @@ private fun DeleteKey(state: EqualizerState) {
 /**
  * The preset's name, large. A name too long for its line runs by itself (names like "Audeze
  * LCD-2 (Fazor) (oratory1990)" carry the part that matters at the end), unless the phone asks
- * for no animations; a tap edits it, and the edit is kept when the keyboard is done or the
+ * for no animations; a tap on it or on the pencil beside it edits it, and the edit is kept when the keyboard is done or the
  * field is left.
  */
 @Composable
@@ -213,14 +216,27 @@ private fun PresetName(state: EqualizerState, modifier: Modifier = Modifier) {
         )
         LaunchedEffect(Unit) { focus.requestFocus() }
     } else {
-        // Runs back and forth when it doesn't fit (the app's one running name); else plain.
-        MarqueeText(
-            name,
-            style,
-            modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                .clickable(role = Role.Button, onClickLabel = s.t("eq.name")) { editing = true }
-                .padding(vertical = 6.dp),
-        )
+        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // Runs back and forth when it doesn't fit (the app's one running name); else plain.
+            MarqueeText(
+                name,
+                style,
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button, onClickLabel = s.t("eq.name")) { editing = true }
+                    .padding(vertical = 6.dp),
+            )
+            // The pencil says the name can be changed (a tap on the name alone was never found);
+            // it stays put while the name runs. A finger's target around a small round key.
+            Box(
+                Modifier.padding(start = 6.dp).size(44.dp).clip(CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = s.t("eq.rename")) { editing = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(34.dp).clip(CircleShape).background(c.control), contentAlignment = Alignment.Center) {
+                    Ic(R.drawable.ic_edit, c.mist, size = 18.dp, label = s.t("eq.rename"))
+                }
+            }
+        }
     }
 }
 

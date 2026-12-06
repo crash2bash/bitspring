@@ -35,8 +35,24 @@ enum class SignalState { None, BitPerfect, Processed }
 /** As the web page's `signalState`: bit-perfect when the DAC gets the file's own samples. */
 fun signalState(now: NowPlaying?, status: Status): SignalState = when {
     now == null -> SignalState.None
-    now.signal.bitPerfect && status.volumeDb == null -> SignalState.BitPerfect
+    signalNow(now, status).bitPerfect && status.volumeDb == null -> SignalState.BitPerfect
     else -> SignalState.Processed
+}
+
+/** Whether the path is bit-perfect and the source loses bits on the way in, as it stands now. */
+data class SignalNow(val bitPerfect: Boolean, val sourceTruncated: Boolean)
+
+/**
+ * As api.ts `signalNow`: a 32-bit file's significant bits are known only once some of it is
+ * decoded, which can be a moment after the start, so the status says where it stands (once it
+ * speaks of this track); else the signal's own count.
+ */
+fun signalNow(now: NowPlaying, status: Status): SignalNow {
+    val live = status.active && now.rev == status.nowRev
+    return SignalNow(
+        bitPerfect = (if (live) status.bitPerfect else null) ?: now.signal.bitPerfect,
+        sourceTruncated = (if (live) status.sourceTruncated else null) ?: now.signal.sourceTruncated,
+    )
 }
 
 /** [playerError]: the player's own error (a track that didn't start), shown before the engine's.
@@ -89,8 +105,9 @@ fun Strings.readout(
         status.volumeDb?.let { add(t("step.volume", "db" to if (it <= -120) "−∞" else num(it))) }
     }
 
-    val exact = signal?.bitPerfect == true && status.volumeDb == null
-    val decode = if (signal?.sourceBits != null && signal.sourceBits > 24) t("step.truncate") else null
+    val bits = now?.let { signalNow(it, status) }
+    val exact = bits?.bitPerfect == true && status.volumeDb == null
+    val decode = if (bits?.sourceTruncated == true) t("step.truncate", "bits" to (signal?.sourceBits ?: 32)) else null
     val toDac = signal?.let { list(*processing.toTypedArray(), if (!it.exclusive) osMixer() else null).ifEmpty { null } }
     val out = when (signal?.transport) {
         "Bluetooth" -> t("step.bluetooth")

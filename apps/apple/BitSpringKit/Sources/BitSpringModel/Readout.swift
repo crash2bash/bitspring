@@ -12,17 +12,34 @@ public enum SignalState: Sendable, Hashable {
     case none, bitPerfect, processed
 
     /// As the web page's `signalState`: bit-perfect when the DAC gets the file's own samples
-    /// (no software volume, the iPhone's volume at maximum, no crossfade under way).
+    /// (no software volume, the iPhone's volume at maximum, no crossfade under way, and no
+    /// output error: DoP muted for the volume, a DAC unplugged).
     public init(now: NowPlaying?, status: Status, platform: Platform = .current) {
-        guard status.hasLiveSignal, let now else {
+        // An output error (DoP muted for the volume, the DAC unplugged): nothing reaches the DAC,
+        // so neither colour.
+        guard status.hasLiveSignal, status.error == nil, let now else {
             self = .none
             return
         }
-        if now.signal.bitPerfect && status.volumeDb == nil && status.systemVolumeAtUnity(platform) && !status.crossfading {
+        if now.signalNow(status).bitPerfect && status.volumeDb == nil && status.systemVolumeAtUnity(platform) && !status.crossfading {
             self = .bitPerfect
         } else {
             self = .processed
         }
+    }
+}
+
+extension NowPlaying {
+    /// Whether the path is bit-perfect and the source loses bits on the way in, as it stands now
+    /// (as api.ts `signalNow`): a 32-bit file's significant bits are known only once some of it
+    /// is decoded, which can be a moment after the start, so the status says where it stands
+    /// (once it speaks of this track); else the signal's own count.
+    public func signalNow(_ status: Status) -> (bitPerfect: Bool, sourceTruncated: Bool) {
+        let live = status.active && rev == status.nowRev
+        return (
+            bitPerfect: (live ? status.bitPerfect : nil) ?? signal.bitPerfect,
+            sourceTruncated: (live ? status.sourceTruncated : nil) ?? signal.sourceTruncated
+        )
     }
 }
 
@@ -112,9 +129,10 @@ public struct Readout: Sendable, Hashable {
 
         // The path is bit-perfect and no software volume scales the samples; `exact` when the
         // iPhone's own volume doesn't either.
-        let exactAtUnity = signal?.bitPerfect == true && status.volumeDb == nil
+        let live = signal != nil ? now?.signalNow(status) : nil
+        let exactAtUnity = live?.bitPerfect == true && status.volumeDb == nil
         let exact = exactAtUnity && status.systemVolumeAtUnity(platform)
-        let decode = (signal?.sourceBits ?? 0) > 24 ? s.t("step.truncate") : nil
+        let decode = live?.sourceTruncated == true ? s.t("step.truncate", ["bits": String(signal?.sourceBits ?? 32)]) : nil
         let toDac: String? = signal.flatMap { signal in
             let all = s.list(processing + [signal.exclusive ? nil : s.osMixer(platform)])
             return all.isEmpty ? nil : all
@@ -163,7 +181,10 @@ public struct Readout: Sendable, Hashable {
                 return s.sentences(s.t("verdict.iosVolume"), noDsdOut)
             }
             if exact {
-                return s.sentences(s.t(signal.transport == "Network" ? "verdict.network" : "verdict.bitPerfect"), noDsdOut)
+                // A wired DAC with the iPhone slider below maximum: iOS may scale the samples if the
+                // keys move this DAC's volume (and doesn't if it locks them, as for the FiiO Q7).
+                let wiredHint = (status.wiredVolume ?? 1) < 0.999 ? s.t("verdict.iosVolumeWired") : nil
+                return s.sentences(s.t(signal.transport == "Network" ? "verdict.network" : "verdict.bitPerfect"), wiredHint, noDsdOut)
             }
             let reasons = s.list(decode, toDac, out)
             if reasons.isEmpty && signal.sourceLossy { return s.sentences(s.t("verdict.lossy"), noDsdOut) }

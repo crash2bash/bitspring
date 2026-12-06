@@ -21,24 +21,33 @@ struct MacLibrary: View {
     var body: some View {
         let library = model.library
         let playlists = model.playlists
+        let album = library.view != .playlists ? library.openAlbum.flatMap(library.album) : nil
+        let playlist = album == nil && library.view == .playlists ? playlists.openId : nil
+        let route = playlist == nil ? library.browse.last : nil
         ZStack {
-            if library.view != .playlists, let id = library.openAlbum, let album = library.album(id) {
+            // The section and an artist's or a genre's albums stay under the pages opened over
+            // them, unseen, as the iPhone's navigation keeps them: closing a page finds them
+            // scrolled where they were (put in the page's place, they were built again from their
+            // top).
+            MacLibraryRoot()
+                .covered(album != nil || playlist != nil || route != nil)
+            if let route {
+                MacGroupPage(route: route)
+                    .id(route)
+                    .transition(.opacity)
+                    .covered(album != nil)
+            }
+            if let album {
                 MacAlbumPage(album: album)
                     .id(album.id)
                     // (Its parts fade; its cover, carried, stays whole. Over the shelf it leaves.)
                     .transition(MacPageChange())
                     .zIndex(1)
-            } else if library.view == .playlists, let id = playlists.openId {
+            } else if let playlist {
                 MacPlaylistPage()
-                    .id(id)
+                    .id(playlist)
                     .transition(.opacity)
-            } else if let route = library.browse.last {
-                MacGroupPage(route: route)
-                    .id(route)
-                    .transition(.opacity)
-            } else {
-                MacLibraryRoot()
-                    .transition(.opacity)
+                    .zIndex(1)
             }
         }
         .environment(\.macHero, reduceMotion ? nil : hero)
@@ -56,6 +65,17 @@ struct MacLibrary: View {
         if library.view != .playlists, let id = library.openAlbum { return "album:\(id)" }
         if library.view == .playlists, let id = model.playlists.openId { return "playlist:\(id)" }
         return "\(library.view.rawValue):\(library.browse.count)"
+    }
+}
+
+private extension View {
+    /// A page with another open over it: there, scrolled as it was, but not seen, clicked, read
+    /// or focused (Escape and the keys are the page's on top).
+    func covered(_ covered: Bool) -> some View {
+        opacity(covered ? 0 : 1)
+            .allowsHitTesting(!covered)
+            .accessibilityHidden(covered)
+            .disabled(covered)
     }
 }
 
@@ -101,6 +121,7 @@ private struct MacLibraryRoot: View {
                     case .artists: MacGroupList(groups: library.artistGroups, byGenre: false)
                     case .genres: MacGroupList(groups: library.genreGroups, byGenre: true)
                     case .tracks: MacTrackTable()
+                    case .folders: MacFolderList()
                     case .playlists: MacPlaylistIndex()
                     }
                 }
@@ -188,7 +209,7 @@ private struct MacSearchField: View {
         HStack(spacing: 8) {
             SVGIcon(layers: WebIcon.Mock.search, box: CGSize(width: 16, height: 16), width: 14)
                 .foregroundStyle(focused ? Web.mist : Web.mockMistDim)
-            TextField(s.t("lib.searchLabel"), text: $library.query, prompt: Text(s.t("lib.search")).foregroundStyle(Web.mockMistDim))
+            TextField(s.t("lib.searchLabel"), text: $library.query, prompt: Text(s.t(library.view == .folders ? "lib.searchFolders" : "lib.search")).foregroundStyle(Web.mockMistDim))
                 .textFieldStyle(.plain)
                 .font(Web.font(.regular, 13.5))
                 .foregroundStyle(Web.porcelain)
@@ -258,7 +279,7 @@ private struct SectionKeys: View {
                     .accessibilityValue(s.t("lib.sort.\(library.albumSort.rawValue)"))
                 }
                 if library.view == .tracks {
-                    GlassKey(action: { library.shuffle(library.shownTracks) }) {
+                    GlassKey(action: { library.shuffle(library.shownTracks, source: PlayedFrom(.tracks)) }) {
                         HStack(spacing: 8) {
                             SVGIcon(layers: WebIcon.Mock.shuffle, box: CGSize(width: 20, height: 20), width: 15)
                             Text(s.t("common.shuffle")).font(Web.font(.regular, 13.5))
@@ -351,6 +372,7 @@ private struct MacLibraryCount: View {
         let library = model.library
         switch library.view {
         case .tracks: return s.tn("lib.nTracks", Double(library.shownTracks.count))
+        case .folders: return s.foldersCount(library.folderTree, shown: library.shownFolder, hits: searchTerm(library.query).isEmpty ? nil : library.folderHits)
         default: return s.tn("lib.nAlbums", Double(library.shelf.count))
         }
     }
@@ -363,6 +385,8 @@ private struct MacLibraryCount: View {
 /// sight. The album that plays says so on its cover and in its title.
 struct MacShelf: View {
     let albums: [Album]
+    /// Whose place it keeps (``ListPlace``): the section's, or an artist's or a genre's page's.
+    var place = ListPlace.of(LibView.albums)
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     /// (Coming back from an album the shelf starts at the width it had, so its tiles are there in
@@ -402,6 +426,7 @@ struct MacShelf: View {
                         }
                     }
                     .frame(width: width, alignment: .leading)
+                    .scrollTargetLayout()
                     .id(MacShelf.top)
                 }
                 }
@@ -413,6 +438,8 @@ struct MacShelf: View {
             .visibleWidth($width)
             .onChange(of: width) { _, now in MacShelf.lastWidth = now }
             .scrollerInMargin()
+            // (Another section and back: it opens where it was.)
+            .keepsPlace(place, in: library)
             // The Library's tab clicked again with nothing open: up to the top.
             .onChange(of: model.libraryHome) {
                 withAnimation(Motion.content) { proxy.scrollTo(MacShelf.top, anchor: .top) }
@@ -435,6 +462,7 @@ struct MacTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = BodyCounts.tick("MacTile")
         let library = model.library
         let playing = library.playingAlbum == album.id
         let live = Web.live(model.store.signal == .none ? .bitPerfect : model.store.signal)
@@ -446,7 +474,8 @@ struct MacTile: View {
             ZStack(alignment: .topLeading) {
                 Button { library.open(album) } label: {
                     VStack(alignment: .leading, spacing: 0) {
-                        MacArt(album: album, side: side, hero: true)
+                        // (While its page is open over the shelf, the page has the cover.)
+                        MacArt(album: album, side: side, hero: library.openAlbum != album.id)
                             .boxShadows(RoundedRectangle(cornerRadius: 10, style: .circular), [.outer(0, 14, 30, 0, .black.opacity(0.42)), .outer(0, 0, 0, 1, .white.opacity(over ? 0.14 : 0.07))])
                             .background {
                                 BoxShadow(shape: RoundedRectangle(cornerRadius: 10, style: .circular), y: 20, blur: 40, color: .black.opacity(0.3))
@@ -588,7 +617,7 @@ private struct MacGroupPage: View {
                 .alignmentGuide(.lastTextBaseline) { $0[VerticalAlignment.center] + 6 }
             }
             .padding(.top, 10)
-            MacShelf(albums: albums)
+            MacShelf(albums: albums, place: ListPlace.of(route))
                 .padding(.top, 20)
         }
         .modifier(LibraryMargins())
@@ -621,6 +650,8 @@ private struct MacGroupPage: View {
 struct PlayCapsule: View {
     var height: CGFloat = 40
     var grows = false
+    /// Its word: Play, or a folder's "Play all".
+    var label: String?
     let action: () -> Void
     @Environment(\.strings) private var s
     @Environment(\.isEnabled) private var enabled
@@ -630,7 +661,7 @@ struct PlayCapsule: View {
             Hovering { over in
                 HStack(spacing: 9) {
                     SVGIcon(layers: WebIcon.Mock.play, box: CGSize(width: 20, height: 20), width: 13)
-                    Text(s.t("common.play"))
+                    Text(label ?? s.t("common.play"))
                         .font(Web.font(.medium, 14.5))
                 }
                 .foregroundStyle(Web.ink)
@@ -687,6 +718,8 @@ private struct MacGroupList: View {
                                     .padding(.bottom, 4)
                                     .padding(.leading, 10)
                                     .accessibilityAddTraits(.isHeader)
+                                    // (An id of the place's kind: a letter at the top is a place too.)
+                                    .id("letter:\(section.place)")
                                 ForEach(Array(section.groups.enumerated()), id: \.element.id) { i, g in
                                     GroupRow(name: s.artistLabel(g.name), albums: g.albums, route: .artist(g.name), first: i == 0)
                                 }
@@ -694,6 +727,7 @@ private struct MacGroupList: View {
                         }
                     }
                 }
+                .scrollTargetLayout()
                 .frame(width: width > 0 ? width : nil, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -701,6 +735,8 @@ private struct MacGroupList: View {
             .softTopEdge()
             .visibleWidth($width)
             .scrollerInMargin()
+            // (Another section and back: it opens where it was.)
+            .keepsPlace(ListPlace.of(byGenre ? LibView.genres : .artists), in: library)
             .onChange(of: model.libraryHome) {
                 withAnimation(Motion.content) { proxy.scrollTo(MacShelf.top, anchor: .top) }
             }

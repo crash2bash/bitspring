@@ -32,8 +32,10 @@ node "$repo/apps/desktop/scripts/updater-manifest.mjs" --version 0.27.3 --mac-sw
 # -o generate_appcast writes its own default file name, and the check below reads sparkle.xml.
 # (On 2026-12-04 this step produced no sparkle.xml, and an appcast signed for the archive from
 # before notarisation nearly went out.)
-curl -fsS https://bitspring.app/updates/sparkle.xml -o "$swift/sparkle.xml" || rm -f "$swift/sparkle.xml"
-"$stage/native/sparkle-tools/bin/generate_appcast" --account bitspring-macos-website --maximum-deltas 0 \
+# A failed fetch stops the run: an appcast built without it would drop the published versions.
+curl -fsS https://bitspring.app/updates/sparkle.xml -o "$swift/sparkle.xml"
+# --maximum-versions 0: keep every published version (Sparkle keeps 3 per branch by default).
+"$stage/native/sparkle-tools/bin/generate_appcast" --account bitspring-macos-website --maximum-deltas 0 --maximum-versions 0 \
   --download-url-prefix https://github.com/crash2bash/bitspring/releases/download/v0.27.3/ --link https://bitspring.app/ \
   -o "$swift/sparkle.xml" "$swift"
 python3 - "$stage" <<'PY'
@@ -45,8 +47,8 @@ signature=(bridge/(archive+'.sig')).read_text().strip()
 entry={'signature':signature,'url':'https://github.com/crash2bash/bitspring/releases/download/v0.27.2/'+archive,'changed_in':'0.27.2'}
 (bridge/'darwin.json').write_text(json.dumps({'version':'0.27.2','platforms':{name:entry for name in ('darwin','darwin-aarch64','darwin-x86_64')}},indent=2)+'\n')
 ns={'sp':'http://www.andymatuschak.org/xml-namespaces/sparkle'}
-item=ET.parse(swift/'sparkle.xml').find('./channel/item')
-assert item.findtext('sp:version',namespaces=ns)=='0.27.3'
+# The appcast lists newer versions too (it starts from the published one): check this archive's item.
+item=next(i for i in ET.parse(swift/'sparkle.xml').findall('./channel/item') if i.findtext('sp:version',namespaces=ns)=='0.27.3')
 assert item.findtext('sp:minimumSystemVersion',namespaces=ns)=='14.0'
 enclosure=item.find('enclosure')
 archive=swift/'BitSpring-mac-swift.app.tar.gz'

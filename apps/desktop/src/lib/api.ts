@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { mock, mockCover } from "./mock";
 import { num, t, tn } from "./i18n.svelte";
 import type { Repeat } from "./playOrder";
+import { filePath, folderName } from "./paths";
 
 export interface Device {
   uid: string;
@@ -29,7 +30,12 @@ export interface Device {
 
 export interface Signal {
   sourceRate: number;
+  /** The source's bit depth as stored (32 for a float file too). */
   sourceBits: number | null;
+  /** PCM with more significant bits than the engine's 24 carry: the lowest are cut. Not a
+   *  32-bit float file, nor 24-bit audio padded out to 32. Can settle after the start: see
+   *  `signalNow`. (Missing from an older engine: false.) */
+  sourceTruncated?: boolean;
   deviceRate: number;
   dacBits: number | null;
   dacFloat: boolean;
@@ -306,6 +312,8 @@ export interface Status {
   advanceError: AdvanceError | null;
   /** iOS: system volume 0…1 (below 1 iOS may scale the samples). Null elsewhere. */
   systemVolume: number | null;
+  /** iOS: the volume slider on a wired output, where systemVolume is null (see the engine). */
+  wiredVolume?: number | null;
   /** The processing's share of one core (0 until measured); null on the direct path. */
   load: number | null;
   /** The processor couldn't keep up: the backend stepped the upsampling filter down and plays on with it. */
@@ -323,6 +331,10 @@ export interface Status {
    *  is measured as it loads, so this can settle a moment after the start. The player's
    *  software volume is not part of it. */
   level: Level | null;
+  /** `signal.bitPerfect` and `signal.sourceTruncated` as they are now (see `signalNow`); null
+   *  when nothing plays or the track heard isn't nowPlaying's yet. */
+  bitPerfect?: boolean | null;
+  sourceTruncated?: boolean | null;
 }
 
 /** A track's gain (volume levelling or peak headroom): what `Signal`'s level fields say, as it stands now. */
@@ -421,6 +433,9 @@ export interface LibTrack {
   mtime: number;
   albumId: string;
   hiRes: boolean;
+  /** Its tags can be written: not DSD (DSF, DFF, DSD in WavPack), not a part of a CUE image or
+   *  SACD ISO, a format the engine writes (hifi_engine::tags::can_edit_track). */
+  tagsEditable: boolean;
 }
 
 /** What checking a CD rip against other people's rips came to (hifi_engine::ripcheck). */
@@ -523,9 +538,12 @@ export interface DynamicsUpdate {
   albums: Record<string, Dynamics> | null;
 }
 
-/** A request to show something in the library ("go to this artist / album"). */
+/** A request to show something in the library ("go to this artist / album / folder"), or where
+ *  the queue was started (the Tracks section, a playlist). */
 export interface LibraryGoto {
-  kind: "artist" | "album";
+  kind: "artist" | "album" | "folder" | "tracks" | "playlist";
+  /** kind "playlist": which one. */
+  playlist?: string;
   /** The playing file — the surest way to find its album in the library. */
   path: string;
   artist: string | null;
@@ -668,6 +686,7 @@ export function streamToLib(t: STrack): LibTrack {
     path: t.uri, title: t.title, artist: t.artist, albumArtist: t.albumArtist, album: t.album, genre: null, year: t.year,
     trackNumber: t.trackNumber, discNumber: t.discNumber, duration: t.duration, sampleRate: t.rate ?? 0, bits: t.bits,
     channels: 2, format: t.rate ? "FLAC" : t.hiRes ? "FLAC hi-res" : "FLAC", lossless: true, hasCover: !!t.cover, size: 0, mtime: 0, albumId: t.albumId ?? "", hiRes: t.hiRes,
+    tagsEditable: false,
   };
 }
 
@@ -707,6 +726,16 @@ export const isMac = typeof navigator !== "undefined" && navigator.userAgent.inc
 /** Below maximum iOS may scale the samples. The engine reports the volume only where it can
  *  (the speaker, Bluetooth…): on a wired DAC iOS hands it to the DAC or locks it at full scale,
  *  and there it is null. Full from 0.999, as the engine counts it for DoP. */
+/** Whether the path is bit-perfect and the source loses bits on the way in, as it stands now.
+ *  A 32-bit file's significant bits are known only once some of it is decoded, which can be a
+ *  moment after the start: the status says where it stands (once it speaks of this track). */
+export function signalNow(now: NowPlaying, status: Status): { bitPerfect: boolean; sourceTruncated: boolean } {
+  const live = status.active && status.nowRev === now.rev;
+  return {
+    bitPerfect: (live ? status.bitPerfect : null) ?? now.signal.bitPerfect,
+    sourceTruncated: (live ? status.sourceTruncated : null) ?? now.signal.sourceTruncated ?? false,
+  };
+}
 export function systemVolumeAtUnity({ systemVolume }: Pick<Status, "systemVolume">): boolean {
   return systemVolume === null || systemVolume >= 0.999;
 }
@@ -893,14 +922,11 @@ export function clock(secs: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** The file a path reads: a CUE track's path ("…/Image.flac#cue:17266-39553") names its
- *  album's image file and its part of it. */
-export function filePath(p: string): string {
-  return p.replace(/#cue:\d+-\d*$/, "").replace(/#sacd:\d+$/, "");
-}
+export { filePath };
 
 export function fileName(p: string): string {
-  return filePath(p).split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? p;
+  // (A backslash parts folders in a Windows path only: see paths.ts.)
+  return folderName(filePath(p)).replace(/\.[^.]+$/, "");
 }
 
 /** File name without a leading track number ("01 So What" → "So What"). */

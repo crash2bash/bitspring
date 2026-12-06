@@ -8,8 +8,9 @@
   type AlbumField = "album" | "albumArtist" | "artist" | "year" | "genre";
   const ALBUM_FIELDS: AlbumField[] = ["album", "albumArtist", "artist", "year", "genre"];
 
-  // The tracks we can write (not DSD, not the parts of a CUE image).
-  const editable = (tr: LibTrack) => !tr.path.includes("#cue:") && !tr.path.includes("#sacd:") && !/\.(dsf|dff)$/i.test(tr.path);
+  // The tracks we can write, as the engine says (not DSD, DSD in WavPack included; not the
+  // parts of a CUE image).
+  const editable = (tr: LibTrack) => tr.tagsEditable;
   // svelte-ignore state_referenced_locally
   const writable = tracks.filter(editable);
   // svelte-ignore state_referenced_locally

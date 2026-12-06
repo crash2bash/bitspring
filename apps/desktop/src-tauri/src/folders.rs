@@ -146,7 +146,8 @@ pub fn rebase_keys<V>(map: &mut std::collections::HashMap<String, V>, documents:
         .collect();
     for (from, to) in &moved {
         if let Some(v) = map.remove(from) {
-            map.insert(to.clone(), v);
+            // Measured again since the move: the entry at the current path is the newer one.
+            map.entry(to.clone()).or_insert(v);
         }
     }
     !moved.is_empty()
@@ -195,6 +196,12 @@ mod tests {
         assert_eq!(m.get("/var/mobile/Containers/Data/Application/NEW-ID/Documents/B/2.flac"), Some(&2));
         assert_eq!(m.len(), 2);
         assert!(!rebase_keys(&mut m, now));
+        // The same track under both containers (measured again after the move): the current
+        // path's entry stays.
+        m.insert("/var/mobile/Containers/Data/Application/OLD-ID/Documents/B/2.flac".to_string(), 9);
+        assert!(rebase_keys(&mut m, now));
+        assert_eq!(m.get("/var/mobile/Containers/Data/Application/NEW-ID/Documents/B/2.flac"), Some(&2));
+        assert_eq!(m.len(), 2);
     }
     #[test]
     fn lists_the_folders_that_hold_tracks_one_level_at_a_time() {

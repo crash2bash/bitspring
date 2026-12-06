@@ -145,9 +145,58 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         #expect(SignalState(now: now, status: status, platform: .iPhone) == .bitPerfect)
         #expect(Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .iPhone).lamp == "Bit-perfect")
         #expect(SignalState(now: now, status: status, platform: .mac) == .bitPerfect)
+        // A wired DAC with the slider below maximum: still bit-perfect, with the reminder.
+        status.wiredVolume = 0.5
+        let wired = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .iPhone)
+        #expect(wired.lamp == "Bit-perfect")
+        #expect(wired.verdict.contains("If the iPhone's volume buttons change this DAC's volume"))
+        status.wiredVolume = 1
+        #expect(!Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .iPhone).verdict.contains("volume buttons"))
+        status.wiredVolume = nil
         status.systemVolume = 1
         status.crossfading = true
         #expect(SignalState(now: now, status: status, platform: .iPhone) == .processed)
+    }
+
+    /// "Truncated to 24" goes by what the core says the samples carry, not the stored width: a
+    /// 32-bit float file, or 24 bits padded out to 32, loses nothing. A padded file's status can
+    /// settle a moment after the start.
+    @Test func thirtyTwoBitFilesAreCutOnlyWhenTheCoreSaysSo() async throws {
+        let (loaded, loadedStatus) = try await sceneState(.bitPerfect)
+        var now = try #require(loaded)
+        var status = loadedStatus
+        now.signal.sourceBits = 32
+        status.nowRev = now.rev
+        let float = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english)
+        #expect(float.lamp == "Bit-perfect")
+        #expect(float.links == [nil, nil, nil])
+        #expect(float.source == "File: 192 kHz, 32-bit, FLAC")
+        // At the start, nothing decided yet: cut, as the signal says.
+        now.signal.sourceTruncated = true
+        now.signal.bitPerfect = false
+        let cut = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english)
+        #expect(cut.links[0] == "32 bits truncated to 24")
+        #expect(cut.verdict == "Changed: 32 bits truncated to 24.")
+        // A 64-bit float file: the note says its own width.
+        var wide = now
+        wide.signal.sourceBits = 64
+        #expect(Readout(now: wide, status: status, deviceName: "FiiO Q7", strings: english).links[0] == "64 bits truncated to 24")
+        #expect(SignalState(now: now, status: status) == .processed)
+        // Then the status says the file was 24 bits padded out.
+        status.bitPerfect = true
+        status.sourceTruncated = false
+        let settled = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english)
+        #expect(settled.lamp == "Bit-perfect")
+        #expect(settled.links[0] == nil)
+        #expect(SignalState(now: now, status: status) == .bitPerfect)
+        // A status of another track says nothing of this one.
+        status.nowRev = now.rev + 1
+        #expect(Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english).links[0] != nil)
+        // An older core sends no such field: nothing cut.
+        let old = try JSONDecoder().decode(Signal.self, from: Data(#"{"sourceRate":44100,"sourceBits":32,"deviceRate":44100.0,"transport":"Usb","bitPerfect":true}"#.utf8))
+        #expect(!old.sourceTruncated)
+        let oldStatus = try JSONDecoder().decode(Status.self, from: Data(#"{"active":true,"nowRev":3}"#.utf8))
+        #expect(oldStatus.bitPerfect == nil && oldStatus.sourceTruncated == nil)
     }
 
     @Test func inRussianAndArabic() async throws {

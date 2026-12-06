@@ -33,6 +33,7 @@ public struct RootView: View {
     }
 
     public var body: some View {
+        let _ = BodyCounts.tick("RootView")
         let strings = model.strings
         let store = model.store
         #if os(macOS)
@@ -67,6 +68,11 @@ public struct RootView: View {
                 async let player: Void = store.whileVisible()
                 async let library: Void = model.library.whileVisible()
                 _ = await (player, library)
+            }
+            // Out of sight the system may end the app without a word (swiped away on the
+            // iPhone): where listening stopped is kept to the second first.
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { store.keepGoingAway() }
             }
             // The library's order of names and its untagged artist follow the UI language.
             .task(id: strings.locale.code) { model.library.setLanguage(strings) }

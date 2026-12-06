@@ -26,6 +26,7 @@
     dimmed,
     dynamics = {},
     swipeLeft,
+    cover,
   }: {
     tracks: LibTrack[];
     currentPath?: string | null;
@@ -48,6 +49,10 @@
     dimmed?: (t: LibTrack) => boolean;
     /** What was measured of the tracks' dynamics, by path (for the "dr" column). */
     dynamics?: Record<string, Dynamics>;
+    /** Given, each row starts with its album's small cover (its URL; null: none), which plays
+     *  it as the number does, and whose head sorts by the number (the Tracks section, where
+     *  rows of every album meet). */
+    cover?: (t: LibTrack) => string | null;
   } = $props();
 
   const drOf = (t: LibTrack) => dynamics[t.path]?.dr ?? null;
@@ -186,9 +191,27 @@
   }
 </script>
 
+{#snippet coverArt(src: string | null)}
+  <!-- a note under the picture: a track without artwork, or one whose artwork fails, shows it -->
+  <svg class="note" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 12.5V3.2l7-1.4v8.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><circle cx="4.2" cy="12.5" r="1.9" fill="currentColor" /><circle cx="11.2" cy="10.6" r="1.9" fill="currentColor" /></svg>
+  {#if src}<img {src} alt="" loading="lazy" decoding="async" onerror={(e) => ((e.currentTarget as HTMLImageElement).hidden = true)} />{/if}
+{/snippet}
+
 <table class="tracks" class:swipes={touch && !!swipeLeft} aria-rowcount={windowed ? sorted.length + 1 : undefined}>
   <thead>
     <tr>
+      {#if cover}
+        <!-- the cover stands where the number was: its head still sorts by the number -->
+        <th class="cover" aria-sort={sortable && sortKey === "number" ? (sortAsc ? "ascending" : "descending") : undefined}>
+          {#if sortable}
+            <button onclick={() => sortBy("number")}>
+              {t("col.number")}{#if sortKey === "number"}<span class="arrow" aria-hidden="true">{sortAsc ? "▲" : "▼"}</span>{/if}
+            </button>
+          {:else}
+            <span class="th"></span>
+          {/if}
+        </th>
+      {/if}
       {#each shownColumns as c (c)}
         <th class={c} title={c === "dr" ? t("dyn.help") : undefined} aria-label={c === "fav" ? t("col.fav") : undefined} aria-sort={sortable && sortKey === c ? (sortAsc ? "ascending" : "descending") : undefined}>
           {#if c === "fav"}
@@ -218,6 +241,23 @@
       {@const i = from + k}
       {@const off = dimmed?.(tr) ?? false}
       <tr use:swipe={swipesOf(tr)} class:current={tr.path === currentPath} class:off aria-rowindex={windowed ? i + 2 : undefined} ondblclick={(e) => !off && !inControl(e) && onplay(sorted, i)} onclick={(e) => touch && !off && !inControl(e) && !swipeBusy(e.currentTarget) && onplay(sorted, i)}>
+        {#if cover}
+          {@const src = cover(tr)}
+          <td class="cover">
+            {#if tr.path === currentPath}
+              <!-- the playing track: its cover darkened under a ring in the signal's colour -->
+              <span class="row-cover now">
+                {@render coverArt(src)}
+                <span class="veil"><svg width="12" height="12" viewBox="0 0 10 10" aria-label={t("common.playing")}><path d="M2 1v8l7-4z" fill="currentColor" /></svg></span>
+              </span>
+            {:else}
+              <button class="row-cover" disabled={off} onclick={(e) => { e.stopPropagation(); onplay(sorted, i); }} aria-label={t("track.play", { title: tr.title })}>
+                {@render coverArt(src)}
+                <span class="veil p"><svg width="12" height="12" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1v8l7-4z" fill="currentColor" /></svg></span>
+              </button>
+            {/if}
+          </td>
+        {/if}
         {#each shownColumns as c (c)}
           <td class={c}>
             {#if c === "number"}
@@ -336,7 +376,8 @@
     tr:hover .play-row .n {
       opacity: 0;
     }
-    tr:hover .play-row .p {
+    tr:hover .play-row .p,
+    tr:hover .row-cover .veil.p {
       opacity: 1;
     }
   }
@@ -354,6 +395,52 @@
   .number {
     width: 44px;
     text-align: end;
+  }
+  /* the album's cover at the start of a row (the Tracks section) */
+  .cover {
+    width: 48px;
+  }
+  td.cover {
+    padding-block: 4px;
+    overflow: visible;
+  }
+  .row-cover {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--r-sm);
+    overflow: hidden;
+    background: var(--slate-700);
+    color: var(--mist-dim);
+  }
+  .row-cover > :global(*) {
+    grid-area: 1 / 1;
+  }
+  .row-cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .veil {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    background: rgba(18, 29, 35, 0.55);
+    color: var(--porcelain);
+  }
+  .veil.p {
+    opacity: 0;
+  }
+  .row-cover.now .veil {
+    color: var(--live);
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1.5px var(--live);
+  }
+  .row-cover:focus-visible .veil.p {
+    opacity: 1;
   }
   th.number button,
   th.number .th {
@@ -521,6 +608,20 @@
     }
     .number {
       width: 30px;
+    }
+    .cover {
+      width: 52px;
+    }
+    td.cover {
+      padding-block: 2px;
+    }
+    .swipes td.cover {
+      padding-block: 11px;
+    }
+    .row-cover {
+      width: 42px;
+      height: 42px;
+      border-radius: var(--r-md);
     }
     /* as tall as a playlist's rows (64px; it was 42): a row a finger can take hold of to swipe */
     .swipes td {

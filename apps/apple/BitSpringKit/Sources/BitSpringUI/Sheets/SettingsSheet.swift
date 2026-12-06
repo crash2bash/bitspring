@@ -286,8 +286,10 @@ private struct LanguageList: View {
     }
 }
 
-/// The licences: the app's own (MIT, as the repository has it), the fonts it carries (SIL Open
-/// Font License, their text as it comes with them), and the headphone profiles' credit.
+/// The licences: the app's own (GNU GPL v3, as the repository has it; versions before were
+/// MIT), the fonts it carries (SIL Open Font License, their text as it comes with them), the
+/// headphone profiles' credit, and the
+/// NOTICE the bundle carries (the third-party notices: WavPack's DSD decoder, AutoEQ).
 private struct LicencesPage: View {
     @Environment(\.strings) private var s
     @State private var shown: String?
@@ -301,7 +303,7 @@ private struct LicencesPage: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Link(destination: URL(string: "https://github.com/crash2bash/bitspring/blob/main/LICENSE")!) {
                     HStack {
-                        Text("MIT License").font(BrandType.bodyLarge)
+                        Text(verbatim: "GNU GPL v3").font(BrandType.bodyLarge)
                         Spacer()
                         Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold))
                     }
@@ -340,6 +342,21 @@ private struct LicencesPage: View {
                     .fixedSize(horizontal: false, vertical: true)
             } header: {
                 Text("AutoEQ").font(BrandType.section).foregroundStyle(Palette.mist).textCase(nil)
+            }
+            if let notices = BrandFonts.notices() {
+                Section {
+                    DisclosureGroup(isExpanded: Binding(get: { shown == "NOTICE" }, set: { shown = $0 ? "NOTICE" : nil })) {
+                        Text(verbatim: notices)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(Palette.mist)
+                            .textSelection(.enabled)
+                            .environment(\.layoutDirection, .leftToRight)
+                    } label: {
+                        Text(verbatim: "WavPack, AutoEQ").font(BrandType.bodyLarge).foregroundStyle(Palette.on)
+                    }
+                } header: {
+                    Text(verbatim: "NOTICE").font(BrandType.section).foregroundStyle(Palette.mist).textCase(nil)
+                }
             }
         }
         .formStyle(.grouped)
