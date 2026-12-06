@@ -7,7 +7,7 @@ import Foundation
 
 /// The library's sections (`lib.view` in the UI settings), in the web UI's order.
 public enum LibView: String, CaseIterable, Sendable {
-    case albums, artists, tracks, genres, playlists
+    case albums, artists, tracks, genres, folders, playlists
 }
 
 /// The album grid's orders (`lib.albumSort`).
@@ -371,7 +371,7 @@ public func resolveGoto(_ g: LibraryGoto, _ index: LibraryIndex) -> (album: Albu
         ?? index.albums.first { same($0.title, g.album) && (g.artist == nil || same($0.artist, g.artist)) }
     let result: GotoResult
     switch g.kind {
-    case .album:
+    case .album, .folder:
         if let album {
             result = .openAlbum(album)
         } else if let name = g.album {

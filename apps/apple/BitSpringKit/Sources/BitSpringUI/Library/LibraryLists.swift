@@ -216,7 +216,7 @@ struct TrackList: View {
                 // scrolls to them. An `.id` on each row made the list work out all of them,
                 // thousands, at every change, where it otherwise makes those in sight.)
                 ForEach(tracks) { track in
-                    TrackRow(track: track, inAlbum: false, showsDr: library.anyDynamics, wide: width >= 520) { play(track) }
+                    TrackRow(track: track, inAlbum: false, showsDr: library.anyDynamics, wide: width >= 520, cover: true) { play(track) }
                         .inSight(track.path, sight, key: key, library: library)
                 }
             }
@@ -244,6 +244,6 @@ struct TrackList: View {
         let library = model.library
         let tracks = library.shownTracks
         guard let i = tracks.firstIndex(where: { $0.path == track.path }) else { return }
-        library.play(tracks, from: i)
+        library.play(tracks, from: i, source: PlayedFrom(.tracks))
     }
 }

@@ -156,6 +156,13 @@ struct AlbumPage: View {
             }
             Button { library.showArtist(album.artist) } label: { Label(s.t("mini.openArtist"), systemImage: "music.mic") }
             let folders = library.status?.folders ?? []
+            // "Show in Folders": the folder all its files are in (a library folder itself too).
+            if let place = FolderPlace.common(tracks.map(\.path)) {
+                Button { withAnimation(Motion.content) { library.showInFolders(album) } } label: {
+                    Label(s.t("lib.showInFolders"), systemImage: "folder")
+                }
+                .help(FolderPlace.label(place, folders: folders, platform: model.platform))
+            }
             if let folder = FolderPlace.albumFolder(tracks.map(\.path), folders: folders) {
                 Divider()
                 Button { hiding = folder } label: { Label(s.t("lib.hideFolder"), systemImage: "eye.slash") }
@@ -221,6 +228,9 @@ struct LibraryDetailKeys<Actions: View>: View {
     let play: () -> Void
     let shuffle: () -> Void
     let canPlay: Bool
+    /// The play key's word (a folder's: "Play all"), and the menu's name; Play and More by default.
+    var playLabel: String?
+    var moreLabel: String?
     @ViewBuilder let actions: Actions
     @Environment(\.strings) private var s
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -232,7 +242,7 @@ struct LibraryDetailKeys<Actions: View>: View {
         GlassGroup(spacing: 10) {
             layout {
                 Button(action: play) {
-                    Label(s.t("common.play"), systemImage: "play.fill")
+                    Label(playLabel ?? s.t("common.play"), systemImage: "play.fill")
                         .foregroundStyle(Palette.ink)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .background(Palette.porcelain, in: Capsule())
@@ -261,7 +271,7 @@ struct LibraryDetailKeys<Actions: View>: View {
                 }
                 .menuIndicator(.hidden)
                 .buttonStyle(.plain)
-                .accessibilityLabel(s.t("native.more"))
+                .accessibilityLabel(moreLabel ?? s.t("native.more"))
             }
             .font(Look.font(.medium, 14.5, .subheadline))
             .foregroundStyle(Palette.on)
@@ -282,6 +292,9 @@ struct TrackRow: View {
     /// row's end. Narrow, they go under the title (the report from the row's menu), so the
     /// title keeps its room.
     var wide = true
+    /// The album's cover in place of the number (the Tracks section, where rows of every album
+    /// meet: Android's TrackLine `cover`).
+    var cover = false
     let play: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
@@ -342,8 +355,16 @@ struct TrackRow: View {
         .contextMenu { TrackActions(track: track, inAlbum: inAlbum, play: play) }
     }
 
-    /// The playing signal or the track's number.
-    private func lead(current: Bool) -> some View {
+    /// The album's cover (where ``cover``), the playing signal or the track's number.
+    @ViewBuilder private func lead(current: Bool) -> some View {
+        if cover {
+            RowCover(track: track, current: current)
+        } else {
+            number(current: current)
+        }
+    }
+
+    private func number(current: Bool) -> some View {
         let number = Text(track.trackNumber.map { s.num($0) } ?? "–")
         return Group {
             if current {
@@ -597,5 +618,47 @@ struct StarsShown: View {
         .font(.system(size: 9))
         .foregroundStyle(Palette.mist)
         .accessibilityHidden(true)
+    }
+}
+
+/// A row's album cover (the Tracks section's first column): the grid's small copy at the row's
+/// size, the album's letter on the ribbed square where it has none. The current track's cover
+/// goes dark under a ring in the signal's colour, with the playing or paused mark on it.
+struct RowCover: View {
+    let track: LibTrack
+    let current: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+    @Environment(\.live) private var live
+
+    static let side: CGFloat = 42
+    private static let corner: CGFloat = 9
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
+        ZStack {
+            if let album = model.library.album(track.albumId) {
+                AlbumCover(album: album, side: Self.side, corner: Self.corner)
+            } else {
+                shape.fill(Palette.raised)
+                Image(systemName: "music.note")
+                    .font(.system(size: 17))
+                    .foregroundStyle(Palette.mistDim)
+            }
+            if current {
+                shape.fill(Palette.raised.opacity(0.55))
+                shape.strokeBorder(live.live, lineWidth: 1.5)
+                Image(systemName: model.store.playing ? "waveform" : "pause.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(live.text)
+                    #if os(iOS)
+                    .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating, isActive: model.store.playing)
+                    .contentTransition(.symbolEffect(.replace))
+                    #endif
+                    .accessibilityLabel(s.t(model.store.playing ? "common.playing" : "common.paused"))
+            }
+        }
+        .frame(width: Self.side, height: Self.side)
+        .clipShape(shape)
     }
 }

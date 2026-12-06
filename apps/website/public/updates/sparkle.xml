@@ -3,6 +3,16 @@
     <channel>
         <title>BitSpring</title>
         <item>
+            <title>0.27.10</title>
+            <description><![CDATA[<ul><li>Folders in the Library: browse and play your music by its folders, with Play all, Shuffle and a menu for each folder (play, shuffle, add to the queue or a playlist, open the album, don't show this folder). An album's page has <b>Show in Folders</b>.</li><li>Click the playing track's cover to go back to where you started playing: its folder, the Tracks list or the playlist. Right-click it for the album, the artist or the folder.</li><li>Small album covers in the Tracks list; the column's header still sorts by track number.</li><li>DST-compressed DSD files (.dff) play. Multichannel SACD rips usually come this way, and the library used to skip them. Multichannel DSD files (DFF and DSF) keep the speaker layout written in the file.</li><li>DSD inside WavPack files (.wv) plays, like DSF and DFF: as DoP, native DSD or converted to PCM.</li><li>A CUE sheet whose FILE line names another file (CDImage.wav, an image renamed after ripping) still splits its album: BitSpring takes the image named like the sheet, or the only image in the folder, if it is long enough.</li><li>A more honest signal path: the "truncated to 24" note now says how many bits were cut, and it no longer appears for 32-bit files that hold 24-bit audio or for 32-bit float files the output keeps intact.</li><li>Mac: the queue and the place in the track come back after BitSpring is quit, and long lists stay smooth while music plays.</li></ul>]]></description>
+            <pubDate>Sun, 06 Dec 2026 17:23:05 +0400</pubDate>
+            <link>https://bitspring.app/</link>
+            <sparkle:version>0.27.10</sparkle:version>
+            <sparkle:shortVersionString>0.27.10</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/crash2bash/bitspring/releases/download/v0.27.10/BitSpring-mac-swift.app.tar.gz" length="22413665" type="application/octet-stream" sparkle:edSignature="vAaMYqaEH9E43LVs+6yLqrgkDHyXzfwbVhUrKfMRTCZFeiq3o19S86T125WaqNQiG2sFvAwBoYdDa5Cv9rJ1BA=="/>
+        </item>
+        <item>
             <title>0.27.5</title>
             <description><![CDATA[<ul><li>The app icon shows again in Finder, the Dock and Launchpad.</li></ul>]]></description>
             <pubDate>Sat, 05 Dec 2026 08:55:58 +0400</pubDate>

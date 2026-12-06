@@ -31,7 +31,9 @@ struct TitleRow: View {
         let duo = style == .duo
         HStack(alignment: duo ? .top : .center, spacing: duo ? 16 : 13) {
             if case .phone(true) = style, store.now != nil {
-                Button { model.goToLibrary(.album) } label: {
+                // The cover goes back to where the queue was started; a long press offers its
+                // album, artist and folder.
+                Button { model.goToSource() } label: {
                     ArtChange(image: model.cover) { image in
                         CoverThumb(image: image, size: 54, corner: 10)
                     }
@@ -41,7 +43,8 @@ struct TitleRow: View {
                 .buttonStyle(SinkPress())
                 .transition(Motion.reducedTransition(reduceMotion, .scale(scale: Moves.arriveScale).combined(with: .opacity)))
                 .disabled(store.testing)
-                .accessibilityLabel(s.t("np.openAlbum"))
+                .accessibilityLabel(s.t("np.openSource"))
+                .contextMenu { if !store.testing { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
             }
             // A new track: the words leave toward one side and the new ones come from the other
             // (the way the queue moved), in `Motion.content`.
@@ -260,8 +263,9 @@ struct StarsPicker: View {
     }
 }
 
-/// "Open the album", "Open the artist" in the library: what plays, there (the web UI's links on
-/// the title line and the mini player). `openAlbum`, `openArtist`: their keys where they are.
+/// "Open the album", "Open the artist", "Open the folder" in the library: what plays, there (the
+/// web UI's links on the title line and the mini player; the folder: Android's cover menu).
+/// `openAlbum`, `openArtist`: their keys where they are.
 struct GoToLibrary: View {
     let openAlbum: String
     let openArtist: String
@@ -274,6 +278,10 @@ struct GoToLibrary: View {
         }
         if model.store.now?.artist != nil {
             Button { model.goToLibrary(.artist) } label: { Label(s.t(openArtist), systemImage: "music.mic") }
+        }
+        // (Only for a library track: the Folders section is the library's.)
+        if model.nowInLibrary {
+            Button { model.goToLibrary(.folder) } label: { Label(s.t("mini.openFolder"), systemImage: "folder") }
         }
         if let now = model.store.now, !model.store.testing {
             Button {

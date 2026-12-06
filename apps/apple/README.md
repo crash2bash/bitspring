@@ -79,7 +79,7 @@ variant before replacing the shared XCFramework with the other.
 | `-tab <player\|library\|eq\|queue>` | With `-demo`: the tab to start on. |
 | `-face <cover\|signal\|lyrics>` | With `-demo`: the player's face. |
 | `-language <code>` | With `-demo`: the app's own language setting (`ru`, `ar`, ...). |
-| `-libview <albums\|artists\|tracks\|genres>`, `-search <text>` | With `-demo`: the library's section, and a search typed into it. |
+| `-libview <albums\|artists\|tracks\|genres\|folders>`, `-libfolder <path>`, `-search <text>` | With `-demo`: the library's section (with `-libfolder`, the folder open in Folders), and a search typed into it. |
 | `-libsort <artist\|title\|year\|added>` | With `-demo`: the albums' order. |
 | `-ratings YES` | With `-demo`: Settings › Star ratings on (the stars in the lists and on the player). |
 | `-album <title>` | That album's page open in the Library tab, once the library is in (with or without `-demo`). |

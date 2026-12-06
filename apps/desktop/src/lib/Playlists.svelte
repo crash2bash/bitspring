@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import {
     api, clock, coverUrl, errorText, inTauri, isAndroid, isIOS, longDuration, serviceOf, SERVICE_NAME,
     type Imported, type LibTrack, type PlaylistDetail, type PlaylistEntry, type PlaylistSummary, type Service, type SmartRules, type StreamingStatus,
@@ -11,12 +11,15 @@
   import { phoneLayout } from "./sheet";
   import { swipe, swipeBusy, type SwipeOptions } from "./swipe";
   import { markable, marks, setFavorite } from "./marks.svelte";
+  import type { PlayedFrom } from "./playedFrom";
 
   let {
     tracks,
     currentPath = null,
     query = "",
     streaming = null,
+    open = null,
+    onopened,
     onplay,
     onshuffle,
     onenqueue,
@@ -26,8 +29,15 @@
     currentPath?: string | null;
     query?: string;
     streaming?: StreamingStatus | null;
-    onplay: (paths: string[], start: number) => void;
-    onshuffle: (paths: string[]) => void;
+    /** Open this playlist (the playing cover leads back to the one the queue was started from);
+     *  `n` goes up with each request. */
+    open?: { id: string; n: number } | null;
+    /** The request in `open` is taken (opened now, or as soon as the list comes): the library
+     *  lets it go, so the section opened anew later doesn't open that playlist again. */
+    onopened?: () => void;
+    /** `from`: the playlist it was started from. */
+    onplay: (paths: string[], start: number, from?: PlayedFrom | null) => void;
+    onshuffle: (paths: string[], from?: PlayedFrom | null) => void;
     onenqueue: (paths: string[]) => void;
   } = $props();
 
@@ -59,6 +69,12 @@
 
   async function refresh(keep = selected) {
     lists = await api.playlists();
+    loaded = true;
+    // A playlist asked for while the list was on its way.
+    if (pending) {
+      keep = pending;
+      pending = null;
+    }
     selected = keep && lists.some((l) => l.id === keep) ? keep : (lists[0]?.id ?? null);
     detail = selected ? await api.playlist(selected) : null;
   }
@@ -68,6 +84,25 @@
     const follow = () => (narrow = phoneLayout?.matches ?? false);
     phoneLayout?.addEventListener("change", follow);
     return () => phoneLayout?.removeEventListener("change", follow);
+  });
+
+  // Asked to open a playlist (the playing cover): at once when the list is there, else as soon
+  // as it comes (refresh picks it up).
+  let opened = 0;
+  let loaded = false;
+  let pending: string | null = null;
+  $effect(() => {
+    const o = open;
+    if (!o || o.n === opened) return;
+    opened = o.n;
+    pending = o.id;
+    untrack(() => {
+      onopened?.();
+      if (!loaded) return;
+      const id = pending!;
+      pending = null;
+      if (lists.some((l) => l.id === id)) select(id);
+    });
   });
 
   async function select(id: string) {
@@ -111,7 +146,7 @@
 
   function play(from = 0) {
     const { paths, start } = playable(from);
-    if (paths.length) onplay(paths, start);
+    if (paths.length) onplay(paths, start, detail ? { kind: "playlist", value: detail.id } : null);
   }
 
   // ---- editing --------------------------------------------------------------------------------------
@@ -360,7 +395,7 @@
         </p>
         <div class="actions">
           <button class="primary" onclick={() => play()} disabled={!detail.entries.some((e) => e.available)}>{t("common.play")}</button>
-          <button class="ghost" onclick={() => onshuffle(playable().paths)} disabled={!detail.entries.some((e) => e.available)}>{t("common.shuffle")}</button>
+          <button class="ghost" onclick={() => onshuffle(playable().paths, { kind: "playlist", value: detail!.id })} disabled={!detail.entries.some((e) => e.available)}>{t("common.shuffle")}</button>
           <button class="ghost" onclick={() => { const { paths } = playable(); onenqueue(paths); }} disabled={!detail.entries.some((e) => e.available)}>{t("lib.enqueue")}</button>
           <span class="export">
             <button class="ghost" onclick={() => (exportOpen = !exportOpen)} aria-expanded={exportOpen} disabled={!detail.entries.length}>{t("pl.export")}</button>

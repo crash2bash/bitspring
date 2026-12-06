@@ -121,6 +121,7 @@ private struct MacLibraryRoot: View {
                     case .artists: MacGroupList(groups: library.artistGroups, byGenre: false)
                     case .genres: MacGroupList(groups: library.genreGroups, byGenre: true)
                     case .tracks: MacTrackTable()
+                    case .folders: MacFolderList()
                     case .playlists: MacPlaylistIndex()
                     }
                 }
@@ -208,7 +209,7 @@ private struct MacSearchField: View {
         HStack(spacing: 8) {
             SVGIcon(layers: WebIcon.Mock.search, box: CGSize(width: 16, height: 16), width: 14)
                 .foregroundStyle(focused ? Web.mist : Web.mockMistDim)
-            TextField(s.t("lib.searchLabel"), text: $library.query, prompt: Text(s.t("lib.search")).foregroundStyle(Web.mockMistDim))
+            TextField(s.t("lib.searchLabel"), text: $library.query, prompt: Text(s.t(library.view == .folders ? "lib.searchFolders" : "lib.search")).foregroundStyle(Web.mockMistDim))
                 .textFieldStyle(.plain)
                 .font(Web.font(.regular, 13.5))
                 .foregroundStyle(Web.porcelain)
@@ -278,7 +279,7 @@ private struct SectionKeys: View {
                     .accessibilityValue(s.t("lib.sort.\(library.albumSort.rawValue)"))
                 }
                 if library.view == .tracks {
-                    GlassKey(action: { library.shuffle(library.shownTracks) }) {
+                    GlassKey(action: { library.shuffle(library.shownTracks, source: PlayedFrom(.tracks)) }) {
                         HStack(spacing: 8) {
                             SVGIcon(layers: WebIcon.Mock.shuffle, box: CGSize(width: 20, height: 20), width: 15)
                             Text(s.t("common.shuffle")).font(Web.font(.regular, 13.5))
@@ -371,6 +372,7 @@ private struct MacLibraryCount: View {
         let library = model.library
         switch library.view {
         case .tracks: return s.tn("lib.nTracks", Double(library.shownTracks.count))
+        case .folders: return s.foldersCount(library.folderTree, shown: library.shownFolder, hits: searchTerm(library.query).isEmpty ? nil : library.folderHits)
         default: return s.tn("lib.nAlbums", Double(library.shelf.count))
         }
     }
@@ -648,6 +650,8 @@ private struct MacGroupPage: View {
 struct PlayCapsule: View {
     var height: CGFloat = 40
     var grows = false
+    /// Its word: Play, or a folder's "Play all".
+    var label: String?
     let action: () -> Void
     @Environment(\.strings) private var s
     @Environment(\.isEnabled) private var enabled
@@ -657,7 +661,7 @@ struct PlayCapsule: View {
             Hovering { over in
                 HStack(spacing: 9) {
                     SVGIcon(layers: WebIcon.Mock.play, box: CGSize(width: 20, height: 20), width: 13)
-                    Text(s.t("common.play"))
+                    Text(label ?? s.t("common.play"))
                         .font(Web.font(.medium, 14.5))
                 }
                 .foregroundStyle(Web.ink)
