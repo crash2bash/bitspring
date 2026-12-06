@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.28.0",
+    "name": "BitSpring 0.28.0 for Windows",
+    "date": "2026-12-06T20:24:59Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.28.0",
+    "notes": "- BitSpring for Windows is now a native Windows 11 app, rebuilt in WinUI 3 with real Mica and no web view inside, at home next to the system's own apps. The sound path is the same engine as before: bit-perfect, exclusive mode, gapless, DSD over DoP.\n- Installs over the previous version and keeps your library, playlists, settings and where you stopped listening.\n- Folders: the open folder's path, Play all, Shuffle and a menu on every folder; covers in the Tracks list; the cover in the player leads back to the album, folder or playlist you started from.\n- Updates install as the signed-in user, even when setup was started as administrator; a failed update puts the previous version back.",
+    "platforms": [
+      "Windows"
+    ]
+  },
+  {
     "version": "0.27.11",
     "name": "BitSpring 0.27.11 for Android",
     "date": "2026-12-06T16:54:12Z",
