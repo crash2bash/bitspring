@@ -833,6 +833,22 @@ mod tests {
     }
 
     #[test]
+    fn a_cue_image_renamed_after_the_rip_is_still_split() {
+        // EAC's sheet names "CDImage.wav"; the image was renamed. A folder with two files and
+        // such a sheet is left as files.
+        let dir = tree("cue-renamed", &["Rip/Artist - Album.wav", "Two/A.wav", "Two/B.wav"]);
+        let sheet = "FILE \"CDImage.wav\" WAVE\n TRACK 01 AUDIO\n  TITLE \"One\"\n  INDEX 01 00:00:00\n TRACK 02 AUDIO\n  TITLE \"Two\"\n  INDEX 01 00:00:03\n";
+        std::fs::write(dir.join("Rip/Rip.cue"), sheet).unwrap();
+        std::fs::write(dir.join("Two/Rip.cue"), sheet).unwrap();
+        let (names, r) = found(&dir, std::slice::from_ref(&dir), &[], &[]);
+        assert_eq!(names.iter().filter(|n| n.starts_with("Two/")).collect::<Vec<_>>(), ["Two/A.wav", "Two/B.wav"]);
+        let split: Vec<&TrackInfo> = r.tracks.iter().filter(|t| t.path.contains("Rip/")).collect();
+        assert_eq!(split.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["One", "Two"]);
+        assert!(split.iter().all(|t| Path::new(file_of(&t.path)) == dir.join("Rip/Artist - Album.wav")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn hi_res_needs_lossless_and_more_than_cd() {
         let mut x = t("/a.flac", None, None, None);
         assert!(!x.hi_res());

@@ -290,9 +290,15 @@ pub fn is_sheet(p: &Path) -> bool {
 }
 
 /// What the sheet next to `file` says about its track at `range` (for the player, which gets
-/// only the path).
+/// only the path). The folder's other audio files take part as in the library scan, so the
+/// same sheet is found for the file (see [`images`]).
 pub fn track_meta(file: &Path, range: Range) -> Option<TrackMeta> {
-    let image = images(&[file.to_path_buf()], &sheets_in(file.parent()?)).into_iter().next()?;
+    let dir = file.parent()?;
+    let mut files = audio_in(dir);
+    if !files.iter().any(|f| f == file) {
+        files.push(file.to_path_buf());
+    }
+    let image = images(&files, &sheets_in(dir)).into_iter().find(|i| i.file == file)?;
     let i = image.sheet.tracks.iter().position(|t| t.start == range.start)?;
     Some(image.sheet.meta(i))
 }
@@ -304,7 +310,11 @@ pub fn expand(files: Vec<PathBuf>) -> Vec<(String, Option<TrackMeta>)> {
     dirs.sort();
     dirs.dedup();
     let sheets: Vec<PathBuf> = dirs.iter().flat_map(|d| sheets_in(d)).collect();
-    let images = images(&files, &sheets);
+    // The folders' other files too: which file a sheet is of doesn't depend on what was picked.
+    let mut all: Vec<PathBuf> = files.iter().cloned().chain(dirs.iter().flat_map(|d| audio_in(d))).collect();
+    all.sort();
+    all.dedup();
+    let images = images(&all, &sheets);
     let mut out = Vec::new();
     for f in &files {
         let name = f.to_string_lossy();
@@ -327,10 +337,6 @@ pub struct Image {
     pub sheet: CueFile,
 }
 
-/// The image files the sheets among `files` split into tracks. A sheet's file is found by its
-/// name, or else by its name with another audio extension (a sheet written for the WAV that
-/// was compressed to FLAC afterwards). Only files a sheet gives two or more tracks count; when
-/// two sheets describe the same file (EAC's plain and ReplayGain ones), the first one wins.
 /// A name compared the way a person reads it: the same letters match however they are
 /// encoded (a sheet's "й" is one code point, a macOS file name's often two).
 fn same_name(s: &str) -> String {
@@ -338,6 +344,50 @@ fn same_name(s: &str) -> String {
     s.nfc().collect::<String>()
 }
 
+/// The audio files in `dir` (not in its subfolders), hidden ones left out as the library
+/// scan leaves them out: what a sheet there may be the sheet of.
+fn audio_in(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut out: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| crate::library::is_audio(p) && !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.')))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Whether a file found by a guess (not by the name the sheet gives) may be its image: not
+/// DSD, which a sheet never splits here, and not a SACD image, which has tracks of its own.
+fn may_be_image(p: &Path) -> bool {
+    !crate::dsd::is_dsd_path(p) && !crate::sacd::is_iso(p)
+}
+
+/// Whether `file` is long enough for the sheet's last track to start in it. Only a file whose
+/// length can be read can fail: one that can't be is left to the scan, which reports it.
+fn holds(file: &Path, sheet: &CueFile) -> bool {
+    let Some(last) = sheet.tracks.iter().map(|t| t.start).max() else { return false };
+    match crate::library::scan_file(file) {
+        Ok((t, _)) if t.duration > 0.0 => (last as f64) < t.duration * FRAMES_PER_SEC as f64,
+        _ => true,
+    }
+}
+
+/// The image files the sheets among `files` split into tracks. Only files a sheet gives two or
+/// more tracks count, a file is one sheet's image at most, and DSD files are never one. A
+/// sheet's file is found, in this order:
+///
+/// 1. by the name its FILE line gives;
+/// 2. by that name with another audio extension (a sheet written for the WAV that was
+///    compressed to FLAC afterwards);
+/// 3. by the sheet's own name ("Album.cue" → "Album.flac", whatever FILE says: "CDImage.wav",
+///    or a name the image had before it was renamed);
+/// 4. as the only audio file in its folder no other sheet has, long enough for the sheet.
+///
+/// Rules 1–2 are tried for every sheet before 3, and 3 before 4, so a guess never takes a file
+/// another sheet names. A sheet with several FILE lines (one per side, one per track) goes by
+/// its names alone. A sheet that names a file (or is named like one) that is someone else's
+/// image, or DSD, is done there: it guesses no further. When two sheets describe the same
+/// file (EAC's plain and ReplayGain ones), the first one wins.
 pub fn images(files: &[PathBuf], sheets: &[PathBuf]) -> Vec<Image> {
     let present: HashMap<String, &PathBuf> = files.iter().map(|f| (same_name(&f.to_string_lossy()), f)).collect();
     // dir → (lowercased stem → audio files)
@@ -347,10 +397,18 @@ pub fn images(files: &[PathBuf], sheets: &[PathBuf]) -> Vec<Image> {
             by_stem.entry((dir, same_name(&stem.to_string_lossy()).to_lowercase())).or_default().push(f);
         }
     }
+    let stem_of = |p: &Path| p.file_stem().map(|s| same_name(&s.to_string_lossy()).to_lowercase());
+    let claim = |out: &mut Vec<Image>, file: &PathBuf, sheet: CueFile| {
+        if !crate::dsd::is_dsd_path(file) && !out.iter().any(|i| &i.file == file) {
+            out.push(Image { file: file.clone(), sheet });
+        }
+    };
     let mut out: Vec<Image> = Vec::new();
     let mut sheets = sheets.to_vec();
     // Plain sheets before their variants ("Cue.cue" before "Cue_RepG.cue").
     sheets.sort_by_key(|p| (p.parent().map(Path::to_path_buf), p.as_os_str().len(), p.clone()));
+    // Sheets with one FILE line whose file isn't there by name: (folder, sheet's stem, sheet).
+    let mut unnamed: Vec<(&Path, Option<String>, CueFile)> = Vec::new();
     for sheet in &sheets {
         let Ok(bytes) = read_sheet(sheet) else { continue };
         // A sheet is text of a few kilobytes; anything big is something else.
@@ -358,22 +416,48 @@ pub fn images(files: &[PathBuf], sheets: &[PathBuf]) -> Vec<Image> {
             continue;
         }
         let Some(dir) = sheet.parent() else { continue };
-        for f in parse(&bytes) {
+        let parsed = parse(&bytes);
+        let single = parsed.iter().filter(|f| !f.tracks.is_empty()).count() == 1;
+        for f in parsed {
             if f.tracks.len() < 2 {
                 continue;
             }
             let named = dir.join(f.name.replace('\\', "/"));
             let file = if let Some(p) = present.get(&same_name(&named.to_string_lossy())) {
-                Some((*p).clone())
+                Some(*p)
             } else {
-                let stem = Path::new(&f.name.replace('\\', "/")).file_stem().map(|s| same_name(&s.to_string_lossy()).to_lowercase());
-                stem.and_then(|s| by_stem.get(&(dir, s))).and_then(|c| c.first()).map(|p| (*p).clone())
+                stem_of(&named).and_then(|s| by_stem.get(&(dir, s))).and_then(|c| c.first().copied())
             };
-            let Some(file) = file.filter(|f| !crate::dsd::is_dsd_path(f)) else { continue };
-            if out.iter().any(|i| i.file == file) {
-                continue;
+            match file {
+                Some(file) => claim(&mut out, file, f),
+                None if single => unnamed.push((dir, stem_of(sheet), f)),
+                None => {}
             }
-            out.push(Image { file, sheet: f });
+        }
+    }
+    // 3: the sheet's own name.
+    let mut lone: Vec<(&Path, CueFile)> = Vec::new();
+    for (dir, stem, f) in unnamed {
+        match stem.and_then(|s| by_stem.get(&(dir, s))) {
+            Some(c) => {
+                if let Some(file) = c.iter().find(|p| may_be_image(p)) {
+                    claim(&mut out, file, f);
+                }
+            }
+            None => lone.push((dir, f)),
+        }
+    }
+    // 4: the only file left in the folder.
+    let starts = |f: &CueFile| f.tracks.iter().map(|t| t.start).collect::<Vec<_>>();
+    for (dir, f) in lone {
+        // A variant of a sheet that already has its image (the same tracks): nothing to guess.
+        if out.iter().any(|i| i.file.parent() == Some(dir) && starts(&i.sheet) == starts(&f)) {
+            continue;
+        }
+        let mut left = files.iter().filter(|p| p.parent() == Some(dir) && !out.iter().any(|i| &i.file == *p));
+        let (Some(file), None) = (left.next(), left.next()) else { continue };
+        if may_be_image(file) && holds(file, &f) {
+            claim(&mut out, file, f);
         }
     }
     out
@@ -511,5 +595,149 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].file, flac);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A fresh folder for one test, and a sheet of two tracks (the second at `second`) for `file`.
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bitspring-cue-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn sheet_at(dir: &Path, sheet: &str, file: &str, second: &str) -> PathBuf {
+        let p = dir.join(sheet);
+        std::fs::write(&p, format!("TITLE \"{sheet}\"\nFILE \"{file}\" WAVE\n TRACK 01 AUDIO\n  INDEX 01 00:00:00\n TRACK 02 AUDIO\n  INDEX 01 {second}\n")).unwrap();
+        p
+    }
+
+    fn sheet(dir: &Path, sheet: &str, file: &str) -> PathBuf {
+        sheet_at(dir, sheet, file, "01:00:00")
+    }
+
+    /// Which file each found image is, and the sheet (by its TITLE) it was found for.
+    fn pairs(found: &[Image]) -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = found
+            .iter()
+            .map(|i| (i.file.file_name().unwrap().to_string_lossy().into_owned(), i.sheet.album.clone().unwrap_or_default()))
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn pair(file: &str, sheet: &str) -> (String, String) {
+        (file.to_string(), sheet.to_string())
+    }
+
+    #[test]
+    fn the_name_in_the_sheet_comes_before_the_sheets_own_name() {
+        let dir = folder("exact");
+        let files = [dir.join("Album.flac"), dir.join("CDImage.flac")];
+        let s = sheet(&dir, "Album.cue", "CDImage.flac");
+        assert_eq!(pairs(&images(&files, &[s])), [pair("CDImage.flac", "Album.cue")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_sheet_naming_another_file_finds_the_image_named_like_itself() {
+        let dir = folder("sheet-stem");
+        let files = [dir.join("Album.flac"), dir.join("Bonus.flac")];
+        let plain = sheet(&dir, "Album.cue", "CDImage.wav");
+        let repg = sheet(&dir, "Album_RepG.cue", "CDImage.wav");
+        assert_eq!(pairs(&images(&files, &[repg, plain])), [pair("Album.flac", "Album.cue")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_sheet_alone_with_one_image_takes_it_whatever_the_names() {
+        let dir = folder("lone");
+        let files = [dir.join("Artist - Album.flac")];
+        let plain = sheet(&dir, "Rip.cue", "Range.ape");
+        let repg = sheet(&dir, "Rip (ReplayGain).cue", "Range.ape");
+        assert_eq!(pairs(&images(&files, &[repg, plain])), [pair("Artist - Album.flac", "Rip.cue")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn two_images_and_no_name_to_go_by_are_no_guess() {
+        let dir = folder("two");
+        let files = [dir.join("A.flac"), dir.join("B.flac")];
+        let s = sheet(&dir, "Rip.cue", "CDImage.wav");
+        assert!(images(&files, &[s]).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_guess_never_takes_the_image_another_sheet_names() {
+        let dir = folder("claimed");
+        // "A.cue" is read first, and alone with "One.flac" it would take it; "One.flac" is the
+        // other sheet's by name. (Another album: other tracks, or it would pass for a variant.)
+        let guess = sheet_at(&dir, "A.cue", "CDImage.wav", "02:00:00");
+        let named = sheet(&dir, "Named sheet.cue", "One.flac");
+        let sheets = [guess.clone(), named.clone()];
+        assert_eq!(pairs(&images(&[dir.join("One.flac")], &sheets)), [pair("One.flac", "Named sheet.cue")]);
+        // With a second file, that one is the only one left for the guess.
+        let both = [dir.join("One.flac"), dir.join("Two.flac")];
+        assert_eq!(pairs(&images(&both, &sheets)), [pair("One.flac", "Named sheet.cue"), pair("Two.flac", "A.cue")]);
+        // A sheet named like an image another sheet has goes no further.
+        let same_name = sheet(&dir, "One.cue", "CDImage.wav");
+        assert_eq!(pairs(&images(&both, &[same_name, named])), [pair("One.flac", "Named sheet.cue")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_dsd_file_is_never_taken_for_an_image() {
+        let dir = folder("dsd");
+        let by_stem = sheet(&dir, "Album.cue", "CDImage.wav");
+        assert!(images(&[dir.join("Album.dsf")], std::slice::from_ref(&by_stem)).is_empty());
+        // Named like the sheet but DSD: no other file is guessed instead.
+        assert!(images(&[dir.join("Album.dsf"), dir.join("Other.flac")], std::slice::from_ref(&by_stem)).is_empty());
+        let lone = sheet(&dir, "Rip.cue", "CDImage.wav");
+        assert!(images(&[dir.join("Image.dff")], std::slice::from_ref(&lone)).is_empty());
+        // A DSD file beside a FLAC: two files left, so no guess either.
+        assert!(images(&[dir.join("Image.dff"), dir.join("Image CD.flac")], &[lone]).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_sheet_of_several_files_goes_by_their_names_alone() {
+        let dir = folder("multi");
+        let s = dir.join("Other.cue");
+        std::fs::write(&s, "FILE \"Side A.flac\" WAVE\n TRACK 01 AUDIO\n  INDEX 01 00:00:00\n TRACK 02 AUDIO\n  INDEX 01 01:00:00\nFILE \"Side B.flac\" WAVE\n TRACK 03 AUDIO\n  INDEX 01 00:00:00\n TRACK 04 AUDIO\n  INDEX 01 01:00:00\n").unwrap();
+        let found = images(&[dir.join("Side A.flac"), dir.join("Other.flac")], std::slice::from_ref(&s));
+        assert_eq!(found.iter().map(|i| i.file.clone()).collect::<Vec<_>>(), [dir.join("Side A.flac")]);
+        // Neither side there: the file named like the sheet, or the only one, isn't taken.
+        assert!(images(&[dir.join("Other.flac")], std::slice::from_ref(&s)).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_guessed_image_must_be_long_enough_for_the_sheet() {
+        let dir = folder("length");
+        let file = dir.join("Image.wav");
+        crate::decode::tests::ramp_wav(&file, 44_100, 44_100);
+        // One second of audio: a track at 2 s isn't in it, one at 0.4 s is.
+        let long = sheet_at(&dir, "Rip.cue", "CDImage.wav", "00:02:00");
+        assert!(images(std::slice::from_ref(&file), &[long]).is_empty());
+        let short = sheet_at(&dir, "Rip.cue", "CDImage.wav", "00:00:30");
+        assert_eq!(pairs(&images(std::slice::from_ref(&file), &[short])), [pair("Image.wav", "Rip.cue")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_player_finds_a_guessed_sheet_and_ignores_another_folders_files() {
+        let dir = folder("player");
+        let file = dir.join("Artist - Album.flac");
+        std::fs::write(&file, b"").unwrap();
+        sheet(&dir, "Rip.cue", "CDImage.wav");
+        let meta = track_meta(&file, Range { start: 60 * 75, end: None }).unwrap();
+        assert_eq!((meta.album.as_deref(), meta.track_number), (Some("Rip.cue"), Some(2)));
+        assert_eq!(expand(vec![file.clone()]).len(), 2);
+        // A second file in the folder: no guess, whichever file the player or a drop asks about.
+        let other = dir.join("Bonus.flac");
+        std::fs::write(&other, b"").unwrap();
+        assert!(track_meta(&file, Range { start: 60 * 75, end: None }).is_none());
+        assert_eq!(expand(vec![file]).len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
