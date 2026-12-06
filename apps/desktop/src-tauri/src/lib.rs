@@ -24,7 +24,7 @@ mod library;
 mod loudness;
 mod lyrics;
 mod marks;
-/// The door for a native UI (Jetpack Compose, SwiftUI) in the build without Tauri.
+/// The door for a native UI (Jetpack Compose, SwiftUI, WinUI 3) in the build without Tauri.
 #[cfg(native_shell)]
 pub mod native;
 #[cfg(target_os = "linux")]
@@ -41,9 +41,10 @@ mod upsampling;
 #[cfg_attr(not(all(feature = "streaming", not(target_os = "ios"))), path = "stream_off.rs")]
 mod stream;
 /// Updating from GitHub Releases: the real thing in website builds, nothing in App Store ones.
-/// Without Tauri only Android's (its own) updater is there: the desktop one is Tauri's plugin.
-#[cfg_attr(all(feature = "updater", not(target_os = "ios"), any(not(native_shell), target_os = "android")), path = "update_on.rs")]
-#[cfg_attr(not(all(feature = "updater", not(target_os = "ios"), any(not(native_shell), target_os = "android"))), path = "update_off.rs")]
+/// Without Tauri, Android and Windows have updaters of their own (the APK's; the native Windows
+/// app's, crates/updater); the Mac's and the Tauri desktop's is Tauri's plugin.
+#[cfg_attr(all(feature = "updater", not(target_os = "ios"), any(not(native_shell), target_os = "android", windows)), path = "update_on.rs")]
+#[cfg_attr(not(all(feature = "updater", not(target_os = "ios"), any(not(native_shell), target_os = "android", windows))), path = "update_off.rs")]
 mod update;
 /// The system's player (lock screen, notification, Control Center, media keys) and the remote
 /// controls that come from it, per OS. `cfg(system_media)` (set in build.rs) where there is one.
@@ -142,6 +143,8 @@ struct AppState {
     media_rev: AtomicU64,
     /// One start at a time: a click in the UI and the queue's own advance can't race.
     play_lock: Mutex<()>,
+    /// Which numbered starts may still begin (a UI that numbers them: the Windows app).
+    play_gens: PlayGenerations,
     /// The user turned off the short fades at pause, seek and stop (on unless they did).
     fades_off: AtomicBool,
     /// How long tracks of different albums cross into each other, in seconds; 0 = they don't
@@ -955,7 +958,42 @@ fn record_now(state: &AppState, current: Current, device_name: String, signal: S
     now
 }
 
+/// The starts a UI numbers (`generation` on `play_file`, `stop`, `channel_test`,
+/// `abx_start`: the Windows app numbers each thing it asks to play, in the order asked), and
+/// whether one may still begin. Opening a file can take seconds (a disk spinning up, a share
+/// that doesn't answer), and the start asked for next must neither wait for it nor be played
+/// over by it once it has opened. A UI that numbers nothing (the web UI) is never told no.
+#[derive(Default)]
+struct PlayGenerations {
+    /// The newest start that has arrived (still opening, maybe): those before it are overtaken.
+    seen: AtomicU64,
+    /// Something else took the player as start number `barrier` was the newest asked for (a
+    /// stop, the channel check, a blind test): no start up to it begins any more.
+    barrier: AtomicU64,
+}
+
+impl PlayGenerations {
+    /// Start `g` arrived, before its file is opened.
+    fn arrived(&self, g: u64) {
+        self.seen.fetch_max(g, Ordering::AcqRel);
+    }
+
+    /// Something other than a track took the player at `g`.
+    fn taken(&self, g: u64) {
+        self.barrier.fetch_max(g, Ordering::AcqRel);
+    }
+
+    /// Start `g`, its file opened, may begin: nothing newer arrived meanwhile, and nothing took
+    /// the player since it was asked for. Ask with `play_lock` held, and begin under it.
+    fn may_begin(&self, g: u64) -> bool {
+        g >= self.seen.load(Ordering::Acquire) && g > self.barrier.load(Ordering::Acquire)
+    }
+}
+
+/// `generation`: the start's number, from a UI that numbers them ([`PlayGenerations`]). One
+/// overtaken while its file opened doesn't begin: the answer is [`UserError::PlaySuperseded`].
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn play_file(
     state: State<'_, AppState>,
     path: String,
@@ -965,7 +1003,11 @@ async fn play_file(
     dop: Option<bool>,
     index: Option<usize>,
     paused: Option<bool>,
+    generation: Option<u64>,
 ) -> CmdResult<NowPlayingDto> {
+    if let Some(g) = generation {
+        state.play_gens.arrived(g);
+    }
     let device = find_device(&device_uid)?;
     let file = PathBuf::from(&path);
     let dop = dop.unwrap_or(false);
@@ -986,6 +1028,10 @@ async fn play_file(
         .map_err(err)??
     };
     let _one = state.play_lock.lock().unwrap();
+    // Overtaken while it opened: what plays goes on, and the track opened is let go.
+    if generation.is_some_and(|g| !state.play_gens.may_begin(g)) {
+        return Err(UserError::PlaySuperseded);
+    }
     let now = begin(&state, &device, file, track, exclusive, start_at.unwrap_or(0.0), paused.unwrap_or(false), dop, dsd_note)?;
     if let Some(i) = index {
         state.queue.lock().unwrap().index = Some(i);
@@ -1341,8 +1387,13 @@ fn restart_from_top(state: &AppState) {
     }
 }
 
+/// `generation`: the check's number, from a UI that numbers what it starts: a track still
+/// opening that was asked for before it doesn't begin over it ([`PlayGenerations`]).
 #[tauri::command(async)]
-fn channel_test(state: State<'_, AppState>, device_uid: String) -> CmdResult<SignalDto> {
+fn channel_test(state: State<'_, AppState>, device_uid: String, generation: Option<u64>) -> CmdResult<SignalDto> {
+    if let Some(g) = generation {
+        state.play_gens.taken(g);
+    }
     let device = find_device(&device_uid)?;
     // Play at a rate the device already runs at, so the test itself switches nothing.
     // (A network player has no rate of its own: 48 kHz, which every one plays.)
@@ -1575,9 +1626,14 @@ pub(crate) fn seek_to(state: &AppState, seconds: f64) {
     }
 }
 
+/// `generation`: from a UI that numbers what it starts, the number this stop was asked at: a
+/// track still opening that was asked for before it doesn't begin after it ([`PlayGenerations`]).
 #[tauri::command]
-fn stop(state: State<'_, AppState>) {
+fn stop(state: State<'_, AppState>, generation: Option<u64>) {
     let _one = state.play_lock.lock().unwrap();
+    if let Some(g) = generation {
+        state.play_gens.taken(g);
+    }
     if let Some(p) = state.player.lock().unwrap().take() {
         p.fade_out();
     }
@@ -2277,5 +2333,32 @@ mod tests {
         assert!(shuffled.level.headroom);
         assert_eq!(level_for(&with(LevelMode::Track), true).level.mode, LevelMode::Track);
         assert_eq!(level_for(&with(LevelMode::Off), true).level.mode, LevelMode::Off);
+    }
+
+    /// A numbered start overtaken while its file opened doesn't begin: by a newer start that
+    /// arrived (whichever opens first), or by a stop, the channel check or a blind test asked
+    /// for after it, in whatever order their calls come in. What is asked for after those begins.
+    #[test]
+    fn an_overtaken_start_does_not_begin() {
+        let g = PlayGenerations::default();
+        // A slow share (1), then a local album (2): the local one begins, the share's never.
+        g.arrived(1);
+        g.arrived(2);
+        assert!(g.may_begin(2));
+        assert!(!g.may_begin(1));
+        // The queue cleared at 3, and start 4 asked for after it: its call can come in before the
+        // stop's and it still begins.
+        g.arrived(4);
+        g.taken(3);
+        assert!(g.may_begin(4));
+        // A blind test at 5 while start 4 still opens: 4 doesn't begin; 6, asked after, does.
+        g.taken(5);
+        assert!(!g.may_begin(4));
+        g.arrived(6);
+        assert!(g.may_begin(6));
+        // A stop numbered older than the newest start (it was sent first, came in late) holds
+        // back nothing newer.
+        g.taken(2);
+        assert!(g.may_begin(6));
     }
 }

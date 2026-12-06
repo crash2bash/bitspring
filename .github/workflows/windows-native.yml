@@ -1,0 +1,75 @@
+# The native Windows app (WinUI 3). Its core: the command layer's tests without Tauri, the C
+# door's and the updater's tests on Windows, then bitspring_windows.dll, the DLL the C# app loads
+# (crates/windows). The app: the C# projects built over that DLL (each channel: Dev, Website,
+# Store) and their tests (which start the core once, in a temporary folder; nothing plays).
+# The installer and the Store package: windows-website.yml and msstore.yml.
+name: Windows native app
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/windows-native.yml
+      - apps/windows/**
+      - crates/windows/**
+      - crates/app-native/**
+      - crates/updater/**
+      - crates/tauri-shim/**
+      - crates/tauri-shim-macros/**
+      - apps/desktop/src-tauri/src/**
+      - crates/engine/**
+      - Cargo.lock
+
+jobs:
+  dll:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Nothing here plays: neither package's tests open an audio output. The updater's run
+      # against a server on 127.0.0.1 with a throwaway key, and never start what they download.
+      - name: Tests
+        run: cargo test -p bitspring-native -p bitspring-windows -p bitspring-updater
+
+      - name: Build
+        run: cargo build -p bitspring-windows --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bitspring_windows-x86_64
+          path: target/release/bitspring_windows.dll
+          if-no-files-found: error
+
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # Debug, the development build: the core, the app, the tests.
+      - name: Build and test
+        shell: pwsh
+        run: apps/windows/build.ps1 -Configuration Debug
+
+      # The two release builds compile (the installer and the package are made elsewhere).
+      - name: Release builds
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($channel in 'Website', 'Store') {
+            dotnet build apps/windows/BitSpring.App/BitSpring.App.csproj -c Release -p:Platform=x64 "-p:BitSpringChannel=$channel" -nologo
+            if ($LASTEXITCODE) { throw "the $channel build failed" }
+          }

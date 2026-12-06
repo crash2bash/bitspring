@@ -16,7 +16,14 @@
 //! nobody is asked to update to an identical app. Its download still points at the newest
 //! build, so whoever updates later gets everything at once. See `scripts/updater-manifest.mjs`.
 //!
-//! App Store builds (Mac App Store, iPhone) have none of this — see update_off.rs.
+//! The native Windows app (WinUI 3, built without Tauri: `native_shell`) reads the same
+//! manifests with the same key under a platform key of its own (`windows-native-x86_64`,
+//! crates/updater), and only in its website build (the channel the app starts the core with).
+//! Its install downloads and checks the installer, then leaves it for the app's shutdown to
+//! run: the app saves what it must and quits, and the installer restarts it.
+//!
+//! App Store builds (Mac App Store, iPhone, Microsoft Store) have none of this — see
+//! update_off.rs.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -49,6 +56,8 @@ fn failed(e: impl std::fmt::Display) -> UserError {
     UserError::UpdateFailed { detail: e.to_string() }
 }
 
+// (The native Windows app's own updater compares versions itself: crates/updater.)
+#[cfg_attr(all(windows, native_shell), allow(dead_code))]
 /// "0.10.2" → ([0, 10, 2], true). The flag is "a release": "0.3.0-beta.1" sorts before
 /// "0.3.0", as in semver. Build metadata ("+…") is ignored.
 fn parse(v: &str) -> (Vec<u64>, bool) {
@@ -62,6 +71,7 @@ fn parse(v: &str) -> (Vec<u64>, bool) {
 
 /// Does the release in `manifest` change anything for `platform` over version `current`?
 /// Without a `changed_in` (manifests before 0.26.1) every newer release does.
+#[cfg_attr(all(windows, native_shell), allow(dead_code))]
 fn changes_for(manifest: &serde_json::Value, platform: &str, current: &str) -> bool {
     let changed_in = manifest.get("platforms").and_then(|p| p.get(platform)).and_then(|p| p.get("changed_in")).and_then(|v| v.as_str());
     changed_in.is_none_or(|v| parse(v) > parse(current))
@@ -81,9 +91,14 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateCheck, UserError> {
 }
 
 /// Can this copy replace itself? On Linux only the AppImage can (Tauri's updater swaps the
-/// file `$APPIMAGE` names); a .deb install is the package manager's to update.
+/// file `$APPIMAGE` names); a .deb install is the package manager's to update. The native
+/// Windows app only in its website build (the Store's is built without this file; a development
+/// build, release or not, is nobody's install).
 fn self_updating() -> bool {
-    !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()
+    #[cfg(all(windows, native_shell))]
+    return platform::website();
+    #[cfg(not(all(windows, native_shell)))]
+    return !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some();
 }
 
 /// Download and install the newer version, then restart into it (Android: open the system
@@ -104,7 +119,7 @@ pub fn update_progress() -> [u64; 2] {
     [DONE.load(Ordering::Relaxed), TOTAL.load(Ordering::Relaxed)]
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(all(not(target_os = "android"), not(native_shell)))]
 mod platform {
     use super::*;
     use tauri_plugin_updater::{Update, UpdaterExt};
@@ -179,6 +194,109 @@ mod platform {
         assert_eq!(swift_update_target(27), Some("darwin-swift"));
     }
 }
+
+/// The native Windows app (crates/windows): its own entry in the same manifests, the same key.
+#[cfg(all(windows, native_shell))]
+mod platform {
+    use super::*;
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicBool;
+
+    use bitspring_updater::{Feed, Release, Staged, WINDOWS_NATIVE};
+
+    /// Where Tauri's updater looks (tauri.conf.json, `{{target}}` being `windows`), in its order.
+    const ENDPOINTS: &[&str] = &["https://bitspring.app/updates/windows.json", "https://github.com/crash2bash/bitspring/releases/latest/download/latest.json"];
+    /// The updater's public key: tauri.conf.json's `plugins.updater.pubkey`, read by
+    /// crates/app-native/build.rs (installed Tauri copies check the same key).
+    const PUBLIC_KEY: &str = env!("BITSPRING_UPDATER_PUBKEY");
+    /// Installers come from the releases on GitHub only (updater-manifest.mjs's addresses).
+    const DOWNLOADS: &[&str] = &["https://github.com/crash2bash/bitspring/releases/"];
+
+    /// This is the website's build (`native::set_update_channel`, before the start).
+    static WEBSITE: AtomicBool = AtomicBool::new(false);
+    /// The installer downloaded and checked (and held open), for the shutdown to run.
+    static STAGED: Mutex<Option<Staged>> = Mutex::new(None);
+
+    pub fn set_website(on: bool) {
+        WEBSITE.store(on, Ordering::Relaxed);
+    }
+
+    /// The core started at version `current` (native.rs). The website build then clears what
+    /// earlier updates downloaded, up to this version only: the installer that ran (it may
+    /// still be ending, having started this app: a minute first) or one never run that this
+    /// version overtook. A newer version's folder is left alone, since that is where an install
+    /// started in this minute downloads to.
+    pub fn started(current: &str) {
+        if !website() {
+            return;
+        }
+        let current = current.to_owned();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            bitspring_updater::remove_stale_downloads(&std::env::temp_dir(), &current);
+        });
+    }
+
+    pub fn website() -> bool {
+        WEBSITE.load(Ordering::Relaxed)
+    }
+
+    fn feed() -> Feed<'static> {
+        Feed { endpoints: ENDPOINTS, target: WINDOWS_NATIVE, public_key: PUBLIC_KEY, downloads: DOWNLOADS }
+    }
+
+    fn latest(current: &str) -> Result<Option<Release>, UserError> {
+        bitspring_updater::check(&feed(), current, &bitspring_updater::agent(current)).map_err(failed)
+    }
+
+    pub async fn check(_app: &AppHandle, current: &str) -> Result<Option<UpdateInfo>, UserError> {
+        let current = current.to_string();
+        tauri::async_runtime::spawn_blocking(move || {
+            Ok(latest(&current)?.map(|r| UpdateInfo { version: r.version, notes: r.notes, date: r.date }))
+        })
+        .await
+        .map_err(failed)?
+    }
+
+    /// Downloads and checks the newer version's installer and keeps it for [`launch_staged`]:
+    /// answering means the app is to quit now (the UI saves what it must, as on any close).
+    /// Unlike Tauri's, an install with nothing newer to install is an error: the app must not
+    /// quit for nothing.
+    pub async fn install(app: &AppHandle) -> Result<(), UserError> {
+        let current = app.package_info().version.to_string();
+        tauri::async_runtime::spawn_blocking(move || {
+            let release = latest(&current)?.ok_or_else(|| failed("there is no newer version"))?;
+            // (The manifest's version was checked to be one: offer() refuses anything else.)
+            let folder = std::env::temp_dir().join(bitspring_updater::download_folder_name(&release.version).ok_or_else(|| failed("not a version"))?);
+            let agent = bitspring_updater::agent(&current);
+            let installer = bitspring_updater::download(&feed(), &release, &current, &agent, &folder, |done, total| {
+                DONE.store(done, Ordering::Relaxed);
+                TOTAL.store(total, Ordering::Relaxed);
+            })
+            .map_err(failed)?;
+            *STAGED.lock().unwrap() = Some(installer);
+            Ok(())
+        })
+        .await
+        .map_err(failed)?
+    }
+
+    /// The shutdown (native.rs): the DAC is back with the system, the UI has saved; the
+    /// installer staged by [`install`], if any, starts, waits for the app to be gone, replaces
+    /// it and starts it again.
+    pub fn launch_staged() {
+        if let Some(installer) = STAGED.lock().unwrap().take() {
+            let path = installer.path().display().to_string();
+            if let Err(e) = bitspring_updater::launch(installer) {
+                eprintln!("update: the installer {path} didn't start: {e}");
+            }
+        }
+    }
+}
+
+/// The native Windows app's channel and the installer it leaves for its shutdown (native.rs).
+#[cfg(all(windows, native_shell))]
+pub use platform::{launch_staged, set_website, started};
 
 #[cfg(target_os = "android")]
 mod platform {

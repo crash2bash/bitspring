@@ -1,0 +1,120 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The app: WinUI 3 over BitSpring.Model, the window, its title bar and the screens. What the
+    Xcode app target is to BitSpringKit. Built unpackaged, with the Windows App SDK and .NET
+    carried inside (self-contained), so the folder runs on a machine without either runtime: the
+    website's installer ships that folder, and the Store's MSIX packs the same folder with its
+    manifest (apps/windows/release). Which build it is: BitSpringChannel (Directory.Build.props).
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <!-- Windows 10 1809, as the Tauri app (the Store's MinVersion); Mica from Windows 11, else a solid ground. -->
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>BitSpring.App</RootNamespace>
+    <AssemblyName>BitSpring</AssemblyName>
+    <!-- Directory.Build.props sets it, for everything that names it. -->
+    <Version>$(BitSpringVersion)</Version>
+    <Product>BitSpring</Product>
+    <!-- app.manifest, its version stamped from BitSpringVersion (see BitSpringStampManifest below). -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The Tauri app's icon, where it is (the exe's, the window's and the taskbar's). -->
+    <ApplicationIcon>$(BitSpringRepoRoot)apps\desktop\src-tauri\icons\icon.ico</ApplicationIcon>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- One folder, not the SDK's per-RID subfolder: the paths in the README and build.ps1 stay short. -->
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <!--
+      Self-contained: .NET inside the folder too. Published (release/*.ps1) ReadyToRun for a
+      quicker start; never trimmed, and not NativeAOT (yet).
+    -->
+    <SelfContained>true</SelfContained>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishTrimmed>false</PublishTrimmed>
+    <!--
+      Kept cheap to publish with NativeAOT later: x:Bind only (no reflection bindings), the
+      trimming analyzers on. The app is not published AOT yet.
+    -->
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- The few Win32 calls (Win32 in Snapshot.cs) go through source-generated LibraryImport. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The entry is Program.cs (one app per build: SingleInstance.cs), which then runs the XAML compiler's own start-up. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
+
+  <!-- The build's channel, for App.Build. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="BitSpringChannel" Value="$(BitSpringChannel)" />
+  </ItemGroup>
+
+  <!--
+    The exe's manifest with the app's version: app.manifest says 0.0.0.0 and is copied with
+    BitSpringVersion stamped in, so the version stays in one place.
+  -->
+  <Target Name="BitSpringStampManifest" BeforeTargets="PrepareForBuild">
+    <PropertyGroup>
+      <_BitSpringManifest>$(IntermediateOutputPath)app.manifest</_BitSpringManifest>
+      <_BitSpringManifestText>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\app.manifest').Replace('version="0.0.0.0"', 'version="$(BitSpringVersion).0"'))</_BitSpringManifestText>
+    </PropertyGroup>
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(_BitSpringManifest)" Lines="$(_BitSpringManifestText)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <PropertyGroup>
+      <ApplicationManifest>$(_BitSpringManifest)</ApplicationManifest>
+    </PropertyGroup>
+  </Target>
+
+  <!--
+    The app's own PRI (BitSpring.pri: its compiled XAML and resources), which dotnet publish
+    leaves behind with this Windows App SDK: without it the published app has no windows.
+  -->
+  <Target Name="BitSpringPublishPri" AfterTargets="ComputeResolvedFilesToPublishList">
+    <PropertyGroup>
+      <_BitSpringPri>$(ProjectPriFullPath)</_BitSpringPri>
+      <_BitSpringPri Condition="'$(_BitSpringPri)' == ''">$(TargetDir)$(TargetName).pri</_BitSpringPri>
+    </PropertyGroup>
+    <ItemGroup Condition="Exists('$(_BitSpringPri)')">
+      <ResolvedFileToPublish Remove="$(_BitSpringPri)" />
+      <ResolvedFileToPublish Include="$(_BitSpringPri)" RelativePath="$([System.IO.Path]::GetFileName('$(_BitSpringPri)'))" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BitSpring.Model\BitSpring.Model.csproj" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" />
+    <PackageReference Include="CommunityToolkit.WinUI.Controls.Segmented" />
+    <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" />
+  </ItemGroup>
+
+  <!--
+    The Windows App SDK's metapackage (here directly and through the toolkit) brings everything
+    it has, and a self-contained app carries it all: its AI and machine learning (ONNX Runtime,
+    DirectML: some 50 MB), Windows search and semantic index, widgets. The app uses none of
+    them: named here with no assets at all, they are neither built against nor copied nor
+    registered (the generated WindowsAppSDK.manifest names none of their classes).
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK.AI" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.ML" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Search" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Widgets" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.Windows.AI.MachineLearning" ExcludeAssets="all" />
+  </ItemGroup>
+
+  <!--
+    The brand's type, from the Apple app's resources (never copied here): Barlow for text,
+    Barlow Semi Condensed for numbers and headings, with their licences beside them.
+  -->
+  <ItemGroup>
+    <Content Include="$(BitSpringRepoRoot)apps\apple\BitSpringKit\Sources\BitSpringUI\Resources\Fonts\*.ttf" Link="Fonts\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(BitSpringRepoRoot)apps\apple\BitSpringKit\Sources\BitSpringUI\Resources\Fonts\*-OFL.txt" Link="Fonts\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The app's icon, for the window (icon.ico) and the title bar (a PNG drawn at its size). -->
+  <ItemGroup>
+    <Content Include="$(BitSpringRepoRoot)apps\desktop\src-tauri\icons\icon.ico" Link="Assets\BitSpring.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(BitSpringRepoRoot)apps\desktop\src-tauri\icons\64x64.png" Link="Assets\BitSpring-64.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -389,6 +389,7 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "bitspring-tauri-shim",
+ "bitspring-updater",
  "block2",
  "hifi-engine",
  "hifi-streaming",
@@ -405,6 +406,7 @@ dependencies = [
  "sys-locale",
  "tempfile",
  "ureq",
+ "windows",
 ]
 
 [[package]]
@@ -426,6 +428,28 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "bitspring-updater"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "ed25519-compact",
+ "minisign-verify",
+ "serde_json",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
+name = "bitspring-windows"
+version = "0.1.0"
+dependencies = [
+ "bitspring-native",
+ "hifi-engine",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1177,6 +1201,12 @@ name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+
+[[package]]
+name = "ed25519-compact"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9547879431a90e352a35863a54416d92898a787b9af09e6ae2e09a96bd78be80"
 
 [[package]]
 name = "either"

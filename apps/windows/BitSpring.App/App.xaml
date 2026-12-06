@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The app is dark: the brand is (the ground, porcelain on it, brass and violet glowing). A light
+  theme can come later, with its own values for the brand's surfaces; until then the system's
+  controls are asked for their dark theme whatever the system's setting.
+-->
+<Application
+    x:Class="BitSpring.App.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:BitSpring.App"
+    RequestedTheme="Dark">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+                <ResourceDictionary Source="ms-appx:///Theme/Brand.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- The sections sit in the title bar's content, from its leading edge. -->
+            <HorizontalAlignment x:Key="TitleBarContentHorizontalAlignment">Left</HorizontalAlignment>
+
+            <!-- A value that may be null is bound through these, never through a function (see Presence). -->
+            <local:Presence x:Key="SetShown" Test="Set" />
+            <local:Presence x:Key="TextShown" Test="Text" />
+            <local:Presence x:Key="NullShown" Test="Null" />
+            <local:Presence x:Key="IsSet" Test="Set" />
+            <local:Presence x:Key="AnyShown" Test="Any" />
+            <local:Presence x:Key="NoneShown" Test="None" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

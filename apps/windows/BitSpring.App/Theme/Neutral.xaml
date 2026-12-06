@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The system's choosing controls drawn neutral (design/mock/win-settings.html): a switch is
+  porcelain when on and outlined when off, a radio button is a porcelain ring, the chosen
+  segment of a Segmented is raised in a light fill, a slider's track and thumb are porcelain.
+  Never the system's accent blue, and never brass or violet: those say what the signal is, and
+  only that. Told by the controls' own keys (lightweight styling), merged into the resources of
+  each panel and page that has such controls (the keys are looked up from where the control
+  is, and a flyout's content is not under the window's resources).
+-->
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Default">
+            <!-- ===== ToggleSwitch ===== -->
+            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#E8EDEA" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#F4F7F5" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#CBD3D0" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOnDisabled" Color="#28FFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#E8EDEA" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#F4F7F5" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#CBD3D0" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOnDisabled" Color="#28FFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#151C21" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#151C21" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#151C21" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOnDisabled" Color="#5DFFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOff" Color="Transparent" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOffPointerOver" Color="#0FFFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOffPressed" Color="#18FFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#80FFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOffPointerOver" Color="#A0FFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOffPressed" Color="#A0FFFFFF" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="#B2BFC3" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPointerOver" Color="#C9D2D5" />
+            <SolidColorBrush x:Key="ToggleSwitchKnobFillOffPressed" Color="#C9D2D5" />
+            <SolidColorBrush x:Key="ToggleSwitchContentForeground" Color="#B2BFC3" />
+            <SolidColorBrush x:Key="ToggleSwitchHeaderForeground" Color="#E8EDEA" />
+
+            <!-- ===== RadioButton: a porcelain ring round the dark ground ===== -->
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseStroke" Color="#73FFFFFF" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseStrokePointerOver" Color="#A0FFFFFF" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseStrokePressed" Color="#A0FFFFFF" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseFill" Color="Transparent" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseFillPointerOver" Color="#0FFFFFFF" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseFillPressed" Color="#18FFFFFF" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedStroke" Color="#E8EDEA" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedStrokePointerOver" Color="#F4F7F5" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedStrokePressed" Color="#CBD3D0" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedFill" Color="#E8EDEA" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedFillPointerOver" Color="#F4F7F5" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedFillPressed" Color="#CBD3D0" />
+            <SolidColorBrush x:Key="RadioButtonCheckGlyphFill" Color="#1E252B" />
+            <SolidColorBrush x:Key="RadioButtonCheckGlyphFillPointerOver" Color="#1E252B" />
+            <SolidColorBrush x:Key="RadioButtonCheckGlyphFillPressed" Color="#1E252B" />
+            <SolidColorBrush x:Key="RadioButtonCheckGlyphStroke" Color="Transparent" />
+            <SolidColorBrush x:Key="RadioButtonCheckGlyphStrokePointerOver" Color="Transparent" />
+            <SolidColorBrush x:Key="RadioButtonCheckGlyphStrokePressed" Color="Transparent" />
+
+            <!-- ===== Segmented (CommunityToolkit): a sunken track, the chosen segment raised ===== -->
+            <SolidColorBrush x:Key="SegmentedBackground" Color="#38000000" />
+            <SolidColorBrush x:Key="SegmentedBorderBrush" Color="#0FFFFFFF" />
+            <SolidColorBrush x:Key="SegmentedItemBackground" Color="Transparent" />
+            <SolidColorBrush x:Key="SegmentedItemBackgroundPointerOver" Color="#0DFFFFFF" />
+            <SolidColorBrush x:Key="SegmentedItemBackgroundPressed" Color="#08FFFFFF" />
+            <SolidColorBrush x:Key="SegmentedItemBackgroundSelected" Color="#1FFFFFFF" />
+            <SolidColorBrush x:Key="SegmentedItemBorderBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="SegmentedItemBorderBrushPointerOver" Color="Transparent" />
+            <SolidColorBrush x:Key="SegmentedItemBorderBrushPressed" Color="Transparent" />
+            <SolidColorBrush x:Key="SegmentedItemBorderBrushSelected" Color="#14FFFFFF" />
+            <SolidColorBrush x:Key="SegmentedItemForeground" Color="#B2BFC3" />
+            <SolidColorBrush x:Key="SegmentedItemForegroundPointerOver" Color="#E8EDEA" />
+            <SolidColorBrush x:Key="SegmentedItemForegroundPressed" Color="#B2BFC3" />
+            <SolidColorBrush x:Key="SegmentedItemForegroundSelected" Color="#E8EDEA" />
+            <SolidColorBrush x:Key="SegmentedPillBackground" Color="Transparent" />
+            <SolidColorBrush x:Key="SegmentedPillBackgroundPointerOver" Color="Transparent" />
+            <SolidColorBrush x:Key="SegmentedPillBackgroundPressed" Color="Transparent" />
+            <SolidColorBrush x:Key="SegmentedPillBackgroundDisabled" Color="Transparent" />
+
+            <!-- ===== Slider: porcelain track and thumb on a slate ring ===== -->
+            <SolidColorBrush x:Key="SliderTrackValueFill" Color="#E8EDEA" />
+            <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#F4F7F5" />
+            <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#CBD3D0" />
+            <SolidColorBrush x:Key="SliderTrackFill" Color="#29FFFFFF" />
+            <SolidColorBrush x:Key="SliderTrackFillPointerOver" Color="#33FFFFFF" />
+            <SolidColorBrush x:Key="SliderTrackFillPressed" Color="#29FFFFFF" />
+            <SolidColorBrush x:Key="SliderThumbBackground" Color="#E8EDEA" />
+            <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#F4F7F5" />
+            <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#CBD3D0" />
+            <SolidColorBrush x:Key="SliderOuterThumbBackground" Color="#45545B" />
+
+            <!-- ===== ProgressBar (a run measuring the library), ComboBox's pill ===== -->
+            <SolidColorBrush x:Key="ProgressBarForeground" Color="#B2BFC3" />
+            <SolidColorBrush x:Key="ComboBoxItemPillFillBrush" Color="#E8EDEA" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
+    <!-- A section's heading in a panel: Barlow 600, 14. -->
+    <Style x:Key="PanelHeadText" TargetType="TextBlock" BasedOn="{StaticResource BodyText}">
+        <Setter Property="FontFamily" Value="{StaticResource BarlowSemiBold}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="Margin" Value="0,0,0,8" />
+        <Setter Property="TextTrimming" Value="None" />
+        <Setter Property="TextWrapping" Value="WrapWholeWords" />
+    </Style>
+
+    <!-- A line of help under a control: mist, 12.5, wrapping. -->
+    <Style x:Key="HelpText" TargetType="TextBlock" BasedOn="{StaticResource MistText}">
+        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="LineHeight" Value="17.5" />
+        <Setter Property="TextTrimming" Value="None" />
+        <Setter Property="TextWrapping" Value="WrapWholeWords" />
+    </Style>
+    <Style x:Key="DimHelpText" TargetType="TextBlock" BasedOn="{StaticResource HelpText}">
+        <Setter Property="Foreground" Value="{StaticResource MistDimBrush}" />
+    </Style>
+
+    <!-- The hairline between a panel's sections, edge to edge. -->
+    <Style x:Key="PanelRule" TargetType="Rectangle">
+        <Setter Property="Height" Value="1" />
+        <Setter Property="Fill" Value="#12FFFFFF" />
+        <Setter Property="Margin" Value="-20,14" />
+    </Style>
+
+    <!-- A switch with no words beside it (its label is the row's), right-aligned. -->
+    <Style x:Key="BareToggleSwitch" TargetType="ToggleSwitch">
+        <Setter Property="OnContent" Value="" />
+        <Setter Property="OffContent" Value="" />
+        <!--
+          (The template is the track and a 12-wide gap before the words: kept whole, or the
+          track's end is cut. The margin takes the gap back, less what the track draws past its
+          40 (measured on the snapshots: about 4), so the track ends at the row's edge.)
+        -->
+        <Setter Property="Width" Value="52" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="Margin" Value="0,0,-8,0" />
+        <Setter Property="VerticalAlignment" Value="Top" />
+        <Setter Property="HorizontalAlignment" Value="Right" />
+    </Style>
+
+    <!-- A radio button with its line of help under its name. -->
+    <Style x:Key="HelpRadioButton" TargetType="RadioButton">
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Padding" Value="10,0,0,0" />
+        <Setter Property="MinWidth" Value="0" />
+    </Style>
+</ResourceDictionary>

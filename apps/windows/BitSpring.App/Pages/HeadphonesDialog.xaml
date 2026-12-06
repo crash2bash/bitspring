@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The headphone profiles (design/mock/win-eq.html, #headphones; HeadphonePicker.svelte): a
+  ContentDialog 540 wide. The search over the built-in models and, once it has loaded, AutoEQ's
+  whole catalog; how many match; the models, the chosen one with whose measurement is
+  recommended; the credit. A model measured by several people opens the list of measurements
+  (the first recommended) with the way back. The keys: Choose (porcelain), Cancel.
+-->
+<ContentDialog
+    x:Class="BitSpring.App.Pages.HeadphonesDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:BitSpring.App"
+    Background="#1B2227"
+    CloseButtonText="{x:Bind local:Ui.T(Store.Strings, 'eq.cancel'), Mode=OneWay}"
+    DefaultButton="Primary"
+    FlowDirection="{x:Bind local:Ui.FlowOf(Store.Strings), Mode=OneWay}"
+    FontFamily="{StaticResource BarlowRegular}"
+    PrimaryButtonClick="OnChoose"
+    PrimaryButtonText="{x:Bind local:Ui.T(Store.Strings, 'eqHint.pick'), Mode=OneWay}"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">540</x:Double>
+        <x:Double x:Key="ContentDialogMinWidth">540</x:Double>
+        <StaticResource x:Key="ContentControlThemeFontFamily" ResourceKey="BarlowMedium" />
+        <Style TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource BarlowRegular}" />
+        </Style>
+        <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="#20282E" />
+        <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="#1AFFFFFF" />
+        <!-- The default key is porcelain with ink words: brass is the signal's only. -->
+        <SolidColorBrush x:Key="AccentButtonBackground" Color="#EBE8EDEA" />
+        <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#F5F2F6F4" />
+        <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#D6D9DEDB" />
+        <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#28FFFFFF" />
+        <SolidColorBrush x:Key="AccentButtonForeground" Color="#11181C" />
+        <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#11181C" />
+        <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#3A4146" />
+        <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="Transparent" />
+        <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="Transparent" />
+        <!-- The search: a light well with a porcelain foot when focused. -->
+        <SolidColorBrush x:Key="TextControlBackground" Color="#0EFFFFFF" />
+        <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#14FFFFFF" />
+        <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#0EFFFFFF" />
+        <LinearGradientBrush x:Key="TextControlBorderBrushFocused" StartPoint="0.5,0" EndPoint="0.5,1">
+            <GradientStop Offset="0" Color="#16FFFFFF" />
+            <GradientStop Offset="0.94" Color="#16FFFFFF" />
+            <GradientStop Offset="0.94" Color="#E8EDEA" />
+            <GradientStop Offset="1" Color="#E8EDEA" />
+        </LinearGradientBrush>
+        <SolidColorBrush x:Key="TextControlForegroundFocused" Color="#E8EDEA" />
+        <Thickness x:Key="TextControlBorderThemeThicknessFocused">1,1,1,2</Thickness>
+        <!-- The chosen row: a light fill, no system-blue mark. -->
+        <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#0FFFFFFF" />
+        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#16FFFFFF" />
+        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#0AFFFFFF" />
+        <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#0AFFFFFF" />
+        <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="ListViewItemSelectionIndicatorPointerOverBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="ListViewItemSelectionIndicatorPressedBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="HyperlinkButtonForeground" Color="#E8EDEA" />
+    </ContentDialog.Resources>
+
+    <ContentDialog.Title>
+        <TextBlock
+            FontFamily="{StaticResource CondensedSemiBold}"
+            FontSize="21"
+            Text="{x:Bind local:Ui.T(Store.Strings, 'eq.hpTitle'), Mode=OneWay}" />
+    </ContentDialog.Title>
+
+    <StackPanel>
+        <!-- The model whose measurements are being chosen from. -->
+        <Grid
+            x:Name="ChosenHead"
+            Margin="0,2,0,6"
+            ColumnSpacing="10"
+            Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button
+                x:Name="BackKey"
+                Width="32"
+                Height="32"
+                VerticalAlignment="Top"
+                AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'eq.hpBack'), Mode=OneWay}"
+                Click="OnBack"
+                Style="{StaticResource SubtleButtonStyle}"
+                ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'eq.hpBack'), Mode=OneWay}">
+                <FontIcon FontSize="14" Glyph="&#xE72B;" Style="{StaticResource GlyphIcon}" />
+            </Button>
+            <StackPanel Grid.Column="1">
+                <TextBlock
+                    x:Name="ChosenName"
+                    FontFamily="{StaticResource BarlowMedium}"
+                    FontSize="15"
+                    TextWrapping="WrapWholeWords" />
+                <TextBlock
+                    Margin="0,2,0,0"
+                    FontSize="12.5"
+                    Foreground="{StaticResource MistBrush}"
+                    Text="{x:Bind local:Ui.T(Store.Strings, 'eq.hpWhich'), Mode=OneWay}"
+                    TextWrapping="WrapWholeWords" />
+            </StackPanel>
+        </Grid>
+
+        <Grid x:Name="SearchHost" Margin="0,4,0,0">
+            <TextBox
+                x:Name="SearchBox"
+                Height="36"
+                Padding="12,7,36,6"
+                AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'eq.hpSearch'), Mode=OneWay}"
+                FontSize="14.5"
+                IsSpellCheckEnabled="False"
+                IsTextPredictionEnabled="False"
+                GotFocus="OnSearchFocus"
+                KeyDown="OnSearchKey"
+                LostFocus="OnSearchFocus"
+                TextChanged="OnSearchChanged" />
+            <FontIcon
+                x:Name="SearchGlyph"
+                Margin="0,0,12,0"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Center"
+                FontSize="14"
+                Foreground="{StaticResource PorcelainBrush}"
+                Glyph="&#xE721;"
+                IsHitTestVisible="False"
+                Style="{StaticResource GlyphIcon}" />
+        </Grid>
+        <TextBlock
+            x:Name="StatusText"
+            Margin="0,10,0,6"
+            AutomationProperties.LiveSetting="Polite"
+            FontSize="13"
+            Foreground="{StaticResource MistBrush}"
+            TextWrapping="WrapWholeWords" />
+
+        <ListView
+            x:Name="Models"
+            MaxHeight="300"
+            Margin="-4,0,-4,0"
+            IsItemClickEnabled="True"
+            ItemClick="OnModelClick"
+            SelectionMode="Single" />
+
+        <TextBlock
+            x:Name="NoneText"
+            Margin="0,8,0,0"
+            FontSize="13.5"
+            Foreground="{StaticResource MistBrush}"
+            TextWrapping="WrapWholeWords"
+            Visibility="Collapsed" />
+        <StackPanel
+            x:Name="OfflineRow"
+            Margin="0,8,0,0"
+            Visibility="Collapsed">
+            <TextBlock
+                x:Name="OfflineText"
+                FontSize="12.5"
+                Foreground="{StaticResource MistBrush}"
+                TextWrapping="WrapWholeWords" />
+            <HyperlinkButton
+                Padding="0,4"
+                Click="OnRetry"
+                Content="{x:Bind local:Ui.T(Store.Strings, 'eq.hpRetry'), Mode=OneWay}"
+                FontSize="12.5" />
+        </StackPanel>
+        <TextBlock
+            x:Name="ErrorText"
+            Margin="0,8,0,0"
+            AutomationProperties.LiveSetting="Assertive"
+            FontSize="13"
+            Foreground="{StaticResource AlarmBrush}"
+            TextWrapping="WrapWholeWords"
+            Visibility="Collapsed" />
+
+        <TextBlock
+            Margin="0,12,0,0"
+            FontSize="12"
+            Foreground="{StaticResource MistDimBrush}"
+            LineHeight="17"
+            Text="{x:Bind local:Ui.T(Store.Strings, 'eq.hpCredit'), Mode=OneWay}"
+            TextWrapping="WrapWholeWords" />
+    </StackPanel>
+</ContentDialog>

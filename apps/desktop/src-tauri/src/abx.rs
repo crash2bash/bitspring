@@ -142,8 +142,11 @@ fn play(state: &AppState, s: &Session, at: f64) -> CmdResult<()> {
 /// same music), "processing" (`a` as it is against `a` through the processing that is
 /// switched on for this output) or "filters" (`a`, the track playing, upsampled to the rate
 /// the DAC runs at with the standard filter and with the long one playing it). Takes a
-/// while: both are decoded whole (and upsampled), off the IPC thread.
+/// while: both are decoded whole (and upsampled), off the IPC thread. `generation`: from a UI
+/// that numbers what it starts, the test's number: a track asked for before it and still
+/// opening never begins, so it can't cut into the test's sound (`PlayGenerations`).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn abx_start(
     app: tauri::AppHandle,
     kind: String,
@@ -152,8 +155,12 @@ pub async fn abx_start(
     device_uid: String,
     exclusive: bool,
     trials: Option<u32>,
+    generation: Option<u64>,
 ) -> CmdResult<AbxInfo> {
     let state = app.state::<AppState>();
+    if let Some(g) = generation {
+        state.play_gens.taken(g);
+    }
     let abx_state = app.state::<Abx>();
     let mine = abx_state.asked.fetch_add(1, Ordering::AcqRel) + 1;
     let device = crate::find_device(&device_uid)?;
@@ -185,7 +192,7 @@ pub async fn abx_start(
         return Ok(AbxInfo { prepared: pair.prepared, trials: total });
     }
     // What was playing ends here: nothing is shown as playing while the test runs.
-    crate::stop(app.state::<AppState>());
+    crate::stop(app.state::<AppState>(), None);
     state.now_rev.fetch_add(1, Ordering::AcqRel);
     // (Two identical tracks: there is nothing to listen for, and the window says so.)
     if !pair.prepared.identical {

@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BitSpring for Windows: Enhancers, output, settings (design mock)</title>
+<!--
+  Stage 5, beside win-player.html and win-library.html. The Mac's approved Enhancers and output
+  popovers (apps/apple/design/mock/mac-enhancers.html, mac-output.html) become WinUI flyouts
+  under their title-bar keys: SegmentedControl-style choices, RadioButtons for the filter,
+  ToggleSwitches drawn neutral (not the system's blue: brass and violet stay for the signal).
+  Settings is a page of its own, as Windows 11's Settings app draws one: section heads and
+  cards (SettingsCard / SettingsExpander), the control on each card's right.
+  Views: #enhancers (default), #output, #settings.
+-->
+<style>
+@font-face { font-family: "Barlow"; font-weight: 400; src: url("../../../apple/design/mock/fonts/barlow-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 500; src: url("../../../apple/design/mock/fonts/barlow-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 600; src: url("../../../apple/design/mock/fonts/barlow-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 500; src: url("../../../apple/design/mock/fonts/barlow-semi-condensed-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 600; src: url("../../../apple/design/mock/fonts/barlow-semi-condensed-latin-600-normal.woff2") format("woff2"); }
+:root {
+  --mica: #151c21; --layer: rgba(255,255,255,.035); --layer-edge: rgba(255,255,255,.075);
+  --card: rgba(255,255,255,.045); --card-edge: rgba(255,255,255,.085); --subtle: rgba(255,255,255,.06);
+  --porcelain: #e8edea; --mist: #b2bfc3; --mist-dim: #7f9197; --brass: #c9a45c; --violet: #8c7ae6;
+  --font: "Barlow", "Segoe UI Variable Text", system-ui, sans-serif;
+  --display: "Barlow Semi Condensed", "Barlow", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font-family: var(--font); color: var(--porcelain); -webkit-font-smoothing: antialiased; }
+.stage { position: relative; width: 1240px; height: 860px; overflow: hidden; }
+.stage > iframe { position: absolute; inset: 0; width: 1240px; height: 860px; border: 0; }
+svg { display: block; }
+.ico { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- a WinUI flyout: acrylic-dark, 8 px corners, a hairline edge, a deep shadow ---------- */
+.flyout { position: absolute; top: 114px; width: 452px; border-radius: 8px; background: #1e252b;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 16px 40px rgba(0,0,0,.55); overflow: hidden; }
+.flyout .scroll { padding: 18px 20px 18px; height: 100%; overflow: hidden; }
+.flyout h3 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 17px; }
+.flyout .sub { margin: 3px 0 0; font-size: 13px; color: var(--mist); line-height: 1.4; }
+.flyout .head { display: flex; align-items: flex-start; gap: 12px; }
+.flyout .head .link { margin-left: auto; font-size: 13px; color: var(--mist); white-space: nowrap; display: flex; align-items: center; gap: 4px; padding-top: 2px; }
+hr.sep { border: 0; height: 1px; background: rgba(255,255,255,.07); margin: 14px -20px; }
+.group h4 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.help { margin: 7px 0 0; font-size: 12.5px; color: var(--mist); line-height: 1.4; }
+.dim { color: var(--mist-dim); }
+
+/* Segmented: a sunken track, the chosen segment raised in a neutral fill. */
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px; border-radius: 6px; background: rgba(0,0,0,.22); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+.seg span { height: 28px; display: grid; place-items: center; border-radius: 4px; font-size: 13px; color: var(--mist); white-space: nowrap; }
+.seg .on { background: rgba(255,255,255,.12); color: var(--porcelain); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 1px 2px rgba(0,0,0,.3); font-weight: 500; }
+
+/* RadioButtons with a line of help each. */
+.radio { display: grid; grid-template-columns: 20px 1fr; gap: 10px; padding: 7px 8px; margin: 0 -8px; border-radius: 4px; }
+.radio i { width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255,255,255,.45); margin-top: 1px; }
+.radio.on i { box-shadow: inset 0 0 0 5px var(--porcelain); background: #1e252b; }
+.radio b { display: block; font-size: 13.5px; font-weight: 500; }
+.radio small { display: block; font-size: 12.5px; color: var(--mist); margin-top: 1px; line-height: 1.35; }
+.radio.on { background: rgba(255,255,255,.04); }
+
+/* ToggleSwitch, neutral. */
+.row { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: start; }
+.row b { display: block; font-size: 14px; font-weight: 600; }
+.sw { width: 40px; height: 20px; border-radius: 10px; position: relative; box-shadow: inset 0 0 0 1px rgba(255,255,255,.5); margin-top: 1px; }
+.sw::after { content: ""; position: absolute; left: 4px; top: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--mist); }
+.sw.on { background: var(--porcelain); box-shadow: none; }
+.sw.on::after { left: 23px; top: 3px; width: 14px; height: 14px; background: #151c21; }
+.state { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.violet { color: var(--violet); } .violet .dot, .dot.violet { background: var(--violet); box-shadow: 0 0 8px rgba(140,122,230,.7); }
+.brass { color: var(--brass); } .dot.brass { background: var(--brass); box-shadow: 0 0 8px rgba(201,164,92,.7); }
+.dot.grey { background: var(--mist-dim); }
+.btn { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 4px; font-size: 13.5px; font-weight: 500;
+  background: var(--subtle); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07), inset 0 -1px 0 rgba(255,255,255,.03); white-space: nowrap; }
+.navrow { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; margin: 0 -4px; border-radius: 4px; background: var(--card); box-shadow: inset 0 0 0 1px var(--card-edge); font-size: 13.5px; }
+.navrow small { color: var(--mist); font-size: 12.5px; }
+.scrollbar { position: absolute; right: 3px; top: var(--bar, 10px); width: 3px; height: 300px; border-radius: 2px; background: rgba(255,255,255,.28); }
+.fade { position: absolute; left: 0; right: 0; bottom: 0; height: 44px; background: linear-gradient(rgba(30,37,43,0), rgba(30,37,43,.97)); }
+
+/* output list rows */
+.dev { display: grid; grid-template-columns: 10px 1fr 16px; gap: 12px; align-items: center; padding: 8px 10px; margin: 0 -10px; border-radius: 4px; }
+.dev b { display: block; font-size: 14px; font-weight: 500; }
+.dev small { display: block; font-size: 12.5px; color: var(--mist); margin-top: 1px; }
+.dev.on { background: rgba(255,255,255,.06); position: relative; }
+.dev.on::before { content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; margin-top: -8px; border-radius: 2px; background: var(--porcelain); }
+.label { font-size: 12.5px; font-weight: 600; color: var(--mist); margin: 0 0 6px; letter-spacing: .01em; }
+.vol { display: grid; grid-template-columns: auto 1fr 30px; gap: 12px; align-items: center; margin-top: 8px; font-size: 13px; color: var(--mist); }
+.track { height: 4px; border-radius: 2px; background: rgba(255,255,255,.16); position: relative; }
+.track i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; border-radius: 2px; background: var(--porcelain); }
+.track b { position: absolute; right: -10px; top: 50%; width: 20px; height: 20px; margin-top: -10px; border-radius: 50%; background: #45545b; box-shadow: 0 0 0 1px rgba(255,255,255,.08); display: grid; place-items: center; }
+.track b::after { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--porcelain); }
+
+/* ---------- the settings page ---------- */
+.desk { width: 1240px; height: 860px; display: grid; place-items: center;
+  background: radial-gradient(900px 600px at 15% 20%, #1f4f7a, transparent 70%), radial-gradient(800px 700px at 90% 90%, #2c2a5e, transparent 70%), #0f1a2a; }
+.window { position: relative; width: 1120px; height: 740px; overflow: hidden; border-radius: 8px;
+  background: radial-gradient(700px 420px at 10% 0%, rgba(40,82,124,.38), transparent 75%), radial-gradient(700px 500px at 95% 100%, rgba(52,48,104,.30), transparent 75%), var(--mica);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 32px 64px rgba(0,0,0,.55), 0 2px 21px rgba(0,0,0,.3); }
+.titlebar { position: absolute; left: 0; right: 0; top: 0; height: 48px; display: flex; align-items: center; padding-left: 16px; }
+.appicon { width: 18px; height: 18px; border-radius: 4px; background: linear-gradient(160deg, #e4c27f, #9c7a3a); display: grid; place-items: center; margin-right: 12px; }
+.appicon i { width: 8px; height: 8px; border-radius: 50%; background: #121a20; }
+.wordmark { font-family: var(--display); font-weight: 600; font-size: 16px; letter-spacing: .02em; margin-right: 26px; }
+.tabs { display: flex; gap: 2px; height: 100%; align-items: stretch; }
+.tabs span { display: flex; align-items: center; padding: 0 12px; font-size: 14px; font-weight: 500; color: var(--mist); }
+.spacer { flex: 1; }
+.tb { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px; border-radius: 4px; font-size: 13.5px; font-weight: 500; margin-left: 6px;
+  background: var(--subtle); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); }
+.tb small { font-size: 13px; font-weight: 400; color: var(--mist); }
+.tb.icon { width: 32px; padding: 0; justify-content: center; background: rgba(255,255,255,.09); }
+.caption { display: flex; margin-left: 10px; align-self: flex-start; }
+.caption span { width: 46px; height: 32px; display: grid; place-items: center; }
+.caption svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1; fill: none; }
+.layer { position: absolute; left: 0; right: 0; top: 48px; bottom: 0; background: var(--layer); border-top-left-radius: 8px; box-shadow: inset 1px 1px 0 var(--layer-edge); padding: 22px 40px 24px; overflow: hidden; }
+.page { max-width: 820px; }
+.page h1 { margin: 0 0 4px; font-family: var(--display); font-weight: 600; font-size: 28px; display: flex; align-items: center; gap: 14px; }
+.page h1 .back { width: 32px; height: 32px; border-radius: 4px; display: grid; place-items: center; color: var(--mist); }
+.page h2 { margin: 20px 0 8px; font-size: 14px; font-weight: 600; }
+.card { display: grid; grid-template-columns: 22px 1fr auto; gap: 16px; align-items: center; padding: 13px 16px; border-radius: 6px; background: var(--card); box-shadow: inset 0 0 0 1px var(--card-edge); margin-bottom: 3px; }
+.card .ico { width: 18px; height: 18px; color: var(--mist); }
+.card b { display: block; font-size: 14px; font-weight: 500; }
+.card small { display: block; font-size: 12.5px; color: var(--mist); margin-top: 2px; line-height: 1.38; }
+.card .ctl { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--mist); }
+.card.open { border-bottom-left-radius: 0; border-bottom-right-radius: 0; margin-bottom: 0; }
+.inner { padding: 12px 16px 14px 54px; border-radius: 0 0 6px 6px; background: rgba(255,255,255,.025); box-shadow: inset 0 0 0 1px var(--card-edge); margin-bottom: 3px; display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: center; font-size: 13.5px; }
+.combo { display: flex; align-items: center; gap: 22px; height: 32px; padding: 0 10px 0 12px; border-radius: 4px; background: var(--subtle); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); color: var(--porcelain); font-size: 13.5px; }
+.qr { width: 112px; height: 112px; border-radius: 6px; background: #e8edea; padding: 8px; }
+.addr { font-family: Consolas, monospace; font-size: 13px; color: var(--porcelain); }
+.view { display: none; } .view.shown { display: block; }
+</style>
+</head>
+<body>
+
+<!-- ===== Enhancers: the flyout over Now Playing (processing) ===== -->
+<div class="stage view" id="enhancers">
+  <iframe src="win-player.html#dsp"></iframe>
+  <div class="flyout" style="left: 508px; height: 680px;">
+    <div class="scroll">
+      <div class="head">
+        <div><h3>For FiiO Q7</h3><p class="sub">Each output has its own processing. A new one starts without any.</p></div>
+        <span class="link">Copy from… <svg class="ico" style="width:12px;height:12px" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></span>
+      </div>
+      <hr class="sep">
+      <div class="group">
+        <h4>Upsampling</h4>
+        <div class="seg"><span>Off</span><span>to 192 kHz</span><span class="on">to 384 kHz</span><span>to 768 kHz</span></div>
+        <p class="help">Resamples the track to the highest rate of the same family that the DAC accepts (44.1 → 352.8, 48 → 384).</p>
+        <div style="margin-top:10px">
+          <div class="radio"><i></i><div><b>Standard</b><small>Short, linear phase, about 100 dB of stopband attenuation.</small></div></div>
+          <div class="radio on"><i></i><div><b>Linear phase</b><small>A sharp cut right at the recording's limit. Ringing is split evenly before and after a transient.</small></div></div>
+          <div class="radio"><i></i><div><b>Minimum phase</b><small>The same cut, with all the ringing after the transient.</small></div></div>
+          <div class="radio"><i></i><div><b>Apodizing</b><small>Cuts slightly below the limit and removes the ringing a mastering filter left.</small></div></div>
+        </div>
+        <div class="row" style="margin-top:8px; align-items:center"><span style="font-size:13.5px">Length</span><div class="seg" style="width:150px"><span class="on">64k</span><span>1M</span></div></div>
+        <p class="help dim">Processor load: 7% of one core</p>
+      </div>
+      <hr class="sep">
+      <div class="group">
+        <h4>DSD output</h4>
+        <div class="seg"><span class="on">Off</span><span>DSD64</span><span>DSD128</span><span>DSD256</span></div>
+      </div>
+      <hr class="sep">
+      <div class="group">
+        <h4>Crossfeed</h4>
+        <div class="seg"><span class="on">Off</span><span>Light</span><span>Medium</span><span>Strong</span></div>
+      </div>
+      <hr class="sep">
+      <div class="navrow"><span>Equalizer <small>&nbsp;off</small></span><span style="display:flex;align-items:center;gap:6px;color:var(--mist);font-size:13px">Open the equalizer<svg class="ico" style="width:12px;height:12px" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span></div>
+      <hr class="sep">
+      <div class="group">
+        <h4>Volume levelling</h4>
+        <div class="seg"><span class="on">Off</span><span>By track</span><span>By album</span></div>
+        <p class="help dim">Library measured: 812 of 1,026</p>
+      </div>
+      <hr class="sep">
+      <div class="group">
+        <div class="row"><div><b>Headroom for peaks</b><p class="help" style="margin-top:3px">Lowers the level by exactly the overshoot between samples, usually under 1 dB.</p></div><i class="sw on"></i></div>
+      </div>
+      <hr class="sep">
+      <div class="group">
+        <h4>MP3 and AAC</h4>
+        <div class="row"><div><b style="font-weight:500;font-size:13.5px">Clipping protection</b><p class="help" style="margin-top:2px">Lowers decoded peaks past 0 dBFS, usually by under 1 dB.</p></div><i class="sw on"></i></div>
+        <div class="row" style="margin-top:10px"><div><b style="font-weight:500;font-size:13.5px">Restore highs</b><p class="help" style="margin-top:2px">Rebuilds the octave the codec cut off from the harmonics below.</p></div><i class="sw"></i></div>
+      </div>
+      <hr class="sep">
+      <p class="state violet" style="margin:0"><i class="dot"></i>Bit-perfect is off because of: upsampling. With that off, lossless files go to the DAC untouched again.</p>
+      <div style="margin-top:12px"><span class="btn"><svg class="ico" viewBox="0 0 20 20"><path d="M3.5 10a6.5 6.5 0 1013 0 6.5 6.5 0 00-13 0zM8 7.5c.3-1 1.1-1.5 2-1.5 1.2 0 2 .8 2 1.8 0 1.6-2 1.6-2 3.2M10 13.6v.2"/></svg>Blind test: do I hear it?</span></div>
+    </div>
+    <div class="scrollbar"></div>
+  </div>
+</div>
+
+<!-- ===== Output: the flyout, with stage 5's volume, DoP and channel check ===== -->
+<div class="stage view" id="output">
+  <iframe src="win-player.html"></iframe>
+  <div class="flyout" style="left: 576px;">
+    <div class="scroll">
+      <h3>Audio output</h3>
+      <div style="margin-top:10px">
+        <div class="dev on"><i class="dot brass"></i><div><b>FiiO Q7</b><small>USB, up to 768 kHz, DSD512</small></div><svg class="ico" viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7"/></svg></div>
+        <div class="dev"><i class="dot violet"></i><div><b>Speakers (Realtek(R) Audio) (system default)</b><small>Built-in, up to 48 kHz, no bit-perfect</small></div><span></span></div>
+        <div class="dev"><i class="dot violet"></i><div><b>Headphones (WH-1000XM5)</b><small>Bluetooth, 48 kHz, no bit-perfect</small></div><span></span></div>
+      </div>
+      <hr class="sep">
+      <p class="label">Network players</p>
+      <div class="dev"><i class="dot grey"></i><div><b>Living Room (WiiM Pro)</b><small>UPnP, up to 192 kHz</small></div><span></span></div>
+      <hr class="sep">
+      <div class="row" style="align-items:center"><b>Volume</b><span style="font-size:13px;color:var(--mist)">100</span></div>
+      <div class="vol"><svg class="ico" viewBox="0 0 20 20"><path d="M3.5 8v4h3l4 3.5v-11L6.5 8z"/></svg><div class="track"><i></i><b></b></div><span></span></div>
+      <p class="help">This DAC has no volume control over USB, so BitSpring scales the samples itself. At 100 nothing is changed: playback is bit-perfect.</p>
+      <hr class="sep">
+      <div class="row"><div><b>Exclusive access</b><p class="help" style="margin-top:3px">Other apps can't mix in their sound, and the DAC's rate follows each track.</p></div><i class="sw on"></i></div>
+      <div class="row" style="margin-top:14px"><div><b>DSD over DoP</b><p class="help" style="margin-top:3px">DSD files go to FiiO Q7 as they are, up to DSD256. Turn this on only if the DAC supports DoP.</p></div><i class="sw"></i></div>
+      <hr class="sep">
+      <span class="btn"><svg class="ico" viewBox="0 0 20 20"><path d="M3 7.5v5h2.5L9 15.5v-11L5.5 7.5zM13 7a4 4 0 010 6M15.5 4.5a7.5 7.5 0 010 11"/></svg>Check left and right channels</span>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Settings: a page of its own ===== -->
+<div class="view" id="settings">
+<div class="desk"><div class="window">
+  <div class="titlebar">
+    <div class="appicon"><i></i></div><div class="wordmark">BitSpring</div>
+    <nav class="tabs"><span>Now Playing</span><span>Library</span><span>Equalizer</span></nav>
+    <div class="spacer"></div>
+    <div class="tb">Enhancers <small>off</small><svg class="ico" style="width:12px;height:12px" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div>
+    <div class="tb"><i class="dot brass"></i>FiiO Q7 <small>192 kHz</small><svg class="ico" style="width:12px;height:12px" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div>
+    <div class="tb icon"><svg class="ico" viewBox="0 0 20 20"><path d="M10 2.8l1.3 1.6 2-.5.5 2 1.9.8-.6 2 1.2 1.6-1.6 1.2.2 2-2 .3-.9 1.9-1.9-.8-1.9.8-.9-1.9-2-.3.2-2-1.6-1.2 1.2-1.6-.6-2 1.9-.8.5-2 2 .5z"/><circle cx="10" cy="10" r="2.6"/></svg></div>
+    <div class="caption"><span><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></span><span><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1.5"/></svg></span><span><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></span></div>
+  </div>
+  <div class="layer"><div class="page">
+    <h1><span class="back"><svg class="ico" viewBox="0 0 16 16"><path d="M13 8H3.5M7.5 4L3.5 8l4 4"/></svg></span>Settings</h1>
+
+    <h2>Playback</h2>
+    <div class="card"><svg class="ico" viewBox="0 0 20 20"><path d="M3 14c3 0 4-8 7-8s4 8 7 8"/></svg><div><b>Smooth pause and seek</b><small>Fades the sound over 10 ms when you pause, seek, stop or change tracks, so it doesn't end in a click.</small></div><div class="ctl">On <i class="sw on"></i></div></div>
+    <div class="card open"><svg class="ico" viewBox="0 0 20 20"><path d="M3 6h5l4 8h5M3 14h5l4-8h5"/></svg><div><b>Crossfade between tracks</b><small>Where the album changes. An album played through stays gapless, as it was made.</small></div><div class="ctl">On <i class="sw on"></i><svg class="ico" style="width:12px;height:12px" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4"/></svg></div></div>
+    <div class="inner"><span>Length</span><div class="combo">4 s<svg class="ico" style="width:12px;height:12px" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div></div>
+
+    <h2>Appearance</h2>
+    <div class="card"><svg class="ico" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2.2 2 2.2 12 0 14M10 3c-2.2 2-2.2 12 0 14"/></svg><div><b>Language</b></div><div class="combo">System (English)<svg class="ico" style="width:12px;height:12px" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div></div>
+    <div class="card"><svg class="ico" viewBox="0 0 20 20"><path d="M10 2.8l2.2 4.5 5 .7-3.6 3.5.8 5L10 14.2l-4.4 2.3.8-5L2.8 8l5-.7z"/></svg><div><b>Star ratings</b><small>One to five stars for a track: a column in the track lists, and a row under the title of what plays.</small></div><div class="ctl">Off <i class="sw"></i></div></div>
+
+    <h2>Network</h2>
+    <div class="card"><svg class="ico" viewBox="0 0 20 20"><path d="M4 4.5h12v9H8l-4 3z"/><path d="M7 8h6M7 10.5h4"/></svg><div><b>Find lyrics online</b><small>When a track has no lyrics of its own, ask LRCLIB (lrclib.net) for them. It gets the track's title, artist, album and length.</small></div><div class="ctl">Off <i class="sw"></i></div></div>
+    <div class="card open"><svg class="ico" viewBox="0 0 20 20"><rect x="6" y="2.5" width="8" height="15" rx="1.8"/><path d="M9 15h2"/></svg><div><b>Phone remote</b><small>Browse the library and control playback from a phone or tablet on the same network. Anyone with the address can control playback.</small></div><div class="ctl">On <i class="sw on"></i><svg class="ico" style="width:12px;height:12px" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4"/></svg></div></div>
+    <div class="inner" style="grid-template-columns:auto 1fr auto; align-items:center"><div class="qr" id="qr"></div><div><div class="addr">http://192.168.1.20:7313/k/7Fq2…</div><small style="display:block;color:var(--mist);font-size:12.5px;margin-top:4px">Scan the code with the phone's camera, or open the address in its browser.</small></div><span class="btn">New address</span></div>
+
+    <h2>About</h2>
+    <div class="card"><div class="appicon" style="margin:0"><i></i></div><div><b>BitSpring 0.27.6</b><small>You have the latest version.</small></div><span class="btn">Check for updates</span></div>
+  </div></div>
+</div></div>
+</div>
+
+<script>
+// A QR-like code: three finder squares and a fixed pseudo-random field (a picture, not a code).
+(function () {
+  const n = 25, c = 4; let seed = 7, r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  let cells = "";
+  const finder = (x, y) => x >= 0 && x < 7 && y >= 0 && y < 7;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const f = [[0, 0], [n - 7, 0], [0, n - 7]].find(([fx, fy]) => finder(x - fx, y - fy));
+    let on;
+    if (f) { const dx = x - f[0], dy = y - f[1]; on = dx === 0 || dy === 0 || dx === 6 || dy === 6 || (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4); }
+    else if ([[0,0],[n-7,0],[0,n-7]].some(([fx, fy]) => x >= fx - 1 && x <= fx + 7 && y >= fy - 1 && y <= fy + 7)) on = false;
+    else on = r() < 0.48;
+    if (on) cells += `<rect x="${x * c}" y="${y * c}" width="${c}" height="${c}"/>`;
+  }
+  document.getElementById("qr").innerHTML = `<svg viewBox="0 0 ${n * c} ${n * c}" width="96" height="96" fill="#11181c">${cells}</svg>`;
+})();
+const hash = (location.hash || "#enhancers").slice(1);
+const [view, end] = hash.split("-");
+document.getElementById(["enhancers", "output", "settings"].includes(view) ? view : "enhancers").classList.add("shown");
+if (end === "end") {
+  const box = view === "settings" ? document.querySelector("#settings .layer") : document.querySelector("#" + view + " .scroll");
+  box.scrollTop = box.scrollHeight;
+  const bar = document.querySelector("#" + view + " .scrollbar");
+  if (bar) bar.style.setProperty("--bar", "370px");
+}
+</script>
+</body>
+</html>

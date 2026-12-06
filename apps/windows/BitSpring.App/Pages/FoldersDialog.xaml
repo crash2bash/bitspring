@@ -1,0 +1,289 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The music folders (design/mock/win-library-folders.jpg; LibraryFolders.svelte): a ContentDialog
+  560 wide. The library folders with their counts and Remove, the folders skipped inside them
+  ("except Podcasts") with Include, how far a scan is, the files it couldn't read. "Skip a folder…"
+  walks the folders in place of the list. The keys: Add folder (porcelain), Skip a folder…, Close.
+-->
+<ContentDialog
+    x:Class="BitSpring.App.Pages.FoldersDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:BitSpring.App"
+    xmlns:model="using:BitSpring.Model"
+    Background="#1B2227"
+    CloseButtonText="{x:Bind local:Ui.T(Library.Strings, 'q.close'), Mode=OneWay}"
+    DefaultButton="Primary"
+    FlowDirection="{x:Bind local:Ui.FlowOf(Library.Strings), Mode=OneWay}"
+    FontFamily="{StaticResource BarlowRegular}"
+    PrimaryButtonClick="OnAddFolder"
+    PrimaryButtonText="{x:Bind local:Ui.T(Library.Strings, 'lib.addFolder'), Mode=OneWay}"
+    SecondaryButtonClick="OnSkipKey"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">560</x:Double>
+        <!-- The brand's type in the dialog (its template asks for the theme's font): Barlow Medium on the keys, Barlow in the words. -->
+        <StaticResource x:Key="ContentControlThemeFontFamily" ResourceKey="BarlowMedium" />
+        <Style TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource BarlowRegular}" />
+        </Style>
+        <x:Double x:Key="ContentDialogMinWidth">560</x:Double>
+        <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="#20282E" />
+        <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="#1AFFFFFF" />
+        <!-- The default key ("Add folder") is porcelain with ink words: brass is the signal's only. -->
+        <SolidColorBrush x:Key="AccentButtonBackground" Color="#EBE8EDEA" />
+        <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#F5F2F6F4" />
+        <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#D6D9DEDB" />
+        <SolidColorBrush x:Key="AccentButtonForeground" Color="#11181C" />
+        <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#11181C" />
+        <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#3A4146" />
+        <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="Transparent" />
+        <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="Transparent" />
+
+        <Style x:Key="RowKeyStyle" TargetType="Button">
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Padding" Value="14,0" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="FontFamily" Value="{StaticResource BarlowMedium}" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </ContentDialog.Resources>
+
+    <ContentDialog.Title>
+        <TextBlock
+            FontFamily="{StaticResource CondensedSemiBold}"
+            FontSize="21"
+            Text="{x:Bind local:Ui.T(Library.Strings, 'lib.foldersTitle'), Mode=OneWay}" />
+    </ContentDialog.Title>
+
+    <StackPanel>
+        <TextBlock
+            FontSize="13.5"
+            Foreground="{StaticResource MistBrush}"
+            LineHeight="19"
+            Text="{x:Bind local:Ui.T(Library.Strings, 'lib.emptyDesktop'), Mode=OneWay}"
+            TextWrapping="Wrap" />
+
+        <!-- The library folders. -->
+        <StackPanel Margin="0,16,0,0" Visibility="{x:Bind Library.SkipChoices, Mode=OneWay, Converter={StaticResource NullShown}}">
+            <Border
+                Background="{StaticResource CardFillBrush}"
+                BorderBrush="{StaticResource CardEdgeBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Visibility="{x:Bind local:LibraryUi.WhenAny(Library.FolderList), Mode=OneWay}">
+                <ItemsControl ItemsSource="{x:Bind Library.FolderList, Mode=OneWay}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="model:LibraryFolderRow">
+                            <StackPanel>
+                                <Grid
+                                    MinHeight="64"
+                                    Padding="16,10,16,10"
+                                    BorderBrush="{StaticResource CardEdgeBrush}"
+                                    BorderThickness="{x:Bind local:LibraryUi.RuleAbove(Path)}"
+                                    ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon
+                                        Margin="4,0,4,0"
+                                        FontSize="18"
+                                        Foreground="{StaticResource MistBrush}"
+                                        Glyph="&#xE8B7;"
+                                        Style="{StaticResource GlyphIcon}" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock
+                                            FontSize="15"
+                                            Text="{x:Bind Path}"
+                                            TextTrimming="CharacterEllipsis"
+                                            ToolTipService.ToolTip="{x:Bind Path}" />
+                                        <TextBlock
+                                            FontSize="13"
+                                            Foreground="{StaticResource MistDimBrush}"
+                                            Text="{x:Bind Facts}"
+                                            Visibility="{x:Bind Facts, Converter={StaticResource TextShown}}" />
+                                    </StackPanel>
+                                    <Button
+                                        Grid.Column="2"
+                                        AutomationProperties.Name="{x:Bind local:LibraryUi.RemoveFolderName(Path)}"
+                                        Click="OnRemove"
+                                        Content="{x:Bind local:LibraryUi.Word('lib.remove')}"
+                                        Style="{StaticResource RowKeyStyle}"
+                                        Tag="{x:Bind Path}" />
+                                </Grid>
+                                <ItemsControl ItemsSource="{x:Bind Except}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="model:SkippedFolder">
+                                            <Grid
+                                                MinHeight="48"
+                                                Padding="46,6,16,6"
+                                                BorderBrush="{StaticResource CardEdgeBrush}"
+                                                BorderThickness="0,1,0,0"
+                                                ColumnSpacing="14">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <FontIcon
+                                                    FontSize="15"
+                                                    Foreground="{StaticResource MistDimBrush}"
+                                                    Glyph="&#xE733;"
+                                                    Style="{StaticResource GlyphIcon}" />
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    VerticalAlignment="Center"
+                                                    FontSize="14"
+                                                    Foreground="{StaticResource MistBrush}"
+                                                    Text="{x:Bind Label}"
+                                                    TextTrimming="CharacterEllipsis"
+                                                    ToolTipService.ToolTip="{x:Bind Path}" />
+                                                <Button
+                                                    Grid.Column="2"
+                                                    AutomationProperties.Name="{x:Bind local:LibraryUi.IncludeFolderName(Path)}"
+                                                    Click="OnInclude"
+                                                    Content="{x:Bind local:LibraryUi.Word('lib.include')}"
+                                                    Style="{StaticResource SubtleButtonStyle}"
+                                                    Tag="{x:Bind Path}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Border>
+            <TextBlock
+                Foreground="{StaticResource MistBrush}"
+                Text="{x:Bind local:Ui.T(Library.Strings, 'lib.noFolders'), Mode=OneWay}"
+                Visibility="{x:Bind local:LibraryUi.WhenNone(Library.FolderList), Mode=OneWay}" />
+        </StackPanel>
+
+        <!-- "Skip a folder…": the folders here, each to skip or to walk into. -->
+        <StackPanel
+            Margin="0,16,0,0"
+            Spacing="10"
+            Visibility="{x:Bind Library.SkipChoices, Mode=OneWay, Converter={StaticResource SetShown}}">
+            <TextBlock
+                FontFamily="{StaticResource BarlowMedium}"
+                FontSize="15"
+                Text="{x:Bind Library.SkipTitle, Mode=OneWay}"
+                TextTrimming="CharacterEllipsis" />
+            <TextBlock
+                FontSize="13"
+                Foreground="{StaticResource MistDimBrush}"
+                Text="{x:Bind local:Ui.T(Library.Strings, 'lib.skipHelp'), Mode=OneWay}"
+                TextWrapping="Wrap" />
+            <Border
+                Background="{StaticResource CardFillBrush}"
+                BorderBrush="{StaticResource CardEdgeBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Visibility="{x:Bind Library.SkipChoices, Mode=OneWay, Converter={StaticResource AnyShown}}">
+                <ListView
+                    x:Name="Choices"
+                    MaxHeight="280"
+                    IsItemClickEnabled="True"
+                    ItemClick="OnChoiceClick"
+                    ItemsSource="{x:Bind Library.SkipChoices, Mode=OneWay}"
+                    SelectionMode="None">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="Margin" Value="0" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="model:SkipChoice">
+                            <Grid
+                                MinHeight="52"
+                                Padding="16,6,12,6"
+                                AutomationProperties.Name="{x:Bind Folder.Name}"
+                                ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon
+                                    FontSize="16"
+                                    Foreground="{StaticResource MistBrush}"
+                                    Glyph="&#xE8B7;"
+                                    Style="{StaticResource GlyphIcon}" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock
+                                        FontSize="14.5"
+                                        Text="{x:Bind Folder.Name}"
+                                        TextTrimming="CharacterEllipsis"
+                                        ToolTipService.ToolTip="{x:Bind Folder.Path}" />
+                                    <TextBlock
+                                        FontSize="12.5"
+                                        Foreground="{StaticResource MistDimBrush}"
+                                        Text="{x:Bind Facts}" />
+                                </StackPanel>
+                                <Button
+                                    Grid.Column="2"
+                                    AutomationProperties.Name="{x:Bind local:LibraryUi.SkipThisName(Folder.Name)}"
+                                    Click="OnSkip"
+                                    Content="{x:Bind local:LibraryUi.Word('lib.skip')}"
+                                    Style="{StaticResource RowKeyStyle}"
+                                    Tag="{x:Bind Folder}" />
+                                <FontIcon
+                                    Grid.Column="3"
+                                    FontSize="12"
+                                    Foreground="{StaticResource MistDimBrush}"
+                                    Glyph="&#xE76C;"
+                                    MirroredWhenRightToLeft="True"
+                                    Opacity="{x:Bind local:Ui.Opaque(Folder.HasSubfolders)}"
+                                    Style="{StaticResource GlyphIcon}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Border>
+            <TextBlock
+                Foreground="{StaticResource MistBrush}"
+                Text="{x:Bind local:Ui.T(Library.Strings, 'lib.skipNone'), Mode=OneWay}"
+                Visibility="{x:Bind Library.SkipChoices, Mode=OneWay, Converter={StaticResource NoneShown}}" />
+        </StackPanel>
+
+        <!-- The scan, the files it couldn't read, a command that failed. -->
+        <StackPanel
+            Margin="0,20,0,0"
+            Spacing="10"
+            Visibility="{x:Bind Library.ScanText, Mode=OneWay, Converter={StaticResource TextShown}}">
+            <TextBlock FontSize="14" Text="{x:Bind Library.ScanText, Mode=OneWay}" />
+            <ProgressBar
+                Height="3"
+                MinHeight="3"
+                AutomationProperties.Name="{x:Bind Library.ScanText, Mode=OneWay}"
+                Background="#1FFFFFFF"
+                CornerRadius="1.5"
+                Foreground="{StaticResource PorcelainBrush}"
+                Maximum="1"
+                Value="{x:Bind Library.ScanFraction, Mode=OneWay}" />
+        </StackPanel>
+        <TextBlock
+            Margin="0,14,0,0"
+            FontSize="13.5"
+            Foreground="{StaticResource MistDimBrush}"
+            Text="{x:Bind Library.FailedText, Mode=OneWay}"
+            TextWrapping="Wrap"
+            Visibility="{x:Bind Library.FailedText, Mode=OneWay, Converter={StaticResource TextShown}}" />
+        <TextBlock
+            Margin="0,14,0,0"
+            FontSize="13.5"
+            Foreground="{StaticResource AlarmBrush}"
+            Text="{x:Bind Library.FolderError, Mode=OneWay}"
+            TextWrapping="Wrap"
+            Visibility="{x:Bind Library.FolderError, Mode=OneWay, Converter={StaticResource TextShown}}" />
+    </StackPanel>
+</ContentDialog>

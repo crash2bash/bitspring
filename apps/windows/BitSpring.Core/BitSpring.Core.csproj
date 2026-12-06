@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The C# side of the Rust core: the C door of bitspring_windows.dll (crates/windows), the
+    backend interface the screens talk to, its errors, events and folders. What BitSpringCore is
+    in apps/apple/BitSpringKit.
+  -->
+  <PropertyGroup>
+    <RootNamespace>BitSpring.Core</RootNamespace>
+    <!-- The door passes pointers: the answers as byte*, the event callback as a function pointer. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <!--
+    bitspring_windows.dll goes next to whatever references this project (the app, the tests):
+    [LibraryImport("bitspring_windows")] finds it there. BitSpringNativeDll names the file
+    (build.ps1 passes the one it just built); left empty, the newer of target\release and
+    target\debug is taken. Without either, the projects still build: only starting the real core
+    needs the file.
+  -->
+  <PropertyGroup Condition="'$(BitSpringNativeDll)' == ''">
+    <_BitSpringReleaseDll>$(BitSpringRepoRoot)target\release\bitspring_windows.dll</_BitSpringReleaseDll>
+    <_BitSpringDebugDll>$(BitSpringRepoRoot)target\debug\bitspring_windows.dll</_BitSpringDebugDll>
+    <_BitSpringReleaseTicks Condition="Exists('$(_BitSpringReleaseDll)')">$([System.IO.File]::GetLastWriteTime('$(_BitSpringReleaseDll)').Ticks)</_BitSpringReleaseTicks>
+    <_BitSpringDebugTicks Condition="Exists('$(_BitSpringDebugDll)')">$([System.IO.File]::GetLastWriteTime('$(_BitSpringDebugDll)').Ticks)</_BitSpringDebugTicks>
+    <BitSpringNativeDll Condition="'$(_BitSpringReleaseTicks)' != ''">$(_BitSpringReleaseDll)</BitSpringNativeDll>
+    <BitSpringNativeDll Condition="'$(_BitSpringDebugTicks)' != '' And ('$(_BitSpringReleaseTicks)' == '' Or $(_BitSpringDebugTicks) &gt; $(_BitSpringReleaseTicks))">$(_BitSpringDebugDll)</BitSpringNativeDll>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BitSpringNativeDll)' != '' And Exists('$(BitSpringNativeDll)')">
+    <!-- IfDifferent, not PreserveNewest: switching to an older build of the DLL must copy it too. -->
+    <None Include="$(BitSpringNativeDll)" Link="bitspring_windows.dll" CopyToOutputDirectory="IfDifferent" Visible="false" />
+  </ItemGroup>
+</Project>

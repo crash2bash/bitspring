@@ -1,0 +1,47 @@
+<Project>
+  <!--
+    What every project of the Windows app shares. The libraries are also marked
+    IsAotCompatible in their own files: the trimming and NativeAOT analyzers then run on every
+    build, so the app can be published with NativeAOT later without a change to them (JSON is
+    read and written through System.Text.Json's source generator only, never by reflection).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- The repository's root, where cargo builds bitspring_windows.dll (target\debug, target\release). -->
+    <BitSpringRepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\'))</BitSpringRepoRoot>
+    <!--
+      The app's version, the one place it is set: the assemblies, the exe's manifest, the
+      core's start (crash reports, the updater's comparisons), Settings → About, the installer
+      and the MSIX (as 0.28.0.0) all take it from here. It matches the other apps'
+      (apps/android/version.properties, the Tauri app's tauri.conf.json).
+    -->
+    <BitSpringVersion>0.28.0</BitSpringVersion>
+    <!--
+      Which build this is (pass -p:BitSpringChannel=... or build.ps1 -Channel):
+        Dev     - the default for every local build: folders of its own (app.bitspring.dev),
+                  a folders option to look at another build's, no updater, no settings import.
+        Website - the NSIS installer from the website: the Tauri app's folders (dev.local.hifi),
+                  updates itself, Qobuz and TIDAL.
+        Store   - the Microsoft Store's MSIX: the Tauri Store app's folders (app.bitspring.player),
+                  no updater (the Store updates it), no Qobuz or TIDAL (the core is built without
+                  its default features).
+      BitSpring.App reads it as assembly metadata (App.Build); BitSpring.Core's Channels says
+      what each build is.
+    -->
+    <BitSpringChannel Condition="'$(BitSpringChannel)' == ''">Dev</BitSpringChannel>
+    <!--
+      The Windows SDK projection (Microsoft.Windows.SDK.NET.Ref, with CsWinRT's analyzers), pinned:
+      left to the .NET SDK, it is whichever version the SDK in use bundles, and a build machine with
+      another SDK band (a CI runner) gets other analyzers and other diagnostics than this one.
+    -->
+    <WindowsSdkPackageVersion>10.0.26100.87</WindowsSdkPackageVersion>
+    <!-- The shared translations (apps/desktop/src/lib/locales), read where they are. -->
+    <BitSpringLocales>$(BitSpringRepoRoot)apps\desktop\src\lib\locales\</BitSpringLocales>
+  </PropertyGroup>
+</Project>

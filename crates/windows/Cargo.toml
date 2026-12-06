@@ -1,0 +1,37 @@
+[package]
+name = "bitspring-windows"
+description = "bitspring_windows.dll: the C door between the WinUI 3 app and the command layer"
+version.workspace = true
+edition.workspace = true
+# GPL, unlike the Apple door's MIT: the DLL links the command layer and the engine.
+license = "GPL-3.0-only"
+publish = false
+
+# The DLL the C# app (WinUI 3) loads with [LibraryImport]. Only the C door lives here; the
+# command layer is `bitspring-native` (crates/app-native), the engine under it. The rlib is for
+# tests/door.rs, which calls the four functions as C# would.
+[lib]
+name = "bitspring_windows"
+crate-type = ["cdylib", "rlib"]
+test = false
+doctest = false
+
+# Everything only on Windows: on any other target this package is an empty library, so that
+# `cargo build --workspace` on a Mac or Linux builds it without complaint.
+[target.'cfg(windows)'.dependencies]
+bitspring-native = { path = "../app-native", default-features = false }
+# For the errors the door makes itself, in the shape every other error has.
+hifi-engine = { path = "../engine" }
+serde_json = "1"
+
+[target.'cfg(windows)'.dev-dependencies]
+tempfile = "3"
+
+# As in bitspring-native: Qobuz and TIDAL, and the updater, on by default; the Microsoft Store
+# build goes without both (`--no-default-features`), as the Tauri one does (`build:msstore`).
+# `updater` is the native app's own (crates/updater, update_on.rs); it updates only when the app
+# starts the core with channel `website`, in a release build.
+[features]
+default = ["streaming", "updater"]
+streaming = ["bitspring-native/streaming"]
+updater = ["bitspring-native/updater"]

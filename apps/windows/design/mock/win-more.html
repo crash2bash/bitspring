@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BitSpring for Windows: playlists, lyrics, quality, ABX, streaming (design mock)</title>
+<!--
+  Stage 7, beside win-player.html, win-library.html, win-settings.html and win-eq.html: the same
+  Mica, title bar, content layer and bar at the foot. The web app's and the Mac app's screens told in
+  Windows 11's language:
+  - Playlists: the library's Playlists section as a list and detail pair (ListView beside the open
+    playlist), the commands in a CommandBar, missing tracks greyed with the web app's hint.
+  - Lyrics: on Now Playing the lyrics take the cover's place (the speech-bubble key, as on the Mac and
+    the iPad); timed lines follow the music and a click plays from a line.
+  - Quality check and ABX: ContentDialogs, as the web app's dialogs. The verdict is an InfoBar.
+  - Streaming: a title-bar section of its own when a service is offered, as in the web app: the
+    service, its sections as a SelectorBar, search, quality, the account; albums in a GridView.
+  Brass stays for bit-perfect and the signal, violet for processing; everything else is neutral.
+  Views: #playlists (default), #lyrics, #quality, #abx, #streaming.
+-->
+<style>
+@font-face { font-family: "Barlow"; font-weight: 400; src: url("../../../apple/design/mock/fonts/barlow-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 500; src: url("../../../apple/design/mock/fonts/barlow-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 600; src: url("../../../apple/design/mock/fonts/barlow-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 500; src: url("../../../apple/design/mock/fonts/barlow-semi-condensed-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 600; src: url("../../../apple/design/mock/fonts/barlow-semi-condensed-latin-600-normal.woff2") format("woff2"); }
+:root {
+  --mica: #151c21; --layer: rgba(255,255,255,.035); --layer-edge: rgba(255,255,255,.075);
+  --card: rgba(255,255,255,.045); --card-edge: rgba(255,255,255,.085); --subtle: rgba(255,255,255,.06);
+  --porcelain: #e8edea; --mist: #b2bfc3; --mist-dim: #7f9197; --brass: #c9a45c; --violet: #8c7ae6; --live: var(--brass);
+  --caution: #fce100;
+  --font: "Barlow", "Segoe UI Variable Text", system-ui, sans-serif;
+  --display: "Barlow Semi Condensed", "Barlow", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font-family: var(--font); color: var(--porcelain); -webkit-font-smoothing: antialiased; }
+svg { display: block; }
+.ico { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.desk { width: 1240px; height: 860px; display: grid; place-items: center;
+  background: radial-gradient(900px 600px at 15% 20%, #1f4f7a, transparent 70%), radial-gradient(800px 700px at 90% 90%, #2c2a5e, transparent 70%), #0f1a2a; }
+.window { position: relative; width: 1120px; height: 740px; overflow: hidden; border-radius: 8px;
+  background: radial-gradient(700px 420px at 10% 0%, rgba(40,82,124,.38), transparent 75%), radial-gradient(700px 500px at 95% 100%, rgba(52,48,104,.30), transparent 75%), var(--mica);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 32px 64px rgba(0,0,0,.55), 0 2px 21px rgba(0,0,0,.3); }
+
+/* title bar */
+.titlebar { position: absolute; left: 0; right: 0; top: 0; height: 48px; display: flex; align-items: center; padding-left: 16px; }
+.appicon { width: 18px; height: 18px; border-radius: 4px; background: linear-gradient(160deg, #e4c27f, #9c7a3a); display: grid; place-items: center; margin-right: 12px; }
+.appicon i { width: 8px; height: 8px; border-radius: 50%; background: #121a20; }
+.wordmark { font-family: var(--display); font-weight: 600; font-size: 16px; letter-spacing: .02em; margin-right: 26px; }
+.tabs { display: flex; gap: 2px; height: 100%; align-items: stretch; }
+.tabs span { position: relative; display: flex; align-items: center; padding: 0 12px; font-size: 14px; font-weight: 500; color: var(--mist); }
+.tabs .on { color: var(--porcelain); }
+.tabs .on::after { content: ""; position: absolute; left: 50%; bottom: 6px; width: 16px; height: 3px; margin-left: -8px; border-radius: 2px; background: var(--porcelain); }
+.spacer { flex: 1; }
+.btn { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px; border-radius: 4px; font-size: 13.5px; font-weight: 500;
+  background: var(--subtle); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07), inset 0 -1px 0 rgba(255,255,255,.03); white-space: nowrap; }
+.btn small { font-size: 13px; font-weight: 400; color: var(--mist); }
+.btn.icon { width: 32px; padding: 0; justify-content: center; background: transparent; box-shadow: none; color: var(--mist); }
+.btn.flat { background: transparent; box-shadow: none; font-weight: 400; }
+.btn.primary { background: rgba(232,237,234,.92); color: #11181c; box-shadow: none; }
+.titlebar .btn { margin-left: 6px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--live); box-shadow: 0 0 8px rgba(201,164,92,.7); flex: none; }
+.dot.v { background: var(--violet); box-shadow: 0 0 8px rgba(140,122,230,.7); }
+.caption { display: flex; margin-left: 10px; align-self: flex-start; }
+.caption span { width: 46px; height: 32px; display: grid; place-items: center; }
+.caption svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1; fill: none; }
+.layer { position: absolute; left: 0; right: 0; top: 48px; bottom: 0; background: var(--layer); border-top-left-radius: 8px; box-shadow: inset 1px 1px 0 var(--layer-edge); }
+.view { position: absolute; inset: 0 0 72px 0; padding: 18px 32px 0 40px; display: none; flex-direction: column; overflow: hidden; }
+.view.full { bottom: 0; }
+.view.shown { display: flex; }
+.chev { width: 12px; height: 12px; }
+
+/* the library's bar */
+.libbar { display: flex; align-items: center; gap: 6px; height: 40px; }
+.libbar .tabs { height: 40px; margin-left: -12px; }
+.libbar .tabs .on::after { bottom: 2px; }
+.search { display: flex; align-items: center; justify-content: space-between; width: 250px; height: 32px; margin-left: 18px; padding: 0 10px 0 12px; border-radius: 4px;
+  font-size: 13.5px; color: var(--mist-dim); background: rgba(255,255,255,.055); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07), inset 0 -1px 0 rgba(255,255,255,.22); }
+.count { margin-left: auto; white-space: nowrap; font-size: 13px; color: var(--mist); }
+
+/* playlists: list and detail */
+.pl { margin-top: 16px; display: grid; grid-template-columns: 290px 1fr; gap: 28px; min-height: 0; flex: 1; }
+.cmd { display: flex; gap: 2px; margin: 0 0 8px -8px; }
+.cmd .btn { background: transparent; box-shadow: none; font-weight: 400; font-size: 13px; padding: 0 9px; }
+.cmd .btn .ico { width: 15px; height: 15px; color: var(--mist); }
+.prow { position: relative; display: grid; grid-template-columns: 40px 1fr auto; gap: 12px; align-items: center; padding: 7px 10px; border-radius: 4px; margin-bottom: 2px; }
+.prow .pic { width: 40px; height: 40px; border-radius: 4px; overflow: hidden; background: rgba(255,255,255,.07); display: grid; place-items: center; color: var(--mist); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+.prow .pic.four { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.prow .pic.four > * { width: 20px; height: 20px; }
+.prow b { display: block; font-size: 14px; font-weight: 500; }
+.prow small { display: block; font-size: 12.5px; color: var(--mist); }
+.prow em { font-style: normal; font-size: 12px; color: var(--mist-dim); }
+.prow.on { background: rgba(255,255,255,.06); }
+.prow.on::before { content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; margin-top: -8px; border-radius: 2px; background: var(--porcelain); }
+.phead { display: flex; gap: 20px; align-items: flex-end; }
+.phead .cover { width: 132px; height: 132px; border-radius: 8px; overflow: hidden; display: grid; grid-template-columns: 1fr 1fr; box-shadow: 0 16px 36px rgba(0,0,0,.4), 0 0 0 1px rgba(255,255,255,.07); flex: none; }
+.phead .cover > * { width: 66px; height: 66px; }
+.phead h1 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 32px; line-height: 1.05; }
+.phead .meta { font-size: 14px; color: var(--mist); margin-top: 4px; }
+.acts { display: flex; gap: 8px; margin-top: 14px; }
+.acts .btn { height: 34px; padding: 0 14px; font-size: 14px; }
+.acts .btn.icon { width: 34px; padding: 0; background: var(--subtle); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); color: var(--porcelain); }
+.heads, .trk { display: grid; grid-template-columns: 26px 1fr 160px 150px 46px 24px; align-items: center; gap: 10px; padding: 0 10px 0 12px; }
+.heads { margin-top: 18px; height: 30px; font-size: 12.5px; color: var(--mist-dim); border-bottom: 1px solid rgba(255,255,255,.07); }
+.trk { position: relative; height: 38px; border-radius: 4px; margin-top: 2px; font-size: 14px; }
+.trk b { font-weight: 400; font-size: 13px; color: var(--mist-dim); text-align: right; font-variant-numeric: tabular-nums; }
+.trk span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trk span:nth-child(n+3) { font-size: 13px; color: var(--mist); }
+.trk span:nth-child(5), .heads span:nth-child(5) { text-align: right; font-variant-numeric: tabular-nums; }
+.trk .ico { justify-self: end; width: 15px; height: 15px; color: var(--mist-dim); }
+.trk.now { background: rgba(255,255,255,.06); }
+.trk.now::before { content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; margin-top: -8px; border-radius: 2px; background: var(--live); }
+.trk.now span:nth-child(2), .trk.now b { color: var(--live); }
+.trk.gone span, .trk.gone b { color: var(--mist-dim) !important; }
+.trk.gone span:nth-child(2) { font-style: italic; }
+.trk.gone .miss { font-size: 12px; font-style: normal; margin-left: 8px; padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,.06); }
+.note { margin-top: 12px; font-size: 13px; color: var(--mist); display: flex; gap: 10px; align-items: flex-start; line-height: 1.4; }
+.note .ico { margin-top: 2px; color: var(--mist-dim); }
+
+/* now playing with lyrics */
+.np { display: grid; grid-template-columns: 400px 1fr; gap: 40px; height: 100%; padding-top: 12px; }
+.lyrics { position: relative; height: 400px; overflow: hidden; border-radius: 8px;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 80%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 80%, transparent 100%); }
+.lyrics p { margin: 0; padding: 8px 0; font-family: var(--display); font-weight: 600; font-size: 20px; line-height: 1.25; color: rgba(232,237,234,.34); }
+.lyrics p.past { color: rgba(232,237,234,.22); }
+.lyrics p.on { color: var(--porcelain); font-size: 22px; }
+.lyrics p.hover { color: rgba(232,237,234,.52); }
+.lyrics p.hover { margin: 0 -10px; padding-left: 10px; padding-right: 10px; border-radius: 6px; background: rgba(255,255,255,.05); }
+.lyrics p.hover::after { content: "▶"; font: 500 10px var(--font); color: var(--porcelain); margin-left: 10px; padding: 4px 6px; border-radius: 4px; background: rgba(255,255,255,.1); vertical-align: middle; white-space: nowrap; }
+.source { margin-top: 8px; font-size: 12.5px; color: var(--mist-dim); }
+.seek { display: flex; align-items: center; gap: 12px; margin-top: 18px; font-size: 13px; color: var(--mist); font-variant-numeric: tabular-nums; }
+.seek .bar { flex: 1; height: 4px; border-radius: 2px; background: rgba(255,255,255,.14); position: relative; }
+.seek .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 31%; border-radius: 2px; background: var(--live); }
+.seek .bar b { position: absolute; left: 31%; top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; background: #45545b; display: grid; place-items: center; }
+.seek .bar b::after { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--live); }
+.transport { display: flex; align-items: center; justify-content: space-between; padding: 18px 26px 0; }
+.transport .t { color: var(--porcelain); }
+.bigplay { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; color: #17130b; background: linear-gradient(180deg, #d6b26b, var(--live)); box-shadow: 0 6px 18px rgba(201,164,92,.35); }
+.bigplay svg { width: 20px; height: 20px; fill: currentColor; }
+.title { display: flex; align-items: flex-start; }
+.title h1 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 36px; line-height: 1.05; }
+.title p { margin: 5px 0 0; font-size: 16px; }
+.title small { display: block; font-size: 14.5px; color: var(--mist); margin-top: 2px; }
+.title .keys { margin-left: auto; display: flex; gap: 6px; }
+.title .keys .btn.icon { color: var(--porcelain); width: 36px; height: 36px; }
+.title .keys .btn.icon.on { background: rgba(255,255,255,.1); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+.signal { margin-top: 18px; border-radius: 8px; padding: 14px 16px; background: var(--card); box-shadow: inset 0 0 0 1px var(--card-edge); }
+.signal .hd { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--live); }
+.signal .hd span { margin-left: auto; font-weight: 400; color: var(--mist); font-size: 13px; }
+.readout { margin-top: 10px; display: flex; align-items: baseline; gap: 18px; padding: 12px 16px; border-radius: 6px; background: rgba(0,0,0,.35); }
+.readout b { font-family: var(--display); font-weight: 600; font-size: 40px; line-height: 1; }
+.readout b small { font-size: 16px; color: var(--mist); font-weight: 500; margin-left: 4px; }
+.readout em { margin-left: auto; font-style: normal; font-size: 13px; color: var(--mist); }
+.qhead { margin-top: 18px; display: flex; align-items: baseline; gap: 10px; }
+.qhead b { font-family: var(--display); font-weight: 600; font-size: 17px; }
+.qhead span { font-size: 13px; color: var(--mist); }
+.qrow { position: relative; display: grid; grid-template-columns: 22px 1fr auto; gap: 12px; align-items: center; height: 36px; padding: 0 12px; border-radius: 4px; font-size: 14px; margin-top: 2px; }
+.qrow b { font-weight: 400; color: var(--mist-dim); font-size: 13px; text-align: right; }
+.qrow span:last-child { color: var(--mist); font-size: 13px; font-variant-numeric: tabular-nums; }
+.qrow.now { background: rgba(255,255,255,.06); color: var(--live); }
+.qrow.now::before { content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; margin-top: -8px; border-radius: 2px; background: var(--live); }
+
+/* album page under the dialogs (as win-library.html) */
+.crumbs { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--mist); height: 32px; }
+.album { margin-top: 14px; display: grid; grid-template-columns: 300px 1fr; gap: 36px; }
+.album .art { width: 300px; height: 300px; border-radius: 8px; overflow: hidden; }
+.album .art svg { width: 100%; height: 100%; }
+.album h1 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 34px; }
+.album p { margin: 4px 0 0; font-size: 16px; }
+
+/* streaming */
+.sbar { display: flex; align-items: center; gap: 8px; height: 40px; }
+.seg { display: grid; grid-auto-flow: column; gap: 2px; padding: 2px; border-radius: 6px; background: rgba(0,0,0,.22); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+.seg span { height: 28px; padding: 0 14px; display: grid; place-items: center; border-radius: 4px; font-size: 13px; color: var(--mist); white-space: nowrap; }
+.seg .on { background: rgba(255,255,255,.12); color: var(--porcelain); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 1px 2px rgba(0,0,0,.3); font-weight: 500; }
+.sbar .tabs { height: 40px; margin-left: 10px; }
+.sbar .tabs .on::after { bottom: 2px; }
+.sbar .search { width: 220px; margin-left: auto; }
+.grid { margin-top: 16px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px 14px; margin-left: -8px; margin-right: -8px; }
+.tile { padding: 8px 8px 10px; border-radius: 8px; }
+.tile.hover { background: rgba(255,255,255,.05); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+.tile .art { position: relative; aspect-ratio: 1; border-radius: 6px; overflow: hidden; box-shadow: 0 8px 22px rgba(0,0,0,.35), 0 0 0 1px rgba(255,255,255,.06); }
+.tile .art svg { width: 100%; height: 100%; }
+.tile .art .over { position: absolute; right: 8px; bottom: 8px; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: #11181c; background: rgba(232,237,234,.92); box-shadow: 0 4px 12px rgba(0,0,0,.4); }
+.tile b { display: block; margin-top: 9px; font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile span { display: block; font-size: 13.5px; color: var(--mist); margin-top: 1px; }
+.tile small { display: flex; gap: 8px; font-size: 12.5px; color: var(--mist-dim); margin-top: 2px; }
+.tile small i { font-style: normal; color: var(--mist); }
+.shead { margin-top: 14px; display: flex; align-items: baseline; gap: 10px; }
+.shead b { font-family: var(--display); font-weight: 600; font-size: 20px; }
+.shead span { font-size: 13px; color: var(--mist); }
+
+/* bar at the foot */
+.mini { position: absolute; left: 0; right: 0; bottom: 0; height: 72px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 24px 0 40px;
+  background: rgba(20,27,32,.72); box-shadow: inset 0 1px 0 rgba(255,255,255,.07); }
+.mini .line { position: absolute; left: 0; right: 0; top: 0; height: 2px; background: rgba(255,255,255,.06); }
+.mini .line i { position: absolute; left: 0; top: 0; bottom: 0; width: 31%; background: var(--live); }
+.now-on { display: flex; align-items: center; gap: 12px; }
+.now-on .art { width: 44px; height: 44px; border-radius: 4px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,.08); }
+.now-on .art svg { width: 100%; height: 100%; }
+.now-on b { display: block; font-size: 14px; font-weight: 600; }
+.now-on span { display: block; font-size: 13px; color: var(--mist); }
+.mkeys { display: flex; align-items: center; gap: 10px; }
+.t { width: 36px; height: 36px; border-radius: 4px; display: grid; place-items: center; color: var(--porcelain); }
+.play { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #17130b; background: linear-gradient(180deg, #d6b26b, var(--live)); }
+.play svg { width: 16px; height: 16px; fill: currentColor; }
+.right { display: flex; align-items: center; justify-content: flex-end; gap: 14px; }
+.tag { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--live); }
+
+/* dialogs */
+.smoke { position: absolute; inset: 0; background: rgba(0,0,0,.45); display: none; place-items: center; }
+.smoke.shown { display: grid; }
+.dialog { width: 600px; border-radius: 8px; background: #20282e; box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 32px 64px rgba(0,0,0,.55); overflow: hidden; }
+.dialog .body { padding: 22px 24px 18px; }
+.dialog h2 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 21px; }
+.dialog .sub { margin-top: 3px; font-size: 13.5px; color: var(--mist); }
+.footer { display: flex; justify-content: flex-end; gap: 8px; padding: 16px 24px; background: rgba(0,0,0,.18); box-shadow: inset 0 1px 0 rgba(255,255,255,.05); }
+.footer .btn { min-width: 120px; justify-content: center; }
+.infobar { margin-top: 14px; display: grid; grid-template-columns: 20px 1fr; gap: 12px; padding: 12px 14px; border-radius: 6px; background: #433519; box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); font-size: 13.5px; line-height: 1.4; }
+.infobar .sev { width: 18px; height: 18px; border-radius: 50%; background: var(--caution); color: #1b1a12; display: grid; place-items: center; font-weight: 700; font-size: 12px; margin-top: 1px; }
+.infobar b { display: block; font-weight: 600; }
+.infobar span { color: #e7e1cf; }
+.chart { margin-top: 14px; border-radius: 6px; background: rgba(0,0,0,.32); box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
+.chart text { font: 11px var(--font); fill: var(--mist-dim); }
+.stats { margin-top: 14px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 16px; }
+.stats div { font-size: 12.5px; color: var(--mist); }
+.stats b { display: block; font-size: 14.5px; color: var(--porcelain); font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.fine { margin-top: 14px; font-size: 12.5px; color: var(--mist-dim); }
+
+/* ABX */
+.pair { margin-top: 14px; display: grid; grid-template-columns: 22px 1fr; gap: 6px 10px; font-size: 13.5px; color: var(--mist); }
+.pair b { font-family: var(--display); font-size: 17px; color: var(--porcelain); }
+.pair i { font-style: normal; display: flex; align-items: center; gap: 8px; }
+.listen { margin-top: 18px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.lbtn { height: 86px; border-radius: 8px; display: grid; place-items: center; align-content: center; gap: 4px; background: var(--subtle); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08), inset 0 -1px 0 rgba(255,255,255,.03); }
+.lbtn b { font-family: var(--display); font-weight: 600; font-size: 32px; line-height: 1; }
+.lbtn small { font-size: 12.5px; color: var(--mist); }
+.lbtn.on { background: rgba(232,237,234,.92); color: #11181c; }
+.lbtn.on small { color: #3a464b; }
+.answer { margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.answer .btn { height: 40px; justify-content: center; font-size: 14.5px; }
+.trials { margin-top: 18px; display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--mist); }
+.trials .pips { display: flex; gap: 5px; }
+.trials .pips i { width: 10px; height: 10px; border-radius: 50%; background: rgba(255,255,255,.12); }
+.trials .pips i.done { background: var(--mist); }
+.trials .pips i.cur { background: transparent; box-shadow: inset 0 0 0 2px var(--porcelain); }
+.how { margin-top: 12px; font-size: 13px; color: var(--mist); line-height: 1.45; }
+.notes { margin: 10px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--mist-dim); line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="desk"><div class="window">
+  <div class="titlebar">
+    <div class="appicon"><i></i></div><div class="wordmark">BitSpring</div>
+    <nav class="tabs" id="nav"><span data-v="lyrics">Now Playing</span><span data-v="playlists quality abx">Library</span><span data-v="streaming">Streaming</span><span>Equalizer</span></nav>
+    <div class="spacer"></div>
+    <div class="btn" id="enh">Enhancers <small>off</small><svg class="ico chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div>
+    <div class="btn"><i class="dot"></i>FiiO Q7 <small>192 kHz</small><svg class="ico chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div>
+    <div class="btn icon" style="color:var(--porcelain)"><svg class="ico" viewBox="0 0 20 20"><path d="M10 2.8l1.3 1.6 2-.5.5 2 1.9.8-.6 2 1.2 1.6-1.6 1.2.2 2-2 .3-.9 1.9-1.9-.8-1.9.8-.9-1.9-2-.3.2-2-1.6-1.2 1.2-1.6-.6-2 1.9-.8.5-2 2 .5z"/><circle cx="10" cy="10" r="2.6"/></svg></div>
+    <div class="caption"><span><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></span><span><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1.5"/></svg></span><span><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></span></div>
+  </div>
+
+  <div class="layer">
+
+    <!-- ===== Playlists ===== -->
+    <section class="view" id="playlists">
+      <div class="libbar">
+        <nav class="tabs"><span>Albums</span><span>Artists</span><span>Tracks</span><span>Genres</span><span>Folders</span><span class="on">Playlists</span></nav>
+        <div class="search">Search<svg class="ico" style="width:14px;height:14px" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg></div>
+        <div class="count">4 playlists</div>
+      </div>
+      <div class="pl">
+        <div>
+          <div class="cmd">
+            <span class="btn"><svg class="ico" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>New</span>
+            <span class="btn"><svg class="ico" viewBox="0 0 20 20"><path d="M10 3l1.4 4.1L15.5 8.5l-4.1 1.4L10 14l-1.4-4.1L4.5 8.5l4.1-1.4zM15.5 13.5l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z"/></svg>Smart</span>
+            <span class="btn"><svg class="ico" viewBox="0 0 20 20"><path d="M10 3.5V13M6.5 9.5L10 13l3.5-3.5M4 12v3.5h12V12"/></svg>Import…</span>
+            <span class="btn"><svg class="ico" viewBox="0 0 20 20"><rect x="5" y="4" width="10" height="13" rx="1.5"/><path d="M8 4V3h4v1M7.5 8.5h5M7.5 11.5h5M7.5 14.5h3"/></svg>Paste</span>
+          </div>
+          <div class="prow on"><div class="pic four" data-four="winter harbour tide glass"></div><div><b>Silent evening</b><small>6 tracks, 31 min</small></div><em></em></div>
+          <div class="prow"><div class="pic"><svg class="ico" style="width:18px;height:18px" viewBox="0 0 20 20"><path d="M10 3l1.4 4.1L15.5 8.5l-4.1 1.4L10 14l-1.4-4.1L4.5 8.5l4.1-1.4zM15.5 13.5l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z"/></svg></div><div><b>Jazz, newest first</b><small>Smart, 12 tracks, 58 min</small></div><em></em></div>
+          <div class="prow"><div class="pic four" data-four="rain signal hours moons"></div><div><b>Road trip</b><small>24 tracks, 1 h 32 min</small></div><em>2 unavailable</em></div>
+          <div class="prow"><div class="pic four" data-four="surround glass winter tide"></div><div><b>Chamber picks</b><small>From TIDAL, 9 tracks</small></div><em></em></div>
+        </div>
+        <div style="min-width:0">
+          <div class="phead">
+            <div class="cover" data-four="winter harbour tide glass"></div>
+            <div>
+              <h1>Silent evening</h1>
+              <div class="meta">6 tracks, 31 min, 1 not found</div>
+              <div class="acts">
+                <span class="btn primary"><svg class="ico" style="width:13px;height:13px" viewBox="0 0 16 16"><path d="M4.5 3v10l8-5z" fill="currentColor" stroke="none"/></svg>Play</span>
+                <span class="btn"><svg class="ico" viewBox="0 0 20 20"><path d="M2.5 6h2.6c1.3 0 2.5.7 3.2 1.8l3.4 4.4c.7 1.1 1.9 1.8 3.2 1.8h2.6M2.5 14h2.6c1.3 0 2.5-.7 3.2-1.8M11.7 7.8c.7-1.1 1.9-1.8 3.2-1.8h2.6M15.3 3.8L17.5 6l-2.2 2.2M15.3 11.8l2.2 2.2-2.2 2.2"/></svg>Shuffle</span>
+                <span class="btn">Export<svg class="ico chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></span>
+                <span class="btn icon" title="Rename"><svg class="ico" viewBox="0 0 20 20"><path d="M13.5 3.5l3 3L7 16H4v-3z"/></svg></span>
+                <span class="btn icon" title="More"><svg class="ico" viewBox="0 0 20 20"><circle cx="5" cy="10" r=".9" fill="currentColor"/><circle cx="10" cy="10" r=".9" fill="currentColor"/><circle cx="15" cy="10" r=".9" fill="currentColor"/></svg></span>
+              </div>
+            </div>
+          </div>
+          <div class="heads"><span>#</span><span>Title</span><span>Artist</span><span>Album</span><span>Time</span><span></span></div>
+          <div class="trk now"><b>1</b><span>I. Allegro</span><span>Halvorsen Quartet</span><span>Strings in Winter</span><span>4:11</span><svg class="ico" viewBox="0 0 20 20"><path d="M10 16.5S3.2 12.6 3.2 7.9a3.5 3.5 0 016.8-1.3 3.5 3.5 0 016.8 1.3c0 4.7-6.8 8.6-6.8 8.6z"/></svg></div>
+          <div class="trk"><b>2</b><span>Harbour Lights</span><span>Nordlys Ensemble</span><span>Quiet Harbour</span><span>5:36</span><span></span></div>
+          <div class="trk"><b>3</b><span>Ebb</span><span>Ada Marlow</span><span>Low Tide</span><span>4:02</span><span></span></div>
+          <div class="trk gone"><b>4</b><span>Nocturne in Blue<i class="miss">not found</i></span><span>Clara Voss</span><span>Night Pieces</span><span>6:14</span><span></span></div>
+          <div class="trk"><b>5</b><span>Glass Garden</span><span>Clara Voss</span><span>Glasshouse</span><span>5:20</span><span></span></div>
+          <div class="trk"><b>6</b><span>II. Adagio</span><span>Halvorsen Quartet</span><span>Strings in Winter</span><span>7:18</span><span></span></div>
+          <div class="note"><svg class="ico" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 9v5M10 6.5v.1"/></svg><span>Not found (1). They stay in the playlist, greyed out, and turn up by themselves once the album is in the library.</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Now Playing with lyrics ===== -->
+    <section class="view full" id="lyrics">
+      <div class="np">
+        <div>
+          <div class="lyrics">
+            <p class="past">Four of us waiting for the first note to form</p>
+            <p class="past">The cello begins where the evening was still</p>
+            <p class="past">And the violins answer from over the hill</p>
+            <p class="on">Count to the downbeat, breathe in and begin</p>
+            <p>Every bow lifted, the room pulling in</p>
+            <p class="hover">Strings in the winter, the long way home</p>
+            <p>Hold it, the fermata, a breath in the air</p>
+            <p>Then all of us falling, and nobody there</p>
+            <p>Snow on the window, the kettle gone cold</p>
+          </div>
+          <div class="source">From the .lrc file</div>
+          <div class="seek"><span>1:17</span><div class="bar"><i></i><b></b></div><span>4:11</span></div>
+          <div class="transport">
+            <span class="t"><svg class="ico" style="width:18px;height:18px" viewBox="0 0 20 20"><path d="M2.5 6h2.6c1.3 0 2.5.7 3.2 1.8l3.4 4.4c.7 1.1 1.9 1.8 3.2 1.8h2.6M2.5 14h2.6c1.3 0 2.5-.7 3.2-1.8M11.7 7.8c.7-1.1 1.9-1.8 3.2-1.8h2.6M15.3 3.8L17.5 6l-2.2 2.2M15.3 11.8l2.2 2.2-2.2 2.2"/></svg></span>
+            <span class="t"><svg class="ico" style="width:18px;height:18px" viewBox="0 0 20 20"><path d="M15.5 4.5v11L7 10z" fill="currentColor"/><path d="M5 4.5v11"/></svg></span>
+            <span class="bigplay"><svg viewBox="0 0 20 20"><rect x="4.5" y="3.5" width="3.6" height="13" rx="1"/><rect x="11.9" y="3.5" width="3.6" height="13" rx="1"/></svg></span>
+            <span class="t"><svg class="ico" style="width:18px;height:18px" viewBox="0 0 20 20"><path d="M4.5 4.5v11L13 10z" fill="currentColor"/><path d="M15 4.5v11"/></svg></span>
+            <span class="t" style="color:var(--live)"><svg class="ico" style="width:18px;height:18px" viewBox="0 0 20 20"><path d="M4 9V7.5A2.5 2.5 0 016.5 5H16M13.5 2.5L16 5l-2.5 2.5M16 11v1.5a2.5 2.5 0 01-2.5 2.5H4M6.5 17.5L4 15l2.5-2.5"/></svg></span>
+          </div>
+        </div>
+        <div style="padding-top:6px;padding-right:8px">
+          <div class="title">
+            <div><h1>I. Allegro</h1><p>Halvorsen Quartet</p><small>Strings in Winter, 2021</small></div>
+            <div class="keys">
+              <span class="btn icon on" title="Hide lyrics"><svg class="ico" style="width:18px;height:18px" viewBox="0 0 20 20"><path d="M3.5 4.5h13v9h-7l-3.5 3v-3H3.5z"/><path d="M6.5 8h7M6.5 10.5h4.5"/></svg></span>
+              <span class="btn icon"><svg class="ico" style="width:18px;height:18px" viewBox="0 0 20 20"><path d="M10 16.5S3.2 12.6 3.2 7.9a3.5 3.5 0 016.8-1.3 3.5 3.5 0 016.8 1.3c0 4.7-6.8 8.6-6.8 8.6z"/></svg></span>
+              <span class="btn icon"><svg class="ico" style="width:18px;height:18px" viewBox="0 0 20 20"><circle cx="5" cy="10" r=".9" fill="currentColor"/><circle cx="10" cy="10" r=".9" fill="currentColor"/><circle cx="15" cy="10" r=".9" fill="currentColor"/></svg></span>
+            </div>
+          </div>
+          <div class="signal">
+            <div class="hd"><i class="dot"></i>Bit-perfect<span>FiiO Q7, WASAPI exclusive</span></div>
+            <div class="readout"><b>192<small>kHz</small></b><b>32<small>bit</small></b><em>File: 192 kHz, 24-bit, FLAC</em></div>
+          </div>
+          <div class="qhead"><b>Queue</b><span>5 tracks, 27 min</span></div>
+          <div class="qrow now"><b style="color:var(--live)">1</b><span>I. Allegro</span><span>4:11</span></div>
+          <div class="qrow"><b>2</b><span>II. Adagio</span><span>7:18</span></div>
+          <div class="qrow"><b>3</b><span>III. Scherzo</span><span>5:02</span></div>
+          <div class="qrow"><b>4</b><span>IV. Finale</span><span>6:40</span></div>
+          <div class="qrow"><b>5</b><span>Encore: Vinterlys</span><span>3:26</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Album page, under the quality and ABX dialogs ===== -->
+    <section class="view" id="album">
+      <div class="crumbs"><span>Albums</span><span>›</span><b style="color:var(--porcelain);font-weight:500">Surround Sessions</b></div>
+      <div class="album">
+        <div class="art" data-cover="surround"></div>
+        <div><h1>Surround Sessions</h1><p>Halvorsen Quartet</p></div>
+      </div>
+    </section>
+
+    <!-- ===== Streaming ===== -->
+    <section class="view" id="streaming">
+      <div class="sbar">
+        <div class="seg"><span class="on">Qobuz</span><span>TIDAL</span></div>
+        <nav class="tabs"><span>Search</span><span class="on">Favourite albums</span><span>Playlists</span></nav>
+        <div class="search">Search Qobuz<svg class="ico" style="width:14px;height:14px" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg></div>
+        <span class="btn">up to 24/192<svg class="ico chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></span>
+        <span class="btn"><svg class="ico" viewBox="0 0 20 20"><circle cx="10" cy="7" r="3"/><path d="M4 16.5c.8-3 3.2-4.5 6-4.5s5.2 1.5 6 4.5"/></svg><small>signed in</small><svg class="ico chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></span>
+      </div>
+      <div class="shead"><b>Favourite albums</b><span>10 albums on Qobuz</span></div>
+      <div class="grid" id="sgrid"></div>
+    </section>
+
+    <!-- ===== the bar at the foot ===== -->
+    <div class="mini" id="mini">
+      <div class="line"><i></i></div>
+      <div class="now-on"><div class="art" data-cover="winter"></div><div><b>I. Allegro</b><span>Halvorsen Quartet</span></div></div>
+      <div class="mkeys">
+        <span class="t"><svg class="ico" viewBox="0 0 20 20"><path d="M15.5 4.5v11L7 10z" fill="currentColor"/><path d="M5 4.5v11"/></svg></span>
+        <span class="play"><svg viewBox="0 0 20 20"><rect x="4.5" y="3.5" width="3.6" height="13" rx="1"/><rect x="11.9" y="3.5" width="3.6" height="13" rx="1"/></svg></span>
+        <span class="t"><svg class="ico" viewBox="0 0 20 20"><path d="M4.5 4.5v11L13 10z" fill="currentColor"/><path d="M15 4.5v11"/></svg></span>
+      </div>
+      <div class="right"><div class="tag"><i class="dot"></i>Bit-perfect, 192 kHz</div>
+        <span class="t" style="color:var(--mist)"><svg class="ico" viewBox="0 0 20 20"><path d="M3.5 5.5h9M3.5 10h9M3.5 14.5h5.5M15.5 8.5v6.2a1.7 1.7 0 11-1.2-1.6"/></svg></span></div>
+    </div>
+
+    <!-- ===== Quality check ===== -->
+    <div class="smoke" id="quality">
+      <div class="dialog" style="width:620px">
+        <div class="body">
+          <h2>Quality check</h2>
+          <div class="sub">II. Adagio, FLAC 24/96</div>
+          <div class="infobar"><span class="sev">!</span><div><b>Upsampled</b><span>Nothing above 22.2 kHz: this 96 kHz file was made from a CD-quality one (44.1 or 48 kHz). It sounds the same as that file and only takes more space.</span></div></div>
+          <svg class="chart" id="spectrum" viewBox="0 0 572 190" width="100%"></svg>
+          <div class="stats">
+            <div>Frequency range<b>up to 22.2 kHz</b></div>
+            <div>Bits in use<b>24 of 24</b></div>
+            <div>Peak level<b>−10.9 dBFS</b></div>
+            <div>Clipping<b>none</b></div>
+            <div>Dynamic range<b>DR 8</b></div>
+            <div>Loudness<b>−15.7 LUFS</b></div>
+            <div>Loudness range<b>4.1 LU</b></div>
+          </div>
+          <div class="fine">Checked on this device, from the sound itself. A verdict is a strong hint, not proof.</div>
+        </div>
+        <div class="footer"><span class="btn">Close</span></div>
+      </div>
+    </div>
+
+    <!-- ===== ABX ===== -->
+    <div class="smoke" id="abx">
+      <div class="dialog" style="width:600px">
+        <div class="body">
+          <h2>Blind test (ABX)</h2>
+          <div class="sub">I. Allegro</div>
+          <div class="pair">
+            <b>A</b><i>the file as it is</i>
+            <b>B</b><i><span class="dot v"></span>the same file with the processing that is switched on</i>
+          </div>
+          <div class="listen">
+            <div class="lbtn"><b>A</b><small>Listen to A</small></div>
+            <div class="lbtn"><b>B</b><small>Listen to B</small></div>
+            <div class="lbtn on"><b>X</b><small>Playing</small></div>
+          </div>
+          <div class="answer"><span class="btn">X is A</span><span class="btn">X is B</span></div>
+          <div class="trials"><span>Trial 5 of 16</span><div class="pips"><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i><i class="cur"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+          <div class="how">X is A or B, and the player doesn't say which. Switch between the three as often as you like, then say what X is. Guessing gets about half right.</div>
+          <ul class="notes">
+            <li>B is the file through the equalizer that is switched on. Upsampling is left out.</li>
+            <li>B was brought to the loudness of A. A plays exactly as it is in the file.</li>
+            <li>Every switch fades for a few milliseconds, the same way whether or not the sound changes.</li>
+          </ul>
+        </div>
+        <div class="footer"><span class="btn">Close</span></div>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<script>
+const covers = {
+  moons: '<svg viewBox="0 0 200 200"><rect width="200" height="200" fill="#7d6a2c"/><rect width="200" height="120" fill="#8b7631"/><circle cx="104" cy="92" r="34" fill="#f1e7c4"/><circle cx="118" cy="84" r="31" fill="#8b7631"/><path d="M0 142c40-16 70 10 110 0s60-14 90-4v62H0z" fill="#a08a3c"/><path d="M0 164c50-12 80 8 120 2s50-10 80-6v40H0z" fill="#6c5b25"/></svg>',
+  signal: '<svg viewBox="0 0 200 200"><rect width="200" height="200" fill="#0f1730"/><g fill="none" stroke-width="2.4" stroke-linecap="round"><path d="M0 100c25-40 40 40 66 0s40 40 66 0 40 40 68 0" stroke="#ff5fa2"/><path d="M0 100c22-28 44 28 66 0s44 28 66 0 44 28 68 0" stroke="#3fd6c6"/><path d="M0 100c28-52 38 52 66 0s38 52 66 0 38 52 68 0" stroke="#f3c64a"/></g></svg>',
+  winter: '<svg viewBox="0 0 372 372"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#141c44"/><stop offset=".62" stop-color="#31509e"/><stop offset="1" stop-color="#7fa0dc"/></linearGradient><radialGradient id="glow" cx=".5" cy=".64" r=".42"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".25" stop-color="#cfe0ff" stop-opacity=".55"/><stop offset="1" stop-color="#7fa0dc" stop-opacity="0"/></radialGradient></defs><rect width="372" height="372" fill="url(#sky)"/><rect width="372" height="372" fill="url(#glow)"/><g stroke="#e9f0ff" stroke-opacity=".8" stroke-width="1.6"><path d="M118 0v372M160 0v372M212 0v372M254 0v372"/></g></svg>',
+  surround: '<svg viewBox="0 0 200 200"><rect width="200" height="200" fill="#3a2f7c"/><g fill="none" stroke="#b9a9ff" stroke-opacity=".55"><circle cx="100" cy="100" r="16"/><circle cx="100" cy="100" r="32"/><circle cx="100" cy="100" r="50"/><circle cx="46" cy="52" r="14"/><circle cx="46" cy="52" r="26"/><circle cx="156" cy="52" r="14"/><circle cx="156" cy="52" r="26"/><circle cx="46" cy="150" r="14"/><circle cx="46" cy="150" r="26"/><circle cx="156" cy="150" r="14"/><circle cx="156" cy="150" r="26"/></g><circle cx="100" cy="100" r="5" fill="#f3c64a"/></svg>',
+  harbour: '<svg viewBox="0 0 200 200"><defs><linearGradient id="s2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d3f4f"/><stop offset=".55" stop-color="#e58a4e"/><stop offset=".56" stop-color="#17404a"/><stop offset="1" stop-color="#0e2a33"/></linearGradient></defs><rect width="200" height="200" fill="url(#s2)"/><circle cx="100" cy="104" r="42" fill="#f7c27a"/><rect y="111" width="200" height="89" fill="#143944"/><g stroke="#f7c27a" stroke-width="3" stroke-linecap="round"><path d="M64 122h72M70 134h60M76 146h48M82 158h36M88 170h24"/></g></svg>',
+  rain: '<svg viewBox="0 0 200 200"><rect width="200" height="200" fill="#2a1b1b"/><g opacity=".8"><circle cx="50" cy="120" r="22" fill="#d2584a"/><circle cx="96" cy="140" r="26" fill="#c9503f"/><circle cx="150" cy="118" r="18" fill="#3fa39a"/><circle cx="128" cy="76" r="14" fill="#d98a4a"/><circle cx="70" cy="70" r="12" fill="#3fa39a"/></g><rect y="168" width="200" height="32" fill="#1c1212"/></svg>',
+  glass: '<svg viewBox="0 0 200 200"><rect width="200" height="200" fill="#1e3a36"/><g fill="#5fd0b0" fill-opacity=".8"><rect x="24" y="24" width="44" height="44" rx="6"/><rect x="78" y="24" width="44" height="98" rx="6" fill="#e8edea" fill-opacity=".85"/><rect x="132" y="24" width="44" height="44" rx="6" fill="#f3c64a"/><rect x="24" y="78" width="44" height="98" rx="6" fill="#2f7f6d"/><rect x="132" y="78" width="44" height="98" rx="6"/><rect x="78" y="132" width="44" height="44" rx="6" fill="#f3c64a" fill-opacity=".6"/></g></svg>',
+  tide: '<svg viewBox="0 0 200 200"><rect width="200" height="200" fill="#c9b79a"/><path d="M0 90c60-30 120 20 200-10v120H0z" fill="#b29a78"/><path d="M0 130c70-26 130 18 200-6v76H0z" fill="#8f7658"/><path d="M0 164c60-14 140 10 200-4v40H0z" fill="#6b563f"/><circle cx="150" cy="48" r="14" fill="#f6efe0"/></svg>',
+  hours: '<svg viewBox="0 0 200 200"><rect width="200" height="200" fill="#11131f"/><g fill="#e8edea"><rect x="30" y="120" width="18" height="80"/><rect x="54" y="96" width="22" height="104"/><rect x="82" y="134" width="16" height="66"/><rect x="104" y="80" width="26" height="120"/><rect x="136" y="110" width="18" height="90"/><rect x="160" y="140" width="14" height="60"/></g><g fill="#f3c64a"><rect x="60" y="106" width="4" height="6"/><rect x="110" y="92" width="4" height="6"/></g></svg>',
+};
+let drawn = 0;
+const cover = c => { const n = ++drawn; return covers[c].replace(/id="(\w+)"/g, `id="$1-${n}"`).replace(/url\(#(\w+)\)/g, `url(#$1-${n})`); };
+document.querySelectorAll("[data-cover]").forEach(e => e.innerHTML = cover(e.dataset.cover));
+document.querySelectorAll("[data-four]").forEach(e => e.innerHTML = e.dataset.four.split(" ").map(cover).join(""));
+
+const stream = [["glass", "Northern Light", "Clara Voss", "24/96"], ["surround", "Quartets, Vol. 2", "Halvorsen Quartet", "24/192", "hover"], ["harbour", "Coastline", "Nordlys Ensemble", "24/48"],
+  ["hours", "Late Set", "Echo Field", "16/44.1"], ["tide", "Driftwood", "Ada Marlow", "24/96"], ["rain", "Neon Weather", "Fennel", "16/44.1"], ["moons", "Lantern Songs", "Ada Marlow", "24/48"],
+  ["winter", "First Snow", "Halvorsen Quartet", "24/192"], ["signal", "Carrier", "Echo Field", "24/48"], ["glass", "Prism", "Clara Voss", "24/96"]];
+const over = '<span class="over"><svg class="ico" viewBox="0 0 16 16"><path d="M4.5 3v10l8-5z" fill="currentColor" stroke="none"/></svg></span>';
+document.getElementById("sgrid").innerHTML = stream.map(([c, t, a, f, s]) => `<div class="tile ${s || ""}"><div class="art">${cover(c)}${s ? over : ""}</div><b>${t}</b><span>${a}</span><small>Qobuz<i>${f}</i></small></div>`).join("");
+
+// the average spectrum of an upsampled 96 kHz file: the music up to 22.2 kHz, then nothing but the floor
+(() => {
+  const W = 572, H = 190, L = 42, R = 14, T = 12, B = 26, top = -50, bot = -170, nyq = 48;
+  const x = k => L + k / nyq * (W - L - R), y = d => T + (top - d) / (top - bot) * (H - T - B);
+  let s = "";
+  for (const d of [-50, -80, -110, -140, -170]) s += `<line x1="${L}" x2="${W - R}" y1="${y(d)}" y2="${y(d)}" stroke="rgba(255,255,255,.06)"/><text x="${L - 8}" y="${y(d) + 4}" text-anchor="end">${d < 0 ? "−" + -d : d}</text>`;
+  for (const k of [0, 10, 20, 30, 40]) s += `<text x="${x(k)}" y="${H - 8}" text-anchor="middle">${k}</text>`;
+  s += `<text x="${W - R}" y="${H - 8}" text-anchor="end">kHz</text>`;
+  const pts = [];
+  for (let i = 0; i <= 300; i++) {
+    const k = i / 300 * nyq;
+    let d = k < 22.2 ? -56 - k * 0.55 + Math.sin(k * 3.1) * 1.2 : k < 23 ? -68 - (k - 22.2) / .8 * 82 : -158 - Math.min(10, (k - 23) * 2) + Math.sin(k * 9) * 0.8;
+    pts.push([x(k), y(Math.max(bot, d))]);
+  }
+  const line = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+  s += `<defs><linearGradient id="sp" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8edea" stop-opacity=".30"/><stop offset="1" stop-color="#e8edea" stop-opacity=".03"/></linearGradient></defs>`;
+  s += `<path d="${line} L ${x(nyq)} ${y(bot)} L ${x(0)} ${y(bot)} Z" fill="url(#sp)"/><path d="${line}" fill="none" stroke="#e8edea" stroke-width="1.6"/>`;
+  s += `<line x1="${x(22.05)}" x2="${x(22.05)}" y1="${T}" y2="${H - B}" stroke="rgba(255,255,255,.35)"/><text x="${x(22.05) + 6}" y="${T + 12}" style="fill:#b2bfc3">CD limit</text>`;
+  s += `<line x1="${x(22.2)}" x2="${x(22.2)}" y1="${y(-75)}" y2="${H - B}" stroke="#fce100" stroke-dasharray="3 3"/><text x="${x(22.2) + 12}" y="${y(-140)}" style="fill:#fce100">22.2 kHz</text>`;
+  document.getElementById("spectrum").innerHTML = s;
+})();
+
+const v = (location.hash || "#playlists").slice(1);
+const base = v === "quality" || v === "abx" ? "album" : v;
+document.getElementById(base).classList.add("shown");
+if (v === "quality" || v === "abx") document.getElementById(v).classList.add("shown");
+if (v === "lyrics") document.getElementById("mini").style.display = "none";
+if (v === "abx") {
+  document.getElementById("enh").innerHTML = 'Enhancers <small>equalizer</small><svg class="ico chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg>';
+  document.documentElement.style.setProperty("--live", "#8c7ae6");
+  document.querySelector(".tag").innerHTML = '<i class="dot"></i>Processing, 192 kHz';
+}
+document.querySelectorAll("#nav span").forEach(s => { if ((s.dataset.v || "").split(" ").includes(v)) s.classList.add("on"); });
+</script>
+</body>
+</html>

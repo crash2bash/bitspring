@@ -6,7 +6,7 @@ command layer uses. It lets the same source files build twice:
 | Package | Sources | `tauri` is | For |
 |---|---|---|---|
 | `hifi-desktop` (`apps/desktop/src-tauri`) | `apps/desktop/src-tauri/src` | Tauri itself | Windows, Linux (and for now Mac, iPhone, Android) with the Svelte UI in a web view |
-| `bitspring-native` (`crates/app-native`) | the same files | this crate, renamed `tauri` in its `Cargo.toml` | native UIs: Jetpack Compose on Android, later SwiftUI |
+| `bitspring-native` (`crates/app-native`) | the same files | this crate, renamed `tauri` in its `Cargo.toml` | native UIs: Jetpack Compose on Android, SwiftUI on Mac and iPhone (`crates/apple`), WinUI 3 on Windows (`crates/windows`) |
 
 ## Why imitate Tauri
 
@@ -75,8 +75,9 @@ is about the window or the web view; add it here if the command layer itself nee
 3. A command only a native UI needs goes in `native.rs`, and on the list of `native_commands!`
    there.
 
-Check both builds: `cargo build -p hifi-desktop`, `cargo test -p bitspring-native`, and for the
-phone `cargo check -p bitspring-native --target aarch64-linux-android`.
+Check both builds: `cargo build -p hifi-desktop`, `cargo test -p bitspring-native`, for the
+phone `cargo check -p bitspring-native --target aarch64-linux-android`, and on Windows
+`cargo test -p bitspring-windows` (the C door the WinUI 3 app loads).
 
 To see what a command answers, without any UI:
 

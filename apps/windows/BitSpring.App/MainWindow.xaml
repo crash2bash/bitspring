@@ -1,0 +1,387 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The window (design/mock/win-player.html): our own title bar on Mica (the app's mark, the three
+  sections as a SelectorBar, the Enhancers and output keys, settings, then the system's caption
+  buttons), and under it Windows 11's content layer (the lighter sheet with its rounded, lit
+  top-left corner) holding the sections' pages in a Frame.
+-->
+<Window
+    x:Class="BitSpring.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:BitSpring.App.Controls"
+    xmlns:local="using:BitSpring.App"
+    xmlns:model="using:BitSpring.Model"
+    xmlns:visuals="using:Microsoft.UI.Xaml.Controls.AnimatedVisuals">
+
+    <Grid
+        x:Name="Root"
+        AllowDrop="True"
+        Background="Transparent"
+        DragOver="OnDragOver"
+        Drop="OnDrop"
+        FlowDirection="{x:Bind local:Ui.FlowOf(Store.Strings), Mode=OneWay}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TitleBar
+            x:Name="AppTitleBar"
+            Height="48"
+            IsBackButtonVisible="False"
+            IsPaneToggleButtonVisible="False">
+            <TitleBar.LeftHeader>
+                <StackPanel Margin="12,0,8,0" Orientation="Horizontal" Spacing="10">
+                    <Image
+                        Width="18"
+                        Height="18"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AccessibilityView="Raw"
+                        Source="ms-appx:///Assets/BitSpring-64.png" />
+                    <!-- The brand's name: the one word not translated. (The last to give way to the sections, the sign stays: TitleFit.) -->
+                    <TextBlock
+                        x:Name="Wordmark"
+                        VerticalAlignment="Center"
+                        Style="{StaticResource WordmarkText}"
+                        Text="BitSpring"
+                        Visibility="{x:Bind local:Ui.Unless(Fit.Bare), Mode=OneWay}" />
+                </StackPanel>
+            </TitleBar.LeftHeader>
+
+            <SelectorBar
+                x:Name="Sections"
+                Height="48"
+                AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'nav.screens'), Mode=OneWay}"
+                SelectionChanged="OnSectionChanged">
+                <!--
+                  Told the brand's colours by the control's own keys (lightweight styling): mist
+                  until chosen, the pill in the state's colour. (Set here: the same keys in the
+                  app's resources don't reach the items' template.)
+                -->
+                <SelectorBar.Resources>
+                    <StaticResource x:Key="SelectorBarItemPillFill" ResourceKey="LiveBrush" />
+                    <StaticResource x:Key="SelectorBarItemForeground" ResourceKey="MistBrush" />
+                    <StaticResource x:Key="SelectorBarItemForegroundSelected" ResourceKey="PorcelainBrush" />
+                    <StaticResource x:Key="SelectorBarItemForegroundPointerOver" ResourceKey="PorcelainBrush" />
+                    <StaticResource x:Key="SelectorBarItemForegroundPressed" ResourceKey="MistBrush" />
+                </SelectorBar.Resources>
+                <SelectorBarItem
+                    x:Name="PlayerSection"
+                    Style="{StaticResource SectionItemStyle}"
+                    Text="{x:Bind local:Ui.T(Store.Strings, 'nav.player'), Mode=OneWay}" />
+                <SelectorBarItem
+                    x:Name="LibrarySection"
+                    Style="{StaticResource SectionItemStyle}"
+                    Text="{x:Bind local:Ui.T(Store.Strings, 'nav.library'), Mode=OneWay}" />
+                <!-- Qobuz and TIDAL: only where this build has them. -->
+                <SelectorBarItem
+                    x:Name="StreamingSection"
+                    Style="{StaticResource SectionItemStyle}"
+                    Text="{x:Bind local:Ui.T(Store.Strings, 'nav.streaming'), Mode=OneWay}"
+                    Visibility="{x:Bind Streaming.Available, Mode=OneWay}" />
+                <SelectorBarItem
+                    x:Name="EqualizerSection"
+                    Style="{StaticResource SectionItemStyle}"
+                    Text="{x:Bind local:Ui.T(Store.Strings, 'nav.eq'), Mode=OneWay}" />
+            </SelectorBar>
+
+            <TitleBar.RightHeader>
+                <StackPanel Margin="0,0,4,0" Orientation="Horizontal" Spacing="6">
+                    <!-- Enhancers: what processing is on, and its panel (each output has its own). -->
+                    <DropDownButton
+                        x:Name="EnhancersKey"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'enh.dialog'), Mode=OneWay}"
+                        Style="{StaticResource TitleKeyStyle}"
+                        ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'enh.dialog'), Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <!-- (The word gives way to a sign when even that leaves the sections short: TitleFit.) -->
+                            <FontIcon
+                                VerticalAlignment="Center"
+                                FontSize="16"
+                                Glyph="&#xE9E9;"
+                                Visibility="{x:Bind local:Ui.Shown(Fit.Tight), Mode=OneWay}" />
+                            <TextBlock
+                                x:Name="EnhancersLabel"
+                                VerticalAlignment="Center"
+                                Text="{x:Bind local:Ui.T(Store.Strings, 'enh.button'), Mode=OneWay}"
+                                Visibility="{x:Bind local:Ui.Unless(Fit.Tight), Mode=OneWay}" />
+                            <TextBlock
+                                x:Name="EnhancersWord"
+                                VerticalAlignment="Center"
+                                FontFamily="{StaticResource BarlowRegular}"
+                                FontSize="13"
+                                Foreground="{StaticResource MistBrush}"
+                                Text="{x:Bind Store.EnhancersSummary, Mode=OneWay}"
+                                Visibility="{x:Bind local:Ui.ShownIfRoomy(Store.EnhancersSummary, Fit.Compact), Mode=OneWay}" />
+                        </StackPanel>
+                        <DropDownButton.Flyout>
+                            <Flyout
+                                x:Name="EnhancersFlyout"
+                                Closed="OnEnhancersClosed"
+                                Opening="OnEnhancersOpening"
+                                Placement="BottomEdgeAlignedRight">
+                                <Flyout.FlyoutPresenterStyle>
+                                    <Style BasedOn="{StaticResource DefaultFlyoutPresenterStyle}" TargetType="FlyoutPresenter">
+                                        <Setter Property="Padding" Value="0" />
+                                        <Setter Property="MaxWidth" Value="480" />
+                                        <Setter Property="MaxHeight" Value="10000" />
+                                        <Setter Property="ScrollViewer.VerticalScrollMode" Value="Disabled" />
+                                        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
+                                    </Style>
+                                </Flyout.FlyoutPresenterStyle>
+                                <controls:EnhancersView x:Name="EnhancersPanel" />
+                            </Flyout>
+                        </DropDownButton.Flyout>
+                    </DropDownButton>
+
+                    <!--
+                      The output: the signal's dot, the DAC's name and the rate it runs at. Its
+                      panel (Controls/OutputView) lists the outputs, picks one, and has the
+                      volume, exclusive access, DoP and the channel check (DevicePicker.svelte;
+                      the Mac's output popover).
+                    -->
+                    <DropDownButton
+                        x:Name="OutputKey"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'dev.dialog'), Mode=OneWay}"
+                        Style="{StaticResource TitleKeyStyle}"
+                        ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'dev.dialog'), Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Grid
+                                x:Name="OutputDotHost"
+                                Width="7"
+                                Height="7"
+                                VerticalAlignment="Center">
+                                <Ellipse x:Name="OutputDot" Fill="{x:Bind local:Ui.DotBrush(Store.OutputDot), Mode=OneWay}" />
+                            </Grid>
+                            <!-- (Its width gives way to the sections when the bar is short: TitleFit.) -->
+                            <TextBlock
+                                x:Name="OutputNameWord"
+                                MaxWidth="220"
+                                VerticalAlignment="Center"
+                                Text="{x:Bind Store.OutputName, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock
+                                x:Name="RateWord"
+                                VerticalAlignment="Center"
+                                FontFamily="{StaticResource BarlowRegular}"
+                                FontSize="13"
+                                Foreground="{StaticResource MistBrush}"
+                                Text="{x:Bind Store.OutputRate, Mode=OneWay}"
+                                Typography.NumeralAlignment="Tabular"
+                                Visibility="{x:Bind local:Ui.WhenRoomy(Store.HasOutputRate, Fit.Compact), Mode=OneWay}" />
+                        </StackPanel>
+                        <DropDownButton.Flyout>
+                            <Flyout
+                                x:Name="OutputFlyout"
+                                Closed="OnOutputClosed"
+                                Opening="OnOutputOpening"
+                                Placement="BottomEdgeAlignedRight">
+                                <Flyout.FlyoutPresenterStyle>
+                                    <Style BasedOn="{StaticResource DefaultFlyoutPresenterStyle}" TargetType="FlyoutPresenter">
+                                        <Setter Property="Padding" Value="8,14,8,14" />
+                                        <Setter Property="MaxWidth" Value="480" />
+                                        <Setter Property="MaxHeight" Value="10000" />
+                                        <Setter Property="ScrollViewer.VerticalScrollMode" Value="Disabled" />
+                                        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
+                                    </Style>
+                                </Flyout.FlyoutPresenterStyle>
+                                <controls:OutputView x:Name="OutputPanel" />
+                            </Flyout>
+                        </DropDownButton.Flyout>
+                    </DropDownButton>
+
+                    <!-- Settings: the system's own animated gear. The settings are a page of their own, in the content. -->
+                    <Button
+                        x:Name="SettingsKey"
+                        Click="OnSettingsClick"
+                        Width="32"
+                        Height="32"
+                        Margin="2,0,0,0"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'settings.label'), Mode=OneWay}"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        Foreground="{StaticResource PorcelainBrush}"
+                        ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'settings.label'), Mode=OneWay}">
+                        <AnimatedIcon Width="16" Height="16">
+                            <AnimatedIcon.Source>
+                                <visuals:AnimatedSettingsVisualSource />
+                            </AnimatedIcon.Source>
+                            <AnimatedIcon.FallbackIconSource>
+                                <FontIconSource FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE713;" />
+                            </AnimatedIcon.FallbackIconSource>
+                        </AnimatedIcon>
+                    </Button>
+                </StackPanel>
+            </TitleBar.RightHeader>
+        </TitleBar>
+
+        <!-- Windows 11's content layer on Mica: lighter, lit along its top and leading edges, its leading corner rounded. -->
+        <Border
+            Grid.Row="1"
+            Background="{StaticResource LayerFillBrush}"
+            BorderBrush="{StaticResource LayerEdgeBrush}"
+            BorderThickness="1,1,0,0"
+            CornerRadius="8,0,0,0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Frame x:Name="Pages" IsNavigationStackEnabled="False" />
+                <!-- What plays, at the foot of the Library and the Equalizer. -->
+                <controls:NowBar
+                    x:Name="Bar"
+                    Grid.Row="1"
+                    Visibility="Collapsed" />
+                <!--
+                  The update notice (UpdateNotice.svelte), the website's build only: a newer
+                  version, what is new in it, Install (the app saves, quits, and the installer
+                  starts it again) or Later (until the next start). While it downloads, its
+                  progress. Above the headphone hint when both are up.
+                -->
+                <StackPanel
+                    Width="340"
+                    Margin="18"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Spacing="12">
+                    <!-- The brand's porcelain keys, for the notice's and the hint's main key. -->
+                    <StackPanel.Resources>
+                        <SolidColorBrush x:Key="AccentButtonBackground" Color="#EBE8EDEA" />
+                        <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#F5F2F6F4" />
+                        <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#D6D9DEDB" />
+                        <SolidColorBrush x:Key="AccentButtonForeground" Color="#11181C" />
+                        <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#11181C" />
+                        <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#3A4146" />
+                        <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="Transparent" />
+                        <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="Transparent" />
+                        <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="Transparent" />
+                    </StackPanel.Resources>
+                    <InfoBar
+                        x:Name="UpdateNotice"
+                        AutomationProperties.LiveSetting="Polite"
+                        AutomationProperties.Name="{x:Bind Updates.TitleLabel, Mode=OneWay}"
+                        Background="#20282E"
+                        BorderBrush="#1FFFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        IsClosable="False"
+                        IsOpen="{x:Bind Updates.NoticeShown, Mode=OneWay}"
+                        Message="{x:Bind Updates.CurrentLine, Mode=OneWay}"
+                        Severity="Informational"
+                        Title="{x:Bind Updates.AvailableLine, Mode=OneWay}">
+                        <StackPanel Margin="0,0,16,14" Spacing="10">
+                            <HyperlinkButton
+                                x:Name="WhatsNewKey"
+                                Padding="0"
+                                Click="OnWhatsNew"
+                                Content="{x:Bind Updates.WhatsNewLabel, Mode=OneWay}"
+                                Visibility="{x:Bind Updates.HasNotes, Mode=OneWay}" />
+                            <TextBlock
+                                x:Name="UpdateNotes"
+                                FontSize="12.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                LineHeight="18"
+                                MaxLines="12"
+                                Text="{x:Bind Updates.NotesText, Mode=OneWay}"
+                                TextWrapping="WrapWholeWords"
+                                Visibility="Collapsed" />
+                            <StackPanel Spacing="6" Visibility="{x:Bind Updates.Installing, Mode=OneWay}">
+                                <ProgressBar IsIndeterminate="{x:Bind Updates.ProgressUnknown, Mode=OneWay}" Maximum="100" Value="{x:Bind Updates.ProgressPercent, Mode=OneWay}" />
+                                <TextBlock FontSize="12.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Updates.ProgressLine, Mode=OneWay}" />
+                            </StackPanel>
+                            <StackPanel Spacing="10" Visibility="{x:Bind Updates.Offering, Mode=OneWay}">
+                                <TextBlock
+                                    FontSize="12.5"
+                                    Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                    Text="{x:Bind Updates.RestartNote, Mode=OneWay}"
+                                    TextWrapping="WrapWholeWords"
+                                    Visibility="{x:Bind Updates.HasRestartNote, Mode=OneWay}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button
+                                        Click="OnUpdateInstall"
+                                        Content="{x:Bind Updates.InstallLabel, Mode=OneWay}"
+                                        Style="{StaticResource AccentButtonStyle}" />
+                                    <Button Click="OnUpdateLater" Content="{x:Bind Updates.LaterLabel, Mode=OneWay}" />
+                                </StackPanel>
+                            </StackPanel>
+                            <TextBlock
+                                FontSize="12.5"
+                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                Text="{x:Bind Updates.ErrorText, Mode=OneWay}"
+                                TextWrapping="WrapWholeWords"
+                                Visibility="{x:Bind Updates.HasError, Mode=OneWay}" />
+                        </StackPanel>
+                    </InfoBar>
+                    <!--
+                      The headphone hint (EqHint.svelte): the picked Bluetooth output looks like
+                      headphones with correction profiles, and its EQ was never set up. An offer only:
+                      Choose opens the profiles on the equalizer with the model typed in.
+                    -->
+                    <Border
+                        x:Name="EqHintCard"
+                        Width="340"
+                        Padding="16,14,16,14"
+                        AutomationProperties.LiveSetting="Polite"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'eq.hpTitle'), Mode=OneWay}"
+                        Background="#20282E"
+                        BorderBrush="#1FFFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Visibility="{x:Bind Store.HasEqHint, Mode=OneWay}">
+                        <StackPanel Spacing="12">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Ellipse
+                                    Width="7"
+                                    Height="7"
+                                    Margin="0,7,0,0"
+                                    VerticalAlignment="Top"
+                                    Fill="{StaticResource VioletBrush}" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    FontFamily="{StaticResource BarlowSemiBold}"
+                                    FontSize="13.5"
+                                    LineHeight="19"
+                                    Text="{x:Bind Store.EqHintLine, Mode=OneWay}"
+                                    TextWrapping="WrapWholeWords" />
+                            </Grid>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    Click="OnEqHintPick"
+                                    Content="{x:Bind local:Ui.T(Store.Strings, 'eqHint.pick'), Mode=OneWay}"
+                                    FontFamily="{StaticResource BarlowMedium}"
+                                    Style="{StaticResource AccentButtonStyle}" />
+                                <Button
+                                    Click="OnEqHintDismiss"
+                                    Content="{x:Bind local:Ui.T(Store.Strings, 'eqHint.dismiss'), Mode=OneWay}"
+                                    FontFamily="{StaticResource BarlowMedium}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <!-- What was just done to the playlists ("Added to Road trip"), for a moment. -->
+                <Border
+                    Margin="18"
+                    Padding="14,9,14,9"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    AutomationProperties.LiveSetting="Polite"
+                    Background="#20282E"
+                    BorderBrush="#1FFFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    IsHitTestVisible="False"
+                    Visibility="{x:Bind Playlists.Saying, Mode=OneWay}">
+                    <TextBlock
+                        FontSize="13.5"
+                        Style="{StaticResource BodyText}"
+                        Text="{x:Bind Playlists.Said, Mode=OneWay}" />
+                </Border>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
