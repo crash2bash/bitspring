@@ -108,17 +108,26 @@ public static class Ui
     /// <summary>With nothing playing, what the web UI says under the title: how to start, and the promise.</summary>
     public static string IdleHint(Strings s, NowPlaying? shown) => shown is null ? s.Sentences(s.T("np.hint"), s.T("np.promise")) : "";
 
-    // MARK: The title bar's panels (placeholders until stage 5)
+    // MARK: The panels and the settings
 
-    /// <summary>"For FiiO Q7": whose processing the Enhancers panel shows.</summary>
-    public static string ForDevice(Strings s, string outputName) => s.T("enh.forDevice", ("device", outputName));
+    /// <summary><paramref name="text"/>, or the words of <paramref name="key"/> when there is none.</summary>
+    public static string OrText(string? text, Strings s, string key) => string.IsNullOrEmpty(text) ? s.T(key) : text;
 
-    /// <summary>The key's state as a line of its own: "Off", "Upsampling, equalizer".</summary>
-    public static string EnhancersLine(Strings s, string summary) =>
-        summary.Length == 0 ? "" : char.ToUpper(summary[0], s.Locale.NumberCulture) + summary[1..];
+    /// <summary>The equalizer row's name for a screen reader: "Equalizer, off".</summary>
+    public static string EqRowName(Strings s, string state) => s.List(s.T("enh.eq"), state);
 
-    /// <summary>"Version 0.27.6"</summary>
-    public static string VersionLine(Strings s) => s.T("upd.version", ("version", Session.Version));
+    /// <summary>A key's words, then a sentence that may be there (a failure's).</summary>
+    public static string Sentences(Strings s, string key, string? more) => s.Sentences(s.T(key), more);
+
+    /// <summary>A whole number as the language writes it.</summary>
+    public static string Number(Strings s, int n) => s.Num(n);
+
+    public static double Fraction(double? value) => value ?? 0;
+
+    public static Visibility ShownIfValue(double? value) => Shown(value is not null);
+
+    /// <summary>Violet while something processes the signal, brass while it goes untouched: those two only say that.</summary>
+    public static Brush SignalBrush(bool processing) => Resource(processing ? "VioletBrush" : "BrassBrush");
 
     // MARK: The output panel
 

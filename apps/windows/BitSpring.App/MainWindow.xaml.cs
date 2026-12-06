@@ -43,6 +43,8 @@ public sealed partial class MainWindow : Window
     private Action? refitInsets;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? outputSearch;
     private int section;
+    /// <summary>The settings page is up, over <see cref="section"/> (the section it returns to).</summary>
+    private bool inSettings;
     private bool closed;
 
     public MainWindow(StartOptions options)
@@ -120,6 +122,13 @@ public sealed partial class MainWindow : Window
             session.Library.Goto(where);
         };
         session.ShowPlayer += () => Sections.SelectedItem = PlayerSection;
+        session.SettingsLeft += CloseSettings;
+        OutputPanel.Done += () => OutputFlyout.Hide();
+        EnhancersPanel.OpenEqualizer += () =>
+        {
+            EnhancersFlyout.Hide();
+            Sections.SelectedItem = EqualizerSection;
+        };
 
         // (The command line can start in another section: --section=library, --view=, --open=album:…)
         section = options.OpenAlbum is not null || options.Open == "folders" || options.View is not null ? 1 : options.Section;
@@ -129,15 +138,32 @@ public sealed partial class MainWindow : Window
         session.SetVisible(true);
         _ = session.StartAsync();
 
+        // (For a look at a panel: --open=output or --open=enhancers, with --snapshot-xaml. Kept
+        // inside the window, where XAML's own picture of it can be taken: a window of its own
+        // can't. --scroll=end shows its foot.)
         if (options.Open == "output")
         {
-            // (For a look at the panel: --open=output, with --snapshot-xaml. Kept inside the
-            // window, where XAML's own picture of it can be taken: a window of its own can't.)
             OutputKey.Loaded += (_, _) =>
             {
                 OutputFlyout.ShouldConstrainToRootBounds = true;
                 OutputFlyout.ShowAt(OutputKey);
             };
+        }
+        else if (options.Open == "enhancers")
+        {
+            EnhancersKey.Loaded += (_, _) =>
+            {
+                EnhancersFlyout.ShouldConstrainToRootBounds = true;
+                if (options.ScrollToEnd)
+                {
+                    EnhancersFlyout.Opened += (_, _) => EnhancersPanel.LayoutUpdated += ScrollEnhancersOnce;
+                }
+                EnhancersFlyout.ShowAt(EnhancersKey);
+            };
+        }
+        else if (options.Open == "settings")
+        {
+            Root.Loaded += (_, _) => OpenSettings();
         }
         if (options.Snapshot is { } path)
         {
@@ -224,10 +250,11 @@ public sealed partial class MainWindow : Window
     private void OnSectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         int next = sender.Items.IndexOf(sender.SelectedItem);
-        if (next < 0 || next == section)
+        if (next < 0 || (next == section && !inSettings))
         {
             return;
         }
+        inSettings = false;
         // The page slides in from the side of the section chosen (the system's own transition).
         bool forward = next > section;
         if (Root.FlowDirection == FlowDirection.RightToLeft)
@@ -250,14 +277,78 @@ public sealed partial class MainWindow : Window
         _ => typeof(PlaceholderPage),
     };
 
-    /// <summary>The bar at the foot: in the Library and the Equalizer while there is a track (Now Playing shows it whole).</summary>
-    private void ShowBar() => Bar.Visibility = section != 0 && Store.Shown is not null ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>The bar at the foot: in the Library and the Equalizer while there is a track (Now Playing shows it whole; the settings have none).</summary>
+    private void ShowBar() => Bar.Visibility = !inSettings && section != 0 && Store.Shown is not null ? Visibility.Visible : Visibility.Collapsed;
+
+    // MARK: The settings
+
+    /// <summary>The gear: the settings page in the content, or (on it) back to the section it opened over.</summary>
+    private void OnSettingsClick(object sender, RoutedEventArgs e)
+    {
+        if (inSettings)
+        {
+            CloseSettings();
+        }
+        else
+        {
+            OpenSettings();
+        }
+    }
+
+    /// <summary>The settings page comes in over the section shown; no section is chosen while it is up.</summary>
+    private void OpenSettings()
+    {
+        if (inSettings)
+        {
+            return;
+        }
+        inSettings = true;
+        NavigationTransitionInfo drill = Motion.Enabled ? new DrillInNavigationTransitionInfo() : new SuppressNavigationTransitionInfo();
+        Pages.Navigate(typeof(SettingsPage), null, drill);
+        Sections.SelectedItem = null;
+        ShowBar();
+    }
+
+    /// <summary>Back to the section the settings were opened over.</summary>
+    private void CloseSettings()
+    {
+        if (!inSettings)
+        {
+            return;
+        }
+        inSettings = false;
+        NavigationTransitionInfo back = Motion.Enabled ? new DrillInNavigationTransitionInfo() : new SuppressNavigationTransitionInfo();
+        Pages.Navigate(PageOf(section), section == 2 ? PlaceholderPage.Equalizer : null, back);
+        // (The section is the one shown: choosing it again navigates nowhere.)
+        Sections.SelectedItem = Sections.Items[section];
+        ShowBar();
+        SettingsKey.Focus(FocusState.Programmatic);
+    }
+
+    // MARK: The Enhancers panel
+
+    /// <summary>Open, the panel fits in the window (it scrolls inside) and asks how much of the library is measured.</summary>
+    private void OnEnhancersOpening(object sender, object e)
+    {
+        EnhancersPanel.FitHeight(Root.ActualHeight - AppTitleBar.ActualHeight - 24);
+        session.Enhancers.SetOpen(true);
+    }
+
+    private void OnEnhancersClosed(object sender, object e) => session.Enhancers.SetOpen(false);
+
+    private void ScrollEnhancersOnce(object? sender, object e)
+    {
+        EnhancersPanel.LayoutUpdated -= ScrollEnhancersOnce;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, EnhancersPanel.ScrollToEnd);
+    }
 
     // MARK: The output panel
 
     /// <summary>Open, the panel looks for outputs (network players included) now and every 3 s.</summary>
     private void OnOutputOpening(object sender, object e)
     {
+        OutputPanel.FitHeight(Root.ActualHeight - AppTitleBar.ActualHeight - 52);
+        session.Output.SetOpen(true);
         _ = Store.RefreshDevicesAsync(search: true);
         if (outputSearch is null)
         {
@@ -268,19 +359,11 @@ public sealed partial class MainWindow : Window
         outputSearch.Start();
     }
 
-    private void OnOutputClosed(object sender, object e) => outputSearch?.Stop();
-
-    /// <summary>An output picked: played on from now on, and the panel closes (as the web page's does).</summary>
-    private void OnOutputClick(object sender, ItemClickEventArgs e)
+    private void OnOutputClosed(object sender, object e)
     {
-        if (e.ClickedItem is OutputRow row)
-        {
-            Store.PickDevice(row.Uid);
-            OutputFlyout.Hide();
-        }
+        outputSearch?.Stop();
+        session.Output.SetOpen(false);
     }
-
-    private void OnExclusiveToggled(object sender, RoutedEventArgs e) => Store.PickExclusive(ExclusiveSwitch.IsOn);
 
     // MARK: Dropped files
 

@@ -1,0 +1,242 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The output panel, in the flyout under the output key (DevicePicker.svelte; the mock's
+  #output): the outputs (looked for again every few seconds while it is open, network players
+  included), the volume where the core has one to show, exclusive access, DSD over DoP for a
+  DAC that takes it, and the left and right channel check. Switches drawn neutral.
+-->
+<UserControl
+    x:Class="BitSpring.App.Controls.OutputView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:BitSpring.App"
+    FontFamily="{StaticResource BarlowRegular}">
+
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="ms-appx:///Theme/Neutral.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <!-- An output in the panel: the dot, the name and what it is, the tick on the one played on. -->
+            <Style x:Key="OutputRowStyle" TargetType="ListViewItem">
+                <Setter Property="Padding" Value="10,0,8,0" />
+                <Setter Property="MinHeight" Value="50" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            </Style>
+            <DataTemplate x:Key="OutputRowTemplate" x:DataType="local:OutputRow">
+                <Grid Padding="0,7" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Ellipse
+                        Width="7"
+                        Height="7"
+                        VerticalAlignment="Center"
+                        Fill="{x:Bind Dot}" />
+                    <StackPanel Grid.Column="1" Spacing="1">
+                        <TextBlock
+                            Style="{StaticResource BodyText}"
+                            Text="{x:Bind Title}"
+                            TextTrimming="CharacterEllipsis" />
+                        <TextBlock
+                            FontSize="12.5"
+                            Style="{StaticResource MistText}"
+                            Text="{x:Bind Detail}"
+                            TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <FontIcon
+                        Grid.Column="2"
+                        VerticalAlignment="Center"
+                        FontSize="14"
+                        Glyph="&#xE73E;"
+                        Style="{StaticResource GlyphIcon}"
+                        Visibility="{x:Bind Tick}" />
+                </Grid>
+            </DataTemplate>
+            <!-- The rules between the blocks, from edge to edge of the panel's inner width. -->
+            <Style x:Key="OutputRule" TargetType="Rectangle">
+                <Setter Property="Height" Value="1" />
+                <Setter Property="Fill" Value="#12FFFFFF" />
+                <Setter Property="Margin" Value="-8,12" />
+            </Style>
+            <!-- A switch's name in the panel. -->
+            <Style x:Key="OptionText" TargetType="TextBlock" BasedOn="{StaticResource BodyText}">
+                <Setter Property="FontFamily" Value="{StaticResource BarlowSemiBold}" />
+                <Setter Property="TextTrimming" Value="None" />
+                <Setter Property="TextWrapping" Value="WrapWholeWords" />
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <ScrollViewer
+        x:Name="Scroller"
+        HorizontalScrollMode="Disabled"
+        VerticalScrollBarVisibility="Auto">
+        <StackPanel Width="436" Padding="0,0,0,2">
+            <TextBlock
+                Margin="10,0,10,6"
+                AutomationProperties.HeadingLevel="Level2"
+                Style="{StaticResource FlyoutHeadingText}"
+                Text="{x:Bind local:Ui.T(Store.Strings, 'dev.dialog'), Mode=OneWay}" />
+            <ListView
+                AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'dev.list'), Mode=OneWay}"
+                IsItemClickEnabled="True"
+                ItemClick="OnOutputClick"
+                ItemContainerStyle="{StaticResource OutputRowStyle}"
+                ItemTemplate="{StaticResource OutputRowTemplate}"
+                ItemsSource="{x:Bind local:Ui.LocalOutputs(Store.Devices, Store.Device, Store.Strings), Mode=OneWay}"
+                SelectionMode="None" />
+
+            <!-- Network players: looked for while the panel is open. -->
+            <Rectangle Style="{StaticResource OutputRule}" />
+            <TextBlock
+                Margin="10,0,10,4"
+                AutomationProperties.HeadingLevel="Level3"
+                FontFamily="{StaticResource BarlowMedium}"
+                FontSize="12.5"
+                Style="{StaticResource MistText}"
+                Text="{x:Bind local:Ui.T(Store.Strings, 'dev.network'), Mode=OneWay}" />
+            <TextBlock
+                Margin="10,0,10,2"
+                FontSize="12.5"
+                Foreground="{StaticResource MistDimBrush}"
+                Style="{StaticResource BodyText}"
+                Text="{x:Bind local:Ui.T(Store.Strings, 'dev.networkSearching'), Mode=OneWay}"
+                TextWrapping="Wrap"
+                Visibility="{x:Bind local:Ui.WhenNoNetworkPlayer(Store.Devices), Mode=OneWay}" />
+            <ListView
+                AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'dev.network'), Mode=OneWay}"
+                IsItemClickEnabled="True"
+                ItemClick="OnOutputClick"
+                ItemContainerStyle="{StaticResource OutputRowStyle}"
+                ItemTemplate="{StaticResource OutputRowTemplate}"
+                ItemsSource="{x:Bind local:Ui.NetworkOutputs(Store.Devices, Store.Device, Store.Strings), Mode=OneWay}"
+                SelectionMode="None" />
+            <TextBlock
+                Margin="10,6,10,0"
+                FontSize="12.5"
+                Style="{StaticResource MistText}"
+                Text="{x:Bind local:Ui.T(Store.Strings, 'dev.networkHelp'), Mode=OneWay}"
+                TextWrapping="Wrap"
+                Visibility="{x:Bind local:Ui.WhenNetworkOutput(Store.Device), Mode=OneWay}" />
+
+            <!--
+              The volume: only where the core has one to show (a network player's own, or the
+              player's for a DAC that has none). Windows' own outputs keep their volume in
+              Windows: no slider for them.
+            -->
+            <StackPanel Margin="10,0" Visibility="{x:Bind local:Ui.Shown(Output.VolumeShown), Mode=OneWay}">
+                <Rectangle Margin="-18,12" Style="{StaticResource OutputRule}" />
+                <Grid>
+                    <TextBlock
+                        x:Name="VolumeLabel"
+                        Style="{StaticResource OptionText}"
+                        Text="{x:Bind local:Ui.T(Store.Strings, 'dev.volume'), Mode=OneWay}" />
+                    <TextBlock
+                        HorizontalAlignment="Right"
+                        Style="{StaticResource FigureText}"
+                        Text="{x:Bind local:Ui.Number(Store.Strings, Output.VolumeLevel), Mode=OneWay}" />
+                </Grid>
+                <Grid Margin="0,2,0,0" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon
+                        VerticalAlignment="Center"
+                        FontSize="14"
+                        Foreground="{StaticResource MistBrush}"
+                        Glyph="&#xE992;"
+                        MirroredWhenRightToLeft="True"
+                        Style="{StaticResource GlyphIcon}" />
+                    <Slider
+                        x:Name="VolumeSlider"
+                        Grid.Column="1"
+                        AutomationProperties.LabeledBy="{x:Bind VolumeLabel}"
+                        IsEnabled="{x:Bind Output.VolumeEnabled, Mode=OneWay}"
+                        IsThumbToolTipEnabled="False"
+                        Maximum="100"
+                        Minimum="0"
+                        SmallChange="1"
+                        StepFrequency="1"
+                        LargeChange="10"
+                        ValueChanged="OnVolumeChanged"
+                        Value="{x:Bind Output.VolumeLevel, Mode=OneWay}" />
+                </Grid>
+                <TextBlock
+                    Margin="0,2,0,0"
+                    Style="{StaticResource HelpText}"
+                    Text="{x:Bind Output.VolumeHelp, Mode=OneWay}"
+                    Visibility="{x:Bind local:Ui.ShownIf(Output.VolumeHelp), Mode=OneWay}" />
+            </StackPanel>
+
+            <!-- Exclusive access (this computer's outputs only) and DSD over DoP (a DAC that takes it). -->
+            <StackPanel Margin="10,0" Visibility="{x:Bind local:Ui.WhenLocalOutput(Store.Device), Mode=OneWay}">
+                <Rectangle Margin="-18,12" Style="{StaticResource OutputRule}" />
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="3">
+                        <TextBlock Style="{StaticResource OptionText}" Text="{x:Bind local:Ui.T(Store.Strings, 'dev.exclusive'), Mode=OneWay}" />
+                        <TextBlock Style="{StaticResource HelpText}" Text="{x:Bind local:Ui.T(Store.Strings, 'dev.exclusiveHelp'), Mode=OneWay}" />
+                    </StackPanel>
+                    <ToggleSwitch
+                        x:Name="ExclusiveSwitch"
+                        Grid.Column="1"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'dev.exclusive'), Mode=OneWay}"
+                        IsOn="{x:Bind Store.Exclusive, Mode=OneWay}"
+                        Style="{StaticResource BareToggleSwitch}"
+                        Toggled="OnExclusiveToggled" />
+                </Grid>
+                <Grid
+                    Margin="0,14,0,0"
+                    ColumnSpacing="12"
+                    Visibility="{x:Bind local:Ui.Shown(Output.DopShown), Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="3">
+                        <TextBlock Style="{StaticResource OptionText}" Text="{x:Bind local:Ui.T(Store.Strings, 'dev.dop'), Mode=OneWay}" />
+                        <TextBlock Style="{StaticResource HelpText}" Text="{x:Bind Output.DopHelp, Mode=OneWay}" />
+                    </StackPanel>
+                    <ToggleSwitch
+                        x:Name="DopSwitch"
+                        Grid.Column="1"
+                        AutomationProperties.HelpText="{x:Bind Output.DopHelp, Mode=OneWay}"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'dev.dop'), Mode=OneWay}"
+                        IsOn="{x:Bind Output.Dop, Mode=OneWay}"
+                        Style="{StaticResource BareToggleSwitch}"
+                        Toggled="OnDopToggled" />
+                </Grid>
+            </StackPanel>
+
+            <!-- The channel check: a few seconds of tones, left then right. Only on the listener's press. -->
+            <Rectangle Style="{StaticResource OutputRule}" />
+            <Button
+                x:Name="TestKey"
+                Margin="10,0"
+                Padding="12,6"
+                AutomationProperties.HelpText="{x:Bind local:Ui.T(Store.Strings, 'dev.testHelp'), Mode=OneWay}"
+                Click="OnTestClick"
+                IsEnabled="{x:Bind Output.CanTest, Mode=OneWay}"
+                ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'dev.testHelp'), Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon
+                        FontSize="16"
+                        Glyph="&#xE995;"
+                        MirroredWhenRightToLeft="True"
+                        Style="{StaticResource GlyphIcon}" />
+                    <TextBlock
+                        FontFamily="{StaticResource BarlowMedium}"
+                        FontSize="13.5"
+                        Text="{x:Bind local:Ui.T(Store.Strings, 'dev.test'), Mode=OneWay}" />
+                </StackPanel>
+            </Button>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

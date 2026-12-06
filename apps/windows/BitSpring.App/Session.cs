@@ -29,12 +29,15 @@ public sealed class Session
 
     private readonly UiSettings settings;
 
-    private Session(IBackend backend, RustBackend? rust, PlayerStore store, PlayerApi api, UiSettings settings, StartOptions options, nint hwnd, IUiDispatcher ui)
+    private Session(IBackend backend, RustBackend? rust, PlayerStore store, PlayerApi api, UiSettings settings, Dictionaries dictionaries, StartOptions options, nint hwnd, IUiDispatcher ui)
     {
         Backend = backend;
         Rust = rust;
         Store = store;
         Library = new LibraryStore(api, store, settings, ui);
+        Enhancers = new EnhancersPanel(store, ui);
+        Output = new OutputPanel(store, ui);
+        Settings = new SettingsStore(store, api, settings, dictionaries, UiLocale.SystemTags(), Version);
         Meters = new LevelMeters(api);
         this.settings = settings;
         Options = options;
@@ -58,6 +61,15 @@ public sealed class Session
     public LibraryStore Library { get; }
 
     public LevelMeters Meters { get; }
+
+    /// <summary>The Enhancers panel's model.</summary>
+    public EnhancersPanel Enhancers { get; }
+
+    /// <summary>The output panel's volume, DoP and channel check.</summary>
+    public OutputPanel Output { get; }
+
+    /// <summary>The settings page's model.</summary>
+    public SettingsStore Settings { get; }
 
     public StartOptions Options { get; }
 
@@ -84,12 +96,24 @@ public sealed class Session
             var settings = UiSettings.InFolder(folders.Data);
             var api = new PlayerApi(rust);
             var store = new PlayerStore(api, settings, StringsFor(options, settings, dictionaries), ui, new ResumeStore(folders.Data));
-            session = new Session(rust, rust, store, api, settings, options, hwnd, ui);
+            session = new Session(rust, rust, store, api, settings, dictionaries, options, hwnd, ui);
         }
         else
         {
             var fake = new FakeBackend(options.Scene);
-            var settings = new UiSettings(fake.UiSettingsValues());
+            var values = fake.UiSettingsValues();
+            if (options.Open == "settings")
+            {
+                // The settings as the design mock shows them: crossfade on, at 4 s.
+                values["crossfade"] = 4.0;
+            }
+            if (options.Open == "enhancers" && values["dspByDevice"] is System.Text.Json.Nodes.JsonObject byDevice)
+            {
+                // The headphones with processing of their own, as the mock has them: something to copy from.
+                var headphones = new DspEntry { Name = "WH-1000XM5", Settings = DspSettings.Defaults };
+                byDevice[FakeBackend.Headphones] = System.Text.Json.JsonSerializer.SerializeToNode(headphones, ModelJson.Default.DspEntry);
+            }
+            var settings = new UiSettings(values);
             var api = new PlayerApi(fake);
             var store = new PlayerStore(api, settings, StringsFor(options, settings, dictionaries), ui);
             if (options.Scene != FakeScene.Empty)
@@ -97,7 +121,7 @@ public sealed class Session
                 store.AdoptQueue(fake.SampleQueue, fake.StartIndex);
             }
             store.RememberDurations(fake.SampleDurations);
-            session = new Session(fake, null, store, api, settings, options, hwnd, ui);
+            session = new Session(fake, null, store, api, settings, dictionaries, options, hwnd, ui);
         }
         Current = session;
         return session;
@@ -110,6 +134,12 @@ public sealed class Session
     public async Task StartAsync()
     {
         await Store.LoadAsync();
+        if (Rust is null && Options.Open == "settings")
+        {
+            // The stand-in's phone remote on, as the design mock shows it (the real core's
+            // listens on the network: never switched on but by the listener).
+            await Settings.SetRemoteAsync(true);
+        }
         if (Options.Paths.Count > 0)
         {
             await Store.AddPathsAsync(Options.Paths, play: false);
@@ -129,6 +159,11 @@ public sealed class Session
     public event Action? ShowPlayer;
 
     public void OpenPlayer() => ShowPlayer?.Invoke();
+
+    /// <summary>Back from the settings to the section they were opened over (the page's back arrow, Escape).</summary>
+    public event Action? SettingsLeft;
+
+    public void LeaveSettings() => SettingsLeft?.Invoke();
 
     /// <summary>The language: the command line's, else the <c>language</c> setting (the system's on <c>auto</c>).</summary>
     private static Strings StringsFor(StartOptions options, UiSettings settings, Dictionaries dictionaries)

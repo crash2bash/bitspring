@@ -106,6 +106,45 @@ public sealed class PlayerApi(IBackend backend)
         return Need("set_dsp", args.ToJsonString(), Json.DspResult);
     }
 
+    /// <summary>The output's own volume (a network player's, or the player's for a DAC that has none); null: none to show.</summary>
+    public Task<OutputVolume?> OutputVolumeAsync(string uid) =>
+        Ask("output_volume", Args(w => w.WriteString("uid", uid)), Json.OutputVolume);
+
+    /// <summary>Sets the output's volume, 0 to 100 (see <see cref="OutputVolumeAsync"/>).</summary>
+    public Task SetOutputVolumeAsync(string uid, int volume) =>
+        Run("set_output_volume", Args(w =>
+        {
+            w.WriteString("uid", uid);
+            w.WriteNumber("volume", volume);
+        }));
+
+    /// <summary>
+    /// Plays the channel check on output <paramref name="deviceUid"/>: a low tone on the left,
+    /// then a high one on the right, three seconds, past any processing. Answers its signal path.
+    /// It sounds: only ever on the listener's asking.
+    /// </summary>
+    public Task<Signal> ChannelTestAsync(string deviceUid) =>
+        Need("channel_test", Args(w => w.WriteString("deviceUid", deviceUid)), Json.Signal);
+
+    /// <summary>How much of the library has its loudness measured, and the tags written.</summary>
+    public Task<LoudnessStatus> LoudnessStatusAsync() => Need("loudness_status", null, Json.LoudnessStatus);
+
+    /// <summary>Measures every library track not measured yet, in the background (<paramref name="start"/> false: stops).</summary>
+    public Task LoudnessAnalyzeAsync(bool start) => Run("loudness_analyze", Args(w => w.WriteBoolean("start", start)));
+
+    /// <summary>Writes what was measured into the files' tags (ReplayGain), in the background (<paramref name="start"/> false: stops).</summary>
+    public Task LoudnessWriteTagsAsync(bool start) => Run("loudness_write_tags", Args(w => w.WriteBoolean("start", start)));
+
+    /// <summary>The phone remote: on or off, and its address.</summary>
+    public Task<RemoteStatus> RemoteStatusAsync() => Need("remote_status", null, Json.RemoteStatus);
+
+    /// <summary>The phone remote on (the core listens on the local network) or off.</summary>
+    public Task<RemoteStatus> RemoteEnableAsync(bool enabled) =>
+        Need("remote_enable", Args(w => w.WriteBoolean("enabled", enabled)), Json.RemoteStatus);
+
+    /// <summary>A new address for the phone remote: phones that have the old one lose access.</summary>
+    public Task<RemoteStatus> RemoteNewAddressAsync() => Need("remote_new_address", null, Json.RemoteStatus);
+
     /// <summary>The EQ state: which preset plays on which output.</summary>
     public Task<EqState> EqStateAsync() => Need("eq_state", null, Json.EqState);
 

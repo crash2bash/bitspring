@@ -43,8 +43,10 @@ public sealed class UiSettings
     public bool Bool(string key, bool fallback) =>
         values[key] is JsonValue v && v.GetValueKind() is JsonValueKind.True or JsonValueKind.False ? v.GetValue<bool>() : fallback;
 
+    /// <summary>A number, however it is held (read from the file, or set as a whole number in memory).</summary>
     public double Double(string key, double fallback) =>
-        values[key] is JsonValue v && v.GetValueKind() == JsonValueKind.Number ? v.GetValue<double>() : fallback;
+        values[key] is JsonValue v && v.GetValueKind() == JsonValueKind.Number
+        && double.TryParse(v.ToJsonString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double d) ? d : fallback;
 
     /// <summary>A list of strings (<c>dopDevices</c>); anything else in it is left out, as the web's loaders do.</summary>
     public IReadOnlyList<string> StringList(string key) =>

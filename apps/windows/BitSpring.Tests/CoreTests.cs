@@ -165,6 +165,48 @@ public sealed class RustBackendTests
         RoundTrip(await Core.Backend.InvokeAsync("eq_state"), ModelJson.Default.EqState);
     }
 
+    /// <summary>
+    /// What the Enhancers panel, the output panel and the settings page ask: answered and read,
+    /// nothing played. The phone remote is only asked how it stands (switched on, the core would
+    /// listen on the network); no channel check (it sounds).
+    /// </summary>
+    [Fact]
+    public async Task ThePanelsQueriesAnswerWithoutPlaying()
+    {
+        var api = Core.Api;
+        var loudness = RoundTrip(await Core.Backend.InvokeAsync("loudness_status"), ModelJson.Default.LoudnessStatus);
+        foreach (string key in new[] { "analysed", "tracks", "untagged" })
+        {
+            Assert.True(loudness.ContainsKey(key), $"loudness_status: the model has no `{key}`");
+        }
+        Assert.Null((await api.LoudnessStatusAsync()).Running);
+
+        var remote = await api.RemoteStatusAsync();
+        Assert.False(remote.Enabled);
+        Assert.Null(remote.Url);
+        RoundTrip(await Core.Backend.InvokeAsync("remote_status"), ModelJson.Default.RemoteStatus);
+
+        // No update check in the native shell: the stores and the website's installer do it.
+        var update = JsonNode.Parse(await Core.Backend.InvokeAsync("update_check"))!;
+        Assert.False((bool)update["enabled"]!);
+        Assert.Equal("9.8.7", (string?)update["current"]);
+
+        // Windows' own outputs have no volume the core shows (the slider stays out).
+        foreach (var d in await api.ListDevicesAsync(search: false))
+        {
+            Assert.Null(await api.OutputVolumeAsync(d.Uid));
+        }
+
+        // Processing for an output nothing plays on: kept, nothing restarted, no signal.
+        string uid = (await api.ListDevicesAsync(search: false)).FirstOrDefault()?.Uid ?? "no-such-output";
+        var settings = DspSettings.Defaults with { UpsampleKhz = 384, UpsampleFilter = UpsampleFilter.Linear, Crossfeed = Crossfeed.Light, DsdOut = 128, DsdOrder = 5 };
+        var result = await api.SetDspAsync(uid, settings, dop: false);
+        Assert.Null(result.Signal);
+        Assert.Null(result.Convolution);
+        await api.SetDspAsync(uid, DspSettings.Defaults, dop: false);
+        Assert.False((await api.StatusAsync()).Active);
+    }
+
     private static JsonObject RoundTrip<T>(byte[] answer, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type)
     {
         var read = JsonSerializer.Deserialize(answer, type);

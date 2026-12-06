@@ -46,6 +46,18 @@ public sealed class StartOptionsTests
     }
 
     [Fact]
+    public void ThePanelsAndThePageOpenedForALook()
+    {
+        Assert.Equal("enhancers", StartOptions.Parse(["--open=enhancers"]).Open);
+        var o = StartOptions.Parse(["--fake", "--open=settings", "--scroll=end", "--snapshot-xaml=shot.png"]);
+        Assert.Equal("settings", o.Open);
+        Assert.True(o.ScrollToEnd);
+        Assert.True(o.Background);
+        Assert.False(StartOptions.Parse(["--open=settings"]).ScrollToEnd);
+        Assert.False(StartOptions.Parse(["--scroll=start"]).ScrollToEnd);
+    }
+
+    [Fact]
     public void PathsAreTheArgumentsThatArentOptions()
     {
         string album = Path.Join(Path.GetTempPath(), "Album");

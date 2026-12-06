@@ -1,0 +1,410 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Enhancers panel, in the flyout under its title-bar key (design/mock/win-settings.html,
+  #enhancers): whose processing it is and "Copy from…", then upsampling with its filter and
+  length, DSD output, crossfeed, the way to the equalizer, volume levelling, the peak headroom,
+  the corrections for MP3 and AAC, and the footer that says why bit-perfect is off. It scrolls
+  inside when the window is shorter than it.
+
+  The rows of choices are the toolkit's Segmented, the filters and modulators radio buttons with
+  a line of help each; all drawn neutral (Theme/Neutral.xaml). Their items and choices are set
+  from the panel's model in the code (a list set anew must keep its choice).
+-->
+<UserControl
+    x:Class="BitSpring.App.Controls.EnhancersView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:BitSpring.App"
+    xmlns:model="using:BitSpring.Model"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
+    FontFamily="{StaticResource BarlowRegular}">
+
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="ms-appx:///Theme/Neutral.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <!-- A row's own label beside its switch (the MP3 and AAC block). -->
+            <Style x:Key="RowLabelText" TargetType="TextBlock" BasedOn="{StaticResource BodyText}">
+                <Setter Property="FontFamily" Value="{StaticResource BarlowMedium}" />
+                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="TextTrimming" Value="None" />
+                <Setter Property="TextWrapping" Value="WrapWholeWords" />
+            </Style>
+            <!-- What the core did by itself, or why something doesn't run: porcelain, it matters. -->
+            <Style x:Key="NoticeText" TargetType="TextBlock" BasedOn="{StaticResource HelpText}">
+                <Setter Property="Foreground" Value="{StaticResource PorcelainBrush}" />
+            </Style>
+            <Style x:Key="ChoiceRow" TargetType="toolkit:Segmented">
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <ScrollViewer
+        x:Name="Scroller"
+        Width="450"
+        HorizontalScrollMode="Disabled"
+        VerticalScrollBarVisibility="Auto">
+        <StackPanel Padding="20,18,20,18">
+
+            <!-- Whose settings these are: each output keeps its own. -->
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="3">
+                    <TextBlock
+                        AutomationProperties.HeadingLevel="Level2"
+                        Style="{StaticResource HeadingText}"
+                        Text="{x:Bind local:Ui.OrText(Panel.Heading, Store.Strings, 'enh.dialog'), Mode=OneWay}"
+                        TextWrapping="WrapWholeWords" />
+                    <TextBlock
+                        FontSize="13"
+                        Style="{StaticResource HelpText}"
+                        Text="{x:Bind local:Ui.T(Store.Strings, 'enh.perDevice'), Mode=OneWay}" />
+                </StackPanel>
+                <DropDownButton
+                    x:Name="CopyFrom"
+                    Grid.Column="1"
+                    Height="28"
+                    Padding="8,0,6,0"
+                    VerticalAlignment="Top"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Content="{x:Bind local:Ui.T(Store.Strings, 'enh.copyFrom'), Mode=OneWay}"
+                    FontSize="13"
+                    Foreground="{StaticResource MistBrush}"
+                    Visibility="{x:Bind local:Ui.Shown(Panel.HasOthers), Mode=OneWay}">
+                    <DropDownButton.Flyout>
+                        <MenuFlyout x:Name="CopyMenu" Opening="OnCopyMenuOpening" Placement="BottomEdgeAlignedRight" />
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+            </Grid>
+
+            <Rectangle Style="{StaticResource PanelRule}" />
+
+            <!-- Upsampling, and the filter it goes through (DSD output's too). -->
+            <TextBlock x:Name="UpsampleHead" Style="{StaticResource PanelHeadText}" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.upsampling'), Mode=OneWay}" />
+            <toolkit:Segmented
+                x:Name="UpsampleRow"
+                AutomationProperties.LabeledBy="{x:Bind UpsampleHead}"
+                Style="{StaticResource ChoiceRow}" />
+            <TextBlock
+                Margin="0,7,0,0"
+                Style="{StaticResource HelpText}"
+                Text="{x:Bind Panel.UpsamplingHelp, Mode=OneWay}" />
+            <TextBlock
+                Margin="0,7,0,0"
+                Style="{StaticResource HelpText}"
+                Text="{x:Bind Panel.DsdUpsamplingNote, Mode=OneWay}"
+                Visibility="{x:Bind local:Ui.ShownIf(Panel.DsdUpsamplingNote), Mode=OneWay}" />
+            <StackPanel Margin="0,10,0,0" Visibility="{x:Bind local:Ui.Shown(Panel.ShowsFilter), Mode=OneWay}">
+                <StackPanel
+                    x:Name="FilterRadios"
+                    AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'enh.filter'), Mode=OneWay}"
+                    Spacing="2"
+                    TabFocusNavigation="Once"
+                    XYFocusKeyboardNavigation="Enabled" />
+                <Grid
+                    Margin="0,8,0,0"
+                    ColumnSpacing="14"
+                    Visibility="{x:Bind local:Ui.Shown(Panel.HasLength), Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        x:Name="LengthLabel"
+                        VerticalAlignment="Center"
+                        FontSize="13.5"
+                        Style="{StaticResource BodyText}"
+                        Text="{x:Bind local:Ui.T(Store.Strings, 'enh.length'), Mode=OneWay}" />
+                    <toolkit:Segmented
+                        x:Name="LengthRow"
+                        Grid.Column="1"
+                        Width="150"
+                        AutomationProperties.HelpText="{x:Bind Panel.LengthHelp, Mode=OneWay}"
+                        AutomationProperties.LabeledBy="{x:Bind LengthLabel}"
+                        Style="{StaticResource ChoiceRow}"
+                        ToolTipService.ToolTip="{x:Bind Panel.LengthHelp, Mode=OneWay}" />
+                </Grid>
+                <TextBlock
+                    Margin="0,7,0,0"
+                    Style="{StaticResource DimHelpText}"
+                    Text="{x:Bind Panel.FilterLoad, Mode=OneWay}"
+                    Typography.NumeralAlignment="Tabular"
+                    Visibility="{x:Bind local:Ui.ShownIf(Panel.FilterLoad), Mode=OneWay}" />
+                <TextBlock
+                    Margin="0,7,0,0"
+                    AutomationProperties.LiveSetting="Polite"
+                    Style="{StaticResource NoticeText}"
+                    Text="{x:Bind Panel.FilterNotice, Mode=OneWay}"
+                    Visibility="{x:Bind local:Ui.ShownIf(Panel.FilterNotice), Mode=OneWay}" />
+            </StackPanel>
+
+            <Rectangle Style="{StaticResource PanelRule}" />
+
+            <!-- DSD output: next to upsampling, which it sets the rate of. -->
+            <TextBlock x:Name="DsdHead" Style="{StaticResource PanelHeadText}" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.dsd'), Mode=OneWay}" />
+            <toolkit:Segmented
+                x:Name="DsdRow"
+                AutomationProperties.HelpText="{x:Bind Panel.DsdHelp, Mode=OneWay}"
+                AutomationProperties.LabeledBy="{x:Bind DsdHead}"
+                Style="{StaticResource ChoiceRow}"
+                ToolTipService.ToolTip="{x:Bind Panel.DsdHelp, Mode=OneWay}" />
+            <StackPanel Visibility="{x:Bind local:Ui.Shown(Panel.DsdOn), Mode=OneWay}">
+                <TextBlock
+                    Margin="0,7,0,0"
+                    Style="{StaticResource HelpText}"
+                    Text="{x:Bind Panel.DsdHelp, Mode=OneWay}" />
+                <TextBlock
+                    x:Name="ModulatorHead"
+                    Margin="0,12,0,4"
+                    Style="{StaticResource RowLabelText}"
+                    Text="{x:Bind local:Ui.T(Store.Strings, 'enh.modulator'), Mode=OneWay}" />
+                <StackPanel
+                    x:Name="ModulatorRadios"
+                    AutomationProperties.LabeledBy="{x:Bind ModulatorHead}"
+                    Spacing="2"
+                    TabFocusNavigation="Once"
+                    XYFocusKeyboardNavigation="Enabled" />
+            </StackPanel>
+            <TextBlock
+                Margin="0,7,0,0"
+                Style="{StaticResource DimHelpText}"
+                Text="{x:Bind Panel.DsdLoad, Mode=OneWay}"
+                Typography.NumeralAlignment="Tabular"
+                Visibility="{x:Bind local:Ui.ShownIf(Panel.DsdLoad), Mode=OneWay}" />
+            <TextBlock
+                Margin="0,7,0,0"
+                AutomationProperties.LiveSetting="Polite"
+                Style="{StaticResource NoticeText}"
+                Text="{x:Bind Panel.DsdNotice, Mode=OneWay}"
+                Visibility="{x:Bind local:Ui.ShownIf(Panel.DsdNotice), Mode=OneWay}" />
+
+            <Rectangle Style="{StaticResource PanelRule}" />
+
+            <TextBlock x:Name="CrossfeedHead" Style="{StaticResource PanelHeadText}" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.crossfeed'), Mode=OneWay}" />
+            <toolkit:Segmented
+                x:Name="CrossfeedRow"
+                AutomationProperties.HelpText="{x:Bind local:Ui.T(Store.Strings, 'enh.crossfeedHelp'), Mode=OneWay}"
+                AutomationProperties.LabeledBy="{x:Bind CrossfeedHead}"
+                Style="{StaticResource ChoiceRow}"
+                ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'enh.crossfeedHelp'), Mode=OneWay}" />
+
+            <Rectangle Style="{StaticResource PanelRule}" />
+
+            <!-- The equalizer is a section of its own: its preset here, and the way there. -->
+            <Button
+                x:Name="EqualizerRow"
+                Margin="-4,0"
+                Padding="12,9"
+                HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Stretch"
+                AutomationProperties.HelpText="{x:Bind local:Ui.T(Store.Strings, 'enh.eqHelp'), Mode=OneWay}"
+                AutomationProperties.Name="{x:Bind local:Ui.EqRowName(Store.Strings, Panel.EqLine), Mode=OneWay}"
+                Background="{StaticResource CardFillBrush}"
+                BorderBrush="{StaticResource CardEdgeBrush}"
+                Click="OnEqualizerClick"
+                ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'enh.eqHelp'), Mode=OneWay}">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Vertical" Spacing="1">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock FontSize="13.5" Style="{StaticResource BodyText}" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.eq'), Mode=OneWay}" />
+                            <TextBlock FontSize="12.5" VerticalAlignment="Center" Style="{StaticResource MistText}" Text="{x:Bind Panel.EqLine, Mode=OneWay}" />
+                        </StackPanel>
+                        <TextBlock
+                            Style="{StaticResource HelpText}"
+                            Text="{x:Bind Panel.IrLine, Mode=OneWay}"
+                            Visibility="{x:Bind local:Ui.ShownIf(Panel.IrLine), Mode=OneWay}" />
+                    </StackPanel>
+                    <StackPanel
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        Orientation="Horizontal"
+                        Spacing="6">
+                        <TextBlock FontSize="13" Style="{StaticResource MistText}" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.eqOpen'), Mode=OneWay}" />
+                        <!-- The chevron points the way the page goes: mirrored right to left. -->
+                        <FontIcon
+                            FontSize="11"
+                            Foreground="{StaticResource MistBrush}"
+                            Glyph="&#xE76C;"
+                            MirroredWhenRightToLeft="True"
+                            Style="{StaticResource GlyphIcon}" />
+                    </StackPanel>
+                </Grid>
+            </Button>
+
+            <Rectangle Style="{StaticResource PanelRule}" />
+
+            <!-- Volume levelling: the choice, how much of the library is measured, the tags. -->
+            <TextBlock x:Name="LevelHead" Style="{StaticResource PanelHeadText}" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.level'), Mode=OneWay}" />
+            <toolkit:Segmented
+                x:Name="LevelRow"
+                AutomationProperties.HelpText="{x:Bind local:Ui.T(Store.Strings, 'enh.levelHelp'), Mode=OneWay}"
+                AutomationProperties.LabeledBy="{x:Bind LevelHead}"
+                Style="{StaticResource ChoiceRow}"
+                ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'enh.levelHelp'), Mode=OneWay}" />
+            <ItemsControl Margin="0,4,0,0" ItemsSource="{x:Bind Panel.Levelling, Mode=OneWay}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="model:LevellingLine">
+                        <Grid Margin="0,4,0,0" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Spacing="4">
+                                <TextBlock
+                                    AutomationProperties.LiveSetting="Polite"
+                                    Style="{StaticResource DimHelpText}"
+                                    Text="{x:Bind Text}"
+                                    Typography.NumeralAlignment="Tabular" />
+                                <ProgressBar
+                                    Maximum="1"
+                                    Value="{x:Bind local:Ui.Fraction(Progress)}"
+                                    Visibility="{x:Bind local:Ui.ShownIfValue(Progress)}" />
+                            </StackPanel>
+                            <Button
+                                Grid.Column="1"
+                                Padding="8,4"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Click="OnLevellingClick"
+                                Content="{x:Bind ActionText}"
+                                FontSize="13"
+                                Foreground="{StaticResource PorcelainBrush}"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Tag="{x:Bind}"
+                                Visibility="{x:Bind local:Ui.ShownIf(ActionText)}" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <!-- Writing into the listener's files is asked about first. -->
+            <StackPanel
+                Margin="0,8,0,0"
+                Padding="12,10"
+                Background="{StaticResource CardFillBrush}"
+                BorderBrush="{StaticResource CardEdgeBrush}"
+                BorderThickness="1"
+                CornerRadius="4"
+                Spacing="10"
+                Visibility="{x:Bind local:Ui.ShownIf(Panel.TagsQuestion), Mode=OneWay}">
+                <TextBlock Style="{StaticResource NoticeText}" Text="{x:Bind Panel.TagsQuestion, Mode=OneWay}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button
+                        x:Name="WriteTags"
+                        Padding="12,4"
+                        Click="OnWriteTagsClick"
+                        Content="{x:Bind local:Ui.T(Store.Strings, 'enh.tagsYes'), Mode=OneWay}"
+                        FontSize="13" />
+                    <Button
+                        Padding="12,4"
+                        Click="OnCancelTagsClick"
+                        Content="{x:Bind local:Ui.T(Store.Strings, 'pl.cancel'), Mode=OneWay}"
+                        FontSize="13" />
+                </StackPanel>
+            </StackPanel>
+
+            <Rectangle Style="{StaticResource PanelRule}" />
+
+            <!-- The peak headroom: it acts only while something rebuilds the waveform. -->
+            <Grid ColumnSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="3">
+                    <TextBlock
+                        FontFamily="{StaticResource BarlowSemiBold}"
+                        Style="{StaticResource BodyText}"
+                        Text="{x:Bind local:Ui.T(Store.Strings, 'enh.peak'), Mode=OneWay}"
+                        TextTrimming="None"
+                        TextWrapping="WrapWholeWords" />
+                    <TextBlock Style="{StaticResource HelpText}" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.peakHelp'), Mode=OneWay}" />
+                </StackPanel>
+                <ToggleSwitch
+                    x:Name="PeakSwitch"
+                    Grid.Column="1"
+                    AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'enh.peak'), Mode=OneWay}"
+                    IsOn="{x:Bind Panel.PeakHeadroom, Mode=OneWay}"
+                    Style="{StaticResource BareToggleSwitch}"
+                    Toggled="OnPeakToggled" />
+            </Grid>
+
+            <Rectangle Style="{StaticResource PanelRule}" />
+
+            <!-- MP3 and AAC: corrections that leave lossless files alone. -->
+            <TextBlock Style="{StaticResource PanelHeadText}" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.lossy'), Mode=OneWay}" />
+            <Grid ColumnSpacing="14" RowSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <StackPanel Spacing="2">
+                    <TextBlock Style="{StaticResource RowLabelText}" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.headroom'), Mode=OneWay}" />
+                    <TextBlock Style="{StaticResource HelpText}" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.headroomHelp'), Mode=OneWay}" />
+                </StackPanel>
+                <ToggleSwitch
+                    x:Name="HeadroomSwitch"
+                    Grid.Column="1"
+                    AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'enh.headroom'), Mode=OneWay}"
+                    IsOn="{x:Bind Panel.Headroom, Mode=OneWay}"
+                    Style="{StaticResource BareToggleSwitch}"
+                    Toggled="OnHeadroomToggled" />
+                <StackPanel Grid.Row="1" Spacing="2">
+                    <TextBlock Style="{StaticResource RowLabelText}" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.restore'), Mode=OneWay}" />
+                    <TextBlock Style="{StaticResource HelpText}" Text="{x:Bind local:Ui.T(Store.Strings, 'enh.restoreHelp'), Mode=OneWay}" />
+                </StackPanel>
+                <ToggleSwitch
+                    x:Name="RestoreSwitch"
+                    Grid.Row="1"
+                    Grid.Column="1"
+                    AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'enh.restore'), Mode=OneWay}"
+                    IsOn="{x:Bind Panel.RestoreHighs, Mode=OneWay}"
+                    Style="{StaticResource BareToggleSwitch}"
+                    Toggled="OnRestoreToggled" />
+            </Grid>
+            <TextBlock
+                Margin="0,8,0,0"
+                Style="{StaticResource DimHelpText}"
+                Text="{x:Bind local:Ui.T(Store.Strings, 'enh.losslessNote'), Mode=OneWay}" />
+
+            <Rectangle Style="{StaticResource PanelRule}" />
+
+            <!-- Why bit-perfect is off (violet), or that the signal goes untouched (brass). -->
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Ellipse
+                    Width="7"
+                    Height="7"
+                    Margin="0,6,0,0"
+                    VerticalAlignment="Top"
+                    Fill="{x:Bind local:Ui.SignalBrush(Panel.FooterProcessing), Mode=OneWay}" />
+                <TextBlock
+                    Grid.Column="1"
+                    AutomationProperties.LiveSetting="Polite"
+                    FontSize="13"
+                    Foreground="{x:Bind local:Ui.SignalBrush(Panel.FooterProcessing), Mode=OneWay}"
+                    LineHeight="18"
+                    Style="{StaticResource BodyText}"
+                    Text="{x:Bind Panel.Footer, Mode=OneWay}"
+                    TextTrimming="None"
+                    TextWrapping="WrapWholeWords" />
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

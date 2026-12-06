@@ -1,0 +1,258 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The settings, a page of their own as Windows 11's Settings app draws one
+  (design/mock/win-settings.html, #settings): the back arrow and the title, then section heads
+  and cards (the toolkit's SettingsCard and SettingsExpander), each with its icon, its name and
+  help, and its control on the right. Playback (smooth pause and seek; crossfade, opening to its
+  length), Appearance (the language, star ratings), Network (lyrics from the internet; the
+  phone remote, opening to its code and address), About (the version). Switches neutral.
+-->
+<Page
+    x:Class="BitSpring.App.Pages.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:BitSpring.App.Controls"
+    xmlns:local="using:BitSpring.App"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
+    Background="Transparent"
+    FontFamily="{StaticResource BarlowRegular}"
+    NavigationCacheMode="Disabled">
+
+    <Page.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="ms-appx:///Theme/Neutral.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <!-- The cards' names and help, the lists and the buttons in Barlow, as the rest of the app. -->
+            <StaticResource x:Key="ContentControlThemeFontFamily" ResourceKey="BarlowRegular" />
+            <!-- A section's head: Barlow 600, 14, as Windows' Settings sets them. -->
+            <Style x:Key="SectionHeadText" TargetType="TextBlock" BasedOn="{StaticResource BodyText}">
+                <Setter Property="FontFamily" Value="{StaticResource BarlowSemiBold}" />
+                <Setter Property="Margin" Value="1,20,0,8" />
+            </Style>
+            <Style x:Key="CardIcon" TargetType="FontIcon" BasedOn="{StaticResource GlyphIcon}">
+                <Setter Property="FontSize" Value="18" />
+                <Setter Property="Foreground" Value="{StaticResource MistBrush}" />
+            </Style>
+            <Style TargetType="toolkit:SettingsCard">
+                <Setter Property="Margin" Value="0,0,0,3" />
+            </Style>
+            <Style TargetType="toolkit:SettingsExpander">
+                <Setter Property="Margin" Value="0,0,0,3" />
+            </Style>
+        </ResourceDictionary>
+    </Page.Resources>
+
+    <ScrollViewer
+        x:Name="Scroller"
+        HorizontalScrollMode="Disabled"
+        VerticalScrollBarVisibility="Auto">
+        <!-- As wide as the window allows up to a measure, from the start edge (as Windows' Settings). -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MaxWidth="940" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Padding="40,22,40,32">
+
+                <!-- The way back to the section the settings were opened over. -->
+                <StackPanel Margin="0,0,0,4" Orientation="Horizontal" Spacing="14">
+                    <Button
+                        x:Name="BackKey"
+                        Width="32"
+                        Height="32"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'lib.back'), Mode=OneWay}"
+                        Click="OnBackClick"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'lib.back'), Mode=OneWay}">
+                        <Button.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="Escape" />
+                            <KeyboardAccelerator Key="Left" Modifiers="Menu" />
+                        </Button.KeyboardAccelerators>
+                        <FontIcon
+                            FontSize="16"
+                            Glyph="&#xE72B;"
+                            MirroredWhenRightToLeft="True"
+                            Style="{StaticResource GlyphIcon}" />
+                    </Button>
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        AutomationProperties.HeadingLevel="Level1"
+                        FontFamily="{StaticResource CondensedSemiBold}"
+                        FontSize="28"
+                        Foreground="{StaticResource PorcelainBrush}"
+                        Text="{x:Bind local:Ui.T(Store.Strings, 'settings.label'), Mode=OneWay}" />
+                </StackPanel>
+
+                <!-- ===== Playback ===== -->
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SectionHeadText}"
+                    Text="{x:Bind local:Ui.T(Store.Strings, 'settings.playback'), Mode=OneWay}" />
+                <toolkit:SettingsCard
+                    Description="{x:Bind local:Ui.T(Store.Strings, 'settings.fadesHelp'), Mode=OneWay}"
+                    Header="{x:Bind local:Ui.T(Store.Strings, 'settings.fades'), Mode=OneWay}">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE769;" Style="{StaticResource CardIcon}" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ToggleSwitch
+                        x:Name="FadesSwitch"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'settings.fades'), Mode=OneWay}"
+                        IsOn="{x:Bind Settings.Fades, Mode=OneWay}"
+                        OffContent=""
+                        OnContent=""
+                        Toggled="OnFadesToggled" />
+                </toolkit:SettingsCard>
+                <toolkit:SettingsExpander
+                    Description="{x:Bind local:Ui.T(Store.Strings, 'settings.crossfadeHelp'), Mode=OneWay}"
+                    Header="{x:Bind local:Ui.T(Store.Strings, 'settings.crossfade'), Mode=OneWay}"
+                    IsExpanded="{x:Bind Settings.Crossfade, Mode=OneWay}">
+                    <toolkit:SettingsExpander.HeaderIcon>
+                        <FontIcon Glyph="&#xE8AB;" Style="{StaticResource CardIcon}" />
+                    </toolkit:SettingsExpander.HeaderIcon>
+                    <ToggleSwitch
+                        x:Name="CrossfadeSwitch"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'settings.crossfade'), Mode=OneWay}"
+                        IsOn="{x:Bind Settings.Crossfade, Mode=OneWay}"
+                        OffContent=""
+                        OnContent=""
+                        Toggled="OnCrossfadeToggled" />
+                    <toolkit:SettingsExpander.Items>
+                        <toolkit:SettingsCard Header="{x:Bind local:Ui.T(Store.Strings, 'settings.crossfadeLength'), Mode=OneWay}" IsEnabled="{x:Bind Settings.Crossfade, Mode=OneWay}">
+                            <ComboBox
+                                x:Name="CrossfadeLength"
+                                MinWidth="96"
+                                AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'settings.crossfadeLength'), Mode=OneWay}"
+                                SelectionChanged="OnCrossfadeLengthPicked" />
+                        </toolkit:SettingsCard>
+                    </toolkit:SettingsExpander.Items>
+                </toolkit:SettingsExpander>
+
+                <!-- ===== Appearance ===== -->
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SectionHeadText}"
+                    Text="{x:Bind local:Ui.T(Store.Strings, 'settings.appearance'), Mode=OneWay}" />
+                <toolkit:SettingsCard Header="{x:Bind local:Ui.T(Store.Strings, 'settings.language'), Mode=OneWay}">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE774;" Style="{StaticResource CardIcon}" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ComboBox
+                        x:Name="LanguageBox"
+                        MinWidth="180"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'settings.language'), Mode=OneWay}"
+                        SelectionChanged="OnLanguagePicked" />
+                </toolkit:SettingsCard>
+                <toolkit:SettingsCard
+                    Description="{x:Bind local:Ui.T(Store.Strings, 'settings.ratingsHelp'), Mode=OneWay}"
+                    Header="{x:Bind local:Ui.T(Store.Strings, 'settings.ratings'), Mode=OneWay}">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE734;" Style="{StaticResource CardIcon}" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ToggleSwitch
+                        x:Name="RatingsSwitch"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'settings.ratings'), Mode=OneWay}"
+                        IsOn="{x:Bind Settings.Ratings, Mode=OneWay}"
+                        OffContent=""
+                        OnContent=""
+                        Toggled="OnRatingsToggled" />
+                </toolkit:SettingsCard>
+
+                <!-- ===== Network ===== -->
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SectionHeadText}"
+                    Text="{x:Bind local:Ui.T(Store.Strings, 'settings.network'), Mode=OneWay}" />
+                <toolkit:SettingsCard
+                    Description="{x:Bind local:Ui.T(Store.Strings, 'lyrics.settingHelp'), Mode=OneWay}"
+                    Header="{x:Bind local:Ui.T(Store.Strings, 'lyrics.setting'), Mode=OneWay}">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE8BD;" Style="{StaticResource CardIcon}" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ToggleSwitch
+                        x:Name="LyricsSwitch"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'lyrics.setting'), Mode=OneWay}"
+                        IsOn="{x:Bind Settings.LyricsOnline, Mode=OneWay}"
+                        OffContent=""
+                        OnContent=""
+                        Toggled="OnLyricsToggled" />
+                </toolkit:SettingsCard>
+                <!-- The phone remote: switched on, the core listens on the local network. -->
+                <toolkit:SettingsExpander
+                    x:Name="RemoteCard"
+                    Description="{x:Bind local:Ui.Sentences(Store.Strings, 'remote.help', Settings.RemoteError), Mode=OneWay}"
+                    Header="{x:Bind local:Ui.T(Store.Strings, 'remote.setting'), Mode=OneWay}"
+                    IsExpanded="{x:Bind Settings.RemoteOn, Mode=OneWay}">
+                    <toolkit:SettingsExpander.HeaderIcon>
+                        <FontIcon Glyph="&#xE8EA;" Style="{StaticResource CardIcon}" />
+                    </toolkit:SettingsExpander.HeaderIcon>
+                    <ToggleSwitch
+                        x:Name="RemoteSwitch"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'remote.setting'), Mode=OneWay}"
+                        IsOn="{x:Bind Settings.RemoteOn, Mode=OneWay}"
+                        OffContent=""
+                        OnContent=""
+                        Toggled="OnRemoteToggled" />
+                    <toolkit:SettingsExpander.ItemsFooter>
+                        <Grid
+                            Padding="58,12,16,14"
+                            ColumnSpacing="16"
+                            Visibility="{x:Bind local:Ui.ShownIf(Settings.Remote.Url), Mode=OneWay}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <controls:QrView
+                                Width="112"
+                                Height="112"
+                                AutomationProperties.AccessibilityView="Raw"
+                                Code="{x:Bind Settings.RemoteCode, Mode=OneWay}" />
+                            <StackPanel
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Spacing="4">
+                                <!-- The address is a machine's: always left to right. -->
+                                <TextBlock
+                                    FlowDirection="LeftToRight"
+                                    FontFamily="Consolas"
+                                    FontSize="13"
+                                    Foreground="{StaticResource PorcelainBrush}"
+                                    IsTextSelectionEnabled="True"
+                                    Text="{x:Bind Settings.Remote.Url, Mode=OneWay}"
+                                    TextWrapping="Wrap" />
+                                <TextBlock
+                                    FontSize="12.5"
+                                    Style="{StaticResource HelpText}"
+                                    Text="{x:Bind local:Ui.T(Store.Strings, 'remote.scan'), Mode=OneWay}" />
+                            </StackPanel>
+                            <Button
+                                x:Name="NewAddressKey"
+                                Grid.Column="2"
+                                VerticalAlignment="Center"
+                                AutomationProperties.HelpText="{x:Bind local:Ui.T(Store.Strings, 'remote.newHelp'), Mode=OneWay}"
+                                Click="OnNewAddressClick"
+                                Content="{x:Bind local:Ui.T(Store.Strings, 'remote.newAddress'), Mode=OneWay}"
+                                ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'remote.newHelp'), Mode=OneWay}" />
+                        </Grid>
+                    </toolkit:SettingsExpander.ItemsFooter>
+                </toolkit:SettingsExpander>
+
+                <!-- ===== About ===== -->
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SectionHeadText}"
+                    Text="{x:Bind local:Ui.T(Store.Strings, 'settings.about'), Mode=OneWay}" />
+                <toolkit:SettingsCard Description="{x:Bind Settings.VersionLine, Mode=OneWay}">
+                    <toolkit:SettingsCard.Header>
+                        <!-- The brand's name: the one word not translated. -->
+                        <TextBlock Text="BitSpring" />
+                    </toolkit:SettingsCard.Header>
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <ImageIcon Source="ms-appx:///Assets/BitSpring-64.png" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                </toolkit:SettingsCard>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</Page>

@@ -25,9 +25,10 @@ public enum CoreChoice
 /// (<c>--snapshot-xaml &lt;file.png&gt;</c>: XAML's own drawing of it, see
 /// <see cref="Snapshot"/>); <c>--section=library</c> (or <c>equalizer</c>) starts in that
 /// section, <c>--view=tracks</c> (any of the library's sections) in that part of the library;
-/// <c>--open=output</c> opens the output key's panel first, <c>--open=folders</c> the music
+/// <c>--open=output</c> opens the output key's panel first (<c>--open=enhancers</c> the
+/// Enhancers panel), <c>--open=settings</c> the settings page, <c>--open=folders</c> the music
 /// folders dialog, <c>--open=album:&lt;title&gt;</c> that album's page (a snapshot then has it
-/// too); <c>--lang=&lt;code&gt;</c> sets the UI language (<c>ar</c>, <c>de</c>, ...) instead of
+/// too), and <c>--scroll=end</c> scrolls what is opened to its end; <c>--lang=&lt;code&gt;</c> sets the UI language (<c>ar</c>, <c>de</c>, ...) instead of
 /// the setting's; <c>--size=&lt;width&gt;x&lt;height&gt;</c> (or <c>--size=min</c>) the
 /// window's size; <c>--background</c> (implied by either snapshot) keeps the window out of sight:
 /// transparent, never activated, not in the taskbar or Alt+Tab.
@@ -58,8 +59,11 @@ public sealed record StartOptions
     /// </summary>
     public bool Background { get; init; }
 
-    /// <summary>What to open at the start: the output panel (<c>output</c>), the folders dialog (<c>folders</c>), an album's page (<c>album:</c> and its title); null: nothing.</summary>
+    /// <summary>What to open at the start: the output or Enhancers panel (<c>output</c>, <c>enhancers</c>), the settings (<c>settings</c>), the folders dialog (<c>folders</c>), an album's page (<c>album:</c> and its title); null: nothing.</summary>
     public string? Open { get; init; }
+
+    /// <summary>What <see cref="Open"/> opens is scrolled to its end (<c>--scroll=end</c>), for a look at its foot.</summary>
+    public bool ScrollToEnd { get; init; }
 
     /// <summary>The section to start in: 0 Now Playing (the default), 1 the library, 2 the equalizer.</summary>
     public int Section { get; init; }
@@ -125,6 +129,9 @@ public sealed record StartOptions
                     break;
                 case "--open" when value is not null:
                     options = options with { Open = value };
+                    break;
+                case "--scroll" when value == "end":
+                    options = options with { ScrollToEnd = true };
                     break;
                 case "--section" when value is not null:
                     options = options with { Section = value switch { "library" => 1, "equalizer" => 2, _ => 0 } };

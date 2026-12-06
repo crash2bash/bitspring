@@ -9,9 +9,9 @@ still ship the Tauri build.
 
 | Project | What it is | In the Apple app |
 | --- | --- | --- |
-| `BitSpring.App` | The WinUI 3 app (Windows App SDK 2.7, unpackaged, the SDK carried inside, x64): the window with its own title bar on Mica, the sections, the Now Playing screen, the output panel, files in (the pickers, a drop, the command line), the Library (`Pages/LibraryPage`, the music folders dialog `Pages/FoldersDialog`, the artwork `Controls/CoverView`), the bar at the foot of the other sections (`Controls/NowBar`), and a placeholder for the Equalizer. The brand's tokens and type are in `Theme/Brand.xaml`; Barlow is linked from the Apple app's resources. | the Xcode app target |
+| `BitSpring.App` | The WinUI 3 app (Windows App SDK 2.7, unpackaged, the SDK carried inside, x64): the window with its own title bar on Mica, the sections, the Now Playing screen, the output panel (`Controls/OutputView`: the outputs, the volume where the DAC has none, exclusive access, DSD over DoP, the channel check), the Enhancers panel (`Controls/EnhancersView`), the settings page (`Pages/SettingsPage`, with the phone remote's code drawn by `Controls/QrView`), files in (the pickers, a drop, the command line), the Library (`Pages/LibraryPage`, the music folders dialog `Pages/FoldersDialog`, the artwork `Controls/CoverView`), the bar at the foot of the other sections (`Controls/NowBar`), and a placeholder for the Equalizer. The brand's tokens and type are in `Theme/Brand.xaml`, the system's controls drawn neutral (switches, radio buttons, Segmented, sliders: porcelain, never the accent blue) in `Theme/Neutral.xaml`; Barlow is linked from the Apple app's resources. | the Xcode app target |
 | `BitSpring.Core` | The binding: the C door (`Native`), `RustBackend` (start, calls on its own threads, events to every subscriber, shutdown), `CoreException`, `CoreFolders` (the native app's development folders; the Tauri app's, website and Store builds), the `IBackend` interface. Copies `bitspring_windows.dll` next to whatever references it. | `BitSpringCore` |
-| `BitSpring.Model` | Everything the screens bind to, with no UI framework: `PlayerApi` (the commands, typed), the core's types with their JSON (source-generated), `PlayerStore` and `MarksStore`, the library (`LibraryStore`, and under it `LibraryQuery`, `FolderTree` and `LibraryWords`: the web UI's search, orders, groups and folder tree as plain functions), `Readout`, `MeterBallistics` and `LevelMeters`, `Strings` (the web UI's translations), `Format`, `UiSettings` (`ui-settings.json`, shared with the other apps), `ResumeStore` (where listening stopped), and `FakeBackend`, the stand-in core. | `BitSpringModel` |
+| `BitSpring.Model` | Everything the screens bind to, with no UI framework: `PlayerApi` (the commands, typed), the core's types with their JSON (source-generated), `PlayerStore` (its processing, the channel check, the volume and the levelling in `PlayerStore.Processing`) and `MarksStore`, the panels' and the page's models (`EnhancersPanel`, `OutputPanel`, `SettingsStore`; `Enhancers` holds the web UI's rules for them as plain functions, `Remote` the phone remote's status and its QR code), the library (`LibraryStore`, and under it `LibraryQuery`, `FolderTree` and `LibraryWords`: the web UI's search, orders, groups and folder tree as plain functions), `Readout`, `MeterBallistics` and `LevelMeters`, `Strings` (the web UI's translations), `Format`, `UiSettings` (`ui-settings.json`, shared with the other apps), `ResumeStore` (where listening stopped), and `FakeBackend`, the stand-in core. | `BitSpringModel` |
 | `BitSpring.Tests` | xunit tests: the model over the stand-in, and the binding over the real DLL. | `Tests/` |
 
 The translations are not copied here: the model's project links
@@ -64,7 +64,9 @@ Program Files, set `DOTNET_ROOT` to it first.
 - `--fake`: the stand-in core, bit-perfect; `--fake=processing`, upsampled; `--fake=empty`,
   nothing queued and no library (the first start); `--fake=unplugged`, the DAC pulled out
   mid-track; `--fake=scanning`, a library scan under way, with a folder skipped and files that
-  couldn't be read. The stand-in's library is the design mock's ten albums in two folders. Nothing
+  couldn't be read. The stand-in has four outputs (the FiiO Q7 over USB, the system's speakers,
+  Bluetooth headphones, a network player), answers the channel check with three silent seconds,
+  the levelling with a library part measured, and the phone remote with a made-up address. The stand-in's library is the design mock's ten albums in two folders. Nothing
   is opened, nothing plays, nothing is kept.
 
 Where listening stopped is kept beside `ui-settings.json`, as the Android app keeps it:
@@ -84,9 +86,13 @@ activation at the bottom of the windows, so it never takes the focus or comes to
 left out of the taskbar and Alt+Tab. It stays on a screen, where it would open (off every screen
 it would get 96 DPI and lay out at the wrong scale), so both snapshot options still draw it as it
 is. Both imply it, so a snapshot never shows up on the screen of whoever is at the machine. `--section=library` (or `equalizer`) starts in that section, `--view=albums|artists|tracks|genres|folders|playlists`
-in that part of the library. `--open=output` opens the output panel first, `--open=folders` the
-music folders dialog, `--open=album:<title>` that album's page; with `--snapshot-xaml` a panel
-or dialog is drawn to `<file>-popup1.png` beside the window's picture.
+in that part of the library. `--open=output` opens the output panel first, `--open=enhancers` the Enhancers panel,
+`--open=settings` the settings page, `--open=folders` the music folders dialog,
+`--open=album:<title>` that album's page; `--scroll=end` scrolls the panel or the page to its
+foot. With `--snapshot-xaml` a panel or dialog is drawn to `<file>-popup1.png` beside the
+window's picture. On the stand-in, `--open=settings` shows the crossfade on (4 s) and the phone
+remote on, and `--open=enhancers` an output to copy from, as the design mock has them; the
+real core's phone remote is never switched on by an option.
 
 ## How the UI uses the model
 
@@ -125,6 +131,19 @@ or dialog is drawn to `<file>-popup1.png` beside the window's picture.
   (`CoverPathAsync`), decoded at the size shown (`CoverView`). Playing from the library hands
   the store paths (`PlayAlbumAsync`, `PlayFromAsync`, `ShuffleAsync`, `EnqueueAsync`); the
   Now Playing menu and the bar at the foot come back with `Session.Goto`.
+- **Enhancers, output, settings.** `session.Enhancers.SetOpen(true/false)` and
+  `session.Output.SetOpen(...)` as their flyouts open and close: the levelling's progress and the
+  output's volume are asked only while open. A pick goes to the panel (`PickUpsample`,
+  `PickFilter`, ...), which keeps it as the output's own (`dspByDevice` in `ui-settings.json`)
+  and sends `set_dsp`; a step down the core took (the filter, the DSD rate) is adopted and said
+  in the panel. Turning DSD over DoP on or off restarts a DSD track in place; the channel check
+  (`channel_test`) takes over the output for three seconds, then the track that was on starts
+  again (one waiting, paused at its place, keeps waiting).
+  The settings page binds to `SettingsStore`: smooth pause and seek (`set_fades`), crossfade
+  (`set_crossfade`), the language (the strings swapped live), star ratings and lyrics online
+  (kept for stage 7), the phone remote (`remote_enable`, `remote_new_address`, asked about
+  first). There is no update check: the core's `update_check` says it is off in this shell, so
+  About shows the version alone (stage 8 brings the updater).
 - **Meters.** `LevelMeters.Frame(nowMs, store.Playing)` once per rendered frame
   (`CompositionTarget.Rendering`), then draw `Ballistics`; no bindings involved.
 

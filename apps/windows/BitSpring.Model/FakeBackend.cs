@@ -45,6 +45,9 @@ public sealed class FakeBackend : IBackend
     /// <summary>The built-in speakers' uid.</summary>
     public const string Speakers = "{0.0.0.00000000}.{2b9e4c07-51d3-4a6f-8b02-7e6d1f9a3c54}";
 
+    /// <summary>Bluetooth headphones' uid: 48 kHz through the Windows mixer only.</summary>
+    public const string Headphones = "{0.0.0.00000000}.{9d41b7e2-6c03-4f58-a1e9-3b7c58d20f16}";
+
     /// <summary>A network player's uid (UPnP), found only when the outputs are looked for.</summary>
     public const string LivingRoom = "upnp:uuid:5f1c2a7e-0b8d-4e3a-9c61-2d4f7a8b9e10";
 
@@ -67,8 +70,8 @@ public sealed class FakeBackend : IBackend
             Transport = "Usb",
             Rates = [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000],
             NominalRate = 48000,
-            IsDefault = true,
             BitPerfectCapable = true,
+            // (768 kHz carries DSD256 as DoP at most.)
             MaxDop = 256,
         },
         new Device
@@ -77,9 +80,18 @@ public sealed class FakeBackend : IBackend
             Key = Speakers,
             Name = "Speakers (Realtek(R) Audio)",
             Transport = "BuiltIn",
-            Rates = [44100, 48000, 96000, 192000],
+            Rates = [44100, 48000],
             NominalRate = 48000,
-            BitPerfectCapable = true,
+            IsDefault = true,
+        },
+        new Device
+        {
+            Uid = Headphones,
+            Key = Headphones,
+            Name = "Headphones (WH-1000XM5)",
+            Transport = "Bluetooth",
+            Rates = [48000],
+            NominalRate = 48000,
         },
         new Device
         {
@@ -120,6 +132,18 @@ public sealed class FakeBackend : IBackend
     private long marksRev = 1;
     /// <summary>The output's failure, as the core reports it while the track waits for Play (the DAC pulled out).</summary>
     private EngineError? outputError;
+    /// <summary>The channel check playing in place of the queue's track (three seconds of tones).</summary>
+    private Track? test;
+    private FilterStep? filterStep;
+    private DsdStep? dsdStep;
+    private long steps;
+    /// <summary>The Q7 has no volume of its own: the player's, in percent. The network player's is its own.</summary>
+    private readonly Dictionary<string, OutputVolume> volumes = new()
+    {
+        [Q7] = new OutputVolume { Level = 100, Kind = "software" },
+        [LivingRoom] = new OutputVolume { Level = 40, Kind = "device" },
+    };
+    private int remoteKey = 1;
 
     /// <summary>
     /// The stand-in, playing the first movement 1:17 in, in <paramref name="scene"/> (with
@@ -155,6 +179,37 @@ public sealed class FakeBackend : IBackend
     }
 
     public FakeScene Scene { get; }
+
+    /// <summary>How much of the library volume levelling has measured (812 of 1,026, as the mock says): change it under <see cref="Change"/>.</summary>
+    public LoudnessStatus Loudness { get; set; } = new() { Analysed = 812, Tracks = 1026 };
+
+    /// <summary>The phone remote: off, as on a first start. Switched on, it "listens" at a made-up address.</summary>
+    public bool RemoteOn { get; private set; }
+
+    /// <summary>
+    /// The processor couldn't keep up: the stand-in moves the picked output to a cheaper filter, as
+    /// the core does, and says so in its status.
+    /// </summary>
+    public void StepFilter(UpsampleFilter? filter, int? taps)
+    {
+        lock (gate)
+        {
+            var cur = dsp.GetValueOrDefault(device) ?? DspSettings.Defaults;
+            dsp[device] = cur with { UpsampleFilter = filter, UpsampleTaps = taps ?? cur.UpsampleTaps };
+            filterStep = new FilterStep { Seq = ++steps, Filter = filter, Taps = taps, DeviceKey = device };
+        }
+    }
+
+    /// <summary>The same for the DSD output: a lower rate, the lighter modulator, or none (<paramref name="dsdOut"/> null).</summary>
+    public void StepDsd(int? dsdOut, int? order)
+    {
+        lock (gate)
+        {
+            var cur = dsp.GetValueOrDefault(device) ?? DspSettings.Defaults;
+            dsp[device] = cur with { DsdOut = dsdOut, DsdOrder = order ?? cur.DsdOrder };
+            dsdStep = new DsdStep { Seq = ++steps, DsdOut = dsdOut, Order = order, DeviceKey = device };
+        }
+    }
 
     /// <summary>The library it answers the <c>library_*</c> commands from (change it under <see cref="Change"/>).</summary>
     public FakeLibrary Library { get; }
@@ -284,6 +339,7 @@ public sealed class FakeBackend : IBackend
                 position = Math.Clamp(args.GetProperty("seconds").GetDouble(), 0, Current.Duration);
                 return Null;
             case "stop":
+                test = null;
                 active = false;
                 paused = false;
                 finished = false;
@@ -300,6 +356,35 @@ public sealed class FakeBackend : IBackend
                 return Null;
             case "set_fades" or "set_crossfade":
                 return Null;
+            case "output_volume":
+                return JsonSerializer.SerializeToUtf8Bytes(volumes.GetValueOrDefault(args.GetProperty("uid").GetString() ?? ""), Json.OutputVolume);
+            case "set_output_volume":
+                string volumeOf = args.GetProperty("uid").GetString() ?? "";
+                if (volumes.TryGetValue(volumeOf, out var volume))
+                {
+                    volumes[volumeOf] = volume with { Level = Math.Clamp(args.GetProperty("volume").GetInt32(), 0, 100) };
+                }
+                return Null;
+            case "channel_test":
+                return JsonSerializer.SerializeToUtf8Bytes(ChannelTest(args), Json.Signal);
+            case "loudness_status":
+                return JsonSerializer.SerializeToUtf8Bytes(Loudness, Json.LoudnessStatus);
+            case "loudness_analyze":
+                Loudness = Loudness with { Running = args.GetProperty("start").GetBoolean() ? [Loudness.Analysed, Loudness.Tracks] : null };
+                return Null;
+            case "loudness_write_tags":
+                Loudness = args.GetProperty("start").GetBoolean()
+                    ? Loudness with { Tagged = [Loudness.Untagged, 0], Untagged = 0 }
+                    : Loudness with { Tagging = null };
+                return Null;
+            case "remote_status":
+                return JsonSerializer.SerializeToUtf8Bytes(RemoteNow(), Json.RemoteStatus);
+            case "remote_enable":
+                RemoteOn = args.GetProperty("enabled").GetBoolean();
+                return JsonSerializer.SerializeToUtf8Bytes(RemoteNow(), Json.RemoteStatus);
+            case "remote_new_address":
+                remoteKey++;
+                return JsonSerializer.SerializeToUtf8Bytes(RemoteNow(), Json.RemoteStatus);
             case "set_dsp":
                 return JsonSerializer.SerializeToUtf8Bytes(SetDsp(args), Json.DspResult);
             case "eq_state":
@@ -346,7 +431,7 @@ public sealed class FakeBackend : IBackend
 
     private static byte[] Null => "null"u8.ToArray();
 
-    private Track Current => TrackOf(queue.ElementAtOrDefault(index) ?? tracks[0].Path);
+    private Track Current => test ?? TrackOf(queue.ElementAtOrDefault(index) ?? tracks[0].Path);
 
     /// <summary>A track of the album, or one made up for any other path (a test's, a file dropped in).</summary>
     private Track TrackOf(string path) =>
@@ -363,7 +448,16 @@ public sealed class FakeBackend : IBackend
             position += time.GetElapsedTime(since, now).TotalSeconds;
         }
         since = now;
-        while (Running && position >= Current.Duration)
+        // The channel check ends by itself, the queue's track not loaded again.
+        if (test is not null && Running && position >= test.Duration)
+        {
+            position = test.Duration;
+            active = false;
+            finished = true;
+            nowRev++;
+            return;
+        }
+        while (Running && test is null && position >= Current.Duration)
         {
             double over = position - Current.Duration;
             if (repeat == RepeatMode.One)
@@ -398,7 +492,9 @@ public sealed class FakeBackend : IBackend
         PeakDb = Running ? -3.2 : null,
         QueueIndex = active || finished ? index : null,
         NowRev = nowRev,
-        Load = SignalOf(Current).BitPerfect ? null : 0.06,
+        Load = SignalOf(Current).BitPerfect ? null : 0.07,
+        FilterStep = filterStep,
+        DsdStep = dsdStep,
     };
 
     private NowPlaying? NowPlayingNow() => active || finished ? NowOf(Current) : null;
@@ -426,7 +522,8 @@ public sealed class FakeBackend : IBackend
             : settings.UpsampleKhz is double khz ? FamilyRate(track.Rate, khz * 1000)
             : track.Rate;
         bool resampled = rate != track.Rate;
-        bool processed = resampled || settings.Crossfeed is not null;
+        int? dsdOut = exclusive ? settings.DsdOut : null;
+        bool processed = resampled || dsdOut is not null || settings.Crossfeed is not null;
         return new Signal
         {
             SourceRate = track.Rate,
@@ -441,9 +538,34 @@ public sealed class FakeBackend : IBackend
             UpsampleFilter = resampled ? settings.UpsampleFilter : null,
             UpsampleTaps = resampled && settings.UpsampleFilter is not null ? settings.UpsampleTaps : null,
             Crossfeed = settings.Crossfeed,
+            DsdOut = dsdOut,
+            DsdOutOrder = dsdOut is null ? null : settings.DsdOrder,
+            Dop = dsdOut is not null,
             BitPerfect = exclusive && !processed,
         };
     }
+
+    /// <summary>The channel check on output <c>deviceUid</c>: what plays stops, three seconds of tones follow, at 48 kHz.</summary>
+    private Signal ChannelTest(JsonElement args)
+    {
+        string uid = args.GetProperty("deviceUid").GetString() ?? "";
+        if (DeviceList.All(d => d.Uid != uid))
+        {
+            throw CoreException.Other("channel_test: no such output");
+        }
+        device = uid;
+        test = new Track("", "test", 3, 48000, 24);
+        active = true;
+        paused = false;
+        finished = false;
+        position = 0;
+        nowRev++;
+        return SignalOf(test) with { BitPerfect = false };
+    }
+
+    private RemoteStatus RemoteNow() => RemoteOn
+        ? new RemoteStatus { Enabled = true, Url = $"http://192.168.1.20:7313/k/7Fq2{remoteKey}xR9mWb4", Qr = QrCode.Picture() }
+        : new RemoteStatus();
 
     /// <summary>The highest rate of the source's family (44.1 or 48 kHz times a power of two) up to <paramref name="target"/>, as the core upsamples.</summary>
     private static double FamilyRate(int source, double target)
@@ -476,6 +598,7 @@ public sealed class FakeBackend : IBackend
             at = 0;
         }
         index = at;
+        test = null;
         active = true;
         finished = false;
         outputError = null;

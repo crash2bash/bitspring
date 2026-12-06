@@ -77,7 +77,7 @@ public sealed partial class PlayerStore : ObservableObject
     /// <summary>Each output's processing, by settings key (<c>dspByDevice</c>). An output without an entry has the defaults.</summary>
     private readonly Dictionary<string, DspEntry> dspByDevice;
     /// <summary>The settings keys of the outputs DoP is switched on for: DSD goes to them as DoP, not PCM.</summary>
-    private readonly IReadOnlyList<string> dopDevices;
+    private List<string> dopDevices;
     private string lastOutput;
     private string lastSelected;
     /// <summary>Bumped on every switch of output: only the latest one goes on to restart the track.</summary>
@@ -127,10 +127,13 @@ public sealed partial class PlayerStore : ObservableObject
         };
         Selected = settings.String("device", "");
         Exclusive = settings.Bool("exclusive", true);
-        dopDevices = settings.StringList("dopDevices");
+        dopDevices = [.. settings.StringList("dopDevices")];
         dspByDevice = settings.Decoded("dspByDevice", ModelJson.Default.DictionaryStringDspEntry) ?? [];
+        Fades = settings.Bool("fades", true);
+        Crossfade = settings.Double("crossfade", 0);
         lastOutput = $"{Selected}|{Exclusive}";
         lastSelected = Selected;
+        lastDopDevice = Selected;
         Strings = strings;
         ready = true;
         Refresh();
@@ -314,7 +317,7 @@ public sealed partial class PlayerStore : ObservableObject
     /// <summary>The position now, between two polls: for a seek bar drawn every frame. Waiting to resume, the place.</summary>
     public double PositionNow()
     {
-        if (waiting is { } w)
+        if (waiting is { } w && !Testing)
         {
             return w.Position;
         }
@@ -346,6 +349,7 @@ public sealed partial class PlayerStore : ObservableObject
     partial void OnEqStateChanged(EqState? value) => Refresh();
     partial void OnLoadingChanged(bool value) => KeepIfChanged();
     partial void OnPlayingChanged(bool value) => KeepWhilePlaying(value);
+    partial void OnTestingChanged(bool value) => Refresh();
 
     private void Refresh()
     {
@@ -370,7 +374,7 @@ public sealed partial class PlayerStore : ObservableObject
         AlbumLine = shown is null || s.List(shown.Album, shown.Year) is not { Length: > 0 } album ? null : album;
         Cover = shown?.Cover;
         Duration = Status.Active ? Status.Duration : shown?.Duration ?? 0;
-        Position = Math.Clamp(waiting?.Position ?? Status.Position, 0, Math.Max(Duration, 0));
+        Position = Math.Clamp((Testing ? null : waiting?.Position) ?? Status.Position, 0, Math.Max(Duration, 0));
         PositionText = shown is null ? "–:––" : Format.Clock(Position);
         DurationText = shown is null ? "–:––" : Format.Clock(Duration);
         Readout = Readout.Of(Now, Status, DeviceName, s, Error is { } e ? s.ErrorLine(e) : null);
@@ -484,14 +488,13 @@ public sealed partial class PlayerStore : ObservableObject
     /// </summary>
     public async Task LoadAsync()
     {
-        if (!settings.Bool("fades", true))
+        if (!Fades)
         {
             Quietly(api.SetFadesAsync(false));
         }
-        double crossfade = settings.Double("crossfade", 0);
-        if (crossfade > 0)
+        if (Crossfade > 0)
         {
-            Quietly(api.SetCrossfadeAsync(crossfade));
+            Quietly(api.SetCrossfadeAsync(Crossfade));
         }
         MirrorQueue();
         MirrorModes();
@@ -500,7 +503,19 @@ public sealed partial class PlayerStore : ObservableObject
         await ComeBackAsync();
         // The devices first, so the picked output and whose settings to send are known.
         await RefreshDevicesAsync();
+        lastDop = Dop;
         _ = LoadEqAsync();
+        // A step down the core took while no screen saw it is the output's setting now.
+        try
+        {
+            var engine = await OnUi(api.StatusAsync());
+            AdoptFilterStep(engine.FilterStep);
+            AdoptDsdStep(engine.DsdStep);
+        }
+        catch (Exception)
+        {
+            // (Read again at the first poll.)
+        }
         await ApplyDspAsync(DspOf(SelectedKey));
         await marks;
         await CatchUpQuietlyAsync();
@@ -623,7 +638,7 @@ public sealed partial class PlayerStore : ObservableObject
     }
 
     private TimeSpan PollEvery =>
-        Loading || (Status.HasLiveSignal && (!Status.Paused || Status.Buffering)) ? PollPlaying : PollIdle;
+        Loading || Testing || (Status.HasLiveSignal && (!Status.Paused || Status.Buffering)) ? PollPlaying : PollIdle;
 
     /// <summary>The state now (one look at a time: asked for while one runs, another follows it at once).</summary>
     public void PollNow()
@@ -643,6 +658,18 @@ public sealed partial class PlayerStore : ObservableObject
     {
         // (A failure is asked again at the next turn.)
         await CatchUpQuietlyAsync();
+        // The channel check is over: back to the queue's track, from its start (as the web page
+        // does); a place waiting to resume waits on.
+        if (Testing && Status.Finished)
+        {
+            Testing = false;
+            await QuietlyAsync(api.StopAsync());
+            ShowNow(null);
+            if (q.Index >= 0 && waiting is null)
+            {
+                await PlayIndexNowAsync(q.Index);
+            }
+        }
         polling = false;
         if (pollAgain)
         {
@@ -706,6 +733,8 @@ public sealed partial class PlayerStore : ObservableObject
         {
             _ = RefreshDevicesAsync();
         }
+        AdoptFilterStep(s.FilterStep);
+        AdoptDsdStep(s.DsdStep);
         if ((s.NowRev == knownRev && !nowStale) || Loading)
         {
             return;
@@ -720,7 +749,12 @@ public sealed partial class PlayerStore : ObservableObject
             n = n with { Signal = current.Signal };
         }
         // The queue stopped at a track it couldn't open: nothing is loaded (the core still names
-        // the track before it), the player shows that track and why.
+        // the track before it), the player shows that track and why. (The channel check is no
+        // track: it stays on show until it ends.)
+        if (Testing)
+        {
+            return;
+        }
         ShowNow(s.AdvanceError is not null && !s.Active ? null : n);
         if (n is not null)
         {
@@ -797,6 +831,7 @@ public sealed partial class PlayerStore : ObservableObject
         string path = q.Paths[i];
         int from = q.Index;
         Loading = true;
+        Testing = false;
         try
         {
             await OnUi(api.SetQueueAsync(q.Paths, i, knownRev));
@@ -1186,6 +1221,7 @@ public sealed partial class PlayerStore : ObservableObject
         }
         Selected = uid;
         OutputChanged();
+        DopChanged();
     }
 
     /// <summary>Switching output or mode mid-track: the same track goes on on the new output.</summary>
@@ -1214,9 +1250,11 @@ public sealed partial class PlayerStore : ObservableObject
         int mine = ++switches;
         if (moved)
         {
+            FilterStepped = null;
+            DsdStepped = null;
             await ApplyDspAsync(DspOf(KeyOf(uid)), uid);
         }
-        if (mine != switches || !Status.HasLiveSignal || q.Index < 0)
+        if (mine != switches || Testing || !Status.HasLiveSignal || q.Index < 0)
         {
             return;
         }
@@ -1233,9 +1271,9 @@ public sealed partial class PlayerStore : ObservableObject
     /// <summary>
     /// Sends the processing settings of output <paramref name="uid"/> (the picked one unless
     /// said) to the core and keeps them as its own; a track playing there continues in place with
-    /// the new chain.
+    /// the new chain. Completes when the core has answered.
     /// </summary>
-    private async Task ApplyDspAsync(DspSettings next, string? uid = null)
+    public async Task ApplyDspAsync(DspSettings next, string? uid = null)
     {
         uid ??= Selected;
         // No output at all: nothing to apply them to.
@@ -1245,6 +1283,18 @@ public sealed partial class PlayerStore : ObservableObject
         }
         string key = KeyOf(uid);
         var before = DspOf(key);
+        // A step down is said only while its filter (or DSD rate) is the one chosen.
+        if (key == SelectedKey)
+        {
+            if (next.UpsampleFilter != before.UpsampleFilter || next.UpsampleTaps != before.UpsampleTaps)
+            {
+                FilterStepped = null;
+            }
+            if (next.DsdOut != before.DsdOut || next.DsdOrder != before.DsdOrder)
+            {
+                DsdStepped = null;
+            }
+        }
         DspResult result;
         try
         {
@@ -1264,11 +1314,14 @@ public sealed partial class PlayerStore : ObservableObject
         // An output that has only ever had the defaults gets no entry: nothing to copy from it.
         if (dspByDevice.ContainsKey(key) || next != DspSettings.Defaults)
         {
-            string name = Devices.FirstOrDefault(d => d.SettingsKey == key)?.Name ?? dspByDevice.GetValueOrDefault(key)?.Name ?? key;
-            dspByDevice[key] = new DspEntry { Name = name, Settings = next };
-            settings.Put("dspByDevice", dspByDevice, ModelJson.Default.DictionaryStringDspEntry);
+            StoreDsp(key, next);
         }
-        if (result.Signal is { } signal)
+        // The impulse response shown is the picked output's (it may have changed meanwhile).
+        if (key == SelectedKey)
+        {
+            Ir = result.Convolution;
+        }
+        if (result.Signal is { } signal && !Testing)
         {
             signalSeq++;
             if (Now is { } now)
@@ -1292,6 +1345,14 @@ public sealed partial class PlayerStore : ObservableObject
         {
             PollNow();
         }
+    }
+
+    /// <summary>Keeps <paramref name="next"/> as the output <paramref name="key"/>'s own, under the name the list has for it.</summary>
+    private void StoreDsp(string key, DspSettings next)
+    {
+        string name = Devices.FirstOrDefault(d => d.SettingsKey == key)?.Name ?? dspByDevice.GetValueOrDefault(key)?.Name ?? key;
+        dspByDevice[key] = new DspEntry { Name = name, Settings = next };
+        settings.Put("dspByDevice", dspByDevice, ModelJson.Default.DictionaryStringDspEntry);
     }
 
     // MARK: The phone remote and the local API
@@ -1380,7 +1441,7 @@ public sealed partial class PlayerStore : ObservableObject
     /// <summary>Keeps the place as it stands. Not while a track starts: the status is then not the queue's track's.</summary>
     private void Keep()
     {
-        if (!keeping || Loading || resume is null)
+        if (!keeping || Loading || Testing || resume is null)
         {
             return;
         }

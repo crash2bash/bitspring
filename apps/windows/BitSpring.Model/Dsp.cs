@@ -3,8 +3,7 @@ namespace BitSpring.Model;
 // Each output's processing, as the web UI keeps and sends it (+page.svelte's `DSP_DEFAULTS`,
 // `dspByDevice`; api.ts's `DspSettings`): kept in ui-settings.json under `dspByDevice` by each
 // output's settings key, and sent to the core with `set_dsp` at the start and on every switch of
-// output. Only what the player and the title bar need for now; the Enhancers panel comes with
-// stage 5. Settable properties, for the reason Types.cs gives.
+// output. Settable properties, for the reason Types.cs gives.
 
 /// <summary>
 /// The processing of one output. Missing keys read as the defaults (the web UI spreads what was
@@ -60,6 +59,54 @@ public sealed record DspResult
 {
     public Signal? Signal { get; set; }
     public IrInfo? Convolution { get; set; }
+}
+
+/// <summary>The filter an automatic step down left on, until the listener picks one (the Enhancers panel says why).</summary>
+public sealed record FilterStepped(UpsampleFilter? Filter, int? Taps);
+
+/// <summary>
+/// The same for the DSD output: what it was left on, and whether the step lowered the rate
+/// (<c>rate</c>), took the lighter modulator (<c>order</c>) or turned the output off (<c>off</c>).
+/// </summary>
+public sealed record DsdStepped(int? DsdOut, int? Order, string Kind);
+
+/// <summary>
+/// An output's own volume (<c>output_volume</c>), 0 to 100. <see cref="Kind"/>: <c>device</c>,
+/// the output's own (a network player's); <c>software</c>, the player's, for a DAC with none of
+/// its own (below 100 the samples are scaled); <c>fixed</c>, shown but not to be moved (DSD as
+/// DoP to such a DAC plays at full level).
+/// </summary>
+public sealed record OutputVolume
+{
+    public int Level { get; set; }
+    public string Kind { get; set; } = "device";
+}
+
+/// <summary>How much of the library has its loudness measured (<c>loudness_status</c>).</summary>
+public sealed record LoudnessStatus
+{
+    public int Analysed { get; set; }
+    public int Tracks { get; set; }
+    /// <summary>[done, total] while the background analysis runs.</summary>
+    public IReadOnlyList<int>? Running { get; set; }
+    /// <summary>Measured files whose tags could take the result and don't hold it yet.</summary>
+    public int Untagged { get; set; }
+    /// <summary>[done, total] while the tags are being written.</summary>
+    public IReadOnlyList<int>? Tagging { get; set; }
+    /// <summary>[written, failed] of the last run of this session, once it has finished.</summary>
+    public IReadOnlyList<int>? Tagged { get; set; }
+
+    /// <summary>How often it is asked about while the panel is open: often while something runs.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public TimeSpan PollEvery => Running is not null || Tagging is not null ? TimeSpan.FromMilliseconds(700) : TimeSpan.FromSeconds(4);
+
+    public bool Equals(LoudnessStatus? other) =>
+        other is not null && Analysed == other.Analysed && Tracks == other.Tracks && Untagged == other.Untagged
+        && Same(Running, other.Running) && Same(Tagging, other.Tagging) && Same(Tagged, other.Tagged);
+
+    public override int GetHashCode() => HashCode.Combine(Analysed, Tracks, Untagged);
+
+    private static bool Same(IReadOnlyList<int>? a, IReadOnlyList<int>? b) => a is null ? b is null : b is not null && a.SequenceEqual(b);
 }
 
 /// <summary>An output's EQ binding (<c>{"mode":"off"}</c> or <c>{"mode":"preset","id":...}</c>).</summary>

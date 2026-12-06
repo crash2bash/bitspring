@@ -13,9 +13,22 @@ public sealed class ResumeTests : IDisposable
 
     public void Dispose()
     {
-        if (Directory.Exists(folder))
+        // The store may still be writing the position in the background: a few tries.
+        for (int attempt = 0; Directory.Exists(folder); attempt++)
         {
-            Directory.Delete(folder, recursive: true);
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 20)
+            {
+                Thread.Sleep(25);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // (Left in the temporary folder.)
+                return;
+            }
         }
     }
 

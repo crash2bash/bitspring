@@ -210,8 +210,9 @@ public sealed class PlayerStoreTests
     public async Task AFirstStartTakesTheDefaultOutput()
     {
         var p = await Player.Loaded(FakeScene.BitPerfect, new JsonObject());
-        Assert.Equal(FakeBackend.Q7, p.Store.Selected);
-        Assert.Equal(FakeBackend.Q7, p.Settings.String("device", ""));
+        // (The system's default is the built-in speakers.)
+        Assert.Equal(FakeBackend.Speakers, p.Store.Selected);
+        Assert.Equal(FakeBackend.Speakers, p.Settings.String("device", ""));
         // No settings kept: the defaults, the lossy corrections on.
         Assert.Equal("MP3 and AAC only", p.Store.EnhancersSummary);
     }
