@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.27.9",
+    "name": "BitSpring 0.27.9 for Android",
+    "date": "2026-12-06T06:39:38Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.27.9",
+    "notes": "- DST-compressed DSD files (.dff) play. Multichannel SACD rips usually come this way, and the library used to skip them. They play, seek and convert like any DFF: as DoP, native DSD or PCM.\n- Multichannel DSD files (DFF and DSF) keep the speaker layout written in the file, so a center or LFE channel goes where it belongs.\n- A CUE sheet whose FILE line names another file (CDImage.wav, an image renamed after ripping) still splits its album: BitSpring takes the image named like the sheet, or the only image in the folder, if it is long enough. On Android, CUE sheets need **Allow access to all files** (Library → the folder icon).",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.27.8",
     "name": "BitSpring 0.27.8 for Android",
     "date": "2026-12-06T04:56:08Z",
