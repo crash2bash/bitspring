@@ -333,8 +333,15 @@ class PlayerState(
      *  which the page never had.) */
     fun load() {
         // First, before anything can start a track: the engine opens Android's output by it.
-        // (In turn with the choices made after it: see [pickNativeRate].)
-        quietly { nativeRateSends.withLock { api.setNativeRate(nativeRate) } }
+        // (In turn with the choices made after it: see [pickNativeRate].) A track or the channel
+        // test waits for it ([nativeRateSent]); a failure leaves the engine's default.
+        scope.launch {
+            try {
+                nativeRateSends.withLock { runCatching { api.setNativeRate(nativeRate) } }
+            } finally {
+                nativeRateSent.complete(Unit)
+            }
+        }
         scope.launch {
             refreshDevices()
             // The EQ of an earlier version needs the device list too; nothing here waits for it.
@@ -619,6 +626,8 @@ class PlayerState(
     // ---- playing -----------------------------------------------------------------------------
 
     private suspend fun playIndexNow(i: Int, startAt: Double = 0.0, paused: Boolean = false) {
+        // (At the start: not before the engine has the native-rate choice, see [load].)
+        nativeRateSent.await()
         if (i < 0 || i >= q.paths.size || selected.isEmpty()) return
         val path = q.paths[i]
         val from = q.index
@@ -1391,6 +1400,7 @@ class PlayerState(
         if (uid.isEmpty()) return
         scope.launch {
             try {
+                nativeRateSent.await()
                 val signal = api.channelTest(uid)
                 testing = true
                 error = null
@@ -1462,13 +1472,18 @@ class PlayerState(
         settings.putString("nativeRate", mode)
         val restart = canRestartQueueTrack && offersNativeRate(device)
         val i = q.index
+        val rev = now?.rev
+        val path = now?.path
+        val out = selected
         val mine = ++nativeRateChoices
         scope.launch {
             // The engine gets the choices in the order they were made (the lock is fair), so
             // the last one stays.
             nativeRateSends.withLock { runCatching { api.setNativeRate(mode) } }
-            // Only the latest choice restarts, and only the track it was made on, as it is now.
-            if (restart && mine == nativeRateChoices && q.index == i && canRestartQueueTrack) {
+            // Only the latest choice restarts, and only the playback it was made on, on the
+            // same output, as it is now.
+            val same = q.index == i && now?.rev == rev && now?.path == path && selected == out
+            if (restart && mine == nativeRateChoices && same && canRestartQueueTrack) {
                 playIndexNow(i, status.position, status.paused)
             }
         }
@@ -1476,6 +1491,9 @@ class PlayerState(
 
     /** Native-rate sends to the engine, one at a time in the order made. */
     private val nativeRateSends = Mutex()
+
+    /** The first native-rate send at the start ([load]) is over, whatever came of it. */
+    private val nativeRateSent = CompletableDeferred<Unit>()
 
     /** Bumped on every native-rate choice: only the latest one restarts the track. */
     private var nativeRateChoices = 0

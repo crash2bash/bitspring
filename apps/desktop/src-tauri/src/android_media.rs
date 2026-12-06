@@ -45,10 +45,12 @@ pub(crate) fn with_env<R>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::
 }
 
 /// `log` to logcat, tag "BitSpring": the app's and the engine's messages from Info up
-/// (Debug for the USB driver), other crates' from Warn up. The same lines go to [`RING`].
+/// (Debug for the USB driver), other crates' from Warn up. The engine's output diagnostics
+/// also go to [`RING`] ([`log_ring::shareable`]): nothing there names what the user listens to.
 struct Logcat;
 
-/// What the logger wrote last, with the time and level: the output log a tester sends us.
+/// What the logger wrote last of the engine's output diagnostics, with the time and level: the
+/// output log a tester sends us.
 /// About 2000 lines of a session with a USB DAC is a few plug-ins and track changes.
 static RING: Mutex<LogRing> = Mutex::new(LogRing::new(2000, 300_000));
 
@@ -78,7 +80,9 @@ impl log::Log for Logcat {
             log::Level::Trace => 2,
         };
         let text = if r.target().starts_with("hifi") { r.args().to_string() } else { format!("{}: {}", r.target(), r.args()) };
-        remember(r.level(), &text);
+        if log_ring::shareable(r.target()) {
+            remember(r.level(), &text);
+        }
         let Ok(text) = std::ffi::CString::new(text.replace('\0', " ")) else { return };
         // SAFETY: both are NUL-terminated strings that live through the call.
         unsafe { __android_log_write(prio, c"BitSpring".as_ptr(), text.as_ptr()) };

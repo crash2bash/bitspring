@@ -57,11 +57,17 @@ class NativeRateTest {
     }
 
     @Test
-    fun aNativeStreamDoesNotNameAndroidsMixer() {
-        assertFalse(throughMixer(native(true)))
-        assertFalse(throughMixer(native(false)))
-        // With EQ the samples change, but still not in Android's mixer.
-        assertFalse(throughMixer(native(true).copy(eq = "Harman")))
+    fun aLossySourceKeepsTheUsualWords() {
+        // Its decoded samples are rounded to our grid: not "the file's samples unchanged".
+        assertNull(nativeRateVerdict(native(true).copy(sourceLossy = true), processed = false, exact = false, cut = false))
+        assertNull(nativeRateVerdict(native(false).copy(sourceLossy = true), processed = false, exact = false, cut = false))
+    }
+
+    @Test
+    fun aNativeStreamStillGoesThroughAndroidsMixer() {
+        // A shared Android stream, at the file's rate or not.
+        assertTrue(throughMixer(native(true)))
+        assertTrue(throughMixer(native(false)))
         assertTrue(throughMixer(native(null)))
         assertFalse(throughMixer(native(null).copy(exclusive = true, transport = "Usb")))
     }

@@ -330,7 +330,8 @@ private fun OutputLogRow(player: PlayerState) {
         scope.launch {
             try {
                 val text = player.outputLog()
-                if (text.isNotEmpty()) shareOutputLog(context, text, s.t("dev.log"))
+                // (Empty: the core couldn't answer.)
+                if (text.isNotEmpty()) shareOutputLog(context, text, s.t("dev.log")) else failed = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -281,7 +281,8 @@ pub fn decide(asked: &Asked, got: Result<Got, String>, hardware: Option<Hardware
 enum Learned {
     /// Android ran it at another rate: not native at this rate.
     NotNative,
-    /// Only float opened at this rate: start with it.
+    /// The 24-bit stream opened in another format at this rate (Android refused the format):
+    /// start with float.
     FloatOnly,
 }
 
@@ -302,16 +303,23 @@ impl Cache {
         }
     }
 
-    /// Note how a try in `asked` ended. Only what Android measured is remembered: another
-    /// rate (not native), or float kept where 24-bit wasn't (float only). A stream that
-    /// didn't open gets another try with the next track.
-    pub fn learn(&mut self, device: i32, rate: u32, asked: Format, decision: &Decision) {
+    /// Note how a try in `asked` ended; `opened`: the stream opened at all. Only what Android
+    /// measured is remembered: another rate (not native), or a 24-bit stream that opened in
+    /// another format (float only). A stream that didn't open gets another try with the next
+    /// track, and a float try (float only, remembered) that didn't open drops what was
+    /// remembered, so the next track starts with 24 bits again.
+    pub fn learn(&mut self, device: i32, rate: u32, asked: Format, opened: bool, decision: &Decision) {
         match decision {
             Decision::NotNative(_) => {
                 self.found.insert((device, rate), Learned::NotNative);
             }
-            Decision::Keep { .. } if asked == Format::Float => {
+            Decision::TryFloat(_) if opened => {
                 self.found.insert((device, rate), Learned::FloatOnly);
+            }
+            Decision::Fallback(_) if !opened && asked == Format::Float => {
+                if self.found.get(&(device, rate)) == Some(&Learned::FloatOnly) {
+                    self.found.remove(&(device, rate));
+                }
             }
             Decision::Keep { .. } | Decision::TryFloat(_) | Decision::Fallback(_) => {}
         }
@@ -453,20 +461,20 @@ mod tests {
         let mut c = Cache::default();
         assert_eq!(c.first_format(5, 44_100), Some(Format::I24Packed));
 
-        // 24-bit failed, float kept: next time float first.
-        c.learn(5, 44_100, Format::I24Packed, &Decision::TryFloat("no".into()));
-        assert_eq!(c.first_format(5, 44_100), Some(Format::I24Packed));
-        c.learn(5, 44_100, Format::Float, &Decision::Keep { confirmed: true });
+        // 24-bit opened in another format, float kept: next time float first.
+        c.learn(5, 44_100, Format::I24Packed, true, &Decision::TryFloat("in FLOAT".into()));
+        assert_eq!(c.first_format(5, 44_100), Some(Format::Float));
+        c.learn(5, 44_100, Format::Float, true, &Decision::Keep { confirmed: true });
         assert_eq!(c.first_format(5, 44_100), Some(Format::Float));
 
         // Another rate measured: not tried again for that output and rate, others untouched.
-        c.learn(5, 48_000, Format::I24Packed, &Decision::NotNative("Android runs the output at 96000 Hz".into()));
+        c.learn(5, 48_000, Format::I24Packed, true, &Decision::NotNative("Android runs the output at 96000 Hz".into()));
         assert_eq!(c.first_format(5, 48_000), None);
         assert_eq!(c.first_format(6, 48_000), Some(Format::I24Packed));
         assert_eq!(c.first_format(5, 96_000), Some(Format::I24Packed));
 
         // Kept in 24 bits: nothing to remember.
-        c.learn(7, 44_100, Format::I24Packed, &Decision::Keep { confirmed: false });
+        c.learn(7, 44_100, Format::I24Packed, true, &Decision::Keep { confirmed: false });
         assert_eq!(c.first_format(7, 44_100), Some(Format::I24Packed));
 
         c.clear();
@@ -480,19 +488,48 @@ mod tests {
         // Neither 24-bit nor float opened (maybe a passing shortage): the next track tries again.
         let a = asked(Mode::Auto, 36, Format::I24Packed);
         let d = decide(&a, Err("AAUDIO_ERROR_NO_SERVICE".into()), None);
-        c.learn(5, 44_100, Format::I24Packed, &d);
+        c.learn(5, 44_100, Format::I24Packed, false, &d);
         let f = asked(Mode::Auto, 36, Format::Float);
         let d = decide(&f, Err("AAUDIO_ERROR_NO_SERVICE".into()), None);
         assert!(matches!(d, Decision::Fallback(_)), "{d:?}");
-        c.learn(5, 44_100, Format::Float, &d);
+        c.learn(5, 44_100, Format::Float, false, &d);
         assert_eq!(c.first_format(5, 44_100), Some(Format::I24Packed));
         // Nothing measured otherwise either: float in another format, no rate reported.
-        c.learn(5, 44_100, Format::Float, &decide(&f, got(44_100, Format::I24Packed), hw(44_100)));
-        c.learn(5, 44_100, Format::I24Packed, &decide(&a, got(44_100, Format::I24Packed), None));
+        c.learn(5, 44_100, Format::Float, true, &decide(&f, got(44_100, Format::I24Packed), hw(44_100)));
+        c.learn(5, 44_100, Format::I24Packed, true, &decide(&a, got(44_100, Format::I24Packed), None));
         assert_eq!(c.first_format(5, 44_100), Some(Format::I24Packed));
         // The stream came back at another rate: measured, remembered.
-        c.learn(5, 44_100, Format::I24Packed, &decide(&a, got(48_000, Format::I24Packed), None));
+        c.learn(5, 44_100, Format::I24Packed, true, &decide(&a, got(48_000, Format::I24Packed), None));
         assert_eq!(c.first_format(5, 44_100), None);
+    }
+
+    #[test]
+    fn float_only_is_learned_from_a_refused_format_not_a_failed_open() {
+        let mut c = Cache::default();
+        let a = asked(Mode::Auto, 36, Format::I24Packed);
+        let f = asked(Mode::Auto, 36, Format::Float);
+        // 24-bit didn't open (maybe a passing shortage), float kept: 24-bit first again.
+        let d = decide(&a, Err("AAUDIO_ERROR_NO_FREE_HANDLES".into()), None);
+        assert!(matches!(d, Decision::TryFloat(_)), "{d:?}");
+        c.learn(5, 44_100, Format::I24Packed, false, &d);
+        c.learn(5, 44_100, Format::Float, true, &decide(&f, got(44_100, Format::Float), hw(44_100)));
+        assert_eq!(c.first_format(5, 44_100), Some(Format::I24Packed));
+        // 24-bit opened but in float: Android refused the format, float first from now on.
+        let d = decide(&a, got(44_100, Format::Float), hw(44_100));
+        assert!(matches!(d, Decision::TryFloat(_)), "{d:?}");
+        c.learn(5, 44_100, Format::I24Packed, true, &d);
+        assert_eq!(c.first_format(5, 44_100), Some(Format::Float));
+        // Float, the remembered first try, kept or in another format: still float first.
+        c.learn(5, 44_100, Format::Float, true, &decide(&f, got(44_100, Format::Float), hw(44_100)));
+        c.learn(5, 44_100, Format::Float, true, &decide(&f, got(44_100, Format::I24Packed), hw(44_100)));
+        assert_eq!(c.first_format(5, 44_100), Some(Format::Float));
+        // Float didn't open: forget it, the next track tries 24 bits again.
+        c.learn(5, 44_100, Format::Float, false, &decide(&f, Err("AAUDIO_ERROR_NO_SERVICE".into()), None));
+        assert_eq!(c.first_format(5, 44_100), Some(Format::I24Packed));
+        // A float that didn't open never drops a measured other rate.
+        c.learn(5, 48_000, Format::I24Packed, true, &decide(&a, got(48_000, Format::I24Packed), None));
+        c.learn(5, 48_000, Format::Float, false, &decide(&f, Err("no".into()), None));
+        assert_eq!(c.first_format(5, 48_000), None);
     }
 
     #[test]

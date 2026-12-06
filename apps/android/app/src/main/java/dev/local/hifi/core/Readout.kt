@@ -46,9 +46,9 @@ fun signalState(now: NowPlaying?, status: Status): SignalState = when {
     else -> SignalState.Processed
 }
 
-/** Whether what plays goes through Android's mixer: shared access, unless it goes out at the
- *  file's own rate ([Signal.nativeRate]), which Android hands on to the DAC as it is. */
-fun throughMixer(signal: Signal): Boolean = !signal.exclusive && signal.nativeRate == null
+/** Whether what plays goes through Android's mixer: any shared access, the file's own rate
+ *  ([Signal.nativeRate]) too, as that is still a shared Android stream. */
+fun throughMixer(signal: Signal): Boolean = !signal.exclusive
 
 /**
  * The verdict key of a track that goes out at its own rate through Android's own audio
@@ -56,10 +56,11 @@ fun throughMixer(signal: Signal): Boolean = !signal.exclusive && signal.nativeRa
  * its output runs at that rate, else "verdict.nativeUnconfirmed". The lamp then says "Native
  * rate", never "Bit-perfect": what the firmware does after Android the app can't see. Null: the
  * usual words, as the path isn't native, or something changes the samples ([processed]: the
- * engine's steps or a volume; [cut]: bits cut on the way in), or it is bit-perfect after all.
+ * engine's steps or a volume; [cut]: bits cut on the way in; a lossy source, whose decoded
+ * samples are rounded to our grid), or it is bit-perfect after all.
  */
 fun nativeRateVerdict(signal: Signal?, processed: Boolean, exact: Boolean, cut: Boolean): String? = when {
-    signal?.nativeRate == null || processed || exact || cut -> null
+    signal?.nativeRate == null || signal.sourceLossy || processed || exact || cut -> null
     signal.nativeRate == "confirmed" -> "verdict.nativeConfirmed"
     else -> "verdict.nativeUnconfirmed"
 }

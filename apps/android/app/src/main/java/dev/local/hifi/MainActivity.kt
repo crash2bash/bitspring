@@ -383,7 +383,8 @@ class MainActivity : ComponentActivity() {
      * picked output's, e.g. `{"upsampleKhz":192,"upsampleFilter":"minimum"}`; with dspReset true
      * over the defaults), stepped (the panel's step-down notices without a step:
      * `filter:<linear|minimum|apodizing|standard>:<taps>`, `dsd:<rate|order|off>:<64|128|256|->:<5|7|->`,
-     * `none`), fades / ratings / dop (true|false), crossfade (seconds, 0 = off), test (true: the
+     * `none`), fades / ratings / dop (true|false), nativeRate (off|auto|always: the built-in output's
+     * native-rate choice), crossfade (seconds, 0 = off), test (true: the
      * channel test, as the output sheet starts it).
      * The equalizer (with tab eq): eqTemplate (a template's key, e.g. headphone: a new preset from it,
      * playing on the picked output), eqPreset (a preset's id or part of its name: picked, so it plays
@@ -555,6 +556,7 @@ class MainActivity : ComponentActivity() {
         x.getString("fades")?.let { player.setFades(it == "true") }
         x.getString("ratings")?.let { player.marks.ratings = it == "true" }
         x.getString("dop")?.let { player.setDop(it == "true") }
+        x.getString("nativeRate")?.let { player.pickNativeRate(it) }
         x.getString("crossfade")?.toDoubleOrNull()?.let(player::setCrossfade)
         if (x.getString("test") == "true") {
             val tags = resources.configuration.locales.let { l -> (0 until l.size()).map { l[it].toLanguageTag() } }

@@ -57,6 +57,19 @@ impl LogRing {
     }
 }
 
+/// The engine's modules whose messages name what the user listens to (titles, paths, playlist
+/// and library ids, lyrics, marks) or the app's own files (`store`): never in the ring.
+const PRIVATE_MODULES: [&str; 7] = ["library", "tags", "lyrics", "playlist", "smart", "marks", "store"];
+
+/// Whether a `log` record from `target` goes into the ring a tester sends us: the engine's
+/// output diagnostics only (android_out, usb_audio, output, decode, dsp, player…), not the
+/// modules in [`PRIVATE_MODULES`], nothing of streaming or the app (logcat still has it all).
+pub fn shareable(target: &str) -> bool {
+    let Some(rest) = target.strip_prefix("hifi_engine::") else { return false };
+    let module = rest.split("::").next().unwrap_or_default();
+    !PRIVATE_MODULES.contains(&module)
+}
+
 /// The time of day of `since_epoch` (wall clock, UTC) as "HH:MM:SS.mmm".
 pub fn clock(since_epoch: Duration) -> String {
     let ms = since_epoch.as_millis();
@@ -108,6 +121,44 @@ mod tests {
         // The cut line doesn't keep the huge message's allocation.
         r.push("z".repeat(1 << 20));
         assert!(r.lines.back().unwrap().capacity() < 2 * MAX_LINE);
+    }
+
+    #[test]
+    fn only_the_engines_output_diagnostics_are_shared() {
+        for t in [
+            "hifi_engine::android_out",
+            "hifi_engine::usb_audio::stream",
+            "hifi_engine::usb_audio::volume",
+            "hifi_engine::output",
+            "hifi_engine::decode",
+            "hifi_engine::dsp",
+            "hifi_engine::player",
+            "hifi_engine::native_rate",
+        ] {
+            assert!(shareable(t), "{t}");
+        }
+        for t in [
+            "hifi_engine::library",
+            "hifi_engine::library::scan",
+            "hifi_engine::tags",
+            "hifi_engine::lyrics",
+            "hifi_engine::playlist",
+            "hifi_engine::smart",
+            "hifi_engine::marks",
+            "hifi_engine::store",
+            "hifi_engine",
+            "hifi_streaming::qobuz",
+            "hifi_desktop",
+            "hifi_desktop::android_media",
+            "hifi_desktop_lib::native",
+            "bitspring_native::android_media",
+            "symphonia_core::probe",
+            "",
+        ] {
+            assert!(!shareable(t), "{t}");
+        }
+        // A module that only starts like a private one is still the engine's own.
+        assert!(shareable("hifi_engine::tagsoup"));
     }
 
     #[test]

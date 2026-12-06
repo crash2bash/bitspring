@@ -2553,7 +2553,7 @@ impl Player {
                 }
             };
             let decision = native_rate::decide(&Asked { mode, sdk, rate, format }, got, hardware);
-            native_cache().learn(android_id, rate, format, &decision);
+            native_cache().learn(android_id, rate, format, opened.is_ok(), &decision);
             match (decision, opened) {
                 (Decision::Keep { confirmed }, Ok(stream)) => break (stream, confirmed, hardware),
                 (Decision::TryFloat(why), _) => {
