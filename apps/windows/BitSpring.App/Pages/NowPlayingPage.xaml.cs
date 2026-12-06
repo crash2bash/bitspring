@@ -77,7 +77,7 @@ public sealed partial class NowPlayingPage : Page
 
         playGlow ??= Glow.Under(PlayGlowHost, PlayGlowShape, paint.LiveColor, 0.32f, 22, new Vector2(0, 6));
         lampGlow ??= Glow.Under(LampDotHost, LampDot, Palette.Of(Store.Readout.Tone), 0.7f, 8, default);
-        _ = Glow.Under(CoverShadowHost, CoverShadowShape, Microsoft.UI.Colors.Black, 0.45f, 48, new Vector2(0, 24));
+        _ = Glow.Under(CoverShadowHost, CoverShadowShape, Microsoft.UI.Colors.Black, 0.4f, 20, new Vector2(0, 8));
 
         ShowReadout();
         ShowPosition();
@@ -275,7 +275,7 @@ public sealed partial class NowPlayingPage : Page
     }
 
     /// <summary>A <c>data:</c> URL's bytes, or a <c>file:</c> URL's file.</summary>
-    private static byte[] CoverBytes(string url)
+    internal static byte[] CoverBytes(string url)
     {
         if (url.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
         {
@@ -484,5 +484,25 @@ public sealed partial class NowPlayingPage : Page
         Grid.SetColumn(Meters, below ? 0 : 1);
         Grid.SetColumnSpan(Meters, below ? 2 : 1);
         Meters.Margin = new Thickness(0, below ? 10 : 0, 0, 0);
+    }
+
+    // MARK: Into the library
+
+    /// <summary>The "…" menu's "Open album": the album playing, on its page in the Library.</summary>
+    private void OnOpenAlbum(object sender, RoutedEventArgs e)
+    {
+        if (Store.Shown is { } shown)
+        {
+            session.Goto(new LibraryGoto(false, shown.Path, null, shown.Album));
+        }
+    }
+
+    /// <summary>"Open artist": their albums, in the Library's Artists.</summary>
+    private void OnOpenArtist(object sender, RoutedEventArgs e)
+    {
+        if (Store.Shown is { } shown)
+        {
+            session.Goto(new LibraryGoto(true, shown.Path, shown.Artist, null));
+        }
     }
 }

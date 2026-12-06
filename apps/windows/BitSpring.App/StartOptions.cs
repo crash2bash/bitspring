@@ -19,13 +19,18 @@ public enum CoreChoice
 /// dropped on the window; nothing starts by itself); <c>--folders=dev|website|store</c>, whose
 /// folders the core keeps its data in (<see cref="AppBuild"/>; <c>dev</c>, the native app's own,
 /// is the default until stage 8). For design work: <c>--fake</c> or <c>--fake=processing</c>
-/// (also <c>empty</c>, <c>unplugged</c>), the stand-in core in that scene; <c>--core</c>, the
-/// real one (the default). For development only: <c>--snapshot &lt;file.png&gt;</c> draws the
-/// window once and writes it there, then quits (<c>--snapshot-xaml &lt;file.png&gt;</c>: XAML's
-/// own drawing of it, see <see cref="Snapshot"/>); <c>--open=output</c> opens the output key's
-/// panel first (a snapshot then has it too); <c>--lang=&lt;code&gt;</c> sets the UI language
-/// (<c>ar</c>, <c>de</c>, ...) instead of the setting's; <c>--size=&lt;width&gt;x&lt;height&gt;</c>
-/// (or <c>--size=min</c>) the window's size.
+/// (also <c>empty</c>, <c>unplugged</c>, <c>scanning</c>), the stand-in core in that scene;
+/// <c>--core</c>, the real one (the default). For development only: <c>--snapshot
+/// &lt;file.png&gt;</c> draws the window once and writes it there, then quits
+/// (<c>--snapshot-xaml &lt;file.png&gt;</c>: XAML's own drawing of it, see
+/// <see cref="Snapshot"/>); <c>--section=library</c> (or <c>equalizer</c>) starts in that
+/// section, <c>--view=tracks</c> (any of the library's sections) in that part of the library;
+/// <c>--open=output</c> opens the output key's panel first, <c>--open=folders</c> the music
+/// folders dialog, <c>--open=album:&lt;title&gt;</c> that album's page (a snapshot then has it
+/// too); <c>--lang=&lt;code&gt;</c> sets the UI language (<c>ar</c>, <c>de</c>, ...) instead of
+/// the setting's; <c>--size=&lt;width&gt;x&lt;height&gt;</c> (or <c>--size=min</c>) the
+/// window's size; <c>--background</c> (implied by either snapshot) keeps the window out of sight:
+/// transparent, never activated, not in the taskbar or Alt+Tab.
 /// </summary>
 public sealed record StartOptions
 {
@@ -45,8 +50,25 @@ public sealed record StartOptions
     /// <summary>The snapshot is XAML's drawing of the content, not the compositor's picture of the window.</summary>
     public bool SnapshotXaml { get; init; }
 
-    /// <summary>A title-bar panel to open at the start (<c>output</c>); null: none.</summary>
+    /// <summary>
+    /// Out of sight (<c>--background</c>, and always with a snapshot): the window opens wholly
+    /// transparent and click-through, without being activated, and out of the taskbar and
+    /// Alt+Tab, so a run for a snapshot or a check never comes in front of what the person at the
+    /// machine is doing.
+    /// </summary>
+    public bool Background { get; init; }
+
+    /// <summary>What to open at the start: the output panel (<c>output</c>), the folders dialog (<c>folders</c>), an album's page (<c>album:</c> and its title); null: nothing.</summary>
     public string? Open { get; init; }
+
+    /// <summary>The section to start in: 0 Now Playing (the default), 1 the library, 2 the equalizer.</summary>
+    public int Section { get; init; }
+
+    /// <summary>The library's section to start in (<c>albums</c>, <c>tracks</c>, ...), over the saved one; null: the saved one.</summary>
+    public LibView? View { get; init; }
+
+    /// <summary>The album <see cref="Open"/> names (<c>album:Strings in Winter</c>), if it names one.</summary>
+    public string? OpenAlbum => Open is { } open && open.StartsWith("album:", StringComparison.Ordinal) ? open["album:".Length..] : null;
 
     /// <summary>A UI language's code, over the <c>language</c> setting.</summary>
     public string? Language { get; init; }
@@ -79,12 +101,16 @@ public sealed record StartOptions
                             "processing" => FakeScene.Processing,
                             "empty" => FakeScene.Empty,
                             "unplugged" => FakeScene.Unplugged,
+                            "scanning" => FakeScene.Scanning,
                             _ => FakeScene.BitPerfect,
                         },
                     };
                     break;
                 case "--core":
                     options = options with { Core = CoreChoice.Real };
+                    break;
+                case "--background":
+                    options = options with { Background = true };
                     break;
                 case "--folders" when FoldersOf(value) is { } folders:
                     options = options with { Folders = folders };
@@ -100,6 +126,12 @@ public sealed record StartOptions
                 case "--open" when value is not null:
                     options = options with { Open = value };
                     break;
+                case "--section" when value is not null:
+                    options = options with { Section = value switch { "library" => 1, "equalizer" => 2, _ => 0 } };
+                    break;
+                case "--view" when value is not null && Enum.TryParse(value, ignoreCase: true, out LibView view) && Enum.IsDefined(view):
+                    options = options with { View = view };
+                    break;
                 case "--lang" when value is not null:
                     options = options with { Language = value };
                     break;
@@ -108,7 +140,7 @@ public sealed record StartOptions
                     break;
             }
         }
-        return options with { Paths = paths };
+        return options with { Paths = paths, Background = options.Background || options.Snapshot is not null };
     }
 
     private static AppBuild? FoldersOf(string? value) => value switch

@@ -291,6 +291,10 @@ public sealed partial class PlayerStore : ObservableObject
     [ObservableProperty]
     public partial SignalState OutputDot { get; private set; }
 
+    /// <summary>The bar at the foot of the other sections: "Bit-perfect, 192 kHz" while music plays (the page's mini player); empty otherwise.</summary>
+    [ObservableProperty]
+    public partial string SignalTag { get; private set; } = "";
+
     /// <summary>The queue's heading: "4 tracks, 24 min" (the length once every track's is known); empty for an empty queue.</summary>
     [ObservableProperty]
     public partial string QueueSummary { get; private set; } = "";
@@ -376,6 +380,8 @@ public sealed partial class PlayerStore : ObservableObject
         OutputName = DeviceName.Length == 0 ? s.T("dev.choose") : s.DeviceLabel(DeviceName);
         string? nominal = Device is { NominalRate: > 0 } d ? $"{s.Khz(d.NominalRate)} {s.T("unit.khz")}" : null;
         OutputRate = Status.Finished ? null : s.LiveRate(live) ?? nominal;
+        SignalTag = SignalState == SignalState.None ? ""
+            : s.List(s.T(SignalState == SignalState.BitPerfect ? "signal.bitPerfect" : "signal.processing"), s.LiveRate(live));
         OutputDot = SignalState != SignalState.None ? SignalState
             : Device?.BitPerfectCapable != false ? SignalState.BitPerfect : SignalState.Processed;
         RefreshQueueRows();
@@ -850,6 +856,45 @@ public sealed partial class PlayerStore : ObservableObject
         {
             await PlayIndexNowAsync(first);
         }
+    }
+
+    /// <summary>
+    /// Plays <paramref name="paths"/> in a random order (the library's Shuffle): shuffle goes on
+    /// and stays on, the queue becomes them, shuffled whole, and the first plays. The core hears
+    /// of shuffle first: volume levelling treats a shuffled queue track by track.
+    /// </summary>
+    public async Task PlayShuffledAsync(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0)
+        {
+            return;
+        }
+        if (!Shuffle)
+        {
+            Shuffle = true;
+            settings.Put("shuffle", true);
+        }
+        var next = q.Replacing(paths) with { Index = -1 };
+        SetQueue(next.Reordered(PlayOrder.Shuffled(next.Paths.Count, -1, Random.Shared)));
+        await QuietlyAsync(api.SetPlayModesAsync(Shuffle, Repeat));
+        await PlayIndexNowAsync(0);
+    }
+
+    /// <summary>
+    /// What the queue calls tracks it is about to hold (the library's tags: a file's name says
+    /// "2-03 Dawn"), and how long they are, for its rows and its total.
+    /// </summary>
+    public void RememberTracks(IEnumerable<(string Path, string Title, string? Artist, double Duration)> tracks)
+    {
+        foreach (var (path, title, artist, duration) in tracks)
+        {
+            labels[path] = new SavedLabel { Title = title, Artist = artist };
+            if (duration > 0)
+            {
+                durations[path] = duration;
+            }
+        }
+        Refresh();
     }
 
     /// <summary>

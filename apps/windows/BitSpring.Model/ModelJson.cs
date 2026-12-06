@@ -25,4 +25,10 @@ namespace BitSpring.Model;
 [JsonSerializable(typeof(List<ExpandedFile>))]
 [JsonSerializable(typeof(SavedPlace))]
 [JsonSerializable(typeof(SavedPosition))]
+[JsonSerializable(typeof(string))]
+[JsonSerializable(typeof(LibraryStatus))]
+[JsonSerializable(typeof(List<Album>))]
+[JsonSerializable(typeof(List<LibTrack>))]
+[JsonSerializable(typeof(List<LibrarySubfolder>))]
+[JsonSerializable(typeof(DynamicsUpdate))]
 public sealed partial class ModelJson : JsonSerializerContext;

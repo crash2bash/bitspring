@@ -53,6 +53,8 @@ public sealed class PlayerStoreTests
         Assert.Equal("192 kHz", s.OutputRate);
         Assert.Equal(SignalState.BitPerfect, s.OutputDot);
         Assert.Equal("off", s.EnhancersSummary);
+        // The bar at the foot of the other sections.
+        Assert.Equal("Bit-perfect, 192 kHz", s.SignalTag);
         // The queue.
         Assert.Equal("4 tracks, 23 min", s.QueueSummary);
         Assert.Equal(["I. Allegro", "II. Adagio", "III. Scherzo", "IV. Finale"], s.QueueRows.Select(r => r.Title));
@@ -77,6 +79,7 @@ public sealed class PlayerStoreTests
         Assert.Equal("176.4 kHz", s.OutputRate);
         Assert.Equal(SignalState.Processed, s.OutputDot);
         Assert.Equal("upsampling", s.EnhancersSummary);
+        Assert.Equal("Processing, 176.4 kHz", s.SignalTag);
         Assert.Equal(192, s.Dsp.UpsampleKhz);
     }
 
@@ -148,6 +151,7 @@ public sealed class PlayerStoreTests
         Assert.Equal(SignalState.None, s.SignalState);
         Assert.Equal("No signal", s.Readout.Lamp);
         Assert.Null(s.OutputRate);
+        Assert.Equal("", s.SignalTag);
         // With nothing playing, the dot says what the output can do.
         Assert.Equal(SignalState.BitPerfect, s.OutputDot);
     }

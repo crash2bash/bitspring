@@ -63,6 +63,12 @@ public sealed partial class MainWindow : Window
         PaintCaptionButtons();
         SystemBackdrop = Backdrops.Best(Root);
         PlaceWindow(options.Size);
+        if (options.Background)
+        {
+            // Before it is shown: out of the taskbar and Alt+Tab, and never to be seen (see ShowInBackground).
+            AppWindow.IsShownInSwitchers = false;
+            Win32.MakeUnseen(hwnd);
+        }
 
         paint = new SignalPaint(Application.Current.Resources);
         session.Paint = paint;
@@ -101,7 +107,25 @@ public sealed partial class MainWindow : Window
             session.Shutdown();
         };
 
-        Pages.Navigate(typeof(NowPlayingPage), null, new SuppressNavigationTransitionInfo());
+        Store.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(PlayerStore.Shown))
+            {
+                ShowBar();
+            }
+        };
+        session.GotoLibrary += where =>
+        {
+            Sections.SelectedItem = LibrarySection;
+            session.Library.Goto(where);
+        };
+        session.ShowPlayer += () => Sections.SelectedItem = PlayerSection;
+
+        // (The command line can start in another section: --section=library, --view=, --open=album:…)
+        section = options.OpenAlbum is not null || options.Open == "folders" || options.View is not null ? 1 : options.Section;
+        Pages.Navigate(PageOf(section), null, new SuppressNavigationTransitionInfo());
+        Sections.SelectedItem = Sections.Items[section];
+        ShowBar();
         session.SetVisible(true);
         _ = session.StartAsync();
 
@@ -168,6 +192,22 @@ public sealed partial class MainWindow : Window
         AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
     }
 
+    /// <summary>
+    /// For <see cref="StartOptions.Background"/>: shows the window without activating it, at the
+    /// bottom of the windows, and unseen. It stays where it would open (off every screen Windows
+    /// gives a window 96 DPI, and the content would be laid out at the wrong scale), but wholly
+    /// transparent, click-through and never to be activated (<see cref="Win32.MakeUnseen"/>):
+    /// XAML still lays it out and draws it, for <c>--snapshot-xaml</c>.
+    /// </summary>
+    public void ShowInBackground()
+    {
+        AppWindow.Show(activateWindow: false);
+        AppWindow.MoveInZOrderAtBottom();
+        // A window's compiled bindings start when it is first activated, which this one never is
+        // (the title bar's words and the output's dot stayed blank): start them here.
+        Bindings.Initialize();
+    }
+
     /// <summary>Seen unless minimised or hidden: the store polls and the meters draw only then.</summary>
     private void UpdateVisible(bool shown)
     {
@@ -198,19 +238,20 @@ public sealed partial class MainWindow : Window
             ? new SlideNavigationTransitionInfo { Effect = forward ? SlideNavigationTransitionEffect.FromRight : SlideNavigationTransitionEffect.FromLeft }
             : new SuppressNavigationTransitionInfo();
         section = next;
-        switch (next)
-        {
-            case 0:
-                Pages.Navigate(typeof(NowPlayingPage), null, slide);
-                break;
-            case 1:
-                Pages.Navigate(typeof(PlaceholderPage), PlaceholderPage.Library, slide);
-                break;
-            default:
-                Pages.Navigate(typeof(PlaceholderPage), PlaceholderPage.Equalizer, slide);
-                break;
-        }
+        Pages.Navigate(PageOf(next), next == 2 ? PlaceholderPage.Equalizer : null, slide);
+        ShowBar();
     }
+
+    /// <summary>Now Playing, the Library, the Equalizer (a placeholder until its stage).</summary>
+    private static Type PageOf(int section) => section switch
+    {
+        0 => typeof(NowPlayingPage),
+        1 => typeof(LibraryPage),
+        _ => typeof(PlaceholderPage),
+    };
+
+    /// <summary>The bar at the foot: in the Library and the Equalizer while there is a track (Now Playing shows it whole).</summary>
+    private void ShowBar() => Bar.Visibility = section != 0 && Store.Shown is not null ? Visibility.Visible : Visibility.Collapsed;
 
     // MARK: The output panel
 

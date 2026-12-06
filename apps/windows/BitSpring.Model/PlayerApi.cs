@@ -134,6 +134,67 @@ public sealed class PlayerApi(IBackend backend)
             w.WriteBoolean("online", online);
         }), Json.Lyrics);
 
+    /// <summary>The heart on an album (by its library id). Answers with the marks' new <c>rev</c>.</summary>
+    public Task<long> MarkAlbumAsync(string id, bool on) =>
+        Ask("mark_album", Args(w =>
+        {
+            w.WriteString("id", id);
+            w.WriteBoolean("on", on);
+        }), Json.Int64);
+
+    // MARK: The library
+
+    /// <summary>The library's folders, the scan's progress and the counts.</summary>
+    public Task<LibraryStatus> LibraryStatusAsync() => Need("library_status", null, Json.LibraryStatus);
+
+    public Task<List<Album>> LibraryAlbumsAsync() => Need("library_albums", null, Json.ListAlbum);
+
+    public Task<List<LibTrack>> LibraryTracksAsync() => Need("library_tracks", null, Json.ListLibTrack);
+
+    /// <summary>A folder into the library: scanned from now on. Answers the status (the scan started).</summary>
+    public Task<LibraryStatus> LibraryAddFolderAsync(string path) => FolderCommand("library_add_folder", path);
+
+    public Task<LibraryStatus> LibraryRemoveFolderAsync(string path) => FolderCommand("library_remove_folder", path);
+
+    /// <summary>A folder inside the library left out, with everything in it.</summary>
+    public Task<LibraryStatus> LibrarySkipFolderAsync(string path) => FolderCommand("library_skip_folder", path);
+
+    public Task<LibraryStatus> LibraryUnskipFolderAsync(string path) => FolderCommand("library_unskip_folder", path);
+
+    /// <summary>The folders holding library tracks right inside <paramref name="path"/>; null: the library's own folders.</summary>
+    public Task<List<LibrarySubfolder>> LibrarySubfoldersAsync(string? path) =>
+        Need("library_subfolders", Args(w => WriteString(w, "path", path)), Json.ListLibrarySubfolder);
+
+    public Task<LibraryStatus> LibraryRescanAsync() => Need("library_rescan", null, Json.LibraryStatus);
+
+    /// <summary>
+    /// The file of an album's artwork (what the Tauri app's <c>cover://</c> address serves), or
+    /// null: none. <paramref name="small"/>: a copy at most 512 px a side, made once, for tiles.
+    /// </summary>
+    public Task<string?> CoverPathAsync(string albumId, bool small) =>
+        Ask("cover_path", Args(w =>
+        {
+            w.WriteString("id", albumId);
+            w.WriteBoolean("small", small);
+        }), Json.String);
+
+    /// <summary>The dynamics measured so far (DR, loudness range), unless nothing changed since <paramref name="rev"/>.</summary>
+    public Task<DynamicsUpdate> DynamicsAsync(long? rev) =>
+        Need("dynamics", Args(w =>
+        {
+            if (rev is long r)
+            {
+                w.WriteNumber("rev", r);
+            }
+            else
+            {
+                w.WriteNull("rev");
+            }
+        }), Json.DynamicsUpdate);
+
+    private Task<LibraryStatus> FolderCommand(string command, string path) =>
+        Need(command, Args(w => w.WriteString("path", path)), Json.LibraryStatus);
+
     /// <summary>What a command's failure was, as the core says it (<c>{"code": ...}</c>), else its text.</summary>
     public static EngineError EngineErrorOf(Exception error)
     {

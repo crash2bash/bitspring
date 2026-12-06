@@ -11,6 +11,7 @@ namespace BitSpring.Model;
 public sealed partial class MarksStore(PlayerApi api, IUiDispatcher ui)
 {
     private Dictionary<string, Mark> tracks = [];
+    private Dictionary<string, AlbumMark> albums = [];
     /// <summary>The core's revision shown (see <see cref="Marks.Rev"/>); −1: nothing fetched yet.</summary>
     private long rev = -1;
 
@@ -18,6 +19,15 @@ public sealed partial class MarksStore(PlayerApi api, IUiDispatcher ui)
     public event Action? Changed;
 
     public bool IsFavorite(string path) => tracks.TryGetValue(path, out var mark) && mark.Fav;
+
+    /// <summary>The album (by its library id) carries the listener's heart.</summary>
+    public bool IsAlbumFavorite(string id) => albums.ContainsKey(id);
+
+    /// <summary>What is marked now, as a copy: for the library's lists, worked out off the UI thread.</summary>
+    public MarkSnapshot Snapshot() => new(
+        tracks.Where(t => t.Value.Fav).Select(t => t.Key).ToHashSet(),
+        albums.Keys.ToHashSet(),
+        tracks.Where(t => t.Value.Rating != 0).ToDictionary(t => t.Key, t => t.Value.Rating));
 
     /// <summary>
     /// A track that can carry a mark: a file, not a streaming service's track (those have that
@@ -46,6 +56,7 @@ public sealed partial class MarksStore(PlayerApi api, IUiDispatcher ui)
         await ui.Resume();
         rev = all.Rev;
         tracks = new Dictionary<string, Mark>(all.Tracks);
+        albums = new Dictionary<string, AlbumMark>(all.Albums);
         Changed?.Invoke();
     }
 
@@ -71,6 +82,21 @@ public sealed partial class MarksStore(PlayerApi api, IUiDispatcher ui)
         }
         Changed?.Invoke();
         return SettleAsync(api.MarkFavoriteAsync(path, on));
+    }
+
+    /// <summary>The heart on the album <paramref name="id"/> (the album page's, beside its title): shown at once, then the core's word on it.</summary>
+    public Task SetAlbumFavoriteAsync(string id, bool on)
+    {
+        if (on)
+        {
+            albums[id] = new AlbumMark { At = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
+        }
+        else
+        {
+            albums.Remove(id);
+        }
+        Changed?.Invoke();
+        return SettleAsync(api.MarkAlbumAsync(id, on));
     }
 
     /// <summary>

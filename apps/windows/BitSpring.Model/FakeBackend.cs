@@ -18,6 +18,9 @@ public enum FakeScene
 
     /// <summary>The bit-perfect scene a moment after the DAC was pulled out: the track stopped, with the core's error.</summary>
     Unplugged,
+
+    /// <summary>The bit-perfect scene while the library scans (1,410 of 2,190), a folder skipped, three files unreadable.</summary>
+    Scanning,
 }
 
 /// <summary>
@@ -44,8 +47,6 @@ public sealed class FakeBackend : IBackend
 
     /// <summary>A network player's uid (UPnP), found only when the outputs are looked for.</summary>
     public const string LivingRoom = "upnp:uuid:5f1c2a7e-0b8d-4e3a-9c61-2d4f7a8b9e10";
-
-    private const string Album = @"D:\Music\Halvorsen Quartet\Strings in Winter (2021)\";
 
     private static readonly ModelJson Json = ModelJson.Default;
 
@@ -115,6 +116,7 @@ public sealed class FakeBackend : IBackend
     private RepeatMode repeat = RepeatMode.Off;
     private readonly Dictionary<string, DspSettings> dsp = [];
     private readonly Dictionary<string, Mark> marks = [];
+    private readonly Dictionary<string, AlbumMark> albumMarks = [];
     private long marksRev = 1;
     /// <summary>The output's failure, as the core reports it while the track waits for Play (the DAC pulled out).</summary>
     private EngineError? outputError;
@@ -132,11 +134,17 @@ public sealed class FakeBackend : IBackend
         (int rate, int bits) = scene == FakeScene.Processing ? (44100, 16) : (192000, 24);
         tracks =
         [
-            new(Album + "01 I. Allegro.flac", "I. Allegro", 251, rate, bits),
-            new(Album + "02 II. Adagio.flac", "II. Adagio", 438, rate, bits),
-            new(Album + "03 III. Scherzo.flac", "III. Scherzo", 302, rate, bits),
-            new(Album + "04 IV. Finale.flac", "IV. Finale", 400, rate, bits),
+            new(FakeLibrary.PlayerAlbum[0], "I. Allegro", 251, rate, bits),
+            new(FakeLibrary.PlayerAlbum[1], "II. Adagio", 438, rate, bits),
+            new(FakeLibrary.PlayerAlbum[2], "III. Scherzo", 302, rate, bits),
+            new(FakeLibrary.PlayerAlbum[3], "IV. Finale", 400, rate, bits),
         ];
+        Library = scene switch
+        {
+            FakeScene.Empty => new FakeLibrary(folders: []),
+            FakeScene.Scanning => new FakeLibrary(skipped: [FakeLibrary.Podcasts]) { Scanning = [1410, 2190], Failed = 3 },
+            _ => new FakeLibrary(),
+        };
         queue = scene == FakeScene.Empty ? [] : [.. tracks.Select(t => t.Path)];
         active = scene != FakeScene.Empty;
         dsp[Q7] = DspOfScene(scene);
@@ -147,6 +155,21 @@ public sealed class FakeBackend : IBackend
     }
 
     public FakeScene Scene { get; }
+
+    /// <summary>The library it answers the <c>library_*</c> commands from (change it under <see cref="Change"/>).</summary>
+    public FakeLibrary Library { get; }
+
+    /// <summary>Changes the stand-in's state (its library) as the core's own work would, between commands.</summary>
+    public void Change(Action<FakeBackend> change)
+    {
+        lock (gate)
+        {
+            change(this);
+        }
+    }
+
+    /// <summary>The commands asked, in order, with their arguments' JSON: what a test checks was sent.</summary>
+    public List<(string Command, string Args)> Asked { get; } = [];
 
     /// <summary>How many tracks were started (<c>play_file</c>): none, for a start that must stay silent.</summary>
     public int Plays { get; private set; }
@@ -207,6 +230,7 @@ public sealed class FakeBackend : IBackend
             using var args = JsonDocument.Parse(argsJson ?? "{}");
             lock (gate)
             {
+                Asked.Add((command, argsJson ?? "{}"));
                 return Task.FromResult(Answer(command, args.RootElement));
             }
         }
@@ -281,7 +305,36 @@ public sealed class FakeBackend : IBackend
             case "eq_state":
                 return JsonSerializer.SerializeToUtf8Bytes(new EqState { PerDevice = true }, Json.EqState);
             case "marks":
-                return JsonSerializer.SerializeToUtf8Bytes(new Marks { Rev = marksRev, Tracks = new Dictionary<string, Mark>(marks) }, Json.Marks);
+                return JsonSerializer.SerializeToUtf8Bytes(new Marks { Rev = marksRev, Tracks = new Dictionary<string, Mark>(marks), Albums = new Dictionary<string, AlbumMark>(albumMarks) }, Json.Marks);
+            case "mark_album":
+                return MarkAlbum(args);
+            case "library_status":
+                return JsonSerializer.SerializeToUtf8Bytes(Library.Status(), Json.LibraryStatus);
+            case "library_albums":
+                return JsonSerializer.SerializeToUtf8Bytes(Library.Albums, Json.ListAlbum);
+            case "library_tracks":
+                return JsonSerializer.SerializeToUtf8Bytes(Library.Tracks, Json.ListLibTrack);
+            case "library_subfolders":
+                return JsonSerializer.SerializeToUtf8Bytes(Library.Subfolders(args.TryGetProperty("path", out var under) && under.ValueKind == JsonValueKind.String ? under.GetString() : null), Json.ListLibrarySubfolder);
+            case "library_add_folder":
+                Library.Add(args.GetProperty("path").GetString() ?? "");
+                return JsonSerializer.SerializeToUtf8Bytes(Library.Status(), Json.LibraryStatus);
+            case "library_remove_folder":
+                Library.Remove(args.GetProperty("path").GetString() ?? "");
+                return JsonSerializer.SerializeToUtf8Bytes(Library.Status(), Json.LibraryStatus);
+            case "library_skip_folder":
+                Library.Skip(args.GetProperty("path").GetString() ?? "");
+                return JsonSerializer.SerializeToUtf8Bytes(Library.Status(), Json.LibraryStatus);
+            case "library_unskip_folder":
+                Library.Unskip(args.GetProperty("path").GetString() ?? "");
+                return JsonSerializer.SerializeToUtf8Bytes(Library.Status(), Json.LibraryStatus);
+            case "library_rescan":
+                Library.Rescan();
+                return JsonSerializer.SerializeToUtf8Bytes(Library.Status(), Json.LibraryStatus);
+            case "cover_path":
+                return JsonSerializer.SerializeToUtf8Bytes(Library.CoverFile(args.GetProperty("id").GetString() ?? ""), Json.String);
+            case "dynamics":
+                return JsonSerializer.SerializeToUtf8Bytes(Dynamics(args), Json.DynamicsUpdate);
             case "mark_favorite":
                 return MarkFavorite(args);
             case "lyrics":
@@ -471,6 +524,31 @@ public sealed class FakeBackend : IBackend
         }
         marksRev++;
         return JsonSerializer.SerializeToUtf8Bytes(marksRev, Json.Int64);
+    }
+
+    private byte[] MarkAlbum(JsonElement args)
+    {
+        string id = args.GetProperty("id").GetString() ?? "";
+        if (args.GetProperty("on").GetBoolean())
+        {
+            albumMarks[id] = new AlbumMark { At = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
+        }
+        else
+        {
+            albumMarks.Remove(id);
+        }
+        marksRev++;
+        return JsonSerializer.SerializeToUtf8Bytes(marksRev, Json.Int64);
+    }
+
+    /// <summary>The dynamics measured, as the core answers: nothing new when asked with the library's revision.</summary>
+    private DynamicsUpdate Dynamics(JsonElement args)
+    {
+        long rev = Library.Revision;
+        bool same = args.TryGetProperty("rev", out var asked) && asked.ValueKind == JsonValueKind.Number && asked.GetInt64() == rev;
+        return same
+            ? new DynamicsUpdate { Rev = rev }
+            : new DynamicsUpdate { Rev = rev, Tracks = new Dictionary<string, Dynamics>(Library.TrackDynamics), Albums = new Dictionary<string, Dynamics>(Library.AlbumDynamics) };
     }
 
     /// <summary>

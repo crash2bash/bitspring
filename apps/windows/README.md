@@ -9,9 +9,9 @@ still ship the Tauri build.
 
 | Project | What it is | In the Apple app |
 | --- | --- | --- |
-| `BitSpring.App` | The WinUI 3 app (Windows App SDK 2.7, unpackaged, the SDK carried inside, x64): the window with its own title bar on Mica, the sections, the Now Playing screen, the output panel, files in (the pickers, a drop, the command line), and placeholders for Library and Equalizer. The brand's tokens and type are in `Theme/Brand.xaml`; Barlow is linked from the Apple app's resources. | the Xcode app target |
+| `BitSpring.App` | The WinUI 3 app (Windows App SDK 2.7, unpackaged, the SDK carried inside, x64): the window with its own title bar on Mica, the sections, the Now Playing screen, the output panel, files in (the pickers, a drop, the command line), the Library (`Pages/LibraryPage`, the music folders dialog `Pages/FoldersDialog`, the artwork `Controls/CoverView`), the bar at the foot of the other sections (`Controls/NowBar`), and a placeholder for the Equalizer. The brand's tokens and type are in `Theme/Brand.xaml`; Barlow is linked from the Apple app's resources. | the Xcode app target |
 | `BitSpring.Core` | The binding: the C door (`Native`), `RustBackend` (start, calls on its own threads, events to every subscriber, shutdown), `CoreException`, `CoreFolders` (the native app's development folders; the Tauri app's, website and Store builds), the `IBackend` interface. Copies `bitspring_windows.dll` next to whatever references it. | `BitSpringCore` |
-| `BitSpring.Model` | Everything the screens bind to, with no UI framework: `PlayerApi` (the commands, typed), the core's types with their JSON (source-generated), `PlayerStore` and `MarksStore`, `Readout`, `MeterBallistics` and `LevelMeters`, `Strings` (the web UI's translations), `Format`, `UiSettings` (`ui-settings.json`, shared with the other apps), `ResumeStore` (where listening stopped), and `FakeBackend`, the stand-in core. | `BitSpringModel` |
+| `BitSpring.Model` | Everything the screens bind to, with no UI framework: `PlayerApi` (the commands, typed), the core's types with their JSON (source-generated), `PlayerStore` and `MarksStore`, the library (`LibraryStore`, and under it `LibraryQuery`, `FolderTree` and `LibraryWords`: the web UI's search, orders, groups and folder tree as plain functions), `Readout`, `MeterBallistics` and `LevelMeters`, `Strings` (the web UI's translations), `Format`, `UiSettings` (`ui-settings.json`, shared with the other apps), `ResumeStore` (where listening stopped), and `FakeBackend`, the stand-in core. | `BitSpringModel` |
 | `BitSpring.Tests` | xunit tests: the model over the stand-in, and the binding over the real DLL. | `Tests/` |
 
 The translations are not copied here: the model's project links
@@ -62,7 +62,9 @@ Program Files, set `DOTNET_ROOT` to it first.
   installed app takes the website's or the Store's folders by how it was installed (the
   website's installer, or the Store's MSIX with the old package identity).
 - `--fake`: the stand-in core, bit-perfect; `--fake=processing`, upsampled; `--fake=empty`,
-  nothing queued (the first start); `--fake=unplugged`, the DAC pulled out mid-track. Nothing
+  nothing queued and no library (the first start); `--fake=unplugged`, the DAC pulled out
+  mid-track; `--fake=scanning`, a library scan under way, with a folder skipped and files that
+  couldn't be read. The stand-in's library is the design mock's ten albums in two folders. Nothing
   is opened, nothing plays, nothing is kept.
 
 Where listening stopped is kept beside `ui-settings.json`, as the Android app keeps it:
@@ -76,8 +78,15 @@ or `--size=min` the window's size, and `--snapshot <file.png>` writes the window
 shows it (Mica included) after 3 s, then quits. Where the compositor's picture can't be had (a
 process whose job object limits its UI, as some agent and CI shells start it, gets its content
 shown black), `--snapshot-xaml <file.png>` writes XAML's own drawing of the content instead.
-`--open=output` opens the output panel first; with `--snapshot-xaml` it is drawn to
-`<file>-popup1.png` beside the window's picture.
+`--background` keeps the window out of sight: before it is shown it is made wholly transparent
+and click-through (a layered window at alpha 0) and never to be activated, then shown without
+activation at the bottom of the windows, so it never takes the focus or comes to the front; it is
+left out of the taskbar and Alt+Tab. It stays on a screen, where it would open (off every screen
+it would get 96 DPI and lay out at the wrong scale), so both snapshot options still draw it as it
+is. Both imply it, so a snapshot never shows up on the screen of whoever is at the machine. `--section=library` (or `equalizer`) starts in that section, `--view=albums|artists|tracks|genres|folders|playlists`
+in that part of the library. `--open=output` opens the output panel first, `--open=folders` the
+music folders dialog, `--open=album:<title>` that album's page; with `--snapshot-xaml` a panel
+or dialog is drawn to `<file>-popup1.png` beside the window's picture.
 
 ## How the UI uses the model
 
@@ -107,6 +116,15 @@ shown black), `--snapshot-xaml <file.png>` writes XAML's own drawing of the cont
   threads; the store posts each to the dispatcher before acting on it.
 - **Polling.** `store.SetVisible(true/false)` as the window is shown or hidden: the status is
   polled every 250 ms while music plays, every 2 s at rest, not at all out of sight.
+- **The library.** `new LibraryStore(api, store, settings, dispatcher)` beside the player
+  (`Session`), then `await library.LoadAsync()`, which follows the core's `library` event; and
+  `library.SetVisible(...)` as its section shows or goes (the status is asked every 10 s, every
+  second while a scan runs). The albums and tracks are fetched again only when the library's revision changes;
+  the index, the rows and the folder tree are built off the UI thread, and a search or a filter
+  only recomputes the lists. Artwork comes as files from the core's cover cache
+  (`CoverPathAsync`), decoded at the size shown (`CoverView`). Playing from the library hands
+  the store paths (`PlayAlbumAsync`, `PlayFromAsync`, `ShuffleAsync`, `EnqueueAsync`); the
+  Now Playing menu and the bar at the foot come back with `Session.Goto`.
 - **Meters.** `LevelMeters.Frame(nowMs, store.Playing)` once per rendered frame
   (`CompositionTarget.Rendering`), then draw `Ballistics`; no bindings involved.
 
@@ -114,7 +132,7 @@ shown black), `--snapshot-xaml <file.png>` writes XAML's own drawing of the cont
 
 - **2**: the shell and the Player on the stand-in's data (2a: the binding and the model; 2b: the WinUI app and Now Playing)
 - **3**: live playback, and the system media controls (SMTC)
-- **4**: the library
+- **4**: the library (albums, artists, tracks, genres, folders; the album page; the music folders; the bar at the foot)
 - **5**: enhancers, output, settings
 - **6**: equalizer
 - **7**: playlists, lyrics, quality, ABX, streaming

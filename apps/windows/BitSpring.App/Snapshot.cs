@@ -61,6 +61,15 @@ internal static class Snapshot
         using var pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 1, item.Size);
         using var session = pool.CreateCaptureSession(item);
         session.IsCursorCaptureEnabled = false;
+        try
+        {
+            // No yellow frame around the window while it is captured: the window is unseen, and so is this.
+            session.IsBorderRequired = false;
+        }
+        catch (Exception)
+        {
+            // An older Windows draws the frame regardless.
+        }
         var arrived = new TaskCompletionSource<Direct3D11CaptureFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
         pool.FrameArrived += (sender, _) =>
         {
@@ -242,4 +251,31 @@ internal static partial class Win32
 {
     [LibraryImport("user32.dll")]
     public static partial uint GetDpiForWindow(nint hwnd);
+
+    private const int ExStyle = -20;
+    private const nint Layered = 0x80000;
+    private const nint Transparent = 0x20;
+    private const nint NoActivate = 0x08000000;
+    private const uint Alpha = 0x2;
+
+    /// <summary>
+    /// The window drawn wholly transparent (a layered window at alpha 0), let through by the
+    /// pointer (WS_EX_TRANSPARENT) and never activated by a click or by Windows
+    /// (WS_EX_NOACTIVATE): on the screen, and never seen there.
+    /// </summary>
+    public static void MakeUnseen(nint hwnd)
+    {
+        SetWindowLongPtr(hwnd, ExStyle, GetWindowLongPtr(hwnd, ExStyle) | Layered | Transparent | NoActivate);
+        SetLayeredWindowAttributes(hwnd, 0, 0, Alpha);
+    }
+
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static partial nint GetWindowLongPtr(nint hwnd, int index);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static partial nint SetWindowLongPtr(nint hwnd, int index, nint value);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetLayeredWindowAttributes(nint hwnd, uint key, byte alpha, uint flags);
 }

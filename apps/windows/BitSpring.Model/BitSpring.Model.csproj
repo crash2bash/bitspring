@@ -23,8 +23,8 @@
     <None Include="$(BitSpringLocales)*.json" Link="locales\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
-  <!-- The stand-in's album artwork: the design mock's, from the Apple app's resources (FakeBackend.AlbumCover). -->
+  <!-- The stand-in's album artwork: the design mock's, from the Apple app's resources (FakeBackend.AlbumCover, FakeLibrary.CoverFile). -->
   <ItemGroup>
-    <None Include="$(BitSpringRepoRoot)apps\apple\BitSpringKit\Sources\BitSpringModel\Resources\DemoCovers\strings-in-winter-design.jpg" Link="DemoCovers\strings-in-winter-design.jpg" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(BitSpringRepoRoot)apps\apple\BitSpringKit\Sources\BitSpringModel\Resources\DemoCovers\strings-in-winter-design.jpg;$(BitSpringRepoRoot)apps\apple\BitSpringKit\Sources\BitSpringModel\Resources\DemoCovers\design-*.jpg" Link="DemoCovers\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 </Project>

@@ -36,6 +36,7 @@ public sealed class StartOptionsTests
     [InlineData("--fake=processing", FakeScene.Processing)]
     [InlineData("--fake=empty", FakeScene.Empty)]
     [InlineData("--fake=unplugged", FakeScene.Unplugged)]
+    [InlineData("--fake=scanning", FakeScene.Scanning)]
     public void TheStandInsScenes(string arg, FakeScene scene)
     {
         var o = StartOptions.Parse([arg]);
@@ -53,6 +54,33 @@ public sealed class StartOptionsTests
         Assert.Equal("output", o.Open);
         Assert.True(o.SnapshotXaml);
         Assert.Equal(Path.GetFullPath("shot.png"), o.Snapshot);
+    }
+
+    [Fact]
+    public void TheLibraryAndWhatToOpenInIt()
+    {
+        var o = StartOptions.Parse(["--section=library", "--view=tracks", "--open=album:Strings in Winter"]);
+        Assert.Equal(1, o.Section);
+        Assert.Equal(LibView.Tracks, o.View);
+        Assert.Equal("Strings in Winter", o.OpenAlbum);
+        Assert.Null(StartOptions.Parse(["--open=folders"]).OpenAlbum);
+        Assert.Equal(2, StartOptions.Parse(["--section=equalizer"]).Section);
+        // Words it doesn't know: the defaults.
+        Assert.Equal(0, StartOptions.Parse(["--section=elsewhere"]).Section);
+        Assert.Null(StartOptions.Parse(["--view=shelves"]).View);
+    }
+
+    [Fact]
+    public void OutOfSightWhenAskedAndForEverySnapshot()
+    {
+        Assert.False(StartOptions.Parse([]).Background);
+        Assert.False(StartOptions.Parse(["--fake", @"D:\Music\a.flac"]).Background);
+        Assert.True(StartOptions.Parse(["--background"]).Background);
+        Assert.True(StartOptions.Parse(["--fake", "--background", "--lang=ar"]).Background);
+        // A snapshot is always taken out of sight, whichever kind, wherever the flag stands.
+        Assert.True(StartOptions.Parse(["--snapshot", @"C:\shots\a.png"]).Background);
+        Assert.True(StartOptions.Parse([@"--snapshot-xaml=C:\shots\a.png", "--fake"]).Background);
+        Assert.True(StartOptions.Parse(["--fake", "--snapshot-xaml", @"C:\shots\a.png"]).Background);
     }
 }
 

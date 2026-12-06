@@ -73,6 +73,8 @@ public sealed class Strings
         // exclusive"): the web UI names the connection there (USB), the design the audio API's mode.
         ["native.wasapiExclusive"] = "WASAPI exclusive",
         ["native.wasapiShared"] = "WASAPI shared",
+        // The name of a "…" key that opens a menu of more actions (the album page's), as the Apple app has it.
+        ["native.more"] = "More",
     };
 
     private readonly IReadOnlyDictionary<string, Dictionaries.Entry> dict;

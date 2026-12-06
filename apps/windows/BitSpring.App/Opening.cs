@@ -31,15 +31,31 @@ internal static class Opening
     /// <summary>Folders (an album, a few): their audio files, walked in order.</summary>
     public static async Task AddFoldersAsync(Session session)
     {
+        var picked = await PickFoldersAsync(session);
+        if (picked.Count > 0)
+        {
+            await session.Store.AddPathsAsync(picked);
+        }
+    }
+
+    /// <summary>Music folders for the library (its "Choose folder", the folders dialog's "Add folder"): the core scans them.</summary>
+    public static async Task AddLibraryFoldersAsync(Session session)
+    {
+        var picked = await PickFoldersAsync(session);
+        if (picked.Count > 0)
+        {
+            await session.Library.AddFoldersAsync(picked);
+        }
+    }
+
+    private static async Task<IReadOnlyList<string>> PickFoldersAsync(Session session)
+    {
         var picker = new FolderPicker(session.Window)
         {
             SuggestedStartLocation = PickerLocationId.MusicLibrary,
             ViewMode = PickerViewMode.List,
         };
         var picked = await picker.PickMultipleFoldersAsync();
-        if (picked is { Count: > 0 })
-        {
-            await session.Store.AddPathsAsync([.. picked.Select(f => f.Path)]);
-        }
+        return picked is { Count: > 0 } ? [.. picked.Select(f => f.Path)] : [];
     }
 }

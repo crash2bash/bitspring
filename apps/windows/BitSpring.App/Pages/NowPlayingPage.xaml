@@ -354,11 +354,11 @@
                                     </MenuFlyoutItem>
                                     <MenuFlyoutSeparator Visibility="{x:Bind local:Ui.WhenShown(Store.Shown), Mode=OneWay}" />
                                     <MenuFlyoutItem
-                                        IsEnabled="False"
+                                        Click="OnOpenAlbum"
                                         Text="{x:Bind local:Ui.T(Store.Strings, 'np.openAlbum'), Mode=OneWay}"
                                         Visibility="{x:Bind local:Ui.WhenShown(Store.Shown), Mode=OneWay}" />
                                     <MenuFlyoutItem
-                                        IsEnabled="False"
+                                        Click="OnOpenArtist"
                                         Text="{x:Bind local:Ui.T(Store.Strings, 'np.openArtist'), Mode=OneWay}"
                                         Visibility="{x:Bind local:Ui.WhenShown(Store.Shown), Mode=OneWay}" />
                                 </MenuFlyout>

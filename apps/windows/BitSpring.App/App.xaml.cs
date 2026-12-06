@@ -22,6 +22,14 @@ public partial class App : Application
             UnhandledException += (_, e) => File.WriteAllText(snapshot + ".error.txt", e.Exception.ToString());
         }
         window = new MainWindow(options);
-        window.Activate();
+        if (options.Background)
+        {
+            // Out of sight: shown (so that XAML lays out and draws) but never activated.
+            window.ShowInBackground();
+        }
+        else
+        {
+            window.Activate();
+        }
     }
 }

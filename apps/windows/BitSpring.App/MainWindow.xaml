@@ -9,6 +9,7 @@
     x:Class="BitSpring.App.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:BitSpring.App.Controls"
     xmlns:local="using:BitSpring.App"
     xmlns:model="using:BitSpring.Model"
     xmlns:visuals="using:Microsoft.UI.Xaml.Controls.AnimatedVisuals">
@@ -65,7 +66,6 @@
                 </SelectorBar.Resources>
                 <SelectorBarItem
                     x:Name="PlayerSection"
-                    IsSelected="True"
                     Style="{StaticResource SectionItemStyle}"
                     Text="{x:Bind local:Ui.T(Store.Strings, 'nav.player'), Mode=OneWay}" />
                 <SelectorBarItem
@@ -328,7 +328,18 @@
             BorderBrush="{StaticResource LayerEdgeBrush}"
             BorderThickness="1,1,0,0"
             CornerRadius="8,0,0,0">
-            <Frame x:Name="Pages" IsNavigationStackEnabled="False" />
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Frame x:Name="Pages" IsNavigationStackEnabled="False" />
+                <!-- What plays, at the foot of the Library and the Equalizer. -->
+                <controls:NowBar
+                    x:Name="Bar"
+                    Grid.Row="1"
+                    Visibility="Collapsed" />
+            </Grid>
         </Border>
     </Grid>
 </Window>

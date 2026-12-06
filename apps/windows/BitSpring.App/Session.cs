@@ -19,8 +19,8 @@ public sealed class DispatcherQueueUi(DispatcherQueue queue) : IUiDispatcher
 
 /// <summary>
 /// What the app runs on, for as long as it runs: the core (the real one or the stand-in), the
-/// player's store over it and the meters. One per process, made by the main window once it
-/// exists (the real core is given its handle for the system's media controls).
+/// player's and the library's stores over it, and the meters. One per process, made by the main
+/// window once it exists (the real core is given its handle for the system's media controls).
 /// </summary>
 public sealed class Session
 {
@@ -29,11 +29,12 @@ public sealed class Session
 
     private readonly UiSettings settings;
 
-    private Session(IBackend backend, RustBackend? rust, PlayerStore store, PlayerApi api, UiSettings settings, StartOptions options, nint hwnd)
+    private Session(IBackend backend, RustBackend? rust, PlayerStore store, PlayerApi api, UiSettings settings, StartOptions options, nint hwnd, IUiDispatcher ui)
     {
         Backend = backend;
         Rust = rust;
         Store = store;
+        Library = new LibraryStore(api, store, settings, ui);
         Meters = new LevelMeters(api);
         this.settings = settings;
         Options = options;
@@ -52,6 +53,9 @@ public sealed class Session
     public RustBackend? Rust { get; }
 
     public PlayerStore Store { get; }
+
+    /// <summary>The library: its folders, its lists, the album open.</summary>
+    public LibraryStore Library { get; }
 
     public LevelMeters Meters { get; }
 
@@ -80,7 +84,7 @@ public sealed class Session
             var settings = UiSettings.InFolder(folders.Data);
             var api = new PlayerApi(rust);
             var store = new PlayerStore(api, settings, StringsFor(options, settings, dictionaries), ui, new ResumeStore(folders.Data));
-            session = new Session(rust, rust, store, api, settings, options, hwnd);
+            session = new Session(rust, rust, store, api, settings, options, hwnd, ui);
         }
         else
         {
@@ -93,7 +97,7 @@ public sealed class Session
                 store.AdoptQueue(fake.SampleQueue, fake.StartIndex);
             }
             store.RememberDurations(fake.SampleDurations);
-            session = new Session(fake, null, store, api, settings, options, hwnd);
+            session = new Session(fake, null, store, api, settings, options, hwnd, ui);
         }
         Current = session;
         return session;
@@ -110,7 +114,21 @@ public sealed class Session
         {
             await Store.AddPathsAsync(Options.Paths, play: false);
         }
+        // (The library's first look, its albums indexed off the UI thread: the Now Playing
+        // screen's "open the album" needs it too.)
+        await Library.LoadAsync();
     }
+
+    /// <summary>The album or artist of what plays, in the Library section (the Now Playing screen's menu, the bar at the foot).</summary>
+    public event Action<LibraryGoto>? GotoLibrary;
+
+    /// <summary>Shows <paramref name="where"/> in the library: the window goes to the section, the library to the album or artist.</summary>
+    public void Goto(LibraryGoto where) => GotoLibrary?.Invoke(where);
+
+    /// <summary>The way to the Now Playing section (the bar at the foot's queue key).</summary>
+    public event Action? ShowPlayer;
+
+    public void OpenPlayer() => ShowPlayer?.Invoke();
 
     /// <summary>The language: the command line's, else the <c>language</c> setting (the system's on <c>auto</c>).</summary>
     private static Strings StringsFor(StartOptions options, UiSettings settings, Dictionaries dictionaries)
