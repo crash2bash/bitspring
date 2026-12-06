@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BitSpring for Windows: Equalizer (design mock)</title>
+<!--
+  Stage 6, beside win-player.html, win-library.html and win-settings.html. The Mac's approved
+  equalizer (apps/apple/design/mock/mac-eq.html) in Windows 11's language: the preset's own bar
+  (ToggleSwitch, name, AppBarButtons for undo, redo, export, duplicate, delete), Compare and the
+  phase as a segmented choice, the curve in a dark instrument card (the curve is processing, so
+  violet), the chosen band's fields as NumberBoxes and ComboBoxes, presets in a ListView, and the
+  headphone profiles in a ContentDialog. The bar at the foot is the library's.
+  Views: #eq (default), #headphones.
+-->
+<style>
+@font-face { font-family: "Barlow"; font-weight: 400; src: url("../../../apple/design/mock/fonts/barlow-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 500; src: url("../../../apple/design/mock/fonts/barlow-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 600; src: url("../../../apple/design/mock/fonts/barlow-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 500; src: url("../../../apple/design/mock/fonts/barlow-semi-condensed-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 600; src: url("../../../apple/design/mock/fonts/barlow-semi-condensed-latin-600-normal.woff2") format("woff2"); }
+:root {
+  --mica: #151c21; --layer: rgba(255,255,255,.035); --layer-edge: rgba(255,255,255,.075);
+  --card: rgba(255,255,255,.045); --card-edge: rgba(255,255,255,.085); --subtle: rgba(255,255,255,.06);
+  --porcelain: #e8edea; --mist: #b2bfc3; --mist-dim: #7f9197; --brass: #c9a45c; --violet: #8c7ae6; --live: var(--violet);
+  --font: "Barlow", "Segoe UI Variable Text", system-ui, sans-serif;
+  --display: "Barlow Semi Condensed", "Barlow", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font-family: var(--font); color: var(--porcelain); -webkit-font-smoothing: antialiased; }
+svg { display: block; }
+.ico { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.desk { width: 1240px; height: 860px; display: grid; place-items: center;
+  background: radial-gradient(900px 600px at 15% 20%, #1f4f7a, transparent 70%), radial-gradient(800px 700px at 90% 90%, #2c2a5e, transparent 70%), #0f1a2a; }
+.window { position: relative; width: 1120px; height: 740px; overflow: hidden; border-radius: 8px;
+  background: radial-gradient(700px 420px at 10% 0%, rgba(40,82,124,.38), transparent 75%), radial-gradient(700px 500px at 95% 100%, rgba(52,48,104,.30), transparent 75%), var(--mica);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 32px 64px rgba(0,0,0,.55), 0 2px 21px rgba(0,0,0,.3); }
+.titlebar { position: absolute; left: 0; right: 0; top: 0; height: 48px; display: flex; align-items: center; padding-left: 16px; }
+.appicon { width: 18px; height: 18px; border-radius: 4px; background: linear-gradient(160deg, #e4c27f, #9c7a3a); display: grid; place-items: center; margin-right: 12px; }
+.appicon i { width: 8px; height: 8px; border-radius: 50%; background: #121a20; }
+.wordmark { font-family: var(--display); font-weight: 600; font-size: 16px; letter-spacing: .02em; margin-right: 26px; }
+.tabs { display: flex; gap: 2px; height: 100%; align-items: stretch; }
+.tabs span { position: relative; display: flex; align-items: center; padding: 0 12px; font-size: 14px; font-weight: 500; color: var(--mist); }
+.tabs .on { color: var(--porcelain); }
+.tabs .on::after { content: ""; position: absolute; left: 50%; bottom: 6px; width: 16px; height: 3px; margin-left: -8px; border-radius: 2px; background: var(--porcelain); }
+.spacer { flex: 1; }
+.btn { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px; border-radius: 4px; font-size: 13.5px; font-weight: 500;
+  background: var(--subtle); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07), inset 0 -1px 0 rgba(255,255,255,.03); white-space: nowrap; }
+.btn small { font-size: 13px; font-weight: 400; color: var(--mist); }
+.btn.icon { width: 32px; padding: 0; justify-content: center; background: transparent; box-shadow: none; color: var(--mist); }
+.tb .btn { margin-left: 6px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--live); box-shadow: 0 0 8px rgba(140,122,230,.7); flex: none; }
+.caption { display: flex; margin-left: 10px; align-self: flex-start; }
+.caption span { width: 46px; height: 32px; display: grid; place-items: center; }
+.caption svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1; fill: none; }
+.layer { position: absolute; left: 0; right: 0; top: 48px; bottom: 0; background: var(--layer); border-top-left-radius: 8px; box-shadow: inset 1px 1px 0 var(--layer-edge); }
+.main { position: absolute; left: 40px; top: 18px; right: 32px; bottom: 90px; display: grid; grid-template-columns: 1fr 300px; gap: 32px; }
+
+/* the preset's bar */
+.head { display: flex; align-items: center; gap: 14px; }
+.sw { width: 40px; height: 20px; border-radius: 10px; position: relative; box-shadow: inset 0 0 0 1px rgba(255,255,255,.5); flex: none; }
+.sw::after { content: ""; position: absolute; left: 4px; top: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--mist); }
+.sw.on { background: var(--porcelain); box-shadow: none; }
+.sw.on::after { left: 23px; top: 3px; width: 14px; height: 14px; background: #151c21; }
+.head h1 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 28px; }
+.head .for { font-size: 13.5px; color: var(--mist); }
+.head .acts { margin-left: auto; display: flex; gap: 2px; }
+.row2 { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.seg { display: grid; grid-auto-flow: column; gap: 2px; padding: 2px; border-radius: 6px; background: rgba(0,0,0,.22); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+.seg span { height: 28px; padding: 0 14px; display: grid; place-items: center; border-radius: 4px; font-size: 13px; color: var(--mist); white-space: nowrap; }
+.seg .on { background: rgba(255,255,255,.12); color: var(--porcelain); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 1px 2px rgba(0,0,0,.3); font-weight: 500; }
+.hint { font-size: 13px; color: var(--mist); }
+
+/* the instrument: the curve */
+.instrument { margin-top: 14px; border-radius: 8px; padding: 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--card-edge), 0 2px 8px rgba(0,0,0,.18); }
+.plot { border-radius: 4px; background: linear-gradient(180deg, rgba(3,7,12,.8), rgba(6,11,16,.68)); box-shadow: inset 0 1px 0 rgba(0,0,0,.6), inset 0 0 0 1px rgba(255,255,255,.05); }
+.plot text { font: 11px var(--font); fill: var(--mist-dim); }
+
+/* the chosen band */
+.band { margin-top: 14px; display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--mist); }
+.band .n { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--violet); color: #fff; font-size: 12px; font-weight: 600; }
+.band b { color: var(--porcelain); font-weight: 600; margin-right: 6px; }
+.field { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 4px; background: rgba(255,255,255,.055); color: var(--porcelain);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.07), inset 0 -1px 0 rgba(255,255,255,.22); font-variant-numeric: tabular-nums; }
+.field small { color: var(--mist-dim); font-size: 12.5px; }
+.combo { display: flex; align-items: center; gap: 14px; height: 32px; padding: 0 8px 0 11px; border-radius: 4px; background: var(--subtle); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); color: var(--porcelain); }
+.band label { margin-left: 6px; }
+.band .end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.extra { margin-top: 10px; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--mist); }
+.slider { width: 160px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.16); position: relative; }
+.slider b { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: #45545b; display: grid; place-items: center; }
+.slider b::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--porcelain); }
+
+/* the side: presets, headphones, convolution */
+.side h2 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 17px; display: flex; align-items: center; gap: 6px; }
+.side h2 .btn { margin-left: auto; height: 28px; font-size: 13px; }
+.side h2 .btn + .btn { margin-left: 0; }
+.list { margin-top: 10px; }
+.preset { position: relative; display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 8px 12px 8px 14px; border-radius: 4px; margin-bottom: 2px; }
+.preset b { display: block; font-size: 14px; font-weight: 500; }
+.preset small { display: block; font-size: 12.5px; color: var(--mist); }
+.preset.on { background: rgba(255,255,255,.06); }
+.preset.on::before { content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; margin-top: -8px; border-radius: 2px; background: var(--porcelain); }
+.preset em { font-style: normal; font-size: 12px; color: var(--violet); display: flex; align-items: center; gap: 6px; }
+.side section + section { margin-top: 22px; }
+.side p { margin: 8px 0 0; font-size: 12.5px; color: var(--mist); line-height: 1.4; }
+.side .btn.wide { margin-top: 10px; display: inline-flex; }
+
+/* the bar at the foot (as the library's) */
+.mini { position: absolute; left: 0; right: 0; bottom: 0; height: 72px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 24px 0 40px;
+  background: rgba(20,27,32,.72); box-shadow: inset 0 1px 0 rgba(255,255,255,.07); }
+.mini .line { position: absolute; left: 0; right: 0; top: 0; height: 2px; background: rgba(255,255,255,.06); }
+.mini .line i { position: absolute; left: 0; top: 0; bottom: 0; width: 31%; background: var(--live); }
+.now-on { display: flex; align-items: center; gap: 12px; }
+.now-on .art { width: 44px; height: 44px; border-radius: 4px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,.08); }
+.now-on b { display: block; font-size: 14px; font-weight: 600; }
+.now-on span { display: block; font-size: 13px; color: var(--mist); }
+.mkeys { display: flex; align-items: center; gap: 10px; }
+.t { width: 36px; height: 36px; border-radius: 4px; display: grid; place-items: center; color: var(--porcelain); }
+.play { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: linear-gradient(180deg, #9b8bec, var(--violet)); }
+.play svg { width: 16px; height: 16px; fill: currentColor; }
+.right { display: flex; align-items: center; justify-content: flex-end; gap: 14px; }
+.tag { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--violet); }
+
+/* the headphone profiles dialog */
+.smoke { position: absolute; inset: 0; background: rgba(0,0,0,.42); display: none; place-items: center; }
+.smoke.shown { display: grid; }
+.dialog { width: 540px; border-radius: 8px; background: #20282e; box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 32px 64px rgba(0,0,0,.55); overflow: hidden; }
+.dialog .body { padding: 22px 24px 18px; }
+.dialog h2 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 21px; }
+.search { margin-top: 14px; display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 10px 0 12px; border-radius: 4px; font-size: 13.5px; color: var(--porcelain);
+  background: rgba(255,255,255,.055); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07), inset 0 -2px 0 var(--porcelain); }
+.dialog .note { margin: 10px 0 6px; font-size: 12.5px; color: var(--mist); }
+.hp { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 8px 12px; border-radius: 4px; font-size: 14px; }
+.hp small { display: block; font-size: 12.5px; color: var(--mist); margin-top: 1px; }
+.hp .badge { font-size: 12px; color: var(--mist); padding: 2px 8px; border-radius: 4px; background: rgba(255,255,255,.07); }
+.hp.on { background: rgba(255,255,255,.06); }
+.credit { margin-top: 10px; font-size: 12px; color: var(--mist-dim); line-height: 1.4; }
+.footer { display: flex; gap: 8px; padding: 18px 24px; background: rgba(0,0,0,.18); box-shadow: inset 0 1px 0 rgba(255,255,255,.05); }
+.footer .btn { flex: 1; justify-content: center; }
+.footer .btn.primary { background: rgba(232,237,234,.92); color: #11181c; box-shadow: none; }
+</style>
+</head>
+<body>
+<div class="desk"><div class="window">
+  <div class="titlebar tb">
+    <div class="appicon"><i></i></div><div class="wordmark">BitSpring</div>
+    <nav class="tabs"><span>Now Playing</span><span>Library</span><span class="on">Equalizer</span></nav>
+    <div class="spacer"></div>
+    <div class="btn">Enhancers <small>equalizer</small><svg class="ico" style="width:12px;height:12px" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div>
+    <div class="btn"><i class="dot"></i>FiiO Q7 <small>192 kHz</small><svg class="ico" style="width:12px;height:12px" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div>
+    <div class="btn icon" style="color:var(--porcelain)"><svg class="ico" viewBox="0 0 20 20"><path d="M10 2.8l1.3 1.6 2-.5.5 2 1.9.8-.6 2 1.2 1.6-1.6 1.2.2 2-2 .3-.9 1.9-1.9-.8-1.9.8-.9-1.9-2-.3.2-2-1.6-1.2 1.2-1.6-.6-2 1.9-.8.5-2 2 .5z"/><circle cx="10" cy="10" r="2.6"/></svg></div>
+    <div class="caption"><span><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></span><span><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1.5"/></svg></span><span><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></span></div>
+  </div>
+
+  <div class="layer">
+    <div class="main">
+      <section>
+        <div class="head">
+          <i class="sw on"></i>
+          <h1>Living room</h1><span class="for">for FiiO Q7</span>
+          <div class="acts">
+            <span class="btn icon" title="Undo"><svg class="ico" viewBox="0 0 20 20"><path d="M7 5L3.5 8.5 7 12M3.5 8.5H12a4.5 4.5 0 010 9h-2"/></svg></span>
+            <span class="btn icon" title="Redo"><svg class="ico" viewBox="0 0 20 20"><path d="M13 5l3.5 3.5L13 12M16.5 8.5H8a4.5 4.5 0 000 9h2"/></svg></span>
+            <span class="btn icon" title="Export"><svg class="ico" viewBox="0 0 20 20"><path d="M10 13V3.5M6.5 7L10 3.5 13.5 7M4 12v3.5h12V12"/></svg></span>
+            <span class="btn icon" title="Duplicate"><svg class="ico" viewBox="0 0 20 20"><rect x="6.5" y="6.5" width="10" height="10" rx="1.5"/><path d="M13.5 6.5V4.5a1 1 0 00-1-1h-8a1 1 0 00-1 1v8a1 1 0 001 1h2"/></svg></span>
+            <span class="btn icon" title="Delete preset"><svg class="ico" viewBox="0 0 20 20"><path d="M4 5.5h12M8 5.5V4h4v1.5M5.5 5.5l.8 11h7.4l.8-11"/></svg></span>
+          </div>
+        </div>
+        <div class="row2">
+          <span class="btn">Compare</span>
+          <div class="seg"><span class="on">Minimum phase</span><span>Linear phase</span></div>
+          <span class="hint">No pre-ringing, and every change is heard at once.</span>
+        </div>
+        <div class="instrument"><svg class="plot" id="plot" viewBox="0 0 700 330" width="100%"></svg></div>
+        <div class="band">
+          <span class="n">5</span><b>Band 5</b>
+          <span class="combo">Peak<svg class="ico" style="width:12px;height:12px" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></span>
+          <span class="combo">L + R<svg class="ico" style="width:12px;height:12px" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></span>
+          <label>Frequency</label><span class="field">500 <small>Hz</small></span>
+          <label>Gain</label><span class="field">−1.8 <small>dB</small></span>
+          <label>Q</label><span class="field">1.41</span>
+        </div>
+        <div class="extra">
+          <span>Preamp</span><span class="field">−4.4 <small>dB</small></span><span class="btn" style="background:rgba(232,237,234,.92);color:#11181c;box-shadow:none">Auto</span>
+          <span style="margin-left:18px">Balance</span><div class="slider"><b></b></div><span>centre</span>
+          <span class="btn" style="margin-left:auto"><svg class="ico" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>Add band</span>
+        </div>
+      </section>
+
+      <aside class="side">
+        <section>
+          <h2>Presets <span class="btn">Import</span><span class="btn">New</span></h2>
+          <div class="list">
+            <div class="preset on"><div><b>Living room</b><small>10 bands</small></div><em><i class="dot"></i>Playing</em></div>
+            <div class="preset"><div><b>Sennheiser HD 650 (oratory1990)</b><small>6 bands</small></div></div>
+            <div class="preset"><div><b>Late night</b><small>3 bands, linear phase</small></div></div>
+          </div>
+        </section>
+        <section>
+          <h2>Headphones</h2>
+          <span class="btn wide">Headphone profiles…</span>
+          <p>Measured corrections from AutoEQ for thousands of models.</p>
+        </section>
+        <section>
+          <h2>Convolution</h2>
+          <span class="btn wide">Load an impulse response</span>
+          <p>Room correction made in REW, rePhase or Dirac, applied after the equalizer.</p>
+        </section>
+      </aside>
+    </div>
+
+    <div class="mini">
+      <div class="line"><i></i></div>
+      <div class="now-on"><div class="art" id="art"></div><div><b>I. Allegro</b><span>Halvorsen Quartet</span></div></div>
+      <div class="mkeys">
+        <span class="t"><svg class="ico" viewBox="0 0 20 20"><path d="M15.5 4.5v11L7 10z" fill="currentColor"/><path d="M5 4.5v11"/></svg></span>
+        <span class="play"><svg viewBox="0 0 20 20"><rect x="4.5" y="3.5" width="3.6" height="13" rx="1"/><rect x="11.9" y="3.5" width="3.6" height="13" rx="1"/></svg></span>
+        <span class="t"><svg class="ico" viewBox="0 0 20 20"><path d="M4.5 4.5v11L13 10z" fill="currentColor"/><path d="M15 4.5v11"/></svg></span>
+      </div>
+      <div class="right"><div class="tag"><i class="dot"></i>Processing, 192 kHz</div>
+        <span class="t" style="color:var(--mist)"><svg class="ico" viewBox="0 0 20 20"><path d="M3.5 5.5h9M3.5 10h9M3.5 14.5h5.5M15.5 8.5v6.2a1.7 1.7 0 11-1.2-1.6"/></svg></span></div>
+    </div>
+
+    <div class="smoke" id="headphones">
+      <div class="dialog">
+        <div class="body">
+          <h2>Headphone profiles</h2>
+          <div class="search">hd 6<svg class="ico" style="width:14px;height:14px" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg></div>
+          <p class="note">5 matches</p>
+          <div class="hp on"><div>Sennheiser HD 600<small>3 measurements</small></div><span class="badge">Recommended: oratory1990</span></div>
+          <div class="hp"><div>Sennheiser HD 650<small>4 measurements</small></div><span></span></div>
+          <div class="hp"><div>Sennheiser HD 660S2<small>2 measurements</small></div><span></span></div>
+          <div class="hp"><div>Sennheiser HD 660 S<small>3 measurements</small></div><span></span></div>
+          <div class="hp"><div>Sennheiser HD 6XX<small>2 measurements</small></div><span></span></div>
+          <p class="credit">Profiles by AutoEQ (Jaakko Pasanen, MIT licence), from measurements by oratory1990, crinacle, Rtings and others.</p>
+        </div>
+        <div class="footer"><span class="btn primary">Use this profile</span><span class="btn">Cancel</span></div>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<script>
+// The curve: RBJ biquads at 48 kHz summed in dB, as an equalizer draws its response.
+const fs = 48000;
+const bands = [
+  { f: 32, g: 3.8, q: 0.9, k: "lowshelf" }, { f: 64, g: 3.0, q: 1.0 }, { f: 125, g: 1.6, q: 1.0 }, { f: 250, g: 0.2, q: 1.0 },
+  { f: 500, g: -1.8, q: 1.41 }, { f: 1000, g: -2.4, q: 1.0 }, { f: 2000, g: -0.9, q: 1.0 }, { f: 4000, g: 1.2, q: 1.0 },
+  { f: 8000, g: 2.4, q: 1.0 }, { f: 16000, g: 3.6, q: 0.9, k: "highshelf" },
+];
+function coeffs({ f, g, q, k }) {
+  const A = Math.pow(10, g / 40), w = 2 * Math.PI * f / fs, c = Math.cos(w), s = Math.sin(w), al = s / (2 * q);
+  if (k === "lowshelf" || k === "highshelf") {
+    const sq = 2 * Math.sqrt(A) * al, sg = k === "lowshelf" ? 1 : -1;
+    return [A * ((A + 1) - sg * (A - 1) * c + sq), sg * 2 * A * ((A - 1) - sg * (A + 1) * c), A * ((A + 1) - sg * (A - 1) * c - sq),
+            (A + 1) + sg * (A - 1) * c + sq, -sg * 2 * ((A - 1) + sg * (A + 1) * c), (A + 1) + sg * (A - 1) * c - sq];
+  }
+  return [1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A];
+}
+function mag([b0, b1, b2, a0, a1, a2], f) {
+  const w = 2 * Math.PI * f / fs, re = x => Math.cos(x), im = x => -Math.sin(x);
+  const nr = b0 + b1 * re(w) + b2 * re(2 * w), ni = b1 * im(w) + b2 * im(2 * w);
+  const dr = a0 + a1 * re(w) + a2 * re(2 * w), di = a1 * im(w) + a2 * im(2 * w);
+  return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+}
+const cs = bands.map(coeffs);
+const W = 700, H = 330, L = 40, R = 14, T = 16, B = 30;
+const x = f => L + (Math.log10(f / 20) / 3) * (W - L - R);
+const y = db => T + (12 - db) / 24 * (H - T - B);
+let s = "";
+for (const db of [12, 6, 0, -6, -12]) s += `<line x1="${L}" x2="${W - R}" y1="${y(db)}" y2="${y(db)}" stroke="rgba(255,255,255,${db === 0 ? .14 : .06})"/><text x="${L - 8}" y="${y(db) + 4}" text-anchor="end">${db > 0 ? "+" + db : db === 0 ? "0" : "−" + -db}</text>`;
+for (const [f, l] of [[20, "20"], [50, "50"], [100, "100"], [200, "200"], [500, "500"], [1000, "1k"], [2000, "2k"], [5000, "5k"], [10000, "10k"], [20000, "20k"]]) s += `<line x1="${x(f)}" x2="${x(f)}" y1="${T}" y2="${H - B}" stroke="rgba(255,255,255,.05)"/><text x="${x(f)}" y="${H - 10}" text-anchor="middle">${l}</text>`;
+const pts = [];
+for (let i = 0; i <= 240; i++) { const f = 20 * Math.pow(1000, i / 240); pts.push([x(f), y(cs.reduce((a, c) => a + mag(c, f), 0))]); }
+const path = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+s += `<defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8c7ae6" stop-opacity=".32"/><stop offset="1" stop-color="#8c7ae6" stop-opacity=".04"/></linearGradient></defs>`;
+s += `<path d="${path} L ${x(20000)} ${y(0)} L ${x(20)} ${y(0)} Z" fill="url(#fill)"/>`;
+s += `<line x1="${L}" x2="${W - R}" y1="${y(-4.4)}" y2="${y(-4.4)}" stroke="rgba(255,255,255,.28)" stroke-dasharray="3 4"/><text x="${W - R - 4}" y="${y(-4.4) - 6}" text-anchor="end" style="fill:#b2bfc3">preamp −4.4 dB</text>`;
+s += `<path d="${path}" fill="none" stroke="#8c7ae6" stroke-width="2.2"/>`;
+bands.forEach((b, i) => {
+  const cx = x(b.f), cy = y(cs.reduce((a, c) => a + mag(c, b.f), 0)), on = i === 4;
+  s += `<circle cx="${cx}" cy="${cy}" r="11" fill="${on ? "#8c7ae6" : "#0b1116"}" stroke="${on ? "#b9adf2" : "#e8edea"}" stroke-width="1.6"/><text x="${cx}" y="${cy + 4}" text-anchor="middle" style="fill:${on ? "#fff" : "#e8edea"};font-weight:600;font-size:11px">${i + 1}</text>`;
+});
+document.getElementById("plot").innerHTML = s;
+document.getElementById("art").innerHTML = '<svg viewBox="0 0 372 372" width="44" height="44"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#141c44"/><stop offset=".62" stop-color="#31509e"/><stop offset="1" stop-color="#7fa0dc"/></linearGradient><radialGradient id="glow" cx=".5" cy=".64" r=".42"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#7fa0dc" stop-opacity="0"/></radialGradient></defs><rect width="372" height="372" fill="url(#sky)"/><rect width="372" height="372" fill="url(#glow)"/><g stroke="#e9f0ff" stroke-opacity=".8" stroke-width="3"><path d="M118 0v372M160 0v372M212 0v372M254 0v372"/></g></svg>';
+if (location.hash === "#headphones") document.getElementById("headphones").classList.add("shown");
+</script>
+</body>
+</html>
