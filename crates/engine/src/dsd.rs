@@ -1,4 +1,5 @@
-//! DSD: DSF and DSDIFF (.dff) files, and DSD packed into WavPack (.wv, see crate::wavpack_dsd).
+//! DSD: DSF and DSDIFF (.dff) files (plain or DST-compressed, see crate::dsdiff_dst), and DSD
+//! packed into WavPack (.wv, see crate::wavpack_dsd).
 //!
 //! Two ways to play them:
 //! - **DoP** (DSD over PCM): the 1-bit stream goes to the DAC untouched, 16 bits per channel
@@ -40,7 +41,7 @@ const MAX_TAG: u64 = 64 << 20;
 
 /// Offset of the chunk after one at `body` with `size` bytes (chunks are padded to even sizes),
 /// or None when a forged size would overflow — so a chunk walk always moves forward and ends.
-fn next_chunk(body: u64, size: u64) -> Option<u64> {
+pub(crate) fn next_chunk(body: u64, size: u64) -> Option<u64> {
     body.checked_add(size)?.checked_add(size & 1)
 }
 
@@ -82,6 +83,8 @@ enum Layout {
     Dsf { block: usize, lsb_first: bool },
     /// One byte per channel, interleaved.
     Dff,
+    /// DST frames (see crate::dsdiff_dst).
+    Dst(crate::dsdiff_dst::Dst),
     /// A track of a SACD image (see crate::sacd).
     Sacd,
     /// WavPack blocks (see crate::wavpack_dsd).
@@ -100,7 +103,7 @@ pub struct DsdHeader {
     /// 1-bit samples per channel.
     pub samples: u64,
     pub meta: TrackMeta,
-    /// "DSF", "DFF", "SACD" or "WavPack".
+    /// "DSF", "DFF" (plain or DST), "SACD" or "WavPack".
     pub container: &'static str,
     layout: Layout,
     data_start: u64,
@@ -213,7 +216,8 @@ fn probe_dff(f: &mut File, file_len: u64) -> Result<DsdHeader> {
     if &hdr[8..12] != b"DSD " {
         bail!("DSDIFF: not a DSD form");
     }
-    let (mut rate, mut channels, mut data) = (0u32, 0usize, None);
+    let (mut rate, mut channels, mut data, mut dst, mut index) = (0u32, 0usize, None, None, None);
+    let mut compression = *b"DSD ";
     let mut meta = TrackMeta::default();
     // Top-level chunks after FRM8 header (16 bytes).
     let mut pos = 16u64;
@@ -233,11 +237,7 @@ fn probe_dff(f: &mut File, file_len: u64) -> Result<DsdHeader> {
                     match &sid {
                         b"FS  " => rate = u32::from_be_bytes(read_exact_at(f, p + 12, 4)?.try_into().unwrap()),
                         b"CHNL" => channels = u16::from_be_bytes(read_exact_at(f, p + 12, 2)?.try_into().unwrap()) as usize,
-                        b"CMPR" => {
-                            if &read_exact_at(f, p + 12, 4)?[..] != b"DSD " {
-                                bail!("DSDIFF: DST-compressed files are not supported");
-                            }
-                        }
+                        b"CMPR" => compression = read_exact_at(f, p + 12, 4)?.try_into().unwrap(),
                         _ => {}
                     }
                     match next_chunk(p + 12, ssize) {
@@ -247,7 +247,8 @@ fn probe_dff(f: &mut File, file_len: u64) -> Result<DsdHeader> {
                 }
             }
             b"DSD " => data = Some((body, size.min(file_len - body))),
-            b"DST " => bail!("DSDIFF: DST-compressed files are not supported"),
+            b"DST " => dst = Some((body, size)),
+            b"DSTI" => index = Some((body, size.min(file_len - body))),
             b"ID3 " if size <= MAX_TAG => meta = id3_meta(&read_exact_at(f, body, size as usize)?),
             b"DIIN" if meta.title.is_none() => meta = diin_meta(f, body, body.saturating_add(size).min(file_len))?,
             _ => {}
@@ -257,10 +258,33 @@ fn probe_dff(f: &mut File, file_len: u64) -> Result<DsdHeader> {
             None => break,
         }
     }
-    let (data_start, data_len) = data.ok_or_else(|| anyhow!("DSDIFF: no DSD sound data"))?;
     if !(1..=8).contains(&channels) || !(DSD64 / 2..=MAX_DSD_RATE).contains(&rate) {
         bail!("DSDIFF: implausible header ({channels} ch, {rate} Hz)");
     }
+    match &compression {
+        b"DSD " => {}
+        b"DST " => {
+            let (body, size) = dst.ok_or_else(|| anyhow!("DSDIFF: DST-compressed, but no DST sound data"))?;
+            // DST frames are 1/75 s of DSD64 by definition; nothing else exists to decode.
+            if rate != DSD64 {
+                bail!("DSDIFF: DST-compressed {} (DST is defined for DSD64 only)", dsd_name(rate));
+            }
+            let d = crate::dsdiff_dst::probe(f, file_len, body, size, channels, index)?;
+            return Ok(DsdHeader {
+                rate,
+                channels,
+                speakers: None,
+                samples: d.frames * crate::dsdiff_dst::FRAME_BYTES * 8,
+                meta,
+                container: "DFF",
+                layout: Layout::Dst(d),
+                data_start: d.start,
+                data_len: d.end - d.start,
+            });
+        }
+        other => bail!("DSDIFF: unknown compression {:?}", String::from_utf8_lossy(other)),
+    }
+    let (data_start, data_len) = data.ok_or_else(|| anyhow!("DSDIFF: no DSD sound data"))?;
     Ok(DsdHeader {
         rate,
         channels,
@@ -302,6 +326,7 @@ fn start_step(h: &DsdHeader) -> u64 {
         Layout::Dsf { block, .. } => block as u64,
         Layout::Dff => 4096,
         Layout::Sacd => crate::sacd::FRAME_BYTES,
+        Layout::Dst(_) => crate::dsdiff_dst::FRAME_BYTES,
         Layout::WavPack => crate::wavpack_dsd::STEP,
     }
 }
@@ -309,12 +334,15 @@ fn start_step(h: &DsdHeader) -> u64 {
 /// Read the sound data and hand it on as per-channel byte runs (MSB = oldest bit), in order,
 /// from byte `from` of each channel (a multiple of `start_step`). `sink` returns false to stop
 /// early.
-fn read_bitstream(path: &Path, h: &DsdHeader, from: u64, mut sink: impl FnMut(&[Vec<u8>]) -> bool) -> Result<()> {
+pub(crate) fn read_bitstream(path: &Path, h: &DsdHeader, from: u64, mut sink: impl FnMut(&[Vec<u8>]) -> bool) -> Result<()> {
     if matches!(h.layout, Layout::Sacd) {
         return crate::sacd::read_bitstream(&path.to_string_lossy(), from, sink);
     }
     if matches!(h.layout, Layout::WavPack) {
         return crate::wavpack_dsd::read_bitstream(path, from, sink);
+    }
+    if let Layout::Dst(d) = &h.layout {
+        return crate::dsdiff_dst::read_bitstream(path, d, from, sink);
     }
     let mut f = File::open(path)?;
     let ch = h.channels;
@@ -367,7 +395,7 @@ fn read_bitstream(path: &Path, h: &DsdHeader, from: u64, mut sink: impl FnMut(&[
                 }
             }
         }
-        Layout::Sacd | Layout::WavPack => unreachable!("read above"),
+        Layout::Sacd | Layout::WavPack | Layout::Dst(_) => unreachable!("read above"),
     }
     Ok(())
 }
@@ -653,19 +681,19 @@ pub fn write_dsf(path: &Path, rate: u32, channels: &[Vec<u8>]) -> std::io::Resul
     std::fs::write(path, v)
 }
 
-/// Write per-channel MSB-first bitstreams as an uncompressed DSDIFF file.
-pub fn write_dff(path: &Path, rate: u32, channels: &[Vec<u8>]) -> std::io::Result<()> {
-    let ch = channels.len();
-    let n = channels[0].len();
-    let chunk = |id: &[u8; 4], body: &[u8]| {
-        let mut c = id.to_vec();
-        c.extend_from_slice(&(body.len() as u64).to_be_bytes());
-        c.extend_from_slice(body);
-        if body.len() % 2 == 1 {
-            c.push(0);
-        }
-        c
-    };
+/// A DSDIFF chunk: id, big-endian size, body, pad byte to an even size.
+fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut c = id.to_vec();
+    c.extend_from_slice(&(body.len() as u64).to_be_bytes());
+    c.extend_from_slice(body);
+    if body.len() % 2 == 1 {
+        c.push(0);
+    }
+    c
+}
+
+/// FVER and PROP of a DSDIFF file: rate, channels and the compression (`DSD ` or `DST `).
+fn dff_head(rate: u32, ch: usize, compression: &[u8; 4], name: &str) -> Vec<u8> {
     let mut chnl = (ch as u16).to_be_bytes().to_vec();
     for i in 0..ch {
         chnl.extend_from_slice(match (ch, i) {
@@ -674,13 +702,22 @@ pub fn write_dff(path: &Path, rate: u32, channels: &[Vec<u8>]) -> std::io::Resul
             _ => b"C000",
         });
     }
-    let mut cmpr = b"DSD ".to_vec();
-    cmpr.push(14);
-    cmpr.extend_from_slice(b"not compressed");
+    let mut cmpr = compression.to_vec();
+    cmpr.push(name.len() as u8);
+    cmpr.extend_from_slice(name.as_bytes());
     let mut prop = b"SND ".to_vec();
     prop.extend(chunk(b"FS  ", &rate.to_be_bytes()));
     prop.extend(chunk(b"CHNL", &chnl));
     prop.extend(chunk(b"CMPR", &cmpr));
+    let mut head = chunk(b"FVER", &0x0105_0000u32.to_be_bytes());
+    head.extend(chunk(b"PROP", &prop));
+    head
+}
+
+/// Write per-channel MSB-first bitstreams as an uncompressed DSDIFF file.
+pub fn write_dff(path: &Path, rate: u32, channels: &[Vec<u8>]) -> std::io::Result<()> {
+    let ch = channels.len();
+    let n = channels[0].len();
     let mut data = Vec::with_capacity(n * ch);
     for i in 0..n {
         for c in channels {
@@ -688,10 +725,85 @@ pub fn write_dff(path: &Path, rate: u32, channels: &[Vec<u8>]) -> std::io::Resul
         }
     }
     let mut form = b"DSD ".to_vec();
-    form.extend(chunk(b"FVER", &0x0105_0000u32.to_be_bytes()));
-    form.extend(chunk(b"PROP", &prop));
+    form.extend(dff_head(rate, ch, b"DSD ", "not compressed"));
     form.extend(chunk(b"DSD ", &data));
     std::fs::write(path, chunk(b"FRM8", &form))
+}
+
+/// Writes a DST-compressed DSDIFF file frame by frame, the frames coded elsewhere (tests, and
+/// the `dsd_to_dst_dff` example, which has the encoder).
+pub struct DstDffWriter {
+    f: std::io::BufWriter<File>,
+    /// Bytes written so far.
+    at: u64,
+    /// Where the `DST ` chunk's header is.
+    dst_at: u64,
+    /// Per frame: its `DSTF` chunk's offset and the frame's length (for `DSTI`).
+    frames: Vec<(u64, u32)>,
+}
+
+impl DstDffWriter {
+    /// Start the file: header, properties, and the `DST ` and `FRTE` chunks with sizes and
+    /// counts that [`DstDffWriter::finish`] fills in.
+    pub fn create(path: &Path, rate: u32, channels: usize) -> std::io::Result<Self> {
+        use std::io::Write;
+        let mut head = b"FRM8".to_vec();
+        head.extend_from_slice(&0u64.to_be_bytes());
+        head.extend_from_slice(b"DSD ");
+        head.extend(dff_head(rate, channels, b"DST ", "DST Encoded"));
+        let dst_at = head.len() as u64;
+        head.extend_from_slice(b"DST ");
+        head.extend_from_slice(&0u64.to_be_bytes());
+        head.extend(chunk(b"FRTE", &[0, 0, 0, 0, 0, crate::dsdiff_dst::FRAME_RATE as u8]));
+        let mut f = std::io::BufWriter::new(File::create(path)?);
+        f.write_all(&head)?;
+        Ok(DstDffWriter { f, at: head.len() as u64, dst_at, frames: Vec::new() })
+    }
+
+    /// One coded frame (a `DSTF` chunk) and, given the frame's decoded content (interleaved),
+    /// its CRC (a `DSTC` chunk).
+    pub fn frame(&mut self, coded: &[u8], content: Option<&[u8]>) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut c = chunk(b"DSTF", coded);
+        if let Some(content) = content {
+            c.extend(chunk(b"DSTC", &crate::dsdiff_dst::crc(content).to_be_bytes()));
+        }
+        self.f.write_all(&c)?;
+        self.frames.push((self.at, coded.len() as u32));
+        self.at += c.len() as u64;
+        Ok(())
+    }
+
+    /// Fill in the sizes and the frame count; with `index`, add a `DSTI` chunk (offsets of the
+    /// `DSTF` chunks' headers).
+    pub fn finish(mut self, index: bool) -> std::io::Result<()> {
+        use std::io::Write;
+        let dst_size = self.at - self.dst_at - 12;
+        if index {
+            let mut dsti = Vec::with_capacity(12 * self.frames.len());
+            for &(at, len) in &self.frames {
+                dsti.extend_from_slice(&at.to_be_bytes());
+                dsti.extend_from_slice(&len.to_be_bytes());
+            }
+            let c = chunk(b"DSTI", &dsti);
+            self.f.write_all(&c)?;
+            self.at += c.len() as u64;
+        }
+        let mut f = self.f.into_inner().map_err(|e| e.into_error())?;
+        for (at, v) in [(4, (self.at - 12).to_be_bytes().to_vec()), (self.dst_at + 4, dst_size.to_be_bytes().to_vec()), (self.dst_at + 24, (self.frames.len() as u32).to_be_bytes().to_vec())] {
+            f.seek(SeekFrom::Start(at))?;
+            f.write_all(&v)?;
+        }
+        Ok(())
+    }
+}
+
+/// A DSD file's whole bitstream, as per-channel runs (MSB = oldest bit) handed to `sink`
+/// (false stops), for tools; plus what its header says.
+pub fn read_runs(path: &Path, sink: impl FnMut(&[Vec<u8>]) -> bool) -> Result<DsdHeader> {
+    let h = probe(path)?;
+    read_bitstream(path, &h, 0, sink)?;
+    Ok(h)
 }
 
 #[cfg(test)]

@@ -7,6 +7,9 @@ pub mod channels;
 pub mod cue;
 pub mod decode;
 pub mod dsd;
+pub mod dsdiff_dst;
+#[cfg(test)]
+mod dst_enc;
 pub mod dsp;
 pub mod error;
 pub mod fpu;

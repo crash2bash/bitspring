@@ -1,0 +1,125 @@
+//! Make a DST-compressed DSDIFF test file from a plain DSD64 one, all channels kept:
+//! `cargo run --release -p hifi-engine --example dsd_to_dst_dff -- <in.dsf|in.dff> <out.dff> [order=32]`.
+//!
+//! Every frame is coded with one fitted prediction filter of `order` taps per channel (more
+//! taps: smaller and slower), checked to decode back to the same bits, and stored plain when
+//! coding doesn't make it smaller. Frames are coded on every core. The file gets a CRC per
+//! frame and a DSTI index; at the end it is read back through the engine and compared.
+//! A last partial frame is filled up with DSD silence (DST frames are always whole). Tags are
+//! not copied.
+
+#[path = "../src/dst_enc.rs"]
+mod dst_enc;
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use hifi_engine::dsd::{DSD64, DstDffWriter, probe, read_runs};
+
+const FL: usize = 4704;
+
+/// FNV-1a over a channel's bytes, to compare input and output without keeping either.
+fn fnv(h: &mut u64, bytes: &[u8]) {
+    for &b in bytes {
+        *h = (*h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+    }
+}
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let usage = "usage: dsd_to_dst_dff <in.dsf|in.dff> <out.dff> [order=32]";
+    let input = PathBuf::from(args.get(1).expect(usage));
+    let output = PathBuf::from(args.get(2).expect(usage));
+    let order: usize = args.get(3).map(|s| s.parse().expect(usage)).unwrap_or(32);
+    anyhow::ensure!((1..=128).contains(&order), "order is 1 to 128");
+
+    let h = probe(&input)?;
+    anyhow::ensure!(h.rate == DSD64, "DST is defined for DSD64 only, this is {}", hifi_engine::dsd::dsd_name(h.rate));
+    anyhow::ensure!((1..=6).contains(&h.channels), "DST codes 1 to 6 channels, this has {}", h.channels);
+    let ch = h.channels;
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let batch = threads * 4;
+    eprintln!("{}: {} ch, {:.1} s; coding with order {order} on {threads} threads", input.display(), ch, h.duration_secs());
+
+    let started = Instant::now();
+    let mut w = DstDffWriter::create(&output, DSD64, ch)?;
+    let mut pending: Vec<Vec<u8>> = vec![Vec::new(); ch];
+    let mut hashes = vec![0xcbf2_9ce4_8422_2325u64; ch];
+    let mut total = 0u64; // bytes per channel read
+    let (mut frames, mut coded_bytes, mut plain) = (0usize, 0usize, 0usize);
+    let mut failure = None;
+    let mut flush = |pending: &mut Vec<Vec<u8>>, last: bool| -> std::io::Result<()> {
+        if last && !pending[0].is_empty() {
+            let whole = pending[0].len().div_ceil(FL) * FL;
+            pending.iter_mut().for_each(|p| p.resize(whole, 0x69));
+        }
+        let n = pending[0].len() / FL;
+        if n == 0 {
+            return Ok(());
+        }
+        let signals: Vec<Vec<Vec<u8>>> = (0..n).map(|k| pending.iter().map(|p| p[k * FL..(k + 1) * FL].to_vec()).collect()).collect();
+        let mut out: Vec<Vec<u8>> = vec![Vec::new(); n];
+        std::thread::scope(|s| {
+            for (sig, o) in signals.chunks(n.div_ceil(threads)).zip(out.chunks_mut(n.div_ceil(threads))) {
+                s.spawn(move || {
+                    for (sig, o) in sig.iter().zip(o) {
+                        *o = dst_enc::encode_frame(sig, order);
+                    }
+                });
+            }
+        });
+        for (sig, f) in signals.iter().zip(&out) {
+            w.frame(f, Some(&dst_enc::interleave(sig)))?;
+            frames += 1;
+            coded_bytes += f.len();
+            plain += usize::from(f[0] & 0x80 == 0);
+        }
+        pending.iter_mut().for_each(|p| {
+            p.drain(..n * FL);
+        });
+        Ok(())
+    };
+    read_runs(&input, |runs| {
+        total += runs[0].len() as u64;
+        for ((p, r), hash) in pending.iter_mut().zip(runs).zip(&mut hashes) {
+            p.extend_from_slice(r);
+            fnv(hash, r);
+        }
+        if pending[0].len() >= batch * FL {
+            if let Err(e) = flush(&mut pending, false) {
+                failure = Some(e);
+                return false;
+            }
+            eprint!("\r{} frames", total / FL as u64);
+        }
+        true
+    })?;
+    if let Some(e) = failure {
+        return Err(e.into());
+    }
+    flush(&mut pending, true)?;
+    w.finish(true)?;
+    let took = started.elapsed().as_secs_f64();
+    let raw = frames * ch * FL;
+    eprintln!(
+        "\r{frames} frames ({plain} stored plain), {:.1} MB → {:.1} MB ({:.0} %), {took:.1} s",
+        raw as f64 / 1e6,
+        coded_bytes as f64 / 1e6,
+        100.0 * coded_bytes as f64 / raw as f64
+    );
+
+    // Read it back the way the player does and compare (the padded tail aside).
+    let mut back = vec![0xcbf2_9ce4_8422_2325u64; ch];
+    let mut left = total;
+    let h2 = read_runs(&output, |runs| {
+        let n = (runs[0].len() as u64).min(left) as usize;
+        for (hash, r) in back.iter_mut().zip(runs) {
+            fnv(hash, &r[..n]);
+        }
+        left -= n as u64;
+        left > 0
+    })?;
+    anyhow::ensure!(h2.channels == ch && back == hashes, "{}: read back, it differs from the input", output.display());
+    eprintln!("{}: reads back bit for bit ({:.1} s)", output.display(), h2.duration_secs());
+    Ok(())
+}
