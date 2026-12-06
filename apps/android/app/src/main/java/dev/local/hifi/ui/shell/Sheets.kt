@@ -8,6 +8,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import dev.local.hifi.R
 import dev.local.hifi.core.offersDop
+import dev.local.hifi.core.NATIVE_RATE_MODES
+import dev.local.hifi.core.offersNativeRate
+import dev.local.hifi.ui.components.Segment
+import dev.local.hifi.ui.components.SegmentedRow
 import dev.local.hifi.ui.components.Ic
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -106,8 +110,9 @@ fun AppSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
 /**
  * The outputs to play to (DevicePicker.svelte): the list, read again while the sheet is open
  * (network players answer a few seconds after a search), the one picked with the signal's dot,
- * its volume when it has one of its own, Android's "Bit-perfect for USB DACs" switch, DSD over
- * DoP for a DAC that says how far it carries it, and the left/right channel check.
+ * its volume when it has one of its own, Android's "Bit-perfect for USB DACs" switch, the
+ * track's own rate on a built-in DAC, how DSD goes to a DAC (PCM, DoP or native) and its report,
+ * the left/right channel check, and the output log to send us.
  */
 @Composable
 fun OutputSheetContent(player: PlayerState, onPicked: () -> Unit) {
@@ -139,6 +144,7 @@ fun OutputSheetContent(player: PlayerState, onPicked: () -> Unit) {
     } else {
         SwitchRow(s.t("dev.androidExclusive"), s.t("dev.androidExclusiveHelp"), null, player.exclusive, padded = false, onChange = player::pickExclusive)
         player.usbNoAccess?.let { UsbNoAccessNotice(it, player::askUsbAgain, Modifier.padding(top = 4.dp)) }
+        if (offersNativeRate(current)) NativeRateChoice(player)
     }
     // By settings key: on Android the uid changes each time the DAC is plugged in, the key doesn't.
     if (current != null && (offersDop(current) || current.nativeDsd != null)) DsdModeRow(player, current)
@@ -281,6 +287,28 @@ private fun DacReportRow(player: PlayerState, device: Device) {
             }
         }
         said?.let { Text(it, style = Type.small, color = c.mist, modifier = Modifier.padding(start = 12.dp).weight(1f)) }
+    }
+}
+
+/**
+ * "Track's own rate on the built-in DAC": Off / Auto / Always, for an output Android plays on
+ * itself (the speaker, the headphone jack, a line out). A pick restarts what plays there.
+ */
+@Composable
+private fun NativeRateChoice(player: PlayerState) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    Column(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+        Text(s.t("dev.nativeRate"), style = Type.bodyLarge, color = c.on)
+        Text(s.t("dev.nativeRateHelp"), style = Type.body, color = c.mist, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
+        SegmentedRow(
+            segments = NATIVE_RATE_MODES.map { Segment(it, s.t("dev.nativeRate.$it")) },
+            selected = player.nativeRate,
+            onSelect = player::pickNativeRate,
+            modifier = Modifier.fillMaxWidth(),
+            height = 44.dp,
+            shrink = true,
+        )
     }
 }
 

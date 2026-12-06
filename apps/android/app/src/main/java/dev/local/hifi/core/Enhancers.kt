@@ -151,6 +151,23 @@ fun offersDop(device: Device?): Boolean = (device?.maxDop ?: 0) > 0
  *  its note instead. */
 fun offersExclusive(device: Device?): Boolean = device?.network != true
 
+/** The native-rate setting's choices, as `set_native_rate` takes them; "auto" is the default. */
+val NATIVE_RATE_MODES = listOf("off", "auto", "always")
+
+/** A saved native-rate choice as the engine takes it: anything unknown (a damaged file) is "auto". */
+fun nativeRateMode(saved: String): String = saved.takeIf { it in NATIVE_RATE_MODES } ?: "auto"
+
+/**
+ * The native-rate setting ("Track's own rate on the built-in DAC") is for what Android plays
+ * itself to a DAC in the phone or player, or wired to it (the headphone jack, a dock): the hi-fi
+ * players' firmwares pass such a stream through: the speaker and headphones ("BuiltIn"), a line
+ * out or a dock ("Other(5)", …), the outputs the engine tries it on. Not a network player, not
+ * USB (our driver does better there), not Bluetooth or HDMI (they resample anyway). No output
+ * known: nothing to say. Device.transport is the engine's Transport by name.
+ */
+fun offersNativeRate(device: Device?): Boolean =
+    device != null && !device.network && (device.transport == "BuiltIn" || device.transport.startsWith("Other"))
+
 /** The outputs on this phone, and the network players, in the list's order. */
 fun splitOutputs(devices: List<Device>): Pair<List<Device>, List<Device>> = devices.partition { !it.network }
 

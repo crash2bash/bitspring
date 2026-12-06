@@ -138,6 +138,9 @@ fn the_simple_queries_answer_as_api_ts_says() {
 
     // Android keeps the output log; here it is one line saying so, still a string.
     assert!(ok("output_log", json!({})).is_string());
+
+    // The native-rate mode is Android's; elsewhere it is taken and does nothing.
+    assert!(ok("set_native_rate", json!({ "mode": "auto" })).is_null());
 }
 
 #[test]

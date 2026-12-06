@@ -18,7 +18,7 @@
 //!   `library`, `marks`, `remote`, and here also `streaming-login` (below).
 //! - [`shutdown`] when the process ends: lets go of the DAC.
 //!
-//! Four commands exist only here, for what the web view did itself or the native UI alone offers:
+//! Five commands exist only here, for what the web view did itself or the native UI alone offers:
 //! - `cover_path { id, small }`: the file the `cover://localhost/<id>[/small]` address serves
 //!   in the Tauri app (the grid's small copy made if it isn't yet), or null.
 //! - `streaming_login_result { url }`: a streaming sign-in shows the service's page in a web
@@ -32,6 +32,10 @@
 //!   through Android until the DAC is replugged. The UI then restarts what plays, if anything.
 //! - `output_log` (Android): the app and device, then the logger's last lines, as one text for
 //!   a tester to send us (no adb needed). Elsewhere a line saying there is none.
+//! - `set_native_rate { mode }` (Android): "off", "auto" or "always" (anything else is auto),
+//!   whether a track plays at its own rate through Android's own outputs (speaker, wired, line
+//!   out; see `hifi_engine::native_rate`). Send it at start and on every change; the next
+//!   playback goes by it, so the UI restarts what plays. Elsewhere it does nothing.
 
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
@@ -66,7 +70,7 @@ static CORE: OnceLock<AppHandle> = OnceLock::new();
 /// The command list (lib.rs) and the commands only a native UI has, for macro `$m`.
 macro_rules! native_commands {
     ($($m:tt)*) => {
-        crate::with_commands!([$($m)*] cover_path, streaming_login_result, usb_ask_again, output_log)
+        crate::with_commands!([$($m)*] cover_path, streaming_login_result, usb_ask_again, output_log, set_native_rate)
     };
 }
 
@@ -219,6 +223,15 @@ fn usb_ask_again(uid: Option<String>) {
     hifi_engine::android_out::forget_refusal(uid.as_deref());
     #[cfg(not(target_os = "android"))]
     let _ = uid;
+}
+
+/// Android: the native-rate mode for Android's own outputs (`android_out::set_native_rate`).
+#[tauri::command]
+fn set_native_rate(mode: String) {
+    #[cfg(target_os = "android")]
+    hifi_engine::android_out::set_native_rate(&mode);
+    #[cfg(not(target_os = "android"))]
+    let _ = mode;
 }
 
 /// Android: the output log (`android_media::output_log`). Elsewhere nothing keeps one.

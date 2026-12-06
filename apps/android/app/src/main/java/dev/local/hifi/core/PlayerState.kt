@@ -329,8 +329,11 @@ class PlayerState(
 
     /** What the page did once, at its start: the outputs and the picked one's processing (with a
      *  step down the backend took while no screen saw it), fades and crossfade, the marks, the
-     *  play modes, and from then on the engine's events. */
+     *  play modes, and from then on the engine's events. (And Android's native-rate choice,
+     *  which the page never had.) */
     fun load() {
+        // First, before anything can start a track: the engine opens Android's output by it.
+        quietly { api.setNativeRate(nativeRate) }
         scope.launch {
             refreshDevices()
             // The EQ of an earlier version needs the device list too; nothing here waits for it.
@@ -1441,6 +1444,27 @@ class PlayerState(
         crossfadeSecs = secs
         settings.putDouble("crossfade", secs)
         quietly { api.setCrossfade(secs) }
+    }
+
+    /** "Track's own rate on the built-in DAC": "off" | "auto" | "always" ([NATIVE_RATE_MODES]),
+     *  saved as `nativeRate`. "auto" by default: it changes nothing where Android can't confirm
+     *  the output runs at the file's rate. */
+    var nativeRate by mutableStateOf(nativeRateMode(settings.string("nativeRate", "auto")))
+        private set
+
+    /** Another native-rate choice: the engine takes it for the next track it opens, so what
+     *  plays on an output the setting is for starts again where it was (as [pickExclusive] does),
+     *  once the engine has it. */
+    fun pickNativeRate(mode: String) {
+        if (mode == nativeRate || mode !in NATIVE_RATE_MODES) return
+        nativeRate = mode
+        settings.putString("nativeRate", mode)
+        val restart = canRestartQueueTrack && offersNativeRate(device)
+        val (i, at, paused) = Triple(q.index, status.position, status.paused)
+        scope.launch {
+            runCatching { api.setNativeRate(mode) }
+            if (restart) playIndexNow(i, at, paused)
+        }
     }
 
     // ---- the phone remote ----------------------------------------------------------------------

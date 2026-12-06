@@ -451,6 +451,10 @@ struct SignalDto {
     /// (not why DoP isn't).
     dsd_native: bool,
     bit_perfect: bool,
+    /// Android: the track plays at its own rate through Android's own output (never called
+    /// bit-perfect): "confirmed" when Android reported the output runs at that rate,
+    /// "unconfirmed" when kept without that (the "Always" mode). None elsewhere.
+    native_rate: Option<&'static str>,
 }
 
 /// What native DSD a device offers. Only DACs it is offered on have one: "should work" when not
@@ -530,6 +534,7 @@ impl From<&SignalPath> for SignalDto {
             }),
             dsd_native: false,
             bit_perfect: p.bit_perfect,
+            native_rate: p.native_rate.map(|n| if n.confirmed { "confirmed" } else { "unconfirmed" }),
         }
     }
 }

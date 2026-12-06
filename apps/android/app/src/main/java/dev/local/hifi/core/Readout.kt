@@ -46,6 +46,24 @@ fun signalState(now: NowPlaying?, status: Status): SignalState = when {
     else -> SignalState.Processed
 }
 
+/** Whether what plays goes through Android's mixer: shared access, unless it goes out at the
+ *  file's own rate ([Signal.nativeRate]), which Android hands on to the DAC as it is. */
+fun throughMixer(signal: Signal): Boolean = !signal.exclusive && signal.nativeRate == null
+
+/**
+ * The verdict key of a track that goes out at its own rate through Android's own audio
+ * ([Signal.nativeRate]) with its samples untouched: "verdict.nativeConfirmed" where Android said
+ * its output runs at that rate, else "verdict.nativeUnconfirmed". The lamp then says "Native
+ * rate", never "Bit-perfect": what the firmware does after Android the app can't see. Null: the
+ * usual words, as the path isn't native, or something changes the samples ([processed]: the
+ * engine's steps or a volume; [cut]: bits cut on the way in), or it is bit-perfect after all.
+ */
+fun nativeRateVerdict(signal: Signal?, processed: Boolean, exact: Boolean, cut: Boolean): String? = when {
+    signal?.nativeRate == null || processed || exact || cut -> null
+    signal.nativeRate == "confirmed" -> "verdict.nativeConfirmed"
+    else -> "verdict.nativeUnconfirmed"
+}
+
 /** Whether the path is bit-perfect and the source loses bits on the way in, as it stands now. */
 data class SignalNow(val bitPerfect: Boolean, val sourceTruncated: Boolean)
 
@@ -136,7 +154,8 @@ fun Strings.readout(
     val bits = now?.let { signalNow(it, status) }
     val exact = bits?.bitPerfect == true && status.volumeDb == null
     val decode = if (bits?.sourceTruncated == true) truncation(signal) else null
-    val toDac = signal?.let { list(*processing.toTypedArray(), if (!it.exclusive) osMixer() else null).ifEmpty { null } }
+    val toDac = signal?.let { list(*processing.toTypedArray(), if (throughMixer(it)) osMixer() else null).ifEmpty { null } }
+    val native = nativeRateVerdict(signal, processing.isNotEmpty(), exact, decode != null)
     val out = when (signal?.transport) {
         "Bluetooth" -> t("step.bluetooth")
         "AirPlay" -> t("step.airplay")
@@ -163,6 +182,7 @@ fun Strings.readout(
         // (Native, not confirmed for this DAC yet: the file's bits, but not called bit-perfect.)
         signal.native != null && processing.isEmpty() -> Tone.Ok to t("signal.native")
         processing.isNotEmpty() -> Tone.Dsp to t("signal.processing")
+        native != null -> Tone.Ok to t("lamp.nativeRate")
         signal.sourceLossy && signal.exclusive -> Tone.Ok to t("lamp.unchanged")
         else -> Tone.Dsp to t("lamp.altered")
     }
@@ -177,6 +197,7 @@ fun Strings.readout(
         if (exact && signal.dop) return t("verdict.dop")
         val noDsdOut = signal.dsdOutNote?.let { t("verdict.noDsdOut", "reason" to dsdOutNoteText(it)) }
         if (exact) return sentences(t(if (signal.transport == "Network") "verdict.network" else "verdict.bitPerfect"), noDsdOut)
+        if (native != null) return sentences(t(native, "rate" to khz(signal.deviceRate)), if (clipping) t("verdict.clip") else null, noDsdOut)
         val reasons = list(decode, toDac, out)
         if (reasons.isEmpty() && signal.sourceLossy) return sentences(t("verdict.lossy"), noDsdOut)
         return sentences(

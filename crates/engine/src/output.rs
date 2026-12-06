@@ -184,6 +184,10 @@ pub struct SignalPath {
     /// The gain this track plays at (volume levelling, peak headroom), when one applies.
     pub level: Option<Level>,
     pub bit_perfect: bool,
+    /// Android: the track plays at its own rate through Android's output (see
+    /// [`crate::native_rate`]), confirmed by Android or kept on trust. Never bit-perfect or
+    /// exclusive: what the firmware does after Android the app can't see. None elsewhere.
+    pub native_rate: Option<crate::native_rate::NativeRate>,
     /// The sample format we write (for a following track's bit-perfect check).
     out: OutFormat,
     /// Bit-perfect apart from the source's bit depth (rate, access, transport, no processing).
@@ -625,6 +629,8 @@ pub(crate) fn signal_path(
         // access (the backend checked). Only a DSD track's own bits are bit-perfect: PCM
         // encoded to DSD is a new signal.
         bit_perfect: (plan.dop && plan.encode.is_none() && track.is_dop() && transport.can_be_bit_perfect()) || pcm_clean && bits_ok,
+        // (The Android backend sets it on its native-rate path.)
+        native_rate: None,
         out,
         pcm_clean,
         leveled,
