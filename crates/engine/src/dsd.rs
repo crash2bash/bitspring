@@ -348,16 +348,13 @@ fn probe_dff(f: &mut File, file_len: u64) -> Result<DsdHeader> {
         b"DSD " => {}
         b"DST " => {
             let (body, size) = dst.ok_or_else(|| anyhow!("DSDIFF: DST-compressed, but no DST sound data"))?;
-            // DST frames are 1/75 s of DSD64 by definition; nothing else exists to decode.
-            if rate != DSD64 {
-                bail!("DSDIFF: DST-compressed {} (DST is defined for DSD64 only)", dsd_name(rate));
-            }
-            let d = crate::dsdiff_dst::probe(f, file_len, body, size, channels, index)?;
+            // DST frames are 1/75 s: 4704 bytes per channel at DSD64, longer at higher rates.
+            let d = crate::dsdiff_dst::probe(f, file_len, body, size, rate, channels, index)?;
             return Ok(DsdHeader {
                 rate,
                 channels,
                 speakers,
-                samples: d.frames * crate::dsdiff_dst::FRAME_BYTES * 8,
+                samples: d.frames * d.frame_bytes * 8,
                 meta,
                 container: "DFF",
                 layout: Layout::Dst(d),
@@ -409,7 +406,7 @@ fn start_step(h: &DsdHeader) -> u64 {
         Layout::Dsf { block, .. } => block as u64,
         Layout::Dff => 4096,
         Layout::Sacd => crate::sacd::FRAME_BYTES,
-        Layout::Dst(_) => crate::dsdiff_dst::FRAME_BYTES,
+        Layout::Dst(d) => d.frame_bytes,
         Layout::WavPack => crate::wavpack_dsd::STEP,
     }
 }
