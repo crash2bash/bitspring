@@ -1692,7 +1692,7 @@ pub(crate) mod tests {
     /// what its frame takes): they make a chain all the same, back to back or in bursts.
     #[test]
     fn frames_of_different_sizes_make_a_chain() {
-        let size = |s: Shape, k: usize| if k % 2 == 0 { s.frame_bytes } else { s.frame_bytes - 202 };
+        let size = |s: Shape, k: usize| if k.is_multiple_of(2) { s.frame_bytes } else { s.frame_bytes - 202 };
         let bytes: Vec<u8> = (0..12).flat_map(|k| pack(&frame(Shape { frame_bytes: size(CD, k), ..CD }, k), Packing::Le14)).collect();
         let pcm: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|&w| i16::from_le_bytes(w)).collect();
         assert!(matches!(sniff(&pcm), Verdict::Dts(Packing::Le14, _)));
@@ -1702,7 +1702,7 @@ pub(crate) mod tests {
         }
         // Frames of streams that differ otherwise (here every other one stereo) make none.
         let stereo = Shape { amode: 2, lfe: 0, ..CD };
-        let bytes: Vec<u8> = (0..12).flat_map(|k| pack(&frame(if k % 2 == 0 { CD } else { stereo }, k), Packing::Le14)).collect();
+        let bytes: Vec<u8> = (0..12usize).flat_map(|k| pack(&frame(if k.is_multiple_of(2) { CD } else { stereo }, k), Packing::Le14)).collect();
         let pcm: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|&w| i16::from_le_bytes(w)).collect();
         assert_eq!(sniff(&pcm), Verdict::Pcm);
     }
