@@ -1,9 +1,10 @@
 # The Microsoft Store listing's screenshots, taken from the native Windows app (WinUI 3) on the
 # stand-in core (--fake: nothing plays, the library is the design mock's, the covers are our own
 # demo art from apps/apple/.../DemoCovers) dressed as the Store build (--channel=store: no
-# Streaming). Each shot is the app's own --snapshot (the window as the compositor draws it) and
-# --snapshot-xaml (XAML's drawing, the brand's ground for the backdrop), so either can be picked.
-# Run by hand; the pictures go to apps/desktop/store/screenshots/windows.
+# Streaming). Each shot is the app's own --snapshot-xaml: XAML's drawing of the window, the brand's
+# ground for the backdrop (the compositor's picture, --snapshot, is refused on the runner:
+# Windows.Graphics.Capture has no item for the window there). Run by hand; the pictures go to
+# apps/desktop/store/screenshots/windows as they are.
 name: Store screenshots
 
 on:
@@ -89,30 +90,34 @@ jobs:
           $exe = Resolve-Path 'apps\windows\BitSpring.App\bin\x64\Debug\net10.0-windows10.0.26100.0\BitSpring.exe'
           $out = Join-Path $env:RUNNER_TEMP 'shots'
           New-Item -ItemType Directory -Force $out | Out-Null
-          $common = @('--fake', '--channel=store', '--lang=en', '--size=1600x900')
+          # (The window comes out 16 px narrower and 9 px lower than asked: above the Store's
+          # 1366 x 768 either way.)
+          $common = @('--fake', '--channel=store', '--lang=en', '--size=1440x810')
           $shots = [ordered]@{
-            '1-bitperfect'  = @()
-            '2-library'     = @('--section=library', '--view=albums')
-            '3-eq'          = @('--section=equalizer')
-            '4-processing'  = @('--fake=processing')
-            '5-album'       = @('--section=library', '--open=album:Strings in Winter')
-            '6-lyrics'      = @('--open=lyrics')
+            '1-bitperfect' = @()
+            '2-library'    = @('--section=library', '--view=albums')
+            '3-album'      = @('--section=library', '--open=album:Strings in Winter')
+            '4-eq'         = @('--section=equalizer')
+            '5-processing' = @('--fake=processing')
+            '6-lyrics'     = @('--open=lyrics')
           }
+          $failed = 0
+          Add-Type -AssemblyName System.Drawing
           foreach ($name in $shots.Keys) {
-            foreach ($kind in 'snapshot', 'snapshot-xaml') {
-              $file = Join-Path $out "$name.$kind.png"
-              # (--fake=processing after --fake: the later one wins. Start-Process joins the
-              # arguments with spaces, so each is quoted.)
-              $argv = (@($common) + $shots[$name] + @("--$kind", $file)) | ForEach-Object { "`"$_`"" }
-              $p = Start-Process -FilePath $exe -ArgumentList $argv -PassThru
-              if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; "${name} ${kind}: timed out" }
-              if (Test-Path "$file.error.txt") { "${name} ${kind} failed:"; Get-Content "$file.error.txt" }
-              elseif (Test-Path $file) {
-                Add-Type -AssemblyName System.Drawing
-                $img = [System.Drawing.Image]::FromFile($file); "${name} ${kind}: $($img.Width) x $($img.Height)"; $img.Dispose()
-              } else { "${name} ${kind}: no picture" }
-            }
+            $file = Join-Path $out "$name.png"
+            # (--fake=processing after --fake: the later one wins. Start-Process joins the
+            # arguments with spaces, so each is quoted.)
+            $argv = (@($common) + $shots[$name] + @('--snapshot-xaml', $file)) | ForEach-Object { "`"$_`"" }
+            $p = Start-Process -FilePath $exe -ArgumentList $argv -PassThru
+            if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; "${name}: timed out"; $failed++ }
+            elseif (Test-Path "$file.error.txt") { "${name} failed:"; Get-Content "$file.error.txt"; $failed++ }
+            elseif (Test-Path $file) {
+              $img = [System.Drawing.Image]::FromFile($file); "${name}: $($img.Width) x $($img.Height)"
+              if ($img.Width -lt 1366 -or $img.Height -lt 768) { "${name}: smaller than the Store's 1366 x 768"; $failed++ }
+              $img.Dispose()
+            } else { "${name}: no picture"; $failed++ }
           }
+          if ($failed) { throw "$failed shot(s) failed" }
 
       - uses: actions/upload-artifact@v4
         if: always()
