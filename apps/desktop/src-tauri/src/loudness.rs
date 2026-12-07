@@ -154,6 +154,27 @@ impl Loudness {
         self.rev.fetch_add(1, Ordering::AcqRel);
     }
 
+    /// Drop what was measured of `paths` (they now play as something else: a DTS-CD found in
+    /// what was taken for stereo PCM), and write that down at once: the library's index,
+    /// written next, no longer says so.
+    pub(crate) fn forget(&self, paths: &[String]) {
+        let mut cache = self.cache.lock().unwrap();
+        let before = cache.len();
+        for p in paths {
+            cache.remove(p);
+        }
+        if cache.len() == before {
+            return;
+        }
+        if let Some(f) = &self.file {
+            let _ = hifi_engine::store::save_json(f, &*cache);
+        }
+        drop(cache);
+        // (Again by the saver: one may be writing what it took before.)
+        self.dirty.store(true, Ordering::Release);
+        self.rev.fetch_add(1, Ordering::AcqRel);
+    }
+
     /// The file's dynamics are known (see [`Self::up_to_date`]); else measure it.
     pub(crate) fn has_dynamics(&self, path: &str) -> bool {
         self.up_to_date(path) || self.failed(path)
@@ -675,6 +696,25 @@ mod tests {
         // Levelling off: the track plays as it is.
         l.level(&lib, &DspSettings::default(), &path, &t);
         assert_eq!(t.level(), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A file found to play as something else (a DTS-CD): what was measured of it goes, at
+    /// once in the file the results are kept in too; the others stay.
+    #[test]
+    fn what_was_measured_of_a_redecoded_file_goes() {
+        let d = tmpdir("forget");
+        let (a, b) = (tone(&d, "a.flac", 0.5), tone(&d, "b.flac", 0.25));
+        let kept = d.join("loudness.json");
+        let l = Loudness { file: Some(kept.clone()), ..Default::default() };
+        for p in [&a, &b] {
+            l.store(p, loudness::analyze(Path::new(p)).unwrap());
+        }
+        l.forget(std::slice::from_ref(&a));
+        assert!(l.cached(&a).is_none());
+        assert!(l.cached(&b).is_some());
+        let saved: HashMap<String, Entry> = hifi_engine::store::load_json(&kept).unwrap();
+        assert_eq!(saved.keys().collect::<Vec<_>>(), [&b]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

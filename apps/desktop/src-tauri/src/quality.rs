@@ -77,6 +77,25 @@ impl Quality {
         }
     }
 
+    /// Drop the results for `paths` (they now play as something else: a DTS-CD found in what
+    /// was taken for stereo PCM), and write that down at once: the library's index, written
+    /// next, no longer says so.
+    pub(crate) fn forget(&self, paths: &[String]) {
+        let mut cache = self.cache.lock().unwrap();
+        let before = cache.len();
+        for p in paths {
+            cache.remove(p);
+        }
+        if cache.len() == before {
+            return;
+        }
+        if let Some(f) = &self.file {
+            let _ = hifi_engine::store::save_json(f, &*cache);
+        }
+        // (Again by the saver: one may be writing what it took before.)
+        self.dirty.store(true, Ordering::Release);
+    }
+
     fn cached(&self, path: &str) -> Option<Report> {
         let s = stamp(path)?;
         self.cache.lock().unwrap().get(path).filter(|e| (e.rules, e.size, e.mtime) == (quality::RULES_VERSION, s.0, s.1)).map(|e| e.report.clone())
@@ -118,4 +137,46 @@ pub async fn quality_check(q: State<'_, Quality>, loud: State<'_, crate::loudnes
         q.dirty.store(true, Ordering::Release);
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file found to play as something else (a DTS-CD): its result goes, at once in the
+    /// file the results are kept in too; the others stay.
+    #[test]
+    fn the_result_for_a_redecoded_file_goes() {
+        let d = std::env::temp_dir().join(format!("bitspring-quality-forget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let kept = d.join("quality.json");
+        let q = Quality { file: Some(kept.clone()), ..Default::default() };
+        let mut paths = Vec::new();
+        for name in ["a.flac", "b.flac"] {
+            let path = d.join(name).to_string_lossy().into_owned();
+            std::fs::write(&path, b"stands in for audio").unwrap();
+            let (size, mtime) = stamp(&path).unwrap();
+            let report = Report {
+                verdict: quality::Verdict::Genuine,
+                sample_rate: 44_100,
+                bits: Some(16),
+                effective_bits: None,
+                cutoff_hz: None,
+                wall: false,
+                spectrum: Vec::new(),
+                peak_db: -1.0,
+                clipped: 0,
+                analysed_secs: 1.0,
+            };
+            q.cache.lock().unwrap().insert(path.clone(), Entry { rules: quality::RULES_VERSION, size, mtime, report });
+            paths.push(path);
+        }
+        q.forget(&paths[..1]);
+        assert!(q.cached(&paths[0]).is_none());
+        assert!(q.cached(&paths[1]).is_some());
+        let saved: HashMap<String, Entry> = hifi_engine::store::load_json(&kept).unwrap();
+        assert_eq!(saved.keys().collect::<Vec<_>>(), [&paths[1]]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

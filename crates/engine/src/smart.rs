@@ -264,6 +264,7 @@ mod tests {
             has_cover: false,
             size: 1,
             mtime,
+            scanner: 0,
         }
     }
 

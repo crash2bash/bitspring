@@ -102,6 +102,7 @@ pub fn scan(image: &Path, size: u64, mtime: u64) -> Result<Vec<TrackInfo>> {
                 has_cover: false,
                 size,
                 mtime,
+                scanner: crate::library::SCANNER,
             }
         })
         .collect())

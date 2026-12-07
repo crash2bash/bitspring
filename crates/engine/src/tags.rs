@@ -669,6 +669,7 @@ mod tests {
             has_cover: false,
             size: 0,
             mtime: 0,
+            scanner: 0,
         };
         assert!(can_edit_track(&entry("/m/a.wv", Some(24))));
         assert!(can_edit_track(&entry("/m/a.flac", Some(16))));
