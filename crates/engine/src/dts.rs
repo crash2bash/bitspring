@@ -146,7 +146,20 @@ impl Cd {
         self.feed(pcm.iter().map(|&s| s.clamp(-32768, 32767) as i16))
     }
 
-    /// The PCM ended: the rest, up to as many frames as went in.
+    /// Whether more is ready without more PCM: take it with [`drain`](Self::drain) until not.
+    pub(crate) fn pending(&self) -> bool {
+        self.stream.pending()
+    }
+
+    /// The next part of what is [`pending`](Self::pending).
+    pub(crate) fn drain(&mut self) -> &[f32] {
+        self.out.clear();
+        self.stream.feed(&[], &mut self.out);
+        &self.out
+    }
+
+    /// The PCM ended: the rest, up to as many frames as went in (the first part; the others
+    /// while [`pending`](Self::pending)).
     pub(crate) fn finish(&mut self) -> &[f32] {
         self.out.clear();
         self.stream.finish(self.fed, &mut self.out);
@@ -257,13 +270,19 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
         let mut buf = vec![0u8; 1 << 16];
         let mut pcm: Vec<f32> = Vec::new();
         let result = (|| -> Result<()> {
-            let mut at_end = false;
+            let (mut at_end, mut finished) = (false, false);
             while left > 0 {
                 if !mine.make_room(|| Arc::strong_count(&mine) > 1) {
                     return Ok(());
                 }
                 pcm.clear();
-                if at_end {
+                if stream.pending() {
+                    stream.feed(&[], &mut pcm);
+                } else if at_end {
+                    if finished {
+                        break;
+                    }
+                    finished = true;
                     stream.finish(end, &mut pcm);
                 } else {
                     let n = file.read(&mut buf)?;
@@ -280,9 +299,6 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
                 left -= n;
                 if n > 0 && !mine.push(&pcm[s * ch..(s + n) * ch]) {
                     return Ok(());
-                }
-                if at_end {
-                    break;
                 }
             }
             Ok(())

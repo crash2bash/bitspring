@@ -1464,9 +1464,20 @@ fn run(format: &mut dyn FormatReader, decoder: &mut dyn AudioDecoder, track_id: 
         }
         left > 0 // (else the rest is the encoder's padding)
     };
+    let mut finished = false;
     let error = loop {
         // Local files: wait while the window ahead is full (and free what's well behind).
         if !track.make_room(&alive) {
+            break None;
+        }
+        // (A DTS-CD's long silences come a part at a time.)
+        if let Some(cd) = cd.as_mut().filter(|cd| cd.pending()) {
+            if !take(cd.drain()) {
+                break None;
+            }
+            continue;
+        }
+        if finished {
             break None;
         }
         let packet = match format.next_packet() {
@@ -1477,8 +1488,11 @@ fn run(format: &mut dyn FormatReader, decoder: &mut dyn AudioDecoder, track_id: 
             Err(e) => break Some(format!("demux: {e}")),
         };
         let Some(packet) = packet else {
-            if let Some(cd) = &mut cd {
-                take(cd.finish());
+            if let Some(cd) = cd.as_mut().filter(|_| !finished) {
+                finished = true;
+                if take(cd.finish()) {
+                    continue;
+                }
             }
             break None;
         };

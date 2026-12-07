@@ -205,13 +205,25 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
         let _guard = crate::decode::FinishOnPanic(&mine);
         let mut pcm: Vec<f32> = Vec::new();
         let result = (|| -> Result<()> {
+            let mut ended = false;
             while left > 0 {
                 if !mine.make_room(|| Arc::strong_count(&mine) > 1) {
                     return Ok(());
                 }
-                let block = source.next()?;
                 pcm.clear();
+                // (A DTS-CD's long silences come a part at a time.)
+                let pending = cd.as_mut().filter(|cd| cd.pending());
+                let block = match pending {
+                    Some(cd) => {
+                        pcm.extend_from_slice(cd.drain());
+                        Some(Vec::new())
+                    }
+                    None if ended => break,
+                    None => source.next()?,
+                };
+                ended |= block.is_none();
                 match (&mut cd, &block) {
+                    (Some(_), Some(block)) if block.is_empty() => {}
                     (Some(cd), Some(block)) => pcm.extend_from_slice(cd.feed_i32(block)),
                     (Some(cd), None) => pcm.extend_from_slice(cd.finish()),
                     (None, Some(block)) if float => {
@@ -231,9 +243,6 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
                 left -= n;
                 if n > 0 && !mine.push(&pcm[s * ch..(s + n) * ch]) {
                     return Ok(());
-                }
-                if block.is_none() {
-                    break;
                 }
             }
             Ok(())

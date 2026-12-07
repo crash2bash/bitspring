@@ -965,6 +965,10 @@ impl Framer {
 /// `offset` starts at sample `(offset - origin) × samples / bytes`. Before the first frame,
 /// between frames (a gap, a damaged stretch) and for a frame that doesn't decode: silence.
 /// So the output keeps time with the stream, whatever is in it.
+///
+/// One call puts out at most [`MAX_OUT`] samples per channel (and the rest of a frame): a long
+/// gap's silence, which a damaged stretch of a file can make as long as the file, comes over
+/// several calls ([`Self::pending`]), so the caller's window keeps the memory in bounds.
 pub struct Stream {
     framer: Framer,
     decoder: Decoder,
@@ -973,16 +977,38 @@ pub struct Stream {
     /// Samples per channel per `bytes` bytes of stream.
     samples: u64,
     bytes: u64,
-    /// Samples per channel written so far (counting from `origin`).
+    /// Samples per channel accounted for so far (counting from `origin`): put out, or owed in
+    /// `owed` and `held`.
     written: u64,
     pcm: Vec<f32>,
+    /// Silence still to put out, before `held`.
+    owed: u64,
+    /// A decoded frame's PCM waiting behind `owed`.
+    held: Vec<f32>,
+    /// The framer may still hold whole frames.
+    more: bool,
 }
+
+/// Most samples per channel [`Stream`] puts out in one call (besides the rest of a frame).
+pub const MAX_OUT: u64 = 1 << 15;
 
 impl Stream {
     /// A stream in `packing` decoding to `channels` channels, whose byte `origin` is its
     /// sample 0.
     pub fn new(packing: Packing, channels: usize, origin: u64, samples: u64, bytes: u64) -> Self {
-        Self { framer: Framer::at(origin, Some(packing)), decoder: Decoder::new(), channels, origin, samples, bytes: bytes.max(1), written: 0, pcm: Vec::new() }
+        Self {
+            framer: Framer::at(origin, Some(packing)),
+            decoder: Decoder::new(),
+            channels,
+            origin,
+            samples,
+            bytes: bytes.max(1),
+            written: 0,
+            pcm: Vec::new(),
+            owed: 0,
+            held: Vec::new(),
+            more: false,
+        }
     }
 
     /// Fed from byte `offset` on (a seek), writing from `sample` on.
@@ -992,35 +1018,76 @@ impl Stream {
         self
     }
 
-    /// Feed more of the stream; the PCM of the frames it completes is appended to `out`,
-    /// interleaved.
+    /// Feed more of the stream (none: go on with what is [`pending`](Self::pending)); the PCM
+    /// of the frames it completes is appended to `out`, interleaved, [`MAX_OUT`] at a time.
     pub fn feed(&mut self, bytes: &[u8], out: &mut Vec<f32>) {
-        self.framer.push(bytes);
-        while let Some(f) = self.framer.next_frame() {
+        if !bytes.is_empty() {
+            self.framer.push(bytes);
+            self.more = true;
+        }
+        self.pump(out);
+    }
+
+    /// Whether more is ready to come out without more of the stream: call [`feed`](Self::feed)
+    /// with nothing until it isn't.
+    pub fn pending(&self) -> bool {
+        self.owed > 0 || !self.held.is_empty() || self.more
+    }
+
+    fn pump(&mut self, out: &mut Vec<f32>) {
+        let ch = self.channels;
+        let mut put = 0u64;
+        loop {
+            let room = MAX_OUT.saturating_sub(put);
+            if room == 0 {
+                return;
+            }
+            if self.owed > 0 {
+                let k = self.owed.min(room);
+                out.resize(out.len() + k as usize * ch, 0.0);
+                self.owed -= k;
+                put += k;
+                continue;
+            }
+            if !self.held.is_empty() {
+                out.extend_from_slice(&self.held);
+                put += (self.held.len() / ch) as u64;
+                self.held.clear();
+                continue;
+            }
+            if !self.more {
+                return;
+            }
+            let Some(f) = self.framer.next_frame() else {
+                self.more = false;
+                return;
+            };
             let at = f.offset.saturating_sub(self.origin) * self.samples / self.bytes;
             let n = f.header.samples();
             self.pcm.clear();
-            let ok = f.header.channels() == self.channels && self.decoder.decode(f.plain, &mut self.pcm).is_ok();
+            let ok = f.header.channels() == ch && self.decoder.decode(f.plain, &mut self.pcm).is_ok();
             if !ok {
                 self.pcm.clear();
-                self.pcm.resize(n * self.channels, 0.0);
+                self.pcm.resize(n * ch, 0.0);
             }
             if at > self.written {
-                out.resize(out.len() + (at - self.written) as usize * self.channels, 0.0);
+                self.owed = at - self.written;
                 self.written = at;
             }
             let skip = (self.written - at).min(n as u64) as usize;
-            out.extend_from_slice(&self.pcm[skip * self.channels..]);
+            self.held.extend_from_slice(&self.pcm[skip * ch..]);
             self.written += (n - skip) as u64;
         }
     }
 
-    /// Silence up to sample `end`, where the stream ends (nothing if the output is there).
+    /// Silence up to sample `end`, where the stream ends (nothing if the output is there); like
+    /// [`feed`](Self::feed), [`MAX_OUT`] at a time while [`pending`](Self::pending).
     pub fn finish(&mut self, end: u64, out: &mut Vec<f32>) {
         if end > self.written {
-            out.resize(out.len() + (end - self.written) as usize * self.channels, 0.0);
+            self.owed += end - self.written;
             self.written = end;
         }
+        self.pump(out);
     }
 }
 
@@ -1435,8 +1502,10 @@ pub(crate) mod tests {
         let mut out = Vec::new();
         for piece in bytes.chunks(1234) {
             s.feed(piece, &mut out);
+            drain(&mut s, &mut out);
         }
         s.finish(bytes.len() as u64 / 4, &mut out);
+        drain(&mut s, &mut out);
         assert_eq!(out.len(), pcm.len() / 2 * 6);
         assert!(out[..lead * 6].iter().all(|&x| x == 0.0));
         assert_eq!(&out[lead * 6..], &want[..]);
@@ -1445,8 +1514,59 @@ pub(crate) mod tests {
         let mut s = Stream::new(Packing::Le14, 6, 0, 1, 4).starting(from as u64 * 4, from as u64);
         let mut tail = Vec::new();
         s.feed(&bytes[from * 4..], &mut tail);
+        drain(&mut s, &mut tail);
         s.finish(bytes.len() as u64 / 4, &mut tail);
+        drain(&mut s, &mut tail);
         assert_eq!(tail.len(), out.len() - from * 6);
+    }
+
+    /// The rest of what a stream holds, a part at a time.
+    fn drain(s: &mut Stream, out: &mut Vec<f32>) {
+        while s.pending() {
+            s.feed(&[], out);
+        }
+    }
+
+    /// A long gap (a damaged stretch, or the end of a stream that stopped early) comes out a
+    /// part at a time, never all at once: one call's output stays small, whatever the gap.
+    #[test]
+    fn a_long_gap_comes_out_a_part_at_a_time() {
+        let frames = 3;
+        let mut bytes: Vec<u8> = cd_pcm(0, frames).iter().flat_map(|s| s.to_le_bytes()).collect();
+        // A minute of zeros (44.1k frames of 4 bytes a second), far more than one call's part.
+        let gap = 60 * 44_100 * 4;
+        let tail = bytes.clone();
+        let mut s = Stream::new(Packing::Le14, 6, 0, 1, 4);
+        let (mut total, mut most) = (0usize, 0usize);
+        let mut take = |s: &mut Stream, piece: Option<&[u8]>, end: Option<u64>| {
+            let mut out = Vec::new();
+            match (piece, end) {
+                (Some(p), _) => s.feed(p, &mut out),
+                (None, Some(e)) => s.finish(e, &mut out),
+                (None, None) => s.feed(&[], &mut out),
+            }
+            total += out.len() / 6;
+            most = most.max(out.len() / 6);
+        };
+        take(&mut s, Some(&bytes), None);
+        while s.pending() {
+            take(&mut s, None, None);
+        }
+        // The frames after the gap: their place is a minute on.
+        bytes = vec![0; gap];
+        bytes.extend_from_slice(&tail);
+        let mut s2 = Stream::new(Packing::Le14, 6, 0, 1, 4);
+        take(&mut s2, Some(&bytes), None);
+        while s2.pending() {
+            take(&mut s2, None, None);
+        }
+        // And a stream that ends a minute after its last frame.
+        take(&mut s, None, Some((tail.len() + gap) as u64 / 4));
+        while s.pending() {
+            take(&mut s, None, None);
+        }
+        assert_eq!(total, tail.len() / 4 + bytes.len() / 4 + gap / 4);
+        assert!(most <= MAX_OUT as usize + 1024, "{most}");
     }
 
     /// Damage anywhere never panics: a frame that doesn't decode is silence, the stream keeps
@@ -1460,8 +1580,10 @@ pub(crate) mod tests {
             let mut out = Vec::new();
             for piece in bytes.chunks(3000) {
                 s.feed(piece, &mut out);
+                drain(&mut s, &mut out);
             }
             s.finish(bytes.len() as u64 / 4, &mut out);
+            drain(&mut s, &mut out);
             out
         };
         let want = play(&clean);
