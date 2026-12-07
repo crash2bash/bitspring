@@ -23,5 +23,5 @@
     "dsd",
     "wasapi exclusive"
   ],
-  "releaseNotes": "BitSpring artık WinUI 3 ile yeniden yazılmış, Mica'lı ve içinde web görünümü olmayan yerel bir Windows uygulaması. Ses öncekiyle aynı motordan geliyor: bit-perfect, WASAPI özel mod, boşluksuz çalma, DoP üzerinden DSD.\n• Kitaplığınız, çalma listeleriniz, ayarlarınız ve ekolayzeriniz önceki sürümden aktarılır.\n• Klasörler: Tümünü çal, Karıştır ve her klasörde bir menü; parça listesinde kapaklar.\n• Oynatıcıdaki kapak, başladığınız albüme, klasöre veya çalma listesine geri götürür."
+  "releaseNotes": "• DTS: .dts dosyaları 5.1 olarak çalınır; iki kanallı bir DAC'ta stereoya indirgenir.\n• DTS-CD: içinde DTS 5.1 akışı bulunan FLAC, WAV, APE, WavPack veya TTA dosyası eskiden yüksek bir gürültü olarak çalıyordu. BitSpring artık bunu tanıyor ve 5.1 olarak çalıyor; Sinyal bunu DTS-CD olarak gösteriyor.\n• DSD128 ve üzerindeki DST sıkıştırmalı DFF dosyaları artık çalınıyor.\n• CUE dosyaları DSF ve DFF kalıplarını boşluksuz çalan parçalara böler; DoP üzerinden bit bit aynen aktarılır.\n• Sinyal: özel modda büyük sayıların başlığı “DAC'a”. 32 bit float dosyalar artık “24 bite kırpıldı” olarak işaretlenmiyor; Sinyal kaç bite yuvarlandıklarını gösteriyor. MP3, AAC ve DTS için “? bit” gösterilmiyor."
 }

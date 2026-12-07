@@ -23,5 +23,5 @@
     "audiofil",
     "dsd"
   ],
-  "releaseNotes": "BitSpring to teraz natywna aplikacja Windows, przebudowana w WinUI 3, z efektem Mica i bez widoku webowego. Dźwięk pochodzi z tego samego silnika co wcześniej: bit-perfect, tryb wyłączny WASAPI, bez przerw między utworami, DSD przez DoP.\n• Biblioteka, playlisty, ustawienia i korektor przechodzą z poprzedniej wersji.\n• Foldery: Odtwórz wszystko, Losowo i menu przy każdym folderze; okładki na liście utworów.\n• Okładka w odtwarzaczu prowadzi z powrotem do albumu, folderu lub playlisty, od której zacząłeś."
+  "releaseNotes": "• DTS: pliki .dts grają jako 5.1, a na dwukanałowym DAC-u są miksowane do stereo.\n• DTS-CD: plik FLAC, WAV, APE, WavPack lub TTA ze strumieniem DTS 5.1 w środku dotąd grał jako głośny szum. Teraz BitSpring go rozpoznaje i odtwarza jako 5.1; Sygnał nazywa go DTS-CD.\n• Odtwarzane są pliki DFF skompresowane DST w DSD128 i wyżej.\n• Arkusze CUE dzielą obrazy DSF i DFF na utwory odtwarzane bez przerw, bit w bit przez DoP.\n• Sygnał: w trybie wyłącznym duże liczby mają podpis „Do DAC”. 32-bitowe pliki float nie są już oznaczane „obcięte do 24”; Sygnał pokazuje, do ilu bitów są zaokrąglane. MP3, AAC i DTS nie pokazują „?-bitowy”."
 }

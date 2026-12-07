@@ -23,5 +23,5 @@
     "sin pérdida",
     "dsd"
   ],
-  "releaseNotes": "BitSpring es ahora una aplicación nativa de Windows, reconstruida con WinUI 3, con Mica y sin vista web. El sonido sale del mismo motor de siempre: bit-perfect, modo exclusivo WASAPI, sin pausas entre pistas, DSD por DoP.\n• Tu biblioteca, listas, ajustes y ecualizador se conservan de la versión anterior.\n• Carpetas: Reproducir todo, Aleatorio y un menú en cada carpeta; portadas en la lista de canciones.\n• La portada del reproductor te lleva de vuelta al álbum, la carpeta o la lista desde donde empezaste."
+  "releaseNotes": "• DTS: los archivos .dts se reproducen en 5.1 y se mezclan a estéreo en un DAC de dos canales.\n• DTS-CD: un archivo FLAC, WAV, APE, WavPack o TTA con un flujo DTS 5.1 dentro antes sonaba como un ruido fuerte. Ahora BitSpring lo reconoce y lo reproduce en 5.1; Señal lo llama DTS-CD.\n• Ya se reproducen los DFF comprimidos con DST en DSD128 y superiores.\n• Las hojas CUE dividen las imágenes DSF y DFF en pistas que suenan sin pausas, bit a bit por DoP.\n• Señal: en modo exclusivo, los números grandes llevan el rótulo «Al DAC». Los archivos float de 32 bits ya no aparecen como «recortados a 24»; Señal indica a cuántos bits se redondean. MP3, AAC y DTS no muestran «? bits»."
 }

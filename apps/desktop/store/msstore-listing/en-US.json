@@ -23,5 +23,5 @@
     "dsd",
     "wasapi exclusive"
   ],
-  "releaseNotes": "BitSpring is now a native Windows app, rebuilt in WinUI 3 with Mica and no web view inside. The sound is the same engine as before: bit-perfect, WASAPI exclusive mode, gapless, DSD over DoP.\n• Your library, playlists, settings and EQ carry over from the previous version.\n• Folders: Play all, Shuffle and a menu on every folder; covers in the Tracks list.\n• The cover in the player leads back to the album, folder or playlist you started from."
+  "releaseNotes": "• DTS: .dts files play as 5.1, mixed down to stereo on a two-channel DAC.\n• DTS-CD: a FLAC, WAV, APE, WavPack or TTA file with a DTS 5.1 stream inside used to play as loud noise. BitSpring now recognizes it and plays it as 5.1; Signal calls it DTS-CD.\n• DST-compressed DFF at DSD128 and higher plays.\n• CUE sheets split DSF and DFF images into tracks that play without gaps, bit for bit over DoP.\n• Signal: in exclusive mode the big numbers are captioned \"To the DAC\". 32-bit float files are no longer marked \"truncated to 24\"; Signal says what they are rounded to. MP3, AAC and DTS show no \"?-bit\"."
 }
