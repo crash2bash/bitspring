@@ -218,13 +218,14 @@ impl Header {
 }
 
 /// The header of the frame `b` starts with (plain big-endian form), when it is one this
-/// decoder plays: a normal frame of up to 5.1 channels.
+/// decoder plays: up to 5.1 channels, whole blocks of samples. (A stream's last frame may be
+/// flagged as a termination frame: it plays like any other.)
 pub fn parse_header(b: &[u8]) -> Option<Header> {
     let mut r = Bits::new(b.get(..16)?);
     if r.get(32) != 0x7ffe_8001 {
         return None;
     }
-    let normal = r.flag();
+    r.skip(1); // normal or termination frame
     let deficit = r.get(5) + 1;
     let crc = r.flag();
     let blocks = r.get(7) as usize + 1;
@@ -247,8 +248,7 @@ pub fn parse_header(b: &[u8]) -> Option<Header> {
     let sumdiff_front = r.flag();
     let sumdiff_surround = r.flag();
     r.skip(4); // dialog normalisation
-    let ok = normal
-        && deficit == 32
+    let ok = deficit == 32
         && blocks.is_multiple_of(SSF_SAMPLES)
         && frame_bytes >= MIN_FRAME_BYTES
         && (amode as usize) < AMODE_CHANNELS.len()
@@ -457,7 +457,9 @@ impl Decoder {
             }
         }
         for ch in c.iter_mut().take(nch) {
-            ch.vq_start = (b.get(5) as usize + 1).min(ch.subbands);
+            // (Past the active subbands too: then there are no VQ bands, and the bands up to
+            // it are read and dropped.)
+            ch.vq_start = b.get(5) as usize + 1;
         }
         for ch in c.iter_mut().take(nch) {
             ch.joint = b.get(3) as usize;
@@ -547,14 +549,16 @@ impl Decoder {
             for ch in 0..nch {
                 let sel = c[ch].scale_sel;
                 let mut index = 0;
-                for band in 0..c[ch].subbands {
-                    let (vq, coded) = (band >= c[ch].vq_start, abits[ch][band] > 0);
-                    if vq || coded {
+                for band in 0..c[ch].vq_start {
+                    if abits[ch][band] > 0 {
                         scales[ch][band][0] = scale(&mut b, &mut index, sel)?;
-                        if !vq && tmode[ch][band] > 0 {
+                        if tmode[ch][band] > 0 {
                             scales[ch][band][1] = scale(&mut b, &mut index, sel)?;
                         }
                     }
+                }
+                for band in c[ch].vq_start..c[ch].subbands {
+                    scales[ch][band][0] = scale(&mut b, &mut index, sel)?;
                 }
             }
             let mut joint_sel = [0u32; MAX_CHANNELS];
@@ -639,9 +643,9 @@ impl Decoder {
                     return Err("lost sync inside the frame");
                 }
             }
-            // Inverse ADPCM, where the encoder predicted.
+            // Inverse ADPCM, where the encoder predicted (VQ bands too).
             for ch in 0..nch {
-                for band in 0..c[ch].vq_start {
+                for band in 0..c[ch].subbands {
                     if !pmode[ch][band] {
                         continue;
                     }
@@ -1262,14 +1266,41 @@ pub(crate) mod tests {
         ((book.codes[i] >> (32 - len)) as i64, len)
     }
 
+    /// How a synthetic frame codes its subbands (the same in every channel).
+    #[derive(Clone, Copy)]
+    struct Bands {
+        subbands: usize,
+        /// The first VQ band as signalled (1 to 32: past `subbands`, there are none).
+        vq_start: usize,
+        /// Bands below `vq_start` with audio in them (a bit each).
+        coded: u32,
+        /// Bands with prediction (a bit each), all with this predictor.
+        predict: u32,
+        predictor: usize,
+    }
+
+    /// Eight active subbands, the four lowest coded, no VQ, no prediction.
+    const PLAIN: Bands = Bands { subbands: 8, vq_start: 8, coded: 0xf, predict: 0, predictor: 0 };
+    /// The VQ index and the scale factor index of a VQ band.
+    fn vq_of(band: usize) -> (i64, i64) {
+        ((5 + 37 * band as i64) % 1024, 80)
+    }
+
     /// Frame `k` of a synthetic stream (plain form): tones in a few low subbands of every
     /// channel, a slow wave in the LFE. Coded the simple ways (plain integers, no prediction,
     /// no Huffman but for the transient mode), which the decoder reads like any other.
     pub(crate) fn frame(s: Shape, k: usize) -> Vec<u8> {
+        frame_coded(s, k, PLAIN)
+    }
+
+    /// [`frame`] with its subbands coded as `bands` says.
+    fn frame_coded(s: Shape, k: usize, bands: Bands) -> Vec<u8> {
         let rate_code = SAMPLE_RATES.iter().position(|&r| r == s.rate).unwrap() as i64;
         let nch = AMODE_CHANNELS[s.amode as usize];
         let ssfs = s.blocks / SSF_SAMPLES;
-        let (subbands, coded, abits) = (8usize, 4usize, 12u32);
+        let Bands { subbands, vq_start, coded, predict, predictor } = bands;
+        let abits = 12u32;
+        let is_coded = |band: usize| band < vq_start && coded >> band & 1 == 1;
         let mut w = Writer::new();
         // Header.
         w.put(0x7ffe_8001, 32);
@@ -1295,7 +1326,7 @@ pub(crate) mod tests {
         w.put(nch as i64 - 1, 3);
         let each = |w: &mut Writer, v: i64, bits: u32| (0..nch).for_each(|_| w.put(v, bits));
         each(&mut w, subbands as i64 - 2, 5);
-        each(&mut w, subbands as i64 - 1, 5); // no VQ bands
+        each(&mut w, vq_start as i64 - 1, 5);
         each(&mut w, 0, 3); // no joint intensity
         each(&mut w, 0, 2); // transient mode book 0
         each(&mut w, 6, 3); // scale factors: 7-bit indexes
@@ -1306,18 +1337,30 @@ pub(crate) mod tests {
         // Subframe header.
         w.put(ssfs as i64 - 1, 2);
         w.put(0, 3);
-        w.put(0, (nch * subbands) as u32); // no prediction
         for _ in 0..nch {
-            for band in 0..subbands {
-                w.put(if band < coded { abits as i64 } else { 0 }, 5);
+            (0..subbands).for_each(|band| w.put((predict >> band & 1) as i64, 1));
+        }
+        for _ in 0..nch {
+            (0..subbands).filter(|band| predict >> band & 1 == 1).for_each(|_| w.put(predictor as i64, 12));
+        }
+        for _ in 0..nch {
+            for band in 0..vq_start {
+                w.put(if is_coded(band) { abits as i64 } else { 0 }, 5);
             }
         }
+        let n_coded = (0..vq_start).filter(|&band| is_coded(band)).count();
         if ssfs > 1 {
             let (code, len) = code_of(&BOOKS[TMODE_BOOKS], 0);
-            (0..nch * coded).for_each(|_| w.put(code, len));
+            (0..nch * n_coded).for_each(|_| w.put(code, len));
         }
-        (0..nch * coded).for_each(|_| w.put(96, 7));
+        for _ in 0..nch {
+            (0..n_coded).for_each(|_| w.put(96, 7));
+            (vq_start..subbands).for_each(|band| w.put(vq_of(band).1, 7));
+        }
         // Audio.
+        for _ in 0..nch {
+            (vq_start..subbands).for_each(|band| w.put(vq_of(band).0, 10));
+        }
         if s.lfe != 0 {
             let count = 2 * s.lfe as usize * ssfs;
             for i in 0..count {
@@ -1328,7 +1371,7 @@ pub(crate) mod tests {
         }
         for ssf in 0..ssfs {
             for ch in 0..nch {
-                for band in 0..coded {
+                for band in (0..vq_start).filter(|&band| is_coded(band)) {
                     for j in 0..SSF_SAMPLES {
                         let t = (k * s.blocks + ssf * SSF_SAMPLES + j) as f64;
                         let v = 200.0 * (t * (0.05 + 0.11 * band as f64) + ch as f64).sin();
@@ -1410,6 +1453,75 @@ pub(crate) mod tests {
             let peak = out.iter().skip(ch).step_by(6).fold(0f32, |m, &x| m.max(x.abs()));
             assert!(peak > 0.01 && peak < 1.0, "channel {ch}: peak {peak}");
         }
+    }
+
+    /// Prediction applies to every band that asks for it, the VQ-coded ones too (as in
+    /// FFmpeg's decoder).
+    #[test]
+    fn vq_bands_are_predicted_too() {
+        let (predicted, predictor) = (6, 1234);
+        let bands = Bands { subbands: 8, vq_start: 5, coded: 0xf, predict: 1 << predicted | 1 << 1, predictor };
+        let mut d = Decoder::new();
+        let mut out = Vec::new();
+        d.decode(&frame_coded(CD, 0, bands), &mut out).unwrap();
+        // The band's VQ samples, scaled, then predicted from the ones before (none yet).
+        let (index, scale) = vq_of(predicted);
+        let sf = t::SCALE_FACTOR_QUANT7[scale as usize] as f32 / 16.0;
+        let coef = t::ADPCM_VB[predictor].map(|v| v as f32 / 8192.0);
+        assert!(coef.iter().any(|&c| c != 0.0));
+        let mut want = [0f32; ADPCM_COEFFS + 32];
+        for j in 0..32 {
+            let x = clip23(t::HIGH_FREQ_VQ[index as usize][j] as f32 * sf);
+            let at = ADPCM_COEFFS + j;
+            let p = coef[0] * want[at - 1] + coef[1] * want[at - 2] + coef[2] * want[at - 3] + coef[3] * want[at - 4];
+            want[at] = clip23(x + clip23(p));
+        }
+        for ch in 0..5 {
+            assert_eq!(d.subband[ch][predicted][ADPCM_COEFFS..ADPCM_COEFFS + 32], want[ADPCM_COEFFS..], "channel {ch}");
+        }
+        // And it is heard: without the prediction there, the sound differs.
+        let mut plain = Vec::new();
+        Decoder::new().decode(&frame_coded(CD, 0, Bands { predict: 1 << 1, ..bands }), &mut plain).unwrap();
+        assert_eq!(plain.len(), out.len());
+        assert_ne!(plain, out);
+    }
+
+    /// A VQ start past the active subbands: no VQ bands, and the bands up to it are read (and
+    /// dropped) like active ones, as FFmpeg reads them. The frames decode to what the active
+    /// bands hold.
+    #[test]
+    fn a_vq_start_past_the_subbands_is_read_through() {
+        let play = |bands: Bands| {
+            let mut d = Decoder::new();
+            let mut out = Vec::new();
+            for k in 0..3 {
+                d.decode(&frame_coded(CD, k, bands), &mut out).unwrap();
+            }
+            out
+        };
+        let want = play(PLAIN);
+        assert_eq!(want, decoded(CD, 3));
+        for (vq_start, coded) in [(12, 0xf0f), (32, 0x0f0f_000f), (9, 0x10f)] {
+            let got = play(Bands { vq_start, coded, ..PLAIN });
+            assert_eq!(got, want, "VQ start {vq_start}");
+        }
+        // Prediction asked for in an active band past them still applies.
+        let bands = Bands { vq_start: 12, coded: 0xf0f, predict: 1 << 2, predictor: 99, ..PLAIN };
+        assert_eq!(play(bands), play(Bands { vq_start: 8, coded: 0xf, ..bands }));
+    }
+
+    /// A stream's last frame may be flagged a termination frame: it plays like the others.
+    #[test]
+    fn a_termination_frame_plays() {
+        let mut f = frame(CD, 0);
+        f[4] &= 0x7f;
+        assert_eq!(parse_header(&f), parse_header(&frame(CD, 0)));
+        let mut out = Vec::new();
+        Decoder::new().decode(&f, &mut out).unwrap();
+        assert_eq!(out, decoded(CD, 1));
+        // Deficit samples are still not played.
+        f[4] = (f[4] & 0x83) | 29 << 2;
+        assert!(parse_header(&f).is_none());
     }
 
     #[test]
@@ -1647,7 +1759,9 @@ pub(crate) mod tests {
                 frames += 1;
             }
             let took = started.elapsed().as_secs_f64();
-            let n = got.len().min(want.len()) / 6;
+            assert!(!got.is_empty() && !want.is_empty(), "{stream}: nothing decoded");
+            assert_eq!(got.len(), want.len(), "{stream}: {} samples, FFmpeg's {}", got.len() / 6, want.len() / 6);
+            let n = got.len() / 6;
             let rate = parse_header(&{
                 let mut f = Framer::at(0, None);
                 f.push(&bytes);
