@@ -126,9 +126,16 @@ DTS Coherent Acoustics core decoder (crates/engine/src/dts_core.rs) and its tabl
 -------------------------------------------------------------------------------------
 
 Upstream: FFmpeg's libavcodec (https://ffmpeg.org): the tables are taken from
-dcahuff.c and dcadata.c, and the reconstruction follows dca_core.c. FFmpeg is
-licensed under the GNU Lesser General Public License, version 2.1 or later; these
-parts are used here under the GNU General Public License, version 3, as the LGPL
-(section 3) allows.
+dcahuff.c and dcadata.c, and the reconstruction follows dca_core.c, dcadsp.c and
+synth_filter.c. FFmpeg is licensed under the GNU Lesser General Public License,
+version 2.1 or later; these parts are used here under the GNU General Public
+License, version 3, as the LGPL (section 3) allows.
 
-Copyright (c) the FFmpeg developers.
+dcadata.c:      Copyright (C) 2004 Gildas Bazin
+                Copyright (c) 2006 Benjamin Larsson
+dcahuff.c:      Copyright (C) 2004 Gildas Bazin
+                Copyright (C) 2007 Konstantin Shishkov
+dca_core.c,
+dcadsp.c:       Copyright (C) 2016 foo86
+synth_filter.c: Copyright (c) 2008 Michael Niedermayer
+                Copyright (C) 2016 foo86
