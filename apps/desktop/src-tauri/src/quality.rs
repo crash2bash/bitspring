@@ -27,6 +27,8 @@ pub struct Quality {
     cache: Arc<Mutex<HashMap<String, Entry>>>,
     dirty: Arc<AtomicBool>,
     file: Option<PathBuf>,
+    /// Held while the results are taken and written out (see [`Quality::save`]).
+    write: Arc<Mutex<()>>,
 }
 
 /// Size and modification time of the file a library path reads (a CUE track: its image).
@@ -46,22 +48,28 @@ impl Quality {
         let moved = app.path().document_dir().is_ok_and(|d| crate::folders::rebase_keys(&mut cache, &d));
         #[cfg(not(target_os = "ios"))]
         let moved = false;
-        let q = Self { cache: Arc::new(Mutex::new(cache)), dirty: Arc::new(AtomicBool::new(moved)), file };
+        let q = Self { cache: Arc::new(Mutex::new(cache)), dirty: Arc::new(AtomicBool::new(moved)), file, write: Arc::default() };
         // Results arrive one track at a time: write them out at most every couple of seconds.
         let saver = q.clone();
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_secs(2));
-                if saver.dirty.swap(false, Ordering::AcqRel)
-                    && let Some(f) = &saver.file
-                {
-                    let snapshot = saver.cache.lock().unwrap().clone();
-                    // Best effort: a lost write only means checking those files again.
-                    let _ = hifi_engine::store::save_json(f, &snapshot);
+                if saver.dirty.swap(false, Ordering::AcqRel) {
+                    saver.save();
                 }
             }
         });
         q
+    }
+
+    /// Write the results out as they are now. Taken and written under one lock: the writes
+    /// come one after the other, never an older picture over a newer one.
+    fn save(&self) {
+        let Some(f) = &self.file else { return };
+        let _writing = self.write.lock().unwrap();
+        let snapshot = self.cache.lock().unwrap().clone();
+        // Best effort: a lost write only means checking those files again.
+        let _ = hifi_engine::store::save_json(f, &snapshot);
     }
 
     /// The quality check's word on a file, for smart playlists: "genuine", "suspect",
@@ -89,11 +97,9 @@ impl Quality {
         if cache.len() == before {
             return;
         }
-        if let Some(f) = &self.file {
-            let _ = hifi_engine::store::save_json(f, &*cache);
-        }
-        // (Again by the saver: one may be writing what it took before.)
-        self.dirty.store(true, Ordering::Release);
+        drop(cache);
+        // (After any write the saver is in the middle of.)
+        self.save();
     }
 
     fn cached(&self, path: &str) -> Option<Report> {
@@ -143,15 +149,12 @@ pub async fn quality_check(q: State<'_, Quality>, loud: State<'_, crate::loudnes
 mod tests {
     use super::*;
 
-    /// A file found to play as something else (a DTS-CD): its result goes, at once in the
-    /// file the results are kept in too; the others stay.
-    #[test]
-    fn the_result_for_a_redecoded_file_goes() {
-        let d = std::env::temp_dir().join(format!("bitspring-quality-forget-{}", std::process::id()));
+    /// Results for two files (a.flac, b.flac) in folder `name`, kept in its quality.json.
+    fn two_results(name: &str) -> (Quality, Vec<String>, PathBuf) {
+        let d = std::env::temp_dir().join(format!("bitspring-quality-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        let kept = d.join("quality.json");
-        let q = Quality { file: Some(kept.clone()), ..Default::default() };
+        let q = Quality { file: Some(d.join("quality.json")), ..Default::default() };
         let mut paths = Vec::new();
         for name in ["a.flac", "b.flac"] {
             let path = d.join(name).to_string_lossy().into_owned();
@@ -172,9 +175,38 @@ mod tests {
             q.cache.lock().unwrap().insert(path.clone(), Entry { rules: quality::RULES_VERSION, size, mtime, report });
             paths.push(path);
         }
+        (q, paths, d)
+    }
+
+    /// A file found to play as something else (a DTS-CD): its result goes, at once in the
+    /// file the results are kept in too; the others stay.
+    #[test]
+    fn the_result_for_a_redecoded_file_goes() {
+        let (q, paths, d) = two_results("forget");
         q.forget(&paths[..1]);
         assert!(q.cached(&paths[0]).is_none());
         assert!(q.cached(&paths[1]).is_some());
+        let saved: HashMap<String, Entry> = hifi_engine::store::load_json(&d.join("quality.json")).unwrap();
+        assert_eq!(saved.keys().collect::<Vec<_>>(), [&paths[1]]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The saver in the middle of writing what it took before a result was dropped: the
+    /// drop is written after it, not overwritten by it.
+    #[test]
+    fn a_dropped_result_is_written_after_the_saver() {
+        let (q, paths, d) = two_results("forget-saver");
+        let kept = d.join("quality.json");
+        let writing = q.write.lock().unwrap();
+        let before = q.cache.lock().unwrap().clone();
+        let forgetting = {
+            let (q, path) = (q.clone(), paths[0].clone());
+            std::thread::spawn(move || q.forget(&[path]))
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        hifi_engine::store::save_json(&kept, &before).unwrap();
+        drop(writing);
+        forgetting.join().unwrap();
         let saved: HashMap<String, Entry> = hifi_engine::store::load_json(&kept).unwrap();
         assert_eq!(saved.keys().collect::<Vec<_>>(), [&paths[1]]);
         let _ = std::fs::remove_dir_all(&d);
