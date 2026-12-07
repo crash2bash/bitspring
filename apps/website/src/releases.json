@@ -1,11 +1,13 @@
 [
   {
     "version": "0.28.1",
-    "name": "BitSpring 0.28.1 for Android",
+    "name": "BitSpring 0.28.1",
     "date": "2026-12-07T12:08:56Z",
     "url": "https://github.com/crash2bash/bitspring/releases/tag/v0.28.1",
     "notes": "- DTS. `.dts` files now show up in the library and play as 5.1. On a two-channel DAC, the 5.1 is mixed down to stereo.\n- DTS-CD: a FLAC, WAV, APE, WavPack or TTA file with a DTS 5.1 stream hidden inside. These used to play as loud noise. BitSpring now recognizes them and plays them as 5.1. Files already in your library are checked once after the update. Signal labels such a file DTS-CD.\n- DST-compressed DFF at DSD128 and higher. Before, BitSpring could only play DST at DSD64, as found on SACDs.\n- CUE sheets for DSD images. A DSF or DFF image with a CUE sheet, including DST-compressed and multichannel images, is split into tracks. They play without gaps, and over DoP they reach the DAC bit for bit.\n- Signal: when BitSpring plays to a USB DAC with **Bit-perfect for USB DACs** on, the big numbers now carry the caption \"To the DAC\". They show what the DAC receives; the file's format is on the line below.\n- 32-bit float files are no longer marked \"truncated to 24\". Signal says what they are actually rounded to, for example \"32-bit float rounded to 32 bits, a difference below −192 dB\". For 32-bit integer files, the note names the path's real bit depth, for example \"truncated to 16\" on a 16-bit DAC.\n- MP3, AAC and DTS no longer show \"?-bit\" in Signal: these formats have no bit depth.",
     "platforms": [
+      "macOS",
+      "Windows",
       "Android"
     ]
   },
