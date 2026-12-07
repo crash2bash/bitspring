@@ -27,8 +27,10 @@ data class Readout(
     val verdict: String,
     /** "FLAC 192/24": the one-line form, for the strip under a cover. */
     val rates: String?,
-    /** The big numbers are the DAC's own format, so they can be captioned as such: not over
-     *  Bluetooth or AirPlay, where only the stream handed to the system is known. */
+    /** The big numbers are the DAC's own format, so they can be captioned as such: only where our
+     *  own USB driver plays (exclusive), whose format is what the DAC gets. Through Android's
+     *  mixer (the speaker, a USB DAC without the driver, Bluetooth) only the stream handed to
+     *  the system is known. */
     val atDac: Boolean = false,
 )
 
@@ -216,7 +218,7 @@ fun Strings.readout(
         links = listOf(ChainLink(decode), ChainLink(toDac), ChainLink(out)),
         verdict = verdict,
         rates = rates,
-        atDac = signal != null && signal.transport != "Bluetooth" && signal.transport != "AirPlay",
+        atDac = signal != null && signal.exclusive && signal.transport != "Bluetooth" && signal.transport != "AirPlay",
     )
 }
 
