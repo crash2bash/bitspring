@@ -62,12 +62,19 @@ fun signalNow(now: NowPlaying, status: Status): SignalNow {
 
 /** What a cut source loses: a float one is rounded to [Signal.sourceKeptBits] bits (with how far
  *  below full scale the difference lies, ~6 dB a bit), an integer one shorn down to them. */
+/** How far below full scale a float source's rounding to [to] bits lies, floored so the claim holds:
+ *  at most half the last bit, 2^-to (−6.02 dB a bit; 32 bits: −192.66 dB). A 64-bit float is
+ *  rounded twice, to the engine's f32 samples (2^-25 at most below 1) and then to [to] bits: 24
+ *  bits are then −140.97 dB, not −144.49. */
+internal fun roundingFloorDb(sourceBits: Int?, to: Int): Int {
+    val error = Math.pow(2.0, -to.toDouble()) + if ((sourceBits ?: 32) > 32) Math.pow(2.0, -25.0) else 0.0
+    return Math.floor(-20 * Math.log10(error)).toInt()
+}
+
 internal fun Strings.truncation(signal: Signal?): String {
     val from = signal?.sourceBits ?: 32
     val to = signal?.sourceKeptBits ?: 24
-    // The rounding error is at most half the last bit: 2^-to of full scale, −6.02 dB a bit (floored:
-    // the claim stays true, 32 bits are −192.66 dB).
-    return if (signal?.sourceFloat == true) t("step.roundFloat", "bits" to from, "to" to to, "db" to Math.floor(6.0206 * to).toInt())
+    return if (signal?.sourceFloat == true) t("step.roundFloat", "bits" to from, "to" to to, "db" to roundingFloorDb(signal.sourceBits, to))
     else t("step.truncate", "bits" to from, "to" to to)
 }
 

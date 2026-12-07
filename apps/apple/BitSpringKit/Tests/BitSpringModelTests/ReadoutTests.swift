@@ -181,6 +181,9 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         #expect(!Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .iPhone).atDac)
         now.signal.transport = "Bluetooth"
         #expect(!Readout(now: now, status: status, deviceName: "AirPods", strings: english, platform: .mac).atDac)
+        // A virtual device (a loopback, a recorder) has no DAC to speak for.
+        now.signal.transport = "Virtual"
+        #expect(!Readout(now: now, status: status, deviceName: "BlackHole", strings: english, platform: .mac).atDac)
     }
 
     /// A DTS-CD reads as what the core says it is, not as the FLAC it hides in; a codec with no
@@ -227,6 +230,13 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         rounded.signal.sourceFloat = true
         rounded.signal.sourceKeptBits = 32
         #expect(Readout(now: rounded, status: status, deviceName: "FiiO Q7", strings: english).links[0] == "32-bit float rounded to 32 bits, a difference below −192 dB")
+        // A 64-bit float file is rounded twice (to our f32 samples, then to 24 bits): −140 dB, not −144.
+        var double = now
+        double.signal.sourceBits = 64
+        double.signal.sourceFloat = true
+        double.signal.sourceKeptBits = 24
+        #expect(Readout(now: double, status: status, deviceName: "FiiO Q7", strings: english).links[0] == "64-bit float rounded to 24 bits, a difference below −140 dB")
+        #expect(Format.roundingFloorDb(sourceBits: 32, to: 24) == 144)
         // A 32-bit integer file on a 16-bit DAC: cut to 16.
         var narrow = now
         narrow.signal.sourceKeptBits = 16

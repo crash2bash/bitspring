@@ -18,10 +18,10 @@
     <!--
       The app's version, the one place it is set: the assemblies, the exe's manifest, the
       core's start (crash reports, the updater's comparisons), Settings → About, the installer
-      and the MSIX (as 0.28.0.0) all take it from here. It matches the other apps'
+      and the MSIX (as 0.28.1.0) all take it from here. It matches the other apps'
       (apps/android/version.properties, the Tauri app's tauri.conf.json).
     -->
-    <BitSpringVersion>0.28.0</BitSpringVersion>
+    <BitSpringVersion>0.28.1</BitSpringVersion>
     <!--
       Which build this is (pass -p:BitSpringChannel=... or build.ps1 -Channel):
         Dev     - the default for every local build: folders of its own (app.bitspring.dev),
