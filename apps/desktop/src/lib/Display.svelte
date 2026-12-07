@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, signalNow, systemVolumeAtUnity, transportLabel, truncation, type Level, type NowPlaying, type Status } from "./api";
+  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, isIOS, khz, layoutName, osMixer, signalNow, systemVolumeAtUnity, transportLabel, truncation, type Level, type NowPlaying, type Status } from "./api";
   import { list, num, sentences, t } from "./i18n.svelte";
   import { sheetCovers } from "./sheet";
   import Scrub from "./Scrub.svelte";
@@ -295,8 +295,8 @@
     <div class="digits" class:dim={!signal}>
       <!-- The figures are what the DAC gets, the line under them the file: said, as the two
            differ (a 24-bit file in a DAC's 32-bit words reads "32 bit"); not over Bluetooth or
-           AirPlay, where only the stream handed to the system is known. -->
-      {#if signal && signal.transport !== "Bluetooth" && signal.transport !== "AirPlay"}<p class="at-dac">{t("signal.atDac")}</p>{/if}
+           AirPlay, nor on iOS, where only the stream handed to the system is known. -->
+      {#if signal && !isIOS && signal.transport !== "Bluetooth" && signal.transport !== "AirPlay"}<p class="at-dac">{t("signal.atDac")}</p>{/if}
       {#if dsdShown}
         <span class="value num">{dsdShown}</span><span class="unit">DoP</span>
       {:else}

@@ -172,6 +172,17 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
     /// "Truncated to 24" goes by what the core says the samples carry, not the stored width: a
     /// 32-bit float file, or 24 bits padded out to 32, loses nothing. A padded file's status can
     /// settle a moment after the start.
+    /// "To the DAC" over the big numbers only where they are the DAC's own format: a Mac's
+    /// device, not an iPhone's (iOS tells only the stream handed to it), nor Bluetooth.
+    @Test func theDacCaptionOnlyWhereTheDacsFormatIsKnown() async throws {
+        let (loaded, status) = try await sceneState(.bitPerfect)
+        var now = try #require(loaded)
+        #expect(Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .mac).atDac)
+        #expect(!Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .iPhone).atDac)
+        now.signal.transport = "Bluetooth"
+        #expect(!Readout(now: now, status: status, deviceName: "AirPods", strings: english, platform: .mac).atDac)
+    }
+
     /// A DTS-CD reads as what the core says it is, not as the FLAC it hides in; a codec with no
     /// bit depth (DTS, MP3) shows none rather than "?".
     @Test func aDtsCdIsNamedAndShowsNoBitDepth() async throws {
