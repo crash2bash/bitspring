@@ -53,7 +53,7 @@ public sealed record Readout
     public string Verdict { get; private init; } = "";
     /// <summary>"FLAC 192/24 → 192/32": the one-line form.</summary>
     public string? Rates { get; private init; }
-    /// <summary>The big numbers are the DAC's own format, so they can be captioned as such: not over Bluetooth or AirPlay, where only the stream handed to the system is known.</summary>
+    /// <summary>The big numbers are the DAC's own format, so they can be captioned as such: in exclusive mode only (shared, they are the Windows mixer's format), and not over Bluetooth or AirPlay, nor to a virtual or aggregate device.</summary>
     public bool AtDac { get; private init; }
 
     /// <summary>
@@ -261,7 +261,9 @@ public sealed record Readout
             Rate = dsdShown is null ? s.Khz(signal.DeviceRate) : null,
             Bits = dsdShown is null ? signal.DacBits?.ToString(CultureInfo.InvariantCulture) : null,
             Rates = string.Join(" ", new[] { format, same ? to : $"{from} → {to}" }.Where(p => p is not null)),
-            AtDac = signal.Transport is not ("Bluetooth" or "AirPlay"),
+            // Only in exclusive mode: shared, the format is the Windows mixer's (32-bit float),
+            // not what the DAC runs at.
+            AtDac = signal.Exclusive && signal.Transport is not ("Bluetooth" or "AirPlay" or "Virtual" or "Aggregate"),
         };
 
         static string BitsOf(int? bits) => bits?.ToString(CultureInfo.InvariantCulture) ?? "?";
@@ -285,8 +287,20 @@ public sealed record Readout
         int to = signal?.SourceKeptBits ?? 24;
         string toText = to.ToString(CultureInfo.InvariantCulture);
         return signal?.SourceFloat == true
-            ? s.T("step.roundFloat", ("bits", bits), ("to", toText), ("db", Math.Floor(6.0206 * to).ToString(CultureInfo.InvariantCulture)))
+            ? s.T("step.roundFloat", ("bits", bits), ("to", toText), ("db", RoundingFloorDb(signal.SourceBits, to).ToString(CultureInfo.InvariantCulture)))
             : s.T("step.truncate", ("bits", bits), ("to", toText));
+    }
+
+    /// <summary>
+    /// How far below full scale a float source's rounding to <paramref name="to"/> bits lies, floored
+    /// so the claim holds: at most half the last bit, 2^-to (−6.02 dB a bit; 32 bits: −192.66 dB).
+    /// A 64-bit float is rounded twice, to the engine's f32 samples (2^-25 at most below 1) and then
+    /// to <paramref name="to"/> bits: 24 bits are then −140.97 dB, not −144.49.
+    /// </summary>
+    internal static int RoundingFloorDb(int? sourceBits, int to)
+    {
+        double error = Math.Pow(2, -to) + ((sourceBits ?? 32) > 32 ? Math.Pow(2, -25) : 0);
+        return (int)Math.Floor(-20 * Math.Log10(error));
     }
 }
 

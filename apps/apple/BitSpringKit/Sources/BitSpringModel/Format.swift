@@ -92,8 +92,7 @@ extension Strings {
         let bits = String(signal?.sourceBits ?? 32)
         let to = signal?.sourceKeptBits ?? 24
         if signal?.sourceFloat == true {
-            // At most half the last bit: −6.02 dB a bit, floored so the claim holds (32: −192.66 dB).
-            return t("step.roundFloat", ["bits": bits, "to": String(to), "db": String(Int((6.0206 * Double(to)).rounded(.down)))])
+            return t("step.roundFloat", ["bits": bits, "to": String(to), "db": String(Format.roundingFloorDb(sourceBits: signal?.sourceBits, to: to))])
         }
         return t("step.truncate", ["bits": bits, "to": String(to)])
     }
@@ -150,6 +149,15 @@ public enum Format {
         guard let dot = file.lastIndex(of: "."), !file[dot...].contains("/") else { return nil }
         let ext = file[file.index(after: dot)...].uppercased()
         return ext.isEmpty ? nil : ext
+    }
+
+    /// How far below full scale a float source's rounding to `to` bits lies, floored so the claim
+    /// holds: at most half the last bit, 2^-to (−6.02 dB a bit; 32 bits: −192.66 dB). A 64-bit
+    /// float is rounded twice, to our f32 samples (half their last bit at most, 2^-25 below 1)
+    /// and then to `to` bits: 24 bits are then −140.97 dB, not −144.49.
+    public static func roundingFloorDb(sourceBits: Int?, to: Int) -> Int {
+        let error = pow(2.0, -Double(to)) + ((sourceBits ?? 32) > 32 ? pow(2.0, -25.0) : 0)
+        return Int((-20 * log10(error)).rounded(.down))
     }
 
     /// "DSD64", "DSD256" from a 1-bit rate (Hz).

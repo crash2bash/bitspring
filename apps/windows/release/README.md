@@ -16,8 +16,8 @@ The build decides which app it is: `BitSpringChannel` in `../Directory.Build.pro
 | `Website` | `dev.local.hifi`, the Tauri app's | its own updater (`crates/updater`) | yes | `build-installer.ps1` |
 | `Store` | `app.bitspring.player`, in the package (LocalCache) | the Store | no Qobuz/TIDAL, no Streaming section | `pack-msix.ps1` |
 
-The version is `BitSpringVersion` in the same file (0.28.0), one place for the exe, the
-installer, the package (0.28.0.0) and Settings → About.
+The version is `BitSpringVersion` in the same file (0.28.1), one place for the exe, the
+installer, the package (0.28.1.0) and Settings → About.
 
 ## The chain an installed copy follows
 
