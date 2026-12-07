@@ -1,4 +1,4 @@
-//! Make a DST-compressed DSDIFF test file from a plain DSD64 one, all channels kept:
+//! Make a DST-compressed DSDIFF test file from a plain DSD64 (to DSD512) one, all channels kept:
 //! `cargo run --release -p hifi-engine --example dsd_to_dst_dff -- <in.dsf|in.dff> <out.dff> [order=32]`.
 //!
 //! Every frame is coded with one fitted prediction filter of `order` taps per channel (more
@@ -18,9 +18,9 @@ use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use hifi_engine::dsd::{DSD64, DstDffWriter, dff_ids, dff_names, probe, read_runs};
-
-const FL: usize = 4704;
+use hifi_engine::dsd::{DstDffWriter, dff_ids, dff_names, probe, read_runs};
+// The decoder `dst_enc` checks its frames with.
+use hifi_engine::dst_dec;
 
 /// FNV-1a over a channel's bytes, to compare input and output without keeping either.
 fn fnv(h: &mut u64, bytes: &[u8]) {
@@ -87,7 +87,8 @@ fn temp_beside(output: &Path) -> anyhow::Result<(PathBuf, File)> {
 /// Code `input` into `output` (open as `file`) and read it back.
 fn convert(input: &Path, output: &Path, file: File, order: usize) -> anyhow::Result<()> {
     let h = probe(input)?;
-    anyhow::ensure!(h.rate == DSD64, "DST is defined for DSD64 only, this is {}", hifi_engine::dsd::dsd_name(h.rate));
+    let fl = hifi_engine::dsdiff_dst::frame_bytes(h.rate)
+        .ok_or_else(|| anyhow::anyhow!("DST frames exist for DSD64 to DSD512, this is {}", hifi_engine::dsd::dsd_name(h.rate)))? as usize;
     anyhow::ensure!((1..=6).contains(&h.channels), "DST codes 1 to 6 channels, this has {}", h.channels);
     let ch = h.channels;
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -101,7 +102,7 @@ fn convert(input: &Path, output: &Path, file: File, order: usize) -> anyhow::Res
         Some(s) => eprintln!("speakers {:?} can't be named with DSDIFF channel IDs: written as {} (positions lost)", s, ids.join(" ")),
         None => eprintln!("the source doesn't name its speakers: channel IDs {}", ids.join(" ")),
     }
-    let mut w = DstDffWriter::from_file(file, DSD64, ch, h.speakers.as_deref())?;
+    let mut w = DstDffWriter::from_file(file, h.rate, ch, h.speakers.as_deref())?;
     let mut pending: Vec<Vec<u8>> = vec![Vec::new(); ch];
     let mut hashes = vec![0xcbf2_9ce4_8422_2325u64; ch];
     let mut total = 0u64; // bytes per channel read
@@ -109,14 +110,14 @@ fn convert(input: &Path, output: &Path, file: File, order: usize) -> anyhow::Res
     let mut failure = None;
     let mut flush = |pending: &mut Vec<Vec<u8>>, last: bool| -> std::io::Result<()> {
         if last && !pending[0].is_empty() {
-            let whole = pending[0].len().div_ceil(FL) * FL;
+            let whole = pending[0].len().div_ceil(fl) * fl;
             pending.iter_mut().for_each(|p| p.resize(whole, 0x69));
         }
-        let n = pending[0].len() / FL;
+        let n = pending[0].len() / fl;
         if n == 0 {
             return Ok(());
         }
-        let signals: Vec<Vec<Vec<u8>>> = (0..n).map(|k| pending.iter().map(|p| p[k * FL..(k + 1) * FL].to_vec()).collect()).collect();
+        let signals: Vec<Vec<Vec<u8>>> = (0..n).map(|k| pending.iter().map(|p| p[k * fl..(k + 1) * fl].to_vec()).collect()).collect();
         let mut out: Vec<Vec<u8>> = vec![Vec::new(); n];
         std::thread::scope(|s| {
             for (sig, o) in signals.chunks(n.div_ceil(threads)).zip(out.chunks_mut(n.div_ceil(threads))) {
@@ -134,7 +135,7 @@ fn convert(input: &Path, output: &Path, file: File, order: usize) -> anyhow::Res
             plain += usize::from(f[0] & 0x80 == 0);
         }
         pending.iter_mut().for_each(|p| {
-            p.drain(..n * FL);
+            p.drain(..n * fl);
         });
         Ok(())
     };
@@ -144,12 +145,12 @@ fn convert(input: &Path, output: &Path, file: File, order: usize) -> anyhow::Res
             p.extend_from_slice(r);
             fnv(hash, r);
         }
-        if pending[0].len() >= batch * FL {
+        if pending[0].len() >= batch * fl {
             if let Err(e) = flush(&mut pending, false) {
                 failure = Some(e);
                 return false;
             }
-            eprint!("\r{} frames", total / FL as u64);
+            eprint!("\r{} frames", total / fl as u64);
         }
         true
     })?;
@@ -159,7 +160,7 @@ fn convert(input: &Path, output: &Path, file: File, order: usize) -> anyhow::Res
     flush(&mut pending, true)?;
     w.finish(true)?;
     let took = started.elapsed().as_secs_f64();
-    let raw = frames * ch * FL;
+    let raw = frames * ch * fl;
     eprintln!(
         "\r{frames} frames ({plain} stored plain), {:.1} MB → {:.1} MB ({:.0} %), {took:.1} s",
         raw as f64 / 1e6,

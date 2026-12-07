@@ -2,9 +2,11 @@
 // Copyright (c) 2026 The scarletbook-rs authors; used here under the MIT License, whose text
 // is in the repository's NOTICE file.
 
-// Copied unchanged from scarletbook 0.5.9, tests/common/dst_enc.rs (MIT OR Apache-2.0), down
-// to `stress_set`; the BitSpring part (`encode_frame`) is at the end. The engine's DST DSDIFF
-// tests include it as a module, the `dsd_to_dst_dff` example with `#[path]`.
+// Copied from scarletbook 0.5.9, tests/common/dst_enc.rs (MIT OR Apache-2.0), down to
+// `stress_set`, changed only to take the frame length from the signal (upstream's is fixed at
+// DSD64's 4704 bytes per channel), so that it codes DSD128 and DSD256 too; the BitSpring part
+// (`encode_frame`) is at the end. The engine's DST DSDIFF tests include it as a module, the
+// `dsd_to_dst_dff` example with `#[path]`; both have the forked decoder as `dst_dec`.
 
 //! A DST encoder written from annex 5.A of specification 5, and a generator of realistic
 //! coded frames for benchmarks.
@@ -22,7 +24,7 @@
 
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use scarletbook::dst::{FL, NB};
+use super::dst_dec::{DstDecoder, FL64};
 
 /// Bits of the frame, one byte per bit.
 #[derive(Default)]
@@ -151,10 +153,10 @@ impl Segmentation {
         Segmentation { resolution: 1, lengths: vec![Vec::new(); nch] }
     }
 
-    /// `parts` equal segments for every channel (`parts` divides 4704).
-    pub fn equal(nch: usize, parts: u32) -> Self {
-        assert_eq!(FL as u32 % parts, 0);
-        Segmentation { resolution: FL as u32 / parts, lengths: vec![vec![1; parts as usize - 1]; nch] }
+    /// `parts` equal segments for every channel of `fl` bytes (`parts` divides `fl`).
+    pub fn equal(nch: usize, parts: u32, fl: usize) -> Self {
+        assert_eq!(fl as u32 % parts, 0);
+        Segmentation { resolution: fl as u32 / parts, lengths: vec![vec![1; parts as usize - 1]; nch] }
     }
 
     /// Number of segments of channel `c`.
@@ -162,17 +164,17 @@ impl Segmentation {
         self.lengths[c].len() + 1
     }
 
-    /// The first bit of each segment of channel `c`, then `NB`.
-    pub fn bounds(&self, c: usize) -> Vec<usize> {
+    /// The first bit of each segment of channel `c`, then `nb`, the frame's bits per channel.
+    pub fn bounds(&self, c: usize, nb: usize) -> Vec<usize> {
         let mut b = vec![0];
         for &l in &self.lengths[c] {
             b.push(b.last().unwrap() + 8 * (self.resolution * l) as usize);
         }
-        b.push(NB);
+        b.push(nb);
         b
     }
 
-    fn write(&self, w: &mut BitWriter, kind: SegKind) {
+    fn write(&self, w: &mut BitWriter, kind: SegKind, fl: usize) {
         let shared = self.lengths.iter().all(|l| l == &self.lengths[0]);
         w.put(u32::from(shared), 1);
         let (max_shared, max_per_channel) = kind.max_lengths();
@@ -183,12 +185,12 @@ impl Segmentation {
         let mut r_sent = false;
         for lengths in &self.lengths[..channels] {
             assert!(lengths.len() <= limit, "too many explicit lengths");
-            let mut rem = FL as u32 - lmin;
+            let mut rem = fl as u32 - lmin;
             for &l in lengths {
                 assert!(r * l >= lmin && r * l <= rem, "segment length out of range");
                 w.put(0, 1);
                 if !r_sent {
-                    w.put(r, bitlen(FL as u32 - lmin));
+                    w.put(r, bitlen(fl as u32 - lmin));
                     r_sent = true;
                 }
                 w.put(l, bitlen(rem / r));
@@ -375,10 +377,10 @@ impl FrameSpec {
         self.ptable_map.as_deref().unwrap_or(&self.filter_map)
     }
 
-    /// Per bit of channel `c`, the table number of `seg`/`map`.
-    fn per_bit(seg: &Segmentation, map: &[Vec<usize>], c: usize) -> Vec<u8> {
-        let b = seg.bounds(c);
-        let mut out = vec![0u8; NB];
+    /// Per bit of channel `c` (of `nb` bits), the table number of `seg`/`map`.
+    fn per_bit(seg: &Segmentation, map: &[Vec<usize>], c: usize, nb: usize) -> Vec<u8> {
+        let b = seg.bounds(c, nb);
+        let mut out = vec![0u8; nb];
         for j in 0..seg.count(c) {
             out[b[j]..b[j + 1]].fill(map[c][j] as u8);
         }
@@ -386,15 +388,17 @@ impl FrameSpec {
     }
 }
 
-/// Encodes per-channel DSD (each `FL` bytes) as a coded frame (annex 5.A).
+/// Encodes per-channel DSD (each `FL` bytes, the frame length) as a coded frame (annex 5.A).
 pub fn encode(signal: &[Vec<u8>], spec: &FrameSpec) -> Vec<u8> {
     let nch = signal.len();
+    let fl = signal[0].len();
+    let nb = 8 * fl;
     let mut w = BitWriter::default();
     w.put(1, 1); // DST_coded
     w.put(u32::from(spec.ptable_seg.is_none()), 1);
-    spec.filter_seg.write(&mut w, SegKind::Filter);
+    spec.filter_seg.write(&mut w, SegKind::Filter, fl);
     if let Some(p) = &spec.ptable_seg {
-        p.write(&mut w, SegKind::Ptable);
+        p.write(&mut w, SegKind::Ptable, fl);
     }
     w.put(u32::from(spec.ptable_map.is_none()), 1);
     let nf = write_mapping(&mut w, &spec.filter_map);
@@ -423,9 +427,9 @@ pub fn encode(signal: &[Vec<u8>], spec: &FrameSpec) -> Vec<u8> {
     }
 
     let fmap: Vec<Vec<u8>> =
-        (0..nch).map(|c| FrameSpec::per_bit(&spec.filter_seg, &spec.filter_map, c)).collect();
+        (0..nch).map(|c| FrameSpec::per_bit(&spec.filter_seg, &spec.filter_map, c, nb)).collect();
     let pmap: Vec<Vec<u8>> =
-        (0..nch).map(|c| FrameSpec::per_bit(spec.ptable_seg(), spec.ptable_map(), c)).collect();
+        (0..nch).map(|c| FrameSpec::per_bit(spec.ptable_seg(), spec.ptable_map(), c, nb)).collect();
     let nh: Vec<usize> = (0..nch)
         .map(|c| if spec.half[c] { spec.filters[usize::from(fmap[c][0])].len() } else { 0 })
         .collect();
@@ -434,7 +438,7 @@ pub fn encode(signal: &[Vec<u8>], spec: &FrameSpec) -> Vec<u8> {
     let px = u32::from(((spec.filters[0][0] & 0x7F) as u8).reverse_bits() >> 1) + 1;
     enc.encode(0, px);
     let mut history = vec![INITIAL_HISTORY; nch];
-    for n in 0..NB {
+    for n in 0..nb {
         for c in 0..nch {
             let h = history[c];
             let s = predict(h, &spec.filters[usize::from(fmap[c][n])]);
@@ -477,7 +481,7 @@ pub fn encode_simple(signal: &[Vec<u8>], coefs: &[i32], ptable: &[u32], half: &[
 /// Per-channel DSD in the interleaved layout of 5.5.9.
 pub fn interleave(signal: &[Vec<u8>]) -> Vec<u8> {
     let nch = signal.len();
-    (0..FL * nch).map(|i| signal[i % nch][i / nch]).collect()
+    (0..signal[0].len() * nch).map(|i| signal[i % nch][i / nch]).collect()
 }
 
 /// A xorshift64 generator.
@@ -502,26 +506,27 @@ impl Rng {
     }
 }
 
-/// The 1-bit sample rate, 64 x 44 100 Hz.
-const FS: f64 = 2_822_400.0;
 
 /// `frames` consecutive frames of `nch` channels of 1-bit audio: per channel, two or three
 /// sines and low-passed noise, through a third-order error-feedback sigma-delta modulator
 /// with noise transfer function (1 - z^-1)^3 / (1 - 0.75 z^-1)^3 (its gain at most 1.5).
-/// Returns `[frame][channel]` of `FL` bytes each.
-pub fn sdm_frames(seed: u64, nch: usize, frames: usize) -> Vec<Vec<Vec<u8>>> {
+/// Returns `[frame][channel]` of `fl` bytes each (1/75 s: 4704 bytes at DSD64).
+pub fn sdm_frames(seed: u64, nch: usize, frames: usize, fl: usize) -> Vec<Vec<Vec<u8>>> {
     let mut rng = Rng::new(seed);
-    let mut out = vec![vec![vec![0u8; FL]; nch]; frames];
+    let mut out = vec![vec![vec![0u8; fl]; nch]; frames];
+    // The 1-bit sample rate: 64 x 44 100 Hz for DSD64.
+    let fs = 600.0 * fl as f64;
+    let nb = 8 * fl;
     for c in 0..nch {
         let tones: Vec<(f64, f64, f64)> = (0..2 + rng.next_u64() % 2)
             .map(|_| {
                 let f = 60.0 * (2.0f64).powf(rng.unit() * 7.0); // 60 Hz to 7.7 kHz
-                (2.0 * std::f64::consts::PI * f / FS, 0.08 + 0.12 * rng.unit(), rng.unit() * 6.3)
+                (2.0 * std::f64::consts::PI * f / fs, 0.08 + 0.12 * rng.unit(), rng.unit() * 6.3)
             })
             .collect();
         // One-pole low-pass of white noise, cut-off 2 to 12 kHz.
         let fc = 2000.0 + 10_000.0 * rng.unit();
-        let lp = (-2.0 * std::f64::consts::PI * fc / FS).exp();
+        let lp = (-2.0 * std::f64::consts::PI * fc / fs).exp();
         let noise_gain = 0.05 * (1.0 - lp) / (1.0 - lp * lp).sqrt() * 8.0;
         let mut noise = 0.0f64;
         // Error-feedback state: past errors e and past shaped errors g.
@@ -530,8 +535,8 @@ pub fn sdm_frames(seed: u64, nch: usize, frames: usize) -> Vec<Vec<Vec<u8>>> {
         let (mut e1, mut e2, mut e3, mut g1, mut g2, mut g3) = (0.0f64, 0.0, 0.0, 0.0, 0.0, 0.0);
         for (k, frame) in out.iter_mut().enumerate() {
             let bytes = &mut frame[c];
-            for n in 0..NB {
-                let t = (k * NB + n) as f64;
+            for n in 0..nb {
+                let t = (k * nb + n) as f64;
                 noise = lp * noise + (1.0 - lp) * (rng.unit() * 2.0 - 1.0);
                 let x: f64 =
                     tones.iter().map(|&(w, a, ph)| a * (w * t + ph).sin()).sum::<f64>() + noise_gain * noise;
@@ -645,11 +650,12 @@ fn per_channel_map(seg: &Segmentation, per: usize) -> Vec<Vec<usize>> {
 /// Fits filters and ptables to `signal` for the layout `d`.
 pub fn design(signal: &[Vec<u8>], d: &Design) -> FrameSpec {
     let nch = signal.len();
+    let nb = 8 * signal[0].len();
     let nf = d.orders.len();
     let filter_map = per_channel_map(&d.filter_seg, nf);
     let mut filters = Vec::new();
     for (c, sig) in signal.iter().enumerate() {
-        let b = d.filter_seg.bounds(c);
+        let b = d.filter_seg.bounds(c, nb);
         for (k, &order) in d.orders.iter().enumerate() {
             let ranges: Vec<(usize, usize)> =
                 (0..d.filter_seg.count(c)).filter(|j| j % nf == k).map(|j| (b[j], b[j + 1])).collect();
@@ -677,11 +683,11 @@ pub fn design(signal: &[Vec<u8>], d: &Design) -> FrameSpec {
     let mut tot = vec![[0u32; 64]; np];
     let mut mis = vec![[0u32; 64]; np];
     for (c, sig) in signal.iter().enumerate() {
-        let fm = FrameSpec::per_bit(&spec.filter_seg, &spec.filter_map, c);
-        let pm = FrameSpec::per_bit(spec.ptable_seg(), spec.ptable_map(), c);
+        let fm = FrameSpec::per_bit(&spec.filter_seg, &spec.filter_map, c, nb);
+        let pm = FrameSpec::per_bit(spec.ptable_seg(), spec.ptable_map(), c, nb);
         let nh = if spec.half[c] { spec.filters[usize::from(fm[0])].len() } else { 0 };
         let mut h = INITIAL_HISTORY;
-        for n in 0..NB {
+        for n in 0..nb {
             let s = predict(h, &spec.filters[usize::from(fm[n])]);
             let y = bit(sig, n);
             if n >= nh {
@@ -743,12 +749,12 @@ fn one_filter(nch: usize, order: usize) -> Design {
     }
 }
 
-/// The layouts of the stress set, for `nch` channels.
-pub fn stress_layouts(nch: usize) -> Vec<(&'static str, Design)> {
+/// The layouts of the stress set, for `nch` channels of `fl` bytes.
+pub fn stress_layouts(nch: usize, fl: usize) -> Vec<(&'static str, Design)> {
     // Segmented: per-channel filter segmentations (two filters per channel, of order 128
     // and 32, alternating over 3 or 4 segments) and a separate shared ptable segmentation
     // of 8 segments with two ptables per channel; filters and ptables Rice coded.
-    let r = FL as u32 / 8;
+    let r = fl as u32 / 8;
     let filter_seg = Segmentation {
         resolution: r,
         lengths: (0..nch).map(|c| if c % 2 == 0 { vec![2, 2, 2] } else { vec![3, 2] }).collect(),
@@ -762,7 +768,7 @@ pub fn stress_layouts(nch: usize) -> Vec<(&'static str, Design)> {
                 orders: vec![128, 32],
                 filter_seg,
                 ptables: 2,
-                ptable_seg: Some(Segmentation::equal(nch, 8)),
+                ptable_seg: Some(Segmentation::equal(nch, 8, fl)),
                 half: false,
                 coded_tables: true,
             },
@@ -770,9 +776,9 @@ pub fn stress_layouts(nch: usize) -> Vec<(&'static str, Design)> {
     ]
 }
 
-/// The seeded signal of `nch` channels, `frames` frames long.
-fn stress_signal(nch: usize, frames: usize) -> Vec<Vec<Vec<u8>>> {
-    sdm_frames(0x5CA4_1E7B ^ nch as u64, nch, frames)
+/// The seeded signal of `nch` channels, `frames` frames of `fl` bytes long.
+fn stress_signal(nch: usize, frames: usize, fl: usize) -> Vec<Vec<Vec<u8>>> {
+    sdm_frames(0x5CA4_1E7B ^ nch as u64, nch, frames, fl)
 }
 
 /// `signal`'s frames in the layout `d`.
@@ -781,45 +787,46 @@ fn stress_frames(signal: &[Vec<Vec<u8>>], layout: &'static str, d: &Design) -> V
         .iter()
         .map(|s| {
             let frame = encode(s, &design(s, d));
-            assert!(frame.len() < FL * s.len(), "stress frame does not compress");
+            assert!(frame.len() < s[0].len() * s.len(), "stress frame does not compress");
             StressFrame { channels: s.len() as u8, layout, frame, audio: interleave(s) }
         })
         .collect()
 }
 
 /// `frames` consecutive frames of one seeded signal of `nch` channels in each layout of
-/// [`stress_layouts`]. Identical on every run.
-pub fn stress_channels(nch: usize, frames: usize) -> Vec<StressFrame> {
-    let signal = stress_signal(nch, frames);
-    stress_layouts(nch).iter().flat_map(|(layout, d)| stress_frames(&signal, layout, d)).collect()
+/// [`stress_layouts`], frames of `fl` bytes per channel. Identical on every run.
+pub fn stress_channels(nch: usize, frames: usize, fl: usize) -> Vec<StressFrame> {
+    let signal = stress_signal(nch, frames, fl);
+    stress_layouts(nch, fl).iter().flat_map(|(layout, d)| stress_frames(&signal, layout, d)).collect()
 }
 
 /// The same signal with one filter of order `order` per channel, which reaches one branch
 /// of the decoder's dispatch on history bytes (4, 8 or 16). Identical on every run.
-pub fn stress_order(nch: usize, frames: usize, order: usize) -> Vec<StressFrame> {
-    stress_frames(&stress_signal(nch, frames), "order", &one_filter(nch, order))
+pub fn stress_order(nch: usize, frames: usize, order: usize, fl: usize) -> Vec<StressFrame> {
+    stress_frames(&stress_signal(nch, frames, fl), "order", &one_filter(nch, order))
 }
 
-/// The stress set: [`stress_channels`] for 2 and 6 channels.
+/// The stress set: [`stress_channels`] for 2 and 6 channels, at DSD64.
 pub fn stress_set(frames: usize) -> Vec<StressFrame> {
-    [2usize, 6].into_iter().flat_map(|nch| stress_channels(nch, frames)).collect()
+    [2usize, 6].into_iter().flat_map(|nch| stress_channels(nch, frames, FL64)).collect()
 }
 
 // ---------------------------------------------------------------------------------------------
 // BitSpring
 // ---------------------------------------------------------------------------------------------
 
-/// One frame of per-channel DSD (`FL` bytes each) as the payload of a DSDIFF `DSTF` chunk:
-/// coded, with one fitted filter of `order` taps per channel, when that is smaller and decodes
-/// back to the very same bits (checked with scarletbook's decoder); else stored plain (a 0x00
-/// byte, then the channels interleaved), which every DST decoder passes through.
+/// One frame of per-channel DSD (`FL` bytes each, 4704 at DSD64) as the payload of a DSDIFF
+/// `DSTF` chunk: coded, with one fitted filter of `order` taps per channel, when that is
+/// smaller and decodes back to the very same bits (checked with the engine's decoder, forked
+/// from scarletbook's); else stored plain (a 0x00 byte, then the channels interleaved), which
+/// every DST decoder passes through.
 pub fn encode_frame(signal: &[Vec<u8>], order: usize) -> Vec<u8> {
     let mut plain = vec![0u8];
     plain.extend(interleave(signal));
     let coded = encode(signal, &design(signal, &one_filter(signal.len(), order)));
     if coded.len() < plain.len() {
         let mut out = vec![0u8; plain.len() - 1];
-        if scarletbook::DstDecoder::new().decode(&coded, signal.len() as u8, &mut out).is_ok() && out[..] == plain[1..] {
+        if DstDecoder::new(signal[0].len()).decode(&coded, signal.len() as u8, &mut out).is_ok() && out[..] == plain[1..] {
             return coded;
         }
     }

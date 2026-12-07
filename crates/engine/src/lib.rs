@@ -8,6 +8,7 @@ pub mod cue;
 pub mod decode;
 pub mod dsd;
 pub mod dsdiff_dst;
+pub mod dst_dec;
 #[cfg(test)]
 mod dst_enc;
 pub mod dsp;

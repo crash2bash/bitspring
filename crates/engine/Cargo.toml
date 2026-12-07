@@ -23,6 +23,8 @@ ape-decoder = "0.3"
 wavicle = { version = "0.1", default-features = false, features = ["decode"] }
 oxideav-tta = { version = "0.0.4", default-features = false }
 scarletbook = { version = "0.5", default-features = false }
+# The DST decoder forked from scarletbook (dst_dec.rs) derives its error with it, as upstream.
+thiserror = "2"
 # Google Cast talks TLS (ring: the provider the app's other TLS already uses).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 symphonia = { version = "0.6.1", features = ["all"] }
