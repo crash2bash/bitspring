@@ -1616,53 +1616,62 @@ mod tests {
     /// damaged ones, one frame at a time and in lockstep.
     #[test]
     fn decodes_as_scarletbook_at_dsd64() {
-        for nch in 1..=MAX_CHANNELS {
-            let mut frames: Vec<dst_enc::StressFrame> = dst_enc::stress_channels(nch, 2, FL64);
-            frames.extend(dst_enc::stress_order(nch, 1, 20, FL64));
-            // Damaged copies: garbled code, a cut-off header, a forged resolution.
-            let damaged: Vec<Vec<u8>> = frames
-                .iter()
-                .flat_map(|f| {
-                    let mut garbled = f.frame.clone();
-                    garbled[f.frame.len() / 2..].iter_mut().step_by(5).for_each(|b| *b ^= 0x5A);
-                    let mut header = f.frame.clone();
-                    header[1] ^= 0x7F;
-                    [garbled, header, f.frame[..12].to_vec()]
-                })
-                .collect();
-            let coded: Vec<&[u8]> = frames.iter().map(|f| f.frame.as_slice()).chain(damaged.iter().map(|f| f.as_slice())).collect();
-            let mut theirs = scarletbook::DstDecoder::new();
-            let mut want = Vec::new();
-            for f in &coded {
-                let mut out = vec![0u8; nch * FL64];
-                let r = theirs.decode(f, nch as u8, &mut out).map_err(|e| e.rule());
-                want.push((r, r.is_ok().then_some(out)));
-            }
-            for (f, (r, out)) in frames.iter().zip(&want) {
-                assert_eq!((r, out.as_ref()), (&Ok(()), Some(&f.audio)), "{nch} ch {}: scarletbook", f.layout);
-            }
-            assert!(want[frames.len()..].iter().any(|(r, _)| r.is_err()), "{nch} ch: no damaged frame fails");
-            for mut dec in decoders(FL64) {
-                for (f, w) in coded.iter().zip(&want) {
-                    let mut out = vec![0u8; nch * FL64];
-                    let r = dec.decode(f, nch as u8, &mut out).map_err(|e| e.rule());
-                    assert_eq!(&(r, r.is_ok().then_some(out)), w, "{nch} ch, {:?}", dec.isa);
-                }
-                // In lockstep, groups of up to 4 with good and bad frames mixed.
-                for k in 2..=MAX_LANES {
-                    for group in coded.chunks(k) {
-                        let mut outs = vec![vec![0u8; nch * FL64]; group.len()];
-                        let mut o: Vec<&mut [u8]> = outs.iter_mut().map(|v| v.as_mut_slice()).collect();
-                        let rs = dec.decode_many(group, nch as u8, &mut o);
-                        let at = coded.iter().position(|c| std::ptr::eq(*c, group[0])).unwrap();
-                        for (i, (r, out)) in rs.into_iter().zip(outs).enumerate() {
-                            let r = r.map_err(|e| e.rule());
-                            assert_eq!(&(r, r.is_ok().then_some(out)), &want[at + i], "{nch} ch, {k} in lockstep");
+        // On a 16 MiB stack, as upstream runs its decoder tests: the scarletbook dependency is
+        // built unoptimised in a test build, and its inlined loops can outgrow the 2 MiB default.
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(|| {
+                for nch in 1..=MAX_CHANNELS {
+                    let mut frames: Vec<dst_enc::StressFrame> = dst_enc::stress_channels(nch, 2, FL64);
+                    frames.extend(dst_enc::stress_order(nch, 1, 20, FL64));
+                    // Damaged copies: garbled code, a cut-off header, a forged resolution.
+                    let damaged: Vec<Vec<u8>> = frames
+                        .iter()
+                        .flat_map(|f| {
+                            let mut garbled = f.frame.clone();
+                            garbled[f.frame.len() / 2..].iter_mut().step_by(5).for_each(|b| *b ^= 0x5A);
+                            let mut header = f.frame.clone();
+                            header[1] ^= 0x7F;
+                            [garbled, header, f.frame[..12].to_vec()]
+                        })
+                        .collect();
+                    let coded: Vec<&[u8]> = frames.iter().map(|f| f.frame.as_slice()).chain(damaged.iter().map(|f| f.as_slice())).collect();
+                    let mut theirs = scarletbook::DstDecoder::new();
+                    let mut want = Vec::new();
+                    for f in &coded {
+                        let mut out = vec![0u8; nch * FL64];
+                        let r = theirs.decode(f, nch as u8, &mut out).map_err(|e| e.rule());
+                        want.push((r, r.is_ok().then_some(out)));
+                    }
+                    for (f, (r, out)) in frames.iter().zip(&want) {
+                        assert_eq!((r, out.as_ref()), (&Ok(()), Some(&f.audio)), "{nch} ch {}: scarletbook", f.layout);
+                    }
+                    assert!(want[frames.len()..].iter().any(|(r, _)| r.is_err()), "{nch} ch: no damaged frame fails");
+                    for mut dec in decoders(FL64) {
+                        for (f, w) in coded.iter().zip(&want) {
+                            let mut out = vec![0u8; nch * FL64];
+                            let r = dec.decode(f, nch as u8, &mut out).map_err(|e| e.rule());
+                            assert_eq!(&(r, r.is_ok().then_some(out)), w, "{nch} ch, {:?}", dec.isa);
+                        }
+                        // In lockstep, groups of up to 4 with good and bad frames mixed.
+                        for k in 2..=MAX_LANES {
+                            for group in coded.chunks(k) {
+                                let mut outs = vec![vec![0u8; nch * FL64]; group.len()];
+                                let mut o: Vec<&mut [u8]> = outs.iter_mut().map(|v| v.as_mut_slice()).collect();
+                                let rs = dec.decode_many(group, nch as u8, &mut o);
+                                let at = coded.iter().position(|c| std::ptr::eq(*c, group[0])).unwrap();
+                                for (i, (r, out)) in rs.into_iter().zip(outs).enumerate() {
+                                    let r = r.map_err(|e| e.rule());
+                                    assert_eq!(&(r, r.is_ok().then_some(out)), &want[at + i], "{nch} ch, {k} in lockstep");
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     /// DSD128 and DSD256 frames (9408 and 18 816 bytes per channel) decode to the bits they

@@ -78,7 +78,7 @@ pub fn frame_bytes(rate: u32) -> Option<u64> {
 /// of a truncated file), of `channels` channels at `rate` Hz.
 pub(crate) fn probe(f: &File, file_len: u64, body: u64, size: u64, rate: u32, channels: usize, index: Option<(u64, u64)>) -> Result<Dst> {
     let Some(frame_bytes) = frame_bytes(rate) else {
-        bail!("DSDIFF: DST-compressed {} (DST frames exist for DSD64 to DSD512)", dsd_name(rate));
+        bail!("DSDIFF: DST-compressed {} ({rate} Hz; DST frames exist for DSD64 to DSD512 of the 44.1 kHz family)", dsd_name(rate));
     };
     if !(1..=MAX_CHANNELS).contains(&channels) {
         bail!("DSDIFF: DST with {channels} channels (DST codes 1 to {MAX_CHANNELS})");
@@ -708,7 +708,7 @@ mod tests {
         for rate in [3 * DSD64, 16 * DSD64, 64 * 48_000] {
             write(&p, rate, 2, frames, false, None);
             let e = probe_file(&p).unwrap_err().to_string();
-            assert!(e.contains("DST frames exist for DSD64 to DSD512"), "{e}");
+            assert!(e.contains("DST frames exist for DSD64 to DSD512 of the 44.1 kHz family"), "{e}");
         }
         write(&p, DSD64, 8, frames, false, None);
         let e = probe_file(&p).unwrap_err().to_string();
@@ -821,7 +821,9 @@ mod tests {
         let (mut frames, mut crcs, mut bad, mut wrong) = (0u64, 0u64, 0u64, 0u64);
         let mut decoded = false;
         // Frames kept to check seeks against: (number, interleaved bits).
-        let mut picks: Vec<(u64, Vec<u8>)> = [1, d.frames / 3, d.frames - 1].map(|k| (k, Vec::new())).to_vec();
+        let mut ks: Vec<u64> = [1, d.frames / 3, d.frames.saturating_sub(1)].into_iter().filter(|&k| k < d.frames).collect();
+        ks.dedup();
+        let mut picks: Vec<(u64, Vec<u8>)> = ks.into_iter().map(|k| (k, Vec::new())).collect();
         let mut at = d.start as usize;
         let t = std::time::Instant::now();
         while at + 12 <= d.end as usize {

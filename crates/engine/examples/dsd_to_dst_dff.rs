@@ -88,7 +88,7 @@ fn temp_beside(output: &Path) -> anyhow::Result<(PathBuf, File)> {
 fn convert(input: &Path, output: &Path, file: File, order: usize) -> anyhow::Result<()> {
     let h = probe(input)?;
     let fl = hifi_engine::dsdiff_dst::frame_bytes(h.rate)
-        .ok_or_else(|| anyhow::anyhow!("DST frames exist for DSD64 to DSD512, this is {}", hifi_engine::dsd::dsd_name(h.rate)))? as usize;
+        .ok_or_else(|| anyhow::anyhow!("DST frames exist for DSD64 to DSD512 of the 44.1 kHz family, this is {} ({} Hz)", hifi_engine::dsd::dsd_name(h.rate), h.rate))? as usize;
     anyhow::ensure!((1..=6).contains(&h.channels), "DST codes 1 to 6 channels, this has {}", h.channels);
     let ch = h.channels;
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
