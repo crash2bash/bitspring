@@ -66,7 +66,8 @@ pub fn source_file(path: &str) -> &str {
     sacd::split(cue::split(path).0).0
 }
 
-/// Open any supported file for playback: DSD files in the given mode, everything else through
+/// Open any supported file for playback: DSD files (and CUE tracks of DSD images) in the given
+/// mode, everything else through
 /// the PCM decoders. Returns as soon as the headers are read; the rest loads in the background.
 pub fn open_file(path: &Path, dsd: dsd::DsdMode) -> anyhow::Result<Arc<Track>> {
     open_file_at(path, dsd, 0.0)
@@ -79,6 +80,9 @@ pub fn open_file_at(path: &Path, dsd: dsd::DsdMode, start_secs: f64) -> anyhow::
     if let Some((file, Some(range))) = path.to_str().map(cue::split) {
         let file = Path::new(file);
         let meta = cue::track_meta(file, range).unwrap_or_default();
+        if dsd::is_dsd_path(file) {
+            return dsd::open_range_at(file, dsd, Some(range), start_secs, meta);
+        }
         if lossless::is_lossless_extra(file) {
             return lossless::open_range_at(file, Some(range), start_secs, meta);
         }

@@ -87,6 +87,22 @@ public sealed class ReadoutTests
         Assert.Equal("DSD128", En.LiveRate(now));
     }
 
+    // A track of a DSD image with a CUE sheet reads as its image file.
+    [Fact]
+    public async Task DsdImageTrackAsDoP()
+    {
+        var (bp, status) = await Scenes.StateOf(FakeScene.BitPerfect);
+        var now = bp! with
+        {
+            Path = @"D:\Music\Image.dff#cue:4537-9801",
+            Signal = bp.Signal with { DsdRate = 5_644_800, Dop = true, SourceBits = 1, DeviceRate = 176_400 },
+        };
+        var r = Readout.Of(now, status, "FiiO Q7", En);
+        Assert.Equal("DSD128", r.Dsd);
+        Assert.Equal("File: DSD128, 5.64 MHz, DFF", r.Source);
+        Assert.Equal("DFF DSD128 DoP", r.Rates);
+    }
+
     [Fact]
     public async Task ALossyFileDecodedUnchanged()
     {

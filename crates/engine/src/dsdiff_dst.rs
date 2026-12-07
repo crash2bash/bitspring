@@ -528,6 +528,22 @@ mod tests {
         }
     }
 
+    /// A DST image with a CUE sheet plays as its tracks: each from its own DST frame (a CD
+    /// frame is a DST frame), stereo and multichannel, with an index and without.
+    #[test]
+    fn a_dst_image_with_a_sheet_plays_as_its_tracks() {
+        let base = tmp("cue");
+        for (rate, ch, index) in [(DSD64, 2, false), (DSD64, 6, true), (DSD128, 2, true)] {
+            let (_, frames) = coded_at(rate, ch);
+            let dir = base.join(format!("{rate}-{ch}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let p = dir.join("Image.dff");
+            write(&p, rate, ch, frames, index, None);
+            crate::dsd::tests::plays_as_its_tracks(&p, &[0, 4, 9]);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// A seek finds its frame through the index (either reading of its offsets) or, when the
     /// index is missing or wrong, by walking the chunks.
     #[test]
