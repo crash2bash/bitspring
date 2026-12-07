@@ -53,6 +53,8 @@ public sealed record Readout
     public string Verdict { get; private init; } = "";
     /// <summary>"FLAC 192/24 → 192/32": the one-line form.</summary>
     public string? Rates { get; private init; }
+    /// <summary>The big numbers are the DAC's own format, so they can be captioned as such: not over Bluetooth or AirPlay, where only the stream handed to the system is known.</summary>
+    public bool AtDac { get; private init; }
 
     /// <summary>
     /// The readout for <paramref name="now"/> as <paramref name="status"/> has it, on the output
@@ -62,7 +64,8 @@ public sealed record Readout
     public static Readout Of(NowPlaying? now, Status status, string deviceName, Strings s, string? playerError = null)
     {
         var signal = status.HasLiveSignal ? now?.Signal : null;
-        string? format = now is null ? null : Format.FormatOf(now.Path);
+        // (A DTS-CD is what the engine says, not its FLAC or WAV.)
+        string? format = now is null ? null : signal?.SourceFormat ?? Format.FormatOf(now.Path);
         string? layout = signal is null || signal.Layout == "Stereo" ? null : s.LayoutName(signal.Layout);
 
         // The gain the track plays at. The signal path has it as it stood when the track started;
@@ -149,7 +152,7 @@ public sealed record Readout
         // The DAC gets the file's own samples: the path is bit-perfect and no software volume scales them.
         var held = now is null ? (SignalNow?)null : Signals.Now(now, status);
         bool exact = held?.BitPerfect == true && status.VolumeDb is null;
-        string? decode = held?.SourceTruncated == true ? s.T("step.truncate", ("bits", (signal?.SourceBits ?? 32).ToString(CultureInfo.InvariantCulture))) : null;
+        string? decode = held?.SourceTruncated == true ? Truncation(s, signal) : null;
         string? toDac = null;
         if (signal is not null)
         {
@@ -237,10 +240,10 @@ public sealed record Readout
         }
         else
         {
-            string bits = s.T("source.bits", ("bits", BitsOf(signal.SourceBits)));
+            string? bits = signal.SourceBits is int sb ? s.T("source.bits", ("bits", BitsOf(sb))) : null;
             source = s.T("source.file", ("details", s.List($"{s.Khz(signal.SourceRate)} {s.T("unit.khz")}", bits, format, layout)));
         }
-        string from = signal.DsdRate is int d ? Format.DsdName(d) : $"{s.Khz(signal.SourceRate)}/{BitsOf(signal.SourceBits)}";
+        string from = signal.DsdRate is int d ? Format.DsdName(d) : signal.SourceBits is null ? s.Khz(signal.SourceRate) : $"{s.Khz(signal.SourceRate)}/{BitsOf(signal.SourceBits)}";
         string to = dsdShown is not null ? $"{dsdShown} DoP" : $"{s.Khz(signal.DeviceRate)}/{BitsOf(signal.DacBits)}";
         // (A DSD file as DoP: "DSF DSD64 DoP", not "DSD64 → DSD64 DoP".)
         bool same = to == from || to == $"{from} DoP";
@@ -258,6 +261,7 @@ public sealed record Readout
             Rate = dsdShown is null ? s.Khz(signal.DeviceRate) : null,
             Bits = dsdShown is null ? signal.DacBits?.ToString(CultureInfo.InvariantCulture) : null,
             Rates = string.Join(" ", new[] { format, same ? to : $"{from} → {to}" }.Where(p => p is not null)),
+            AtDac = signal.Transport is not ("Bluetooth" or "AirPlay"),
         };
 
         static string BitsOf(int? bits) => bits?.ToString(CultureInfo.InvariantCulture) ?? "?";
@@ -270,6 +274,20 @@ public sealed record Readout
         && (Chain is null ? other.Chain is null : other.Chain is not null && Chain.SequenceEqual(other.Chain));
 
     public override int GetHashCode() => HashCode.Combine(Tone, Lamp, Place, Rate, Bits, Source, Verdict);
+
+    /// <summary>
+    /// What a cut source loses: a float one is rounded to <see cref="Signal.SourceKeptBits"/> bits
+    /// (with how far below full scale the difference lies, ~6 dB a bit), an integer one shorn down to them.
+    /// </summary>
+    internal static string Truncation(Strings s, Signal? signal)
+    {
+        string bits = (signal?.SourceBits ?? 32).ToString(CultureInfo.InvariantCulture);
+        int to = signal?.SourceKeptBits ?? 24;
+        string toText = to.ToString(CultureInfo.InvariantCulture);
+        return signal?.SourceFloat == true
+            ? s.T("step.roundFloat", ("bits", bits), ("to", toText), ("db", Math.Floor(6.0206 * to).ToString(CultureInfo.InvariantCulture)))
+            : s.T("step.truncate", ("bits", bits), ("to", toText));
+    }
 }
 
 /// <summary>The signal state of what plays, as the web page's <c>signalState</c> has it.</summary>

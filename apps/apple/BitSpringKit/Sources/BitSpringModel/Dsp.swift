@@ -135,4 +135,4 @@ public struct OutputVolume: Codable, Sendable, Hashable {
 }
 
 /// The audio files' extensions the core opens (api.ts's `AUDIO_EXTENSIONS`, lib.rs's own list).
-public let audioExtensions = ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso"]
+public let audioExtensions = ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso", "dts"]

@@ -139,6 +139,12 @@ pub struct SignalPath {
     /// See `fits_bits` and [`Track::significant_bits`]; like `bit_perfect`, it can settle
     /// after the start ([`now`](Self::now) has it as it is).
     pub source_truncated: bool,
+    /// A float source (32 or 64 bits): when cut, its samples are rounded to a grid, not
+    /// shorn of a byte, and what is lost lies far below hearing.
+    pub source_float: bool,
+    /// The fewest significant bits a step on the way holds (see [`kept_bits`]): what a cut
+    /// source is cut to. None where no step is known to narrow it.
+    pub source_kept_bits: Option<u32>,
     pub device_rate: f64,
     pub physical: Option<StreamFormat>,
     /// We write integers straight to the device (no float→int step in the OS).
@@ -159,6 +165,8 @@ pub struct SignalPath {
     pub crossfeed: Option<CrossfeedLevel>,
     /// The source is MP3/AAC/Vorbis/Opus.
     pub source_lossy: bool,
+    /// What the source is where its file's type doesn't say it ([`Track::format`]).
+    pub source_format: Option<&'static str>,
     /// What the lossy enhancers do to this track (None = nothing).
     pub lossy: Option<LossyPlan>,
     /// The source is DSD: its rate, and whether it goes out as DoP or was converted to PCM.
@@ -194,7 +202,10 @@ impl SignalPath {
         SignalPath {
             source_bits: track.bits_per_sample,
             source_truncated,
+            source_float: track.float,
+            source_kept_bits: kept_bits(track, self.physical, self.out),
             source_lossy: track.lossy,
+            source_format: track.format,
             dsd: track.dsd,
             level: self.level_of(track),
             bit_perfect,
@@ -502,6 +513,20 @@ fn fits_bits(track: &Track, physical: Option<StreamFormat>, out: OutFormat) -> (
     (fits, truncated)
 }
 
+/// The fewest significant bits one of `fits_bits`'s three steps holds for `track`: our f32
+/// samples 24 (none for a 32-bit float source, whose f32 samples are its own), an integer
+/// output its width, an integer DAC its physical width (a float output or DAC, or one whose
+/// format is unknown, narrows nothing). None for DSD, and where no step narrows.
+fn kept_bits(track: &Track, physical: Option<StreamFormat>, out: OutFormat) -> Option<u32> {
+    if track.dsd.is_some() {
+        return None;
+    }
+    let held = (!track.float32()).then_some(24);
+    let written = (out != OutFormat::F32).then(|| out.bits());
+    let device = physical.filter(|p| !p.float).map(|p| p.bits);
+    [held, written, device].into_iter().flatten().min()
+}
+
 /// Fill in the signal path from what the backend actually got from the device.
 pub(crate) fn signal_path(
     track: &Track,
@@ -533,6 +558,8 @@ pub(crate) fn signal_path(
         source_rate: track.sample_rate,
         source_bits: track.bits_per_sample,
         source_truncated,
+        source_float: track.float,
+        source_kept_bits: kept_bits(track, physical, out),
         device_rate,
         physical,
         integer_mode: out != OutFormat::F32,
@@ -546,6 +573,7 @@ pub(crate) fn signal_path(
         convolution: opts.dsp.convolution.as_ref().map(|c| c.0.name.clone()),
         crossfeed: opts.dsp.crossfeed,
         source_lossy: track.lossy,
+        source_format: track.format,
         lossy: plan.lossy,
         dsd: track.dsd,
         dsd_out: plan.encode,
@@ -5310,6 +5338,24 @@ mod tests {
                 let p = on(&t, bits, float, out);
                 assert_eq!((p.bit_perfect, p.source_truncated), (false, true), "{bits} {float} {out:?}");
             }
+        }
+
+        /// What a cut source is cut to, and whether it is float (rounded, not shorn): a float
+        /// file on a 32-bit integer DAC is rounded to 32 bits, not cut to 24.
+        #[test]
+        fn a_cut_source_says_what_it_is_cut_to() {
+            let cut = |p: &SignalPath| (p.source_truncated, p.source_float, p.source_kept_bits);
+            assert_eq!(cut(&on(&off_grid(), 32, false, OutFormat::I32 { bits: 32 })), (true, true, Some(32)));
+            assert_eq!(cut(&on(&off_grid(), 24, false, OutFormat::I32 { bits: 32 })), (true, true, Some(24)));
+            assert_eq!(cut(&on(&on_32_grid(), 16, false, OutFormat::I16)), (true, true, Some(16)));
+            // Float all the way narrows nothing.
+            assert_eq!(cut(&on(&off_grid(), 32, true, OutFormat::F32)), (false, true, None));
+            // A 32-bit integer source goes through our f32 samples: 24 bits, whatever the DAC.
+            let t = track(32, false);
+            t.note_int32([&vec![1i32; crate::decode::PADDED_AFTER][..]]);
+            assert_eq!(cut(&on(&t, 32, false, OutFormat::I32 { bits: 32 })), (true, false, Some(24)));
+            // 64-bit float: f32's 24 bits.
+            assert_eq!(cut(&on_24_bits(&track(64, true))), (true, true, Some(24)));
         }
 
         /// A float sample like 2^-40 is exact in f32 and no 32-bit integer: whole only while it

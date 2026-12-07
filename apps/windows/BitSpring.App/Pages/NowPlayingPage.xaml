@@ -480,7 +480,13 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
-                                <!-- "192 kHz 32 bit": the figures and their units on one baseline. -->
+                                <!-- "192 kHz 32 bit": the figures and their units on one baseline, under
+                                     what they are (what the DAC gets; the file line is the file). -->
+                                <StackPanel>
+                                <TextBlock
+                                    x:Name="AtDacLine"
+                                    FontSize="13"
+                                    Style="{StaticResource MistText}" />
                                 <StackPanel x:Name="Numbers" Orientation="Horizontal">
                                     <TextBlock x:Name="RateFigure" Style="{StaticResource RateText}" />
                                     <TextBlock
@@ -492,6 +498,7 @@
                                         x:Name="BitsUnit"
                                         Margin="5,0,0,0"
                                         Style="{StaticResource UnitText}" />
+                                </StackPanel>
                                 </StackPanel>
                                 <TextBlock
                                     x:Name="FileLine"

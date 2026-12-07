@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, signalNow, systemVolumeAtUnity, transportLabel, type Level, type NowPlaying, type Status } from "./api";
+  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, isAndroid, isIOS, khz, layoutName, osMixer, signalNow, systemVolumeAtUnity, transportLabel, truncation, type Level, type NowPlaying, type Status } from "./api";
   import { list, num, sentences, t } from "./i18n.svelte";
   import { sheetCovers } from "./sheet";
   import Scrub from "./Scrub.svelte";
@@ -32,7 +32,8 @@
   } = $props();
 
   let signal = $derived(now?.signal ?? null);
-  let format = $derived(now && !testing ? (filePath(now.path).split(".").pop()?.toUpperCase() ?? null) : null);
+  // (A DTS-CD is what the engine says, not its FLAC or WAV.)
+  let format = $derived(now && !testing ? (signal?.sourceFormat ?? filePath(now.path).split(".").pop()?.toUpperCase() ?? null) : null);
   /** The source's channels, when it isn't plain stereo ("5.1", "Mono"). */
   let layout = $derived(signal && signal.layout !== "Stereo" ? layoutName(signal.layout) : null);
 
@@ -88,7 +89,7 @@
 
   let links = $derived.by(() => {
     if (!signal) return null;
-    const decode = bits?.sourceTruncated ? t("step.truncate", { bits: signal.sourceBits ?? 32 }) : null;
+    const decode = bits?.sourceTruncated ? truncation(signal) : null;
     const parts = [...processing];
     if (!signal.exclusive) parts.push(osMixer());
     const toDac = parts.length ? list(parts) : null;
@@ -263,7 +264,7 @@
   /** "FLAC 192/24 → 48/32", or "FLAC 96/24" when the DAC gets what the file holds. */
   let rates = $derived.by(() => {
     if (!signal || testing) return null;
-    const from = signal.dsdRate !== null ? dsdName(signal.dsdRate) : `${khz(signal.sourceRate)}/${signal.sourceBits ?? "?"}`;
+    const from = signal.dsdRate !== null ? dsdName(signal.dsdRate) : signal.sourceBits === null ? khz(signal.sourceRate) : `${khz(signal.sourceRate)}/${signal.sourceBits}`;
     const to = dsdShown ? `${dsdShown} DoP` : `${khz(signal.deviceRate)}/${signal.dacBits}`;
     // (a DSD file as DoP: "DSF DSD64 DoP", not "DSD64 → DSD64 DoP")
     const same = to === from || to === `${from} DoP`;
@@ -292,6 +293,11 @@
 
   <div class="readout">
     <div class="digits" class:dim={!signal}>
+      <!-- The figures are what the DAC gets, the line under them the file: said, as the two
+           differ (a 24-bit file in a DAC's 32-bit words reads "32 bit"); not over Bluetooth or
+           AirPlay, nor on iOS or through Android's mixer, where only the stream handed to the
+           system is known. -->
+      {#if signal && !isIOS && !(isAndroid && !signal.exclusive) && signal.transport !== "Bluetooth" && signal.transport !== "AirPlay"}<p class="at-dac">{t("signal.atDac")}</p>{/if}
       {#if dsdShown}
         <span class="value num">{dsdShown}</span><span class="unit">DoP</span>
       {:else}
@@ -303,7 +309,7 @@
           {#if signal.dsdRate !== null}
             {t("source.file", { details: list([dsdName(signal.dsdRate), `${num(signal.dsdRate / 1e6, { maximumFractionDigits: 2 })} ${t("unit.mhz")}`, format, layout]) })}
           {:else}
-            {t("source.file", { details: list([`${khz(signal.sourceRate)} ${t("unit.khz")}`, t("source.bits", { bits: signal.sourceBits ?? "?" }), format, layout]) })}
+            {t("source.file", { details: list([`${khz(signal.sourceRate)} ${t("unit.khz")}`, signal.sourceBits !== null && t("source.bits", { bits: signal.sourceBits }), format, layout]) })}
           {/if}
         {:else if testing}
           {t("source.test")}
@@ -447,6 +453,11 @@
   }
   .digits.dim .value {
     color: var(--slate-500);
+  }
+  .at-dac {
+    margin: 0 0 2px;
+    color: var(--mist);
+    font-size: var(--t-sm);
   }
   .source {
     margin: 4px 0 0;

@@ -22,7 +22,7 @@ use symphonia::core::meta::MetadataOptions;
 
 use crate::decode::read_meta;
 
-pub const AUDIO_EXTENSIONS: [&str; 17] = ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso"];
+pub const AUDIO_EXTENSIONS: [&str; 18] = ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso", "dts"];
 
 pub fn is_audio(p: &Path) -> bool {
     p.extension()
@@ -54,9 +54,22 @@ pub struct TrackInfo {
     /// For incremental rescans: unchanged size + mtime ⇒ reuse this entry.
     pub size: u64,
     pub mtime: u64,
+    /// The [`SCANNER`] that read the file: an entry from an older one is read again where
+    /// that one missed something (see [`TrackInfo::stale`]). 0: saved before there was one.
+    #[serde(default)]
+    pub scanner: u32,
 }
 
+/// Goes up when [`scan_file`] comes to make more of some files: 1, DTS-CDs found.
+pub const SCANNER: u32 = 1;
+
 impl TrackInfo {
+    /// Read by an older [`SCANNER`] that may have missed something in this file, though it
+    /// hasn't changed: before 1, a DTS-CD listed as the stereo PCM it hides in.
+    pub fn stale(&self) -> bool {
+        self.scanner < 1 && crate::dts::may_hide_dts(self.sample_rate, self.channels, self.bits, !self.lossless)
+    }
+
     /// Above CD quality: more than 16 bits or faster than 48 kHz.
     pub fn hi_res(&self) -> bool {
         self.lossless && (self.sample_rate > 48_000 || self.bits.is_some_and(|b| b > 16))
@@ -79,6 +92,9 @@ pub(crate) fn header_duration(path: &Path) -> Option<f64> {
     if crate::dsd::is_dsd_path(path) {
         return None;
     }
+    if crate::dts::is_dts_path(path) {
+        return crate::dts::header_duration(path);
+    }
     let (frames, rate) = if crate::lossless::is_lossless_extra(path) {
         crate::lossless::header_length(path)?
     } else {
@@ -99,6 +115,24 @@ pub fn scan_file(path: &Path) -> Result<(TrackInfo, Option<Cover>)> {
     if crate::dsd::is_dsd_path(path) {
         return scan_dsd(path, size, mtime);
     }
+    if crate::dts::is_dts_path(path) {
+        return scan_dts(path, size, mtime);
+    }
+    let (mut info, cover) = scan_pcm(path, size, mtime)?;
+    // DTS hidden in 16-bit PCM (DTS-CD): listed as what it decodes to.
+    if crate::dts::may_hide_dts(info.sample_rate, info.channels, info.bits, !info.lossless)
+        && let Some(found) = crate::dts::sniff_file(path, info.sample_rate)
+    {
+        info.channels = found.channels();
+        info.bits = None;
+        info.lossless = false;
+        info.format = crate::dts::CD_FORMAT.to_string();
+    }
+    Ok((info, cover))
+}
+
+/// Everything but DSD and `.dts`: what symphonia or [`crate::lossless`] reads.
+fn scan_pcm(path: &Path, size: u64, mtime: u64) -> Result<(TrackInfo, Option<Cover>)> {
     if crate::lossless::is_lossless_extra(path) {
         let i = crate::lossless::probe(path)?;
         let title = i.meta.title.clone().unwrap_or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
@@ -122,6 +156,7 @@ pub fn scan_file(path: &Path) -> Result<(TrackInfo, Option<Cover>)> {
             has_cover: m.cover.is_some(),
             size,
             mtime,
+            scanner: SCANNER,
         };
         return Ok((info, i.meta.cover));
     }
@@ -184,8 +219,36 @@ pub fn scan_file(path: &Path) -> Result<(TrackInfo, Option<Cover>)> {
         has_cover: meta.cover.is_some(),
         size,
         mtime,
+        scanner: SCANNER,
     };
     Ok((info, meta.cover))
+}
+
+/// `.dts` files: tags they have none, the title is the file's name.
+fn scan_dts(path: &Path, size: u64, mtime: u64) -> Result<(TrackInfo, Option<Cover>)> {
+    let i = crate::dts::probe(path)?;
+    let info = TrackInfo {
+        path: path.to_string_lossy().into_owned(),
+        title: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+        artist: None,
+        album_artist: None,
+        album: None,
+        genre: None,
+        year: None,
+        track_number: None,
+        disc_number: None,
+        duration: i.duration_secs(),
+        sample_rate: i.sample_rate(),
+        bits: None,
+        channels: i.found.channels(),
+        format: crate::dts::FILE_FORMAT.to_string(),
+        lossless: false,
+        has_cover: false,
+        size,
+        mtime,
+        scanner: SCANNER,
+    };
+    Ok((info, None))
 }
 
 /// DSD files: the rate is the 1-bit rate (2 822 400 for DSD64) and `bits` is 1, which the UI
@@ -215,6 +278,7 @@ fn scan_dsd(path: &Path, size: u64, mtime: u64) -> Result<(TrackInfo, Option<Cov
         has_cover: meta.cover.is_some(),
         size,
         mtime,
+        scanner: SCANNER,
     };
     Ok((info, meta.cover))
 }
@@ -347,11 +411,16 @@ pub struct ScanResult {
     pub tracks: Vec<TrackInfo>,
     /// Files that couldn't be read, with the reason.
     pub failed: Vec<(String, String)>,
+    /// Tracks of `tracks` that now play as another format or number of channels than
+    /// `previous` had them (a DTS-CD found in a file listed before as stereo PCM): what was
+    /// measured of them before (loudness, the quality check) is of something else.
+    pub redecoded: Vec<String>,
 }
 
 /// Scan `folders` without the `skip` ones (see [`find_files`] for how the two lists meet),
-/// reusing entries from `previous` whose size and mtime are unchanged. A track that was in
-/// `previous` and now sits in a skipped folder is simply not in the result.
+/// reusing entries from `previous` whose size and mtime are unchanged (unless an older
+/// [`SCANNER`] read them, see [`TrackInfo::stale`]). A track that was in `previous` and now
+/// sits in a skipped folder is simply not in the result.
 /// Runs on all cores. `on_progress(done, total)` is called as files complete; `on_cover` gets
 /// the embedded artwork of each newly scanned file that has one.
 pub fn scan(
@@ -436,8 +505,8 @@ pub fn scan(
                 let key = path.to_string_lossy();
                 let reused = known
                     .get(key.as_ref())
-                    .filter(|t| file_stamp(path) == Some((t.size, t.mtime)))
-                    .map(|t| (*t).clone());
+                    .filter(|t| file_stamp(path) == Some((t.size, t.mtime)) && !t.stale())
+                    .map(|t| TrackInfo { scanner: SCANNER, ..(*t).clone() });
                 let entry = match reused {
                     Some(t) => Some(t),
                     None => match scan_file(path) {
@@ -459,10 +528,13 @@ pub fn scan(
         }
     });
 
-    ScanResult {
-        tracks: results.into_inner().unwrap().into_iter().flatten().collect(),
-        failed: failed.into_inner().unwrap(),
-    }
+    let tracks: Vec<TrackInfo> = results.into_inner().unwrap().into_iter().flatten().collect();
+    let redecoded = tracks
+        .iter()
+        .filter(|t| known.get(t.path.as_str()).is_some_and(|p| (&p.format, p.channels) != (&t.format, t.channels)))
+        .map(|t| t.path.clone())
+        .collect();
+    ScanResult { tracks, failed: failed.into_inner().unwrap(), redecoded }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -651,6 +723,7 @@ mod tests {
             has_cover: false,
             size: 0,
             mtime: 0,
+            scanner: SCANNER,
         }
     }
 
@@ -931,6 +1004,66 @@ mod tests {
         assert_eq!(split.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["One", "Two"]);
         assert!(split.iter().all(|t| Path::new(file_of(&t.path)) == dir.join("Rip/Artist - Album.wav")));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An index saved before DTS-CDs were looked for: the files that could be one are read
+    /// once more (and the DTS-CD found is told, for what was measured of it to go), the rest
+    /// are kept; after that, all are kept.
+    #[test]
+    fn an_older_index_has_its_dts_cds_found() {
+        let dir = tree("dts-upgrade", &["music.wav"]);
+        let bytes = |samples: Vec<i16>| samples.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>();
+        let cd = crate::decode::tests::wav_of("library-dts-cd", 1, 16, &bytes(crate::dts_core::tests::cd_pcm(141, 100)));
+        std::fs::rename(cd, dir.join("cd.wav")).unwrap();
+        let hi: Vec<u8> = (0..8_820i32).flat_map(|i| (i * 997 % 4_000_000).to_le_bytes()[..3].to_vec()).collect();
+        std::fs::rename(crate::decode::tests::wav_of("library-24", 1, 24, &hi), dir.join("hi.wav")).unwrap();
+        let roots = [dir.clone()];
+        let (names, first) = found(&dir, &roots, &[], &[]);
+        assert_eq!(names, ["cd.wav", "hi.wav", "music.wav"]);
+        let shape = |r: &ScanResult, name: &str| {
+            let t = r.tracks.iter().find(|t| t.path.ends_with(name)).unwrap();
+            (t.format.clone(), t.channels, t.scanner, t.title.starts_with("known "))
+        };
+        assert_eq!(shape(&first, "cd.wav"), (crate::dts::CD_FORMAT.to_string(), 6, SCANNER, false));
+
+        // As an older index had them: the DTS-CD as the stereo PCM it hides in, no scanner
+        // named; marked, to tell a kept entry from a fresh read.
+        let old: Vec<TrackInfo> = first
+            .tracks
+            .iter()
+            .map(|t| {
+                let t = TrackInfo { title: format!("known {}", t.title), scanner: 0, ..t.clone() };
+                if t.channels == 6 { TrackInfo { channels: 2, bits: Some(16), lossless: true, format: "WAV".into(), ..t } } else { t }
+            })
+            .collect();
+        let (_, second) = found(&dir, &roots, &[], &old);
+        assert_eq!(shape(&second, "cd.wav"), (crate::dts::CD_FORMAT.to_string(), 6, SCANNER, false));
+        assert_eq!(shape(&second, "music.wav"), ("WAV".to_string(), 2, SCANNER, false), "16-bit stereo: looked at once more");
+        assert_eq!(shape(&second, "hi.wav"), ("WAV".to_string(), 2, SCANNER, true), "24-bit: can't be a DTS-CD, kept");
+        assert_eq!(second.redecoded, [dir.join("cd.wav").to_string_lossy()]);
+
+        // Read by this scanner: nothing to look at again.
+        let known: Vec<TrackInfo> = second.tracks.iter().map(|t| TrackInfo { title: format!("known {}", t.title), ..t.clone() }).collect();
+        let (_, third) = found(&dir, &roots, &[], &known);
+        assert!(third.tracks.iter().all(|t| t.title.starts_with("known ")));
+        assert!(third.redecoded.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An entry of library.json from before the scanner was named: scanner 0, and stale where
+    /// it could be a DTS-CD.
+    #[test]
+    fn an_entry_saved_before_the_scanner_was_named() {
+        let mut v = serde_json::to_value(t("/a.flac", None, None, None)).unwrap();
+        v.as_object_mut().unwrap().remove("scanner");
+        let mut old: TrackInfo = serde_json::from_value(v).unwrap();
+        assert_eq!(old.scanner, 0);
+        (old.sample_rate, old.channels, old.bits, old.lossless) = (44_100, 2, Some(16), true);
+        assert!(old.stale());
+        old.bits = Some(24);
+        assert!(!old.stale());
+        (old.bits, old.scanner) = (Some(16), SCANNER);
+        assert!(!old.stale());
     }
 
     #[test]

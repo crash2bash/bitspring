@@ -8,7 +8,7 @@ public static partial class Format
 {
     /// <summary>The audio files the player opens, by extension (api.ts's AUDIO_EXTENSIONS, the core's own list): what the file picker offers.</summary>
     public static readonly IReadOnlyList<string> AudioExtensions =
-        ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso"];
+        ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso", "dts"];
 
     /// <summary>The path names an audio file, by its extension (api.ts's isAudioPath).</summary>
     public static bool IsAudioPath(string path)

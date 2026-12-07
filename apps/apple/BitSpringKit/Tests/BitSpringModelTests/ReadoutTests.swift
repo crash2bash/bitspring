@@ -81,12 +81,23 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         #expect(r.rates == "DSF DSD128 DoP")
     }
 
+    /// A track of a DSD image with a CUE sheet reads as its image file.
+    @Test func dsdImageTrackAsDoP() async throws {
+        let (scene, status) = try await sceneState(.dsd)
+        var now = try #require(scene)
+        now.path = "/Music/Album/Image.dff#cue:4537-9801"
+        let r = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english)
+        #expect(r.dsd == "DSD128")
+        #expect(r.source == "File: DSD128, 5.64 MHz, DFF")
+        #expect(r.rates == "DFF DSD128 DoP")
+    }
+
     @Test func lossyFileDecodedUnchanged() async throws {
         let (now, status) = try await sceneState(.lossy)
         let r = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english)
         #expect(r.tone == .ok)
         #expect(r.lamp == "Unchanged")
-        #expect(r.source == "File: 44.1 kHz, ?-bit, MP3")
+        #expect(r.source == "File: 44.1 kHz, MP3")
         #expect(r.verdict == "The file is lossy-compressed. The DAC gets the decoded signal unchanged.")
     }
 
@@ -161,6 +172,36 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
     /// "Truncated to 24" goes by what the core says the samples carry, not the stored width: a
     /// 32-bit float file, or 24 bits padded out to 32, loses nothing. A padded file's status can
     /// settle a moment after the start.
+    /// "To the DAC" over the big numbers only where they are the DAC's own format: a Mac's
+    /// device, not an iPhone's (iOS tells only the stream handed to it), nor Bluetooth.
+    @Test func theDacCaptionOnlyWhereTheDacsFormatIsKnown() async throws {
+        let (loaded, status) = try await sceneState(.bitPerfect)
+        var now = try #require(loaded)
+        #expect(Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .mac).atDac)
+        #expect(!Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english, platform: .iPhone).atDac)
+        now.signal.transport = "Bluetooth"
+        #expect(!Readout(now: now, status: status, deviceName: "AirPods", strings: english, platform: .mac).atDac)
+    }
+
+    /// A DTS-CD reads as what the core says it is, not as the FLAC it hides in; a codec with no
+    /// bit depth (DTS, MP3) shows none rather than "?".
+    @Test func aDtsCdIsNamedAndShowsNoBitDepth() async throws {
+        let (loaded, status) = try await sceneState(.bitPerfect)
+        var now = try #require(loaded)
+        now.signal.sourceBits = nil
+        now.signal.sourceLossy = true
+        now.signal.sourceFormat = "DTS-CD"
+        now.signal.layout = "5.1"
+        let r = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english)
+        #expect(r.source == "File: 192 kHz, DTS-CD, 5.1")
+        #expect(r.chain?.first?.detail == "DTS-CD")
+        #expect(r.rates?.hasPrefix("DTS-CD 192 → ") == true, "\(r.rates ?? "nil")")
+        #expect(r.rates?.contains("?") == false)
+        // Without the core's word: the file's own type.
+        now.signal.sourceFormat = nil
+        #expect(Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english).source == "File: 192 kHz, FLAC, 5.1")
+    }
+
     @Test func thirtyTwoBitFilesAreCutOnlyWhenTheCoreSaysSo() async throws {
         let (loaded, loadedStatus) = try await sceneState(.bitPerfect)
         var now = try #require(loaded)
@@ -181,6 +222,15 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         var wide = now
         wide.signal.sourceBits = 64
         #expect(Readout(now: wide, status: status, deviceName: "FiiO Q7", strings: english).links[0] == "64 bits truncated to 24")
+        // A float file is rounded, not cut, and to what the core says: a 32-bit integer DAC's 32.
+        var rounded = now
+        rounded.signal.sourceFloat = true
+        rounded.signal.sourceKeptBits = 32
+        #expect(Readout(now: rounded, status: status, deviceName: "FiiO Q7", strings: english).links[0] == "32-bit float rounded to 32 bits, a difference below −192 dB")
+        // A 32-bit integer file on a 16-bit DAC: cut to 16.
+        var narrow = now
+        narrow.signal.sourceKeptBits = 16
+        #expect(Readout(now: narrow, status: status, deviceName: "FiiO Q7", strings: english).links[0] == "32 bits truncated to 16")
         #expect(SignalState(now: now, status: status) == .processed)
         // Then the status says the file was 24 bits padded out.
         status.bitPerfect = true

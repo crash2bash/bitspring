@@ -83,6 +83,7 @@ private struct DarkDisplay: View {
         Group {
             if narrow {
                 VStack(alignment: .leading, spacing: 6) {
+                    atDac
                     numbers
                     file
                     MacMeters().padding(.top, 8)
@@ -90,6 +91,7 @@ private struct DarkDisplay: View {
             } else {
                 HStack(alignment: .center, spacing: 30) {
                     VStack(alignment: .leading, spacing: 6) {
+                        atDac
                         numbers
                         file
                     }
@@ -109,6 +111,18 @@ private struct DarkDisplay: View {
             .inset(0, 0, 0, 1, .white.opacity(0.05)),
             .inset(0, 10, 24, 0, .black.opacity(0.35)),
         ])
+    }
+
+    /// Over the figures: they are what the DAC gets, the line under them the file (a 24-bit
+    /// file in a DAC's 32-bit words reads "32 bit"). Nothing with nothing playing.
+    @ViewBuilder
+    private var atDac: some View {
+        if readout.atDac {
+            Text(s.t("signal.atDac"))
+                .font(Web.font(.regular, 13.5))
+                .foregroundStyle(Web.mist)
+                .lineLimit(1)
+        }
     }
 
     /// "192 kHz 32 bit", or "DSD128 DoP", or dashes with nothing playing: 52-point numerals

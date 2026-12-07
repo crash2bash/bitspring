@@ -8,9 +8,13 @@ pub mod cue;
 pub mod decode;
 pub mod dsd;
 pub mod dsdiff_dst;
+pub mod dst_dec;
 #[cfg(test)]
 mod dst_enc;
 pub mod dsp;
+pub mod dts;
+pub mod dts_core;
+mod dts_tables;
 pub mod error;
 pub mod fpu;
 pub mod library;
@@ -62,7 +66,8 @@ pub fn source_file(path: &str) -> &str {
     sacd::split(cue::split(path).0).0
 }
 
-/// Open any supported file for playback: DSD files in the given mode, everything else through
+/// Open any supported file for playback: DSD files (and CUE tracks of DSD images) in the given
+/// mode, everything else through
 /// the PCM decoders. Returns as soon as the headers are read; the rest loads in the background.
 pub fn open_file(path: &Path, dsd: dsd::DsdMode) -> anyhow::Result<Arc<Track>> {
     open_file_at(path, dsd, 0.0)
@@ -75,8 +80,14 @@ pub fn open_file_at(path: &Path, dsd: dsd::DsdMode, start_secs: f64) -> anyhow::
     if let Some((file, Some(range))) = path.to_str().map(cue::split) {
         let file = Path::new(file);
         let meta = cue::track_meta(file, range).unwrap_or_default();
+        if dsd::is_dsd_path(file) {
+            return dsd::open_range_at(file, dsd, Some(range), start_secs, meta);
+        }
         if lossless::is_lossless_extra(file) {
             return lossless::open_range_at(file, Some(range), start_secs, meta);
+        }
+        if dts::is_dts_path(file) {
+            return dts::open_range_at(file, Some(range), start_secs, meta);
         }
         return decode::open_range_at(file, Some(range), start_secs, meta);
     }
@@ -84,6 +95,8 @@ pub fn open_file_at(path: &Path, dsd: dsd::DsdMode, start_secs: f64) -> anyhow::
         dsd::open_dsd_at(path, dsd, start_secs)
     } else if lossless::is_lossless_extra(path) {
         lossless::open_at(path, start_secs)
+    } else if dts::is_dts_path(path) {
+        dts::open_at(path, start_secs)
     } else {
         decode::open_track_at(path, start_secs)
     }
