@@ -1,6 +1,6 @@
 //! DTS audio: `.dts` files, and DTS-CD — a DTS stream hidden in the samples of ordinary 16-bit
-//! stereo PCM (a CD, and the FLAC, WAV, APE… ripped from it), which plays as loud noise
-//! unless it is decoded.
+//! stereo PCM (a CD, and the FLAC, WAV, APE… ripped from it; or IEC 61937, what a DVD player
+//! sends over S/PDIF, recorded), which plays as loud noise unless it is decoded.
 //!
 //! Both are decoded (by [`crate::dts_core`]) to PCM with the speakers the stream has, and play
 //! through the multichannel path like any 5.1 file: channel for channel on a 5.1 device,
@@ -105,21 +105,48 @@ pub(crate) fn sniff_track(path: &Path, track: &Track) -> Option<Found> {
 
 /// The PCM of a DTS-CD turned into what its DTS stream decodes to, on the way into the track:
 /// 16-bit stereo in, the stream's channels out, one frame out for every frame in (a little
-/// later: a DTS frame decodes once all of it is in).
+/// later: a DTS frame decodes once all of it is in), never more.
 pub(crate) struct Cd {
     stream: Stream,
     found: Found,
     bytes: Vec<u8>,
-    /// Stereo frames fed so far.
+    /// Stereo frames fed so far, and frames put out.
     fed: u64,
+    put: u64,
     out: Vec<f32>,
+    /// What decoded past the PCM fed so far, held back until the PCM gets there: a frame can
+    /// take less PCM than it plays for (IEC 61937 pads it out after), and the PCM can end
+    /// before the padding. Dropped once the PCM has ended.
+    ahead: Vec<f32>,
+    ended: bool,
 }
 
 impl Cd {
     pub(crate) fn new(found: Found, track: &mut Track) -> Self {
         found.shape(track);
         // Four bytes (two 16-bit samples) per frame of PCM.
-        Self { stream: Stream::new(found.packing, found.channels(), 0, 1, 4), found, bytes: Vec::new(), fed: 0, out: Vec::new() }
+        Self { stream: Stream::new(found.packing, found.channels(), 0, 1, 4), found, bytes: Vec::new(), fed: 0, put: 0, out: Vec::new(), ahead: Vec::new(), ended: false }
+    }
+
+    /// `out` (behind what was held back) put out up to the PCM fed so far.
+    fn put_out(&mut self) -> &[f32] {
+        let ch = self.found.channels();
+        let room = self.fed.saturating_sub(self.put) as usize;
+        let n = self.out.len() / ch;
+        if n > room {
+            let past = self.out.split_off(room * ch);
+            if !self.ended {
+                self.ahead = past;
+            }
+        }
+        self.put += n.min(room) as u64;
+        &self.out
+    }
+
+    /// What was held back, first in `out`.
+    fn start_out(&mut self) {
+        self.out.clear();
+        self.out.append(&mut self.ahead);
     }
 
     /// PCM frames to decode before a seek point (a couple of DTS frames).
@@ -131,9 +158,9 @@ impl Cd {
         self.bytes.clear();
         self.bytes.extend(words.flat_map(i16::to_le_bytes));
         self.fed += self.bytes.len() as u64 / 4;
-        self.out.clear();
+        self.start_out();
         self.stream.feed(&self.bytes, &mut self.out);
-        &self.out
+        self.put_out()
     }
 
     /// Interleaved stereo PCM as decoded floats (16-bit samples, so exactly n / 32768).
@@ -153,17 +180,18 @@ impl Cd {
 
     /// The next part of what is [`pending`](Self::pending).
     pub(crate) fn drain(&mut self) -> &[f32] {
-        self.out.clear();
+        self.start_out();
         self.stream.feed(&[], &mut self.out);
-        &self.out
+        self.put_out()
     }
 
     /// The PCM ended: the rest, up to as many frames as went in (the first part; the others
     /// while [`pending`](Self::pending)).
     pub(crate) fn finish(&mut self) -> &[f32] {
-        self.out.clear();
+        self.ended = true;
+        self.start_out();
         self.stream.finish(self.fed, &mut self.out);
-        &self.out
+        self.put_out()
     }
 }
 
@@ -172,12 +200,20 @@ impl Cd {
 // ---------------------------------------------------------------------------------------------
 
 /// A `.dts` file, from its first frames.
+///
+/// The file's frames can differ in size, and a DTS-HD file has an extension (its lossless or
+/// high-resolution part, which isn't decoded) after every core frame: so the bytes a frame
+/// takes are known only on average, from the frames looked at. Where that is every frame the
+/// file has, the length is exact; else it, and where a seek lands, are as close as the
+/// average gets (exact for a file whose frames are all alike, back to back).
 #[derive(Debug, Clone)]
 pub struct Info {
     pub found: Found,
-    /// Where its first frame is, and the bytes every frame takes.
+    /// Where its first frame is.
     first: u64,
-    frame_bytes: u64,
+    /// `span` bytes from the first frame on hold `span_frames` frames.
+    span: u64,
+    span_frames: u64,
     /// Samples per channel.
     pub frames: u64,
 }
@@ -191,40 +227,63 @@ impl Info {
         self.frames as f64 / self.sample_rate() as f64
     }
 
-    /// Where the frame that holds `sample` starts, and its first sample.
+    /// About where the frame that holds `sample` starts (a frame starts at or after it), and
+    /// its first sample.
     fn frame_of(&self, sample: u64) -> (u64, u64) {
         let per = self.found.header.samples() as u64;
         let k = sample / per;
-        (self.first + k * self.frame_bytes, k * per)
+        let offset = (k as u128 * self.span as u128 / self.span_frames as u128).min(u64::MAX as u128) as u64;
+        (self.first.saturating_add(offset), k * per)
     }
 }
 
 /// Bytes of a `.dts` file looked at for its first frame (past any junk or tag in front).
 const PROBE_BYTES: u64 = 1 << 20;
+/// Most bytes between one frame's end and the next frame of a `.dts` file: room for a DTS-HD
+/// extension (at its highest bit rate, for the longest frames).
+const MAX_GAP: u64 = 1 << 18;
 
 pub fn probe(path: &Path) -> Result<Info> {
     let mut f = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let len = f.metadata()?.len();
     let mut head = Vec::new();
-    (&mut f).take(PROBE_BYTES + 2 * dts_core::MAX_FRAME_BYTES as u64).read_to_end(&mut head)?;
-    // The first frame that the next one follows straight on (or the last of a short file).
+    (&mut f).take(PROBE_BYTES + 2 * (dts_core::MAX_FRAME_BYTES as u64 + MAX_GAP)).read_to_end(&mut head)?;
+    let whole = head.len() as u64 >= len;
+    // The first frame the next one alike follows (right after it, or after an extension), and
+    // the frames alike after it, each following the one before: the start of the run, its last
+    // frame (where it starts and ends), its frames and their samples. (A short file's one frame
+    // is a run too.)
     let mut framer = dts_core::Framer::at(0, None);
     framer.push(&head);
-    let mut first: Option<(u64, u64, Packing, Header)> = None;
+    let mut run: Option<(u64, Packing, Header)> = None;
+    let (mut last, mut end, mut count, mut samples) = (0u64, 0u64, 0u64, 0u64);
+    let mut broken = false;
     while let Some(fr) = framer.next_frame() {
-        let this = (fr.offset, fr.packed_len as u64, fr.packing, fr.header);
-        match first {
-            Some((at, n, p, h)) if at + n == fr.offset && p == fr.packing && h.channels() == fr.header.channels() => break,
-            _ if fr.offset > PROBE_BYTES => {
-                first = None;
-                break;
-            }
-            _ => first = Some(this),
+        let follows = run.is_some_and(|(_, p, h)| p == fr.packing && h.channels() == fr.header.channels() && h.sample_rate == fr.header.sample_rate && fr.offset <= end + MAX_GAP);
+        if follows {
+            (last, end, count, samples) = (fr.offset, fr.offset + fr.packed_len as u64, count + 1, samples + fr.header.samples() as u64);
+            continue;
         }
+        if count > 1 {
+            // The run is confirmed: what comes after it (damage, a stream of another kind) is
+            // left to playback.
+            broken = true;
+            break;
+        }
+        if fr.offset > PROBE_BYTES {
+            run = None;
+            break;
+        }
+        run = Some((fr.offset, fr.packing, fr.header));
+        (last, end, count, samples) = (fr.offset, fr.offset + fr.packed_len as u64, 1, fr.header.samples() as u64);
     }
-    let (first, frame_bytes, packing, header) = first.ok_or_else(|| anyhow!("no DTS audio found"))?;
-    let frames = (len - first) / frame_bytes * header.samples() as u64;
-    Ok(Info { found: Found { packing, header }, first, frame_bytes, frames })
+    let (first, packing, header) = run.ok_or_else(|| anyhow!("no DTS audio found"))?;
+    let per = header.samples() as u64;
+    // The bytes a frame takes: on average from one frame of the run to the next.
+    let (span, span_frames) = if count > 1 { (last - first, count - 1) } else { (end - first, 1) };
+    // The length: the run's, where it is the whole file; else the file's bytes at that rate.
+    let frames = if whole && !broken { samples } else { ((len - first) as u128 * span_frames as u128 / span.max(1) as u128) as u64 * per };
+    Ok(Info { found: Found { packing, header }, first, span: span.max(1), span_frames, frames })
 }
 
 /// The file's length from its header alone.
@@ -245,14 +304,16 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
     if rate > crate::decode::MAX_PCM_RATE {
         bail!("DTS: implausible sample rate {rate} Hz");
     }
-    let first = range.map_or(0, |r| r.start_at(rate) as u64).min(info.frames);
-    let end = range.and_then(|r| r.len_at(rate)).map_or(info.frames, |len| (first + len as u64).min(info.frames));
-    let length = end - first;
+    // (The file's length can be an estimate: the stream plays to its end, or to the end of
+    // the part, whatever the estimate.)
+    let first = range.map_or(0, |r| r.start_at(rate) as u64);
+    let end = range.and_then(|r| r.len_at(rate)).map(|len| first.saturating_add(len as u64));
+    let length = end.unwrap_or(info.frames).saturating_sub(first);
     let start = ((start_secs.max(0.0) * rate as f64) as u64).min(length);
     let from = (first + start).saturating_sub(PRE_ROLL_FRAMES as u64 * info.found.header.samples() as u64);
     let (offset, sample) = info.frame_of(from);
     let mut skip = (first + start - sample) as usize;
-    let mut left = (length - start) as usize;
+    let mut left = end.map_or(usize::MAX, |end| (end - first - start).min(usize::MAX as u64) as usize);
     if meta.cover.is_none() {
         meta.cover = crate::decode::folder_cover(path);
     }
@@ -263,7 +324,7 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
     let mut file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     file.seek(SeekFrom::Start(offset))?;
     let h = info.found.header;
-    let mut stream = Stream::new(info.found.packing, h.channels(), info.first, h.samples() as u64, info.frame_bytes).starting(offset, sample);
+    let mut stream = Stream::framed(info.found.packing, h.channels(), info.first).starting(offset, sample);
     let ch = h.channels();
     std::thread::Builder::new().name("hifi-dts".into()).spawn(move || {
         let _guard = crate::decode::FinishOnPanic(&mine);
@@ -279,9 +340,8 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
                 if stream.pending() {
                     stream.feed(&[], &mut pcm);
                 } else if at_end {
-                    if finished {
-                        break;
-                    }
+                    // A part that ends past the stream: silence to its end.
+                    let Some(end) = end.filter(|_| !finished) else { break };
                     finished = true;
                     stream.finish(end, &mut pcm);
                 } else {
@@ -410,6 +470,32 @@ mod tests {
         }
     }
 
+    /// A WAV (or FLAC) of IEC 61937 bursts, what a DVD player sends over S/PDIF: each frame
+    /// plays from where its burst starts (behind the two samples of its preamble), and the
+    /// track is as long as the PCM.
+    #[test]
+    fn dts_in_iec_61937_bursts_lists_and_plays_as_5_1() {
+        let shape = Shape { rate: 48_000, amode: 9, lfe: 2, blocks: 16, frame_bytes: 1006 };
+        let frames = 200;
+        let pcm = synth::iec_pcm(shape, frames);
+        assert_eq!(pcm.len(), frames * 512 * 2);
+        let mut want = vec![0.0; 2 * 6];
+        want.extend(synth::decoded(shape, frames));
+        want.truncate(frames * 512 * 6);
+        for (name, write) in [("iec.wav", write_wav as fn(&Path, u32, &[i16])), ("iec.flac", write_flac)] {
+            let path = tmp(name);
+            write(&path, 48_000, &pcm);
+            let (info, _) = scan_file(&path).unwrap();
+            assert_eq!((info.format.as_str(), info.channels, info.sample_rate, info.bits, info.lossless), (CD_FORMAT, 6, 48_000, None, false), "{name}");
+            let t = crate::open_file(&path, DsdMode::Pcm).unwrap();
+            assert_eq!((t.channels, t.lossy), (6, true));
+            assert_eq!(all(&t), want, "{name}");
+            let t = crate::open_file_at(&path, DsdMode::Pcm, 1.0).unwrap();
+            plays_from(&t, 48_000, &want);
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
     #[test]
     fn music_stays_stereo() {
         let rate = 44_100.0;
@@ -469,6 +555,69 @@ mod tests {
         assert!(scan_file(&path).is_err());
         assert!(crate::open_file(&path, DsdMode::Pcm).is_err());
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// A DTS-HD file's bytes: `frames` core frames of `shape`, each of its own size (the ones of
+    /// a variable bit rate), and after each an extension substream of its own size.
+    fn dts_hd(shape: Shape, frames: usize) -> Vec<u8> {
+        let mut rng = synth::noise(9);
+        let mut bytes = Vec::new();
+        for k in 0..frames {
+            bytes.extend(synth::frame(Shape { frame_bytes: shape.frame_bytes + k % 7 * 50, ..shape }, k));
+            let n = 100 + rng.next().unwrap() as usize % 1900;
+            bytes.extend([0x64, 0x58, 0x20, 0x25]);
+            bytes.extend(rng.by_ref().take(n).map(|x| x as u8));
+        }
+        bytes
+    }
+
+    /// How many samples later than `want` (frames of `ch` channels from 0) what `track` holds
+    /// is, when it is the same sound shifted by whole DTS frames of `per` samples.
+    fn shift_of(track: &Track, want: &[f32], per: usize) -> Option<i64> {
+        let ch = track.channels;
+        assert!(track.wait_for(usize::MAX, Duration::from_secs(30)));
+        let from = track.held_from();
+        (-80i64..=80).find(|d| {
+            let at = |f: usize| (f as i64 + d * per as i64) as usize * ch;
+            (from..track.frames()).all(|f| (0..ch).all(|c| want.get(at(f) + c).is_some_and(|w| (track.sample(f, c) - w).abs() < 1e-6)))
+                && (from as i64 + d * per as i64) >= 0
+                && track.frames() as i64 + d * per as i64 == (want.len() / ch) as i64
+        })
+    }
+
+    /// A DTS-HD file (an extension after every core frame) whose core frames differ in size:
+    /// its core plays, every frame right after the one before, from the first frame on.
+    #[test]
+    fn a_dts_hd_file_plays_its_core() {
+        let shape = Shape { rate: 48_000, amode: 9, lfe: 2, blocks: 16, frame_bytes: 1006 };
+        // Short enough to be looked at whole (its length exact), and longer (an estimate).
+        for frames in [300, 2000] {
+            let bytes = dts_hd(shape, frames);
+            let want = synth::decoded(shape, frames);
+            let path = tmp(&format!("hd-{frames}.dts"));
+            std::fs::write(&path, &bytes).unwrap();
+            let (info, _) = scan_file(&path).unwrap();
+            assert_eq!((info.format.as_str(), info.channels, info.sample_rate), (FILE_FORMAT, 6, 48_000));
+            let secs = (frames * 512) as f64 / 48_000.0;
+            if bytes.len() < PROBE_BYTES as usize {
+                assert_eq!(info.duration, secs);
+            } else {
+                assert!((info.duration / secs - 1.0).abs() < 0.03, "{} s for {secs} s", info.duration);
+            }
+
+            let t = crate::open_file(&path, DsdMode::Pcm).unwrap();
+            assert_eq!(t.channels, 6);
+            let got = all(&t);
+            assert_eq!(got.len(), frames * 512 * 6, "{frames} frames");
+            assert_eq!(got, want, "{frames} frames");
+
+            // A seek lands near the time asked for, on a frame, and plays on from there.
+            let at = 5 * 48_000 + 100;
+            let t = crate::open_file_at(&path, DsdMode::Pcm, at as f64 / 48_000.0).unwrap();
+            let d = shift_of(&t, &want, 512).expect("not the stream's sound from a frame on");
+            assert!(d.unsigned_abs() * 512 < 48_000 / 4, "{d} frames off");
+            let _ = std::fs::remove_file(&path);
+        }
     }
 
     /// What the library and the player make of real files: every file in

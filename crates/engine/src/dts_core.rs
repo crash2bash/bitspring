@@ -11,8 +11,8 @@
 //! every 16-bit word, either way round (what a CD carries: no sample can then come near full
 //! scale on a player that doesn't decode it). [`Framer`] finds the frames in any of them and
 //! hands them on in the plain big-endian form; [`Decoder`] turns those into PCM; [`Stream`]
-//! puts the PCM where each frame was in the stream. [`Sniffer`] tells DTS hidden in PCM from
-//! music.
+//! puts the PCM where each frame was in the stream (in PCM carrying DTS), or each frame's
+//! right after the last (a `.dts` file). [`Sniffer`] tells DTS hidden in PCM from music.
 
 use std::sync::LazyLock;
 
@@ -965,10 +965,9 @@ impl Framer {
     }
 }
 
-/// A stream decoded on the fly, each frame's PCM at the frame's own place: the frame at byte
-/// `offset` starts at sample `(offset - origin) × samples / bytes`. Before the first frame,
-/// between frames (a gap, a damaged stretch) and for a frame that doesn't decode: silence.
-/// So the output keeps time with the stream, whatever is in it.
+/// A stream decoded on the fly, each frame's PCM at the frame's own place ([`Clock`]). Before
+/// the first frame, between frames (a gap, a damaged stretch) and for a frame that doesn't
+/// decode: silence. So the output keeps time with the stream, whatever is in it.
 ///
 /// One call puts out at most [`MAX_OUT`] samples per channel (and the rest of a frame): a long
 /// gap's silence, which a damaged stretch of a file can make as long as the file, comes over
@@ -977,12 +976,9 @@ pub struct Stream {
     framer: Framer,
     decoder: Decoder,
     channels: usize,
-    origin: u64,
-    /// Samples per channel per `bytes` bytes of stream.
-    samples: u64,
-    bytes: u64,
-    /// Samples per channel accounted for so far (counting from `origin`): put out, or owed in
-    /// `owed` and `held`.
+    clock: Clock,
+    /// Samples per channel accounted for so far (counting from the clock's start): put out,
+    /// or owed in `owed` and `held`.
     written: u64,
     pcm: Vec<f32>,
     /// Silence still to put out, before `held`.
@@ -993,20 +989,40 @@ pub struct Stream {
     more: bool,
 }
 
+/// Where [`Stream`] puts each frame's PCM.
+#[derive(Clone, Copy)]
+enum Clock {
+    /// By the frame's place in the stream: the frame at byte `offset` starts at sample
+    /// `(offset - origin) × samples / bytes`. PCM carrying DTS, every byte of which is a fixed
+    /// share of a sample.
+    Bytes { origin: u64, samples: u64, bytes: u64 },
+    /// Right after the frame before. A `.dts` file: its frames can differ in size and have
+    /// other data between them (a DTS-HD extension), so their bytes don't tell the time.
+    Frames,
+}
+
 /// Most samples per channel [`Stream`] puts out in one call (besides the rest of a frame).
 pub const MAX_OUT: u64 = 1 << 15;
 
 impl Stream {
     /// A stream in `packing` decoding to `channels` channels, whose byte `origin` is its
-    /// sample 0.
+    /// sample 0 and whose `bytes` bytes hold `samples` samples per channel.
     pub fn new(packing: Packing, channels: usize, origin: u64, samples: u64, bytes: u64) -> Self {
+        Self::with(packing, channels, origin, Clock::Bytes { origin, samples, bytes: bytes.max(1) })
+    }
+
+    /// A stream in `packing` decoding to `channels` channels, each frame's PCM right after the
+    /// last's (from sample 0 at byte `origin`).
+    pub fn framed(packing: Packing, channels: usize, origin: u64) -> Self {
+        Self::with(packing, channels, origin, Clock::Frames)
+    }
+
+    fn with(packing: Packing, channels: usize, origin: u64, clock: Clock) -> Self {
         Self {
             framer: Framer::at(origin, Some(packing)),
             decoder: Decoder::new(),
             channels,
-            origin,
-            samples,
-            bytes: bytes.max(1),
+            clock,
             written: 0,
             pcm: Vec::new(),
             owed: 0,
@@ -1066,7 +1082,10 @@ impl Stream {
                 self.more = false;
                 return;
             };
-            let at = f.offset.saturating_sub(self.origin) * self.samples / self.bytes;
+            let at = match self.clock {
+                Clock::Bytes { origin, samples, bytes } => f.offset.saturating_sub(origin) * samples / bytes,
+                Clock::Frames => self.written,
+            };
             let n = f.header.samples();
             self.pcm.clear();
             let ok = f.header.channels() == ch && self.decoder.decode(f.plain, &mut self.pcm).is_ok();
@@ -1110,10 +1129,10 @@ pub enum Verdict {
     Dts(Packing, Header),
 }
 
-/// Frames in a row PCM must show, each where the one before ends, all alike and all decoding
-/// cleanly (every subsubframe ends on a 16-bit check word), before it counts as DTS. Chance
-/// doesn't do that: a sync word's 32 bits turn up in music now and then, a chain of valid
-/// frames never.
+/// Frames in a row PCM must show, each where the one before ends or one frame's time of PCM
+/// after where it starts, all alike and all decoding cleanly (every subsubframe ends on a
+/// 16-bit check word), before it counts as DTS. Chance doesn't do that: a sync word's 32 bits
+/// turn up in music now and then, a chain of valid frames never.
 const CHAIN: usize = 6;
 /// 16-bit samples of sound (after any leading digital silence) to find a frame in. DTS in PCM
 /// has one every 2048 samples at most (1024 per channel, as on a CD).
@@ -1126,6 +1145,10 @@ const SILENCE_WITHIN: u64 = 1 << 21;
 /// Tells DTS hidden in 16-bit PCM (DTS-CD, DTS-WAV) from music, by its frames: fed the PCM
 /// from the start, a few thousand samples at a time, it makes up its mind within a fraction of
 /// a second of sound.
+///
+/// The frames come back to back (a DTS-CD), or one to a stretch of PCM as long as the frame
+/// plays (IEC 61937, what a DVD player sends over S/PDIF: a burst preamble, the frame, then
+/// zeros).
 pub struct Sniffer {
     framer: Framer,
     decoder: Decoder,
@@ -1134,9 +1157,10 @@ pub struct Sniffer {
     /// 16-bit samples seen, and where the first that isn't zero was.
     seen: u64,
     sound: Option<u64>,
-    /// The current chain of frames: how long, where the next must start, what they're like.
+    /// The current chain of frames: how long, where the next must start (right after the last,
+    /// or a frame's time of stereo PCM after it), what they're like.
     chain: usize,
-    expect: u64,
+    expect: [u64; 2],
     like: Option<(Packing, Header)>,
     verdict: Verdict,
 }
@@ -1149,7 +1173,7 @@ impl Default for Sniffer {
 
 impl Sniffer {
     pub fn new() -> Self {
-        Self { framer: Framer::default(), decoder: Decoder::new(), pcm: Vec::new(), bytes: Vec::new(), seen: 0, sound: None, chain: 0, expect: 0, like: None, verdict: Verdict::Undecided }
+        Self { framer: Framer::default(), decoder: Decoder::new(), pcm: Vec::new(), bytes: Vec::new(), seen: 0, sound: None, chain: 0, expect: [0; 2], like: None, verdict: Verdict::Undecided }
     }
 
     /// Feed the next interleaved 16-bit samples, in the order the file has them.
@@ -1168,7 +1192,7 @@ impl Sniffer {
         self.framer.push(&self.bytes);
         while let Some(f) = self.framer.next_frame() {
             let like = (f.packing, f.header);
-            let follows = self.like == Some(like) && f.offset == self.expect;
+            let follows = self.like == Some(like) && self.expect.contains(&f.offset);
             if !follows {
                 self.decoder.reset();
             }
@@ -1180,7 +1204,7 @@ impl Sniffer {
             }
             self.chain = if follows { self.chain + 1 } else { 1 };
             self.like = Some(like);
-            self.expect = f.offset + f.packed_len as u64;
+            self.expect = [f.offset + f.packed_len as u64, f.offset + f.header.samples() as u64 * 4];
             if self.chain >= CHAIN {
                 self.verdict = Verdict::Dts(f.packing, f.header);
                 return self.verdict;
@@ -1410,6 +1434,29 @@ pub(crate) mod tests {
         bytes.as_chunks::<2>().0.iter().map(|&w| i16::from_le_bytes(w)).collect()
     }
 
+    /// 16-bit stereo PCM carrying `frames` frames of `s` as IEC 61937 does (S/PDIF from a DVD
+    /// player, `ffmpeg -f spdif`): to each frame a stretch of PCM as long as the frame plays,
+    /// its burst preamble (Pa Pb Pc Pd), the frame in 16-bit words, zeros.
+    pub(crate) fn iec_pcm(s: Shape, frames: usize) -> Vec<i16> {
+        let period = s.blocks * SUBBANDS * 4;
+        let kind = match s.blocks * SUBBANDS {
+            512 => 11,
+            1024 => 12,
+            _ => 13,
+        };
+        let mut bytes = Vec::new();
+        for k in 0..frames {
+            let f = frame(s, k);
+            let start = bytes.len();
+            for w in [0xf872u16, 0x4e1f, kind, (f.len() * 8) as u16] {
+                bytes.extend(w.to_le_bytes());
+            }
+            bytes.extend(pack(&f, Packing::Le16));
+            bytes.resize(start + period, 0);
+        }
+        bytes.as_chunks::<2>().0.iter().map(|&w| i16::from_le_bytes(w)).collect()
+    }
+
     /// What `frames` frames of a stream decode to, one after the other.
     pub(crate) fn decoded(s: Shape, frames: usize) -> Vec<f32> {
         let mut d = Decoder::new();
@@ -1562,6 +1609,41 @@ pub(crate) mod tests {
         assert!(matches!(sniff(&late), Verdict::Dts(..)));
         // Too short a chain is not enough.
         assert_eq!(sniff(&cd_pcm(0, CHAIN - 1)), Verdict::Pcm);
+    }
+
+    /// DTS in IEC 61937 bursts (a frame to each frame's time of PCM, zeros after it), at 48 and
+    /// 44.1 kHz, frames of 512 and 1024 samples.
+    #[test]
+    fn dts_in_iec_61937_bursts_is_told_by_its_frames() {
+        let shapes = [Shape { rate: 48_000, amode: 9, lfe: 2, blocks: 16, frame_bytes: 1006 }, Shape { frame_bytes: 2012, ..CD }];
+        for s in shapes {
+            let pcm = iec_pcm(s, 12);
+            let Verdict::Dts(packing, h) = sniff(&pcm) else { panic!("{} Hz: not found", s.rate) };
+            assert_eq!((packing, h.sample_rate, h.channels(), h.samples()), (Packing::Le16, s.rate, 6, s.blocks * 32));
+            let mut late = vec![0i16; 44_100 * 2];
+            late.extend(&pcm);
+            assert!(matches!(sniff(&late), Verdict::Dts(..)));
+            assert_eq!(sniff(&iec_pcm(s, CHAIN - 1)), Verdict::Pcm);
+            // Every third frame a sample off its place: no chain.
+            let mut off = pcm.clone();
+            for k in [9, 6, 3] {
+                off.splice(k * s.blocks * 64..k * s.blocks * 64, [0, 0]);
+            }
+            assert_eq!(sniff(&off), Verdict::Pcm);
+
+            // Each frame plays where its burst starts (behind the preamble's two samples), as
+            // many samples out as went in.
+            let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+            let mut st = Stream::new(Packing::Le16, 6, 0, 1, 4);
+            let mut out = Vec::new();
+            for piece in bytes.chunks(1000) {
+                st.feed(piece, &mut out);
+                drain(&mut st, &mut out);
+            }
+            let mut want = vec![0f32; 2 * 6];
+            want.extend(decoded(s, 12));
+            assert_eq!(out, want);
+        }
     }
 
     #[test]
