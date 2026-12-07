@@ -116,6 +116,10 @@ public struct Signal: Codable, Sendable, Hashable {
     /// float file, nor 24-bit audio padded out to 32. Can settle after the start: see
     /// `NowPlaying.signalNow`. (Missing from an older core: false.)
     public var sourceTruncated = false
+    /// A float file: when cut, rounded to a grid far finer than hearing, not shorn of a byte.
+    public var sourceFloat = false
+    /// What a cut source is cut to: the fewest bits a step on the way holds (older core: nil, 24).
+    public var sourceKeptBits: Int?
     /// f64 on the Rust side ("96000.0").
     public var deviceRate: Double
     public var dacBits: Int?
@@ -130,6 +134,8 @@ public struct Signal: Codable, Sendable, Hashable {
     /// "light" | "medium" | "strong"
     public var crossfeed: String?
     public var sourceLossy: Bool = false
+    /// What the source is where its file's type doesn't say it ("DTS-CD"); nil = what the type says.
+    public var sourceFormat: String?
     public var headroomDb: Double?
     public var headroomMeasured: Bool = false
     public var restoreFromHz: Double?
@@ -165,6 +171,8 @@ public struct Signal: Codable, Sendable, Hashable {
         sourceRate = try c.decode(Int.self, forKey: .sourceRate)
         sourceBits = try c.decodeIfPresent(Int.self, forKey: .sourceBits)
         sourceTruncated = try c.value(.sourceTruncated, or: false)
+        sourceFloat = try c.value(.sourceFloat, or: false)
+        sourceKeptBits = try c.decodeIfPresent(Int.self, forKey: .sourceKeptBits)
         deviceRate = try c.decode(Double.self, forKey: .deviceRate)
         dacBits = try c.decodeIfPresent(Int.self, forKey: .dacBits)
         dacFloat = try c.value(.dacFloat, or: false)
@@ -177,6 +185,7 @@ public struct Signal: Codable, Sendable, Hashable {
         convolution = try c.decodeIfPresent(String.self, forKey: .convolution)
         crossfeed = try c.decodeIfPresent(String.self, forKey: .crossfeed)
         sourceLossy = try c.value(.sourceLossy, or: false)
+        sourceFormat = try c.decodeIfPresent(String.self, forKey: .sourceFormat)
         headroomDb = try c.decodeIfPresent(Double.self, forKey: .headroomDb)
         headroomMeasured = try c.value(.headroomMeasured, or: false)
         restoreFromHz = try c.decodeIfPresent(Double.self, forKey: .restoreFromHz)

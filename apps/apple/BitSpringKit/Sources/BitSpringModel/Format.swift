@@ -86,6 +86,18 @@ extension Strings {
         }
     }
 
+    /// What a cut source loses: a float one is rounded to `sourceKeptBits` bits (with how far
+    /// below full scale the difference lies, ~6 dB a bit), an integer one shorn down to them.
+    public func truncation(_ signal: Signal?) -> String {
+        let bits = String(signal?.sourceBits ?? 32)
+        let to = signal?.sourceKeptBits ?? 24
+        if signal?.sourceFloat == true {
+            // At most half the last bit: −6.02 dB a bit, floored so the claim holds (32: −192.66 dB).
+            return t("step.roundFloat", ["bits": bits, "to": String(to), "db": String(Int((6.0206 * Double(to)).rounded(.down)))])
+        }
+        return t("step.truncate", ["bits": bits, "to": String(to)])
+    }
+
     /// The system mixer that shared mode goes through.
     public func osMixer(_ platform: Platform) -> String {
         t(platform == .mac ? "mixer.mac" : "mixer.ios")

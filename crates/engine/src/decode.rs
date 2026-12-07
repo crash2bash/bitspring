@@ -64,6 +64,9 @@ pub struct Track {
     pub float: bool,
     /// Lossy codec (MP3, AAC, Vorbis, Opus): decoded peaks may exceed full scale.
     pub lossy: bool,
+    /// What the audio is where the file's type doesn't say it: "DTS-CD" for a DTS stream
+    /// hidden in a FLAC or WAV. None = what the file's type says.
+    pub format: Option<&'static str>,
     pub meta: TrackMeta,
     /// Storage, CHUNK_FRAMES frames each: f32 samples (PCM) or 2 bytes per channel (DoP).
     /// Allocated as the decoder gets there, freed (null again) once behind the window.
@@ -321,6 +324,7 @@ impl Track {
             bits_per_sample: bits,
             float: false,
             lossy,
+            format: None,
             meta,
             chunks: (0..n).map(|_| AtomicPtr::new(std::ptr::null_mut())).collect(),
             base: AtomicUsize::new(0),
@@ -354,6 +358,7 @@ impl Track {
             bits_per_sample: Some(1),
             float: false,
             lossy: false,
+            format: None,
             meta,
             chunks: (0..frames.div_ceil(CHUNK_FRAMES) + 1).map(|_| AtomicPtr::new(std::ptr::null_mut())).collect(),
             base: AtomicUsize::new(0),
@@ -1446,22 +1451,55 @@ fn seek_decoder(format: &mut dyn FormatReader, decoder: &mut dyn AudioDecoder, t
     Some((start, Trim { skip: wanted - actual, keep: trim.keep.map(|k| k.saturating_sub(start)) }))
 }
 
-/// Decode packets into `track` until the end, an error, or `alive()` says stop.
-fn run(format: &mut dyn FormatReader, decoder: &mut dyn AudioDecoder, track_id: u32, track: &Track, trim: Trim, alive: impl Fn() -> bool) {
+/// Decode packets into `track` until the end, an error, or `alive()` says stop. `cd`: the
+/// PCM is a DTS-CD, and what goes into the track is what its DTS stream decodes to.
+fn run(format: &mut dyn FormatReader, decoder: &mut dyn AudioDecoder, track_id: u32, track: &Track, trim: Trim, mut cd: Option<crate::dts::Cd>, alive: impl Fn() -> bool) {
     let mut scratch: Vec<f32> = Vec::new();
     let ch = track.channels;
     let (mut skip, mut left) = (trim.skip, trim.keep.unwrap_or(usize::MAX));
+    // Into the track, past what the trim cuts. False once nothing more is wanted.
+    let mut take = |data: &[f32]| -> bool {
+        let s = skip.min(data.len() / ch);
+        skip -= s;
+        let data = &data[s * ch..];
+        let k = (data.len() / ch).min(left);
+        left -= k;
+        if !data.is_empty() && !track.push(&data[..k * ch]) {
+            return false;
+        }
+        left > 0 // (else the rest is the encoder's padding)
+    };
+    let mut finished = false;
     let error = loop {
         // Local files: wait while the window ahead is full (and free what's well behind).
         if !track.make_room(&alive) {
             break None;
         }
+        // (A DTS-CD's long silences come a part at a time.)
+        if let Some(cd) = cd.as_mut().filter(|cd| cd.pending()) {
+            if !take(cd.drain()) {
+                break None;
+            }
+            continue;
+        }
+        if finished {
+            break None;
+        }
         let packet = match format.next_packet() {
-            Ok(Some(p)) => p,
-            Ok(None) => break None,
-            // A truncated tail shouldn't throw away everything decoded so far.
-            Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break None,
+            Ok(Some(p)) => Some(p),
+            // (A truncated tail shouldn't throw away everything decoded so far.)
+            Ok(None) => None,
+            Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => None,
             Err(e) => break Some(format!("demux: {e}")),
+        };
+        let Some(packet) = packet else {
+            if let Some(cd) = cd.as_mut().filter(|_| !finished) {
+                finished = true;
+                if take(cd.finish()) {
+                    continue;
+                }
+            }
+            break None;
         };
         if packet.track_id != track_id {
             continue;
@@ -1477,17 +1515,12 @@ fn run(format: &mut dyn FormatReader, decoder: &mut dyn AudioDecoder, track_id: 
                 }
                 scratch.resize(buf.samples_interleaved(), f32::MID);
                 buf.copy_to_slice_interleaved(&mut scratch);
-                let mut data = &scratch[..];
-                let s = skip.min(data.len() / ch);
-                skip -= s;
-                data = &data[s * ch..];
-                let k = (data.len() / ch).min(left);
-                left -= k;
-                if !data.is_empty() && !track.push(&data[..k * ch]) {
+                let data = match &mut cd {
+                    Some(cd) => cd.feed_f32(&scratch),
+                    None => &scratch[..],
+                };
+                if !take(data) {
                     break None;
-                }
-                if left == 0 {
-                    break None; // the rest is the encoder's padding
                 }
             }
             // A single corrupt frame: skip it, as every player does.
@@ -1499,6 +1532,35 @@ fn run(format: &mut dyn FormatReader, decoder: &mut dyn AudioDecoder, track_id: 
         log::warn!("{e}");
     }
     track.finish(error);
+}
+
+/// A file's PCM from the start as 16-bit samples (interleaved), to `each` in the pieces it
+/// decodes in, until `each` has had enough (returns false) or the file ends.
+pub(crate) fn pcm16(path: &Path, mut each: impl FnMut(&[i16]) -> bool) -> Result<()> {
+    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let Opened { mut format, mut decoder, track_id, .. } = open(Box::new(file), &hint_for(path), None, None, None)?;
+    let mut pcm: Vec<i16> = Vec::new();
+    loop {
+        let packet = match format.next_packet() {
+            Ok(Some(p)) => p,
+            Ok(None) => return Ok(()),
+            Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(e) => bail!("demux: {e}"),
+        };
+        if packet.track_id != track_id {
+            continue;
+        }
+        match decoder.decode(&packet) {
+            Ok(buf) => {
+                buf.copy_to_vec_interleaved(&mut pcm);
+                if !each(&pcm) {
+                    return Ok(());
+                }
+            }
+            Err(SymError::DecodeError(_)) => {}
+            Err(e) => bail!("decode: {e}"),
+        }
+    }
 }
 
 /// Open any byte source and start decoding it in the background. Returns as soon as the
@@ -1529,7 +1591,11 @@ fn open_stream_trimmed(source: Box<dyn MediaSource>, hint: Hint, expected_secs: 
         Local::File { edit, range, path, .. } => (*edit, *range, Some(path.clone())),
         Local::No => (None, None, None),
     };
-    let Opened { mut format, mut decoder, track_id, mut track, mut trim, ts_delay, pre_roll } = open(source, &hint, None, edit, range)?;
+    let Opened { mut format, mut decoder, track_id, mut track, mut trim, ts_delay, mut pre_roll } = open(source, &hint, None, edit, range)?;
+    let cd = path.as_deref().and_then(|p| dts_cd(p, &mut track));
+    if let Some(cd) = &cd {
+        pre_roll = pre_roll.max(cd.pre_roll());
+    }
     if let Local::File { start_secs, .. } = local {
         // Seek to the start: one asked for, or a CUE track's place in its image.
         if (start_secs > 0.0 || trim.skip >= track.sample_rate as usize)
@@ -1572,9 +1638,15 @@ fn open_stream_trimmed(source: Box<dyn MediaSource>, hint: Hint, expected_secs: 
         // (and stop downloading, for a stream).
         let alive = || Arc::strong_count(&mine) > 1;
         let _guard = FinishOnPanic(&mine);
-        run(&mut *format, &mut *decoder, track_id, &mine, trim, alive);
+        run(&mut *format, &mut *decoder, track_id, &mine, trim, cd, alive);
     })?;
     Ok(track)
+}
+
+/// DTS hidden in the PCM of the file `track` was opened on (DTS-CD): the track becomes what
+/// the DTS stream decodes to, and what [`run`] feeds it goes through the returned converter.
+fn dts_cd(path: &Path, track: &mut Track) -> Option<crate::dts::Cd> {
+    crate::dts::sniff_track(path, track).map(|found| crate::dts::Cd::new(found, track))
 }
 
 /// The picture rippers leave next to the tracks (cover.jpg and the like), as cover art: for
@@ -1623,9 +1695,15 @@ fn hint_for(path: &Path) -> Hint {
 
 /// Decode a whole file before returning (CLI tools, tests).
 pub fn load_track(path: &Path) -> Result<Track> {
-    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let Opened { mut format, mut decoder, track_id, track, trim, .. } = open(Box::new(file), &hint_for(path), None, file_edit(path), None)?;
-    run(&mut *format, &mut *decoder, track_id, &track, trim, || true);
+    let track = if crate::dts::is_dts_path(path) {
+        crate::dts::load(path)?
+    } else {
+        let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+        let Opened { mut format, mut decoder, track_id, mut track, trim, .. } = open(Box::new(file), &hint_for(path), None, file_edit(path), None)?;
+        let cd = dts_cd(path, &mut track);
+        run(&mut *format, &mut *decoder, track_id, &track, trim, cd, || true);
+        track
+    };
     match track.error() {
         Some(e) if track.ready_frames() == 0 => Err(anyhow!(e)),
         _ => Ok(track),
@@ -1639,7 +1717,7 @@ pub(crate) fn open_windowed(path: &Path, bytes: usize) -> Arc<Track> {
     let Opened { mut format, mut decoder, track_id, track, trim, .. } = open(Box::new(file), &hint_for(path), None, None, None).unwrap();
     let t = Arc::new(track.windowed(bytes));
     let mine = t.clone();
-    std::thread::spawn(move || run(&mut *format, &mut *decoder, track_id, &mine, trim, || Arc::strong_count(&mine) > 1));
+    std::thread::spawn(move || run(&mut *format, &mut *decoder, track_id, &mine, trim, None, || Arc::strong_count(&mine) > 1));
     t
 }
 
@@ -1676,7 +1754,7 @@ pub(crate) mod tests {
 
     /// A stereo 44.1 kHz WAV of `samples` (little-endian, `bits` each): `tag` 1 for integers,
     /// 3 for float.
-    fn wav_of(name: &str, tag: u16, bits: u16, samples: &[u8]) -> std::path::PathBuf {
+    pub(crate) fn wav_of(name: &str, tag: u16, bits: u16, samples: &[u8]) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!("hifi-{name}-{}.wav", std::process::id()));
         let block = 2 * bits / 8;
         let mut w = Vec::new();
@@ -1707,6 +1785,23 @@ pub(crate) mod tests {
         let t = load_track(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         t
+    }
+
+    /// A DTS-CD decoded whole (the CLI's `info`) is what it plays as: its DTS stream's 5.1.
+    #[test]
+    fn a_dts_cd_loads_whole_as_5_1() {
+        use crate::dts_core::tests::{CD, cd_pcm, decoded};
+        let (lead, frames) = (141, 100);
+        let pcm: Vec<u8> = cd_pcm(lead, frames).iter().flat_map(|s| s.to_le_bytes()).collect();
+        let path = wav_of("dts-cd-whole", 1, 16, &pcm);
+        let t = load_track(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((t.channels, t.bits_per_sample, t.lossy), (6, None, true));
+        let mut want = vec![0.0; lead * 6];
+        want.extend(decoded(CD, frames));
+        let mut got = Vec::new();
+        crate::quality::read_all(&t, |s| got.extend_from_slice(s)).unwrap();
+        assert_eq!(got, want);
     }
 
     #[test]
@@ -1902,7 +1997,7 @@ pub(crate) mod tests {
         let Opened { mut format, mut decoder, track_id, track, trim, .. } = open(Box::new(file), &hint_for(&path), None, None, None).unwrap();
         let t = Arc::new(track.windowed(8 << 20));
         let mine = t.clone();
-        let decoding = std::thread::spawn(move || run(&mut *format, &mut *decoder, track_id, &mine, trim, || true));
+        let decoding = std::thread::spawn(move || run(&mut *format, &mut *decoder, track_id, &mine, trim, None, || true));
         let mut most = 0;
         let mut frame = 0;
         let step = 4_800; // 0.1 s

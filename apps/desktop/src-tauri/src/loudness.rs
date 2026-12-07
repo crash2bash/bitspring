@@ -84,6 +84,8 @@ pub struct Loudness {
     /// Bumped with every result stored, so the UI knows when to fetch the figures again.
     rev: Arc<AtomicU64>,
     file: Option<PathBuf>,
+    /// Held while the figures are taken and written out (see [`Loudness::save`]).
+    write: Arc<Mutex<()>>,
     work: Arc<Work>,
 }
 
@@ -105,7 +107,7 @@ impl Loudness {
         let moved = app.path().document_dir().is_ok_and(|d| crate::folders::rebase_keys(&mut cache, &d));
         #[cfg(not(target_os = "ios"))]
         let moved = false;
-        let l = Self { cache: Arc::new(Mutex::new(cache)), dirty: Arc::new(AtomicBool::new(moved)), rev: Arc::default(), file, work: Arc::default() };
+        let l = Self { cache: Arc::new(Mutex::new(cache)), dirty: Arc::new(AtomicBool::new(moved)), rev: Arc::default(), file, write: Arc::default(), work: Arc::default() };
         // Results arrive one track at a time: write them out at most every few seconds, and
         // tell the window there are new figures to show (no more often than that either).
         let saver = l.clone();
@@ -119,16 +121,22 @@ impl Loudness {
                     told = rev;
                     crate::library::changed_event(&app);
                 }
-                if saver.dirty.swap(false, Ordering::AcqRel)
-                    && let Some(f) = &saver.file
-                {
-                    let snapshot = saver.cache.lock().unwrap().clone();
-                    // Best effort: a lost write only means measuring those files again.
-                    let _ = hifi_engine::store::save_json(f, &snapshot);
+                if saver.dirty.swap(false, Ordering::AcqRel) {
+                    saver.save();
                 }
             }
         });
         l
+    }
+
+    /// Write the figures out as they are now. Taken and written under one lock: the writes
+    /// come one after the other, never an older picture over a newer one.
+    fn save(&self) {
+        let Some(f) = &self.file else { return };
+        let _writing = self.write.lock().unwrap();
+        let snapshot = self.cache.lock().unwrap().clone();
+        // Best effort: a lost write only means measuring those files again.
+        let _ = hifi_engine::store::save_json(f, &snapshot);
     }
 
     /// What was measured of the file as it is now — by the current rules, or by older ones
@@ -151,6 +159,24 @@ impl Loudness {
         cache.insert(path.to_string(), Entry { rules: loudness::RULES_VERSION, size, mtime, measured, tagged });
         drop(cache);
         self.dirty.store(true, Ordering::Release);
+        self.rev.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Drop what was measured of `paths` (they now play as something else: a DTS-CD found in
+    /// what was taken for stereo PCM), and write that down at once: the library's index,
+    /// written next, no longer says so.
+    pub(crate) fn forget(&self, paths: &[String]) {
+        let mut cache = self.cache.lock().unwrap();
+        let before = cache.len();
+        for p in paths {
+            cache.remove(p);
+        }
+        if cache.len() == before {
+            return;
+        }
+        drop(cache);
+        // (After any write the saver is in the middle of.)
+        self.save();
         self.rev.fetch_add(1, Ordering::AcqRel);
     }
 
@@ -675,6 +701,51 @@ mod tests {
         // Levelling off: the track plays as it is.
         l.level(&lib, &DspSettings::default(), &path, &t);
         assert_eq!(t.level(), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A file found to play as something else (a DTS-CD): what was measured of it goes, at
+    /// once in the file the results are kept in too; the others stay.
+    #[test]
+    fn what_was_measured_of_a_redecoded_file_goes() {
+        let d = tmpdir("forget");
+        let (a, b) = (tone(&d, "a.flac", 0.5), tone(&d, "b.flac", 0.25));
+        let kept = d.join("loudness.json");
+        let l = Loudness { file: Some(kept.clone()), ..Default::default() };
+        for p in [&a, &b] {
+            l.store(p, loudness::analyze(Path::new(p)).unwrap());
+        }
+        l.forget(std::slice::from_ref(&a));
+        assert!(l.cached(&a).is_none());
+        assert!(l.cached(&b).is_some());
+        let saved: HashMap<String, Entry> = hifi_engine::store::load_json(&kept).unwrap();
+        assert_eq!(saved.keys().collect::<Vec<_>>(), [&b]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The saver in the middle of writing what it took before a file's figures were dropped:
+    /// the drop is written after it, not overwritten by it.
+    #[test]
+    fn dropped_figures_are_written_after_the_saver() {
+        let d = tmpdir("forget-saver");
+        let (a, b) = (tone(&d, "a.flac", 0.5), tone(&d, "b.flac", 0.25));
+        let kept = d.join("loudness.json");
+        let l = Loudness { file: Some(kept.clone()), ..Default::default() };
+        for p in [&a, &b] {
+            l.store(p, loudness::analyze(Path::new(p)).unwrap());
+        }
+        let writing = l.write.lock().unwrap();
+        let before = l.cache.lock().unwrap().clone();
+        let forgetting = {
+            let (l, a) = (l.clone(), a.clone());
+            std::thread::spawn(move || l.forget(&[a]))
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        hifi_engine::store::save_json(&kept, &before).unwrap();
+        drop(writing);
+        forgetting.join().unwrap();
+        let saved: HashMap<String, Entry> = hifi_engine::store::load_json(&kept).unwrap();
+        assert_eq!(saved.keys().collect::<Vec<_>>(), [&b]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

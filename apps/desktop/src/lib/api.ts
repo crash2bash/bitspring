@@ -36,6 +36,10 @@ export interface Signal {
    *  32-bit float file, nor 24-bit audio padded out to 32. Can settle after the start: see
    *  `signalNow`. (Missing from an older engine: false.) */
   sourceTruncated?: boolean;
+  /** A float file: when cut, rounded to a grid far finer than hearing, not shorn of a byte. */
+  sourceFloat?: boolean;
+  /** What a cut source is cut to: the fewest bits a step on the way holds (older engine: 24). */
+  sourceKeptBits?: number | null;
   deviceRate: number;
   dacBits: number | null;
   dacFloat: boolean;
@@ -49,6 +53,8 @@ export interface Signal {
   convolution: string | null;
   crossfeed: Crossfeed | null;
   sourceLossy: boolean;
+  /** What the source is where its file's type doesn't say it ("DTS-CD"); null = what the type says. */
+  sourceFormat?: string | null;
   headroomDb: number | null;
   headroomMeasured: boolean;
   restoreFromHz: number | null;
@@ -740,6 +746,15 @@ export function systemVolumeAtUnity({ systemVolume }: Pick<Status, "systemVolume
   return systemVolume === null || systemVolume >= 0.999;
 }
 /** The system mixer that shared mode goes through. */
+/** What a cut source loses: a float one is rounded to `sourceKeptBits` bits (with how far below
+ *  full scale the difference lies, ~6 dB a bit), an integer one shorn down to them. */
+export function truncation(signal: Signal): string {
+  const bits = signal.sourceBits ?? 32;
+  const to = signal.sourceKeptBits ?? 24;
+  // At most half the last bit: −6.02 dB a bit, floored so the claim holds (32: −192.66 dB).
+  return signal.sourceFloat ? t("step.roundFloat", { bits, to, db: Math.floor(6.0206 * to) }) : t("step.truncate", { bits, to });
+}
+
 export function osMixer(): string {
   return t(isWindows ? "mixer.windows" : isIOS ? "mixer.ios" : isAndroid ? "mixer.android" : "mixer.mac");
 }
@@ -906,7 +921,7 @@ export const api = {
   stop: () => call<void>("stop"),
 };
 
-export const AUDIO_EXTENSIONS = ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso"];
+export const AUDIO_EXTENSIONS = ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso", "dts"];
 
 export function isAudioPath(p: string): boolean {
   const ext = p.split(".").pop()?.toLowerCase() ?? "";

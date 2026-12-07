@@ -332,6 +332,10 @@ struct SignalDto {
     /// float file, or 24-bit audio padded out to 32, is not (see `Track::significant_bits`).
     /// Can settle after the start: the status has it as it is now.
     source_truncated: bool,
+    /// A float file: when cut, rounded to a finer grid than hearing (see `source_kept_bits`).
+    source_float: bool,
+    /// What a cut source is cut to: the fewest bits a step on the way holds.
+    source_kept_bits: Option<u32>,
     device_rate: f64,
     dac_bits: Option<u32>,
     dac_float: bool,
@@ -345,6 +349,9 @@ struct SignalDto {
     crossfeed: Option<String>,
     /// Source is MP3/AAC/Vorbis/Opus.
     source_lossy: bool,
+    /// What the source is where its file's type doesn't say it ("DTS-CD": DTS in a FLAC or
+    /// WAV). None = what the file's type says.
+    source_format: Option<&'static str>,
     /// Anti-clipping gain applied to this lossy track (dB, negative), if any.
     headroom_db: Option<f64>,
     /// Headroom measured on the whole track (false = safe default while a stream downloads).
@@ -399,6 +406,8 @@ impl From<&SignalPath> for SignalDto {
             source_rate: p.source_rate,
             source_bits: p.source_bits,
             source_truncated: p.source_truncated,
+            source_float: p.source_float,
+            source_kept_bits: p.source_kept_bits,
             device_rate: p.device_rate,
             dac_bits: p.physical.map(|f| f.bits),
             dac_float: p.physical.is_some_and(|f| f.float),
@@ -411,6 +420,7 @@ impl From<&SignalPath> for SignalDto {
             convolution: p.convolution.clone(),
             crossfeed: p.crossfeed.map(crossfeed_key),
             source_lossy: p.source_lossy,
+            source_format: p.source_format,
             headroom_db: p.lossy.filter(|l| l.gain < 1.0).map(|l| l.gain_db()),
             headroom_measured: p.lossy.is_none_or(|l| l.gain_measured),
             restore_from_hz: p.lossy.and_then(|l| l.restore_from_hz),
@@ -709,7 +719,7 @@ fn mac_menu(app: &tauri::AppHandle, labels: &std::collections::HashMap<String, S
     Menu::with_items(app, &[&app_menu, &edit, &view, &window])
 }
 
-const AUDIO_EXTENSIONS: [&str; 17] = ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso"];
+const AUDIO_EXTENSIONS: [&str; 18] = ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso", "dts"];
 
 /// Turn dropped files and folders into a flat, ordered list of audio files.
 /// Folders are walked recursively and sorted by path, so an album lands in track order.
@@ -2012,13 +2022,14 @@ fn start_up(app: &tauri::AppHandle) -> std::io::Result<()> {
     }
     // First: whatever breaks from here on leaves a report (on this device only).
     crash::install(app);
-    // (Before the library: its first scan looks the favourite albums up when it ends.)
+    // (Before the library: its first scan looks the favourite albums up when it ends, and
+    // drops what was measured of files that play as something else now.)
     app.manage(marks::Marks::load(app));
+    app.manage(quality::Quality::load(app));
+    app.manage(loudness::Loudness::load(app));
     let lib = library::Library::load(app);
     app.manage(lib);
     app.manage(playlists::Playlists::default());
-    app.manage(quality::Quality::load(app));
-    app.manage(loudness::Loudness::load(app));
     app.manage(remote::Remote::load(app));
     app.manage(abx::Abx::default());
     app.manage(ripcheck::RipCheck::load(app));

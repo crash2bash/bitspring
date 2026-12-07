@@ -6,6 +6,8 @@ import dev.local.hifi.core.Signal
 import dev.local.hifi.core.SignalNow
 import dev.local.hifi.core.SignalState
 import dev.local.hifi.core.Status
+import dev.local.hifi.core.filePath
+import dev.local.hifi.core.formatOf
 import dev.local.hifi.core.signalNow
 import dev.local.hifi.core.signalState
 import org.junit.Assert.assertEquals
@@ -41,5 +43,13 @@ class SignalNowTest {
         assertEquals(SignalNow(bitPerfect = false, sourceTruncated = true), signalNow(now, settled.copy(nowRev = 8)))
         assertEquals(SignalNow(bitPerfect = false, sourceTruncated = true), signalNow(now, Status(active = true, nowRev = 7)))
         assertEquals(SignalState.Processed, signalState(now, settled.copy(active = false)))
+    }
+
+    /** A track of a DSD image with a CUE sheet reads as its image file (the readout's format). */
+    @Test
+    fun aDsdImagesTrackIsItsImagesFormat() {
+        assertEquals("/m/Image.dff", filePath("/m/Image.dff#cue:4537-9801"))
+        assertEquals("DFF", formatOf("/m/Image.dff#cue:4537-9801"))
+        assertEquals("DSF", formatOf("/m/Image.dsf#cue:9801-"))
     }
 }

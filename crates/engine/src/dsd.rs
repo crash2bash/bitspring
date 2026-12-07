@@ -28,6 +28,7 @@ use symphonia::core::meta::{MetadataOptions, MetadataReader};
 use symphonia::default::meta::Id3v2Reader;
 
 use crate::channels::Speaker;
+use crate::cue::Range;
 use crate::decode::{DsdSource, Track, TrackMeta, meta_from_revision};
 
 /// 1-bit sample rate of DSD64 (64 × 44.1 kHz).
@@ -59,7 +60,12 @@ pub enum DsdMode {
     Pcm,
 }
 
+/// A DSF, DFF or DSD WavPack file, a SACD image's track, or a CUE track of a DSD image (whose
+/// image file is what is looked at).
 pub fn is_dsd_path(p: &Path) -> bool {
+    if let Some((file, Some(_))) = p.to_str().map(crate::cue::split) {
+        return is_dsd_path(Path::new(file));
+    }
     p.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("dsf") || e.eq_ignore_ascii_case("dff"))
@@ -142,8 +148,11 @@ fn id3_meta(tag: &[u8]) -> TrackMeta {
     }
 }
 
-/// Parse a DSF or DFF header (and its tags).
+/// Parse a DSF or DFF header (and its tags). A CUE track's path reads as its image file's.
 pub fn probe(path: &Path) -> Result<DsdHeader> {
+    if let Some((file, Some(_))) = path.to_str().map(crate::cue::split) {
+        return probe(Path::new(file));
+    }
     if let Some(s) = path.to_str().filter(|s| crate::sacd::split(s).1.is_some()) {
         let t = crate::sacd::probe(s)?;
         return Ok(DsdHeader { rate: t.rate, channels: t.channels, speakers: None, samples: t.samples, meta: t.meta, container: "SACD", layout: Layout::Sacd, data_start: 0, data_len: 0 });
@@ -348,16 +357,13 @@ fn probe_dff(f: &mut File, file_len: u64) -> Result<DsdHeader> {
         b"DSD " => {}
         b"DST " => {
             let (body, size) = dst.ok_or_else(|| anyhow!("DSDIFF: DST-compressed, but no DST sound data"))?;
-            // DST frames are 1/75 s of DSD64 by definition; nothing else exists to decode.
-            if rate != DSD64 {
-                bail!("DSDIFF: DST-compressed {} (DST is defined for DSD64 only)", dsd_name(rate));
-            }
-            let d = crate::dsdiff_dst::probe(f, file_len, body, size, channels, index)?;
+            // DST frames are 1/75 s: 4704 bytes per channel at DSD64, longer at higher rates.
+            let d = crate::dsdiff_dst::probe(f, file_len, body, size, rate, channels, index)?;
             return Ok(DsdHeader {
                 rate,
                 channels,
                 speakers,
-                samples: d.frames * crate::dsdiff_dst::FRAME_BYTES * 8,
+                samples: d.frames * d.frame_bytes * 8,
                 meta,
                 container: "DFF",
                 layout: Layout::Dst(d),
@@ -409,7 +415,7 @@ fn start_step(h: &DsdHeader) -> u64 {
         Layout::Dsf { block, .. } => block as u64,
         Layout::Dff => 4096,
         Layout::Sacd => crate::sacd::FRAME_BYTES,
-        Layout::Dst(_) => crate::dsdiff_dst::FRAME_BYTES,
+        Layout::Dst(d) => d.frame_bytes,
         Layout::WavPack => crate::wavpack_dsd::STEP,
     }
 }
@@ -501,15 +507,54 @@ pub fn open_dsd(path: &Path, mode: DsdMode) -> Result<Arc<Track>> {
 
 /// [`open_dsd`], from `start_secs` on.
 pub fn open_dsd_at(path: &Path, mode: DsdMode, start_secs: f64) -> Result<Arc<Track>> {
+    open_range_at(path, mode, None, start_secs, TrackMeta::default())
+}
+
+/// [`open_dsd_at`] for part of a file (a CUE track of a DSD image): `start_secs` counts from
+/// the start of that part, reading stops at its end, and the sheet's tags (`meta`) win over
+/// the file's.
+///
+/// A range edge (a CUE frame, 1/75 s) is the output frame [`Range::start_at`] gives at the
+/// track's rate, rounded down where that isn't whole. It is whole at every DSD rate of the
+/// 44.1 and 48 kHz families in both modes: at DSD64 a CUE frame is 2352 DoP or PCM frames,
+/// 4704 bytes per channel, one DST frame. Reading starts where the container can start before
+/// the edge (a whole DSF block, a whole DST frame; for PCM one such step earlier still, for the
+/// filters to settle) and what comes before the edge is dropped, so an edge is never moved to
+/// a block boundary; the end is cut at its frame. The tracks of an image, one after the other,
+/// are the whole file's output frame for frame.
+pub fn open_range_at(path: &Path, mode: DsdMode, range: Option<Range>, start_secs: f64, meta: TrackMeta) -> Result<Arc<Track>> {
     let mut h = probe(path)?;
-    if h.meta.cover.is_none() {
-        h.meta.cover = crate::decode::folder_cover(path);
+    let file = std::mem::take(&mut h.meta);
+    let mut meta = TrackMeta {
+        title: meta.title.or(file.title),
+        artist: meta.artist.or(file.artist),
+        album: meta.album.or(file.album),
+        album_artist: meta.album_artist.or(file.album_artist),
+        genre: meta.genre.or(file.genre),
+        year: meta.year.or(file.year),
+        track_number: meta.track_number.or(file.track_number),
+        disc_number: meta.disc_number.or(file.disc_number),
+        cover: meta.cover.or(file.cover),
+        gain: if range.is_some() { file.gain.of_image() } else { file.gain },
+    };
+    if meta.cover.is_none() {
+        meta.cover = crate::decode::folder_cover(path);
     }
+    let rate = match mode {
+        DsdMode::Dop => h.rate / 16,
+        DsdMode::Pcm => pcm_rate(h.rate),
+    };
+    // Bytes per channel per output frame: 2 for DoP (16 bits), the decimation for PCM.
+    let per_frame = (h.rate / 8 / rate) as u64;
+    // The part of the file that is the track, in output frames.
+    let whole = h.samples / 8 / per_frame;
+    let first = range.map_or(0, |r| r.start_at(rate) as u64).min(whole);
+    let end = range.and_then(|r| r.len_at(rate)).map_or(whole, |len| (first + len as u64).min(whole));
+    let length = end - first;
     let mut track = match mode {
-        DsdMode::Dop => Track::new_dop(h.rate, h.channels, h.meta.clone(), (h.samples / 16) as usize),
+        DsdMode::Dop => Track::new_dop(h.rate, h.channels, meta, length as usize),
         DsdMode::Pcm => {
-            let rate = pcm_rate(h.rate);
-            let mut t = Track::new(rate, h.channels, None, false, h.meta.clone(), (h.duration_secs() * rate as f64) as usize);
+            let mut t = Track::new(rate, h.channels, None, false, meta, length as usize);
             t.dsd = Some(DsdSource { rate: h.rate, dop: false });
             t
         }
@@ -517,16 +562,21 @@ pub fn open_dsd_at(path: &Path, mode: DsdMode, start_secs: f64) -> Result<Arc<Tr
     if let Some(speakers) = h.speakers.clone().filter(|s| s.len() == track.channels) {
         track.layout = speakers;
     }
-    // Bytes per channel per output frame: 2 for DoP (16 bits), the decimation for PCM.
-    let per_frame = (h.rate / 8 / track.sample_rate) as u64;
-    let target = (start_secs.max(0.0) * track.sample_rate as f64) as u64;
+    let start = ((start_secs.max(0.0) * rate as f64) as u64).min(length);
+    // A track that ends before the file stops at its end; one that runs to the end of the file
+    // takes all the file has.
+    let mut left = match range.and_then(|r| r.end) {
+        Some(_) => (length - start) as usize,
+        None => usize::MAX,
+    };
+    let target = first + start;
     // Start a block early: the converter's filters settle on it, and its output is dropped.
     let step = start_step(&h);
     let warm = if mode == DsdMode::Pcm { step } else { 0 };
     let from = (target * per_frame).saturating_sub(warm) / step * step;
-    let first = from / per_frame; // the frame the bytes at `from` become
-    let mut skip = (target - first.min(target)) as usize;
-    let track = Arc::new(track.starting_at(target as usize).windowed(crate::decode::WINDOW_BYTES));
+    let read_first = from / per_frame; // the frame the bytes at `from` become
+    let mut skip = (target - read_first.min(target)) as usize;
+    let track = Arc::new(track.starting_at(start as usize).windowed(crate::decode::WINDOW_BYTES));
     let mine = track.clone();
     let path = path.to_path_buf();
     let mut converter = match mode {
@@ -563,13 +613,17 @@ pub fn open_dsd_at(path: &Path, mode: DsdMode, start_secs: f64) -> Result<Arc<Tr
                     let fb = ch * 2;
                     let s = skip.min(frame_buf.len() / fb);
                     skip -= s;
-                    mine.push_dop(&frame_buf[s * fb..])
+                    let n = (frame_buf.len() / fb - s).min(left);
+                    left -= n;
+                    mine.push_dop(&frame_buf[s * fb..(s + n) * fb]) && left > 0
                 }
                 Some(conv) => {
                     conv.process(runs, &mut pcm);
                     let s = skip.min(pcm.len() / ch);
                     skip -= s;
-                    mine.push(&pcm[s * ch..])
+                    let n = (pcm.len() / ch - s).min(left);
+                    left -= n;
+                    mine.push(&pcm[s * ch..(s + n) * ch]) && left > 0
                 }
             }
         });
@@ -901,9 +955,106 @@ pub fn read_runs(path: &Path, sink: impl FnMut(&[Vec<u8>]) -> bool) -> Result<Ds
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// "mm:ss:ff" of `frames` CD frames.
+    fn msf(frames: u64) -> String {
+        format!("{:02}:{:02}:{:02}", frames / 4500, frames / 75 % 60, frames % 75)
+    }
+
+    /// `file` (alone in its folder) with a CUE sheet of tracks starting at `starts` (CD frames):
+    /// the library lists the tracks, each plays exactly its part of the file in both modes
+    /// (the tracks one after the other are the whole file's output), and a track opened in its
+    /// middle plays what the whole file has there.
+    pub(crate) fn plays_as_its_tracks(file: &Path, starts: &[u64]) {
+        let dir = file.parent().unwrap();
+        let name = file.file_name().unwrap().to_string_lossy();
+        let mut sheet = format!("PERFORMER \"Ensemble\"\nTITLE \"Album\"\nFILE \"{name}\" WAVE\n");
+        for (i, &s) in starts.iter().enumerate() {
+            sheet += &format!("  TRACK {:02} AUDIO\n    TITLE \"T{}\"\n    INDEX 01 {}\n", i + 1, i + 1, msf(s));
+        }
+        std::fs::write(dir.join("Album.cue"), sheet).unwrap();
+        let h = probe(file).unwrap();
+        let total = h.duration_secs() * 75.0;
+
+        // The library: the sheet's tracks, as long as their parts.
+        let r = crate::library::scan(&[dir.to_path_buf()], &[], &[], |_, _| {}, |_, _| {});
+        assert!(r.failed.is_empty(), "{name}: {:?}", r.failed);
+        let ts = &r.tracks;
+        assert_eq!(ts.len(), starts.len(), "{name}");
+        for (i, t) in ts.iter().enumerate() {
+            let end = starts.get(i + 1).map_or(total, |&e| e as f64);
+            assert_eq!(t.title, format!("T{}", i + 1));
+            assert_eq!((t.album.as_deref(), t.artist.as_deref(), t.track_number), (Some("Album"), Some("Ensemble"), Some(i as u64 + 1)));
+            assert!((t.duration - (end - starts[i] as f64) / 75.0).abs() < 1e-6, "{name} track {i}: {}", t.duration);
+            assert_eq!((t.sample_rate, t.channels, t.bits, t.format.as_str()), (h.rate, h.channels, Some(1), h.container));
+            assert!(is_dsd_path(Path::new(&t.path)), "{}", t.path);
+            assert_eq!(probe(Path::new(&t.path)).unwrap().rate, h.rate);
+        }
+
+        let wait = |t: &Arc<Track>| assert!(t.wait_for(usize::MAX, Duration::from_secs(30)));
+        for mode in [DsdMode::Dop, DsdMode::Pcm] {
+            let whole = crate::open_file(file, mode).unwrap();
+            wait(&whole);
+            let rate = whole.sample_rate;
+            let same = |a: &Track, fa: usize, b: &Track, fb: usize, c: usize| match mode {
+                DsdMode::Dop => a.dop_payload(fa, c) == b.dop_payload(fb, c),
+                DsdMode::Pcm => a.sample(fa, c) == b.sample(fb, c),
+            };
+            let mut at = 0;
+            for (i, t) in ts.iter().enumerate() {
+                let track = crate::open_file(Path::new(&t.path), mode).unwrap();
+                wait(&track);
+                assert!(track.error().is_none(), "{name} {mode:?} track {i}: {:?}", track.error());
+                assert_eq!((track.sample_rate, track.channels, track.layout.clone()), (rate, whole.channels, whole.layout.clone()));
+                assert_eq!(track.dsd, whole.dsd);
+                assert_eq!(track.meta.title, Some(format!("T{}", i + 1)));
+                let first = (starts[i] * rate as u64 / 75) as usize;
+                assert_eq!(first, at, "{name} {mode:?} track {i} starts where the one before ended");
+                let want = starts.get(i + 1).map_or(whole.frames() - first, |&e| (e * rate as u64 / 75) as usize - first);
+                assert_eq!(track.frames(), want, "{name} {mode:?} track {i}");
+                for f in 0..want {
+                    for c in 0..whole.channels {
+                        assert!(same(&track, f, &whole, first + f, c), "{name} {mode:?} track {i} frame {f} ch {c}");
+                    }
+                }
+                at += want;
+                // From the middle of the track: what the whole file has there, to the track's end.
+                let secs = 0.3 * want as f64 / rate as f64;
+                let part = crate::open_file_at(Path::new(&t.path), mode, secs).unwrap();
+                wait(&part);
+                let from = (secs * rate as f64) as usize;
+                assert_eq!((part.held_from(), part.frames()), (from, want), "{name} {mode:?} track {i} from {secs}");
+                for f in (from..want).step_by(97).chain([from, want - 1]) {
+                    for c in 0..whole.channels {
+                        assert!(same(&part, f, &whole, first + f, c), "{name} {mode:?} track {i} from {secs}: frame {f}");
+                    }
+                }
+            }
+            assert_eq!(at, whole.frames(), "{name} {mode:?}: the tracks are the whole file");
+        }
+    }
+
+    #[test]
+    fn a_dsd_image_with_a_sheet_plays_as_its_tracks() {
+        let base = std::env::temp_dir().join(format!("bitspring-dsd-cue-{}", std::process::id()));
+        // Track edges off the DSF blocks and the DFF steps (CD frame 20 is 94 080 bytes in).
+        for (name, ch, write) in [
+            ("stereo.dsf", 2, write_dsf as fn(&Path, u32, &[Vec<u8>]) -> std::io::Result<()>),
+            ("5.1.dsf", 6, write_dsf),
+            ("stereo.dff", 2, write_dff),
+            ("5.1.dff", 6, write_dff),
+        ] {
+            let dir = base.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join(format!("Image {name}"));
+            write(&file, DSD64, &modulate(DSD64, ch, 1.0, |c, t| tone(c % 2, t) * 0.8)).unwrap();
+            plays_as_its_tracks(&file, &[0, 20, 51]);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     fn tone(c: usize, t: f64) -> f64 {
         let f = if c == 0 { 1000.0 } else { 3000.0 };

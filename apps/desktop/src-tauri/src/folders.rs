@@ -177,6 +177,7 @@ mod tests {
             has_cover: false,
             size: 0,
             mtime: 0,
+            scanner: 0,
         }
     }
 

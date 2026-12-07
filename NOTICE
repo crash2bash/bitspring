@@ -90,12 +90,14 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-DST encoder used by the engine's tests and an example (crates/engine/src/dst_enc.rs)
-------------------------------------------------------------------------------------
+DST decoder (crates/engine/src/dst_dec.rs) and the DST encoder used by the engine's
+tests and an example (crates/engine/src/dst_enc.rs)
+-------------------------------------------------------------------------------------
 
 Upstream: https://github.com/aclater/scarletbook-rs (crate scarletbook 0.5.9,
-tests/common/dst_enc.rs), dual-licensed MIT OR Apache-2.0; used here under the MIT
-License.
+src/dst.rs and src/dispatch.rs for the decoder, tests/common/dst_enc.rs for the
+encoder), dual-licensed MIT OR Apache-2.0; used here under the MIT License. Both are
+changed to take the frame length (for DSD128 and up).
 
 MIT License
 
@@ -118,3 +120,22 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+DTS Coherent Acoustics core decoder (crates/engine/src/dts_core.rs) and its tables
+(crates/engine/src/dts_tables.rs)
+-------------------------------------------------------------------------------------
+
+Upstream: FFmpeg's libavcodec (https://ffmpeg.org): the tables are taken from
+dcahuff.c and dcadata.c, and the reconstruction follows dca_core.c, dcadsp.c and
+synth_filter.c. FFmpeg is licensed under the GNU Lesser General Public License,
+version 2.1 or later; these parts are used here under the GNU General Public
+License, version 3, as the LGPL (section 3) allows.
+
+dcadata.c:      Copyright (C) 2004 Gildas Bazin
+                Copyright (c) 2006 Benjamin Larsson
+dcahuff.c:      Copyright (C) 2004 Gildas Bazin
+                Copyright (C) 2007 Konstantin Shishkov
+dca_core.c,
+dcadsp.c:       Copyright (C) 2016 foo86
+synth_filter.c: Copyright (c) 2008 Michael Niedermayer
+                Copyright (C) 2016 foo86

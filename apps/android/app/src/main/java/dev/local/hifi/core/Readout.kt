@@ -27,6 +27,11 @@ data class Readout(
     val verdict: String,
     /** "FLAC 192/24": the one-line form, for the strip under a cover. */
     val rates: String?,
+    /** The big numbers are the DAC's own format, so they can be captioned as such: only where our
+     *  own USB driver plays (exclusive), whose format is what the DAC gets. Through Android's
+     *  mixer (the speaker, a USB DAC without the driver, Bluetooth) only the stream handed to
+     *  the system is known. */
+    val atDac: Boolean = false,
 )
 
 /** What reaches the DAC, in the two colours that mean it: what `live` and the glass halo go by. */
@@ -55,6 +60,17 @@ fun signalNow(now: NowPlaying, status: Status): SignalNow {
     )
 }
 
+/** What a cut source loses: a float one is rounded to [Signal.sourceKeptBits] bits (with how far
+ *  below full scale the difference lies, ~6 dB a bit), an integer one shorn down to them. */
+internal fun Strings.truncation(signal: Signal?): String {
+    val from = signal?.sourceBits ?: 32
+    val to = signal?.sourceKeptBits ?: 24
+    // The rounding error is at most half the last bit: 2^-to of full scale, −6.02 dB a bit (floored:
+    // the claim stays true, 32 bits are −192.66 dB).
+    return if (signal?.sourceFloat == true) t("step.roundFloat", "bits" to from, "to" to to, "db" to Math.floor(6.0206 * to).toInt())
+    else t("step.truncate", "bits" to from, "to" to to)
+}
+
 /** [playerError]: the player's own error (a track that didn't start), shown before the engine's.
  *  [testing]: [now] is the channel test's stand-in (no file: no format, no rates, its own words). */
 fun Strings.readout(
@@ -66,7 +82,8 @@ fun Strings.readout(
     restoredTitle: String? = null,
 ): Readout {
     val signal = now?.signal
-    val format = now?.takeIf { !testing }?.let { formatOf(it.path) }
+    // (A DTS-CD is what the engine says, not its FLAC or WAV.)
+    val format = now?.takeIf { !testing }?.let { signal?.sourceFormat ?: formatOf(it.path) }
     val layout = signal?.layout?.takeIf { it != "Stereo" }?.let { layoutName(it) }
 
     val trackLevel: Level? = when {
@@ -107,7 +124,7 @@ fun Strings.readout(
 
     val bits = now?.let { signalNow(it, status) }
     val exact = bits?.bitPerfect == true && status.volumeDb == null
-    val decode = if (bits?.sourceTruncated == true) t("step.truncate", "bits" to (signal?.sourceBits ?: 32)) else null
+    val decode = if (bits?.sourceTruncated == true) truncation(signal) else null
     val toDac = signal?.let { list(*processing.toTypedArray(), if (!it.exclusive) osMixer() else null).ifEmpty { null } }
     val out = when (signal?.transport) {
         "Bluetooth" -> t("step.bluetooth")
@@ -169,7 +186,7 @@ fun Strings.readout(
         )
         else -> t(
             "source.file",
-            "details" to list("${khz(signal.sourceRate)} ${t("unit.khz")}", t("source.bits", "bits" to (signal.sourceBits ?: "?")), format, layout),
+            "details" to list("${khz(signal.sourceRate)} ${t("unit.khz")}", signal.sourceBits?.let { t("source.bits", "bits" to it) }, format, layout),
         )
     }
 
@@ -183,7 +200,7 @@ fun Strings.readout(
     }
 
     val rates = signal?.takeIf { !testing }?.let {
-        val from = it.dsdRate?.let(::dsdName) ?: "${khz(it.sourceRate)}/${it.sourceBits ?: "?"}"
+        val from = it.dsdRate?.let(::dsdName) ?: listOfNotNull(khz(it.sourceRate), it.sourceBits).joinToString("/")
         val to = dsdShown?.let { d -> "$d DoP" } ?: "${khz(it.deviceRate)}/${it.dacBits}"
         val same = to == from || to == "$from DoP"
         listOfNotNull(format, if (same) to else "$from → $to").joinToString(" ")
@@ -201,6 +218,7 @@ fun Strings.readout(
         links = listOf(ChainLink(decode), ChainLink(toDac), ChainLink(out)),
         verdict = verdict,
         rates = rates,
+        atDac = signal != null && signal.exclusive && signal.transport != "Bluetooth" && signal.transport != "AirPlay",
     )
 }
 

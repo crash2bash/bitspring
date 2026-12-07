@@ -270,6 +270,16 @@ impl Library {
                         }
                     },
                 );
+                // Files that play as something else now (a DTS-CD found): what was measured of
+                // them goes, before the index is written and stops telling.
+                if !result.redecoded.is_empty() {
+                    if let Some(l) = app.try_state::<crate::loudness::Loudness>() {
+                        l.forget(&result.redecoded);
+                    }
+                    if let Some(q) = app.try_state::<crate::quality::Quality>() {
+                        q.forget(&result.redecoded);
+                    }
+                }
                 let again = {
                     let mut g = lib.0.lock().unwrap();
                     g.albums = Arc::new(group_albums(&result.tracks));

@@ -102,17 +102,10 @@ pub(crate) fn header_length(path: &Path) -> Option<(u64, u32)> {
             Some((h.total_samples?, h.flags.sample_rate()?))
         }
         Kind::Tta => {
-            // An ID3v2 tag may come first (10 bytes, a syncsafe size, and a footer when flagged).
             let mut f = File::open(path).ok()?;
-            let mut b = [0u8; 22];
-            f.read_exact(&mut b[..10]).ok()?;
-            let skip = if &b[..3] == b"ID3" {
-                let size = b[6..10].iter().fold(0u64, |n, &x| n << 7 | (x & 0x7f) as u64);
-                10 + size + if b[5] & 0x10 != 0 { 10 } else { 0 }
-            } else {
-                0
-            };
+            let skip = leading_tag(&mut f);
             f.seek(SeekFrom::Start(skip)).ok()?;
+            let mut b = [0u8; 22];
             f.read_exact(&mut b).ok()?;
             if &b[..4] != b"TTA1" {
                 return None;
@@ -124,11 +117,44 @@ pub(crate) fn header_length(path: &Path) -> Option<(u64, u32)> {
     }
 }
 
+/// Bytes of the ID3v2 tag a file starts with (10 bytes, a syncsafe size, and a footer when
+/// flagged), or 0.
+fn leading_tag(f: &mut File) -> u64 {
+    use std::io::Read;
+    let mut b = [0u8; 10];
+    if f.read_exact(&mut b).is_err() || &b[..3] != b"ID3" {
+        return 0;
+    }
+    let size = b[6..10].iter().fold(0u64, |n, &x| n << 7 | (x & 0x7f) as u64);
+    10 + size + if b[5] & 0x10 != 0 { 10 } else { 0 }
+}
+
 fn open_source(path: &Path, kind: Kind) -> Result<(Info, Box<dyn Source>)> {
     let mut meta = read_tags(path).unwrap_or_default();
     if meta.cover.is_none() {
         meta.cover = crate::decode::folder_cover(path);
     }
+    let (mut info, source) = open_audio(path, kind, None)?;
+    info.meta = meta;
+    Ok((info, source))
+}
+
+/// The audio of a file, its tags left unread. `head`: only so many bytes of a WavPack or TTA
+/// file (otherwise read whole) past an ID3v2 tag in front, for what its start decodes to; the
+/// blocks or frames cut off at the end are left out.
+fn open_audio(path: &Path, kind: Kind, head: Option<u64>) -> Result<(Info, Box<dyn Source>)> {
+    use std::io::Read;
+    let read = || -> Result<Vec<u8>> {
+        let Some(n) = head else { return std::fs::read(path).with_context(|| format!("open {}", path.display())) };
+        let mut f = File::open(path).with_context(|| format!("open {}", path.display()))?;
+        // (A cover in it can take megabytes.)
+        let tag = leading_tag(&mut f);
+        f.seek(SeekFrom::Start(tag))?;
+        let mut bytes = Vec::new();
+        f.take(n).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    let meta = TrackMeta::default();
     match kind {
         Kind::Ape => {
             let file = BufReader::new(File::open(path).with_context(|| format!("open {}", path.display()))?);
@@ -141,14 +167,15 @@ fn open_source(path: &Path, kind: Kind) -> Result<(Info, Box<dyn Source>)> {
             Ok((info, Box::new(Ape { dec, next: 0, bytes: i.bytes_per_sample as usize, unsigned8: i.bits_per_sample == 8 && !i.is_signed_8bit })))
         }
         Kind::WavPack => {
-            let bytes = std::fs::read(path).with_context(|| format!("open {}", path.display()))?;
-            let w = WavPack::new(bytes)?;
+            let w = WavPack::new(read()?)?;
             let info = Info { kind, sample_rate: w.rate, channels: w.channels, bits: w.bits, float: w.float, frames: w.frames, meta };
             Ok((info, Box::new(w)))
         }
         Kind::Tta => {
-            let bytes = std::fs::read(path).with_context(|| format!("open {}", path.display()))?;
-            let t = Tta::new(bytes)?;
+            let mut t = Tta::new(read()?)?;
+            if head.is_some() {
+                t.count = t.whole_frames();
+            }
             let h = t.header();
             let info = Info { kind, sample_rate: h.sample_rate, channels: h.channels as usize, bits: h.bits_per_sample as u32, float: false, frames: h.total_samples as u64, meta };
             Ok((info, Box::new(t)))
@@ -175,7 +202,6 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
     let end = range.and_then(|r| r.len_at(rate)).map_or(info.frames, |len| (first + len as u64).min(info.frames));
     let length = end - first;
     let start = ((start_secs.max(0.0) * rate as f64) as u64).min(length);
-    let mut skip = source.seek(first + start)?;
     let mut left = (length - start) as usize;
     let file_meta = info.meta.clone();
     let meta = TrackMeta {
@@ -192,36 +218,61 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
     };
     let mut track = Track::new(rate, info.channels, Some(info.bits), false, meta, length as usize);
     track.float = info.float;
+    // DTS hidden in the PCM (DTS-CD): the track is what the DTS stream decodes to. Decoding
+    // then starts a little ahead of the point, for the DTS decoder to settle.
+    let mut cd = crate::dts::sniff_track(path, &track).map(|found| crate::dts::Cd::new(found, &mut track));
+    let back = cd.as_ref().map_or(0, |cd| (cd.pre_roll() as u64).min(first + start));
+    let mut skip = source.seek(first + start - back)? + back as usize;
     let track = Arc::new(track.starting_at(start as usize).windowed(WINDOW_BYTES));
     let mine = track.clone();
     let scale = 1.0 / (1u64 << (info.bits - 1)) as f32;
     let float = info.float;
-    let ch = info.channels;
+    let ch = track.channels;
     std::thread::Builder::new().name("hifi-lossless".into()).spawn(move || {
         let _guard = crate::decode::FinishOnPanic(&mine);
         let mut pcm: Vec<f32> = Vec::new();
         let result = (|| -> Result<()> {
-            while left > 0
-                && let Some(block) = source.next()?
-            {
+            let mut ended = false;
+            while left > 0 {
                 if !mine.make_room(|| Arc::strong_count(&mine) > 1) {
                     return Ok(());
                 }
-                let frames = block.len() / ch;
+                pcm.clear();
+                // (A DTS-CD's long silences come a part at a time.)
+                let pending = cd.as_mut().filter(|cd| cd.pending());
+                let block = match pending {
+                    Some(cd) => {
+                        pcm.extend_from_slice(cd.drain());
+                        Some(Vec::new())
+                    }
+                    None if ended => break,
+                    None => source.next()?,
+                };
+                ended |= block.is_none();
+                match (&mut cd, &block) {
+                    (Some(_), Some(block)) if block.is_empty() => {}
+                    (Some(cd), Some(block)) => pcm.extend_from_slice(cd.feed_i32(block)),
+                    (Some(cd), None) => pcm.extend_from_slice(cd.finish()),
+                    (None, Some(block)) if float => pcm.extend(block.iter().map(|&v| f32::from_bits(v as u32))),
+                    (None, Some(block)) => pcm.extend(block.iter().map(|&v| v as f32 * scale)),
+                    (None, None) => {}
+                }
+                let frames = pcm.len() / ch;
                 let s = skip.min(frames);
                 skip -= s;
                 let n = (frames - s).min(left);
                 left -= n;
-                let part = &block[s * ch..(s + n) * ch];
-                pcm.clear();
-                if float {
-                    pcm.extend(part.iter().map(|&v| f32::from_bits(v as u32)));
-                    mine.note_f32([&pcm[..]]);
-                } else {
-                    mine.note_int32([part]);
-                    pcm.extend(part.iter().map(|&v| v as f32 * scale));
+                // What the file's samples hold, from those that are the track's (an image's
+                // other tracks share its blocks).
+                if let (None, Some(block)) = (&cd, &block) {
+                    let part = s * ch..(s + n) * ch;
+                    if float {
+                        mine.note_f32([&pcm[part]]);
+                    } else {
+                        mine.note_int32([&block[part]]);
+                    }
                 }
-                if !mine.push(&pcm) {
+                if n > 0 && !mine.push(&pcm[s * ch..(s + n) * ch]) {
                     return Ok(());
                 }
             }
@@ -230,6 +281,33 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
         mine.finish(result.err().map(|e| format!("{e:#}")));
     })?;
     Ok(track)
+}
+
+/// Bytes of a WavPack or TTA file [`pcm16`] reads: its first blocks or frames (a second of CD
+/// audio is a few hundred kilobytes).
+const PCM16_PREFIX: u64 = 4 << 20;
+
+/// A 16-bit file's PCM from the start as 16-bit samples (interleaved), to `each` in the pieces
+/// it decodes in, until `each` has had enough (returns false) or the file (or the part of it
+/// read, [`PCM16_PREFIX`]) ends.
+pub(crate) fn pcm16(path: &Path, each: impl FnMut(&[i16]) -> bool) -> Result<()> {
+    pcm16_within(path, PCM16_PREFIX, each)
+}
+
+/// [`pcm16`] from the first `head` bytes of a WavPack or TTA file, whose blocks or frames
+/// decode on their own (an APE file is read as far as it takes).
+fn pcm16_within(path: &Path, head: u64, mut each: impl FnMut(&[i16]) -> bool) -> Result<()> {
+    let kind = Kind::of(path).ok_or_else(|| anyhow!("not an APE, WavPack or TTA file"))?;
+    let (_, mut source) = open_audio(path, kind, Some(head))?;
+    let mut pcm: Vec<i16> = Vec::new();
+    while let Some(block) = source.next()? {
+        pcm.clear();
+        pcm.extend(block.iter().map(|&v| v.clamp(-32768, 32767) as i16));
+        if !each(&pcm) {
+            break;
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -361,6 +439,12 @@ impl Tta {
 
     fn header(&self) -> oxideav_tta::StreamHeader {
         oxideav_tta::Decoder::new(&self.bytes).expect("parsed in new").header
+    }
+
+    /// The frames from the start that lie whole in the bytes (all of them, in a whole file).
+    fn whole_frames(&self) -> usize {
+        let d = oxideav_tta::Decoder::new(&self.bytes).expect("parsed in new");
+        d.frames.iter().take_while(|f| f.file_offset + f.disk_size as u64 <= self.bytes.len() as u64).count()
     }
 }
 
@@ -495,6 +579,93 @@ mod tests {
             }
             eprintln!("ok {} ({} Hz, {} bit, {} ch, {:.1} s)", p.display(), info.sample_rate, info.bits, info.channels, info.duration_secs());
         }
+    }
+
+    /// A DTS-CD as TTA lists and plays as 5.1; looking for it reads only the file's start: the
+    /// frames that lie whole in it, and no error for the one cut off.
+    #[test]
+    fn a_tta_is_looked_at_from_its_start() {
+        use crate::dts_core::tests::{CD, cd_pcm, decoded};
+        let dir = std::env::temp_dir().join(format!("bitspring-lossless-tta-dts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (lead, frames) = (141, 100);
+        let pcm: Vec<i32> = cd_pcm(lead, frames).iter().map(|&s| s as i32).collect();
+        let cd = dir.join("cd.tta");
+        std::fs::write(&cd, oxideav_tta::encode(&pcm, 2, 16, 44_100).unwrap()).unwrap();
+        let (info, _) = crate::library::scan_file(&cd).unwrap();
+        assert_eq!((info.format.as_str(), info.channels), (crate::dts::CD_FORMAT, 6));
+        let t = crate::open_file(&cd, crate::dsd::DsdMode::Pcm).unwrap();
+        assert!(t.wait_for(usize::MAX, std::time::Duration::from_secs(30)));
+        let mut want = vec![0.0; lead * 6];
+        want.extend(decoded(CD, frames));
+        assert_eq!((t.channels, t.frames()), (6, want.len() / 6));
+        assert!((0..t.frames()).all(|f| (0..6).all(|c| t.sample(f, c) == want[f * 6 + c])));
+
+        // Three seconds of music (three TTA frames of about a second), read up to the middle
+        // of the second frame: the first, whole.
+        let music: Vec<i32> = (0..3 * 44_100 * 2).map(|i| (i % 2000 - 1000) * 7).collect();
+        let coded = oxideav_tta::encode(&music, 2, 16, 44_100).unwrap();
+        let tta = oxideav_tta::Decoder::new(&coded).unwrap();
+        let (first, second) = (&tta.frames[0], &tta.frames[1]);
+        let p = dir.join("music.tta");
+        std::fs::write(&p, &coded).unwrap();
+        let mut got: Vec<i16> = Vec::new();
+        pcm16_within(&p, second.file_offset + second.disk_size as u64 / 2, |s| {
+            got.extend_from_slice(s);
+            true
+        })
+        .unwrap();
+        assert_eq!(got.len(), first.sample_count as usize * 2);
+        assert!(got.iter().zip(&music).all(|(&a, &b)| a as i32 == b));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A DTS-CD as TTA behind an ID3v2 tag bigger than what is read of the audio's start (a
+    /// large cover in it): the stream is still found, the track still 5.1.
+    #[test]
+    fn a_big_tag_in_front_of_a_tta_is_skipped() {
+        let dir = std::env::temp_dir().join(format!("bitspring-lossless-tta-tag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pcm: Vec<i32> = crate::dts_core::tests::cd_pcm(141, 12).iter().map(|&s| s as i32).collect();
+        let size = PCM16_PREFIX as usize + 100_000;
+        let mut bytes = b"ID3\x03\x00\x00".to_vec();
+        bytes.extend([21, 14, 7, 0].map(|s| (size >> s) as u8 & 0x7f));
+        bytes.resize(10 + size, 0);
+        bytes.extend(oxideav_tta::encode(&pcm, 2, 16, 44_100).unwrap());
+        let p = dir.join("cd.tta");
+        std::fs::write(&p, bytes).unwrap();
+        assert_eq!(header_length(&p), Some((pcm.len() as u64 / 2, 44_100)));
+        let (info, _) = crate::library::scan_file(&p).unwrap();
+        assert_eq!((info.format.as_str(), info.channels), (crate::dts::CD_FORMAT, 6));
+        let t = crate::open_file(&p, crate::dsd::DsdMode::Pcm).unwrap();
+        assert!(t.wait_for(usize::MAX, std::time::Duration::from_secs(30)));
+        assert_eq!((t.channels, t.frames(), t.error()), (6, pcm.len() / 2, None));
+        assert!((0..t.frames()).any(|f| t.sample(f, 0) != 0.0));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What a CUE track's 32-bit samples hold comes from its own samples, not the neighbours'
+    /// that share its blocks: an image of a second with an empty low byte, a second with a full
+    /// one, and another with an empty one.
+    #[test]
+    fn a_cue_track_measures_its_own_samples() {
+        let dir = std::env::temp_dir().join(format!("bitspring-lossless-cue-bits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let samples: Vec<i32> = (0..3 * 44_100 * 2).map(|i| ((i % 2000 - 1000) << 16) + (i / (44_100 * 2) == 1) as i32).collect();
+        let p = dir.join("image.wv");
+        let params = wavicle::EncodeParams { channels: 2, sample_rate: 44_100, bits_per_sample: 32 };
+        std::fs::write(&p, wavicle::encode_int(params, &samples).unwrap()).unwrap();
+        // (The seconds' bounds lie inside its blocks.)
+        let mut parts = Vec::new();
+        for (k, want) in [(0, 24), (1, 32), (2, 24)] {
+            let range = crate::cue::Range { start: k * 75, end: (k < 2).then_some(k * 75 + 75) };
+            let t = crate::open_file(Path::new(&crate::cue::track_path(p.to_str().unwrap(), range)), crate::dsd::DsdMode::Pcm).unwrap();
+            assert!(t.wait_for(usize::MAX, std::time::Duration::from_secs(30)));
+            assert_eq!((t.frames(), t.error()), (44_100, None));
+            parts.push((t.significant_bits(), Some(want)));
+        }
+        assert!(parts.iter().all(|(got, want)| got == want), "{parts:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// WavPack's and TTA's lengths come from their headers (a tag in front of TTA skipped), and

@@ -69,12 +69,18 @@ public struct Readout: Sendable, Hashable {
     public var verdict: String
     /// "FLAC 192/24 → 192/32": the one-line form, for the strip under a cover.
     public var rates: String?
+    /// The big numbers are the DAC's own format, so they can be captioned as such: on a Mac,
+    /// whose Core Audio says what the device runs at, and not over Bluetooth or AirPlay. Not on
+    /// an iPhone or iPad: iOS tells only the format of the stream handed to it (32-bit float),
+    /// never what a wired DAC gets.
+    public var atDac = false
 
     /// `playerError`: the player's own error (a track that didn't start), shown before the core's.
     /// `testing`: what plays is the channel test, not a track.
     public init(now: NowPlaying?, status: Status, deviceName: String, playerError: String? = nil, testing: Bool = false, strings s: Strings, platform: Platform = .current) {
         let signal = (status.hasLiveSignal || testing) ? now?.signal : nil
-        let format = now.flatMap { Format.formatOf($0.path) }
+        // (A DTS-CD is what the engine says, not its FLAC or WAV.)
+        let format = now.flatMap { signal?.sourceFormat ?? Format.formatOf($0.path) }
         let layout = signal.flatMap { $0.layout == "Stereo" ? nil : s.layoutName($0.layout) }
 
         var trackLevel: Level?
@@ -132,7 +138,7 @@ public struct Readout: Sendable, Hashable {
         let live = signal != nil ? now?.signalNow(status) : nil
         let exactAtUnity = live?.bitPerfect == true && status.volumeDb == nil
         let exact = exactAtUnity && status.systemVolumeAtUnity(platform)
-        let decode = live?.sourceTruncated == true ? s.t("step.truncate", ["bits": String(signal?.sourceBits ?? 32)]) : nil
+        let decode = live?.sourceTruncated == true ? s.truncation(signal) : nil
         let toDac: String? = signal.flatMap { signal in
             let all = s.list(processing + [signal.exclusive ? nil : s.osMixer(platform)])
             return all.isEmpty ? nil : all
@@ -215,7 +221,7 @@ public struct Readout: Sendable, Hashable {
                 let mhz = "\(s.num(Double(dsdRate) / 1e6, maxFraction: 2)) \(s.t("unit.mhz"))"
                 source = s.t("source.file", ["details": s.list(Format.dsdName(dsdRate), mhz, format, layout)])
             } else {
-                let bits = s.t("source.bits", ["bits": signal.sourceBits.map(String.init) ?? "?"])
+                let bits = signal.sourceBits.map { s.t("source.bits", ["bits": String($0)]) }
                 source = s.t("source.file", ["details": s.list("\(s.khz(signal.sourceRate)) \(s.t("unit.khz"))", bits, format, layout)])
             }
             chain = [
@@ -227,10 +233,11 @@ public struct Readout: Sendable, Hashable {
             place = s.list(s.deviceLabel(deviceName), s.transportLabel(signal.transport))
             rate = dsdShown == nil ? s.khz(signal.deviceRate) : nil
             bits = dsdShown == nil ? signal.dacBits.map(String.init) : nil
-            let from = signal.dsdRate.map(Format.dsdName) ?? "\(s.khz(signal.sourceRate))/\(signal.sourceBits.map(String.init) ?? "?")"
+            let from = signal.dsdRate.map(Format.dsdName) ?? ([s.khz(signal.sourceRate)] + [signal.sourceBits.map(String.init)].compactMap { $0 }).joined(separator: "/")
             let to = dsdShown.map { "\($0) DoP" } ?? "\(s.khz(signal.deviceRate))/\(signal.dacBits.map(String.init) ?? "?")"
             let same = to == from || to == "\(from) DoP"
             rates = testing ? nil : [format, same ? to : "\(from) → \(to)"].compactMap { $0 }.joined(separator: " ")
+            atDac = platform == .mac && signal.transport != "Bluetooth" && signal.transport != "AirPlay"
         } else {
             source = s.t("source.waiting")
             chain = nil

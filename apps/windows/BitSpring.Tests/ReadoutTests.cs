@@ -87,6 +87,22 @@ public sealed class ReadoutTests
         Assert.Equal("DSD128", En.LiveRate(now));
     }
 
+    // A track of a DSD image with a CUE sheet reads as its image file.
+    [Fact]
+    public async Task DsdImageTrackAsDoP()
+    {
+        var (bp, status) = await Scenes.StateOf(FakeScene.BitPerfect);
+        var now = bp! with
+        {
+            Path = @"D:\Music\Image.dff#cue:4537-9801",
+            Signal = bp.Signal with { DsdRate = 5_644_800, Dop = true, SourceBits = 1, DeviceRate = 176_400 },
+        };
+        var r = Readout.Of(now, status, "FiiO Q7", En);
+        Assert.Equal("DSD128", r.Dsd);
+        Assert.Equal("File: DSD128, 5.64 MHz, DFF", r.Source);
+        Assert.Equal("DFF DSD128 DoP", r.Rates);
+    }
+
     [Fact]
     public async Task ALossyFileDecodedUnchanged()
     {
@@ -99,7 +115,7 @@ public sealed class ReadoutTests
         var r = Readout.Of(now, status, "FiiO Q7", En);
         Assert.Equal(Tone.Ok, r.Tone);
         Assert.Equal("Unchanged", r.Lamp);
-        Assert.Equal("File: 44.1 kHz, ?-bit, MP3", r.Source);
+        Assert.Equal("File: 44.1 kHz, MP3", r.Source);
         Assert.Equal("The file is lossy-compressed. The DAC gets the decoded signal unchanged.", r.Verdict);
     }
 
@@ -160,6 +176,23 @@ public sealed class ReadoutTests
         Assert.Equal(SignalState.Processed, Signals.StateOf(now, quieter));
     }
 
+    /// <summary>A DTS-CD reads as what the engine says it is, not as the FLAC it hides in; a codec
+    /// with no bit depth (DTS, MP3) shows none rather than "?".</summary>
+    [Fact]
+    public async Task ADtsCdIsNamedAndShowsNoBitDepth()
+    {
+        var (bp, status) = await Scenes.StateOf(FakeScene.BitPerfect);
+        var dts = bp! with { Signal = bp.Signal with { SourceBits = null, SourceLossy = true, SourceFormat = "DTS-CD", Layout = "5.1" } };
+        var r = Readout.Of(dts, status, "FiiO Q7", En);
+        Assert.Equal("File: 192 kHz, DTS-CD, 5.1", r.Source);
+        Assert.Equal("DTS-CD", r.Chain![0].Detail);
+        Assert.StartsWith("DTS-CD 192 → ", r.Rates);
+        Assert.DoesNotContain("?", r.Rates);
+        // Without the engine's word: the file's own type.
+        var plain = dts with { Signal = dts.Signal with { SourceFormat = null } };
+        Assert.Equal("File: 192 kHz, FLAC, 5.1", Readout.Of(plain, status, "FiiO Q7", En).Source);
+    }
+
     [Fact]
     public async Task TruncationGoesByTheEnginesSignificantBitsNotTheStoredWidth()
     {
@@ -175,6 +208,11 @@ public sealed class ReadoutTests
         var cut = status with { NowRev = padded.Rev, BitPerfect = false, SourceTruncated = true };
         r = Readout.Of(padded, cut, "FiiO Q7", En);
         Assert.Equal("32 bits truncated to 24", r.Links[0]);
+        // A float file is rounded, not cut, and to what the engine says: a 32-bit integer DAC's 32.
+        var rounded = padded with { Signal = padded.Signal with { SourceFloat = true, SourceKeptBits = 32 } };
+        Assert.Equal("32-bit float rounded to 32 bits, a difference below −192 dB", Readout.Of(rounded, cut, "FiiO Q7", En).Links[0]);
+        var narrow = padded with { Signal = padded.Signal with { SourceKeptBits = 16 } };
+        Assert.Equal("32 bits truncated to 16", Readout.Of(narrow, cut, "FiiO Q7", En).Links[0]);
         Assert.NotEqual("Bit-perfect", r.Lamp);
         Assert.Equal(SignalState.Processed, Signals.StateOf(padded, cut));
 
