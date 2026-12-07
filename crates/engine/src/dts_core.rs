@@ -215,6 +215,12 @@ impl Header {
     pub fn channels(&self) -> usize {
         AMODE_CHANNELS[self.amode as usize] + (self.lfe != 0) as usize
     }
+
+    /// Of the same stream as `other`: what doesn't change from frame to frame (their sizes
+    /// can).
+    pub fn alike(&self, other: &Header) -> bool {
+        (self.amode, self.lfe, self.sample_rate, self.blocks) == (other.amode, other.lfe, other.sample_rate, other.blocks)
+    }
 }
 
 /// The header of the frame `b` starts with (plain big-endian form), when it is one this
@@ -296,8 +302,9 @@ impl Packing {
         match b {
             [0x7f, 0xfe, 0x80, 0x01, ..] => Some(Packing::Be16),
             [0xfe, 0x7f, 0x01, 0x80, ..] => Some(Packing::Le16),
-            [0x1f, 0xff, 0xe8, 0x00, 0x07, x, ..] if x & 0xf0 == 0xf0 => Some(Packing::Be14),
-            [0xff, 0x1f, 0x00, 0xe8, x, 0x07, ..] if x & 0xf0 == 0xf0 => Some(Packing::Le14),
+            // (The third word: 0x07F, or 0x05F in a termination frame.)
+            [0x1f, 0xff, 0xe8, 0x00, 0x07 | 0x05, x, ..] if x & 0xf0 == 0xf0 => Some(Packing::Be14),
+            [0xff, 0x1f, 0x00, 0xe8, x, 0x07 | 0x05, ..] if x & 0xf0 == 0xf0 => Some(Packing::Le14),
             _ => None,
         }
     }
@@ -306,15 +313,24 @@ impl Packing {
         matches!(self, Packing::Be14 | Packing::Le14)
     }
 
-    /// Bytes `plain` bytes of the plain form take in this packing.
+    /// Bytes `plain` bytes of the plain form take in this packing (little-endian 16-bit words:
+    /// whole ones, an odd frame's last byte in the second half of one).
     pub fn packed_len(self, plain: usize) -> usize {
-        if self.fourteen() { (plain * 8).div_ceil(14) * 2 } else { plain }
+        match self {
+            Packing::Be16 => plain,
+            Packing::Le16 => plain.next_multiple_of(2),
+            Packing::Be14 | Packing::Le14 => (plain * 8).div_ceil(14) * 2,
+        }
     }
 
-    /// The plain big-endian form of `src` (whole words; for 14 bits, as many whole bytes as
-    /// they hold).
+    /// The plain big-endian form of `src` (the plain form itself: every byte; else whole
+    /// words, and for 14 bits as many whole bytes as they hold).
     pub fn unpack(self, src: &[u8], out: &mut Vec<u8>) {
         out.clear();
+        if self == Packing::Be16 {
+            out.extend_from_slice(src);
+            return;
+        }
         let words = src.as_chunks::<2>().0.iter().map(|&w| match self {
             Packing::Be16 | Packing::Be14 => u16::from_be_bytes(w),
             Packing::Le16 | Packing::Le14 => u16::from_le_bytes(w),
@@ -627,7 +643,7 @@ impl Decoder {
                         let huffman = quant_indexes(&mut b, &c[ch], a, &mut q)?;
                         let mut s = scales[ch][band][(tmode[ch][band] > 0 && ssf >= tmode[ch][band]) as usize] as f64;
                         if huffman {
-                            s = (c[ch].adj[a as usize - 1] as f64 * s / (1 << 22) as f64).floor();
+                            s = clip23((c[ch].adj[a as usize - 1] as f64 * s / (1 << 22) as f64).floor() as f32) as f64;
                         }
                         let step = step_table[a as usize] as f64 * s / (1 << 22) as f64;
                         let o = at + ssf * SSF_SAMPLES;
@@ -1192,7 +1208,7 @@ impl Sniffer {
         self.framer.push(&self.bytes);
         while let Some(f) = self.framer.next_frame() {
             let like = (f.packing, f.header);
-            let follows = self.like == Some(like) && self.expect.contains(&f.offset);
+            let follows = self.like.is_some_and(|(p, h)| p == f.packing && h.alike(&f.header)) && self.expect.contains(&f.offset);
             if !follows {
                 self.decoder.reset();
             }
@@ -1301,10 +1317,16 @@ pub(crate) mod tests {
         /// Bands with prediction (a bit each), all with this predictor.
         predict: u32,
         predictor: usize,
+        /// The coded bands' scale factor index (7 bits).
+        scale: i64,
+        /// Their quantization indexes Huffman coded (in the first book of `abits` 1 to 10, the
+        /// scale factor adjusted by this adjustment's index), or plain integers (`abits` past 7).
+        abits: u32,
+        huffman: Option<usize>,
     }
 
     /// Eight active subbands, the four lowest coded, no VQ, no prediction.
-    const PLAIN: Bands = Bands { subbands: 8, vq_start: 8, coded: 0xf, predict: 0, predictor: 0 };
+    const PLAIN: Bands = Bands { subbands: 8, vq_start: 8, coded: 0xf, predict: 0, predictor: 0, scale: 96, abits: 12, huffman: None };
     /// The VQ index and the scale factor index of a VQ band.
     fn vq_of(band: usize) -> (i64, i64) {
         ((5 + 37 * band as i64) % 1024, 80)
@@ -1322,8 +1344,8 @@ pub(crate) mod tests {
         let rate_code = SAMPLE_RATES.iter().position(|&r| r == s.rate).unwrap() as i64;
         let nch = AMODE_CHANNELS[s.amode as usize];
         let ssfs = s.blocks / SSF_SAMPLES;
-        let Bands { subbands, vq_start, coded, predict, predictor } = bands;
-        let abits = 12u32;
+        let Bands { subbands, vq_start, coded, predict, predictor, scale, abits, huffman } = bands;
+        assert!(if huffman.is_some() { (1..=10).contains(&abits) } else { abits > 7 });
         let is_coded = |band: usize| band < vq_start && coded >> band & 1 == 1;
         let mut w = Writer::new();
         // Header.
@@ -1355,8 +1377,15 @@ pub(crate) mod tests {
         each(&mut w, 0, 2); // transient mode book 0
         each(&mut w, 6, 3); // scale factors: 7-bit indexes
         each(&mut w, 6, 3); // bit allocations: 5-bit integers
+        let book_of = |n: usize| huffman.filter(|_| n + 1 == abits as usize).map(|_| &BOOKS[QUANT_BOOKS[n]]);
         for n in 0..10 {
-            each(&mut w, QUANT_GROUP[n] as i64, QUANT_SEL_BITS[n]); // no Huffman
+            let sel = if book_of(n).is_some() { 0 } else { QUANT_GROUP[n] as i64 }; // else no Huffman
+            each(&mut w, sel, QUANT_SEL_BITS[n]);
+        }
+        for n in 0..10 {
+            if let Some(adj) = huffman.filter(|_| book_of(n).is_some()) {
+                each(&mut w, adj as i64, 2);
+            }
         }
         // Subframe header.
         w.put(ssfs as i64 - 1, 2);
@@ -1378,7 +1407,7 @@ pub(crate) mod tests {
             (0..nch * n_coded).for_each(|_| w.put(code, len));
         }
         for _ in 0..nch {
-            (0..n_coded).for_each(|_| w.put(96, 7));
+            (0..n_coded).for_each(|_| w.put(scale, 7));
             (vq_start..subbands).for_each(|band| w.put(vq_of(band).1, 7));
         }
         // Audio.
@@ -1399,7 +1428,14 @@ pub(crate) mod tests {
                     for j in 0..SSF_SAMPLES {
                         let t = (k * s.blocks + ssf * SSF_SAMPLES + j) as f64;
                         let v = 200.0 * (t * (0.05 + 0.11 * band as f64) + ch as f64).sin();
-                        w.put(v as i64, abits - 3);
+                        match book_of(abits as usize - 1) {
+                            // (-1, 0 or 1: in every book.)
+                            Some(book) => {
+                                let (code, len) = code_of(book, v.signum() as i32 * (v.abs() > 50.0) as i32);
+                                w.put(code, len);
+                            }
+                            None => w.put(v as i64, abits - 3),
+                        }
                     }
                 }
             }
@@ -1438,6 +1474,11 @@ pub(crate) mod tests {
     /// player, `ffmpeg -f spdif`): to each frame a stretch of PCM as long as the frame plays,
     /// its burst preamble (Pa Pb Pc Pd), the frame in 16-bit words, zeros.
     pub(crate) fn iec_pcm(s: Shape, frames: usize) -> Vec<i16> {
+        iec_pcm_sized(s, frames, |_| s.frame_bytes)
+    }
+
+    /// [`iec_pcm`] with frame `k` `size(k)` bytes long.
+    fn iec_pcm_sized(s: Shape, frames: usize, size: impl Fn(usize) -> usize) -> Vec<i16> {
         let period = s.blocks * SUBBANDS * 4;
         let kind = match s.blocks * SUBBANDS {
             512 => 11,
@@ -1446,7 +1487,7 @@ pub(crate) mod tests {
         };
         let mut bytes = Vec::new();
         for k in 0..frames {
-            let f = frame(s, k);
+            let f = frame(Shape { frame_bytes: size(k), ..s }, k);
             let start = bytes.len();
             for w in [0xf872u16, 0x4e1f, kind, (f.len() * 8) as u16] {
                 bytes.extend(w.to_le_bytes());
@@ -1507,7 +1548,7 @@ pub(crate) mod tests {
     #[test]
     fn vq_bands_are_predicted_too() {
         let (predicted, predictor) = (6, 1234);
-        let bands = Bands { subbands: 8, vq_start: 5, coded: 0xf, predict: 1 << predicted | 1 << 1, predictor };
+        let bands = Bands { vq_start: 5, predict: 1 << predicted | 1 << 1, predictor, ..PLAIN };
         let mut d = Decoder::new();
         let mut out = Vec::new();
         d.decode(&frame_coded(CD, 0, bands), &mut out).unwrap();
@@ -1569,6 +1610,101 @@ pub(crate) mod tests {
         // Deficit samples are still not played.
         f[4] = (f[4] & 0x83) | 29 << 2;
         assert!(parse_header(&f).is_none());
+
+        // Found last in a stream in every packing (in 14 bits its sync pattern differs).
+        let plain: Vec<Vec<u8>> = (0..CHAIN)
+            .map(|k| {
+                let mut f = frame(CD, k);
+                if k == CHAIN - 1 {
+                    f[4] &= 0x7f;
+                }
+                f
+            })
+            .collect();
+        for packing in [Packing::Be16, Packing::Le16, Packing::Be14, Packing::Le14] {
+            let mut f = Framer::at(0, None);
+            f.push(&plain.iter().flat_map(|p| pack(p, packing)).collect::<Vec<u8>>());
+            let mut got = Vec::new();
+            while let Some(fr) = f.next_frame() {
+                got.push(fr.plain.to_vec());
+            }
+            assert_eq!(got, plain, "{packing:?}");
+        }
+        // A DTS-CD that ends with one is told by its frames and plays to its end.
+        let bytes: Vec<u8> = plain.iter().flat_map(|p| pack(p, Packing::Le14)).collect();
+        let pcm: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|&w| i16::from_le_bytes(w)).collect();
+        assert!(matches!(sniff(&pcm), Verdict::Dts(Packing::Le14, _)));
+        let mut s = Stream::new(Packing::Le14, 6, 0, 1, 4);
+        let mut out = Vec::new();
+        s.feed(&bytes, &mut out);
+        drain(&mut s, &mut out);
+        s.finish(bytes.len() as u64 / 4, &mut out);
+        drain(&mut s, &mut out);
+        assert_eq!(out, decoded(CD, CHAIN));
+    }
+
+    /// A frame of an odd number of bytes, the last of them its check word's: read whole, from
+    /// 16-bit words either way round.
+    #[test]
+    fn an_odd_sized_frame_keeps_its_last_byte() {
+        // Frames just as long as what they hold, which is an odd number of bytes.
+        let held = |bands: Bands| frame_coded(Shape { frame_bytes: 4000, ..CD }, 0, bands).iter().rposition(|&b| b != 0).unwrap() + 1;
+        let bands = (1..=0xffu32).map(|coded| Bands { coded, ..PLAIN }).find(|&b| held(b) % 2 == 1).unwrap();
+        let s = Shape { frame_bytes: held(bands), ..CD };
+        let plain: Vec<Vec<u8>> = (0..3).map(|k| frame_coded(s, k, bands)).collect();
+        let n = s.frame_bytes;
+        assert!(Decoder::new().decode(&plain[0][..n - 1], &mut Vec::new()).is_err());
+        // Back to back in the plain form; little-endian, in whole words.
+        let be: Vec<u8> = plain.concat();
+        let le: Vec<u8> = plain.iter().flat_map(|p| pack(p, Packing::Le16)).collect();
+        for (packing, bytes) in [(Packing::Be16, be), (Packing::Le16, le)] {
+            let mut f = Framer::at(0, None);
+            f.push(&bytes);
+            let mut d = Decoder::new();
+            let mut k = 0;
+            while let Some(fr) = f.next_frame() {
+                assert_eq!(fr.plain[..n], plain[k], "{packing:?} frame {k}");
+                d.decode(fr.plain, &mut Vec::new()).unwrap();
+                k += 1;
+            }
+            assert_eq!(k, 3, "{packing:?}");
+        }
+    }
+
+    /// A Huffman-coded band's scale factor, adjusted, is held to 23 bits before it scales the
+    /// quantizer's step (as in FFmpeg).
+    #[test]
+    fn an_adjusted_scale_factor_is_held_to_23_bits() {
+        let (scale, adj, abits) = (124, 3, 5);
+        assert!((t::SCALE_FACTOR_QUANT7[scale] as u64 * t::SCALE_FACTOR_ADJ[adj] as u64) >> 22 > 8_388_607);
+        let mut d = Decoder::new();
+        d.decode(&frame_coded(CD, 0, Bands { scale: scale as i64, abits, huffman: Some(adj), ..PLAIN }), &mut Vec::new()).unwrap();
+        // Indexes of -1, 0 and 1: a step's worth, at the scale factor held to 23 bits.
+        let step = (t::LOSSY_QUANT[abits as usize] as f64 * 8_388_607.0 / (1 << 22) as f64) as f32;
+        for ch in 0..5 {
+            let band = &d.subband[ch][0][ADPCM_COEFFS..ADPCM_COEFFS + 32];
+            assert!(band.iter().any(|&x| x != 0.0), "channel {ch}");
+            assert!(band.iter().all(|&x| x == 0.0 || x.abs() == step), "channel {ch}: {band:?}");
+        }
+    }
+
+    /// Frames of a stream can differ in size (a variable bit rate; in IEC 61937, a burst holds
+    /// what its frame takes): they make a chain all the same, back to back or in bursts.
+    #[test]
+    fn frames_of_different_sizes_make_a_chain() {
+        let size = |s: Shape, k: usize| if k % 2 == 0 { s.frame_bytes } else { s.frame_bytes - 202 };
+        let bytes: Vec<u8> = (0..12).flat_map(|k| pack(&frame(Shape { frame_bytes: size(CD, k), ..CD }, k), Packing::Le14)).collect();
+        let pcm: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|&w| i16::from_le_bytes(w)).collect();
+        assert!(matches!(sniff(&pcm), Verdict::Dts(Packing::Le14, _)));
+        for s in [Shape { rate: 48_000, amode: 9, lfe: 2, blocks: 16, frame_bytes: 1006 }, Shape { frame_bytes: 2012, ..CD }] {
+            let pcm = iec_pcm_sized(s, 12, |k| size(s, k));
+            assert!(matches!(sniff(&pcm), Verdict::Dts(Packing::Le16, _)), "{} Hz", s.rate);
+        }
+        // Frames of streams that differ otherwise (here every other one stereo) make none.
+        let stereo = Shape { amode: 2, lfe: 0, ..CD };
+        let bytes: Vec<u8> = (0..12).flat_map(|k| pack(&frame(if k % 2 == 0 { CD } else { stereo }, k), Packing::Le14)).collect();
+        let pcm: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|&w| i16::from_le_bytes(w)).collect();
+        assert_eq!(sniff(&pcm), Verdict::Pcm);
     }
 
     #[test]
