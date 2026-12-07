@@ -129,6 +129,23 @@ fn open_source(path: &Path, kind: Kind) -> Result<(Info, Box<dyn Source>)> {
     if meta.cover.is_none() {
         meta.cover = crate::decode::folder_cover(path);
     }
+    let (mut info, source) = open_audio(path, kind, None)?;
+    info.meta = meta;
+    Ok((info, source))
+}
+
+/// The audio of a file, its tags left unread. `head`: only so many bytes of a WavPack or TTA
+/// file (otherwise read whole), for what its start decodes to; the blocks or frames cut off
+/// at the end are left out.
+fn open_audio(path: &Path, kind: Kind, head: Option<u64>) -> Result<(Info, Box<dyn Source>)> {
+    use std::io::Read;
+    let read = || -> Result<Vec<u8>> {
+        let Some(n) = head else { return std::fs::read(path).with_context(|| format!("open {}", path.display())) };
+        let mut bytes = Vec::new();
+        File::open(path).with_context(|| format!("open {}", path.display()))?.take(n).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    let meta = TrackMeta::default();
     match kind {
         Kind::Ape => {
             let file = BufReader::new(File::open(path).with_context(|| format!("open {}", path.display()))?);
@@ -141,14 +158,15 @@ fn open_source(path: &Path, kind: Kind) -> Result<(Info, Box<dyn Source>)> {
             Ok((info, Box::new(Ape { dec, next: 0, bytes: i.bytes_per_sample as usize, unsigned8: i.bits_per_sample == 8 && !i.is_signed_8bit })))
         }
         Kind::WavPack => {
-            let bytes = std::fs::read(path).with_context(|| format!("open {}", path.display()))?;
-            let w = WavPack::new(bytes)?;
+            let w = WavPack::new(read()?)?;
             let info = Info { kind, sample_rate: w.rate, channels: w.channels, bits: w.bits, float: w.float, frames: w.frames, meta };
             Ok((info, Box::new(w)))
         }
         Kind::Tta => {
-            let bytes = std::fs::read(path).with_context(|| format!("open {}", path.display()))?;
-            let t = Tta::new(bytes)?;
+            let mut t = Tta::new(read()?)?;
+            if head.is_some() {
+                t.count = t.whole_frames();
+            }
             let h = t.header();
             let info = Info { kind, sample_rate: h.sample_rate, channels: h.channels as usize, bits: h.bits_per_sample as u32, float: false, frames: h.total_samples as u64, meta };
             Ok((info, Box::new(t)))
@@ -252,24 +270,22 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
     Ok(track)
 }
 
-/// Bytes of a WavPack file [`pcm16`] reads: its first blocks (a second of CD audio is a few
-/// hundred kilobytes).
+/// Bytes of a WavPack or TTA file [`pcm16`] reads: its first blocks or frames (a second of CD
+/// audio is a few hundred kilobytes).
 const PCM16_PREFIX: u64 = 4 << 20;
 
 /// A 16-bit file's PCM from the start as 16-bit samples (interleaved), to `each` in the pieces
-/// it decodes in, until `each` has had enough (returns false) or the file ends.
-pub(crate) fn pcm16(path: &Path, mut each: impl FnMut(&[i16]) -> bool) -> Result<()> {
-    use std::io::Read;
+/// it decodes in, until `each` has had enough (returns false) or the file (or the part of it
+/// read, [`PCM16_PREFIX`]) ends.
+pub(crate) fn pcm16(path: &Path, each: impl FnMut(&[i16]) -> bool) -> Result<()> {
+    pcm16_within(path, PCM16_PREFIX, each)
+}
+
+/// [`pcm16`] from the first `head` bytes of a WavPack or TTA file, whose blocks or frames
+/// decode on their own (an APE file is read as far as it takes).
+fn pcm16_within(path: &Path, head: u64, mut each: impl FnMut(&[i16]) -> bool) -> Result<()> {
     let kind = Kind::of(path).ok_or_else(|| anyhow!("not an APE, WavPack or TTA file"))?;
-    let mut source: Box<dyn Source> = match kind {
-        // Not all of it: the blocks of the start decode on their own.
-        Kind::WavPack => {
-            let mut bytes = Vec::new();
-            File::open(path).with_context(|| format!("open {}", path.display()))?.take(PCM16_PREFIX).read_to_end(&mut bytes)?;
-            Box::new(WavPack::new(bytes)?)
-        }
-        _ => open_source(path, kind)?.1,
-    };
+    let (_, mut source) = open_audio(path, kind, Some(head))?;
     let mut pcm: Vec<i16> = Vec::new();
     while let Some(block) = source.next()? {
         pcm.clear();
@@ -411,6 +427,12 @@ impl Tta {
     fn header(&self) -> oxideav_tta::StreamHeader {
         oxideav_tta::Decoder::new(&self.bytes).expect("parsed in new").header
     }
+
+    /// The frames from the start that lie whole in the bytes (all of them, in a whole file).
+    fn whole_frames(&self) -> usize {
+        let d = oxideav_tta::Decoder::new(&self.bytes).expect("parsed in new");
+        d.frames.iter().take_while(|f| f.file_offset + f.disk_size as u64 <= self.bytes.len() as u64).count()
+    }
 }
 
 impl Source for Tta {
@@ -544,6 +566,45 @@ mod tests {
             }
             eprintln!("ok {} ({} Hz, {} bit, {} ch, {:.1} s)", p.display(), info.sample_rate, info.bits, info.channels, info.duration_secs());
         }
+    }
+
+    /// A DTS-CD as TTA lists and plays as 5.1; looking for it reads only the file's start: the
+    /// frames that lie whole in it, and no error for the one cut off.
+    #[test]
+    fn a_tta_is_looked_at_from_its_start() {
+        use crate::dts_core::tests::{CD, cd_pcm, decoded};
+        let dir = std::env::temp_dir().join(format!("bitspring-lossless-tta-dts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (lead, frames) = (141, 100);
+        let pcm: Vec<i32> = cd_pcm(lead, frames).iter().map(|&s| s as i32).collect();
+        let cd = dir.join("cd.tta");
+        std::fs::write(&cd, oxideav_tta::encode(&pcm, 2, 16, 44_100).unwrap()).unwrap();
+        let (info, _) = crate::library::scan_file(&cd).unwrap();
+        assert_eq!((info.format.as_str(), info.channels), (crate::dts::CD_FORMAT, 6));
+        let t = crate::open_file(&cd, crate::dsd::DsdMode::Pcm).unwrap();
+        assert!(t.wait_for(usize::MAX, std::time::Duration::from_secs(30)));
+        let mut want = vec![0.0; lead * 6];
+        want.extend(decoded(CD, frames));
+        assert_eq!((t.channels, t.frames()), (6, want.len() / 6));
+        assert!((0..t.frames()).all(|f| (0..6).all(|c| t.sample(f, c) == want[f * 6 + c])));
+
+        // Three seconds of music (three TTA frames of about a second), read up to the middle
+        // of the second frame: the first, whole.
+        let music: Vec<i32> = (0..3 * 44_100 * 2).map(|i| (i % 2000 - 1000) * 7).collect();
+        let coded = oxideav_tta::encode(&music, 2, 16, 44_100).unwrap();
+        let tta = oxideav_tta::Decoder::new(&coded).unwrap();
+        let (first, second) = (&tta.frames[0], &tta.frames[1]);
+        let p = dir.join("music.tta");
+        std::fs::write(&p, &coded).unwrap();
+        let mut got: Vec<i16> = Vec::new();
+        pcm16_within(&p, second.file_offset + second.disk_size as u64 / 2, |s| {
+            got.extend_from_slice(s);
+            true
+        })
+        .unwrap();
+        assert_eq!(got.len(), first.sample_count as usize * 2);
+        assert!(got.iter().zip(&music).all(|(&a, &b)| a as i32 == b));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// WavPack's and TTA's lengths come from their headers (a tag in front of TTA skipped), and

@@ -2018,13 +2018,14 @@ fn start_up(app: &tauri::AppHandle) -> std::io::Result<()> {
     }
     // First: whatever breaks from here on leaves a report (on this device only).
     crash::install(app);
-    // (Before the library: its first scan looks the favourite albums up when it ends.)
+    // (Before the library: its first scan looks the favourite albums up when it ends, and
+    // drops what was measured of files that play as something else now.)
     app.manage(marks::Marks::load(app));
+    app.manage(quality::Quality::load(app));
+    app.manage(loudness::Loudness::load(app));
     let lib = library::Library::load(app);
     app.manage(lib);
     app.manage(playlists::Playlists::default());
-    app.manage(quality::Quality::load(app));
-    app.manage(loudness::Loudness::load(app));
     app.manage(remote::Remote::load(app));
     app.manage(abx::Abx::default());
     app.manage(ripcheck::RipCheck::load(app));

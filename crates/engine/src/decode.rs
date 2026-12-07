@@ -1587,8 +1587,7 @@ fn open_stream_trimmed(source: Box<dyn MediaSource>, hint: Hint, expected_secs: 
         Local::No => (None, None, None),
     };
     let Opened { mut format, mut decoder, track_id, mut track, mut trim, ts_delay, mut pre_roll } = open(source, &hint, None, edit, range)?;
-    // DTS hidden in the PCM (DTS-CD): the track is what the DTS stream decodes to.
-    let cd = path.as_deref().and_then(|p| crate::dts::sniff_track(p, &track)).map(|found| crate::dts::Cd::new(found, &mut track));
+    let cd = path.as_deref().and_then(|p| dts_cd(p, &mut track));
     if let Some(cd) = &cd {
         pre_roll = pre_roll.max(cd.pre_roll());
     }
@@ -1639,6 +1638,12 @@ fn open_stream_trimmed(source: Box<dyn MediaSource>, hint: Hint, expected_secs: 
     Ok(track)
 }
 
+/// DTS hidden in the PCM of the file `track` was opened on (DTS-CD): the track becomes what
+/// the DTS stream decodes to, and what [`run`] feeds it goes through the returned converter.
+fn dts_cd(path: &Path, track: &mut Track) -> Option<crate::dts::Cd> {
+    crate::dts::sniff_track(path, track).map(|found| crate::dts::Cd::new(found, track))
+}
+
 /// The picture rippers leave next to the tracks (cover.jpg and the like), as cover art: for
 /// files without art inside, so network players and lock screens have something to show.
 pub(crate) fn folder_cover(track_path: &Path) -> Option<(String, Vec<u8>)> {
@@ -1686,8 +1691,9 @@ fn hint_for(path: &Path) -> Hint {
 /// Decode a whole file before returning (CLI tools, tests).
 pub fn load_track(path: &Path) -> Result<Track> {
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let Opened { mut format, mut decoder, track_id, track, trim, .. } = open(Box::new(file), &hint_for(path), None, file_edit(path), None)?;
-    run(&mut *format, &mut *decoder, track_id, &track, trim, None, || true);
+    let Opened { mut format, mut decoder, track_id, mut track, trim, .. } = open(Box::new(file), &hint_for(path), None, file_edit(path), None)?;
+    let cd = dts_cd(path, &mut track);
+    run(&mut *format, &mut *decoder, track_id, &track, trim, cd, || true);
     match track.error() {
         Some(e) if track.ready_frames() == 0 => Err(anyhow!(e)),
         _ => Ok(track),
@@ -1738,7 +1744,7 @@ pub(crate) mod tests {
 
     /// A stereo 44.1 kHz WAV of `samples` (little-endian, `bits` each): `tag` 1 for integers,
     /// 3 for float.
-    fn wav_of(name: &str, tag: u16, bits: u16, samples: &[u8]) -> std::path::PathBuf {
+    pub(crate) fn wav_of(name: &str, tag: u16, bits: u16, samples: &[u8]) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!("hifi-{name}-{}.wav", std::process::id()));
         let block = 2 * bits / 8;
         let mut w = Vec::new();
@@ -1769,6 +1775,23 @@ pub(crate) mod tests {
         let t = load_track(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         t
+    }
+
+    /// A DTS-CD decoded whole (the CLI's `info`) is what it plays as: its DTS stream's 5.1.
+    #[test]
+    fn a_dts_cd_loads_whole_as_5_1() {
+        use crate::dts_core::tests::{CD, cd_pcm, decoded};
+        let (lead, frames) = (141, 100);
+        let pcm: Vec<u8> = cd_pcm(lead, frames).iter().flat_map(|s| s.to_le_bytes()).collect();
+        let path = wav_of("dts-cd-whole", 1, 16, &pcm);
+        let t = load_track(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((t.channels, t.bits_per_sample, t.lossy), (6, None, true));
+        let mut want = vec![0.0; lead * 6];
+        want.extend(decoded(CD, frames));
+        let mut got = Vec::new();
+        crate::quality::read_all(&t, |s| got.extend_from_slice(s)).unwrap();
+        assert_eq!(got, want);
     }
 
     #[test]

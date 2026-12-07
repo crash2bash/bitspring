@@ -653,6 +653,7 @@ mod tests {
             has_cover: false,
             size: 0,
             mtime: 0,
+            scanner: 0,
         }];
         assert!(!heal(&mut entries, &library), "nothing in the library to swap the entries for");
         let p = Playlist { id: "p".into(), name: "Mix".into(), created: 0, updated: 0, entries, smart: None };
