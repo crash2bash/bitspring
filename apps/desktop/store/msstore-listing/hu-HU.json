@@ -23,5 +23,5 @@
     "dsd",
     "wasapi exclusive"
   ],
-  "releaseNotes": ""
+  "releaseNotes": "A BitSpring mostantól natív Windows-alkalmazás, WinUI 3-ban újraépítve, Mica háttérrel és webes nézet nélkül. A hang ugyanabból a motorból jön, mint eddig: bitpontos, WASAPI kizárólagos mód, szünetmentes lejátszás, DSD DoP-n keresztül.\n• A könyvtár, a lejátszási listák, a beállítások és a hangszínszabályzó átkerülnek az előző verzióból.\n• Mappák: Összes lejátszása, Keverés és menü minden mappánál; borítók a számok listájában.\n• A lejátszó borítója visszavisz ahhoz az albumhoz, mappához vagy lejátszási listához, ahonnan indultál."
 }

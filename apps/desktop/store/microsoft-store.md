@@ -1,7 +1,10 @@
 # BitSpring in the Microsoft Store
 
-The Store build is an MSIX package (`npm run build:msstore`, Windows only; the
-`Microsoft Store package` GitHub workflow builds it on windows-latest). Like the App Store
+The Store build is an MSIX package of the native Windows app (WinUI 3, `apps/windows`) since
+0.28.0: `apps\windows\release\pack-msix.ps1`, Windows only; the `Microsoft Store package` GitHub
+workflow builds it on windows-latest (up to 0.27.x it was the Tauri app's, `npm run
+build:msstore`; the native package has the same identity and replaces it, keeping its data:
+`apps/windows/release/README.md`). Like the App Store
 builds it leaves out Qobuz/TIDAL and self-updating: the Store delivers updates. Don't mention
 streaming in the listing.
 
@@ -21,8 +24,9 @@ build's (identifier `app.bitspring.player`, and MSIX keeps each package's AppDat
    `apps/desktop/src-tauri/msstore/identity.json`, commit, and the workflow builds a package
    with them.
 4. **Package.** Download the `BitSpring-msix-x64` artifact from the workflow run and upload the
-   `.msix` under Packages. Each new submission needs a higher version: the workflow takes it
-   from tauri.conf.json (0.18.0 → 0.18.0.0).
+   `.msix` under Packages, in place of the one there. Each new submission needs a higher
+   version: the workflow takes it from `BitSpringVersion` in `apps/windows/Directory.Build.props`
+   (0.28.0 → 0.28.0.0).
 5. **Listing, age rating, pricing** as below. Submission options asks why the app needs
    runFullTrust (500 characters at most): it runs as a normal desktop process for WASAPI exclusive
    mode, any music folder, media keys and network players. Then submit. Certification takes up to three
@@ -117,13 +121,15 @@ To try it: press "Add files" and pick some music files (FLAC, WAV, MP3 or AAC), 
 
 ### Images
 
-- Screenshots: `screenshots/windows`, four 2880 × 1620 PNGs (the Store takes 1366 × 768 and up,
-  1 to 10), in the glass look. The listing shows them as Bit-perfect playing, EQ, Processing,
-  Library. Retake after UI changes: `npm run dev`, then `node scripts/store-screenshots.mjs windows`.
-  To swap them in a later submission, each screenshot tile has its own file input: replacing in
-  place keeps the caption. They come from the mock backend dressed as the
-  Store build (no streaming tab), and the album covers are our own abstract art
-  (src/lib/mockCovers.ts): never use real album covers, they are other people's artwork.
+- Screenshots: `screenshots/windows`, PNGs of the native app (the Store takes 1366 × 768 and up,
+  1 to 10). Retake after UI changes: run the `Store screenshots` workflow
+  (`.github/workflows/store-screenshots.yml`) and take them from its `store-screenshots`
+  artifact. It runs the development build on the stand-in core (`--fake`) dressed as the Store
+  build (`--channel=store`: no Streaming section) and writes each screen with the app's own
+  `--snapshot`. To swap them in a later submission, each screenshot tile has its own file input:
+  replacing in place keeps the caption. The album covers are our own abstract art (the stand-in's
+  demo covers, `apps/apple/.../Resources/DemoCovers`): never use real album covers, they are
+  other people's artwork.
 - Store logos (optional, for Windows 11 Store pages): 1:1 box art 1080 × 1080 and 2:3 poster
   720 × 1080, both from the icon masters (`src-tauri/icons/source`).
 

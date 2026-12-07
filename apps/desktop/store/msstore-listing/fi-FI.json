@@ -23,5 +23,5 @@
     "audiofiili",
     "dsd"
   ],
-  "releaseNotes": ""
+  "releaseNotes": "BitSpring on nyt natiivi Windows-sovellus, rakennettu uudelleen WinUI 3:lla, Mica-taustalla ja ilman verkkonäkymää. Ääni tulee samasta moottorista kuin ennen: bittitarkka, WASAPI-yksinoikeustila, tauoton toisto, DSD DoP:n kautta.\n• Kirjasto, soittolistat, asetukset ja taajuuskorjain siirtyvät edellisestä versiosta.\n• Kansiot: Toista kaikki, Satunnaistoisto ja valikko jokaisessa kansiossa; kansikuvat kappaleluettelossa.\n• Soittimen kansikuva vie takaisin albumiin, kansioon tai soittolistaan, josta aloitit."
 }
