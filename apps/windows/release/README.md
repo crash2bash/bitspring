@@ -153,6 +153,10 @@ The biggest left: the Windows SDK projection (`Microsoft.Windows.SDK.NET.dll`, 5
 
 ## The owner's release steps
 
+`<version>` below is `BitSpringVersion` as the build has it (0.28.1 now): the signature, the
+manifest, the tag and the package's name all carry that one number, or installed copies are not
+offered the update.
+
 1. Set `BitSpringVersion` in `apps/windows/Directory.Build.props` (and keep the Tauri app's
    version below it: an installed Tauri copy must see the native version as newer).
 2. Website installer: run the `Windows website installer` workflow (or
@@ -160,21 +164,21 @@ The biggest left: the Windows SDK projection (`Microsoft.Windows.SDK.NET.dll`, 5
    `BitSpring-windows-setup.exe` from its artifact. Its `install-over` job is the rehearsal below:
    it must be green.
 3. Sign it for the updater, with the version: `npx tauri signer sign -f ~/.tauri/hifi-updater.key
-   --app-version 0.28.0 BitSpring-windows-setup.exe` (in `apps/desktop`), giving
+   --app-version <version> BitSpring-windows-setup.exe` (in `apps/desktop`), giving
    `BitSpring-windows-setup.exe.sig`. Without `--app-version` the native app refuses the
    installer, and `updater-manifest.mjs --win-native-sig` refuses the signature.
-4. `latest.json`: `node apps/desktop/scripts/updater-manifest.mjs --version 0.28.0 --notes notes.md
+4. `latest.json`: `node apps/desktop/scripts/updater-manifest.mjs --version <version> --notes notes.md
    --mac-sig <BitSpring.app.tar.gz.sig> --win-native-sig BitSpring-windows-setup.exe.sig [--linux-sig …]
    [--changed …] > latest.json`. `--win-native-sig` replaces `--win-sig`: `windows-x86_64` and
    `windows-native-x86_64` both point at the one installer.
-5. GitHub release `v0.28.0` with the installer, its `.sig`, `latest.json` and the other
+5. GitHub release `v<version>` with the installer, its `.sig`, `latest.json` and the other
    platforms' assets; mark it Latest.
 6. `bitspring.app/updates/windows.json`: the same manifest (the website's copy, read first by
    Tauri copies and the native app alike; a copy without `windows-native-x86_64` is passed over
    by the native app, never by Tauri copies, so update it together with the release).
 7. Store: run the `Microsoft Store package` workflow (or `apps\windows\release\pack-msix.ps1`),
    check its install, launch and App Certification Kit results, and upload
-   `BitSpring_0.28.0.0_x64.msix` from its artifact to Partner Center as the new package of the
+   `BitSpring_<version>.0_x64.msix` from its artifact to Partner Center as the new package of the
    existing product (9NDVJBXLSHVM).
 
 ## Files here
