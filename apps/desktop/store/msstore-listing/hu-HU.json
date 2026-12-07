@@ -23,5 +23,5 @@
     "dsd",
     "wasapi exclusive"
   ],
-  "releaseNotes": "A BitSpring mostantól natív Windows-alkalmazás, WinUI 3-ban újraépítve, Mica háttérrel és webes nézet nélkül. A hang ugyanabból a motorból jön, mint eddig: bitpontos, WASAPI kizárólagos mód, szünetmentes lejátszás, DSD DoP-n keresztül.\n• A könyvtár, a lejátszási listák, a beállítások és a hangszínszabályzó átkerülnek az előző verzióból.\n• Mappák: Összes lejátszása, Keverés és menü minden mappánál; borítók a számok listájában.\n• A lejátszó borítója visszavisz ahhoz az albumhoz, mappához vagy lejátszási listához, ahonnan indultál."
+  "releaseNotes": "• DTS: a .dts fájlok 5.1-ként szólnak, kétcsatornás DAC-on sztereóra keverve.\n• DTS-CD: a DTS 5.1 adatfolyamot tartalmazó FLAC, WAV, APE, WavPack vagy TTA fájl eddig hangos zajként szólt. A BitSpring most felismeri és 5.1-ként játssza le; a Jel DTS-CD-ként jelöli.\n• Lejátszhatók a DST-tömörítésű DFF fájlok DSD128-tól felfelé.\n• A CUE fájlok a DSF és DFF lemezképeket szünet nélkül szóló számokra bontják, DoP-n bitre pontosan.\n• Jel: exkluzív módban a nagy számok felirata „A DAC-ra”. A 32 bites float fájlok már nem kapják a „24 bitre csonkítva” jelölést; a Jel megmutatja, mire kerekítődnek. Az MP3, AAC és DTS nem mutat „? bit” jelzést."
 }

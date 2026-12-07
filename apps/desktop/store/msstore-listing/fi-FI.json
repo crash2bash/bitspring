@@ -23,5 +23,5 @@
     "audiofiili",
     "dsd"
   ],
-  "releaseNotes": "BitSpring on nyt natiivi Windows-sovellus, rakennettu uudelleen WinUI 3:lla, Mica-taustalla ja ilman verkkonäkymää. Ääni tulee samasta moottorista kuin ennen: bittitarkka, WASAPI-yksinoikeustila, tauoton toisto, DSD DoP:n kautta.\n• Kirjasto, soittolistat, asetukset ja taajuuskorjain siirtyvät edellisestä versiosta.\n• Kansiot: Toista kaikki, Satunnaistoisto ja valikko jokaisessa kansiossa; kansikuvat kappaleluettelossa.\n• Soittimen kansikuva vie takaisin albumiin, kansioon tai soittolistaan, josta aloitit."
+  "releaseNotes": "• DTS: .dts-tiedostot soivat 5.1-muodossa, ja kaksikanavaisella DAC:lla ne miksataan stereoksi.\n• DTS-CD: FLAC-, WAV-, APE-, WavPack- tai TTA-tiedosto, jonka sisällä on DTS 5.1 -virta, soi ennen kovana kohinana. Nyt BitSpring tunnistaa sen ja toistaa sen 5.1-muodossa; Signaali kutsuu sitä nimellä DTS-CD.\n• DST-pakatut DFF-tiedostot soivat DSD128:sta ylöspäin.\n• CUE-tiedostot jakavat DSF- ja DFF-levykuvat kappaleiksi, jotka soivat tauotta, DoP:n kautta bitilleen samoina.\n• Signaali: yksinomaisessa tilassa isojen lukujen otsikkona on ”DAC:lle”. 32-bittisiä float-tiedostoja ei enää merkitä ”katkaistu 24 bittiin”; Signaali kertoo, mihin ne pyöristetään. MP3, AAC ja DTS eivät näytä merkintää ”?-bittinen”."
 }

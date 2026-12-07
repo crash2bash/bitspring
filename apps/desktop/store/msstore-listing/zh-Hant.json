@@ -23,5 +23,5 @@
     "dac",
     "dsd"
   ],
-  "releaseNotes": "BitSpring 現在是原生 Windows 應用程式，以 WinUI 3 重新打造，採用 Mica 材質，內部不再有網頁檢視。聲音仍來自同一個引擎：bit-perfect、WASAPI 獨佔模式、無縫播放、透過 DoP 的 DSD。\n• 媒體庫、播放清單、設定和等化器會從上一版保留下來。\n• 資料夾：全部播放、隨機播放，每個資料夾都有選單；曲目清單中顯示封面。\n• 播放器中的封面可帶你回到開始播放的專輯、資料夾或播放清單。"
+  "releaseNotes": "• DTS：.dts 檔案以 5.1 播放，在雙聲道 DAC 上降混為立體聲。\n• DTS-CD：內含 DTS 5.1 串流的 FLAC、WAV、APE、WavPack 或 TTA 檔案，以前會播成很大聲的雜訊。現在 BitSpring 能辨識它並以 5.1 播放，訊號頁面會標示為 DTS-CD。\n• 可播放 DSD128 以上的 DST 壓縮 DFF。\n• CUE 檔將 DSF 和 DFF 映像分割為可無縫播放的曲目，透過 DoP 逐位元原樣輸出。\n• 訊號：獨占模式下，大數字的標題為「送往 DAC」。32 bit 浮點檔案不再標示「截斷為 24 bit」，而是顯示捨入到多少 bit。MP3、AAC 和 DTS 不再顯示「? bit」。"
 }
