@@ -23,5 +23,5 @@
     "dsd",
     "wasapi exclusive"
   ],
-  "releaseNotes": ""
+  "releaseNotes": "BitSpring artık WinUI 3 ile yeniden yazılmış, Mica'lı ve içinde web görünümü olmayan yerel bir Windows uygulaması. Ses öncekiyle aynı motordan geliyor: bit-perfect, WASAPI özel mod, boşluksuz çalma, DoP üzerinden DSD.\n• Kitaplığınız, çalma listeleriniz, ayarlarınız ve ekolayzeriniz önceki sürümden aktarılır.\n• Klasörler: Tümünü çal, Karıştır ve her klasörde bir menü; parça listesinde kapaklar.\n• Oynatıcıdaki kapak, başladığınız albüme, klasöre veya çalma listesine geri götürür."
 }

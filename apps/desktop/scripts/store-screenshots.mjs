@@ -1,11 +1,13 @@
 // Store screenshots, taken from the desktop UI running on its mock backend: `npm run dev`, then
-// `node scripts/store-screenshots.mjs windows` (Microsoft Store) or `… mac` (Mac App Store).
+// `node scripts/store-screenshots.mjs mac` (Mac App Store) or `… iphone`. The Microsoft Store's
+// come from the native Windows app since 0.28.0 (.github/workflows/store-screenshots.yml), so
+// `windows` must be asked for by name and writes to store/screenshots/windows-web, never over them.
 // They look like the store builds: ?store drops the streaming tab and the updater, and the user
 // agent picks the platform (Windows: no title-bar padding; Mac: room for the traffic lights).
 // Both show glass, the default look (set explicitly, so a look picked in this browser profile
 // doesn't leak in). Covers are the mock's own abstract art
 // (src/lib/mockCovers.ts).
-//   windows: 1440×810 at 2× = 2880×1620 (16:9) into store/screenshots/windows
+//   windows: 1440×810 at 2× = 2880×1620 (16:9) into store/screenshots/windows-web (the web UI's look)
 //   mac:     1440×900 at 2× = 2880×1800 (16:10) into store/screenshots/mac
 //   iphone:  440×956 at 3× = 1320×2868 (App Store 6.9") into store/screenshots/iphone-6.9, with
 //            the status bar, Dynamic Island and home indicator drawn over the app. The iPhone is
@@ -32,11 +34,11 @@ const PLATFORMS = {
     ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
   },
 };
-const os = process.argv[2] ?? "windows";
+const os = process.argv[2];
 const platform = PLATFORMS[os];
-if (!platform) throw new Error(`usage: store-screenshots.mjs windows|mac|iphone [url] [out dir]`);
+if (!platform) throw new Error(`usage: store-screenshots.mjs mac|iphone|windows [url] [out dir]`);
 const url = process.argv[3] ?? "http://127.0.0.1:1420";
-const out = process.argv[4] ?? new URL(`../store/screenshots/${os === "iphone" ? "iphone-6.9" : os}`, import.meta.url).pathname;
+const out = process.argv[4] ?? new URL(`../store/screenshots/${{ iphone: "iphone-6.9", windows: "windows-web" }[os] ?? os}`, import.meta.url).pathname;
 const browser = await chromium.launch({ channel: "chrome" }); // the installed Google Chrome
 const page = await browser.newPage({
   viewport: platform.size,

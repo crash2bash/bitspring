@@ -23,5 +23,5 @@
     "audiofil",
     "dsd"
   ],
-  "releaseNotes": ""
+  "releaseNotes": "BitSpring to teraz natywna aplikacja Windows, przebudowana w WinUI 3, z efektem Mica i bez widoku webowego. Dźwięk pochodzi z tego samego silnika co wcześniej: bit-perfect, tryb wyłączny WASAPI, bez przerw między utworami, DSD przez DoP.\n• Biblioteka, playlisty, ustawienia i korektor przechodzą z poprzedniej wersji.\n• Foldery: Odtwórz wszystko, Losowo i menu przy każdym folderze; okładki na liście utworów.\n• Okładka w odtwarzaczu prowadzi z powrotem do albumu, folderu lub playlisty, od której zacząłeś."
 }

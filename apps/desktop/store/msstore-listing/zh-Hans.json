@@ -23,5 +23,5 @@
     "dsd",
     "wasapi 独占"
   ],
-  "releaseNotes": ""
+  "releaseNotes": "BitSpring 现在是原生 Windows 应用，基于 WinUI 3 重新打造，采用 Mica 材质，内部不再有网页视图。声音仍来自同一个引擎：bit-perfect、WASAPI 独占模式、无缝播放、DoP 方式的 DSD。\n• 媒体库、播放列表、设置和均衡器会从上一版本保留下来。\n• 文件夹：全部播放、随机播放，每个文件夹都有菜单；曲目列表中显示封面。\n• 播放器中的封面可带你回到开始播放的专辑、文件夹或播放列表。"
 }
