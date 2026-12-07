@@ -175,7 +175,6 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
     let end = range.and_then(|r| r.len_at(rate)).map_or(info.frames, |len| (first + len as u64).min(info.frames));
     let length = end - first;
     let start = ((start_secs.max(0.0) * rate as f64) as u64).min(length);
-    let mut skip = source.seek(first + start)?;
     let mut left = (length - start) as usize;
     let file_meta = info.meta.clone();
     let meta = TrackMeta {
@@ -192,37 +191,49 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
     };
     let mut track = Track::new(rate, info.channels, Some(info.bits), false, meta, length as usize);
     track.float = info.float;
+    // DTS hidden in the PCM (DTS-CD): the track is what the DTS stream decodes to. Decoding
+    // then starts a little ahead of the point, for the DTS decoder to settle.
+    let mut cd = crate::dts::sniff_track(path, &track).map(|found| crate::dts::Cd::new(found, &mut track));
+    let back = cd.as_ref().map_or(0, |cd| (cd.pre_roll() as u64).min(first + start));
+    let mut skip = source.seek(first + start - back)? + back as usize;
     let track = Arc::new(track.starting_at(start as usize).windowed(WINDOW_BYTES));
     let mine = track.clone();
     let scale = 1.0 / (1u64 << (info.bits - 1)) as f32;
     let float = info.float;
-    let ch = info.channels;
+    let ch = track.channels;
     std::thread::Builder::new().name("hifi-lossless".into()).spawn(move || {
         let _guard = crate::decode::FinishOnPanic(&mine);
         let mut pcm: Vec<f32> = Vec::new();
         let result = (|| -> Result<()> {
-            while left > 0
-                && let Some(block) = source.next()?
-            {
+            while left > 0 {
                 if !mine.make_room(|| Arc::strong_count(&mine) > 1) {
                     return Ok(());
                 }
-                let frames = block.len() / ch;
+                let block = source.next()?;
+                pcm.clear();
+                match (&mut cd, &block) {
+                    (Some(cd), Some(block)) => pcm.extend_from_slice(cd.feed_i32(block)),
+                    (Some(cd), None) => pcm.extend_from_slice(cd.finish()),
+                    (None, Some(block)) if float => {
+                        pcm.extend(block.iter().map(|&v| f32::from_bits(v as u32)));
+                        mine.note_f32([&pcm[..]]);
+                    }
+                    (None, Some(block)) => {
+                        mine.note_int32([&block[..]]);
+                        pcm.extend(block.iter().map(|&v| v as f32 * scale));
+                    }
+                    (None, None) => {}
+                }
+                let frames = pcm.len() / ch;
                 let s = skip.min(frames);
                 skip -= s;
                 let n = (frames - s).min(left);
                 left -= n;
-                let part = &block[s * ch..(s + n) * ch];
-                pcm.clear();
-                if float {
-                    pcm.extend(part.iter().map(|&v| f32::from_bits(v as u32)));
-                    mine.note_f32([&pcm[..]]);
-                } else {
-                    mine.note_int32([part]);
-                    pcm.extend(part.iter().map(|&v| v as f32 * scale));
-                }
-                if !mine.push(&pcm) {
+                if n > 0 && !mine.push(&pcm[s * ch..(s + n) * ch]) {
                     return Ok(());
+                }
+                if block.is_none() {
+                    break;
                 }
             }
             Ok(())
@@ -230,6 +241,35 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
         mine.finish(result.err().map(|e| format!("{e:#}")));
     })?;
     Ok(track)
+}
+
+/// Bytes of a WavPack file [`pcm16`] reads: its first blocks (a second of CD audio is a few
+/// hundred kilobytes).
+const PCM16_PREFIX: u64 = 4 << 20;
+
+/// A 16-bit file's PCM from the start as 16-bit samples (interleaved), to `each` in the pieces
+/// it decodes in, until `each` has had enough (returns false) or the file ends.
+pub(crate) fn pcm16(path: &Path, mut each: impl FnMut(&[i16]) -> bool) -> Result<()> {
+    use std::io::Read;
+    let kind = Kind::of(path).ok_or_else(|| anyhow!("not an APE, WavPack or TTA file"))?;
+    let mut source: Box<dyn Source> = match kind {
+        // Not all of it: the blocks of the start decode on their own.
+        Kind::WavPack => {
+            let mut bytes = Vec::new();
+            File::open(path).with_context(|| format!("open {}", path.display()))?.take(PCM16_PREFIX).read_to_end(&mut bytes)?;
+            Box::new(WavPack::new(bytes)?)
+        }
+        _ => open_source(path, kind)?.1,
+    };
+    let mut pcm: Vec<i16> = Vec::new();
+    while let Some(block) = source.next()? {
+        pcm.clear();
+        pcm.extend(block.iter().map(|&v| v.clamp(-32768, 32767) as i16));
+        if !each(&pcm) {
+            break;
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
