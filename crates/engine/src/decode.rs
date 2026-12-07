@@ -1690,10 +1690,15 @@ fn hint_for(path: &Path) -> Hint {
 
 /// Decode a whole file before returning (CLI tools, tests).
 pub fn load_track(path: &Path) -> Result<Track> {
-    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let Opened { mut format, mut decoder, track_id, mut track, trim, .. } = open(Box::new(file), &hint_for(path), None, file_edit(path), None)?;
-    let cd = dts_cd(path, &mut track);
-    run(&mut *format, &mut *decoder, track_id, &track, trim, cd, || true);
+    let track = if crate::dts::is_dts_path(path) {
+        crate::dts::load(path)?
+    } else {
+        let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+        let Opened { mut format, mut decoder, track_id, mut track, trim, .. } = open(Box::new(file), &hint_for(path), None, file_edit(path), None)?;
+        let cd = dts_cd(path, &mut track);
+        run(&mut *format, &mut *decoder, track_id, &track, trim, cd, || true);
+        track
+    };
     match track.error() {
         Some(e) if track.ready_frames() == 0 => Err(anyhow!(e)),
         _ => Ok(track),

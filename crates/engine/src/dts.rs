@@ -298,7 +298,41 @@ pub fn open_at(path: &Path, start_secs: f64) -> Result<Arc<Track>> {
 
 /// [`open_at`] for one track of an image (a CUE sheet's): `start_secs` counts from the start
 /// of that part, decoding stops at its end, and the sheet's tags (`meta`) win.
-pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: f64, mut meta: TrackMeta) -> Result<Arc<Track>> {
+pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: f64, meta: TrackMeta) -> Result<Arc<Track>> {
+    let (track, start, mut job) = prepare(path, range, start_secs, meta)?;
+    let track = Arc::new(track.starting_at(start).windowed(WINDOW_BYTES));
+    let mine = track.clone();
+    std::thread::Builder::new().name("hifi-dts".into()).spawn(move || {
+        let _guard = crate::decode::FinishOnPanic(&mine);
+        let result = job.run(&mine, || Arc::strong_count(&mine) > 1);
+        mine.finish(result.err().map(|e| format!("{e:#}")));
+    })?;
+    Ok(track)
+}
+
+/// A whole `.dts` file, decoded before returning (CLI tools, tests).
+pub(crate) fn load(path: &Path) -> Result<Track> {
+    let (track, _, mut job) = prepare(path, None, 0.0, TrackMeta::default())?;
+    let result = job.run(&track, || true);
+    track.finish(result.err().map(|e| format!("{e:#}")));
+    Ok(track)
+}
+
+/// Decoding a `.dts` file, or a part of it, from a point on.
+struct Job {
+    file: File,
+    stream: Stream,
+    channels: usize,
+    /// Samples per channel to drop first (the pre-roll), and to put out after them.
+    skip: usize,
+    left: usize,
+    /// Where the part ends (None: with the stream).
+    end: Option<u64>,
+}
+
+/// The track for [`open_range_at`]'s arguments (the sample it starts at, for
+/// [`Track::starting_at`]), and the decoding that fills it.
+fn prepare(path: &Path, range: Option<crate::cue::Range>, start_secs: f64, mut meta: TrackMeta) -> Result<(Track, usize, Job)> {
     let info = probe(path)?;
     let rate = info.sample_rate();
     if rate > crate::decode::MAX_PCM_RATE {
@@ -312,60 +346,58 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
     let start = ((start_secs.max(0.0) * rate as f64) as u64).min(length);
     let from = (first + start).saturating_sub(PRE_ROLL_FRAMES as u64 * info.found.header.samples() as u64);
     let (offset, sample) = info.frame_of(from);
-    let mut skip = (first + start - sample) as usize;
-    let mut left = end.map_or(usize::MAX, |end| (end - first - start).min(usize::MAX as u64) as usize);
+    let skip = (first + start - sample) as usize;
+    let left = end.map_or(usize::MAX, |end| (end - first - start).min(usize::MAX as u64) as usize);
     if meta.cover.is_none() {
         meta.cover = crate::decode::folder_cover(path);
     }
     let mut track = Track::new(rate, info.found.channels(), None, true, meta, length as usize);
     info.found.shape(&mut track);
-    let track = Arc::new(track.starting_at(start as usize).windowed(WINDOW_BYTES));
-    let mine = track.clone();
     let mut file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     file.seek(SeekFrom::Start(offset))?;
-    let h = info.found.header;
-    let mut stream = Stream::framed(info.found.packing, h.channels(), info.first).starting(offset, sample);
-    let ch = h.channels();
-    std::thread::Builder::new().name("hifi-dts".into()).spawn(move || {
-        let _guard = crate::decode::FinishOnPanic(&mine);
+    let channels = info.found.channels();
+    let stream = Stream::framed(info.found.packing, channels, info.first).starting(offset, sample);
+    Ok((track, start as usize, Job { file, stream, channels, skip, left, end }))
+}
+
+impl Job {
+    /// Decode into `track` up to the end, or until `alive` says nobody wants more.
+    fn run(&mut self, track: &Track, alive: impl Fn() -> bool) -> Result<()> {
+        let ch = self.channels;
         let mut buf = vec![0u8; 1 << 16];
         let mut pcm: Vec<f32> = Vec::new();
-        let result = (|| -> Result<()> {
-            let (mut at_end, mut finished) = (false, false);
-            while left > 0 {
-                if !mine.make_room(|| Arc::strong_count(&mine) > 1) {
-                    return Ok(());
-                }
-                pcm.clear();
-                if stream.pending() {
-                    stream.feed(&[], &mut pcm);
-                } else if at_end {
-                    // A part that ends past the stream: silence to its end.
-                    let Some(end) = end.filter(|_| !finished) else { break };
-                    finished = true;
-                    stream.finish(end, &mut pcm);
-                } else {
-                    let n = file.read(&mut buf)?;
-                    if n == 0 {
-                        at_end = true;
-                        continue;
-                    }
-                    stream.feed(&buf[..n], &mut pcm);
-                }
-                let frames = pcm.len() / ch;
-                let s = skip.min(frames);
-                skip -= s;
-                let n = (frames - s).min(left);
-                left -= n;
-                if n > 0 && !mine.push(&pcm[s * ch..(s + n) * ch]) {
-                    return Ok(());
-                }
+        let (mut at_end, mut finished) = (false, false);
+        while self.left > 0 {
+            if !track.make_room(&alive) {
+                return Ok(());
             }
-            Ok(())
-        })();
-        mine.finish(result.err().map(|e| format!("{e:#}")));
-    })?;
-    Ok(track)
+            pcm.clear();
+            if self.stream.pending() {
+                self.stream.feed(&[], &mut pcm);
+            } else if at_end {
+                // A part that ends past the stream: silence to its end.
+                let Some(end) = self.end.filter(|_| !finished) else { break };
+                finished = true;
+                self.stream.finish(end, &mut pcm);
+            } else {
+                let n = self.file.read(&mut buf)?;
+                if n == 0 {
+                    at_end = true;
+                    continue;
+                }
+                self.stream.feed(&buf[..n], &mut pcm);
+            }
+            let frames = pcm.len() / ch;
+            let s = self.skip.min(frames);
+            self.skip -= s;
+            let n = (frames - s).min(self.left);
+            self.left -= n;
+            if n > 0 && !track.push(&pcm[s * ch..(s + n) * ch]) {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -549,11 +581,16 @@ mod tests {
         let range = Range { start: 75, end: Some(150) };
         let t = crate::open_file(Path::new(&track_path(path.to_str().unwrap(), range)), DsdMode::Pcm).unwrap();
         assert_eq!(all(&t), want[48_000 * 6..96_000 * 6]);
+        // Decoded whole at once (the command line's `info`).
+        let t = crate::load_track(&path).unwrap();
+        assert_eq!((t.channels, t.sample_rate, t.error()), (6, 48_000, None));
+        assert_eq!(all(&t), want);
 
         // Not DTS after all.
         std::fs::write(&path, vec![0x5au8; 100_000]).unwrap();
         assert!(scan_file(&path).is_err());
         assert!(crate::open_file(&path, DsdMode::Pcm).is_err());
+        assert!(crate::load_track(&path).is_err());
         let _ = std::fs::remove_file(&path);
     }
 
