@@ -80,7 +80,8 @@ fun Strings.readout(
     restoredTitle: String? = null,
 ): Readout {
     val signal = now?.signal
-    val format = now?.takeIf { !testing }?.let { formatOf(it.path) }
+    // (A DTS-CD is what the engine says, not its FLAC or WAV.)
+    val format = now?.takeIf { !testing }?.let { signal?.sourceFormat ?: formatOf(it.path) }
     val layout = signal?.layout?.takeIf { it != "Stereo" }?.let { layoutName(it) }
 
     val trackLevel: Level? = when {
@@ -183,7 +184,7 @@ fun Strings.readout(
         )
         else -> t(
             "source.file",
-            "details" to list("${khz(signal.sourceRate)} ${t("unit.khz")}", t("source.bits", "bits" to (signal.sourceBits ?: "?")), format, layout),
+            "details" to list("${khz(signal.sourceRate)} ${t("unit.khz")}", signal.sourceBits?.let { t("source.bits", "bits" to it) }, format, layout),
         )
     }
 
@@ -197,7 +198,7 @@ fun Strings.readout(
     }
 
     val rates = signal?.takeIf { !testing }?.let {
-        val from = it.dsdRate?.let(::dsdName) ?: "${khz(it.sourceRate)}/${it.sourceBits ?: "?"}"
+        val from = it.dsdRate?.let(::dsdName) ?: listOfNotNull(khz(it.sourceRate), it.sourceBits).joinToString("/")
         val to = dsdShown?.let { d -> "$d DoP" } ?: "${khz(it.deviceRate)}/${it.dacBits}"
         val same = to == from || to == "$from DoP"
         listOfNotNull(format, if (same) to else "$from → $to").joinToString(" ")

@@ -1155,8 +1155,10 @@ const CHAIN: usize = 6;
 const FIND_WITHIN: u64 = 1 << 13;
 /// How long to keep looking once one turned up (a chain of the longest frames, and some).
 const CHAIN_WITHIN: u64 = 1 << 17;
-/// Leading digital silence to look past (16-bit samples: about 20 s of CD audio).
-const SILENCE_WITHIN: u64 = 1 << 21;
+/// Leading digital silence to look past (16-bit samples: about 47 s of CD audio, past a long
+/// pregap or hidden-track gap ripped into the track). Only a file that starts this silent
+/// is read this far before it plays.
+const SILENCE_WITHIN: u64 = 1 << 22;
 
 /// Tells DTS hidden in 16-bit PCM (DTS-CD, DTS-WAV) from music, by its frames: fed the PCM
 /// from the start, a few thousand samples at a time, it makes up its mind within a fraction of
@@ -1739,10 +1741,19 @@ pub(crate) mod tests {
         let pcm = cd_pcm(141, 12);
         let Verdict::Dts(packing, h) = sniff(&pcm) else { panic!("not found") };
         assert_eq!((packing, h.sample_rate, h.channels()), (Packing::Le14, 44_100, 6));
-        // After seconds of digital silence (a pregap).
-        let mut late = vec![0i16; 44_100 * 2 * 8];
-        late.extend(&pcm);
-        assert!(matches!(sniff(&late), Verdict::Dts(..)));
+        // After seconds of digital silence (a pregap), even a long one.
+        for secs in [8, 40] {
+            let mut late = vec![0i16; 44_100 * 2 * secs];
+            late.extend(&pcm);
+            assert!(matches!(sniff(&late), Verdict::Dts(..)), "{secs} s of silence first");
+        }
+        // Past that, a silent start is taken as PCM, without reading on to the file's end.
+        let (mut s, zeros, mut fed) = (Sniffer::new(), [0i16; 4608], 0);
+        while s.feed(&zeros) == Verdict::Undecided {
+            fed += zeros.len();
+            assert!(fed <= SILENCE_WITHIN as usize + zeros.len(), "still undecided after {fed} samples of silence");
+        }
+        assert_eq!(s.end(), Verdict::Pcm);
         // Too short a chain is not enough.
         assert_eq!(sniff(&cd_pcm(0, CHAIN - 1)), Verdict::Pcm);
     }

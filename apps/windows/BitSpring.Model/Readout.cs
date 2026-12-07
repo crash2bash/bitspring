@@ -64,7 +64,8 @@ public sealed record Readout
     public static Readout Of(NowPlaying? now, Status status, string deviceName, Strings s, string? playerError = null)
     {
         var signal = status.HasLiveSignal ? now?.Signal : null;
-        string? format = now is null ? null : Format.FormatOf(now.Path);
+        // (A DTS-CD is what the engine says, not its FLAC or WAV.)
+        string? format = now is null ? null : signal?.SourceFormat ?? Format.FormatOf(now.Path);
         string? layout = signal is null || signal.Layout == "Stereo" ? null : s.LayoutName(signal.Layout);
 
         // The gain the track plays at. The signal path has it as it stood when the track started;
@@ -239,10 +240,10 @@ public sealed record Readout
         }
         else
         {
-            string bits = s.T("source.bits", ("bits", BitsOf(signal.SourceBits)));
+            string? bits = signal.SourceBits is int sb ? s.T("source.bits", ("bits", BitsOf(sb))) : null;
             source = s.T("source.file", ("details", s.List($"{s.Khz(signal.SourceRate)} {s.T("unit.khz")}", bits, format, layout)));
         }
-        string from = signal.DsdRate is int d ? Format.DsdName(d) : $"{s.Khz(signal.SourceRate)}/{BitsOf(signal.SourceBits)}";
+        string from = signal.DsdRate is int d ? Format.DsdName(d) : signal.SourceBits is null ? s.Khz(signal.SourceRate) : $"{s.Khz(signal.SourceRate)}/{BitsOf(signal.SourceBits)}";
         string to = dsdShown is not null ? $"{dsdShown} DoP" : $"{s.Khz(signal.DeviceRate)}/{BitsOf(signal.DacBits)}";
         // (A DSD file as DoP: "DSF DSD64 DoP", not "DSD64 → DSD64 DoP".)
         bool same = to == from || to == $"{from} DoP";

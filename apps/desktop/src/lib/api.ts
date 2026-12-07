@@ -53,6 +53,8 @@ export interface Signal {
   convolution: string | null;
   crossfeed: Crossfeed | null;
   sourceLossy: boolean;
+  /** What the source is where its file's type doesn't say it ("DTS-CD"); null = what the type says. */
+  sourceFormat?: string | null;
   headroomDb: number | null;
   headroomMeasured: boolean;
   restoreFromHz: number | null;

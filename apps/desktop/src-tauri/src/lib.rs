@@ -349,6 +349,9 @@ struct SignalDto {
     crossfeed: Option<String>,
     /// Source is MP3/AAC/Vorbis/Opus.
     source_lossy: bool,
+    /// What the source is where its file's type doesn't say it ("DTS-CD": DTS in a FLAC or
+    /// WAV). None = what the file's type says.
+    source_format: Option<&'static str>,
     /// Anti-clipping gain applied to this lossy track (dB, negative), if any.
     headroom_db: Option<f64>,
     /// Headroom measured on the whole track (false = safe default while a stream downloads).
@@ -417,6 +420,7 @@ impl From<&SignalPath> for SignalDto {
             convolution: p.convolution.clone(),
             crossfeed: p.crossfeed.map(crossfeed_key),
             source_lossy: p.source_lossy,
+            source_format: p.source_format,
             headroom_db: p.lossy.filter(|l| l.gain < 1.0).map(|l| l.gain_db()),
             headroom_measured: p.lossy.is_none_or(|l| l.gain_measured),
             restore_from_hz: p.lossy.and_then(|l| l.restore_from_hz),

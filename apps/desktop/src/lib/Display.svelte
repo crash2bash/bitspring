@@ -32,7 +32,8 @@
   } = $props();
 
   let signal = $derived(now?.signal ?? null);
-  let format = $derived(now && !testing ? (filePath(now.path).split(".").pop()?.toUpperCase() ?? null) : null);
+  // (A DTS-CD is what the engine says, not its FLAC or WAV.)
+  let format = $derived(now && !testing ? (signal?.sourceFormat ?? filePath(now.path).split(".").pop()?.toUpperCase() ?? null) : null);
   /** The source's channels, when it isn't plain stereo ("5.1", "Mono"). */
   let layout = $derived(signal && signal.layout !== "Stereo" ? layoutName(signal.layout) : null);
 
@@ -263,7 +264,7 @@
   /** "FLAC 192/24 → 48/32", or "FLAC 96/24" when the DAC gets what the file holds. */
   let rates = $derived.by(() => {
     if (!signal || testing) return null;
-    const from = signal.dsdRate !== null ? dsdName(signal.dsdRate) : `${khz(signal.sourceRate)}/${signal.sourceBits ?? "?"}`;
+    const from = signal.dsdRate !== null ? dsdName(signal.dsdRate) : signal.sourceBits === null ? khz(signal.sourceRate) : `${khz(signal.sourceRate)}/${signal.sourceBits}`;
     const to = dsdShown ? `${dsdShown} DoP` : `${khz(signal.deviceRate)}/${signal.dacBits}`;
     // (a DSD file as DoP: "DSF DSD64 DoP", not "DSD64 → DSD64 DoP")
     const same = to === from || to === `${from} DoP`;
@@ -307,7 +308,7 @@
           {#if signal.dsdRate !== null}
             {t("source.file", { details: list([dsdName(signal.dsdRate), `${num(signal.dsdRate / 1e6, { maximumFractionDigits: 2 })} ${t("unit.mhz")}`, format, layout]) })}
           {:else}
-            {t("source.file", { details: list([`${khz(signal.sourceRate)} ${t("unit.khz")}`, t("source.bits", { bits: signal.sourceBits ?? "?" }), format, layout]) })}
+            {t("source.file", { details: list([`${khz(signal.sourceRate)} ${t("unit.khz")}`, signal.sourceBits !== null && t("source.bits", { bits: signal.sourceBits }), format, layout]) })}
           {/if}
         {:else if testing}
           {t("source.test")}

@@ -165,6 +165,8 @@ pub struct SignalPath {
     pub crossfeed: Option<CrossfeedLevel>,
     /// The source is MP3/AAC/Vorbis/Opus.
     pub source_lossy: bool,
+    /// What the source is where its file's type doesn't say it ([`Track::format`]).
+    pub source_format: Option<&'static str>,
     /// What the lossy enhancers do to this track (None = nothing).
     pub lossy: Option<LossyPlan>,
     /// The source is DSD: its rate, and whether it goes out as DoP or was converted to PCM.
@@ -203,6 +205,7 @@ impl SignalPath {
             source_float: track.float,
             source_kept_bits: kept_bits(track, self.physical, self.out),
             source_lossy: track.lossy,
+            source_format: track.format,
             dsd: track.dsd,
             level: self.level_of(track),
             bit_perfect,
@@ -570,6 +573,7 @@ pub(crate) fn signal_path(
         convolution: opts.dsp.convolution.as_ref().map(|c| c.0.name.clone()),
         crossfeed: opts.dsp.crossfeed,
         source_lossy: track.lossy,
+        source_format: track.format,
         lossy: plan.lossy,
         dsd: track.dsd,
         dsd_out: plan.encode,

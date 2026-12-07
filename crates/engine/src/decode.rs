@@ -64,6 +64,9 @@ pub struct Track {
     pub float: bool,
     /// Lossy codec (MP3, AAC, Vorbis, Opus): decoded peaks may exceed full scale.
     pub lossy: bool,
+    /// What the audio is where the file's type doesn't say it: "DTS-CD" for a DTS stream
+    /// hidden in a FLAC or WAV. None = what the file's type says.
+    pub format: Option<&'static str>,
     pub meta: TrackMeta,
     /// Storage, CHUNK_FRAMES frames each: f32 samples (PCM) or 2 bytes per channel (DoP).
     /// Allocated as the decoder gets there, freed (null again) once behind the window.
@@ -321,6 +324,7 @@ impl Track {
             bits_per_sample: bits,
             float: false,
             lossy,
+            format: None,
             meta,
             chunks: (0..n).map(|_| AtomicPtr::new(std::ptr::null_mut())).collect(),
             base: AtomicUsize::new(0),
@@ -354,6 +358,7 @@ impl Track {
             bits_per_sample: Some(1),
             float: false,
             lossy: false,
+            format: None,
             meta,
             chunks: (0..frames.div_ceil(CHUNK_FRAMES) + 1).map(|_| AtomicPtr::new(std::ptr::null_mut())).collect(),
             base: AtomicUsize::new(0),

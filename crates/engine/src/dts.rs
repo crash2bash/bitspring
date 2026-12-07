@@ -124,6 +124,7 @@ pub(crate) struct Cd {
 impl Cd {
     pub(crate) fn new(found: Found, track: &mut Track) -> Self {
         found.shape(track);
+        track.format = Some(CD_FORMAT);
         // Four bytes (two 16-bit samples) per frame of PCM.
         Self { stream: Stream::new(found.packing, found.channels(), 0, 1, 4), found, bytes: Vec::new(), fed: 0, put: 0, out: Vec::new(), ahead: Vec::new(), ended: false }
     }
@@ -484,7 +485,7 @@ mod tests {
             }
 
             let t = crate::open_file(&path, DsdMode::Pcm).unwrap();
-            assert_eq!((t.channels, t.bits_per_sample, t.lossy), (6, None, true));
+            assert_eq!((t.channels, t.bits_per_sample, t.lossy, t.format), (6, None, true, Some(CD_FORMAT)));
             assert_eq!(t.layout, vec![FrontLeft, FrontRight, FrontCenter, Lfe, SideLeft, SideRight]);
             assert_eq!(crate::channels::name(&t.layout), "5.1");
             assert_eq!(all(&t), want, "{name}");
@@ -545,7 +546,7 @@ mod tests {
             assert_eq!((info.channels, info.bits, info.lossless), (2, Some(16), true), "{name}");
             assert_ne!(info.format, CD_FORMAT);
             let t = crate::open_file(&path, DsdMode::Pcm).unwrap();
-            assert_eq!((t.channels, t.bits_per_sample, t.lossy), (2, Some(16), false));
+            assert_eq!((t.channels, t.bits_per_sample, t.lossy, t.format), (2, Some(16), false, None));
             assert_eq!(all(&t).len(), pcm.len());
             let _ = std::fs::remove_file(&path);
         }

@@ -97,7 +97,7 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         let r = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english)
         #expect(r.tone == .ok)
         #expect(r.lamp == "Unchanged")
-        #expect(r.source == "File: 44.1 kHz, ?-bit, MP3")
+        #expect(r.source == "File: 44.1 kHz, MP3")
         #expect(r.verdict == "The file is lossy-compressed. The DAC gets the decoded signal unchanged.")
     }
 
@@ -172,6 +172,25 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
     /// "Truncated to 24" goes by what the core says the samples carry, not the stored width: a
     /// 32-bit float file, or 24 bits padded out to 32, loses nothing. A padded file's status can
     /// settle a moment after the start.
+    /// A DTS-CD reads as what the core says it is, not as the FLAC it hides in; a codec with no
+    /// bit depth (DTS, MP3) shows none rather than "?".
+    @Test func aDtsCdIsNamedAndShowsNoBitDepth() async throws {
+        let (loaded, status) = try await sceneState(.bitPerfect)
+        var now = try #require(loaded)
+        now.signal.sourceBits = nil
+        now.signal.sourceLossy = true
+        now.signal.sourceFormat = "DTS-CD"
+        now.signal.layout = "5.1"
+        let r = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english)
+        #expect(r.source == "File: 192 kHz, DTS-CD, 5.1")
+        #expect(r.chain?.first?.detail == "DTS-CD")
+        #expect(r.rates?.hasPrefix("DTS-CD 192 → ") == true, "\(r.rates ?? "nil")")
+        #expect(r.rates?.contains("?") == false)
+        // Without the core's word: the file's own type.
+        now.signal.sourceFormat = nil
+        #expect(Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english).source == "File: 192 kHz, FLAC, 5.1")
+    }
+
     @Test func thirtyTwoBitFilesAreCutOnlyWhenTheCoreSaysSo() async throws {
         let (loaded, loadedStatus) = try await sceneState(.bitPerfect)
         var now = try #require(loaded)

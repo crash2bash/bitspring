@@ -134,6 +134,8 @@ public struct Signal: Codable, Sendable, Hashable {
     /// "light" | "medium" | "strong"
     public var crossfeed: String?
     public var sourceLossy: Bool = false
+    /// What the source is where its file's type doesn't say it ("DTS-CD"); nil = what the type says.
+    public var sourceFormat: String?
     public var headroomDb: Double?
     public var headroomMeasured: Bool = false
     public var restoreFromHz: Double?
@@ -183,6 +185,7 @@ public struct Signal: Codable, Sendable, Hashable {
         convolution = try c.decodeIfPresent(String.self, forKey: .convolution)
         crossfeed = try c.decodeIfPresent(String.self, forKey: .crossfeed)
         sourceLossy = try c.value(.sourceLossy, or: false)
+        sourceFormat = try c.decodeIfPresent(String.self, forKey: .sourceFormat)
         headroomDb = try c.decodeIfPresent(Double.self, forKey: .headroomDb)
         headroomMeasured = try c.value(.headroomMeasured, or: false)
         restoreFromHz = try c.decodeIfPresent(Double.self, forKey: .restoreFromHz)

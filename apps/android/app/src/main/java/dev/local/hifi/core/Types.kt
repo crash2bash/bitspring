@@ -73,6 +73,8 @@ data class Signal(
     /** "light" | "medium" | "strong" */
     val crossfeed: String? = null,
     val sourceLossy: Boolean = false,
+    /** What the source is where its file's type doesn't say it ("DTS-CD"); null = what the type says. */
+    val sourceFormat: String? = null,
     val headroomDb: Double? = null,
     val headroomMeasured: Boolean = false,
     val restoreFromHz: Double? = null,

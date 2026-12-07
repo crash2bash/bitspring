@@ -174,6 +174,8 @@ public sealed record Signal
     public string? Convolution { get; set; }
     public Crossfeed? Crossfeed { get; set; }
     public bool SourceLossy { get; set; }
+    /// <summary>What the source is where its file's type doesn't say it ("DTS-CD"); null = what the type says.</summary>
+    public string? SourceFormat { get; set; }
     public double? HeadroomDb { get; set; }
     public bool HeadroomMeasured { get; set; }
     public double? RestoreFromHz { get; set; }

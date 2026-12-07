@@ -115,7 +115,7 @@ public sealed class ReadoutTests
         var r = Readout.Of(now, status, "FiiO Q7", En);
         Assert.Equal(Tone.Ok, r.Tone);
         Assert.Equal("Unchanged", r.Lamp);
-        Assert.Equal("File: 44.1 kHz, ?-bit, MP3", r.Source);
+        Assert.Equal("File: 44.1 kHz, MP3", r.Source);
         Assert.Equal("The file is lossy-compressed. The DAC gets the decoded signal unchanged.", r.Verdict);
     }
 
@@ -174,6 +174,23 @@ public sealed class ReadoutTests
         var quieter = status with { VolumeDb = -6 };
         Assert.NotEqual("Bit-perfect", Readout.Of(now, quieter, "FiiO Q7", En).Lamp);
         Assert.Equal(SignalState.Processed, Signals.StateOf(now, quieter));
+    }
+
+    /// <summary>A DTS-CD reads as what the engine says it is, not as the FLAC it hides in; a codec
+    /// with no bit depth (DTS, MP3) shows none rather than "?".</summary>
+    [Fact]
+    public async Task ADtsCdIsNamedAndShowsNoBitDepth()
+    {
+        var (bp, status) = await Scenes.StateOf(FakeScene.BitPerfect);
+        var dts = bp! with { Signal = bp.Signal with { SourceBits = null, SourceLossy = true, SourceFormat = "DTS-CD", Layout = "5.1" } };
+        var r = Readout.Of(dts, status, "FiiO Q7", En);
+        Assert.Equal("File: 192 kHz, DTS-CD, 5.1", r.Source);
+        Assert.Equal("DTS-CD", r.Chain![0].Detail);
+        Assert.StartsWith("DTS-CD 192 → ", r.Rates);
+        Assert.DoesNotContain("?", r.Rates);
+        // Without the engine's word: the file's own type.
+        var plain = dts with { Signal = dts.Signal with { SourceFormat = null } };
+        Assert.Equal("File: 192 kHz, FLAC, 5.1", Readout.Of(plain, status, "FiiO Q7", En).Source);
     }
 
     [Fact]

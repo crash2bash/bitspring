@@ -77,7 +77,8 @@ public struct Readout: Sendable, Hashable {
     /// `testing`: what plays is the channel test, not a track.
     public init(now: NowPlaying?, status: Status, deviceName: String, playerError: String? = nil, testing: Bool = false, strings s: Strings, platform: Platform = .current) {
         let signal = (status.hasLiveSignal || testing) ? now?.signal : nil
-        let format = now.flatMap { Format.formatOf($0.path) }
+        // (A DTS-CD is what the engine says, not its FLAC or WAV.)
+        let format = now.flatMap { signal?.sourceFormat ?? Format.formatOf($0.path) }
         let layout = signal.flatMap { $0.layout == "Stereo" ? nil : s.layoutName($0.layout) }
 
         var trackLevel: Level?
@@ -218,7 +219,7 @@ public struct Readout: Sendable, Hashable {
                 let mhz = "\(s.num(Double(dsdRate) / 1e6, maxFraction: 2)) \(s.t("unit.mhz"))"
                 source = s.t("source.file", ["details": s.list(Format.dsdName(dsdRate), mhz, format, layout)])
             } else {
-                let bits = s.t("source.bits", ["bits": signal.sourceBits.map(String.init) ?? "?"])
+                let bits = signal.sourceBits.map { s.t("source.bits", ["bits": String($0)]) }
                 source = s.t("source.file", ["details": s.list("\(s.khz(signal.sourceRate)) \(s.t("unit.khz"))", bits, format, layout)])
             }
             chain = [
@@ -230,7 +231,7 @@ public struct Readout: Sendable, Hashable {
             place = s.list(s.deviceLabel(deviceName), s.transportLabel(signal.transport))
             rate = dsdShown == nil ? s.khz(signal.deviceRate) : nil
             bits = dsdShown == nil ? signal.dacBits.map(String.init) : nil
-            let from = signal.dsdRate.map(Format.dsdName) ?? "\(s.khz(signal.sourceRate))/\(signal.sourceBits.map(String.init) ?? "?")"
+            let from = signal.dsdRate.map(Format.dsdName) ?? ([s.khz(signal.sourceRate)] + [signal.sourceBits.map(String.init)].compactMap { $0 }).joined(separator: "/")
             let to = dsdShown.map { "\($0) DoP" } ?? "\(s.khz(signal.deviceRate))/\(signal.dacBits.map(String.init) ?? "?")"
             let same = to == from || to == "\(from) DoP"
             rates = testing ? nil : [format, same ? to : "\(from) → \(to)"].compactMap { $0 }.joined(separator: " ")
