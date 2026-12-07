@@ -406,18 +406,24 @@ fn audio_in(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Whether a file found by a guess (not by the name the sheet gives) may be its image: not
-/// DSD, which a sheet never splits here, and not a SACD image, which has tracks of its own.
+/// Whether a file may be a sheet's image: not a SACD image, which has tracks of its own. (A
+/// DSD file may: its tracks play as parts of it, see [`crate::dsd::open_range_at`].)
 fn may_be_image(p: &Path) -> bool {
-    !crate::dsd::is_dsd_path(p) && !crate::sacd::is_iso(p)
+    !crate::sacd::is_iso(p)
 }
 
 /// Whether `file` is long enough for the sheet's last track to start in it, by the length its
-/// header gives (see [`crate::library::header_duration`]: the file isn't read through). A file
-/// whose header doesn't say passes: the scan reports what it can't read.
+/// header gives (see [`crate::library::header_duration`], and for DSD [`crate::dsd::probe`]:
+/// the file isn't read through). A file whose header doesn't say passes: the scan reports what
+/// it can't read.
 fn holds(file: &Path, sheet: &CueFile) -> bool {
     let Some(last) = sheet.tracks.iter().map(|t| t.start).max() else { return false };
-    match crate::library::header_duration(file) {
+    let secs = if crate::dsd::is_dsd_path(file) {
+        crate::dsd::probe(file).ok().map(|h| h.duration_secs())
+    } else {
+        crate::library::header_duration(file)
+    };
+    match secs {
         Some(secs) if secs > 0.0 => (last as f64) < secs * FRAMES_PER_SEC as f64,
         _ => true,
     }
@@ -437,8 +443,9 @@ fn named_on_disk(dir: &Path, name: &str) -> bool {
 }
 
 /// The image files the sheets among `files` split into tracks. Only files a sheet gives two or
-/// more tracks count, a file is one sheet's image at most, and DSD files are never one. A
-/// sheet's file is found, in this order:
+/// more tracks count, a file is one sheet's image at most, and a SACD image (which has tracks of
+/// its own) is never one; a DSD file is one as a PCM file is. A sheet's file is found, in this
+/// order:
 ///
 /// 1. by the name its FILE line gives;
 /// 2. by that name with another audio extension (a sheet written for the WAV that was
@@ -452,9 +459,10 @@ fn named_on_disk(dir: &Path, name: &str) -> bool {
 /// stale album sheet). A sheet with several FILE lines (one per side, one per track, or an
 /// audio file and a data track's) goes by its names alone, and so does one whose named file is
 /// on disk but not among `files`. A sheet that names a file (or is named like one) that is
-/// someone else's image, or DSD, is done there: it guesses no further. When two sheets describe
-/// the same file (EAC's plain and ReplayGain ones), the first one wins. A sheet's name finds
-/// the file spelled so, else the only one spelled like it (see [`find_same`]).
+/// someone else's image, or a SACD image, is done there: it guesses no further. When two
+/// sheets describe the same file (EAC's plain and ReplayGain ones), the first one wins. A
+/// sheet's name finds the file spelled so, else the only one spelled like it (see
+/// [`find_same`]).
 pub fn images(files: &[PathBuf], sheets: &[PathBuf]) -> Vec<Image> {
     images_with(files, sheets, &holds)
 }
@@ -493,7 +501,7 @@ fn images_with(files: &[PathBuf], sheets: &[PathBuf], holds: &dyn Fn(&Path, &Cue
     let mut claimed: HashSet<usize> = HashSet::new();
     let mut named: HashSet<usize> = HashSet::new();
     let claim = |out: &mut Vec<Image>, claimed: &mut HashSet<usize>, i: usize, sheet: CueFile| {
-        if !crate::dsd::is_dsd_path(&files[i]) && claimed.insert(i) {
+        if may_be_image(&files[i]) && claimed.insert(i) {
             out.push(Image { file: files[i].clone(), sheet });
         }
     };
@@ -790,16 +798,43 @@ mod tests {
     }
 
     #[test]
-    fn a_dsd_file_is_never_taken_for_an_image() {
+    fn a_dsd_file_is_an_image_as_a_pcm_file_is() {
         let dir = folder("dsd");
+        let named = sheet(&dir, "Named.cue", "Album.dff");
+        assert_eq!(pairs(&images(&[dir.join("Album.dff"), dir.join("Other.flac")], &[named])), [pair("Album.dff", "Named.cue")]);
         let by_stem = sheet(&dir, "Album.cue", "CDImage.wav");
-        assert!(images(&[dir.join("Album.dsf")], std::slice::from_ref(&by_stem)).is_empty());
-        // Named like the sheet but DSD: no other file is guessed instead.
-        assert!(images(&[dir.join("Album.dsf"), dir.join("Other.flac")], std::slice::from_ref(&by_stem)).is_empty());
+        assert_eq!(pairs(&images(&[dir.join("Album.dsf"), dir.join("Other.flac")], std::slice::from_ref(&by_stem))), [pair("Album.dsf", "Album.cue")]);
         let lone = sheet(&dir, "Rip.cue", "CDImage.wav");
-        assert!(images(&[dir.join("Image.dff")], std::slice::from_ref(&lone)).is_empty());
-        // A DSD file beside a FLAC: two files left, so no guess either.
+        assert_eq!(pairs(&images(&[dir.join("Image.dff")], std::slice::from_ref(&lone))), [pair("Image.dff", "Rip.cue")]);
+        // A DSD file beside a FLAC: two files left, so no guess.
         assert!(images(&[dir.join("Image.dff"), dir.join("Image CD.flac")], &[lone]).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_guessed_dsd_image_must_be_long_enough_for_the_sheet() {
+        let dir = folder("dsd-length");
+        let file = dir.join("Image.dsf");
+        crate::dsd::write_dsf(&file, crate::dsd::DSD64, &crate::dsd::modulate(crate::dsd::DSD64, 2, 1.0, |_, _| 0.0)).unwrap();
+        let long = sheet_at(&dir, "Rip.cue", "CDImage.wav", "00:02:00");
+        assert!(images(std::slice::from_ref(&file), &[long]).is_empty());
+        let short = sheet_at(&dir, "Rip.cue", "CDImage.wav", "00:00:30");
+        assert_eq!(pairs(&images(std::slice::from_ref(&file), &[short])), [pair("Image.dsf", "Rip.cue")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_sacd_image_is_never_taken_for_a_cue_image() {
+        let dir = folder("iso");
+        // Named, named like the sheet, or alone: it has tracks of its own.
+        let named = sheet(&dir, "Named.cue", "Disc.iso");
+        assert!(images(&[dir.join("Disc.iso")], &[named]).is_empty());
+        let by_stem = sheet(&dir, "Album.cue", "CDImage.wav");
+        assert!(images(&[dir.join("Album.iso")], std::slice::from_ref(&by_stem)).is_empty());
+        // Named like the sheet but a SACD image: no other file is guessed instead.
+        assert!(images(&[dir.join("Album.iso"), dir.join("Other.flac")], std::slice::from_ref(&by_stem)).is_empty());
+        let lone = sheet(&dir, "Rip.cue", "CDImage.wav");
+        assert!(images(&[dir.join("Disc.iso")], &[lone]).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

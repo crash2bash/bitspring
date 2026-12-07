@@ -81,6 +81,17 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         #expect(r.rates == "DSF DSD128 DoP")
     }
 
+    /// A track of a DSD image with a CUE sheet reads as its image file.
+    @Test func dsdImageTrackAsDoP() async throws {
+        let (scene, status) = try await sceneState(.dsd)
+        var now = try #require(scene)
+        now.path = "/Music/Album/Image.dff#cue:4537-9801"
+        let r = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english)
+        #expect(r.dsd == "DSD128")
+        #expect(r.source == "File: DSD128, 5.64 MHz, DFF")
+        #expect(r.rates == "DFF DSD128 DoP")
+    }
+
     @Test func lossyFileDecodedUnchanged() async throws {
         let (now, status) = try await sceneState(.lossy)
         let r = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english)
