@@ -326,7 +326,7 @@ public sealed partial class NowPlayingPage : Page
 
         bool dim = r.Rate is null && r.Dsd is null;
         AtDacLine.Text = s.T("signal.atDac");
-        AtDacLine.Visibility = dim ? Visibility.Collapsed : Visibility.Visible;
+        AtDacLine.Visibility = r.AtDac ? Visibility.Visible : Visibility.Collapsed;
         var figure = (Brush)Application.Current.Resources[dim ? "SegmentOffBrush" : "PorcelainBrush"];
         RateFigure.Foreground = figure;
         BitsFigure.Foreground = figure;

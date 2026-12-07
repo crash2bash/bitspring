@@ -27,6 +27,9 @@ data class Readout(
     val verdict: String,
     /** "FLAC 192/24": the one-line form, for the strip under a cover. */
     val rates: String?,
+    /** The big numbers are the DAC's own format, so they can be captioned as such: not over
+     *  Bluetooth or AirPlay, where only the stream handed to the system is known. */
+    val atDac: Boolean = false,
 )
 
 /** What reaches the DAC, in the two colours that mean it: what `live` and the glass halo go by. */
@@ -60,7 +63,9 @@ fun signalNow(now: NowPlaying, status: Status): SignalNow {
 internal fun Strings.truncation(signal: Signal?): String {
     val from = signal?.sourceBits ?: 32
     val to = signal?.sourceKeptBits ?: 24
-    return if (signal?.sourceFloat == true) t("step.roundFloat", "bits" to from, "to" to to, "db" to Math.round(6.02 * to))
+    // The rounding error is at most half the last bit: 2^-to of full scale, −6.02 dB a bit (floored:
+    // the claim stays true, 32 bits are −192.66 dB).
+    return if (signal?.sourceFloat == true) t("step.roundFloat", "bits" to from, "to" to to, "db" to Math.floor(6.0206 * to).toInt())
     else t("step.truncate", "bits" to from, "to" to to)
 }
 
@@ -210,6 +215,7 @@ fun Strings.readout(
         links = listOf(ChainLink(decode), ChainLink(toDac), ChainLink(out)),
         verdict = verdict,
         rates = rates,
+        atDac = signal != null && signal.transport != "Bluetooth" && signal.transport != "AirPlay",
     )
 }
 

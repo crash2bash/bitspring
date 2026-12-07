@@ -749,7 +749,8 @@ export function systemVolumeAtUnity({ systemVolume }: Pick<Status, "systemVolume
 export function truncation(signal: Signal): string {
   const bits = signal.sourceBits ?? 32;
   const to = signal.sourceKeptBits ?? 24;
-  return signal.sourceFloat ? t("step.roundFloat", { bits, to, db: Math.round(6.02 * to) }) : t("step.truncate", { bits, to });
+  // At most half the last bit: −6.02 dB a bit, floored so the claim holds (32: −192.66 dB).
+  return signal.sourceFloat ? t("step.roundFloat", { bits, to, db: Math.floor(6.0206 * to) }) : t("step.truncate", { bits, to });
 }
 
 export function osMixer(): string {

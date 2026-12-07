@@ -185,7 +185,7 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         var rounded = now
         rounded.signal.sourceFloat = true
         rounded.signal.sourceKeptBits = 32
-        #expect(Readout(now: rounded, status: status, deviceName: "FiiO Q7", strings: english).links[0] == "32-bit float rounded to 32 bits, a difference below −193 dB")
+        #expect(Readout(now: rounded, status: status, deviceName: "FiiO Q7", strings: english).links[0] == "32-bit float rounded to 32 bits, a difference below −192 dB")
         // A 32-bit integer file on a 16-bit DAC: cut to 16.
         var narrow = now
         narrow.signal.sourceKeptBits = 16

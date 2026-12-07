@@ -130,7 +130,7 @@ private struct InsetDisplay: View {
         VStack(alignment: .leading, spacing: 4) {
             // The figures are what the DAC gets, the line under them the file: said, as the two
             // differ (a 24-bit file in a DAC's 32-bit words reads "32 bit").
-            if readout.rate != nil || readout.dsd != nil {
+            if readout.atDac {
                 Text(s.t("signal.atDac"))
                     .font(Look.font(.regular, 13.5, .footnote))
                     .foregroundStyle(Look.mist)

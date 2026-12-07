@@ -69,6 +69,9 @@ public struct Readout: Sendable, Hashable {
     public var verdict: String
     /// "FLAC 192/24 → 192/32": the one-line form, for the strip under a cover.
     public var rates: String?
+    /// The big numbers are the DAC's own format, so they can be captioned as such: not over
+    /// Bluetooth or AirPlay, where only the stream handed to the system is known.
+    public var atDac = false
 
     /// `playerError`: the player's own error (a track that didn't start), shown before the core's.
     /// `testing`: what plays is the channel test, not a track.
@@ -231,6 +234,7 @@ public struct Readout: Sendable, Hashable {
             let to = dsdShown.map { "\($0) DoP" } ?? "\(s.khz(signal.deviceRate))/\(signal.dacBits.map(String.init) ?? "?")"
             let same = to == from || to == "\(from) DoP"
             rates = testing ? nil : [format, same ? to : "\(from) → \(to)"].compactMap { $0 }.joined(separator: " ")
+            atDac = signal.transport != "Bluetooth" && signal.transport != "AirPlay"
         } else {
             source = s.t("source.waiting")
             chain = nil

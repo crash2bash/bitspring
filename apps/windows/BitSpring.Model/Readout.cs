@@ -53,6 +53,8 @@ public sealed record Readout
     public string Verdict { get; private init; } = "";
     /// <summary>"FLAC 192/24 → 192/32": the one-line form.</summary>
     public string? Rates { get; private init; }
+    /// <summary>The big numbers are the DAC's own format, so they can be captioned as such: not over Bluetooth or AirPlay, where only the stream handed to the system is known.</summary>
+    public bool AtDac { get; private init; }
 
     /// <summary>
     /// The readout for <paramref name="now"/> as <paramref name="status"/> has it, on the output
@@ -258,6 +260,7 @@ public sealed record Readout
             Rate = dsdShown is null ? s.Khz(signal.DeviceRate) : null,
             Bits = dsdShown is null ? signal.DacBits?.ToString(CultureInfo.InvariantCulture) : null,
             Rates = string.Join(" ", new[] { format, same ? to : $"{from} → {to}" }.Where(p => p is not null)),
+            AtDac = signal.Transport is not ("Bluetooth" or "AirPlay"),
         };
 
         static string BitsOf(int? bits) => bits?.ToString(CultureInfo.InvariantCulture) ?? "?";
@@ -281,7 +284,7 @@ public sealed record Readout
         int to = signal?.SourceKeptBits ?? 24;
         string toText = to.ToString(CultureInfo.InvariantCulture);
         return signal?.SourceFloat == true
-            ? s.T("step.roundFloat", ("bits", bits), ("to", toText), ("db", Math.Round(6.02 * to).ToString(CultureInfo.InvariantCulture)))
+            ? s.T("step.roundFloat", ("bits", bits), ("to", toText), ("db", Math.Floor(6.0206 * to).ToString(CultureInfo.InvariantCulture)))
             : s.T("step.truncate", ("bits", bits), ("to", toText));
     }
 }

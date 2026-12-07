@@ -177,7 +177,7 @@ public sealed class ReadoutTests
         Assert.Equal("32 bits truncated to 24", r.Links[0]);
         // A float file is rounded, not cut, and to what the engine says: a 32-bit integer DAC's 32.
         var rounded = padded with { Signal = padded.Signal with { SourceFloat = true, SourceKeptBits = 32 } };
-        Assert.Equal("32-bit float rounded to 32 bits, a difference below −193 dB", Readout.Of(rounded, cut, "FiiO Q7", En).Links[0]);
+        Assert.Equal("32-bit float rounded to 32 bits, a difference below −192 dB", Readout.Of(rounded, cut, "FiiO Q7", En).Links[0]);
         var narrow = padded with { Signal = padded.Signal with { SourceKeptBits = 16 } };
         Assert.Equal("32 bits truncated to 16", Readout.Of(narrow, cut, "FiiO Q7", En).Links[0]);
         Assert.NotEqual("Bit-perfect", r.Lamp);

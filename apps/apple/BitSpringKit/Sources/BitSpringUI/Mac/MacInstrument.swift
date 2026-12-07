@@ -117,7 +117,7 @@ private struct DarkDisplay: View {
     /// file in a DAC's 32-bit words reads "32 bit"). Nothing with nothing playing.
     @ViewBuilder
     private var atDac: some View {
-        if readout.rate != nil || readout.dsd != nil {
+        if readout.atDac {
             Text(s.t("signal.atDac"))
                 .font(Web.font(.regular, 13.5))
                 .foregroundStyle(Web.mist)

@@ -92,7 +92,8 @@ extension Strings {
         let bits = String(signal?.sourceBits ?? 32)
         let to = signal?.sourceKeptBits ?? 24
         if signal?.sourceFloat == true {
-            return t("step.roundFloat", ["bits": bits, "to": String(to), "db": String(Int((6.02 * Double(to)).rounded()))])
+            // At most half the last bit: −6.02 dB a bit, floored so the claim holds (32: −192.66 dB).
+            return t("step.roundFloat", ["bits": bits, "to": String(to), "db": String(Int((6.0206 * Double(to)).rounded(.down)))])
         }
         return t("step.truncate", ["bits": bits, "to": String(to)])
     }
