@@ -23,5 +23,5 @@
     "dsd",
     "wasapi exclusive"
   ],
-  "releaseNotes": ""
+  "releaseNotes": "BitSpring ist jetzt eine native Windows-App, neu gebaut mit WinUI 3, mit Mica und ohne Web-Ansicht. Der Klang kommt aus derselben Engine wie bisher: bit-perfekt, WASAPI-Exklusivmodus, lückenlos, DSD über DoP.\n• Mediathek, Playlists, Einstellungen und EQ werden aus der vorherigen Version übernommen.\n• Ordner: Alle abspielen, Zufallswiedergabe und ein Menü an jedem Ordner; Cover in der Titelliste.\n• Das Cover im Player führt zurück zum Album, Ordner oder zur Playlist, von der Sie gestartet sind."
 }

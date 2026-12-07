@@ -23,5 +23,5 @@
     "lossless",
     "wasapi exclusive"
   ],
-  "releaseNotes": ""
+  "releaseNotes": "BitSpring este acum o aplicație Windows nativă, refăcută în WinUI 3, cu Mica și fără vizualizare web. Sunetul vine din același motor ca înainte: bit-perfect, mod exclusiv WASAPI, fără pauze între piese, DSD prin DoP.\n• Biblioteca, playlisturile, setările și egalizatorul sunt preluate din versiunea anterioară.\n• Foldere: Redă tot, Amestecă și un meniu pe fiecare folder; coperți în lista de piese.\n• Coperta din player te duce înapoi la albumul, folderul sau playlistul de la care ai pornit."
 }

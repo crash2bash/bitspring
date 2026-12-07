@@ -23,5 +23,5 @@
     "audiofil",
     "dsd"
   ],
-  "releaseNotes": ""
+  "releaseNotes": "BitSpring er nå en innebygd Windows-app, bygget på nytt i WinUI 3, med Mica og uten nettvisning. Lyden kommer fra den samme motoren som før: bitperfekt, WASAPI eksklusiv modus, sømløs avspilling, DSD via DoP.\n• Biblioteket, spillelistene, innstillingene og EQ-en følger med fra forrige versjon.\n• Mapper: Spill alle, Tilfeldig og en meny på hver mappe; omslag i sporlisten.\n• Omslaget i spilleren fører tilbake til albumet, mappen eller spillelisten du startet fra."
 }

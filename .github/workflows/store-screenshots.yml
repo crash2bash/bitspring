@@ -1,0 +1,127 @@
+# The Microsoft Store listing's screenshots, taken from the native Windows app (WinUI 3) on the
+# stand-in core (--fake: nothing plays, the library is the design mock's, the covers are our own
+# demo art from apps/apple/.../DemoCovers) dressed as the Store build (--channel=store: no
+# Streaming). Each shot is the app's own --snapshot-xaml: XAML's drawing of the window, the brand's
+# ground for the backdrop (the compositor's picture, --snapshot, is refused on the runner:
+# Windows.Graphics.Capture has no item for the window there). Run by hand; the pictures go to
+# apps/desktop/store/screenshots/windows as they are.
+name: Store screenshots
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/store-screenshots.yml
+
+jobs:
+  shots:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # Debug: the development build, the only one that hears --fake and --channel, and the only
+      # one that carries the demo covers.
+      - name: Build
+        shell: pwsh
+        run: apps/windows/build.ps1 -Configuration Debug
+
+      # The runner's screen is 1024 x 768, and the window never grows past the work area: make it
+      # 1920 x 1080 where the display adapter has that mode. Transparency on, for Mica.
+      - name: Screen
+        shell: pwsh
+        run: |
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Display {
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            public struct DEVMODE {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+              public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+              public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+              public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+              public short dmLogPixels;
+              public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+              public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+            }
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool EnumDisplaySettings(string name, int mode, ref DEVMODE dm);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int ChangeDisplaySettings(ref DEVMODE dm, int flags);
+            public static string Modes() {
+              var dm = new DEVMODE(); dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+              var seen = new System.Collections.Generic.SortedSet<string>();
+              for (int i = 0; EnumDisplaySettings(null, i, ref dm); i++) seen.Add(dm.dmPelsWidth + "x" + dm.dmPelsHeight);
+              return string.Join(" ", seen);
+            }
+            public static int Set(int w, int h) {
+              var dm = new DEVMODE(); dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+              EnumDisplaySettings(null, -1, ref dm);
+              dm.dmPelsWidth = w; dm.dmPelsHeight = h; dm.dmFields = 0x80000 | 0x100000;
+              return ChangeDisplaySettings(ref dm, 0);
+            }
+          }
+          '@
+          "Modes: $([Display]::Modes())"
+          foreach ($mode in @(@(1920, 1080), @(1680, 1050), @(1600, 900), @(1440, 900))) {
+            $r = [Display]::Set($mode[0], $mode[1])
+            "Set $($mode[0])x$($mode[1]): $r"
+            if ($r -eq 0) { break }
+          }
+          Add-Type -AssemblyName System.Windows.Forms
+          "Screen: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds), work area $([System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea)"
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          New-Item -Force $key | Out-Null
+          Set-ItemProperty $key EnableTransparency 1 -Type DWord
+          Set-ItemProperty $key AppsUseLightTheme 0 -Type DWord
+
+      - name: Shots
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Resolve-Path 'apps\windows\BitSpring.App\bin\x64\Debug\net10.0-windows10.0.26100.0\BitSpring.exe'
+          $out = Join-Path $env:RUNNER_TEMP 'shots'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          # (The window comes out 16 px narrower and 9 px lower than asked: above the Store's
+          # 1366 x 768 either way.)
+          $common = @('--fake', '--channel=store', '--lang=en', '--size=1440x810')
+          $shots = [ordered]@{
+            '1-bitperfect' = @()
+            '2-library'    = @('--section=library', '--view=albums')
+            '3-album'      = @('--section=library', '--open=album:Strings in Winter')
+            '4-eq'         = @('--section=equalizer')
+            '5-processing' = @('--fake=processing')
+            '6-lyrics'     = @('--open=lyrics')
+          }
+          $failed = 0
+          Add-Type -AssemblyName System.Drawing
+          foreach ($name in $shots.Keys) {
+            $file = Join-Path $out "$name.png"
+            # (--fake=processing after --fake: the later one wins. Start-Process joins the
+            # arguments with spaces, so each is quoted.)
+            $argv = (@($common) + $shots[$name] + @('--snapshot-xaml', $file)) | ForEach-Object { "`"$_`"" }
+            $p = Start-Process -FilePath $exe -ArgumentList $argv -PassThru
+            if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; "${name}: timed out"; $failed++ }
+            elseif (Test-Path "$file.error.txt") { "${name} failed:"; Get-Content "$file.error.txt"; $failed++ }
+            elseif (Test-Path $file) {
+              $img = [System.Drawing.Image]::FromFile($file); "${name}: $($img.Width) x $($img.Height)"
+              if ($img.Width -lt 1366 -or $img.Height -lt 768) { "${name}: smaller than the Store's 1366 x 768"; $failed++ }
+              $img.Dispose()
+            } else { "${name}: no picture"; $failed++ }
+          }
+          if ($failed) { throw "$failed shot(s) failed" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: store-screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: error
