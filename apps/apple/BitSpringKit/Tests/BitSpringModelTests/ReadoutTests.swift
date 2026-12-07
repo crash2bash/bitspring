@@ -181,6 +181,15 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         var wide = now
         wide.signal.sourceBits = 64
         #expect(Readout(now: wide, status: status, deviceName: "FiiO Q7", strings: english).links[0] == "64 bits truncated to 24")
+        // A float file is rounded, not cut, and to what the core says: a 32-bit integer DAC's 32.
+        var rounded = now
+        rounded.signal.sourceFloat = true
+        rounded.signal.sourceKeptBits = 32
+        #expect(Readout(now: rounded, status: status, deviceName: "FiiO Q7", strings: english).links[0] == "32-bit float rounded to 32 bits, a difference below −193 dB")
+        // A 32-bit integer file on a 16-bit DAC: cut to 16.
+        var narrow = now
+        narrow.signal.sourceKeptBits = 16
+        #expect(Readout(now: narrow, status: status, deviceName: "FiiO Q7", strings: english).links[0] == "32 bits truncated to 16")
         #expect(SignalState(now: now, status: status) == .processed)
         // Then the status says the file was 24 bits padded out.
         status.bitPerfect = true

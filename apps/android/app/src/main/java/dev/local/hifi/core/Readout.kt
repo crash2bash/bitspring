@@ -55,6 +55,15 @@ fun signalNow(now: NowPlaying, status: Status): SignalNow {
     )
 }
 
+/** What a cut source loses: a float one is rounded to [Signal.sourceKeptBits] bits (with how far
+ *  below full scale the difference lies, ~6 dB a bit), an integer one shorn down to them. */
+internal fun Strings.truncation(signal: Signal?): String {
+    val from = signal?.sourceBits ?: 32
+    val to = signal?.sourceKeptBits ?: 24
+    return if (signal?.sourceFloat == true) t("step.roundFloat", "bits" to from, "to" to to, "db" to Math.round(6.02 * to))
+    else t("step.truncate", "bits" to from, "to" to to)
+}
+
 /** [playerError]: the player's own error (a track that didn't start), shown before the engine's.
  *  [testing]: [now] is the channel test's stand-in (no file: no format, no rates, its own words). */
 fun Strings.readout(
@@ -107,7 +116,7 @@ fun Strings.readout(
 
     val bits = now?.let { signalNow(it, status) }
     val exact = bits?.bitPerfect == true && status.volumeDb == null
-    val decode = if (bits?.sourceTruncated == true) t("step.truncate", "bits" to (signal?.sourceBits ?: 32)) else null
+    val decode = if (bits?.sourceTruncated == true) truncation(signal) else null
     val toDac = signal?.let { list(*processing.toTypedArray(), if (!it.exclusive) osMixer() else null).ifEmpty { null } }
     val out = when (signal?.transport) {
         "Bluetooth" -> t("step.bluetooth")

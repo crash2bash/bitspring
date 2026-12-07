@@ -332,6 +332,10 @@ struct SignalDto {
     /// float file, or 24-bit audio padded out to 32, is not (see `Track::significant_bits`).
     /// Can settle after the start: the status has it as it is now.
     source_truncated: bool,
+    /// A float file: when cut, rounded to a finer grid than hearing (see `source_kept_bits`).
+    source_float: bool,
+    /// What a cut source is cut to: the fewest bits a step on the way holds.
+    source_kept_bits: Option<u32>,
     device_rate: f64,
     dac_bits: Option<u32>,
     dac_float: bool,
@@ -399,6 +403,8 @@ impl From<&SignalPath> for SignalDto {
             source_rate: p.source_rate,
             source_bits: p.source_bits,
             source_truncated: p.source_truncated,
+            source_float: p.source_float,
+            source_kept_bits: p.source_kept_bits,
             device_rate: p.device_rate,
             dac_bits: p.physical.map(|f| f.bits),
             dac_float: p.physical.is_some_and(|f| f.float),

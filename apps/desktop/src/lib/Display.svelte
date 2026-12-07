@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, signalNow, systemVolumeAtUnity, transportLabel, type Level, type NowPlaying, type Status } from "./api";
+  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, khz, layoutName, osMixer, signalNow, systemVolumeAtUnity, transportLabel, truncation, type Level, type NowPlaying, type Status } from "./api";
   import { list, num, sentences, t } from "./i18n.svelte";
   import { sheetCovers } from "./sheet";
   import Scrub from "./Scrub.svelte";
@@ -88,7 +88,7 @@
 
   let links = $derived.by(() => {
     if (!signal) return null;
-    const decode = bits?.sourceTruncated ? t("step.truncate", { bits: signal.sourceBits ?? 32 }) : null;
+    const decode = bits?.sourceTruncated ? truncation(signal) : null;
     const parts = [...processing];
     if (!signal.exclusive) parts.push(osMixer());
     const toDac = parts.length ? list(parts) : null;
@@ -291,6 +291,9 @@
   </div>
 
   <div class="readout">
+    <!-- The figures are what the DAC gets, the line under them the file: said, as the two differ
+         (a 24-bit file in a DAC's 32-bit words reads "32 bit"). -->
+    {#if signal}<p class="at-dac">{t("signal.atDac")}</p>{/if}
     <div class="digits" class:dim={!signal}>
       {#if dsdShown}
         <span class="value num">{dsdShown}</span><span class="unit">DoP</span>
@@ -447,6 +450,11 @@
   }
   .digits.dim .value {
     color: var(--slate-500);
+  }
+  .at-dac {
+    margin: 0 0 2px;
+    color: var(--mist);
+    font-size: var(--t-sm);
   }
   .source {
     margin: 4px 0 0;

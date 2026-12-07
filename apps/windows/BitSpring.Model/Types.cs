@@ -155,6 +155,10 @@ public sealed record Signal
     /// <see cref="Signals.Now"/>. (Missing from an older engine: false.)
     /// </summary>
     public bool SourceTruncated { get; set; }
+    /// <summary>A float file: when cut, rounded to a grid far finer than hearing, not shorn of a byte.</summary>
+    public bool SourceFloat { get; set; }
+    /// <summary>What a cut source is cut to: the fewest bits a step on the way holds (older engine: null, 24).</summary>
+    public int? SourceKeptBits { get; set; }
     /// <summary>f64 on the Rust side ("96000.0").</summary>
     public double DeviceRate { get; set; }
     public int? DacBits { get; set; }

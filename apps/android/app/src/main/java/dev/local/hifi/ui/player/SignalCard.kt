@@ -130,6 +130,11 @@ private fun Numbers(readout: Readout) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     val digits = if (readout.rate == null && readout.dsd == null) c.mistDim else c.on
+    // The figures are what the DAC gets, the line under them the file: said, as the two differ
+    // (a 24-bit file in a DAC's 32-bit words reads "32 bit").
+    if (readout.rate != null || readout.dsd != null) {
+        Text(s.t("signal.atDac"), style = Type.small, color = c.mist, maxLines = 1, modifier = Modifier.padding(bottom = 2.dp))
+    }
     // Each figure and its unit is its own text: in one string, an Arabic unit next to a number
     // pulls the number into its right-to-left run and the line comes out scrambled.
     Row(verticalAlignment = Alignment.Bottom) {

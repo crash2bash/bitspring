@@ -123,10 +123,19 @@ private struct InsetDisplay: View {
     let readout: Readout
     let showsFile: Bool
     let metrics: CardMetrics
+    @Environment(\.strings) private var s
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: metrics.displayRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 4) {
+            // The figures are what the DAC gets, the line under them the file: said, as the two
+            // differ (a 24-bit file in a DAC's 32-bit words reads "32 bit").
+            if readout.rate != nil || readout.dsd != nil {
+                Text(s.t("signal.atDac"))
+                    .font(Look.font(.regular, 13.5, .footnote))
+                    .foregroundStyle(Look.mist)
+                    .lineLimit(1)
+            }
             Numbers(readout: readout, size: metrics.rate)
             if showsFile {
                 Text(readout.source)

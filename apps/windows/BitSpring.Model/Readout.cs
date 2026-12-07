@@ -149,7 +149,7 @@ public sealed record Readout
         // The DAC gets the file's own samples: the path is bit-perfect and no software volume scales them.
         var held = now is null ? (SignalNow?)null : Signals.Now(now, status);
         bool exact = held?.BitPerfect == true && status.VolumeDb is null;
-        string? decode = held?.SourceTruncated == true ? s.T("step.truncate", ("bits", (signal?.SourceBits ?? 32).ToString(CultureInfo.InvariantCulture))) : null;
+        string? decode = held?.SourceTruncated == true ? Truncation(s, signal) : null;
         string? toDac = null;
         if (signal is not null)
         {
@@ -270,6 +270,20 @@ public sealed record Readout
         && (Chain is null ? other.Chain is null : other.Chain is not null && Chain.SequenceEqual(other.Chain));
 
     public override int GetHashCode() => HashCode.Combine(Tone, Lamp, Place, Rate, Bits, Source, Verdict);
+
+    /// <summary>
+    /// What a cut source loses: a float one is rounded to <see cref="Signal.SourceKeptBits"/> bits
+    /// (with how far below full scale the difference lies, ~6 dB a bit), an integer one shorn down to them.
+    /// </summary>
+    internal static string Truncation(Strings s, Signal? signal)
+    {
+        string bits = (signal?.SourceBits ?? 32).ToString(CultureInfo.InvariantCulture);
+        int to = signal?.SourceKeptBits ?? 24;
+        string toText = to.ToString(CultureInfo.InvariantCulture);
+        return signal?.SourceFloat == true
+            ? s.T("step.roundFloat", ("bits", bits), ("to", toText), ("db", Math.Round(6.02 * to).ToString(CultureInfo.InvariantCulture)))
+            : s.T("step.truncate", ("bits", bits), ("to", toText));
+    }
 }
 
 /// <summary>The signal state of what plays, as the web page's <c>signalState</c> has it.</summary>

@@ -55,6 +55,10 @@ data class Signal(
      *  float file, nor 24-bit audio padded out to 32. Can settle after the start: see [signalNow].
      *  (Missing from an older engine: false.) */
     val sourceTruncated: Boolean = false,
+    /** A float file: when cut, rounded to a grid far finer than hearing, not shorn of a byte. */
+    val sourceFloat: Boolean = false,
+    /** What a cut source is cut to: the fewest bits a step on the way holds (older engine: null, 24). */
+    val sourceKeptBits: Int? = null,
     /** f64 on the Rust side ("96000.0"). */
     val deviceRate: Double,
     val dacBits: Int? = null,
