@@ -709,7 +709,7 @@ fn mac_menu(app: &tauri::AppHandle, labels: &std::collections::HashMap<String, S
     Menu::with_items(app, &[&app_menu, &edit, &view, &window])
 }
 
-const AUDIO_EXTENSIONS: [&str; 17] = ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso"];
+const AUDIO_EXTENSIONS: [&str; 18] = ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso", "dts"];
 
 /// Turn dropped files and folders into a flat, ordered list of audio files.
 /// Folders are walked recursively and sorted by path, so an album lands in track order.

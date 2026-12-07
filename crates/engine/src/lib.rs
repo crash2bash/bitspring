@@ -11,6 +11,9 @@ pub mod dsdiff_dst;
 #[cfg(test)]
 mod dst_enc;
 pub mod dsp;
+pub mod dts;
+pub mod dts_core;
+mod dts_tables;
 pub mod error;
 pub mod fpu;
 pub mod library;
@@ -78,12 +81,17 @@ pub fn open_file_at(path: &Path, dsd: dsd::DsdMode, start_secs: f64) -> anyhow::
         if lossless::is_lossless_extra(file) {
             return lossless::open_range_at(file, Some(range), start_secs, meta);
         }
+        if dts::is_dts_path(file) {
+            return dts::open_range_at(file, Some(range), start_secs, meta);
+        }
         return decode::open_range_at(file, Some(range), start_secs, meta);
     }
     if dsd::is_dsd_path(path) {
         dsd::open_dsd_at(path, dsd, start_secs)
     } else if lossless::is_lossless_extra(path) {
         lossless::open_at(path, start_secs)
+    } else if dts::is_dts_path(path) {
+        dts::open_at(path, start_secs)
     } else {
         decode::open_track_at(path, start_secs)
     }

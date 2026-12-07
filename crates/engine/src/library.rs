@@ -22,7 +22,7 @@ use symphonia::core::meta::MetadataOptions;
 
 use crate::decode::read_meta;
 
-pub const AUDIO_EXTENSIONS: [&str; 17] = ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso"];
+pub const AUDIO_EXTENSIONS: [&str; 18] = ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso", "dts"];
 
 pub fn is_audio(p: &Path) -> bool {
     p.extension()
@@ -79,6 +79,9 @@ pub(crate) fn header_duration(path: &Path) -> Option<f64> {
     if crate::dsd::is_dsd_path(path) {
         return None;
     }
+    if crate::dts::is_dts_path(path) {
+        return crate::dts::header_duration(path);
+    }
     let (frames, rate) = if crate::lossless::is_lossless_extra(path) {
         crate::lossless::header_length(path)?
     } else {
@@ -99,6 +102,24 @@ pub fn scan_file(path: &Path) -> Result<(TrackInfo, Option<Cover>)> {
     if crate::dsd::is_dsd_path(path) {
         return scan_dsd(path, size, mtime);
     }
+    if crate::dts::is_dts_path(path) {
+        return scan_dts(path, size, mtime);
+    }
+    let (mut info, cover) = scan_pcm(path, size, mtime)?;
+    // DTS hidden in 16-bit PCM (DTS-CD): listed as what it decodes to.
+    if crate::dts::may_hide_dts(info.sample_rate, info.channels, info.bits, !info.lossless)
+        && let Some(found) = crate::dts::sniff_file(path, info.sample_rate)
+    {
+        info.channels = found.channels();
+        info.bits = None;
+        info.lossless = false;
+        info.format = crate::dts::CD_FORMAT.to_string();
+    }
+    Ok((info, cover))
+}
+
+/// Everything but DSD and `.dts`: what symphonia or [`crate::lossless`] reads.
+fn scan_pcm(path: &Path, size: u64, mtime: u64) -> Result<(TrackInfo, Option<Cover>)> {
     if crate::lossless::is_lossless_extra(path) {
         let i = crate::lossless::probe(path)?;
         let title = i.meta.title.clone().unwrap_or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
@@ -186,6 +207,32 @@ pub fn scan_file(path: &Path) -> Result<(TrackInfo, Option<Cover>)> {
         mtime,
     };
     Ok((info, meta.cover))
+}
+
+/// `.dts` files: tags they have none, the title is the file's name.
+fn scan_dts(path: &Path, size: u64, mtime: u64) -> Result<(TrackInfo, Option<Cover>)> {
+    let i = crate::dts::probe(path)?;
+    let info = TrackInfo {
+        path: path.to_string_lossy().into_owned(),
+        title: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+        artist: None,
+        album_artist: None,
+        album: None,
+        genre: None,
+        year: None,
+        track_number: None,
+        disc_number: None,
+        duration: i.duration_secs(),
+        sample_rate: i.sample_rate(),
+        bits: None,
+        channels: i.found.channels(),
+        format: crate::dts::FILE_FORMAT.to_string(),
+        lossless: false,
+        has_cover: false,
+        size,
+        mtime,
+    };
+    Ok((info, None))
 }
 
 /// DSD files: the rate is the 1-bit rate (2 822 400 for DSD64) and `bits` is 1, which the UI

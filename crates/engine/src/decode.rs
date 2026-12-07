@@ -1446,22 +1446,41 @@ fn seek_decoder(format: &mut dyn FormatReader, decoder: &mut dyn AudioDecoder, t
     Some((start, Trim { skip: wanted - actual, keep: trim.keep.map(|k| k.saturating_sub(start)) }))
 }
 
-/// Decode packets into `track` until the end, an error, or `alive()` says stop.
-fn run(format: &mut dyn FormatReader, decoder: &mut dyn AudioDecoder, track_id: u32, track: &Track, trim: Trim, alive: impl Fn() -> bool) {
+/// Decode packets into `track` until the end, an error, or `alive()` says stop. `cd`: the
+/// PCM is a DTS-CD, and what goes into the track is what its DTS stream decodes to.
+fn run(format: &mut dyn FormatReader, decoder: &mut dyn AudioDecoder, track_id: u32, track: &Track, trim: Trim, mut cd: Option<crate::dts::Cd>, alive: impl Fn() -> bool) {
     let mut scratch: Vec<f32> = Vec::new();
     let ch = track.channels;
     let (mut skip, mut left) = (trim.skip, trim.keep.unwrap_or(usize::MAX));
+    // Into the track, past what the trim cuts. False once nothing more is wanted.
+    let mut take = |data: &[f32]| -> bool {
+        let s = skip.min(data.len() / ch);
+        skip -= s;
+        let data = &data[s * ch..];
+        let k = (data.len() / ch).min(left);
+        left -= k;
+        if !data.is_empty() && !track.push(&data[..k * ch]) {
+            return false;
+        }
+        left > 0 // (else the rest is the encoder's padding)
+    };
     let error = loop {
         // Local files: wait while the window ahead is full (and free what's well behind).
         if !track.make_room(&alive) {
             break None;
         }
         let packet = match format.next_packet() {
-            Ok(Some(p)) => p,
-            Ok(None) => break None,
-            // A truncated tail shouldn't throw away everything decoded so far.
-            Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break None,
+            Ok(Some(p)) => Some(p),
+            // (A truncated tail shouldn't throw away everything decoded so far.)
+            Ok(None) => None,
+            Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => None,
             Err(e) => break Some(format!("demux: {e}")),
+        };
+        let Some(packet) = packet else {
+            if let Some(cd) = &mut cd {
+                take(cd.finish());
+            }
+            break None;
         };
         if packet.track_id != track_id {
             continue;
@@ -1477,17 +1496,12 @@ fn run(format: &mut dyn FormatReader, decoder: &mut dyn AudioDecoder, track_id: 
                 }
                 scratch.resize(buf.samples_interleaved(), f32::MID);
                 buf.copy_to_slice_interleaved(&mut scratch);
-                let mut data = &scratch[..];
-                let s = skip.min(data.len() / ch);
-                skip -= s;
-                data = &data[s * ch..];
-                let k = (data.len() / ch).min(left);
-                left -= k;
-                if !data.is_empty() && !track.push(&data[..k * ch]) {
+                let data = match &mut cd {
+                    Some(cd) => cd.feed_f32(&scratch),
+                    None => &scratch[..],
+                };
+                if !take(data) {
                     break None;
-                }
-                if left == 0 {
-                    break None; // the rest is the encoder's padding
                 }
             }
             // A single corrupt frame: skip it, as every player does.
@@ -1499,6 +1513,35 @@ fn run(format: &mut dyn FormatReader, decoder: &mut dyn AudioDecoder, track_id: 
         log::warn!("{e}");
     }
     track.finish(error);
+}
+
+/// A file's PCM from the start as 16-bit samples (interleaved), to `each` in the pieces it
+/// decodes in, until `each` has had enough (returns false) or the file ends.
+pub(crate) fn pcm16(path: &Path, mut each: impl FnMut(&[i16]) -> bool) -> Result<()> {
+    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let Opened { mut format, mut decoder, track_id, .. } = open(Box::new(file), &hint_for(path), None, None, None)?;
+    let mut pcm: Vec<i16> = Vec::new();
+    loop {
+        let packet = match format.next_packet() {
+            Ok(Some(p)) => p,
+            Ok(None) => return Ok(()),
+            Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(e) => bail!("demux: {e}"),
+        };
+        if packet.track_id != track_id {
+            continue;
+        }
+        match decoder.decode(&packet) {
+            Ok(buf) => {
+                buf.copy_to_vec_interleaved(&mut pcm);
+                if !each(&pcm) {
+                    return Ok(());
+                }
+            }
+            Err(SymError::DecodeError(_)) => {}
+            Err(e) => bail!("decode: {e}"),
+        }
+    }
 }
 
 /// Open any byte source and start decoding it in the background. Returns as soon as the
@@ -1529,7 +1572,12 @@ fn open_stream_trimmed(source: Box<dyn MediaSource>, hint: Hint, expected_secs: 
         Local::File { edit, range, path, .. } => (*edit, *range, Some(path.clone())),
         Local::No => (None, None, None),
     };
-    let Opened { mut format, mut decoder, track_id, mut track, mut trim, ts_delay, pre_roll } = open(source, &hint, None, edit, range)?;
+    let Opened { mut format, mut decoder, track_id, mut track, mut trim, ts_delay, mut pre_roll } = open(source, &hint, None, edit, range)?;
+    // DTS hidden in the PCM (DTS-CD): the track is what the DTS stream decodes to.
+    let cd = path.as_deref().and_then(|p| crate::dts::sniff_track(p, &track)).map(|found| crate::dts::Cd::new(found, &mut track));
+    if let Some(cd) = &cd {
+        pre_roll = pre_roll.max(cd.pre_roll());
+    }
     if let Local::File { start_secs, .. } = local {
         // Seek to the start: one asked for, or a CUE track's place in its image.
         if (start_secs > 0.0 || trim.skip >= track.sample_rate as usize)
@@ -1572,7 +1620,7 @@ fn open_stream_trimmed(source: Box<dyn MediaSource>, hint: Hint, expected_secs: 
         // (and stop downloading, for a stream).
         let alive = || Arc::strong_count(&mine) > 1;
         let _guard = FinishOnPanic(&mine);
-        run(&mut *format, &mut *decoder, track_id, &mine, trim, alive);
+        run(&mut *format, &mut *decoder, track_id, &mine, trim, cd, alive);
     })?;
     Ok(track)
 }
@@ -1625,7 +1673,7 @@ fn hint_for(path: &Path) -> Hint {
 pub fn load_track(path: &Path) -> Result<Track> {
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let Opened { mut format, mut decoder, track_id, track, trim, .. } = open(Box::new(file), &hint_for(path), None, file_edit(path), None)?;
-    run(&mut *format, &mut *decoder, track_id, &track, trim, || true);
+    run(&mut *format, &mut *decoder, track_id, &track, trim, None, || true);
     match track.error() {
         Some(e) if track.ready_frames() == 0 => Err(anyhow!(e)),
         _ => Ok(track),
@@ -1639,7 +1687,7 @@ pub(crate) fn open_windowed(path: &Path, bytes: usize) -> Arc<Track> {
     let Opened { mut format, mut decoder, track_id, track, trim, .. } = open(Box::new(file), &hint_for(path), None, None, None).unwrap();
     let t = Arc::new(track.windowed(bytes));
     let mine = t.clone();
-    std::thread::spawn(move || run(&mut *format, &mut *decoder, track_id, &mine, trim, || Arc::strong_count(&mine) > 1));
+    std::thread::spawn(move || run(&mut *format, &mut *decoder, track_id, &mine, trim, None, || Arc::strong_count(&mine) > 1));
     t
 }
 
@@ -1902,7 +1950,7 @@ pub(crate) mod tests {
         let Opened { mut format, mut decoder, track_id, track, trim, .. } = open(Box::new(file), &hint_for(&path), None, None, None).unwrap();
         let t = Arc::new(track.windowed(8 << 20));
         let mine = t.clone();
-        let decoding = std::thread::spawn(move || run(&mut *format, &mut *decoder, track_id, &mine, trim, || true));
+        let decoding = std::thread::spawn(move || run(&mut *format, &mut *decoder, track_id, &mine, trim, None, || true));
         let mut most = 0;
         let mut frame = 0;
         let step = 4_800; // 0.1 s
