@@ -751,8 +751,16 @@ export function systemVolumeAtUnity({ systemVolume }: Pick<Status, "systemVolume
 export function truncation(signal: Signal): string {
   const bits = signal.sourceBits ?? 32;
   const to = signal.sourceKeptBits ?? 24;
-  // At most half the last bit: −6.02 dB a bit, floored so the claim holds (32: −192.66 dB).
-  return signal.sourceFloat ? t("step.roundFloat", { bits, to, db: Math.floor(6.0206 * to) }) : t("step.truncate", { bits, to });
+  return signal.sourceFloat ? t("step.roundFloat", { bits, to, db: roundingFloorDb(signal.sourceBits, to) }) : t("step.truncate", { bits, to });
+}
+
+/** How far below full scale a float source's rounding to `to` bits lies, floored so the claim
+ *  holds: at most half the last bit, 2^-to (−6.02 dB a bit; 32 bits: −192.66 dB). A 64-bit float
+ *  is rounded twice, to the engine's f32 samples (2^-25 at most below 1) and then to `to` bits:
+ *  24 bits are then −140.97 dB, not −144.49. */
+export function roundingFloorDb(sourceBits: number | null | undefined, to: number): number {
+  const error = 2 ** -to + ((sourceBits ?? 32) > 32 ? 2 ** -25 : 0);
+  return Math.floor(-20 * Math.log10(error));
 }
 
 export function osMixer(): string {

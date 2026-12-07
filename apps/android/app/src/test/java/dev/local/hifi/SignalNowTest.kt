@@ -8,6 +8,7 @@ import dev.local.hifi.core.SignalState
 import dev.local.hifi.core.Status
 import dev.local.hifi.core.filePath
 import dev.local.hifi.core.formatOf
+import dev.local.hifi.core.roundingFloorDb
 import dev.local.hifi.core.signalNow
 import dev.local.hifi.core.signalState
 import org.junit.Assert.assertEquals
@@ -51,5 +52,15 @@ class SignalNowTest {
         assertEquals("/m/Image.dff", filePath("/m/Image.dff#cue:4537-9801"))
         assertEquals("DFF", formatOf("/m/Image.dff#cue:4537-9801"))
         assertEquals("DSF", formatOf("/m/Image.dsf#cue:9801-"))
+    }
+
+    /** A float file's rounding note: half the last bit, floored; a 64-bit float is rounded twice
+     *  (to the engine's f32 samples, then to 24 bits), so −140 dB, not −144. */
+    @Test
+    fun aFloatFilesRoundingBoundHolds() {
+        assertEquals(192, roundingFloorDb(32, 32))
+        assertEquals(144, roundingFloorDb(32, 24))
+        assertEquals(140, roundingFloorDb(64, 24))
+        assertEquals(96, roundingFloorDb(64, 16))
     }
 }

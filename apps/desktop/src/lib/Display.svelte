@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, isAndroid, isIOS, khz, layoutName, osMixer, signalNow, systemVolumeAtUnity, transportLabel, truncation, type Level, type NowPlaying, type Status } from "./api";
+  import { api, deviceLabel, dsdName, dsdNoteText, dsdOutNoteText, filePath, isAndroid, isIOS, isWindows, khz, layoutName, osMixer, signalNow, systemVolumeAtUnity, transportLabel, truncation, type Level, type NowPlaying, type Status } from "./api";
   import { list, num, sentences, t } from "./i18n.svelte";
   import { sheetCovers } from "./sheet";
   import Scrub from "./Scrub.svelte";
@@ -295,9 +295,9 @@
     <div class="digits" class:dim={!signal}>
       <!-- The figures are what the DAC gets, the line under them the file: said, as the two
            differ (a 24-bit file in a DAC's 32-bit words reads "32 bit"); not over Bluetooth or
-           AirPlay, nor on iOS or through Android's mixer, where only the stream handed to the
-           system is known. -->
-      {#if signal && !isIOS && !(isAndroid && !signal.exclusive) && signal.transport !== "Bluetooth" && signal.transport !== "AirPlay"}<p class="at-dac">{t("signal.atDac")}</p>{/if}
+           AirPlay, nor to a virtual or aggregate device, nor on iOS or through Android's or
+           Windows' shared mixer, where only the stream handed to the system is known. -->
+      {#if signal && !isIOS && !((isAndroid || isWindows) && !signal.exclusive) && !["Bluetooth", "AirPlay", "Virtual", "Aggregate"].includes(signal.transport)}<p class="at-dac">{t("signal.atDac")}</p>{/if}
       {#if dsdShown}
         <span class="value num">{dsdShown}</span><span class="unit">DoP</span>
       {:else}

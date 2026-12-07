@@ -31,7 +31,7 @@ targets:
     settings:
       configs:
         ReleaseWebsite:
-          MARKETING_VERSION: "0.27.10"
-          CURRENT_PROJECT_VERSION: "0.27.10"
+          MARKETING_VERSION: "0.28.1"
+          CURRENT_PROJECT_VERSION: "0.28.1"
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BITSPRING_WEBSITE_UPDATER"
           INFOPLIST_FILE: target/WebsiteInfo.plist

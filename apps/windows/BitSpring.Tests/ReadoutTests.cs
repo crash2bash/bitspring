@@ -176,6 +176,19 @@ public sealed class ReadoutTests
         Assert.Equal(SignalState.Processed, Signals.StateOf(now, quieter));
     }
 
+    /// <summary>"To the DAC" over the figures only in exclusive mode (shared, they are the Windows
+    /// mixer's format), and not over Bluetooth nor to a virtual device.</summary>
+    [Fact]
+    public async Task TheDacCaptionOnlyWhereTheDacsFormatIsKnown()
+    {
+        var (bp, status) = await Scenes.StateOf(FakeScene.BitPerfect);
+        var exclusive = bp! with { Signal = bp.Signal with { Exclusive = true, Transport = "Usb" } };
+        Assert.True(Readout.Of(exclusive, status, "FiiO Q7", En).AtDac);
+        Assert.False(Readout.Of(exclusive with { Signal = exclusive.Signal with { Exclusive = false } }, status, "FiiO Q7", En).AtDac);
+        Assert.False(Readout.Of(exclusive with { Signal = exclusive.Signal with { Transport = "Bluetooth" } }, status, "AirPods", En).AtDac);
+        Assert.False(Readout.Of(exclusive with { Signal = exclusive.Signal with { Transport = "Virtual" } }, status, "Cable", En).AtDac);
+    }
+
     /// <summary>A DTS-CD reads as what the engine says it is, not as the FLAC it hides in; a codec
     /// with no bit depth (DTS, MP3) shows none rather than "?".</summary>
     [Fact]
@@ -211,6 +224,9 @@ public sealed class ReadoutTests
         // A float file is rounded, not cut, and to what the engine says: a 32-bit integer DAC's 32.
         var rounded = padded with { Signal = padded.Signal with { SourceFloat = true, SourceKeptBits = 32 } };
         Assert.Equal("32-bit float rounded to 32 bits, a difference below −192 dB", Readout.Of(rounded, cut, "FiiO Q7", En).Links[0]);
+        // A 64-bit float file is rounded twice (to the engine's f32 samples, then to 24 bits): −140 dB, not −144.
+        var twice = padded with { Signal = padded.Signal with { SourceBits = 64, SourceFloat = true, SourceKeptBits = 24 } };
+        Assert.Equal("64-bit float rounded to 24 bits, a difference below −140 dB", Readout.Of(twice, cut, "FiiO Q7", En).Links[0]);
         var narrow = padded with { Signal = padded.Signal with { SourceKeptBits = 16 } };
         Assert.Equal("32 bits truncated to 16", Readout.Of(narrow, cut, "FiiO Q7", En).Links[0]);
         Assert.NotEqual("Bit-perfect", r.Lamp);
