@@ -158,7 +158,12 @@ struct MacRowChrome<Content: View>: View {
     let selected: Bool
     let focused: Bool
     let rule: Bool
+    /// The row's and the one's above it, for ``MacRowHover``: the hairlines either side of the
+    /// row under the pointer go, as they do beside the playing and the selected one.
+    var id: String?
+    var previous: String?
     @ViewBuilder let content: (Bool) -> Content
+    @Environment(\.macRowHover) private var hover
 
     var body: some View {
         Hovering { over in
@@ -173,9 +178,17 @@ struct MacRowChrome<Content: View>: View {
                         .animation(Motion.hover, value: over)
                 }
                 .overlay(alignment: .top) {
-                    if rule { Rectangle().fill(Web.hairline).frame(height: 1) }
+                    MacRowRule(on: rule, id: id, previous: previous)
                 }
                 .contentShape(Rectangle())
+                .onChange(of: over) { _, now in
+                    guard let hover, let id else { return }
+                    if now {
+                        hover.id = id
+                    } else if hover.id == id {
+                        hover.id = nil
+                    }
+                }
         }
     }
 }
@@ -219,6 +232,36 @@ struct RowKeys: ViewModifier {
     }
 }
 
+/// Which row of a table the pointer is over (its id), kept by the table: the rows' hairlines
+/// read it, so the pointer moving from row to row redraws the hairlines, not the rows.
+@MainActor
+@Observable
+final class MacRowHover {
+    var id: String?
+}
+
+extension EnvironmentValues {
+    @Entry var macRowHover: MacRowHover?
+}
+
+/// A row's hairline (over it), gone where the row or the one above it is under the pointer.
+private struct MacRowRule: View {
+    let on: Bool
+    let id: String?
+    let previous: String?
+    @Environment(\.macRowHover) private var hover
+
+    var body: some View {
+        let lit = hover?.id.map { $0 == id || $0 == previous } ?? false
+        Rectangle()
+            .fill(Web.hairline)
+            .frame(height: 1)
+            .opacity(on && !lit ? 1 : 0)
+            .animation(Motion.hover, value: lit)
+            .accessibilityHidden(true)
+    }
+}
+
 /// A library track in a table: the cells `cols` has, the one playing in the signal's colour.
 /// The number is a key that plays it (a ▶ under the pointer); the heart and the stars are keys
 /// of their own.
@@ -229,6 +272,8 @@ struct MacTrackRow: View {
     let selected: Bool
     let focused: Bool
     let rule: Bool
+    /// The row above it (its track's path), for the hairlines under the pointer.
+    var previous: String?
     /// The album's page: its place there, for the checks' marks after the title.
     var marks: (album: Album, place: Int)?
     let play: () -> Void
@@ -238,7 +283,7 @@ struct MacTrackRow: View {
     var body: some View {
         let _ = BodyCounts.tick("MacTrackRow")
         let live = Web.live(model.store.signal == .none ? .bitPerfect : model.store.signal)
-        MacRowChrome(current: current, selected: selected, focused: focused, rule: rule) { over in
+        MacRowChrome(current: current, selected: selected, focused: focused, rule: rule, id: track.path, previous: previous) { over in
             HStack(spacing: TrackCols.gap) {
                 ForEach(Array(cols.cells.enumerated()), id: \.offset) { i, cell in
                     self.cell(cell, live: live, over: over)
@@ -481,7 +526,7 @@ struct MacTrackTable: View {
                                 let current = track.path == now
                                 let previous = i > 0 ? tracks[i - 1].path : nil
                                 let rule = i > 0 && !current && selected != track.path && previous != now && previous != selected
-                                MacTrackRow(track: track, cols: cols, current: current, selected: selected == track.path, focused: focused, rule: rule) { play(track) }
+                                MacTrackRow(track: track, cols: cols, current: current, selected: selected == track.path, focused: focused, rule: rule, previous: previous) { play(track) }
                                     .id(track.path)
                                     .onTapGesture(count: 2) { play(track) }
                                     .simultaneousGesture(TapGesture().onEnded {

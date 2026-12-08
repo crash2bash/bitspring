@@ -21,6 +21,8 @@ struct MacShell: View {
     /// The tab the last update showed: the mini player rises into place where playback starts,
     /// and only fades where a tab changes.
     @State private var shownTab: AppTab?
+    /// The table row under the pointer (``MacRowHover``), for the pages' tables.
+    @State private var rowHover = MacRowHover()
 
     var body: some View {
         GeometryReader { geo in
@@ -40,7 +42,11 @@ struct MacShell: View {
                         // (Beside the pane the screen lays itself out for the width it has, as the
                         // web UI's media queries would in a window that wide.)
                         screen
+                            .environment(\.macRowHover, rowHover)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            // The page fades out under the mini player into the backdrop, whatever
+                            // its colours (a ground laid over it stood out as a dark band).
+                            .mask { MiniFade(on: mini) }
                             .environment(\.webViewport, side ? WebViewport(width: max(0, viewport.width - 10 - sideWidth(viewport)), height: viewport.height) : viewport)
                     }
                 }
@@ -48,8 +54,6 @@ struct MacShell: View {
                 // fading out under it (mac-library.html `.mini`, `.fade`).
                 if mini {
                     ZStack(alignment: .bottom) {
-                        MiniFade()
-                            .padding(.leading, side ? 10 + sideWidth(viewport) : 0)
                         MacMiniPlayer()
                             .frame(maxWidth: 1500)
                             .padding(.leading, 44 + (side ? 10 + sideWidth(viewport) : 0))

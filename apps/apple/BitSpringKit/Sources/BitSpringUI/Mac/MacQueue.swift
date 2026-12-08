@@ -24,6 +24,9 @@ struct MacQueueList: View {
     var headInset: CGFloat = 2
     /// How many tracks and how long, beside the heading (not in the narrow side pane).
     var count = true
+    /// How wide its rows are, for what stands under them (the side pane's Add files): the scroll
+    /// view may keep a gutter for its scroller, overlay scrollers too; nil while there are none.
+    var rowsWidth: Binding<CGFloat?>?
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -74,8 +77,12 @@ struct MacQueueList: View {
                         }
                         .animation(MacMotion.or(Motion.content, reduceMotion), value: store.index)
                         .modifier(MacRowChanges(ids: all.map(\.id)))
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = $0 }
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                            rowsHeight = $0.height
+                            rowsWidth?.wrappedValue = $0.width
+                        }
                     }
+                    .onDisappear { rowsWidth?.wrappedValue = nil }
                     .frame(maxHeight: hug ? rowsHeight ?? .infinity : .infinity)
                     .scrollIndicators(.automatic)
                     .focusable()
@@ -248,16 +255,20 @@ struct MacQueueList: View {
 struct MacQueueSide: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @State private var rowsWidth: CGFloat?
 
     var body: some View {
         VStack(spacing: 0) {
-            MacQueueList(headInset: 10, count: false)
+            MacQueueList(headInset: 10, count: false, rowsWidth: $rowsWidth)
                 .frame(maxHeight: .infinity, alignment: .top)
             GlassKey(height: 36, grows: true, action: { model.openFiles() }) {
                 Text(s.t("common.addFiles"))
                     .font(Web.font(.regular, 14))
                     .foregroundStyle(Web.mist)
             }
+            // As wide as the rows over it, which leave the scroller its room.
+            .frame(width: rowsWidth)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 10)
         }
         .padding(EdgeInsets(top: 18, leading: 10, bottom: 12, trailing: 10))
