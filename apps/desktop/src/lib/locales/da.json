@@ -616,6 +616,7 @@
   "eq.saved": "Gemt: {path}",
   "eq.dismiss": "Skjul",
   "eq.backup": "Sikkerhedskopiér alle forudindstillinger",
+  "eq.restoreBackup": "Gendan fra sikkerhedskopi",
   "eq.playing": "Spiller",
   "eq.bandsCount": { "one": "{n} bånd", "other": "{n} bånd" },
   "eq.withCurve": "kurve",

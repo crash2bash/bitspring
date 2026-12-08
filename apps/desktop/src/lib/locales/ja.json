@@ -616,6 +616,7 @@
   "eq.saved": "保存しました：{path}",
   "eq.dismiss": "隠す",
   "eq.backup": "すべてのプリセットをバックアップ",
+  "eq.restoreBackup": "バックアップから復元",
   "eq.playing": "再生中",
   "eq.bandsCount": { "other": "{n}バンド" },
   "eq.withCurve": "カーブ",

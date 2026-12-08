@@ -127,6 +127,16 @@ fun EqualizerScreen(state: EqualizerState, player: PlayerState, landscape: Boole
 private fun PresetsHead(state: EqualizerState, modifier: Modifier) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
+    // Looked up again after a toast: "Back up all presets" may just have written one.
+    val backup by rememberEqBackup(state.said)
+    val restore = @Composable { close: () -> Unit ->
+        backup?.let { f ->
+            MenuItem(s.t("eq.restoreBackup")) {
+                close()
+                state.importFile({ f }, temporary = false, s)
+            }
+        }
+    }
     Row(modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(s.t("eq.title"), style = Type.heading, color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
         MenuChip(s.t("eq.import")) { close ->
@@ -134,7 +144,12 @@ private fun PresetsHead(state: EqualizerState, modifier: Modifier) {
                 close()
                 state.picking = ""
             }
-            // (No file picker for EQ files on Android, as on the web.)
+            // A preset file from anywhere the system's picker reaches.
+            MenuItem(s.t("eq.importFile")) {
+                close()
+                state.openFile()
+            }
+            restore(close)
             MenuItem(s.t("eq.importPaste")) {
                 close()
                 state.pasting = true
@@ -156,6 +171,8 @@ private fun PresetsHead(state: EqualizerState, modifier: Modifier) {
                 close()
                 state.exportAs(dev.local.hifi.core.EqFormat.Hifi, all = true, s)
             }
+            // And its way back, beside it (the picker can't reach the folder it was saved to).
+            restore(close)
         }
     }
 }
@@ -225,6 +242,7 @@ fun Strings.presetMeta(p: StoredPreset): String = list(
 private fun EmptyEditor(state: EqualizerState, modifier: Modifier) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
+    val backup by rememberEqBackup(state.said)
     Column(modifier.fillMaxWidth().padding(top = 24.dp)) {
         Text(s.t("eq.emptyTitle"), style = Type.title, color = c.on)
         Text(s.t("eq.emptyText"), style = Type.body, color = c.mist, modifier = Modifier.padding(top = 10.dp))
@@ -237,6 +255,8 @@ private fun EmptyEditor(state: EqualizerState, modifier: Modifier) {
         }
         FlowRow(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             PillButton(s.t("eq.importHeadphones"), primary = true) { state.picking = "" }
+            PillButton(s.t("eq.importFile"), primary = false) { state.openFile() }
+            backup?.let { f -> PillButton(s.t("eq.restoreBackup"), primary = false) { state.importFile({ f }, temporary = false, s) } }
             PillButton(s.t("eq.importPaste"), primary = false) { state.pasting = true }
         }
         Fine(s.t("eq.importHelp"), Modifier.padding(top = 12.dp))

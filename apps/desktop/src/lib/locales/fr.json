@@ -616,6 +616,7 @@
   "eq.saved": "Enregistré : {path}",
   "eq.dismiss": "Masquer",
   "eq.backup": "Sauvegarder tous les préréglages",
+  "eq.restoreBackup": "Restaurer depuis la sauvegarde",
   "eq.playing": "En lecture",
   "eq.bandsCount": { "one": "{n} bande", "many": "{n} bandes", "other": "{n} bandes" },
   "eq.withCurve": "courbe",

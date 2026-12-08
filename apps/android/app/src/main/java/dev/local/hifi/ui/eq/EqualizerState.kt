@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * The Equalizer tab's brain (Equalizer.svelte's script): the preset the picked output shows,
@@ -329,6 +330,34 @@ class EqualizerState(
                 throw e
             } catch (e: Exception) {
                 error = engineError(e)
+            }
+        }
+    }
+
+    /** Opens the system's file picker ([EqFilePicker] sets it, with the shell's sheets). */
+    var openFile: () -> Unit = {}
+
+    /** A preset file, or a backup of them all, read by the engine as eq_import_file does on the
+     *  desktop: it guesses the text's encoding and names the preset after the file. [source]
+     *  says where the file is: a picked document is a content:// address with no path, so it is
+     *  copied into a folder of its own first, which goes once read ([temporary]). The output is
+     *  the one shown when the import was asked for, not when a slow copy ends. */
+    fun importFile(source: suspend () -> File, temporary: Boolean, s: Strings) {
+        val into = target
+        scope.launch {
+            var file: File? = null
+            try {
+                file = source()
+                afterImport(api.eqImportFile(file.path, into), s)
+                error = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: EqFileError) {
+                error = e.error
+            } catch (e: Exception) {
+                error = engineError(e)
+            } finally {
+                if (temporary) file?.parentFile?.deleteRecursively()
             }
         }
     }

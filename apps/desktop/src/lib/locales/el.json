@@ -616,6 +616,7 @@
   "eq.saved": "Αποθηκεύτηκε: {path}",
   "eq.dismiss": "Απόκρυψη",
   "eq.backup": "Αντίγραφο ασφαλείας όλων των προρυθμίσεων",
+  "eq.restoreBackup": "Επαναφορά από αντίγραφο ασφαλείας",
   "eq.playing": "Παίζει",
   "eq.bandsCount": { "one": "{n} ζώνη", "other": "{n} ζώνες" },
   "eq.withCurve": "καμπύλη",

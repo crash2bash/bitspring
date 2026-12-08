@@ -616,6 +616,7 @@
   "eq.saved": "Salvat: {path}",
   "eq.dismiss": "Ascunde",
   "eq.backup": "Salvează o copie a tuturor presetărilor",
+  "eq.restoreBackup": "Restaurează din copie",
   "eq.playing": "Se redă",
   "eq.bandsCount": { "one": "{n} bandă", "few": "{n} benzi", "other": "{n} de benzi" },
   "eq.withCurve": "curbă",

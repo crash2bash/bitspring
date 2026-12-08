@@ -616,6 +616,7 @@
   "eq.saved": "Gespeichert: {path}",
   "eq.dismiss": "Ausblenden",
   "eq.backup": "Alle Presets sichern",
+  "eq.restoreBackup": "Aus der Sicherung wiederherstellen",
   "eq.playing": "Läuft",
   "eq.bandsCount": { "one": "{n} Band", "other": "{n} Bänder" },
   "eq.withCurve": "Kurve",

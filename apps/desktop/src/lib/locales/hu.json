@@ -616,6 +616,7 @@
   "eq.saved": "Mentve: {path}",
   "eq.dismiss": "Elrejtés",
   "eq.backup": "Minden előbeállítás mentése",
+  "eq.restoreBackup": "Visszaállítás a mentésből",
   "eq.playing": "Szól",
   "eq.bandsCount": { "one": "{n} sáv", "other": "{n} sáv" },
   "eq.withCurve": "görbe",

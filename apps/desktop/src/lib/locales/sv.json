@@ -616,6 +616,7 @@
   "eq.saved": "Sparad: {path}",
   "eq.dismiss": "Dölj",
   "eq.backup": "Säkerhetskopiera alla förinställningar",
+  "eq.restoreBackup": "Återställ från säkerhetskopia",
   "eq.playing": "Spelas",
   "eq.bandsCount": { "one": "{n} band", "other": "{n} band" },
   "eq.withCurve": "kurva",
