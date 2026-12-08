@@ -199,6 +199,35 @@ main,
   color: var(--porcelain);
 }
 
+/* The Discord server: the mark and its name beside the language, the mark alone on narrow screens. */
+.nav-discord {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 4px;
+  color: var(--mist);
+  font-size: var(--t-sm);
+  text-decoration: none;
+  transition: color 0.2s;
+}
+
+.nav-discord:hover {
+  color: var(--porcelain);
+}
+
+.nav-discord:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.nav-discord svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+
 /* Language: a native <select> laid invisibly over a compact label, so every platform gets its
    own accessible picker (a wheel on iOS, a sheet on Android, a list on desktop). */
 .lang {
@@ -1795,8 +1824,12 @@ a.dl-option[href]:active {
     display: none;
   }
 
-  .lang {
+  .nav-discord {
     margin-inline-start: auto;
+  }
+
+  .nav-discord-word {
+    display: none;
   }
 
   .hero-body,
