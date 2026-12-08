@@ -34,6 +34,7 @@ on:
       - apps/desktop/src-tauri/src/**
       - apps/desktop/src-tauri/nsis/**
       - Cargo.lock
+      - Cargo.toml # the workspace's: its release profile
       # Compiled for other systems only (lib.rs: cfg(target_os = ...)), and docs anywhere.
       - '!crates/engine/src/android_out.rs'
       - '!crates/engine/src/linux_out.rs'

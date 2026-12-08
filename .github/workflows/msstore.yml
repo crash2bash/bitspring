@@ -25,6 +25,22 @@ on:
       - crates/engine/**
       - apps/desktop/src-tauri/src/**
       - Cargo.lock
+      - Cargo.toml # the workspace's: its release profile
+      # The rest of what store-upgrade's Tauri Store package (npm run build:msstore) is built from.
+      - apps/desktop/src/**
+      - apps/desktop/static/**
+      - apps/desktop/package.json
+      - apps/desktop/package-lock.json
+      - apps/desktop/svelte.config.js
+      - apps/desktop/vite.config.js
+      - apps/desktop/tsconfig.json
+      - apps/desktop/scripts/msstore-pack.mjs
+      - apps/desktop/src-tauri/Cargo.toml
+      - apps/desktop/src-tauri/build.rs
+      - apps/desktop/src-tauri/tauri.conf.json
+      - apps/desktop/src-tauri/tauri.msstore.conf.json
+      - apps/desktop/src-tauri/capabilities/**
+      - apps/desktop/src-tauri/icons/**
       # Compiled for other systems only (lib.rs: cfg(target_os = ...)), and docs anywhere.
       - '!crates/engine/src/android_out.rs'
       - '!crates/engine/src/linux_out.rs'
