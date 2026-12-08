@@ -19,6 +19,7 @@
   <img alt="macOS, Windows, Linux, Android" src="https://img.shields.io/badge/runs_on-macOS_%7C_Windows_%7C_Linux_%7C_Android-2b414c?style=flat-square&labelColor=16232a">
   <a href="LICENSE"><img alt="GPLv3 license" src="https://img.shields.io/github/license/crash2bash/bitspring?style=flat-square&labelColor=16232a&color=2b414c"></a>
   <img alt="Written in Rust" src="https://img.shields.io/badge/engine-Rust-2b414c?style=flat-square&logo=rust&logoColor=e8edea&labelColor=16232a">
+  <a href="https://discord.gg/qgATVwMPXg"><img alt="Discord" src="https://img.shields.io/badge/chat-Discord-2b414c?style=flat-square&logo=discord&logoColor=e8edea&labelColor=16232a"></a>
 </p>
 
 BitSpring is a free, open-source music player that sends your DAC exactly what is in the file: no
