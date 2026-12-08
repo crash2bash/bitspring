@@ -19,6 +19,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -139,10 +141,39 @@ class PlayerState(
     var dopDevices by mutableStateOf(settings.stringList("dopDevices"))
         private set
 
+    /** The settings keys of the DACs native DSD is chosen for (our own USB driver, Android): DSD
+     *  goes to them natively where they carry the rate, else as PCM (never DoP). Never also in
+     *  [dopDevices]. An earlier version reads only that list: such a DAC plays PCM there, safe. */
+    var nativeDevices by mutableStateOf(settings.stringList("nativeDsdDevices"))
+        private set
+
     /** The settings key of output [uid] (see `Device.key`): the list's, else the uid itself. */
     fun keyOf(uid: String): String = devices.find { it.uid == uid }?.key ?: uid
     val selectedKey: String get() = keyOf(selected)
-    val dop: Boolean get() = selectedKey in dopDevices
+    val dop: Boolean get() = dsdMode == "dop"
+
+    /** How DSD goes to output [key] now: "native", "dop" or "pcm". Native while its listening
+     *  check plays, else only where it was chosen and the DAC is confirmed for it now (a saved
+     *  choice outlives what it was made for: another DAC under the same name, new firmware). */
+    fun dsdModeOf(key: String): String {
+        // (Trust by the DAC itself: two attached DACs may share a settings key, not their firmware.)
+        val dac = device?.takeIf { it.key == key } ?: devices.find { it.key == key }
+        val check = listening
+        if (check != null && check.started && check.uid == dac?.uid) return "native"
+        return when (key) {
+            in nativeDevices -> if (dac?.nativeDsd?.confirmed == true) "native" else "pcm"
+            in dopDevices -> "dop"
+            else -> "pcm"
+        }
+    }
+
+    /** The mode saved for output [key], as the listener chose it. */
+    private fun savedModeOf(key: String): String = when (key) {
+        in nativeDevices -> "native"
+        in dopDevices -> "dop"
+        else -> "pcm"
+    }
+    val dsdMode: String get() = dsdModeOf(selectedKey)
 
     /** The output picked, else the system's default. */
     val device: Device? by derivedStateOf { devices.find { it.uid == selected } ?: devices.find { it.isDefault } ?: devices.firstOrNull() }
@@ -588,7 +619,9 @@ class PlayerState(
         testing = false
         try {
             api.setQueue(q.paths, i, knownRev)
-            val n = api.playFile(path, selected, exclusive, startAt, dop, i, paused)
+            val (mode, on) = dsdMode to selected
+            val n = api.playFile(path, on, exclusive, startAt, mode == "dop", i, paused, native = mode == "native")
+            played = mode to on
             showNow(n)
             knownRev = n.rev
             setIndex(i)
@@ -863,7 +896,7 @@ class PlayerState(
             // (The picked output's settings key may only be known now: DoP goes by it.) After
             // the output is settled: a DAC unplugged while it played DSD over DoP must not have
             // its track restarted on the uid that is gone (selectOutput moved the track on).
-            dopChanged()
+            dsdModeChanged()
             recheckUsbAccess()
             adoptLegacyDsp()
             // Settings kept for an output take its name as the list has it now (they may have
@@ -916,18 +949,148 @@ class PlayerState(
 
     /** DoP for the picked output, by its settings key (on Android the uid changes each time the
      *  DAC is plugged in, the key doesn't). */
-    fun setDop(on: Boolean) {
+    fun setDop(on: Boolean) = setDsdMode(if (on) "dop" else "pcm")
+
+    /** How DSD goes to the picked output: "pcm", "dop" or "native", by its settings key. */
+    fun setDsdMode(mode: String) {
         val key = device?.key ?: return
-        val list = dopDevices.filter { it != key }
-        dopDevices = if (on) list + key else list
-        dopChanged()
+        storeMode(key, mode)
+        dsdModeChanged()
+    }
+
+    private fun storeMode(key: String, mode: String) {
+        dopDevices = dopDevices.filter { it != key } + listOfNotNull(key.takeIf { mode == "dop" })
+        nativeDevices = nativeDevices.filter { it != key } + listOfNotNull(key.takeIf { mode == "native" })
+        settings.putStringList("dopDevices", dopDevices)
+        settings.putStringList("nativeDsdDevices", nativeDevices)
+    }
+
+    /** The one-time listening check of native DSD on a DAC not confirmed yet, while it runs: the
+     *  DAC ([uid], [key]), its saved mode (what stays if the check doesn't end clean), whether
+     *  native plays yet ([started]: only once the listener said the volume is down). The DAC's
+     *  own volume is the engine's: capped while the check runs, put back when it ends. Native
+     *  is saved only on a clean answer: a check cut short (the app killed) leaves the choice as
+     *  it was. */
+    data class ListeningCheck(
+        val uid: String,
+        val key: String,
+        val before: String,
+        /** This check's own: the engine lifts the cap only for the check that set it. */
+        val token: Long = nextListeningToken(),
+        val started: Boolean = false,
+        /** [beginListening] is under way: a second tap starts nothing. */
+        val starting: Boolean = false,
+        /** An answer is on its way to the engine: a second one isn't sent. */
+        val answering: Boolean = false,
+    )
+
+    var listening by mutableStateOf<ListeningCheck?>(null)
+        private set
+
+    /** Native picked for a DAC not confirmed for it: the check opens, and nothing plays
+     *  differently until the listener starts it ([beginListening]). */
+    fun startListeningCheck() {
+        val d = device ?: return
+        if (listening?.uid == d.uid) return
+        listening?.let { cancelListeningCheck() }
+        listening = ListeningCheck(d.uid, d.key, savedModeOf(d.key))
+    }
+
+    /** The listener turned the volume down (or has nothing to turn): every stream on the DAC
+     *  starts with its own volume no higher than [LISTENING_LEVEL] where it has one, then what
+     *  plays starts again natively. A layout the DAC doesn't take plays as loud noise. */
+    fun beginListening() {
+        // Marked before anything suspends: only this start owns the cap and the level it saves.
+        val check = listening?.takeIf { !it.started && !it.starting }?.copy(starting = true) ?: return
+        listening = check
+        scope.launch {
+            // Every stream on the DAC from now on starts no louder, from its first byte (the engine
+            // sends DSD idle until it is set). Nothing is turned down here: the level remembered
+            // for the DAC stays the listener's own, even if the app ends before the answer.
+            val capped = runCatching { api.setListeningCap(check.uid, LISTENING_LEVEL, check.token) }.getOrDefault(false)
+            if (listening != check) {
+                // Called off meanwhile.
+                endListening(check)
+                return@launch
+            }
+            if (!capped) {
+                // Not on our driver now (no access, or another output): nothing native would
+                // play. The check waits to be started again.
+                listening = check.copy(starting = false)
+                return@launch
+            }
+            val started = check.copy(started = true, starting = false)
+            listening = started
+            restartForMode()
+        }
+    }
+
+    /** The listener's answer ("clean" | "noise" | "oneSide" | "silent"). Clean saves native for
+     *  the DAC; anything else takes native away from it, and its mode before the check plays
+     *  again before its volume comes back. */
+    fun answerListeningCheck(answer: String) {
+        val check = listening?.takeIf { it.started && !it.answering } ?: return
+        listening = check.copy(answering = true)
+        scope.launch {
+            val saved = runCatching { api.setNativeHeard(check.uid, answer) }.getOrDefault(false)
+            // Called off or replaced meanwhile: what this check settles is settled already.
+            if (listening?.token != check.token) return@launch
+            if (!saved) {
+                listening = check
+                return@launch
+            }
+            if (answer == "clean") {
+                // (Confirmed here at once, so the mode stays native while the list is read again.)
+                devices = devices.map { if (it.uid == check.uid) it.copy(nativeDsd = it.nativeDsd?.copy(confirmed = true)) else it }
+                storeMode(check.key, "native")
+                listening = null
+                // What plays is confirmed now too: the Signal card says so without a restart.
+                followSignal()
+            } else {
+                listening = null
+                storeMode(check.key, if (check.before == "native") "pcm" else check.before)
+                restartForMode()
+            }
+            endListening(check)
+            refreshDevices()
+        }
+    }
+
+    /** The check is over: the volume goes back, but only once nothing native plays on the DAC
+     *  any more (a rejected layout plays noise: if what plays couldn't start again another way,
+     *  the volume stays down). */
+    private suspend fun endListening(check: ListeningCheck) {
+        val uid = check.uid
+        // What the checked DAC plays is what it was last started with ([played]), not what is
+        // selected: an output switch or a restart finishes on its own time, so wait for it.
+        fun nativePlays() = now?.signal?.native != null && played == ("native" to uid)
+        var waited = 0
+        while (nativePlays() && dsdModeOf(keyOf(uid)) != "native" && waited < END_WAIT_MS) {
+            delay(100)
+            waited += 100
+        }
+        // (Clean: native plays on, as confirmed. Lifting the cap puts the DAC's level back.
+        // The engine holds it while native DSD not confirmed on the DAC still plays, whatever
+        // this side last heard, and lifts it once that stops.)
+        runCatching { api.setListeningCap(uid, null, check.token) }
+    }
+
+    /** The check called off: what was chosen before it plays again, then the volume. */
+    fun cancelListeningCheck() {
+        val check = listening ?: return
+        listening = null
+        if (!check.started) return
+        scope.launch {
+            restartForMode()
+            endListening(check)
+        }
     }
 
     private fun selectOutput(uid: String) {
         if (uid == selected) return
         selected = uid
         outputChanged()
-        dopChanged()
+        dsdModeChanged()
         recheckUsbAccess()
     }
 
@@ -964,23 +1127,49 @@ class PlayerState(
         if (canRestartQueueTrack) playIndexNow(q.index, status.position, status.paused)
     }
 
-    private var lastDop = dop
-    private var lastDopDevice = selected
+    /** The DSD mode what plays was started with, and the output it was started on. */
+    private var played: Pair<String, String>? = null
+    private var lastModeDevice = selected
+    private var modeTaps = 0
+    private val modeRestart = Mutex()
 
-    /** DoP switched for the current device: only a DSD track needs to restart, or any track while
-     *  DSD output is chosen (it goes as DoP too). Not on a switch of output, which restarts the
-     *  track itself once that output's settings are in. */
-    private fun dopChanged() {
+    /** The DSD mode of the current output may have changed (a tap, or its settings key known
+     *  only now). Not on a switch of output, which restarts the track itself once that output's
+     *  settings are in. Only the latest of quick taps restarts, and it restarts whenever the mode
+     *  what plays was *started with* differs from the one chosen now: two taps that each saw
+     *  their own save as no change would leave PCM playing under DoP. */
+    private fun dsdModeChanged() {
         settings.putStringList("dopDevices", dopDevices)
-        val sameDevice = selected == lastDopDevice
-        lastDopDevice = selected
-        if (dop == lastDop) return
-        lastDop = dop
-        if (sameDevice && canRestartQueueTrack && (now?.signal?.dsdRate != null || dsp.dsdOut != null)) {
-            val (i, at, paused) = Triple(q.index, status.position, status.paused)
-            scope.launch { playIndexNow(i, at, paused) }
+        settings.putStringList("nativeDsdDevices", nativeDevices)
+        // A check whose DAC is no longer the one picked, or gone, ends.
+        // (Also one whose DAC no longer offers native DSD: its controls go with the mode row.)
+        listening?.let { c ->
+            val dac = devices.find { it.uid == c.uid }
+            if (c.uid != selected || dac == null || dac.nativeDsd == null) cancelListeningCheck()
+        }
+        val sameDevice = selected == lastModeDevice
+        lastModeDevice = selected
+        if (!sameDevice) return
+        val tap = ++modeTaps
+        scope.launch { if (tap == modeTaps) restartForMode() }
+    }
+
+    /** What plays starts again if it was started with another DSD mode than the one chosen now:
+     *  a DSD track, or any track while DSD output is chosen (it goes as DSD too). */
+    private suspend fun restartForMode() = modeRestart.withLock {
+        val (mode, on) = played ?: return@withLock
+        if (on != selected || mode == dsdMode) return@withLock
+        if (canRestartQueueTrack && (now?.signal?.dsdRate != null || dsp.dsdOut != null)) {
+            playIndexNow(q.index, status.position, status.paused)
+        } else {
+            // Nothing to start again (a PCM track): the queue's next DSD track goes the new way.
+            val next = dsdMode
+            if (runCatching { api.setDsdWire(on, next == "dop", next == "native") }.isSuccess) played = next to on
         }
     }
+
+    /** The DAC report of a USB DAC our driver opened (see [PlayerApi.dacReport]). */
+    suspend fun dacReport(uid: String, mode: String): String? = api.dacReport(uid, mode)
 
     /** The output's own volume, when it has one (a USB DAC our driver plays on); null: none. */
     suspend fun outputVolume(uid: String): OutputVolume? = api.outputVolume(uid)
@@ -1282,6 +1471,16 @@ class PlayerState(
         private const val POLL_PLAYING = 250L
         private const val POLL_IDLE = 2000L
         private const val TAG = "BitSpring"
+        /** The DAC's own volume (%) while the listening check plays native DSD for the first time. */
+        private const val LISTENING_LEVEL = 20
+        /** How long the end of a listening check waits for the checked DAC to stop playing
+         *  natively before it leaves its volume down. */
+        private const val END_WAIT_MS = 10_000
+
+        private val listeningTokens = java.util.concurrent.atomic.AtomicLong()
+
+        /** A token no other listening check in this process has had. */
+        private fun nextListeningToken(): Long = listeningTokens.incrementAndGet()
 
         /** While music plays the place is kept this often too: the process can be ended without
          *  a word (the system, a force stop, a crash). */

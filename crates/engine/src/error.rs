@@ -40,6 +40,10 @@ pub enum UserError {
     Resample { from: u32, to: u32 },
     /// `device` can't take DoP for this DSD rate (it needs `khz`, 24 bits, exclusive mode).
     DopRefused { device: String, dsd: String, khz: f64 },
+    /// Android: `device` didn't take native DSD at `dsd` when its clock was set to it.
+    /// `remembered`: it ran another rate instead, so that rate plays as PCM from now on;
+    /// otherwise (its clock not ready) it is tried again next time.
+    NativeRefused { device: String, dsd: String, remembered: bool },
     /// iOS: the volume left maximum during DoP, so DoP is muted until it's back.
     DopVolume,
     /// Android: the stream on `device` didn't open (`detail`: AAudio's reason).
@@ -174,6 +178,8 @@ impl fmt::Display for UserError {
             DopRefused { device, dsd, khz } => {
                 write!(f, "{device} can't take DoP for {dsd} (needs {khz} kHz, 24 bits, exclusive mode)")
             }
+            NativeRefused { device, dsd, remembered: true } => write!(f, "{device} turned down {dsd} as native DSD; it plays as PCM from now on"),
+            NativeRefused { device, dsd, remembered: false } => write!(f, "{device} couldn't run {dsd} as native DSD just now"),
             DopVolume => write!(f, "iPhone volume is below maximum — DoP is muted; set the volume on the DAC"),
             OpenFailed { device, detail } => write!(f, "couldn't open {device}: {detail}"),
             OtherFormat { device, khz } => write!(f, "{device} opened in another format ({khz} kHz) — try again"),

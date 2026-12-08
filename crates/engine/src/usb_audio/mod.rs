@@ -35,6 +35,7 @@
 //! (`Audio20 final.pdf`, `Frmts20 final.pdf`).
 
 pub mod descriptors;
+pub mod dsd;
 pub mod pack;
 pub mod pacing;
 pub mod requests;
@@ -53,7 +54,7 @@ pub use descriptors::{
     Access, AltRates, AudioFunction, ClockKind, ClockNode, ClockSource, DataEndpoint, FeatureControls, FeatureUnit,
     FeedbackEndpoint, FormatKind, StreamAlt, SyncType, UacVersion, UsbAudioDevice, parse,
 };
-pub use pack::{Feedback, Want, choose_alt};
+pub use pack::{Feedback, Want, choose_alt, choose_raw_alt};
 pub use pacing::{FeedbackDecoder, Pacer, nominal_q16};
 pub use requests::{ControlRequest, Data, FreqRange, VolumeRange};
 #[cfg(any(target_os = "android", target_os = "linux", test))]
@@ -106,6 +107,8 @@ pub enum UsbAudioError {
     MultichannelOnly { channels: u8 },
     /// No stereo stream carries `rate` (with 24 bits or more, for DoP).
     NoAlt { rate: u32, dop: bool },
+    /// No raw (native DSD) stream carries this DSD rate, in Hz, in the layout the DAC takes.
+    NoNativeAlt { dsd: u32 },
     /// A control request's answer is shorter than its layout.
     ShortResponse { need: usize, got: usize },
     /// The device was unplugged (or reset) under us.
@@ -149,6 +152,7 @@ impl fmt::Display for UsbAudioError {
             MultichannelOnly { channels } => write!(f, "the device only plays {channels}-channel streams"),
             NoAlt { rate, dop: false } => write!(f, "no stereo stream at {rate} Hz"),
             NoAlt { rate, dop: true } => write!(f, "no stereo stream of 24 bits or more at {rate} Hz for DoP"),
+            NoNativeAlt { dsd } => write!(f, "no native DSD stream at {}", dsd::DsdRate::from_hz(*dsd).map_or(format!("{dsd} Hz"), |r| r.to_string())),
             ShortResponse { need, got } => write!(f, "control answer of {got} bytes, expected {need}"),
             DeviceGone => write!(f, "the USB device was disconnected"),
             Busy { interface } => write!(f, "another app is using the USB device (interface {interface})"),

@@ -11,7 +11,7 @@ use crate::channels::{Route, Speaker};
 use std::borrow::Cow;
 use std::cell::UnsafeCell;
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -114,11 +114,16 @@ pub struct PlayOptions {
     /// seek, stop), instead of a click. A track playing through, and a gapless join, are never
     /// touched. Off for a network stream: there the player on the other end does the pausing.
     pub fades: bool,
+    /// The DSD wire (a DSD track's own bits, or PCM encoded to DSD) goes to a USB DAC on our
+    /// own driver natively instead of as DoP. Android only; every other output ignores it. The
+    /// app sets it only for a DAC the listener chose Native for, at a rate it carries
+    /// natively, so where it is set a DoP plan means native.
+    pub native_dsd: bool,
 }
 
 impl Default for PlayOptions {
     fn default() -> Self {
-        Self { exclusive: true, dsp: DspSettings::default(), start_at: 0.0, start_paused: false, fades: true }
+        Self { exclusive: true, dsp: DspSettings::default(), start_at: 0.0, start_paused: false, fades: true, native_dsd: false }
     }
 }
 
@@ -174,6 +179,8 @@ pub struct SignalPath {
     /// PCM encoded to DSD on the way and sent as DoP: the rate and modulator it runs with.
     /// None when it isn't, also where it was asked for and the device couldn't take it.
     pub dsd_out: Option<DsdOut>,
+    /// The DSD wire goes to the DAC natively, not as DoP (a USB DAC on our own driver).
+    pub native: Option<NativeWire>,
     /// The gain this track plays at (volume levelling, peak headroom), when one applies.
     pub level: Option<Level>,
     pub bit_perfect: bool,
@@ -183,6 +190,19 @@ pub struct SignalPath {
     pcm_clean: bool,
     /// This playback applies each track's level.
     leveled: bool,
+}
+
+/// A DSD wire sent natively: how its bits are laid out and the rate they run at, which give the
+/// physical stream ([`crate::usb_audio::dsd::report::wire_line`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NativeWire {
+    pub layout: crate::usb_audio::dsd::DsdLayout,
+    pub dsd: crate::usb_audio::dsd::DsdRate,
+    /// Our own test or the listener's check confirmed the layout on this DAC: only then is it
+    /// called bit-perfect.
+    pub confirmed: bool,
+    /// The path's bit-perfect verdict once the layout is confirmed (see [`SignalPath::confirm_native`]).
+    pub perfect: bool,
 }
 
 /// A multichannel source folded down to the speakers the device has.
@@ -195,6 +215,20 @@ pub struct Downmix {
 }
 
 impl SignalPath {
+    /// The listener confirmed the native layout this path sends while it plays: it is
+    /// bit-perfect now where it would have been had it been confirmed at the start. False when
+    /// there was nothing to change.
+    pub fn confirm_native(&mut self) -> bool {
+        match self.native.as_mut() {
+            Some(n) if !n.confirmed => {
+                n.confirmed = true;
+                self.bit_perfect = n.perfect;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The path for `track` joining on after the current one (same device setup, same
     /// processing — see `Playback::queue_next`): only what depends on the source changes.
     pub fn for_next(&self, track: &Track) -> SignalPath {
@@ -325,6 +359,14 @@ pub(crate) struct OutBuf<'a> {
     pub data: &'a mut [u8],
     pub channels: usize,
     pub format: OutFormat,
+}
+
+/// Where a native DSD callback writes: one USB transfer's bytes, through the stream's packer,
+/// which holds `payloads` frames of DSD (each a 16-bit payload per channel, as in DoP).
+struct NativeOut<'a> {
+    data: &'a mut [u8],
+    packer: &'a mut crate::usb_audio::dsd::NativePacker,
+    payloads: usize,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -577,6 +619,7 @@ pub(crate) fn signal_path(
         lossy: plan.lossy,
         dsd: track.dsd,
         dsd_out: plan.encode,
+        native: None,
         level: None,
         // DoP gets this far only with the exact rate, a ≥24-bit integer format and exclusive
         // access (the backend checked). Only a DSD track's own bits are bit-perfect: PCM
@@ -702,12 +745,20 @@ fn heard_sample(track: &Track, tail: Option<&Tail<'_>>, route: &Route, frame: us
 
 /// State shared with the realtime thread. Only atomics and immutable data: the callback
 /// never locks, allocates, or blocks.
+/// [`Shared::native_state`]: a native playback with music still to go out, and one done.
+const NATIVE_PLAYING: u8 = 1;
+const NATIVE_DONE: u8 = 2;
+
 pub(crate) struct Shared {
     slots: Arc<Slots>,
     /// Direct mode: next frame of `slots.cur` to play.
     pos: AtomicUsize,
     paused: AtomicBool,
     finished: AtomicBool,
+    /// A native DSD playback ([`NATIVE_PLAYING`], [`NATIVE_DONE`]; 0 for any other): one
+    /// isn't finished until its last music has left the packer too (a one-byte layout whose
+    /// transfer ended inside a payload keeps a byte of it for the next transfer).
+    native_state: AtomicU8,
     /// Present when processing is on: audio comes from the render thread instead of `track`.
     ring: Option<Arc<RingState>>,
     /// Peak |sample| per output channel (L, R) since the UI last read it, as f32 bits.
@@ -1016,6 +1067,7 @@ impl Playback {
             pos: AtomicUsize::new(plan.start_frame),
             paused: AtomicBool::new(opts.start_paused),
             finished: AtomicBool::new(false),
+            native_state: AtomicU8::new(0),
             ring,
             meter: [AtomicU32::new(0), AtomicU32::new(0)],
             dop: plan.dop && plan.encode.is_none(),
@@ -1211,7 +1263,8 @@ impl Playback {
     }
 
     pub fn is_finished(&self) -> bool {
-        self.shared.finished.load(Ordering::Relaxed)
+        // (The native state first: it is written after the render that set `finished`.)
+        self.shared.native_state.load(Ordering::Acquire) != NATIVE_PLAYING && self.shared.finished.load(Ordering::Relaxed)
     }
 
     pub fn is_paused(&self) -> bool {
@@ -1409,7 +1462,7 @@ impl Drop for Playback {
 pub(crate) fn render_offline(track: Arc<Track>, dsp: &DspSettings) -> Result<Vec<f32>> {
     let rate = track.sample_rate as f64;
     let ch = track.channels;
-    let opts = PlayOptions { exclusive: true, dsp: dsp.clone(), start_at: 0.0, start_paused: false, fades: false };
+    let opts = PlayOptions { exclusive: true, dsp: dsp.clone(), start_at: 0.0, start_paused: false, fades: false, native_dsd: false };
     let plan = Plan {
         target: rate,
         start_frame: 0,
@@ -2085,7 +2138,7 @@ impl Shared {
             to: f32::from_bits(self.volume.load(Ordering::Relaxed)),
             step: self.volume_step,
         };
-        let done = self.render_at(buffers, gain);
+        let done = self.render_at(buffers, None, gain);
         if !gain.is_unity() {
             // The gain moves with the device's clock, music or silence: a level changed during
             // a pause is there when the music is back.
@@ -2097,21 +2150,70 @@ impl Shared {
         done
     }
 
+    /// [`Shared::render`] for a native DSD stream of a playback planned as DoP: the same
+    /// frames (one 16-bit payload per channel each) go into one USB transfer's bytes through
+    /// the stream's `packer`, straight in its layout, with no DoP words in between; DSD
+    /// silence where there is no music. `data` holds whole wire frames, every byte the
+    /// layout's idle (as a USB stream hands its transfers over). Returns how many payload
+    /// frames came from the music. Realtime-safe: no locks, no allocation.
+    #[cfg_attr(
+        not(any(test, target_os = "android")),
+        expect(dead_code, reason = "only android_out drives USB DACs itself so far")
+    )]
+    pub(crate) fn render_native(&self, data: &mut [u8], packer: &mut crate::usb_audio::dsd::NativePacker) -> usize {
+        // A byte the packer carries over belongs to what played before: not in front of a
+        // jump elsewhere. (A seek that lands between this look and the render's own leaves at
+        // most that one byte, eight DSD bits, at the cut.)
+        if self.jump_pending() {
+            packer.reset();
+        }
+        let payloads = packer.begin_prefilled(data);
+        let mut out = NativeOut { data, packer, payloads };
+        // (DSD has no software volume: a DoP plan keeps it at full level.)
+        let played = self.render_at(&mut [], Some(&mut out), Gain { from: 1.0, to: 1.0, step: 0.0 });
+        // The byte the packer carries is music only if the transfer's last payload was (past
+        // the music it writes idle, and carries that the same way).
+        let music_carried = packer.carrying() && payloads > 0 && played == payloads;
+        let done = self.finished.load(Ordering::Relaxed) && !music_carried;
+        self.native_state.store(if done { NATIVE_DONE } else { NATIVE_PLAYING }, Ordering::Release);
+        played
+    }
+
+    /// This playback goes out natively ([`Shared::render_native`]): call before its first
+    /// render, so [`Playback::is_finished`] waits for the packer's last byte of music.
+    #[cfg(any(test, target_os = "android"))]
+    pub(crate) fn mark_native(&self) {
+        self.native_state.store(NATIVE_PLAYING, Ordering::Release);
+    }
+
+    /// Whether the next callback starts somewhere else than where this one ended: a seek in
+    /// the track that plays, another track swapped in, or the ring flushed for a seek.
+    fn jump_pending(&self) -> bool {
+        let slots = &*self.slots;
+        match &self.ring {
+            None => {
+                let seek = slots.seek_req.load(Ordering::Acquire);
+                (seek != NO_SEEK && slots.seek_track.load(Ordering::Acquire) == slots.cur.load(Ordering::Acquire))
+                    || !slots.swap.load(Ordering::Acquire).is_null()
+            }
+            Some(rs) => rs.flush_gen.load(Ordering::Acquire) != rs.flush_ack.load(Ordering::Relaxed),
+        }
+    }
+
     /// [`Shared::render`] with the software volume `gain`, which the samples written get
-    /// (never the DoP words).
+    /// (never DSD). Into `native` instead of `buffers` when given (a DoP playback only).
     #[inline]
-    fn render_at(&self, buffers: &mut [OutBuf<'_>], gain: Gain) -> usize {
+    fn render_at(&self, buffers: &mut [OutBuf<'_>], mut native: Option<&mut NativeOut<'_>>, gain: Gain) -> usize {
         // The EQ's filters decay into denormals on quiet passages, which run many times
         // slower on the CPU and can make the callback miss its deadline.
         let _ftz = crate::fpu::FlushDenormals::on();
         let st = self;
         let slots = &*st.slots;
         let paused = st.paused.load(Ordering::Relaxed);
-        let frames = buffers
-            .iter()
-            .find(|b| b.channels > 0)
-            .map(|b| b.data.len() / (b.channels * b.format.bytes()))
-            .unwrap_or(0);
+        let frames = match &native {
+            Some(n) => n.payloads,
+            None => buffers.iter().find(|b| b.channels > 0).map(|b| b.data.len() / (b.channels * b.format.bytes())).unwrap_or(0),
+        };
 
         match &st.ring {
             // Bit-perfect path: straight from the decoded track, on into the next one.
@@ -2235,7 +2337,9 @@ impl Shared {
                     // Only these frames now when more follow; else silence after them.
                     let to = if after == After::Stop { frames } else { done + avail };
                     let route = &st.route;
-                    let p = if st.dop {
+                    let p = if let Some(n) = native.as_deref_mut() {
+                        fill_native(n, done..to, avail, |f, dc| dop_sample(track, route, pos + f, dc))
+                    } else if st.dop {
                         fill_dop(buffers, done..to, avail, &st.dop_phase, |f, dc| dop_sample(track, route, pos + f, dc))
                     } else if level < fade_len && avail > 0 {
                         // Picking up after a pause or a jump: fade in.
@@ -2305,7 +2409,7 @@ impl Shared {
                 done
             }
             // PCM encoded to DSD: words from the ring, packed as DoP.
-            Some(rs) if rs.dop_words => self.render_words(rs, buffers, frames, paused),
+            Some(rs) if rs.dop_words => self.render_words(rs, buffers, native, frames, paused),
             // Processed path: pre-rendered samples from the ring.
             Some(rs) => {
                 // SAFETY: only this (IO) thread ever touches `scratch`.
@@ -2489,7 +2593,7 @@ impl Shared {
     /// level — no EQ (the render thread ran it, and the callback must never touch it in this
     /// mode), no clamp, no fades: the words are bits, not samples. A seek drops what is queued
     /// at once.
-    fn render_words(&self, rs: &RingState, buffers: &mut [OutBuf<'_>], frames: usize, paused: bool) -> usize {
+    fn render_words(&self, rs: &RingState, buffers: &mut [OutBuf<'_>], mut native: Option<&mut NativeOut<'_>>, frames: usize, paused: bool) -> usize {
         // SAFETY: only this (IO) thread ever touches `scratch`.
         let scratch = unsafe { &mut *rs.scratch.get() };
         let ch = rs.channels;
@@ -2513,10 +2617,14 @@ impl Shared {
             let block = &scratch[..n * ch];
             let to = if n < want { frames } else { got + want };
             // (A word is exact in f32; `as u16` takes it back.)
-            let p = fill_dop(buffers, got..to, n, &self.dop_phase, |f, dc| match route.program_channel(dc) {
+            let word = |f: usize, dc: usize| match route.program_channel(dc) {
                 Some(pc) => block[f * ch + pc] as u16,
                 None => DOP_IDLE,
-            });
+            };
+            let p = match native.as_deref_mut() {
+                Some(out) => fill_native(out, got..to, n, word),
+                None => fill_dop(buffers, got..to, n, &self.dop_phase, word),
+            };
             peaks = [peaks[0].max(p[0]), peaks[1].max(p[1])];
             got += n;
             if n < want {
@@ -2630,6 +2738,34 @@ fn fill_dop(
     peaks
 }
 
+/// Native counterpart of [`fill_dop`]: payload frames `frames` of the transfer, the first
+/// `avail` from `payload(i, device_channel)`, then DSD silence, written by the packer straight
+/// into the wire's layout. The same rough level per channel for the meters.
+#[inline(always)]
+fn fill_native(out: &mut NativeOut<'_>, frames: std::ops::Range<usize>, avail: usize, payload: impl Fn(usize, usize) -> u16) -> [f32; 2] {
+    const WINDOW: usize = 16; // frames → 256 bits per channel
+    let channels = out.packer.channels();
+    let mut peaks = [0f32; 2];
+    let mut ones = [0u32; 2];
+    for (f, n) in frames.enumerate() {
+        for dc in 0..channels {
+            let p = if f < avail { payload(f, dc) } else { DOP_IDLE };
+            if dc < 2 {
+                ones[dc] += p.count_ones();
+            }
+            out.packer.put(out.data, n, dc, p);
+        }
+        if (f + 1) % WINDOW == 0 {
+            for c in 0..2 {
+                let level = (ones[c] as f32 / (8 * WINDOW) as f32 - 1.0).abs() * PCM_GAIN as f32;
+                peaks[c] = peaks[c].max(level);
+                ones[c] = 0;
+            }
+        }
+    }
+    peaks
+}
+
 #[inline(always)]
 fn dop_sample(track: &Track, route: &Route, frame: usize, device_channel: usize) -> u16 {
     // DoP only ever goes channel for channel (see `plan`).
@@ -2657,7 +2793,7 @@ fn source_sample(samples: &[f32], channels: usize, route: &Route, frame: usize, 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// The processed path end to end, as a device would pull it: the EQ runs in the callback,
@@ -3445,8 +3581,8 @@ mod tests {
         use crate::dsp::loudness::{Basis, Level, LevelMode, LevelSettings};
         use std::f64::consts::PI;
 
-        const DSD64_5: DsdOut = DsdOut { rate: DsdRate::Dsd64, order: ModOrder::Fifth };
-        const DSD64_7: DsdOut = DsdOut { rate: DsdRate::Dsd64, order: ModOrder::Seventh };
+        pub(super) const DSD64_5: DsdOut = DsdOut { rate: DsdRate::Dsd64, order: ModOrder::Fifth };
+        pub(super) const DSD64_7: DsdOut = DsdOut { rate: DsdRate::Dsd64, order: ModOrder::Seventh };
         /// DSD64's wire rate, in frames per second.
         const WIRE: usize = 176_400;
         /// What the converter (`crate::dsd::Converter`) puts out for every DSD rate of the
@@ -3455,13 +3591,13 @@ mod tests {
 
         /// Stereo at `fs`: `left` Hz on the left, `right` Hz on the right (0 Hz: a steady
         /// level), both at `amp`; frames `from..from + frames` of the signal.
-        fn tones(fs: u32, left: f64, right: f64, amp: f64, from: usize, frames: usize) -> Arc<Track> {
+        pub(super) fn tones(fs: u32, left: f64, right: f64, amp: f64, from: usize, frames: usize) -> Arc<Track> {
             let wave = |f: f64, i: usize| if f == 0.0 { amp } else { amp * (2.0 * PI * f * i as f64 / fs as f64).sin() };
             let samples: Vec<f32> = (from..from + frames).flat_map(|i| [wave(left, i) as f32, wave(right, i) as f32]).collect();
             Arc::new(Track::from_samples(fs, 2, Some(24), &samples, TrackMeta::default()))
         }
 
-        fn opts(out: DsdOut, fades: bool) -> PlayOptions {
+        pub(super) fn opts(out: DsdOut, fades: bool) -> PlayOptions {
             PlayOptions { dsp: DspSettings { dsd_out: Some(out), ..Default::default() }, fades, ..Default::default() }
         }
 
@@ -3484,7 +3620,7 @@ mod tests {
 
         /// Planned as a backend plans it, on a DAC that takes DoP at the wire rate, and started
         /// at that rate.
-        fn start(track: Arc<Track>, opts: &PlayOptions) -> Playback {
+        pub(super) fn start(track: Arc<Track>, opts: &PlayOptions) -> Playback {
             let out = opts.dsp.dsd_out.unwrap();
             let plan = plan(&track, opts, &dac_rates(), "DAC", true, &crate::channels::default_layout(2)).unwrap();
             assert_eq!(plan.encode, Some(out));
@@ -3492,7 +3628,7 @@ mod tests {
         }
 
         /// The 24-bit DoP word a DAC reads back from one sample of `format`.
-        fn word(bytes: &[u8], format: OutFormat) -> u32 {
+        pub(super) fn word(bytes: &[u8], format: OutFormat) -> u32 {
             match format {
                 OutFormat::I24Packed => u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]),
                 OutFormat::I32 { bits: 32 } => u32::from_le_bytes(bytes.try_into().unwrap()) >> 8,
@@ -3506,7 +3642,7 @@ mod tests {
             (w >> 16) as u8
         }
 
-        fn payload(w: u32) -> u16 {
+        pub(super) fn payload(w: u32) -> u16 {
             w as u16
         }
 
@@ -3519,7 +3655,7 @@ mod tests {
         }
 
         /// Until the ring can serve a callback of 512 frames, or has nothing more coming.
-        fn wait(p: &Playback) {
+        pub(super) fn wait(p: &Playback) {
             let rs = p.shared().ring.as_ref().unwrap();
             let deadline = Instant::now() + Duration::from_secs(20);
             while rs.ring.available() < 512 * 2 && !rs.render_done.load(Ordering::Acquire) {
@@ -3545,6 +3681,35 @@ mod tests {
                 out.extend(callback(p, 512, format));
             }
             out
+        }
+
+        /// Pins today's DoP words for PCM encoded to DSD (the render thread's modulator, the
+        /// callback's markers), before native DSD is added beside them: two seconds of tones
+        /// in both 24-bit-capable formats, pulled as a device does, digested.
+        #[test]
+        fn encoded_dop_words_are_pinned() {
+            let mut got = Vec::new();
+            for (out, format) in [(DSD64_7, OutFormat::I32 { bits: 32 }), (DSD64_5, OutFormat::I24Packed)] {
+                let p = start(tones(44_100, 1000.0, 3000.0, 0.5, 0, 2 * 44_100), &opts(out, true));
+                let mut h = 0xcbf2_9ce4_8422_2325u64;
+                for f in pull_all(&p, format) {
+                    for w in f {
+                        for &b in &w.to_le_bytes() {
+                            h ^= u64::from(b);
+                            h = h.wrapping_mul(0x0100_0000_01b3);
+                        }
+                    }
+                }
+                got.push(h);
+            }
+            const PINNED: [u64; 2] = [0xbaf0_98df_3358_d0f3, 0xf981_e25a_c862_08e9];
+            // The tones and the modulator's design go through libm (`sin`, `exp`...), whose
+            // last bit differs between platforms and can flip a quantizer decision: these
+            // goldens hold on the Mac they were made on. The framing is checked everywhere by
+            // the marker tests in this module.
+            if super::wire_pins::MADE_ON_THIS_HOST {
+                assert_eq!(got, PINNED, "today's encoded DoP changed: {got:#018x?}");
+            }
         }
 
         /// The payloads through the DSD → PCM converter (what a DSD file plays as), per channel
@@ -3915,6 +4080,17 @@ mod tests {
             let path = signal_path(&dsd, &o, &p, 176_400.0, Some(physical), OutFormat::I24Packed, true, Transport::Usb);
             assert!(path.bit_perfect && path.dsd_out.is_none());
             assert_eq!(wire_dsd_rate(&dsd, &o), Some(2_822_400));
+
+            // Sent natively in a layout not confirmed on this DAC yet: not called bit-perfect
+            // until the listener confirms it while it plays; then it is, once.
+            let mut native = path.clone();
+            let layout = crate::usb_audio::dsd::DsdLayout::U32_BE;
+            native.native = Some(NativeWire { layout, dsd: crate::usb_audio::dsd::DsdRate::DSD64, confirmed: false, perfect: path.bit_perfect });
+            native.bit_perfect = false;
+            assert!(native.confirm_native());
+            assert!(native.bit_perfect && native.native.is_some_and(|n| n.confirmed));
+            assert!(!native.confirm_native());
+            assert!(!path.clone().confirm_native(), "nothing native: nothing to confirm");
 
             // Where it can: the wire rate, whatever "upsample to" says.
             assert_eq!(wire_dsd_rate(&pcm, &o), Some(2_822_400));
@@ -5460,5 +5636,313 @@ mod tests {
         assert_eq!(i16::from_le_bytes(out), i16::MAX);
         OutFormat::I16.write(&mut out, -1.0);
         assert_eq!(i16::from_le_bytes(out), i16::MIN);
+    }
+
+    /// Pins today's bytes on the direct path, PCM and DoP, before native DSD is added beside
+    /// them: whole playbacks (lead-in, music, a pause, a seek, a gapless join, the end and the
+    /// silence after it) in every format a device takes, digested. A change here means the
+    /// wire changed for listeners who never chose native DSD.
+    /// Native DSD: the same frames as DoP, straight into the wire's layout.
+    mod native_out {
+        use super::*;
+        use crate::usb_audio::dsd::{BitOrder, DsdLayout, NativePacker};
+
+        /// A native playback and its DoP twin, fed the same frames: each channel's DSD bytes,
+        /// oldest first, as each side sent them.
+        struct Twins {
+            dop: Playback,
+            native: Playback,
+            packer: NativePacker,
+            from_dop: [Vec<u8>; 2],
+            from_native: [Vec<u8>; 2],
+            /// Carried bytes dropped in front of a jump.
+            dropped: usize,
+        }
+
+        impl Twins {
+            fn new(dop: Playback, native: Playback, layout: DsdLayout) -> Self {
+                native.shared().mark_native();
+                Self { dop, native, packer: NativePacker::new(layout, 2), from_dop: Default::default(), from_native: Default::default(), dropped: 0 }
+            }
+
+            fn both(&self, f: impl Fn(&Playback)) {
+                f(&self.dop);
+                f(&self.native);
+            }
+
+            /// One transfer of `wire_frames` stereo frames on the native side, and a DoP
+            /// callback of as many payload frames as it holds.
+            fn call(&mut self, wire_frames: usize) {
+                let layout = self.packer.layout();
+                let b = layout.subslot_bytes();
+                let mut data = vec![layout.idle(); wire_frames * 2 * b];
+                // In front of a jump the packer drops the byte it carried: DoP had sent it.
+                let jump = self.native.shared().jump_pending();
+                if jump && self.packer.carrying() {
+                    for c in 0..2 {
+                        self.from_dop[c].pop();
+                    }
+                    self.dropped += 1;
+                }
+                // What the packer will hold this time, asked of a copy.
+                let mut copy = self.packer.clone();
+                if jump {
+                    copy.reset();
+                }
+                let payloads = copy.begin(&mut data.clone());
+                self.native.shared().render_native(&mut data, &mut self.packer);
+                for c in 0..2 {
+                    for k in 0..wire_frames * b {
+                        let byte = data[layout.offset(k, c, 2)];
+                        self.from_native[c].push(if layout.bits == BitOrder::OldestLsb { byte.reverse_bits() } else { byte });
+                    }
+                }
+                let format = OutFormat::I32 { bits: 32 };
+                let mut dop = vec![0u8; payloads * 2 * 4];
+                self.dop.shared().render(&mut [OutBuf { data: &mut dop, channels: 2, format }]);
+                for f in dop.chunks_exact(8) {
+                    for c in 0..2 {
+                        let w = super::dsd_out::word(&f[c * 4..c * 4 + 4], format);
+                        self.from_dop[c].extend(super::dsd_out::payload(w).to_be_bytes());
+                    }
+                }
+            }
+
+            /// Every DSD byte the native side sent is the one DoP sent (DoP may be a byte
+            /// ahead: one the packer carries over to its next transfer).
+            fn agree(&self, what: &str) {
+                for c in 0..2 {
+                    let (n, d) = (&self.from_native[c], &self.from_dop[c]);
+                    assert!(d.len() >= n.len() && d.len() - n.len() <= 1, "{what}: {} vs {} bytes", n.len(), d.len());
+                    if let Some(i) = n.iter().zip(d).position(|(a, b)| a != b) {
+                        panic!("{what}, channel {c}: byte {i} is {:#04x}, DoP has {:#04x}", n[i], d[i]);
+                    }
+                }
+            }
+        }
+
+        /// A DSD track, joined gapless to the next, through a pause, a seek and the end: the
+        /// native wire carries exactly DoP's payloads, in every layout, in transfers of odd
+        /// sizes (one-byte words carry a byte over).
+        #[test]
+        fn the_same_dsd_as_dop_in_every_layout() {
+            use super::wire_pins::{dop_track, playback};
+            let (a, b) = (dop_track(6_001, 0x1234_5678), dop_track(2_500, 0x9abc_def1));
+            for layout in DsdLayout::ALL {
+                let twin = || {
+                    let p = playback(&a, true);
+                    assert!(p.queue_next(b.clone()));
+                    p
+                };
+                let mut t = Twins::new(twin(), twin(), layout);
+                for _ in 0..3 {
+                    t.call(173);
+                }
+                t.both(|p| p.set_paused(true));
+                t.call(211);
+                t.both(|p| p.set_paused(false));
+                t.call(97);
+                t.both(|p| assert!(p.seek(0.004)));
+                let mut n = 0;
+                while !t.native.is_finished() {
+                    t.call(331);
+                    n += 1;
+                    assert!(n < 1_000, "never finished");
+                }
+                t.call(64);
+                assert!(t.dop.is_finished());
+                assert_eq!((t.native.switches(), t.native.position_secs()), (t.dop.switches(), t.dop.position_secs()), "{}", layout.name());
+                t.agree(&layout.name());
+                assert_eq!(t.dropped, usize::from(layout.subslot_bytes() == 1), "a byte carried to the seek: {}", layout.name());
+                // Music and silence both went out.
+                assert!(t.from_native[0].iter().any(|&b| b != 0x69) && t.from_native[0].ends_with(&[0x69; 64]));
+            }
+        }
+
+        /// A track that ends inside a transfer's last payload (one-byte words): not finished
+        /// until the next transfer has sent the byte the packer kept, so a stream stopped on
+        /// `is_finished` loses none of the music.
+        #[test]
+        fn the_last_byte_goes_out_before_the_end() {
+            use super::wire_pins::{dop_track, playback};
+            const N: usize = 1_000;
+            for layout in [DsdLayout::U8, DsdLayout::U8_REV] {
+                let a = dop_track(N, 0x5eed_0001);
+                let mut t = Twins::new(playback(&a, false), playback(&a, false), layout);
+                t.call(2 * N - 1);
+                assert!(t.dop.is_finished(), "DoP is done");
+                assert!(!t.native.is_finished(), "{}: a byte is still to go", layout.name());
+                t.call(1);
+                assert!(t.native.is_finished(), "{}", layout.name());
+                for c in 0..2 {
+                    assert_eq!(t.from_native[c], t.from_dop[c], "{}, channel {c}", layout.name());
+                }
+                // Idle carried over after the end is not music: finished it stays.
+                t.call(3);
+                assert!(t.native.is_finished(), "{}", layout.name());
+
+                // A transfer that ends inside the first idle payload past the music: finished.
+                let mut t = Twins::new(playback(&a, false), playback(&a, false), layout);
+                t.call(2 * N + 1);
+                assert!(t.native.is_finished(), "{}: only idle is carried", layout.name());
+            }
+        }
+
+        /// PCM encoded to DSD: the render thread's words reach the native wire as they reach
+        /// DoP.
+        #[test]
+        fn encoded_pcm_goes_native_too() {
+            use super::dsd_out::{DSD64_7, opts, start, tones, wait};
+            for layout in [DsdLayout::U32_BE, DsdLayout::U8_REV] {
+                let track = || tones(44_100, 1000.0, 3000.0, 0.5, 0, 44_100 / 2);
+                let o = opts(DSD64_7, true);
+                let mut t = Twins::new(start(track(), &o), start(track(), &o), layout);
+                let mut n = 0;
+                while !t.native.is_finished() || !t.dop.is_finished() {
+                    t.both(wait);
+                    t.call(257);
+                    n += 1;
+                    assert!(n < 10_000, "never finished");
+                }
+                t.agree(&layout.name());
+                assert!(t.from_native[0].len() > 44_100 * 64 / 8 / 2);
+            }
+        }
+    }
+
+    pub(crate) mod wire_pins {
+        use super::*;
+        use crate::decode::TrackMeta;
+
+        fn fnv(h: &mut u64, bytes: &[u8]) {
+            for &b in bytes {
+                *h ^= u64::from(b);
+                *h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+
+        /// A finished DoP track at DSD64 of `frames` frames of pseudo-random payload.
+        pub(crate) fn dop_track(frames: usize, seed: u32) -> Arc<Track> {
+            let t = Track::new_dop(2_822_400, 2, TrackMeta::default(), frames);
+            let mut x = seed;
+            let bytes: Vec<u8> = (0..frames * 4)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 17;
+                    x ^= x << 5;
+                    x as u8
+                })
+                .collect();
+            t.push_dop(&bytes);
+            t.finish(None);
+            Arc::new(t)
+        }
+
+        /// A finished 24-bit stereo PCM track, every sample distinct.
+        fn pcm_track(frames: usize, from: usize) -> Arc<Track> {
+            let samples: Vec<f32> = (from..from + frames)
+                .flat_map(|i| {
+                    let v = ((i * 7_919) % 8_388_608) as f32 / 8_388_608.0 - 0.5;
+                    [v, -v * 0.5]
+                })
+                .collect();
+            Arc::new(Track::from_samples(44_100, 2, Some(24), &samples, TrackMeta::default()))
+        }
+
+        pub(crate) fn playback(first: &Arc<Track>, fades: bool) -> Playback {
+            let plan = Plan { target: first.sample_rate as f64, start_frame: 0, lossy: None, resampled: false, processing: false, dop: first.is_dop(), encode: None, route: stereo_route() };
+            let opts = PlayOptions { fades, ..PlayOptions::default() };
+            Playback::new(first.clone(), &opts, &plan, first.sample_rate as f64).unwrap()
+        }
+
+        /// The script every pin plays, in callbacks of odd sizes: a lead-in, music, a pause,
+        /// the resume, a seek, then on through the join to the end and past it.
+        fn play(p: &Playback, format: OutFormat) -> u64 {
+            let mut h = 0xcbf2_9ce4_8422_2325u64;
+            let call = |frames: usize, idle: bool, h: &mut u64| {
+                let mut data = vec![0xA5u8; frames * 2 * format.bytes()];
+                let bufs = &mut [OutBuf { data: &mut data, channels: 2, format }];
+                if idle {
+                    p.shared().render_idle(bufs);
+                } else {
+                    p.shared().render(bufs);
+                }
+                fnv(h, &data);
+                fnv(h, &p.position_secs().to_bits().to_le_bytes());
+            };
+            call(333, true, &mut h);
+            for _ in 0..3 {
+                call(511, false, &mut h);
+            }
+            p.set_paused(true);
+            call(700, false, &mut h);
+            p.set_paused(false);
+            call(257, false, &mut h);
+            assert!(p.seek(0.004));
+            let mut n = 0;
+            while !p.is_finished() {
+                call(997, false, &mut h);
+                n += 1;
+                assert!(n < 1_000, "never finished");
+            }
+            call(512, false, &mut h);
+            fnv(&mut h, &p.switches().to_le_bytes());
+            h
+        }
+
+        #[test]
+        fn dop_bytes_are_pinned() {
+            let (a, b) = (dop_track(6_001, 0x1234_5678), dop_track(2_500, 0x9abc_def1));
+            let mut got = Vec::new();
+            for format in [OutFormat::I24Packed, OutFormat::I32 { bits: 32 }, OutFormat::I32 { bits: 24 }, OutFormat::F32] {
+                let p = playback(&a, true);
+                assert!(p.queue_next(b.clone()));
+                got.push(play(&p, format));
+            }
+            const PINNED: [u64; 4] = [
+                0x97a9_de0b_7448_0f30,
+                0x54e4_6ff6_1022_be36,
+                0xc2cb_c6a3_904e_18ea,
+                0x3b1c_3c5f_9235_2fb2,
+            ];
+            assert_eq!(got, PINNED, "today's DoP bytes changed: {got:#018x?}");
+        }
+
+        #[test]
+        fn pcm_bytes_are_pinned() {
+            let (a, b) = (pcm_track(6_001, 0), pcm_track(2_500, 6_001));
+            let mut got = Vec::new();
+            for fades in [true, false] {
+                for format in [OutFormat::I16, OutFormat::I24Packed, OutFormat::I32 { bits: 32 }, OutFormat::I32 { bits: 24 }, OutFormat::F32] {
+                    let p = playback(&a, fades);
+                    assert!(p.queue_next(b.clone()));
+                    got.push(play(&p, format));
+                }
+            }
+            const PINNED: [u64; 10] = [
+                0x2a88_dcdd_7733_7070,
+                0x0f82_58d0_63c5_ca96,
+                0x9f04_873f_1ba3_41a2,
+                0xf52d_06b7_0194_a23b,
+                0xe4e5_fe53_a305_1f22,
+                0xdd6b_d981_d2d0_7f6f,
+                0x3f63_4f1c_f4ef_22fc,
+                0x08c7_1357_f2cb_4776,
+                0xb98b_46fb_8cc7_37f9,
+                0xecee_57de_41a8_d810,
+            ];
+            // Fades go through the platform's `cosf`, whose last bit differs between libms:
+            // those goldens hold on the Mac they were made on. Without fades it's plain
+            // arithmetic, the same everywhere.
+            if MADE_ON_THIS_HOST {
+                assert_eq!(got, PINNED, "today's PCM bytes changed: {got:#018x?}");
+            } else {
+                assert_eq!(got[5..], PINNED[5..], "today's PCM bytes changed: {got:#018x?}");
+            }
+        }
+
+        /// The goldens were made on an Apple silicon Mac; the ones that go through libm's
+        /// transcendental functions only hold there.
+        pub(super) const MADE_ON_THIS_HOST: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
     }
 }

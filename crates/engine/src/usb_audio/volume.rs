@@ -168,6 +168,7 @@ mod device {
     use super::super::requests::{ControlRequest, parse_i16, uac1, uac2, volume_to_db};
     use super::super::stream::{Shared, Transport, UsbDac, soft};
     use super::super::{StreamAlt, UacVersion, UsbAudioError};
+    use super::super::descriptors::Access;
     use super::{Scale, VolumeControl, find_control};
 
     /// Subranges asked for in a volume RANGE request at most.
@@ -287,6 +288,28 @@ mod device {
             parse_i16(&answer)
         }
 
+        /// Every channel's value now, in the control's channel order.
+        pub fn raws(&self) -> Result<Vec<i16>, UsbAudioError> {
+            let s = self.shared()?;
+            self.control
+                .channels
+                .iter()
+                .map(|&channel| parse_i16(&s.control_in(get_cur(self.uac, self.control.unit, channel, self.interface))?))
+                .collect()
+        }
+
+        /// Set every channel to its own value (as [`Self::raws`] gives them).
+        pub fn set_raws(&self, raws: &[i16]) -> Result<(), UsbAudioError> {
+            let s = self.shared()?;
+            if let Some(f) = lock(&s.volume_found).iter_mut().find(|f| f.unit == self.control.unit) {
+                f.changed = true;
+            }
+            for (&channel, &raw) in self.control.channels.iter().zip(raws) {
+                s.control_out(set_cur(self.uac, self.control.unit, channel, self.interface, raw))?;
+            }
+            Ok(())
+        }
+
         /// The level now, in percent.
         pub fn get(&self) -> Result<u32, UsbAudioError> {
             Ok(self.scale.percent(self.raw()?))
@@ -313,6 +336,18 @@ mod device {
         /// no usable control (none, read-only only, a range that makes no sense, or requests
         /// it refuses). Err only when the device is gone. The first time a control is found its
         /// levels are noted, to be given back with the DAC if we change them.
+        /// Whether the descriptors give the stream on alt `alt_setting` of `interface` any
+        /// volume the host may set, on any channel, whether or not it answers and whether or
+        /// not [`find_control`] can use it (one on a single channel of two isn't a control we
+        /// move, but that channel may stand at any level).
+        pub fn advertises_volume(&self, interface: u8, alt_setting: u8) -> bool {
+            self.function
+                .streams
+                .iter()
+                .find(|a| a.interface == interface && a.alt_setting == alt_setting)
+                .is_some_and(|a| a.feature_units.iter().any(|u| u.channels.iter().any(|c| c.volume == Access::Programmable)))
+        }
+
         pub fn volume(&self, interface: u8, alt_setting: u8) -> Result<Option<Volume<T>>, UsbAudioError> {
             let Some(alt) = self.function.streams.iter().find(|a| a.interface == interface && a.alt_setting == alt_setting) else {
                 return Ok(None);
@@ -380,7 +415,7 @@ mod device {
         }
 
         /// A channel's volume range (UAC 1.0: GET_MIN, GET_MAX, GET_RES; UAC 2.0: GET RANGE,
-        /// asking the subrange count first as Linux does), as a [`Scale`]. None, logged with
+        /// asking the subrange count first), as a [`Scale`]. None, logged with
         /// the numbers, when the DAC refuses a request or the range makes no sense.
         fn volume_range(&self, unit: u8, channel: u8) -> Result<Option<Scale>, UsbAudioError> {
             let iface = self.function.control_interface;

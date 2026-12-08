@@ -19,12 +19,24 @@ data class Device(
     val isDefault: Boolean,
     val bitPerfectCapable: Boolean,
     val maxDop: Int? = null,
+    /** Native DSD through our own USB driver (Android): null where it offers none. */
+    val nativeDsd: NativeDsd? = null,
     val network: Boolean = false,
     val model: String? = null,
     val protocol: String? = null,
 )
 
-/** Why DoP was asked for and a DSD file plays as PCM; `kind` picks which fields are set. */
+/** Native DSD a DAC offers: [confirmed] (bit-perfect: heard clean, or known) or not yet, and the
+ *  DSD rates it carries natively (Hz). */
+@Serializable
+data class NativeDsd(val confirmed: Boolean, val rates: List<Int> = emptyList())
+
+/** A DSD wire sent natively: its layout ("DSD_U32_BE"), frame rate (Hz) and word bits. */
+@Serializable
+data class NativeWire(val layout: String, val frameRate: Int, val bits: Int, val confirmed: Boolean)
+
+/** Why DoP or native DSD was asked for and a DSD file plays as PCM; `kind` picks which fields are
+ *  set ([remembered]: `nativeRefused`, the DAC set another rate, so this rate stays PCM). */
 @Serializable
 data class DsdNote(
     val kind: String,
@@ -32,6 +44,7 @@ data class DsdNote(
     val khz: Double? = null,
     val dsd: String? = null,
     val channels: Int? = null,
+    val remembered: Boolean? = null,
 )
 
 /** Why DSD output was asked for and PCM plays. */
@@ -84,7 +97,11 @@ data class Signal(
     val levelLimited: Boolean = false,
     val dsdRate: Int? = null,
     val dop: Boolean = false,
+    /** DSD sent natively (not as DoP): the physical stream. */
+    val native: NativeWire? = null,
     val dsdNote: DsdNote? = null,
+    /** Native DSD was the mode asked for: [dsdNote] says why native isn't used, not DoP. */
+    val dsdNative: Boolean = false,
     val layout: String = "Stereo",
     val downmix: Downmix? = null,
     /** "linear" | "minimum" | "apodizing" */

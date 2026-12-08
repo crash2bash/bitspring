@@ -37,11 +37,23 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
 import dev.local.hifi.core.Device
+import dev.local.hifi.ui.components.Segment
+import dev.local.hifi.ui.components.SegmentedRow
+import dev.local.hifi.ui.library.PillButton
+import kotlinx.coroutines.launch
 import dev.local.hifi.core.OutputVolume
 import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.khz
@@ -128,19 +140,143 @@ fun OutputSheetContent(player: PlayerState, onPicked: () -> Unit) {
         player.usbNoAccess?.let { UsbNoAccessNotice(it, player::askUsbAgain, Modifier.padding(top = 4.dp)) }
     }
     // By settings key: on Android the uid changes each time the DAC is plugged in, the key doesn't.
-    if (current != null && offersDop(current)) {
-        SwitchRow(
-            s.t("dev.dop"),
-            s.t("dev.dopHelp", "device" to s.deviceLabel(current.name), "max" to current.maxDop),
-            null,
-            current.key in player.dopDevices,
-            padded = false,
-            onChange = player::setDop,
-        )
-    }
+    if (current != null && (offersDop(current) || current.nativeDsd != null)) DsdModeRow(player, current)
+    if (current != null && current.transport == "Usb" && player.exclusive) DacReportRow(player, current)
     ChannelTestRow(enabled = current != null) {
         onPicked()
         player.channelTest(s.t("test.title"), s.t("test.subtitle"))
+    }
+}
+
+/**
+ * How DSD goes to the DAC: one choice of PCM, DoP and native (each where the DAC offers it), with
+ * what the choice means for it. Native on a DAC it isn't confirmed for yet goes through the
+ * one-time listening check first: its volume down, what plays starts again natively, and the
+ * listener says what they hear. Never a brand or model name: the DAC's own name only.
+ */
+@Composable
+private fun DsdModeRow(player: PlayerState, device: Device) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    val native = device.nativeDsd
+    val mode = player.dsdModeOf(device.key).let { if (it == "native" && native == null) "pcm" else if (it == "dop" && !offersDop(device)) "pcm" else it }
+    val check = player.listening?.takeIf { it.uid == device.uid }
+    Text(s.t("dev.dsdMode"), style = Type.bodyLarge, color = c.on, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
+    SegmentedRow(
+        listOf(
+            Segment("pcm", s.t("dev.dsdPcm")),
+            Segment("dop", "DoP", enabled = offersDop(device)),
+            Segment("native", s.t("dev.dsdNative"), enabled = native != null),
+        ),
+        selected = if (check != null) "native" else mode,
+        onSelect = { m ->
+            when {
+                check != null -> {}
+                m == "native" && native?.confirmed == false -> player.startListeningCheck()
+                else -> player.setDsdMode(m)
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        shrink = true,
+    )
+    val label = s.deviceLabel(device.name)
+    val help = when {
+        check != null -> null
+        mode == "dop" -> s.t("dev.dopHelp", "device" to label, "max" to device.maxDop)
+        mode == "native" && native?.confirmed == true -> s.t("dev.nativeConfirmed", "device" to label, "max" to dsdUpTo(native.rates))
+        mode == "native" -> s.t("dev.nativeShouldWork", "device" to label)
+        native != null -> s.t(if (native.confirmed) "dev.nativeOfferedConfirmed" else "dev.nativeOffered", "device" to label, "max" to dsdUpTo(native.rates))
+        else -> s.t("dev.dsdPcmHelp")
+    }
+    if (help != null) Text(help, style = Type.small, color = c.mist, modifier = Modifier.padding(top = 6.dp))
+    if (check != null) ListeningCheckCard(player, check)
+}
+
+/** "DSD256": the highest DSD rate (Hz) by its usual name (multiples of 44.1 kHz; a 48 kHz family
+ *  rate counts by its own multiple). */
+private fun dsdUpTo(rates: List<Int>): String? = rates.maxOrNull()?.let { hz ->
+    val base = if (hz % 44_100 == 0) 44_100 else 48_000
+    "DSD${hz / base}"
+}
+
+/** The listening check while it runs: first the volume (nothing plays natively before the
+ *  listener starts it), then the answers, once native DSD has played for a few seconds. */
+@Composable
+private fun ListeningCheckCard(player: PlayerState, check: PlayerState.ListeningCheck) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    val playing = check.started && player.now?.signal?.native != null && player.selected == check.uid && !player.status.paused
+    // Seconds of native music heard, counted only while the place moves on: a paused start, a
+    // stream still buffering (idle on the wire) or a finished track answers nothing.
+    var heard by remember(check) { mutableIntStateOf(0) }
+    LaunchedEffect(check, playing) {
+        var at = player.status.position
+        while (playing) {
+            delay(1000)
+            val now = player.status.position
+            if (now > at + 0.5 && player.status.active) heard++
+            at = now
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(16.dp)).background(c.control).padding(14.dp)) {
+        Text(s.t("listen.title"), style = Type.bodyLarge, color = c.on)
+        Text(
+            // (Always: the cap is set on the stream as it starts, which the app doesn't see.)
+            s.t("listen.turnDown"),
+            style = Type.small, color = c.mist, modifier = Modifier.padding(top = 4.dp),
+        )
+        if (check.started) {
+            Text(
+                s.t(if (playing && heard >= LISTEN_SECONDS) "listen.question" else "listen.playDsd"),
+                style = Type.body, color = c.on, modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!check.started) PillButton(s.t("listen.start"), primary = true, onClick = player::beginListening)
+            if (playing && heard >= LISTEN_SECONDS) {
+                PillButton(s.t("listen.clean"), primary = true) { player.answerListeningCheck("clean") }
+                PillButton(s.t("listen.noise"), primary = false) { player.answerListeningCheck("noise") }
+                PillButton(s.t("listen.oneSide"), primary = false) { player.answerListeningCheck("oneSide") }
+                PillButton(s.t("listen.silent"), primary = false) { player.answerListeningCheck("silent") }
+            }
+            PillButton(s.t("listen.cancel"), primary = false, onClick = player::cancelListeningCheck)
+        }
+    }
+}
+
+/** How long native DSD plays before the listening check takes an answer. */
+private const val LISTEN_SECONDS = 3
+
+/** "Copy DAC report": what our driver knows of the DAC and how it plays it, as plain text for the
+ *  clipboard (nothing is sent anywhere). Before our driver has opened the DAC there is none yet. */
+@Composable
+private fun DacReportRow(player: PlayerState, device: Device) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var said by remember(device.uid) { mutableStateOf<String?>(null) }
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        PillButton(s.t("dev.copyReport"), primary = false) {
+            scope.launch {
+                val mode = when (player.dsdModeOf(device.key)) {
+                    "native" -> "Native"
+                    "dop" -> "DoP"
+                    else -> "PCM"
+                }
+                val report = runCatching { player.dacReport(device.uid, mode) }.getOrNull()
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                said = when {
+                    report == null -> s.t("dev.reportNone")
+                    clipboard == null -> s.t("dev.reportNoClipboard")
+                    else -> {
+                        clipboard.setPrimaryClip(ClipData.newPlainText(s.t("dev.copyReport"), report))
+                        s.t("dev.reportCopied")
+                    }
+                }
+            }
+        }
+        said?.let { Text(it, style = Type.small, color = c.mist, modifier = Modifier.padding(start = 12.dp).weight(1f)) }
     }
 }
 
@@ -236,7 +372,8 @@ private fun OutputVolumeRow(player: PlayerState, device: Device) {
         val note = when (v.kind) {
             "software" -> s.t("dev.volumeSoftware")
             "fixed" -> if (player.now?.signal?.dsdOut != null) s.t("dev.volumeFixedEncoded", "option" to s.t("enh.dsd"), "panel" to s.t("enh.button"))
-            else s.t("dev.volumeFixed", "option" to s.t("dev.dop"))
+            // Android has no DoP switch: the "DSD to the DAC" choice below, where PCM gives a volume.
+            else s.t("dev.volumeFixedMode", "pcm" to s.t("dev.dsdPcm"), "section" to s.t("dev.dsdMode"))
             else -> null
         }
         if (note != null) Text(note, style = Type.small, color = c.mist)

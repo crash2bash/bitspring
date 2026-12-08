@@ -289,7 +289,8 @@ pub mod uac2 {
 
     /// wLength of a RANGE answer with `subranges` subranges of `layout_bytes`-byte values
     /// (§5.2.3: wNumSubRanges, then MIN, MAX, RES per subrange). Ask with
-    /// `range_len(0, _)` = 2 first to learn the count, as Linux does.
+    /// `range_len(0, _)` = 2 first to learn the count: some devices answer only a request
+    /// of the exact length.
     pub fn range_len(subranges: u16, layout_bytes: u16) -> u16 {
         2u16.saturating_add(subranges.saturating_mul(3).saturating_mul(layout_bytes))
     }

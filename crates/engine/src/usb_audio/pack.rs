@@ -5,6 +5,8 @@
 //! The engine's renderer already writes these layouts ([`OutFormat`]), so a packet is
 //! filled by rendering straight into it; this module picks the layout.
 
+use super::dsd::profile::raw_alts;
+use super::dsd::{DsdProfile, DsdRate};
 use super::{FormatKind, Pacer, StreamAlt, SyncType, UsbAudioError, UsbSpeed};
 use crate::output::OutFormat;
 
@@ -106,6 +108,22 @@ pub fn choose_alt(alts: &[StreamAlt], speed: UsbSpeed, want: Want) -> Result<&St
             (a.bit_resolution, std::cmp::Reverse(a.subslot_bytes), std::cmp::Reverse((a.interface, a.alt_setting)))
         })
         .ok_or(UsbAudioError::NoAlt { rate: want.rate, dop: want.dop })
+}
+
+/// The raw (RAW_DATA) alt to play native DSD at `dsd` on, for the DAC's resolved `profile`.
+///
+/// It is the alt the profile was resolved for or nothing: a DAC with two raw alts may want
+/// DSD on one only, so falling back to the other for a rate the first can't carry would play
+/// in a layout nobody vouched for. (By interface and number: alt numbers are per interface.)
+/// The alt's packets must carry the wire rate (DSD / bits of a subslot); a UAC 2.0 clock's
+/// rates are the caller's to check, as for PCM.
+pub fn choose_raw_alt<'a>(alts: &'a [StreamAlt], speed: UsbSpeed, dsd: DsdRate, profile: &DsdProfile) -> Result<&'a StreamAlt, UsbAudioError> {
+    let rate = profile.layout.frame_rate(dsd);
+    raw_alts(alts, profile.layout)
+        .find(|a| (a.interface, a.alt_setting) == (profile.interface, profile.alt_setting))
+        .filter(|a| a.rates.allows(rate))
+        .filter(|a| Pacer::for_alt(a, rate, speed).is_ok())
+        .ok_or(UsbAudioError::NoNativeAlt { dsd: dsd.hz() })
 }
 
 #[cfg(test)]
@@ -289,5 +307,35 @@ mod tests {
             choose_alt(&dev.functions[0].streams, UsbSpeed::High, want),
             Err(UsbAudioError::MultichannelOnly { channels: 8 })
         );
+    }
+
+    /// The Q7's raw alt (3, 4-byte subslots, 776-byte packets at high speed) carries DSD64 to
+    /// DSD512 in both families as U32; DSD1024 needs 1411 bytes a microframe and doesn't fit.
+    /// The profile's alt is the answer or nothing.
+    #[test]
+    fn raw_alt_per_rate() {
+        use super::super::dsd::{DsdLayout, resolve};
+        let alts = parse(&fixtures::q7_real()).unwrap().functions[0].streams.clone();
+        let q7 = resolve(0x2972, 0x0047, 0x0104, &alts, None, None).profile.unwrap();
+        let pick = |speed, dsd, p: &DsdProfile| choose_raw_alt(&alts, speed, dsd, p).map(|a| (a.interface, a.alt_setting));
+        let no = |dsd: DsdRate| Err(UsbAudioError::NoNativeAlt { dsd: dsd.hz() });
+        for dsd in [DsdRate::DSD64, DsdRate::DSD128, DsdRate::DSD256, DsdRate::DSD512, DsdRate::DSD512_48K] {
+            assert_eq!(pick(UsbSpeed::High, dsd, &q7), Ok((1, 3)), "{dsd}");
+            assert_eq!(pick(UsbSpeed::High, dsd, &DsdProfile { layout: DsdLayout::U32_LE, ..q7 }), Ok((1, 3)), "{dsd}");
+        }
+        assert_eq!(pick(UsbSpeed::High, DsdRate::DSD1024, &q7), no(DsdRate::DSD1024));
+        // No 2-byte raw alt; alt 4 is PCM; the same number on another interface isn't it.
+        assert_eq!(pick(UsbSpeed::High, DsdRate::DSD64, &DsdProfile { layout: DsdLayout::U16_BE, ..q7 }), no(DsdRate::DSD64));
+        assert_eq!(pick(UsbSpeed::High, DsdRate::DSD64, &DsdProfile { alt_setting: 4, ..q7 }), no(DsdRate::DSD64));
+        assert_eq!(pick(UsbSpeed::High, DsdRate::DSD64, &DsdProfile { interface: 2, ..q7 }), no(DsdRate::DSD64));
+        // At full speed one packet a millisecond: DSD64 (352.8 B) fits 776 bytes, DSD128 doesn't.
+        assert_eq!(pick(UsbSpeed::Full, DsdRate::DSD64, &q7), Ok((1, 3)));
+        assert!(pick(UsbSpeed::Full, DsdRate::DSD128, &q7).is_err());
+        assert_eq!(UsbAudioError::NoNativeAlt { dsd: DsdRate::DSD1024.hz() }.to_string(), "no native DSD stream at DSD1024");
+
+        // A raw alt that needs implicit feedback is never one.
+        let mut implicit = alts.clone();
+        implicit.iter_mut().for_each(|a| a.feedback = None);
+        assert!(choose_raw_alt(&implicit, UsbSpeed::High, DsdRate::DSD64, &q7).is_err());
     }
 }

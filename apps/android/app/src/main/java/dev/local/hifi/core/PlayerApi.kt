@@ -48,6 +48,35 @@ class PlayerApi(private val backend: Backend) {
 
     /** The output's own volume (0…100), when it has one (a USB DAC our driver plays on). */
     suspend fun outputVolume(uid: String): OutputVolume? = call("output_volume") { put("uid", uid) }
+
+    /** The DAC report of a USB DAC our driver opened, as plain text ([mode]: the DSD mode chosen
+     *  for it, "PCM" | "DoP" | "Native"); null: our driver hasn't opened it. */
+    suspend fun dacReport(deviceUid: String, mode: String): String? = call("dac_report") {
+        put("deviceUid", deviceUid)
+        put("mode", mode)
+    }
+
+    /** While the listening check [token] runs on [deviceUid]: its own volume starts no higher
+     *  than [cap] (%) on every stream, and isn't set higher; null ends it (that check's only). */
+    suspend fun setListeningCap(deviceUid: String, cap: Int?, token: Long): Boolean = call("set_listening_cap") {
+        put("deviceUid", deviceUid)
+        put("cap", cap)
+        put("token", token)
+    }
+
+    /** The DSD mode of output [deviceUid] changed while what plays needn't start again. */
+    suspend fun setDsdWire(deviceUid: String, dop: Boolean, native: Boolean): Unit = run("set_dsd_wire") {
+        put("deviceUid", deviceUid)
+        put("dop", dop)
+        put("native", native)
+    }
+
+    /** The listening check's answer on DAC [deviceUid]: "clean" | "noise" | "oneSide" | "silent".
+     *  False: it has no native stream to answer for. */
+    suspend fun setNativeHeard(deviceUid: String, answer: String): Boolean = call("set_native_heard") {
+        put("deviceUid", deviceUid)
+        put("answer", answer)
+    }
     suspend fun setOutputVolume(uid: String, volume: Int): Unit = run("set_output_volume") {
         put("uid", uid)
         put("volume", volume)
@@ -75,12 +104,14 @@ class PlayerApi(private val backend: Backend) {
         dop: Boolean = false,
         index: Int? = null,
         paused: Boolean = false,
+        native: Boolean = false,
     ): NowPlaying = call("play_file") {
         put("path", path)
         put("deviceUid", deviceUid)
         put("exclusive", exclusive)
         put("startAt", startAt)
         put("dop", dop)
+        put("native", native)
         put("index", index)
         put("paused", paused)
     }

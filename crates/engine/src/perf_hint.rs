@@ -210,6 +210,41 @@ mod sys {
     }
 }
 
+/// A session that holds the USB output's streaming thread (see usb_audio/stream.rs) for as
+/// long as it lives, so the scheduler ranks that thread with the render thread's.
+///
+/// Measured on a Snapdragon 7s Gen 3 (Qualcomm's WALT scheduler): the threads of a hint
+/// session went ahead of the streaming thread whatever the nice values (−16 against its −19).
+/// Waking for its next block, the render helper took the CPU from the streaming thread mid-refill
+/// and kept it 8–15 ms, 190 times a minute while encoding PCM to DSD128, which ran the
+/// transfer queue dry. With the streaming thread in a session of its own: one such gap in four
+/// minutes. Nothing is reported to it: the session is there for the ranking, not to ask for
+/// a faster CPU (the thread's work is a fraction of a millisecond every 2 ms).
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+pub(crate) struct StreamingHint(#[allow(dead_code)] sys::Session);
+
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+impl StreamingHint {
+    /// For the calling thread; None where the system has no sessions (the reason is logged
+    /// once, on Android).
+    pub(crate) fn for_this_thread() -> Option<Self> {
+        static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        match sys::start(STREAMING_TARGET, None) {
+            Ok((session, _)) => Some(Self(session)),
+            Err(why) => {
+                if cfg!(target_os = "android") && !TOLD.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    log::info!("performance hint session for the USB streaming thread: not available ({why})");
+                }
+                None
+            }
+        }
+    }
+}
+
+/// The streaming thread's cycle: one 2 ms transfer.
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+const STREAMING_TARGET: Duration = Duration::from_millis(2);
+
 #[cfg(not(target_os = "android"))]
 mod sys {
     use std::time::Duration;

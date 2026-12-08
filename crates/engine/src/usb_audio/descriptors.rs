@@ -77,6 +77,9 @@ pub enum UacVersion {
 pub struct UsbAudioDevice {
     pub vendor_id: u16,
     pub product_id: u16,
+    /// bcdDevice: the device's release number, which firmware updates usually change (some
+    /// DACs change how they carry native DSD with it).
+    pub bcd_device: u16,
     /// Audio functions that can play, in descriptor order (usually exactly one).
     pub functions: Vec<AudioFunction>,
 }
@@ -566,7 +569,7 @@ impl RawAlt {
         let data = *self.endpoints.iter().find(|e| e.is_iso() && !e.is_in() && !e.is_feedback())?;
         let terminal_link = self.terminal_link?;
         // UAC 1.0 names the feedback endpoint in bSynchAddress (direction bit sometimes
-        // missing, as Linux also allows for); UAC 2.0 marks it by usage type.
+        // missing on some devices); UAC 2.0 marks it by usage type.
         let synch = data.synch_address | 0x80;
         let feedback = self
             .endpoints
@@ -856,9 +859,10 @@ impl Parser {
 /// Read a device's playback capabilities from its raw descriptors.
 pub fn parse(raw: &[u8]) -> Result<UsbAudioDevice, UsbAudioError> {
     let mut descriptors = walk(raw);
-    // Device descriptor (USB 2.0 §9.6.1): idVendor at 8, idProduct at 10.
+    // Device descriptor (USB 2.0 §9.6.1): idVendor at 8, idProduct at 10, bcdDevice at 12.
     let device = descriptors.next().filter(|d| d.len() >= 18 && d[1] == DT_DEVICE).ok_or(UsbAudioError::NotADevice)?;
     let (vendor_id, product_id) = (u16_at(device, 8).unwrap_or(0), u16_at(device, 10).unwrap_or(0));
+    let bcd_device = u16_at(device, 12).unwrap_or(0);
 
     let mut parser = Parser {
         configuration: 0,
@@ -898,7 +902,7 @@ pub fn parse(raw: &[u8]) -> Result<UsbAudioDevice, UsbAudioError> {
             UsbAudioError::NotAudio
         });
     }
-    Ok(UsbAudioDevice { vendor_id, product_id, functions })
+    Ok(UsbAudioDevice { vendor_id, product_id, bcd_device, functions })
 }
 
 #[cfg(test)]
