@@ -64,7 +64,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use hifi_engine::output::{self, PlayOptions, SignalPath};
-use hifi_engine::player::{self as outputs, Output, Player};
+use hifi_engine::player::{self as outputs, NativeAnswer, NativeTrust, Output, Player};
 use hifi_engine::dsp::crossfeed::CrossfeedLevel;
 use hifi_engine::dsp::fir::ImpulseResponse;
 use hifi_engine::dsp::lossy::LossySettings;
@@ -86,12 +86,50 @@ struct Current {
     /// The settings key of that device (see `device_key`): whose processing plays.
     key: String,
     exclusive: bool,
-    /// The user wants DSD sent as DoP on this device.
-    dop: bool,
-    /// Why a DSD file plays as PCM although DoP was asked for.
+    /// How the user wants DSD carried to this device.
+    wire: DsdWire,
+    /// Why a DSD file plays as PCM although DoP (or native DSD) was asked for.
     dsd_note: Option<DsdNote>,
     /// Why PCM plays although DSD output was asked for (kept for a track that joins on).
     dsd_out_note: Option<DsdOutNote>,
+}
+
+/// How the listener wants DSD carried to a device: its DSD mode. DoP and Native are
+/// exclusive; Native is only offered for a USB DAC on our own driver (Android), and a rate it
+/// doesn't carry natively plays as PCM, never as DoP.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum DsdWire {
+    #[default]
+    Pcm,
+    Dop,
+    Native,
+}
+
+impl DsdWire {
+    /// From the UI's switches (Native wins if both came set).
+    fn of(dop: bool, native: bool) -> Self {
+        if native {
+            Self::Native
+        } else if dop {
+            Self::Dop
+        } else {
+            Self::Pcm
+        }
+    }
+
+    /// DSD goes out as DSD (DoP or native) where the device carries it.
+    fn dsd(self) -> bool {
+        self != Self::Pcm
+    }
+
+    /// The device carries DSD at `rate` (1-bit Hz) the way this asks for.
+    fn carries(self, device: &Output, rate: u32) -> bool {
+        match self {
+            Self::Pcm => false,
+            Self::Dop => device.supports_dop(rate),
+            Self::Native => device.carries_native(rate),
+        }
+    }
 }
 
 /// Why a DSD file plays as PCM although DoP was asked for. Sent as a code: the UI words it
@@ -111,6 +149,12 @@ enum DsdNote {
     Rate { device: String, khz: f64, dsd: String },
     /// The file has more channels (`channels`) than the device: DoP can't fold them down.
     Channels { channels: usize },
+    /// Native DSD was asked for, and the DAC doesn't carry this DSD rate (`dsd`) natively.
+    NativeRate { device: String, dsd: String },
+    /// The DAC was opened for native DSD at `dsd` and didn't start. `remembered`: it set
+    /// another rate, so this rate plays as PCM on this model from now on; otherwise it may
+    /// work next time (a clock that didn't settle).
+    NativeRefused { device: String, dsd: String, remembered: bool },
 }
 
 /// The queue stopped at a track it couldn't play: which one, and the engine's reason.
@@ -285,6 +329,8 @@ struct DeviceDto {
     bit_perfect_capable: bool,
     /// Highest DSD rate (64, 128, 256, 512) the device's clock and formats could carry as DoP.
     max_dop: Option<u32>,
+    /// Native DSD through our own USB driver (Android): how sure we are, and the highest rate.
+    native_dsd: Option<NativeDsdDto>,
     /// A network player (UPnP/DLNA): no exclusive mode or DoP to set, maybe a volume.
     network: bool,
     /// A network player's maker and model ("WiiM Pro"), to tell it apart.
@@ -309,6 +355,7 @@ impl From<&Output> for DeviceDto {
             max_dop: (transport.can_be_bit_perfect() && !d.is_network())
                 .then(|| [8u32, 4, 2, 1].into_iter().find(|m| d.supports_dop(dsd::DSD64 * m)).map(|m| 64 * m))
                 .flatten(),
+            native_dsd: d.native_dsd().map(|(trust, rates)| NativeDsdDto { confirmed: trust == NativeTrust::Confirmed, rates }),
             network: d.is_network(),
             model: match d {
                 Output::Network(t) => Some(t.model()).filter(|m| !m.is_empty()),
@@ -388,7 +435,32 @@ struct SignalDto {
     /// Why DSD output was asked for and doesn't run (None when it runs, and for a DSD file
     /// sent as DoP, which ignores it).
     dsd_out_note: Option<DsdOutNote>,
+    /// The DSD goes out natively (not as DoP), as this.
+    native: Option<NativeWireDto>,
     bit_perfect: bool,
+}
+
+/// What native DSD a device offers. Only DACs it is offered on have one: "should work" when not
+/// `confirmed`.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct NativeDsdDto {
+    /// Our own test or the listener's check confirmed it on this DAC: bit-perfect.
+    confirmed: bool,
+    /// The DSD rates it carries natively, in Hz (1-bit samples per second).
+    rates: Vec<u32>,
+}
+
+/// A DSD wire sent natively: the physical stream.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct NativeWireDto {
+    /// "DSD_U32_BE"
+    layout: String,
+    /// The wire's frame rate, Hz, and the bits of each frame's word.
+    frame_rate: u32,
+    bits: u32,
+    confirmed: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -437,6 +509,12 @@ impl From<&SignalPath> for SignalDto {
             dsd_out,
             dsd_out_order,
             dsd_out_note: None,
+            native: p.native.map(|n| NativeWireDto {
+                layout: n.layout.name(),
+                frame_rate: n.layout.frame_rate(n.dsd),
+                bits: 8 * n.layout.subslot_bytes() as u32,
+                confirmed: n.confirmed,
+            }),
             bit_perfect: p.bit_perfect,
         }
     }
@@ -549,6 +627,53 @@ fn find_device(uid: &str) -> CmdResult<Output> {
     outputs::find(uid).map_err(err)?.ok_or(UserError::DeviceNotFound)
 }
 
+/// The DAC report of a USB DAC our own driver opened (Android), for the listener to copy and
+/// send us: None where there is none. `mode`: the DSD mode chosen for it ("PCM", "DoP",
+/// "Native").
+#[tauri::command]
+fn dac_report(app: tauri::AppHandle, device_uid: String, mode: Option<String>) -> CmdResult<Option<String>> {
+    let device = find_device(&device_uid)?;
+    let version = format!("{} {}", app.package_info().name, app.package_info().version);
+    Ok(device.dac_report(&version, mode.as_deref()))
+}
+
+/// The DSD mode the UI chose for output `device_uid` changed while what plays didn't need to
+/// start again (a PCM track): the queue's next DSD track goes out the new way. Nothing restarts.
+#[tauri::command]
+fn set_dsd_wire(state: State<'_, AppState>, device_uid: String, dop: bool, native: bool) {
+    let _one = state.play_lock.lock().unwrap();
+    if let Some(cur) = state.current.lock().unwrap().as_mut().filter(|c| c.device_uid == device_uid) {
+        cur.wire = DsdWire::of(dop, native);
+        // What was lined up was opened for the old way (a DSD file decoded to PCM, say).
+        state.lined_up.lock().unwrap().clear();
+    }
+}
+
+/// While the listening check `token` runs on `device_uid` (`cap`: percent), a stream on that
+/// DAC starts with its own volume no higher than that; None ends it (that check's only).
+#[tauri::command]
+fn set_listening_cap(device_uid: String, cap: Option<u32>, token: u64) -> CmdResult<bool> {
+    // Lifting it needs no device: the DAC may be unplugged already.
+    if cap.is_none() {
+        return Ok(Output::lift_listening_cap(&device_uid, token));
+    }
+    Ok(find_device(&device_uid)?.set_listening_cap(cap, token))
+}
+
+/// The listener's answer to the one-time listening check of native DSD on a DAC: "clean",
+/// "noise", "oneSide" or "silent". False when the device has no native stream to answer for.
+#[tauri::command]
+fn set_native_heard(device_uid: String, answer: String) -> CmdResult<bool> {
+    let answer = match answer.as_str() {
+        "clean" => NativeAnswer::Clean,
+        "noise" => NativeAnswer::Noise,
+        "oneSide" => NativeAnswer::OneSide,
+        "silent" => NativeAnswer::Silent,
+        _ => return Ok(false),
+    };
+    Ok(find_device(&device_uid)?.set_native_heard(answer))
+}
+
 /// Stop whatever plays and start `track` on `device`. The old player is dropped *first*, so
 /// its hog mode is released and the device restored before we claim it again.
 ///
@@ -571,7 +696,7 @@ fn start(state: &AppState, device: &Output, track: Arc<Track>, opts: PlayOptions
         (Err(_e), Some(asked)) if !track.is_dop() => {
             #[cfg(target_os = "android")]
             log::warn!("DSD output didn't start ({_e:?}): PCM instead");
-            refused = Some(DsdOutNote::refused(device.name(), asked));
+            refused = Some(DsdOutNote::refused(device.name(), asked, opts.native_dsd));
             // The track's gain stays as it was set for the encoder (`set_level`): levelling
             // gives the same gain either way, and the peak headroom it adds (a dB or so, at
             // most what keeps the true peaks at full scale) applies only if this playback
@@ -588,11 +713,51 @@ fn start(state: &AppState, device: &Output, track: Arc<Track>, opts: PlayOptions
     Ok(signal)
 }
 
+/// [`start`], and for a DSD file the DAC turned down as native DSD, once more as PCM (never as
+/// DoP: in Native a rate native can't carry plays as PCM), with no DSD output either: the note
+/// says it plays as PCM. Returns what plays and the DSD note for it (`dsd_note` if it started
+/// as asked).
+fn start_or_pcm(
+    state: &AppState,
+    device: &Output,
+    file: &std::path::Path,
+    track: Arc<Track>,
+    opts: PlayOptions,
+    dsd_out_note: Option<DsdOutNote>,
+    dsd_note: Option<DsdNote>,
+) -> CmdResult<(Arc<Track>, SignalDto, Option<DsdNote>)> {
+    match start(state, device, track.clone(), opts.clone(), dsd_out_note) {
+        Err(UserError::NativeRefused { device: name, dsd, remembered }) if track.is_dop() => {
+            #[cfg(target_os = "android")]
+            log::warn!("{name} turned native {dsd} down: PCM instead");
+            let dsp = DspSettings { dsd_out: None, ..opts.dsp.clone() };
+            let pcm = open_for_at(file, DsdMode::Pcm, opts.start_at)?;
+            // (Its gain for the PCM decode, under the settings it plays with.)
+            set_level(&dsp, file, &pcm);
+            let signal = start(state, device, pcm.clone(), PlayOptions { dsp, ..opts }, None)?;
+            Ok((pcm, signal, Some(DsdNote::NativeRefused { device: name, dsd, remembered })))
+        }
+        // PCM encoded to native DSD that the DAC can't take now: the PCM plays as it is, and
+        // the note says why the encoder didn't run.
+        Err(UserError::NativeRefused { device: name, dsd, .. }) if opts.dsp.dsd_out.is_some() => {
+            #[cfg(target_os = "android")]
+            log::warn!("{name} turned native {dsd} down: PCM without the DSD encoder");
+            let dsp = DspSettings { dsd_out: None, ..opts.dsp.clone() };
+            let note = DsdOutNote::NativeRefused { device: name, dsd };
+            let signal = start(state, device, track.clone(), PlayOptions { dsp, ..opts }, Some(note))?;
+            Ok((track, signal, dsd_note))
+        }
+        r => Ok((track, r?, dsd_note)),
+    }
+}
+
 /// How to carry a DSD file to this device. DoP only when the user switched it on for the
 /// device, the device can take it, we have exclusive access, and no EQ/crossfeed has to run
-/// (those need PCM). Returns the mode and, for a PCM fallback, the reason.
-fn dsd_mode(path: &std::path::Path, device: &Output, exclusive: bool, dop: bool, dsp: &DspSettings) -> (DsdMode, Option<DsdNote>) {
-    if !dop || !dsd::is_dsd_path(path) {
+/// (those need PCM). Native the same, through our own USB driver; the engine reads a DSD
+/// track the same way for both (`DsdMode::Dop`), and `PlayOptions::native_dsd` sends it
+/// natively. Returns the mode and, for a PCM fallback, the reason.
+fn dsd_mode(path: &std::path::Path, device: &Output, exclusive: bool, wire: DsdWire, dsp: &DspSettings) -> (DsdMode, Option<DsdNote>) {
+    if !wire.dsd() || !dsd::is_dsd_path(path) {
         return (DsdMode::Pcm, None);
     }
     let (rate, channels) = match dsd::probe(path) {
@@ -607,9 +772,12 @@ fn dsd_mode(path: &std::path::Path, device: &Output, exclusive: bool, dop: bool,
         Some(DsdNote::Dsp)
     } else if dsp.level.mode != LevelMode::Off {
         Some(DsdNote::Level)
-    } else if channels > 2 && channels > device.output_channels() as usize {
+    } else if channels > 2 && (wire == DsdWire::Native || channels > device.output_channels() as usize) {
+        // (A native stream is two channels: the DAC's raw-data alt carries no more.)
         Some(DsdNote::Channels { channels })
-    } else if !device.supports_dop(rate) {
+    } else if wire == DsdWire::Native && !device.carries_native(rate) {
+        Some(DsdNote::NativeRate { device: device.name().trim().to_string(), dsd: dsd::dsd_name(rate) })
+    } else if !wire.carries(device, rate) {
         Some(DsdNote::Rate {
             device: device.name().trim().to_string(),
             khz: rate as f64 / 16_000.0,
@@ -847,8 +1015,8 @@ fn wanted_dsp(state: &AppState, device: &Output) -> DspSettings {
     dsp
 }
 
-/// The processing for one playback on `device`, `exclusive` as asked and `dop` the device's
-/// DoP switch, and why the DSD output asked for doesn't run, if it doesn't.
+/// The processing for one playback on `device`, `exclusive` as asked and `wire` the device's
+/// DSD mode, and why the DSD output asked for doesn't run, if it doesn't.
 ///
 /// Invariant: every `DspSettings` that reaches the engine (`PlayOptions`) or `set_level` for
 /// a playback comes from here, so its `dsd_out` is what can run on that device for that
@@ -858,9 +1026,9 @@ fn wanted_dsp(state: &AppState, device: &Output) -> DspSettings {
 /// processes for another reason; and the signal path couldn't say why nothing was encoded.
 /// (The engine itself falls back to PCM silently.) A DSD file sent as DoP ignores `dsd_out`
 /// in the engine and gets no note (`start` drops it).
-fn dsp_for(state: &AppState, device: &Output, exclusive: bool, dop: bool) -> (DspSettings, Option<DsdOutNote>) {
+fn dsp_for(state: &AppState, device: &Output, exclusive: bool, wire: DsdWire) -> (DspSettings, Option<DsdOutNote>) {
     let mut dsp = wanted_dsp(state, device);
-    let (out, note) = dsd_out::resolve(dsp.dsd_out, device, exclusive, dop);
+    let (out, note) = dsd_out::resolve(dsp.dsd_out, device, exclusive, wire.dsd(), wire == DsdWire::Native, &|hz| wire.carries(device, hz));
     dsp.dsd_out = out;
     (dsp, note)
 }
@@ -903,12 +1071,25 @@ fn begin(
     exclusive: bool,
     start_at: f64,
     start_paused: bool,
-    dop: bool,
+    wire: DsdWire,
     dsd_note: Option<DsdNote>,
 ) -> CmdResult<NowPlayingDto> {
-    let (dsp, dsd_out_note) = dsp_for(state, device, exclusive, dop);
-    let opts = PlayOptions { exclusive, dsp, start_at, start_paused, fades: !state.fades_off.load(Ordering::Relaxed) };
-    let mut signal = start(state, device, track.clone(), opts, dsd_out_note)?;
+    let (mut dsp, mut dsd_out_note) = dsp_for(state, device, exclusive, wire);
+    // A DSD file the DAC doesn't carry natively plays as PCM, as its note says: not encoded
+    // back to DSD either.
+    if matches!(dsd_note, Some(DsdNote::NativeRate { .. })) {
+        dsp.dsd_out = None;
+        dsd_out_note = None;
+    }
+    let opts = PlayOptions {
+        exclusive,
+        dsp,
+        start_at,
+        start_paused,
+        fades: !state.fades_off.load(Ordering::Relaxed),
+        native_dsd: wire == DsdWire::Native,
+    };
+    let (track, mut signal, dsd_note) = start_or_pcm(state, device, &file, track, opts, dsd_out_note, dsd_note)?;
     signal.dsd_note = dsd_note.clone();
     let current = Current {
         track,
@@ -916,7 +1097,7 @@ fn begin(
         device_uid: device.uid().to_string(),
         key: device_key::of(device),
         exclusive,
-        dop,
+        wire,
         dsd_note,
         dsd_out_note: signal.dsd_out_note.clone(),
     };
@@ -1014,15 +1195,16 @@ async fn play_file(
     index: Option<usize>,
     paused: Option<bool>,
     generation: Option<u64>,
+    native: Option<bool>,
 ) -> CmdResult<NowPlayingDto> {
     if let Some(g) = generation {
         state.play_gens.arrived(g);
     }
     let device = find_device(&device_uid)?;
     let file = PathBuf::from(&path);
-    let dop = dop.unwrap_or(false);
-    let (dsp, _) = dsp_for(&state, &device, exclusive, dop);
-    let (mode, dsd_note) = dsd_mode(&file, &device, exclusive, dop, &dsp);
+    let wire = DsdWire::of(dop.unwrap_or(false), native.unwrap_or(false));
+    let (dsp, _) = dsp_for(&state, &device, exclusive, wire);
+    let (mode, dsd_note) = dsd_mode(&file, &device, exclusive, wire, &dsp);
     // Only the headers are parsed here; the decoder keeps filling RAM in the background
     // while playback starts. Still off the UI/IPC threads: opening may touch a slow disk.
     let track = {
@@ -1042,7 +1224,7 @@ async fn play_file(
     if generation.is_some_and(|g| !state.play_gens.may_begin(g)) {
         return Err(UserError::PlaySuperseded);
     }
-    let now = begin(&state, &device, file, track, exclusive, start_at.unwrap_or(0.0), paused.unwrap_or(false), dop, dsd_note)?;
+    let now = begin(&state, &device, file, track, exclusive, start_at.unwrap_or(0.0), paused.unwrap_or(false), wire, dsd_note)?;
     if let Some(i) = index {
         state.queue.lock().unwrap().index = Some(i);
     }
@@ -1080,8 +1262,8 @@ fn now_playing(state: State<'_, AppState>) -> Option<NowPlayingDto> {
 /// Start queue entry `i` on the output the current track plays on. On failure the queue
 /// stops there, with the reason for the UI. Call with `play_lock` held.
 fn play_queue_at(state: &AppState, i: usize) {
-    let Some((device_uid, exclusive, dop)) =
-        state.current.lock().unwrap().as_ref().map(|c| (c.device_uid.clone(), c.exclusive, c.dop))
+    let Some((device_uid, exclusive, wire)) =
+        state.current.lock().unwrap().as_ref().map(|c| (c.device_uid.clone(), c.exclusive, c.wire))
     else {
         return; // channel test, or stopped
     };
@@ -1089,8 +1271,8 @@ fn play_queue_at(state: &AppState, i: usize) {
     let file = PathBuf::from(&path);
     let ahead = take_lined_up(state, i, &path);
     let result = find_device(&device_uid).and_then(|device| {
-        let (dsp, _) = dsp_for(state, &device, exclusive, dop);
-        let (mode, note) = dsd_mode(&file, &device, exclusive, dop, &dsp);
+        let (dsp, _) = dsp_for(state, &device, exclusive, wire);
+        let (mode, note) = dsd_mode(&file, &device, exclusive, wire, &dsp);
         // Opened ahead (and decoding already) — unless the settings changed how DSD goes out.
         let track = match ahead.filter(|t| t.is_dop() == (mode == DsdMode::Dop)) {
             // (Its level was set when it was lined up; again, in case more is known by now.)
@@ -1104,7 +1286,7 @@ fn play_queue_at(state: &AppState, i: usize) {
                 t
             }
         };
-        begin(state, &device, file.clone(), track, exclusive, 0.0, false, dop, note)
+        begin(state, &device, file.clone(), track, exclusive, 0.0, false, wire, note)
     });
     state.queue.lock().unwrap().index = Some(i);
     if let Err(e) = result {
@@ -1215,8 +1397,8 @@ fn follow_queue(state: &AppState) {
             let file = PathBuf::from(&want.path);
             let Ok(device) = find_device(&want.device_uid) else { return };
             // (Resolved as for the playback it joins on to: its gain is set by these.)
-            let (dsp, _) = dsp_for(state, &device, want.exclusive, want.dop);
-            let (mode, dsd_note) = dsd_mode(&file, &device, want.exclusive, want.dop, &dsp);
+            let (dsp, _) = dsp_for(state, &device, want.exclusive, want.wire);
+            let (mode, dsd_note) = dsd_mode(&file, &device, want.exclusive, want.wire, &dsp);
             let track = match open_for(&file, mode) {
                 Ok(t) => t,
                 Err(_) => {
@@ -1261,7 +1443,7 @@ struct WantNext {
     path: String,
     device_uid: String,
     exclusive: bool,
-    dop: bool,
+    wire: DsdWire,
 }
 
 fn wanted_next(state: &AppState, before: f64) -> Option<WantNext> {
@@ -1269,13 +1451,13 @@ fn wanted_next(state: &AppState, before: f64) -> Option<WantNext> {
     let _one = state.play_lock.try_lock().ok()?;
     let player = state.player.lock().unwrap();
     let p = player.as_ref()?;
-    let (device_uid, exclusive, dop) = {
+    let (device_uid, exclusive, wire) = {
         let c = state.current.lock().unwrap();
         let c = c.as_ref()?;
         if !Arc::ptr_eq(&c.track, &p.heard()) {
             return None; // took_over hasn't caught up yet
         }
-        (c.device_uid.clone(), c.exclusive, c.dop)
+        (c.device_uid.clone(), c.exclusive, c.wire)
     };
     if p.is_finished() {
         return None;
@@ -1297,7 +1479,7 @@ fn wanted_next(state: &AppState, before: f64) -> Option<WantNext> {
     if p.duration_secs() - p.position_secs() > before {
         return None;
     }
-    Some(WantNext { index, path, device_uid, exclusive, dop })
+    Some(WantNext { index, path, device_uid, exclusive, wire })
 }
 
 /// The player moved on to a lined-up track by itself: make it what plays now (title, signal
@@ -1334,7 +1516,7 @@ fn took_over(state: &AppState) {
         device_uid: cur.device_uid.clone(),
         key: cur.key.clone(),
         exclusive: cur.exclusive,
-        dop: cur.dop,
+        wire: cur.wire,
         dsd_note: e.dsd_note,
         dsd_out_note,
     };
@@ -1694,6 +1876,7 @@ async fn set_dsp(
     dsd_out: Option<u32>,
     dsd_order: Option<u32>,
     dop: Option<bool>,
+    native: Option<bool>,
 ) -> CmdResult<DspResult> {
     use tauri::Manager;
     let state = app.state::<AppState>();
@@ -1757,9 +1940,9 @@ async fn set_dsp(
         let Some(cur) = current.as_mut().filter(|c| c.key == key) else {
             return Ok(DspResult { signal: None, convolution: ir_dto });
         };
-        // The device's DoP preference may have changed while a PCM track was loaded.
-        if let Some(dop) = dop {
-            cur.dop = dop;
+        // The device's DSD mode may have changed while a PCM track was loaded.
+        if dop.is_some() || native.is_some() {
+            cur.wire = DsdWire::of(dop.unwrap_or(cur.wire == DsdWire::Dop), native.unwrap_or(cur.wire == DsdWire::Native));
         }
     }
     // The UI's own choice now: an earlier automatic step is no longer news.
@@ -1821,16 +2004,21 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
     let mut current = state.current.lock().unwrap();
     let Some(cur) = current.as_mut() else { return Ok(None) };
     let device = find_device(&cur.device_uid)?;
-    let (settings, dsd_out_note) = dsp_for(state, &device, cur.exclusive, cur.dop);
+    let (mut settings, mut dsd_out_note) = dsp_for(state, &device, cur.exclusive, cur.wire);
     // A DSD file may have to switch between DoP and PCM (the EQ and friends need PCM).
     let mut mode = DsdMode::Pcm;
     if dsd::is_dsd_path(&cur.path) {
-        let (m, note) = dsd_mode(&cur.path, &device, cur.exclusive, cur.dop, &settings);
+        let (m, note) = dsd_mode(&cur.path, &device, cur.exclusive, cur.wire, &settings);
         mode = m;
         if (mode == DsdMode::Dop) != cur.track.is_dop() {
             cur.track = open_for_at(&cur.path, mode, pos)?;
         }
         cur.dsd_note = note;
+    }
+    // (A DSD file the DAC doesn't carry natively: PCM, not encoded back to DSD; see `begin`.)
+    if matches!(cur.dsd_note, Some(DsdNote::NativeRate { .. })) {
+        settings.dsd_out = None;
+        dsd_out_note = None;
     }
     // A long file holds only part of itself in memory: far from it, open it anew there.
     let frame = (pos.max(0.0) * cur.track.sample_rate as f64) as usize;
@@ -1843,8 +2031,17 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
     for next in state.lined_up.lock().unwrap().iter() {
         set_level(&settings, std::path::Path::new(&next.path), &next.track);
     }
-    let opts = PlayOptions { exclusive: cur.exclusive, dsp: settings, start_at: pos, start_paused: paused, fades: !state.fades_off.load(Ordering::Relaxed) };
-    let mut signal = start(state, &device, cur.track.clone(), opts, dsd_out_note)?;
+    let opts = PlayOptions {
+        exclusive: cur.exclusive,
+        dsp: settings,
+        start_at: pos,
+        start_paused: paused,
+        fades: !state.fades_off.load(Ordering::Relaxed),
+        native_dsd: cur.wire == DsdWire::Native,
+    };
+    let (track, mut signal, note) = start_or_pcm(state, &device, &cur.path, cur.track.clone(), opts, dsd_out_note, cur.dsd_note.clone())?;
+    cur.track = track;
+    cur.dsd_note = note;
     signal.dsd_note = cur.dsd_note.clone();
     cur.dsd_out_note = signal.dsd_out_note.clone();
     if let Some(now) = state.now.lock().unwrap().as_mut() {
@@ -2132,6 +2329,10 @@ macro_rules! with_commands {
             update::update_progress,
             expand_paths,
             play_file,
+            dac_report,
+            set_native_heard,
+            set_dsd_wire,
+            set_listening_cap,
             set_queue,
             set_play_modes,
             now_playing,

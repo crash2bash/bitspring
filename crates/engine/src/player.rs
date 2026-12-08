@@ -81,7 +81,78 @@ impl Output {
     pub fn is_network(&self) -> bool {
         matches!(self, Self::Network(_))
     }
+
+    /// The output can carry DSD at `dsd_rate` natively: a USB DAC on our own driver, whose raw
+    /// stream carries it (Android only).
+    pub fn carries_native(&self, dsd_rate: u32) -> bool {
+        #[cfg(target_os = "android")]
+        if let Self::Device(d) = self {
+            return d.device.carries_native(dsd_rate);
+        }
+        let _ = dsd_rate;
+        false
+    }
+
+    /// What native DSD the output offers: how sure we are of it, and the DSD rates it carries,
+    /// as of when the output was listed. None where it offers none (everything but a USB DAC on
+    /// our own driver, on Android).
+    pub fn native_dsd(&self) -> Option<(NativeTrust, Vec<u32>)> {
+        #[cfg(target_os = "android")]
+        if let Self::Device(d) = self {
+            return d.native_dsd();
+        }
+        None
+    }
+
+    /// The DAC report of a USB DAC our driver opened (Android only), as text: what it is, how
+    /// our driver plays it, and its descriptors. `app`: the app's version; `mode`: the DSD mode
+    /// chosen for it.
+    pub fn dac_report(&self, app: &str, mode: Option<&str>) -> Option<String> {
+        #[cfg(target_os = "android")]
+        if let Self::Device(d) = self {
+            return crate::android_out::dac_report(&d.uid, app, mode);
+        }
+        let _ = (app, mode);
+        None
+    }
+
+    /// While the listening check `token` runs (`Some(percent)`): a stream on this DAC starts
+    /// with its own volume no higher than that, and isn't set higher. None ends it. False where
+    /// there's no DAC on our driver.
+    pub fn set_listening_cap(&self, cap: Option<u32>, token: u64) -> bool {
+        #[cfg(target_os = "android")]
+        if let Self::Device(d) = self {
+            return crate::android_out::set_listening_cap(&d.uid, cap, token);
+        }
+        let _ = (cap, token);
+        false
+    }
+
+    /// The listening check `token` on output `uid` ended: its cap lifted (not another check's),
+    /// with no lookup of the device (it may be gone). False off Android.
+    pub fn lift_listening_cap(uid: &str, token: u64) -> bool {
+        #[cfg(target_os = "android")]
+        return crate::android_out::set_listening_cap(uid, None, token);
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = (uid, token);
+            false
+        }
+    }
+
+    /// The listener's answer to the one-time listening check of native DSD (Android only).
+    /// False where the output has no native stream to answer for.
+    pub fn set_native_heard(&self, answer: NativeAnswer) -> bool {
+        #[cfg(target_os = "android")]
+        if let Self::Device(d) = self {
+            return crate::android_out::set_native_heard(&d.uid, answer);
+        }
+        let _ = answer;
+        false
+    }
 }
+
+pub use crate::usb_audio::dsd::{Answer as NativeAnswer, Trust as NativeTrust};
 
 /// The system's devices, then the network players found so far.
 pub fn outputs() -> Result<Vec<Output>> {

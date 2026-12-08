@@ -233,7 +233,9 @@ pub(crate) fn state(app: &AppHandle) -> Value {
             "output": n.device_name,
             "sourceRate": s.dsd_rate.unwrap_or(s.source_rate),
             "sourceBits": s.source_bits,
-            "outputRate": s.device_rate,
+            // (A native DSD stream runs the engine at its payload rate, which isn't the frame
+            // rate the DAC is sent: the wire's is the DAC's.)
+            "outputRate": s.native.as_ref().map_or(s.device_rate, |w| f64::from(w.frame_rate)),
             "outputBits": s.dac_bits,
             // (Not while the player's own volume scales the samples: see `StatusDto::volume_db`.)
             "bitPerfect": s.bit_perfect && status.volume_db.is_none(),

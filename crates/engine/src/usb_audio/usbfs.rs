@@ -118,6 +118,8 @@ pub const USBDEVFS_CLAIMINTERFACE: u32 = ioc(IOC_READ, 15, size_of::<u32>());
 pub const USBDEVFS_RELEASEINTERFACE: u32 = ioc(IOC_READ, 16, size_of::<u32>());
 /// `_IOWR('U', 18, struct usbdevfs_ioctl)`: a request to the interface's driver.
 pub const USBDEVFS_IOCTL: u32 = ioctl_code::<Ptr>();
+/// `_IO('U', 20)`: reset the device on the bus.
+pub const USBDEVFS_RESET: u32 = ioc(IOC_NONE, 20, 0);
 /// `_IOR('U', 21, unsigned int)`
 pub const USBDEVFS_CLEAR_HALT: u32 = ioc(IOC_READ, 21, size_of::<u32>());
 /// `_IO('U', 22)`, sent through [`USBDEVFS_IOCTL`]: unbind the kernel driver.
@@ -593,6 +595,10 @@ mod sys {
             self.ioctl(USBDEVFS_CLEAR_HALT, &mut n).map(|_| ()).map_err(|e| io_error("clearing a halt", e))
         }
 
+        fn reset_device(&self) -> Result<(), UsbAudioError> {
+            self.ioctl(USBDEVFS_RESET, std::ptr::null_mut::<c_void>()).map(|_| ()).map_err(|e| io_error("resetting the device", e))
+        }
+
         unsafe fn submit_urb(&self, urb: *mut Urb) -> Result<(), UsbAudioError> {
             self.ioctl(USBDEVFS_SUBMITURB, urb).map(|_| ()).map_err(|e| io_error("submitting a transfer", e))
         }
@@ -696,6 +702,7 @@ mod tests {
         assert_eq!(USBDEVFS_DISCARDURB, 0x550B);
         assert_eq!(USBDEVFS_CLAIMINTERFACE, 0x8004_550F);
         assert_eq!(USBDEVFS_RELEASEINTERFACE, 0x8004_5510);
+        assert_eq!(USBDEVFS_RESET, 0x5514);
         assert_eq!(USBDEVFS_CLEAR_HALT, 0x8004_5515);
         assert_eq!(USBDEVFS_DISCONNECT, 0x5516);
         assert_eq!(USBDEVFS_CONNECT, 0x5517);

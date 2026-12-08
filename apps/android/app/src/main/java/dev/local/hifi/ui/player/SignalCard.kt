@@ -146,7 +146,7 @@ private fun Numbers(readout: Readout) {
                 modifier = Modifier.alignByBaseline().padding(start = 6.dp, end = if (last) 0.dp else 18.dp),
             )
         }
-        if (readout.dsd != null) pair(readout.dsd, "DoP", true)
+        if (readout.dsd != null) pair(readout.dsd, readout.dsdUnit, true)
         else {
             pair(readout.rate ?: "– –", s.t("unit.khz"), false)
             pair(readout.bits ?: "– –", s.t("unit.bit"), true)

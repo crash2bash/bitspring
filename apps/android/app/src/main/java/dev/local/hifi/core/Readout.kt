@@ -17,7 +17,7 @@ data class Readout(
     val lamp: String,
     /** "FiiO Q7, USB" */
     val where: String?,
-    /** The big numbers: rate and bits, or a DSD name with "DoP". Null: nothing plays ("– –"). */
+    /** The big numbers: rate and bits, or a DSD name with [dsdUnit]. Null: nothing plays ("– –"). */
     val rate: String?,
     val bits: String?,
     val dsd: String?,
@@ -32,6 +32,8 @@ data class Readout(
      *  mixer (the speaker, a USB DAC without the driver, Bluetooth) only the stream handed to
      *  the system is known. */
     val atDac: Boolean = false,
+    /** What the DSD name goes with: "DoP", or the word for native. */
+    val dsdUnit: String = "DoP",
 )
 
 /** What reaches the DAC, in the two colours that mean it: what `live` and the glass halo go by. */
@@ -124,7 +126,9 @@ fun Strings.readout(
             add(t("step.level.${it.basis}${if (it.basis == "unknown") "" else limited}", "db" to db))
         }
         signal.dsdOut?.let {
-            add(t(if (signal.dsdOutOrder == 5) "step.pcmToDsd5" else "step.pcmToDsd7", "dsd" to "DSD$it", "rate" to khz(signal.deviceRate)))
+            val native = signal.native
+            if (native != null) add(t(if (signal.dsdOutOrder == 5) "step.pcmToNative5" else "step.pcmToNative7", "dsd" to "DSD$it", "rate" to khz(native.frameRate.toDouble())))
+            else add(t(if (signal.dsdOutOrder == 5) "step.pcmToDsd5" else "step.pcmToDsd7", "dsd" to "DSD$it", "rate" to khz(signal.deviceRate)))
         }
         status.volumeDb?.let { add(t("step.volume", "db" to if (it <= -120) "−∞" else num(it))) }
     }
@@ -140,7 +144,9 @@ fun Strings.readout(
     }
     val clipping = status.peakDb != null && status.peakDb > -0.1
     val dsdShown = when {
-        signal?.dop == true && signal.dsdRate != null -> dsdName(signal.dsdRate)
+        // (Native and encoding: what the encoder sends, not the file's rate.)
+        signal?.native != null && signal.dsdOut != null -> "DSD${signal.dsdOut}"
+        (signal?.dop == true || signal?.native != null) && signal.dsdRate != null -> dsdName(signal.dsdRate)
         signal?.dsdOut != null -> "DSD${signal.dsdOut}"
         else -> null
     }
@@ -154,6 +160,8 @@ fun Strings.readout(
         clipping -> Tone.Alarm to t("lamp.clipping")
         status.crossfading -> Tone.Dsp to t("lamp.crossfade")
         exact -> Tone.Ok to t("signal.bitPerfect")
+        // (Native, not confirmed for this DAC yet: the file's bits, but not called bit-perfect.)
+        signal.native != null && processing.isEmpty() -> Tone.Ok to t("signal.native")
         processing.isNotEmpty() -> Tone.Dsp to t("signal.processing")
         signal.sourceLossy && signal.exclusive -> Tone.Ok to t("lamp.unchanged")
         else -> Tone.Dsp to t("lamp.altered")
@@ -161,6 +169,11 @@ fun Strings.readout(
 
     fun steady(): String {
         if (signal == null) return t("verdict.empty")
+        signal.native?.let { n ->
+            val wire = "${khz(n.frameRate.toDouble())} ${t("unit.khz")} × ${t("source.bits", "bits" to n.bits)}"
+            if (exact || (n.confirmed && processing.isEmpty())) return t("verdict.native", "wire" to wire)
+            if (processing.isEmpty()) return t("verdict.nativeUnconfirmed", "wire" to wire)
+        }
         if (exact && signal.dop) return t("verdict.dop")
         val noDsdOut = signal.dsdOutNote?.let { t("verdict.noDsdOut", "reason" to dsdOutNoteText(it)) }
         if (exact) return sentences(t(if (signal.transport == "Network") "verdict.network" else "verdict.bitPerfect"), noDsdOut)
@@ -169,7 +182,7 @@ fun Strings.readout(
         return sentences(
             t(if (processing.isNotEmpty()) "verdict.processed" else "verdict.changed", "reasons" to reasons),
             if (clipping) t("verdict.clip") else null,
-            signal.dsdNote?.let { t("verdict.noDop", "reason" to dsdNoteText(it)) },
+            signal.dsdNote?.let { t(if (it.kind.startsWith("native")) "verdict.noNative" else "verdict.noDop", "reason" to dsdNoteText(it)) },
             noDsdOut,
         )
     }
@@ -208,8 +221,9 @@ fun Strings.readout(
 
     val rates = signal?.takeIf { !testing }?.let {
         val from = it.dsdRate?.let(::dsdName) ?: listOfNotNull(khz(it.sourceRate), it.sourceBits).joinToString("/")
-        val to = dsdShown?.let { d -> "$d DoP" } ?: "${khz(it.deviceRate)}/${it.dacBits}"
-        val same = to == from || to == "$from DoP"
+        val unit = if (it.native != null) t("unit.native") else "DoP"
+        val to = dsdShown?.let { d -> "$d $unit" } ?: "${khz(it.deviceRate)}/${it.dacBits}"
+        val same = to == from || to == "$from $unit"
         listOfNotNull(format, if (same) to else "$from → $to").joinToString(" ")
     }
 
@@ -226,6 +240,7 @@ fun Strings.readout(
         verdict = verdict,
         rates = rates,
         atDac = signal != null && signal.exclusive && signal.transport != "Bluetooth" && signal.transport != "AirPlay",
+        dsdUnit = if (signal?.native != null) t("unit.native") else "DoP",
     )
 }
 

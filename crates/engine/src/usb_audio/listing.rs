@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::rate::RateRange;
 
+use super::dsd::{Heard, LayoutOverride, Trust};
+
 /// An attached USB device with an audio interface, as UsbManager lists it (not opened).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct UsbEntry {
@@ -69,6 +71,9 @@ pub struct Known {
     pub name: Option<String>,
     /// From our driver, once it opened the DAC since it was plugged in.
     pub caps: Option<Caps>,
+    /// The native DSD stream our driver would send it (layout, alt), once it opened it; None
+    /// where it offers none.
+    pub native_profile: Option<super::dsd::DsdProfile>,
 }
 
 /// What our driver found a DAC plays.
@@ -80,11 +85,18 @@ pub struct Caps {
     /// DSD rates it carries as DoP, in Hz.
     #[serde(default)]
     pub dop: Vec<u32>,
+    /// DSD rates it carries natively (on its profile's raw alt), in Hz. Empty where native
+    /// DSD isn't offered. (Not written when empty: a file stays as older versions wrote it.)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub native: Vec<u32>,
+    /// How sure we are of native DSD on it; None where it isn't offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_trust: Option<Trust>,
 }
 
 impl Caps {
     pub fn new(rates: &[RateRange], dop: &[u32]) -> Self {
-        Self { rates: rates.iter().map(|r| (r.min, r.max)).collect(), dop: dop.to_vec() }
+        Self { rates: rates.iter().map(|r| (r.min, r.max)).collect(), dop: dop.to_vec(), native: Vec::new(), native_trust: None }
     }
 
     pub fn rate_ranges(&self) -> Vec<RateRange> {
@@ -244,6 +256,29 @@ struct Model {
     /// was given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     software_volume: Option<u32>,
+    /// What we learned of the model's native DSD.
+    #[serde(default, skip_serializing_if = "DsdMemory::is_empty")]
+    dsd: DsdMemory,
+}
+
+/// What we learned of a model's native DSD, beyond what its descriptors and our table say.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DsdMemory {
+    /// The listener's answer to the one-time check, with the layout and alt it was about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard: Option<Heard>,
+    /// Native rates (DSD Hz) the DAC refused when set: they go to PCM.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<u32>,
+    /// A layout set for the model by hand, over the table and the heuristic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_override: Option<LayoutOverride>,
+}
+
+impl DsdMemory {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// What our driver learned of each DAC model, kept in a small JSON file of the app's.
@@ -335,6 +370,33 @@ impl Memory {
         m.software_volume = Some(percent);
         self.dirty = true;
         true
+    }
+
+    /// What we learned of the model's native DSD.
+    pub fn dsd(&mut self, model_key: &str) -> DsdMemory {
+        self.load();
+        self.by_model.get(model_key).map(|m| m.dsd.clone()).unwrap_or_default()
+    }
+
+    /// Remember the listener's answer to the check for the model; written out at once.
+    pub fn set_heard(&mut self, model_key: &str, heard: Heard) {
+        self.load();
+        let m = self.by_model.entry(model_key.to_string()).or_default();
+        if m.dsd.heard != Some(heard) {
+            m.dsd.heard = Some(heard);
+            self.write();
+        }
+    }
+
+    /// Remember that the model refused native DSD at `dsd_hz`; written out at once.
+    pub fn refuse_native(&mut self, model_key: &str, dsd_hz: u32) {
+        self.load();
+        let m = self.by_model.entry(model_key.to_string()).or_default();
+        if !m.dsd.refused.contains(&dsd_hz) {
+            m.dsd.refused.push(dsd_hz);
+            m.dsd.refused.sort_unstable();
+            self.write();
+        }
     }
 
     /// Write out a volume level changed since the last write, if any.
@@ -499,7 +561,7 @@ mod tests {
         let usb = [q7(5), q7(6)];
         assert_eq!(pair(&android, &usb, &known), [None, None]);
         // The remembered name settles it.
-        let known = HashMap::from([(6, Known { name: Some("fiio q7".into()), caps: None })]);
+        let known = HashMap::from([(6, Known { name: Some("fiio q7".into()), ..Default::default() })]);
         assert_eq!(pair(&android, &usb, &known)[1], Some(0));
     }
 
@@ -526,7 +588,7 @@ mod tests {
         assert_eq!(driver_caps(&newer, None, &mut m, false), None);
         // What this plug-in's open found wins.
         let fresh = Caps::new(&[RateRange::exact(48_000.0)], &[]);
-        let k = Known { name: None, caps: Some(fresh.clone()) };
+        let k = Known { caps: Some(fresh.clone()), ..Default::default() };
         assert_eq!(driver_caps(&replugged, Some(&k), &mut m, false), Some(fresh));
         assert_eq!(caps().rate_ranges().last().map(|r| r.max), Some(768_000.0));
         let _ = std::fs::remove_dir_all(&dir);
@@ -577,6 +639,67 @@ mod tests {
         let mut third = Memory::default();
         third.set_file(file);
         assert_eq!((third.get("1209:0001"), third.volume("1209:0001")), (None, Some(50)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Pins the file as today's app writes it, before native DSD adds to it: a model with every
+    /// field written exactly so, and read back unchanged. Older and newer app versions share
+    /// this file, so a field may be added only in a way this keeps passing.
+    #[test]
+    fn todays_file_is_pinned() {
+        let dir = std::env::temp_dir().join(format!("hifi-usb-pin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("usb-dacs.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        let q7 = q7(1).model_key();
+        let mut m = Memory::default();
+        m.set_file(file.clone());
+        m.learn(&q7, caps());
+        m.set_volume(&q7, 40);
+        m.set_software_volume("1209:0001", 60);
+        m.save();
+        let today = std::fs::read_to_string(&file).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&today).unwrap();
+        assert_eq!(
+            parsed,
+            serde_json::json!({
+                "2972:0047:1.04": {"rates": [[44100.0, 44100.0], [768000.0, 768000.0]], "dop": [2822400, 5644800, 11289600], "volume": 40},
+                "1209:0001": {"rates": [], "dop": [], "software_volume": 60}
+            })
+        );
+        let mut again = Memory::default();
+        again.set_file(file.clone());
+        assert_eq!((again.get(&q7), again.volume(&q7), again.software_volume("1209:0001")), (Some(caps()), Some(40), Some(60)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What we learn of native DSD goes in the same file, read back as written, and a model
+    /// without any is written as before.
+    #[test]
+    fn native_facts_are_kept() {
+        use crate::usb_audio::dsd::{Answer, DsdLayout};
+        let dir = std::env::temp_dir().join(format!("hifi-usb-native-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("usb-dacs.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        let q7 = q7(1).model_key();
+        let heard = Heard { answer: Answer::Clean, layout: DsdLayout::U32_BE, interface: 1, alt_setting: 3 };
+        let mut m = Memory::default();
+        m.set_file(file.clone());
+        let caps = Caps { native: vec![2_822_400, 5_644_800], native_trust: Some(Trust::Confirmed), ..caps() };
+        m.learn(&q7, caps.clone());
+        m.set_heard(&q7, heard);
+        m.refuse_native(&q7, 22_579_200);
+        m.refuse_native(&q7, 11_289_600);
+        m.learn("1209:0001", super::tests::caps());
+        let mut again = Memory::default();
+        again.set_file(file.clone());
+        assert_eq!(again.get(&q7), Some(caps));
+        assert_eq!(again.dsd(&q7), DsdMemory { heard: Some(heard), refused: vec![11_289_600, 22_579_200], layout_override: None });
+        assert_eq!(again.dsd("1209:0001"), DsdMemory::default());
+        let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(written["1209:0001"], serde_json::json!({"rates": [[44100.0, 44100.0], [768000.0, 768000.0]], "dop": [2822400, 5644800, 11289600]}));
+        assert_eq!(written[q7.as_str()]["native_trust"], "Confirmed");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

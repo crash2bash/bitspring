@@ -40,12 +40,15 @@ use ndk::audio::{
 
 use crate::UserError;
 use crate::decode::Track;
-use crate::output::{self, OutBuf, OutFormat, PlayOptions, Playback, SignalPath, SoftVolume, StreamFormat, Transport};
+use crate::native_feed::NativeFeed;
+use crate::output::{self, NativeWire, OutBuf, OutFormat, PlayOptions, Playback, SignalPath, SoftVolume, StreamFormat, Transport};
 use crate::player::{OutputVolume, VolumeKind};
 use crate::rate::RateRange;
 use crate::usb_audio::listing::{self, Caps, Known, Memory, UsbEntry, direct_id};
 use crate::usb_audio::requests::{rate_ranges, volume_to_db};
-use crate::usb_audio::volume::software_gain;
+use crate::usb_audio::dsd::report::{NativeLines, function_lines, wire_line};
+use crate::usb_audio::dsd::{self as native, Answer, DacReport, DsdProfile, DsdRate, Heard, NativeSpec, Trust};
+use crate::usb_audio::volume::{VolumeControl, software_gain};
 use crate::usb_audio::{Fill, OnError, Render, StreamInfo, UsbAudioError, UsbDac, UsbStream, Usbfs, Volume, Want};
 
 // android.media constants (AudioDeviceInfo.TYPE_*, AudioFormat.ENCODING_*, …).
@@ -409,6 +412,46 @@ struct Held {
     dac: UsbDac<Usbfs>,
     /// Which parking this is: the release timer only takes the DAC it was started for.
     parked: u64,
+    /// The native DSD stream kept running on it, if the last playback was native.
+    warm: Option<NativeSession>,
+}
+
+/// A native DSD stream kept running between playbacks (the warm stream): the DAC stays locked
+/// in DSD at its rate, on idle, so the next playback that needs the same stream attaches to it
+/// with no restart, no lead-in and no relay click. Stopped (with its lead-out of idle) when
+/// another stream is needed, the DAC goes back to Android, or it is unplugged.
+struct NativeSession {
+    /// What the stream runs.
+    spec: NativeSpec,
+    feed: Arc<NativeFeed>,
+    /// The stream; taken by the playback that goes on with it. Stopped when the session drops
+    /// with it still here, whatever way it goes.
+    slot: Option<Arc<StreamSlot>>,
+}
+
+impl NativeSession {
+    fn is_running(&self) -> bool {
+        self.slot.as_ref().is_some_and(|slot| slot.stream.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|s| s.is_running()))
+    }
+
+    fn stop(self) {
+        drop(self);
+    }
+}
+
+impl Drop for NativeSession {
+    fn drop(&mut self) {
+        let Some(slot) = self.slot.take() else { return };
+        self.feed.detach();
+        let stream = slot.stream.lock().unwrap_or_else(|p| p.into_inner()).take();
+        slot.stopped.notify_all();
+        if let Some(s) = stream {
+            log_stats("native stream stopped", &s);
+            // (Its lead-out of idle goes out before the stream ends.)
+            drop(s);
+            usb_streaming(false);
+        }
+    }
 }
 
 /// A playback on our driver, for telling it the DAC was unplugged, and for its volume.
@@ -421,6 +464,9 @@ struct Live {
     /// This playback's volume. Taken away when the DAC stops being this playback's
     /// (unplugged, given back during a pause, the player dropped).
     volume: Option<LiveVolume>,
+    /// It sends native DSD: while its layout isn't confirmed on the DAC, a listening check's
+    /// cap holds (see [`UsbState::unconfirmed_native_plays`]).
+    native: bool,
 }
 
 /// The volume of a playback on our driver: what the volume keys, the system's volume panel and
@@ -469,9 +515,62 @@ struct UsbState {
     /// Since when each DAC UsbManager lists has gone unmatched with Android's outputs (see
     /// [`listing::slots`]).
     unpaired_since: HashMap<i32, Instant>,
+    /// The DAC report of each DAC our driver opened (or failed to) since it was plugged in.
+    reports: HashMap<i32, DacReport>,
+    /// The native stream each DAC last started, while nothing else has started on it since:
+    /// what a listening check's answer is about.
+    auditioned: HashMap<i32, DsdProfile>,
+    /// While a listening check runs: its DAC model, whose own volume a stream starts at no
+    /// higher than the cap, whatever level is remembered for it.
+    listen_cap: Option<ListenCap>,
+    /// The levels a lifted check's cap found its DAC at, for a model with none remembered,
+    /// when nothing played on it to put them back on: the next stream on that control starts
+    /// at them (see [`put_back_before`]). Gone with the DAC to Android, which puts its own back.
+    unrestored: Option<Unrestored>,
+}
+
+/// A DAC model, one of its volume controls, and levels on it, channel by channel.
+type Unrestored = (String, VolumeControl, Vec<i16>);
+
+/// A listening check's hold on a DAC's own volume.
+struct ListenCap {
+    /// The output and USB device the check is on: only its own end lifts it, and it goes with
+    /// the device.
+    uid: String,
+    usb_id: i32,
+    model: String,
+    /// Percent.
+    cap: u32,
+    /// The check's own token: only its own end lifts the cap (another check may have begun on
+    /// the same output meanwhile).
+    token: u64,
+    /// The DAC's own level, channel by channel, when the cap first held it down, and the
+    /// control it was read from: put back when the check ends on a stream still playing on
+    /// that same control.
+    before: Option<(VolumeControl, Vec<i16>)>,
+    /// The check is over, but unconfirmed native DSD still played on the DAC when the app
+    /// lifted the cap: it goes once that playback stops ([`UsbState::take_pending_cap`]).
+    lift_pending: bool,
 }
 
 impl UsbState {
+    /// A playback sends native DSD on output `uid` (DAC `usb_id`) in a layout not confirmed on
+    /// that DAC: a rejected one plays noise.
+    fn unconfirmed_native_plays(&self, usb_id: i32, uid: &str) -> bool {
+        let confirmed = self.known.get(&usb_id).and_then(|k| k.caps.as_ref()).is_some_and(|c| c.native_trust == Some(Trust::Confirmed));
+        !confirmed && self.live.iter().any(|l| l.uid == uid && l.native)
+    }
+
+    /// A listening check's cap whose lifting waited on unconfirmed native DSD, once that has
+    /// stopped. (Called as a playback leaves `live`.)
+    fn take_pending_cap(&mut self) -> Option<ListenCap> {
+        let (usb_id, uid) = self.listen_cap.as_ref().filter(|c| c.lift_pending).map(|c| (c.usb_id, c.uid.clone()))?;
+        if self.unconfirmed_native_plays(usb_id, &uid) {
+            return None;
+        }
+        self.listen_cap.take()
+    }
+
     /// The DACs we hold or play on.
     fn ours(&self) -> HashSet<i32> {
         self.held.iter().map(|h| h.usb_id).chain(self.live.iter().map(|l| l.usb_id)).collect()
@@ -490,6 +589,11 @@ impl UsbState {
 }
 
 static USB: LazyLock<Mutex<UsbState>> = LazyLock::new(Default::default);
+
+/// Held while a DAC taken out of `held` is given back (its warm stream draining its lead-out,
+/// its interfaces released): a DAC is opened only once that is done, so one given back by the
+/// idle timer isn't found busy by a play that came meanwhile.
+static RELEASING: Mutex<()> = Mutex::new(());
 
 fn usb_state() -> std::sync::MutexGuard<'static, UsbState> {
     USB.lock().unwrap_or_else(|p| p.into_inner())
@@ -529,14 +633,30 @@ fn release(usb_id: i32, dac: UsbDac<Usbfs>) {
     log::info!("USB direct: DAC {usb_id} given back to Android");
 }
 
-/// The DAC we hold for `usb_id`, taken to play on. One held for another device goes back to
-/// Android.
-fn take_held(usb_id: i32) -> Option<UsbDac<Usbfs>> {
+/// Give back a DAC we held, stopping its warm stream first (the stream holds the DAC).
+fn release_parked(h: Held) {
+    let _releasing = releasing();
+    give_back(h);
+}
+
+/// [`release_parked`], for a caller that holds [`RELEASING`] (from before it took `h` out of
+/// `held`, so no open comes in between).
+fn give_back(h: Held) {
+    if let Some(w) = h.warm {
+        w.stop();
+    }
+    release(h.usb_id, h.dac);
+    usb_state().unrestored = None;
+}
+
+/// The DAC we hold for `usb_id`, taken to play on, with its warm native stream if it has one.
+/// One held for another device goes back to Android.
+fn take_held(usb_id: i32) -> Option<(UsbDac<Usbfs>, Option<NativeSession>)> {
     let held = usb_state().held.take();
     match held {
-        Some(h) if h.usb_id == usb_id && h.dac.is_connected() => Some(h.dac),
+        Some(h) if h.usb_id == usb_id && h.dac.is_connected() => Some((h.dac, h.warm)),
         Some(h) => {
-            release(h.usb_id, h.dac);
+            release_parked(h);
             None
         }
         None => None,
@@ -555,37 +675,43 @@ pub fn give_back_now() {
 
 /// Give back whatever DAC we hold. Its device id, if there was one.
 fn release_held() -> Option<i32> {
+    let _releasing = releasing();
     let held = usb_state().held.take()?;
     let id = held.usb_id;
-    release(held.usb_id, held.dac);
+    give_back(held);
     Some(id)
 }
 
-/// Keep `dac` after a playback, for the next one; it goes back to Android after
-/// [`IDLE_RELEASE`] if nothing picks it up.
-fn park(usb_id: i32, dac: UsbDac<Usbfs>) {
+fn releasing() -> std::sync::MutexGuard<'static, ()> {
+    RELEASING.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Keep `dac` after a playback, for the next one, with its warm native stream if it has one;
+/// it goes back to Android after [`IDLE_RELEASE`] if nothing picks it up.
+fn park(usb_id: i32, dac: UsbDac<Usbfs>, warm: Option<NativeSession>) {
     if !dac.is_connected() {
-        release(usb_id, dac);
+        release_parked(Held { usb_id, dac, parked: 0, warm });
         return;
     }
     let (parked, old) = {
         let mut u = usb_state();
         u.parkings += 1;
         let parked = u.parkings;
-        (parked, u.held.replace(Held { usb_id, dac, parked }))
+        (parked, u.held.replace(Held { usb_id, dac, parked, warm }))
     };
     if let Some(old) = old {
-        release(old.usb_id, old.dac);
+        release_parked(old);
     }
     let timer = std::thread::Builder::new().name("usb-release".into()).spawn(move || {
         std::thread::sleep(IDLE_RELEASE);
+        let _releasing = releasing();
         let held = {
             let mut u = usb_state();
             if u.held.as_ref().is_some_and(|h| h.parked == parked) { u.held.take() } else { None }
         };
         if let Some(h) = held {
             log::info!("USB direct: nothing played for {} s", IDLE_RELEASE.as_secs());
-            release(h.usb_id, h.dac);
+            give_back(h);
         }
     });
     if let Err(e) = timer {
@@ -613,6 +739,11 @@ fn usb_changed(usb_id: i32, attached: bool) {
             u.known.remove(&usb_id);
             u.orphan_checked.remove(&usb_id);
             u.unpaired_since.remove(&usb_id);
+            u.reports.remove(&usb_id);
+            u.auditioned.remove(&usb_id);
+            if u.listen_cap.as_ref().is_some_and(|c| c.usb_id == usb_id) {
+                u.listen_cap = None;
+            }
             let mut had_volume = false;
             let st = &mut *u;
             for l in st.live.iter_mut().chain(st.released.iter_mut()).filter(|l| l.usb_id == usb_id) {
@@ -628,7 +759,7 @@ fn usb_changed(usb_id: i32, attached: bool) {
         tell_volume(None);
     }
     if let Some(h) = held {
-        release(h.usb_id, h.dac);
+        release_parked(h);
     }
 }
 
@@ -657,6 +788,9 @@ pub struct DeviceInfo {
     usb: Option<UsbEntry>,
     /// DSD rates our driver found the DAC can carry as DoP.
     direct_dop: Vec<u32>,
+    /// DSD rates our driver found the DAC can carry natively, and how sure we are of it.
+    direct_native: Vec<u32>,
+    native_trust: Option<Trust>,
 }
 
 /// An output. Android's own outputs go by their AudioDeviceInfo id (stable while connected).
@@ -842,7 +976,9 @@ fn list() -> Result<Vec<DeviceInfo>> {
             mixer_rate: mixer,
             android_id: r.map(|r| r.id),
             usb: e.cloned(),
-            direct_dop: caps.map(|c| c.dop).unwrap_or_default(),
+            direct_dop: caps.as_ref().map(|c| c.dop.clone()).unwrap_or_default(),
+            direct_native: caps.as_ref().map(|c| c.native.clone()).unwrap_or_default(),
+            native_trust: caps.and_then(|c| c.native_trust),
         };
         // A DAC Android doesn't list ranks as Android's USB outputs do: it stays the default
         // output while we hold it.
@@ -887,6 +1023,20 @@ impl Device {
     pub fn supports_dop(&self, dsd_rate: u32) -> bool {
         self.info().is_ok_and(|i| i.direct_dop.contains(&dsd_rate) || android_dop(&i, dsd_rate))
     }
+
+    /// Native DSD at `dsd_rate` through our driver (as far as it knows the DAC yet).
+    pub fn carries_native(&self, dsd_rate: u32) -> bool {
+        self.info().is_ok_and(|i| i.direct_native.contains(&dsd_rate))
+    }
+}
+
+impl DeviceInfo {
+    /// What our driver offers of native DSD on this output, as of when it was listed: how sure
+    /// we are, and the DSD rates it carries. None where it offers none (not a DAC on our
+    /// driver, not opened yet, or no layout we can send safely).
+    pub fn native_dsd(&self) -> Option<(Trust, Vec<u32>)> {
+        self.native_trust.filter(|&t| t != Trust::NotOffered && !self.direct_native.is_empty()).map(|t| (t, self.direct_native.clone()))
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -913,6 +1063,8 @@ struct UsbOut {
     usb_id: i32,
     dac: Option<UsbDac<Usbfs>>,
     stream: Arc<StreamSlot>,
+    /// A native DSD stream: what it runs, and the feed this playback is attached to.
+    native: Option<Box<(NativeSpec, Arc<NativeFeed>)>>,
 }
 
 /// The stream, shared with the thread that logs its counters (which never drops it).
@@ -925,6 +1077,22 @@ impl UsbOut {
     /// Stop the stream (its thread is joined: nothing reads the playback state after this)
     /// and keep the DAC for the next playback.
     fn stop(&mut self) {
+        // A native stream goes on, on idle, with the DAC (the warm stream). This playback is
+        // detached from it first: nothing reads it after this.
+        if let Some((spec, feed)) = self.native.take().map(|b| *b) {
+            feed.detach();
+            let slot = std::mem::replace(&mut self.stream, StreamSlot::empty());
+            let warm = NativeSession { spec, feed, slot: Some(slot) };
+            match self.dac.take() {
+                Some(dac) if warm.is_running() => park(self.usb_id, dac, Some(warm)),
+                Some(dac) => {
+                    warm.stop();
+                    park(self.usb_id, dac, None);
+                }
+                None => warm.stop(),
+            }
+            return;
+        }
         let stream = self.stream.stream.lock().unwrap_or_else(|p| p.into_inner()).take();
         self.stream.stopped.notify_all();
         if let Some(s) = stream {
@@ -933,8 +1101,18 @@ impl UsbOut {
             usb_streaming(false);
         }
         if let Some(dac) = self.dac.take() {
-            park(self.usb_id, dac);
+            park(self.usb_id, dac, None);
         }
+    }
+}
+
+impl StreamSlot {
+    fn new(stream: UsbStream) -> Arc<Self> {
+        Arc::new(Self { stream: Mutex::new(Some(stream)), stopped: Condvar::new() })
+    }
+
+    fn empty() -> Arc<Self> {
+        Arc::new(Self { stream: Mutex::new(None), stopped: Condvar::new() })
     }
 }
 
@@ -1047,6 +1225,8 @@ fn log_descriptors(raw: &[u8]) {
 
 /// Open the DAC and take it from Android, and find out its rates.
 fn open_dac(usb: &UsbEntry, name: &str) -> Result<UsbDac<Usbfs>, Direct> {
+    // (A DAC being given back holds its interfaces until it is.)
+    drop(releasing());
     let usb_id = usb.usb_id;
     let (fd, raw) = usb_open(usb_id).map_err(|e| Direct::Fallback { why: format!("opening {name}: {e:#}"), claimed: false })?;
     log::info!(
@@ -1061,6 +1241,9 @@ fn open_dac(usb: &UsbEntry, name: &str) -> Result<UsbDac<Usbfs>, Direct> {
     let dac = match UsbDac::<Usbfs>::open(fd) {
         Ok(d) => d,
         Err(e) => {
+            let mut report = report_of(usb, name, &raw);
+            report.setup_failed = Some(e.to_string());
+            keep_report(usb_id, report);
             usb_close(usb_id);
             return Err(match e {
                 UsbAudioError::DeviceGone => Direct::Tell(UserError::DeviceUnplugged.into()),
@@ -1069,9 +1252,17 @@ fn open_dac(usb: &UsbEntry, name: &str) -> Result<UsbDac<Usbfs>, Direct> {
             });
         }
     };
+    // The report from here on has what the descriptors say, also if what follows fails.
+    let mut report = report_of(usb, name, &raw);
+    report.bcd = Some(dac.device().bcd_device);
+    report.speed = Some(dac.speed());
+    report.uac = Some(format!("{:?}", dac.function().uac));
+    (report.alts, report.clocks) = function_lines(dac.function());
     let ranges = match dac.rates() {
         Ok(r) => r,
         Err(e) => {
+            report.setup_failed = Some(format!("asking for its rates: {e}"));
+            keep_report(usb_id, report);
             release(usb_id, dac);
             return Err(match e {
                 UsbAudioError::DeviceGone => Direct::Tell(UserError::DeviceUnplugged.into()),
@@ -1089,24 +1280,94 @@ fn open_dac(usb: &UsbEntry, name: &str) -> Result<UsbDac<Usbfs>, Direct> {
         if rates.is_empty() { "none".to_string() } else { output::format_rates(&rates) },
         if dop.is_empty() { "none".to_string() } else { dop.iter().map(|&r| crate::dsd::dsd_name(r)).collect::<Vec<_>>().join(", ") },
     );
+    let model = usb.model_key();
+    report.pcm_rates = Some(if rates.is_empty() { "none".to_string() } else { output::format_rates(&rates) });
+    report.dop = dop.iter().filter_map(|&r| DsdRate::from_hz(r)).collect();
     if rates.is_empty() {
+        report.setup_failed = Some("no stereo PCM rate our driver can play".into());
+        keep_report(usb_id, report);
         release(usb_id, dac);
         return Err(Direct::Fallback { why: format!("{name} lists no stereo PCM rate our driver can play"), claimed: true });
     }
-    let caps = Caps::new(&rates, &dop);
+    let mut caps = Caps::new(&rates, &dop);
+    // Native DSD: what the DAC's profile gives, at the rates its raw alt's clock runs, but
+    // those it turned down before. Only asked of the DAC (GET RANGE on that clock), never set.
+    let memory = usb_state().memory.dsd(&model);
+    let r = resolution(&dac, &memory);
+    if let Some(p) = r.profile {
+        match dac.raw_caps(&p) {
+            Ok(raw) => {
+                // (Not above what the DSD file readers open: no file could be played at it.)
+                caps.native = raw
+                    .rates
+                    .iter()
+                    .map(|d| d.hz())
+                    .filter(|hz| !memory.refused.contains(hz) && *hz <= crate::dsd::MAX_DSD_RATE)
+                    .collect();
+                report.raw = vec![raw];
+            }
+            Err(e) => log::warn!("USB direct: {name}: asking the native DSD clock for its rates: {e}"),
+        }
+    }
+    caps.native_trust = (!caps.native.is_empty()).then_some(r.trust);
+    report.native = Some(NativeLines::new(&r, memory.heard));
+    report.refused = memory.refused.iter().filter_map(|&hz| DsdRate::from_hz(hz)).collect();
+    // "Confirmed" alone when the reason says the same; the 48 kHz family by name, as in the report.
+    let (trust, why) = (format!("{:?}", r.trust), format!("{:?}", r.why));
+    log::info!(
+        "USB direct: {name}: native DSD {trust}{}{}",
+        if why == trust { String::new() } else { format!(" ({why})") },
+        if caps.native.is_empty() { String::new() } else { format!(", {}", caps.native.iter().map(|&hz| DsdRate::from_hz(hz).map_or_else(|| crate::dsd::dsd_name(hz), |d| d.to_string())).collect::<Vec<_>>().join(", ")) },
+    );
     let mut u = usb_state();
-    u.known.entry(usb_id).or_default().caps = Some(caps.clone());
-    u.memory.learn(&usb.model_key(), caps);
+    let known = u.known.entry(usb_id).or_default();
+    known.caps = Some(caps.clone());
+    known.native_profile = r.profile;
+    u.memory.learn(&model, caps);
     drop(u);
+    keep_report(usb_id, report);
     Ok(dac)
+}
+
+/// Keep `report` as the DAC's, with the last stream the one before it had (it is about this
+/// plug-in, not this opening).
+fn keep_report(usb_id: i32, mut report: DacReport) {
+    let mut u = usb_state();
+    if report.last_stream.is_none() {
+        report.last_stream = u.reports.get(&usb_id).and_then(|r| r.last_stream.clone());
+    }
+    u.reports.insert(usb_id, report);
+}
+
+/// What native DSD the DAC gets: our table's row for it, else the heuristic, with what the
+/// listener told us of it.
+fn resolution(dac: &UsbDac<Usbfs>, memory: &listing::DsdMemory) -> native::Resolution {
+    let d = dac.device();
+    native::resolve(d.vendor_id, d.product_id, d.bcd_device, &dac.function().streams, memory.layout_override, memory.heard)
+}
+
+/// The start of a DAC's report: what UsbManager and the descriptors say, before our driver
+/// asks the DAC anything.
+fn report_of(usb: &UsbEntry, name: &str, raw: &[u8]) -> DacReport {
+    DacReport {
+        name: name.to_string(),
+        vid: usb.vendor,
+        pid: usb.product,
+        version: usb.version.clone(),
+        maker: usb.maker.clone(),
+        product: usb.name.clone(),
+        model_key: usb.model_key(),
+        descriptors: raw.to_vec(),
+        ..Default::default()
+    }
 }
 
 /// Play on `usb` with our own driver.
 fn start_direct(device: &Device, info: &DeviceInfo, usb: &UsbEntry, track: &Arc<Track>, opts: &PlayOptions) -> Result<Player, Direct> {
     let name = info.name.trim().to_string();
     let usb_id = usb.usb_id;
-    let dac = match take_held(usb_id) {
-        Some(dac) => dac,
+    let (dac, warm) = match take_held(usb_id) {
+        Some(held) => held,
         None => {
             if !usb.permitted {
                 log::info!("USB direct: asking for access to {name}");
@@ -1123,7 +1384,7 @@ fn start_direct(device: &Device, info: &DeviceInfo, usb: &UsbEntry, track: &Arc<
                 }
             }
             match open_dac(usb, &name) {
-                Ok(dac) => dac,
+                Ok(dac) => (dac, None),
                 Err(e) => {
                     if matches!(e, Direct::Fallback { .. }) {
                         refuse(usb_id);
@@ -1133,7 +1394,7 @@ fn start_direct(device: &Device, info: &DeviceInfo, usb: &UsbEntry, track: &Arc<
             }
         }
     };
-    match play_direct(device, &name, usb, &info.uid, &dac, track, opts) {
+    match play_direct(device, &name, usb, &info.uid, &dac, warm, track, opts) {
         Ok(mut p) => {
             if let Out::Usb(u) = &mut p.out {
                 u.dac = Some(dac);
@@ -1142,7 +1403,7 @@ fn start_direct(device: &Device, info: &DeviceInfo, usb: &UsbEntry, track: &Arc<
         }
         Err(Direct::Tell(e)) => {
             // The DAC can't play this, but stays ours for what comes next.
-            park(usb_id, dac);
+            park(usb_id, dac, None);
             Err(Direct::Tell(e))
         }
         Err(Direct::Fallback { why, .. }) => {
@@ -1153,14 +1414,17 @@ fn start_direct(device: &Device, info: &DeviceInfo, usb: &UsbEntry, track: &Arc<
     }
 }
 
-/// Plan the playback for what the DAC plays and start a stream on it. The returned player
-/// has no DAC yet: the caller puts it in.
+/// Plan the playback for what the DAC plays and start a stream on it, or go on with `warm`
+/// (the native stream kept running since the last playback) where it runs what this one needs.
+/// The returned player has no DAC yet: the caller puts it in.
+#[allow(clippy::too_many_arguments)]
 fn play_direct(
     device: &Device,
     name: &str,
     usb: &UsbEntry,
     uid: &str,
     dac: &UsbDac<Usbfs>,
+    warm: Option<NativeSession>,
     track: &Arc<Track>,
     opts: &PlayOptions,
 ) -> Result<Player, Direct> {
@@ -1174,18 +1438,66 @@ fn play_direct(
     if rates.is_empty() {
         return Err(Direct::Fallback { why: format!("{name} lists no stereo PCM rate our driver can play"), claimed: true });
     }
-    let dop_ok = output::wire_dsd_rate(track, opts).is_some_and(|r| dac.supports_dop(r).unwrap_or(false));
+    let wire_dsd = output::wire_dsd_rate(track, opts);
+    // Native where the listener chose it for this DAC and its raw alt carries the rate. In
+    // Native a rate it doesn't carry goes to PCM, never to DoP.
+    let native = if opts.native_dsd { wire_dsd.and_then(|hz| native_spec(dac, usb, name, hz)) } else { None };
+    // A layout not confirmed on this DAC plays only inside its listening check (the check's
+    // volume cap set for this model): a saved Native choice from before a firmware or table
+    // change doesn't send it unheard. Elsewhere it goes to PCM.
+    let audition = usb_state().listen_cap.as_ref().is_some_and(|c| c.model == usb.model_key());
+    let native = native.filter(|&(_, trust)| {
+        let ok = trust == Trust::Confirmed || audition;
+        if !ok {
+            log::info!("USB direct: {name}: native DSD isn't confirmed on this DAC and no listening check runs: PCM");
+        }
+        ok
+    });
+    let dop_ok = !opts.native_dsd && wire_dsd.is_some_and(|r| dac.supports_dop(r).unwrap_or(false));
     let opts_eff = PlayOptions { exclusive: true, ..opts.clone() };
-    let plan = output::plan(track, &opts_eff, &rates, name, dop_ok, &crate::channels::default_layout(2)).map_err(tell)?;
+    let speakers = crate::channels::default_layout(2);
+    // The plan sees a native wire as a DoP wire at its payload rate (DSD/16): the same frames,
+    // written into the native layout at the end instead of into DoP words.
+    let planned = native.and_then(|(spec, _)| {
+        let mut with = rates.clone();
+        with.push(RateRange::exact(f64::from(spec.dsd.hz() / 16)));
+        output::plan(track, &opts_eff, &with, name, true, &speakers).ok().filter(|p| p.dop)
+    });
+    let native = native.filter(|_| planned.is_some());
+    // A DSD file opened for the native wire (as its payload), or PCM to be encoded for it, that
+    // it can't carry now (this connection's bandwidth, the raw clock no longer offers the rate,
+    // or the layout isn't confirmed and no check runs): the app plays it again as PCM. Planned
+    // without DoP, a DSD file would only fail as DoP refused, and PCM would lose its encoder
+    // without a word.
+    if opts.native_dsd && native.is_none() && wire_dsd.is_some() {
+        let dsd = wire_dsd.map_or_else(|| "DSD".to_string(), crate::dsd::dsd_name);
+        log::info!("USB direct: {name} can't carry {dsd} natively now: PCM");
+        return Err(Direct::Tell(UserError::NativeRefused { device: name.trim().to_string(), dsd, remembered: false }.into()));
+    }
+    let plan = match planned {
+        Some(p) => p,
+        None => output::plan(track, &opts_eff, &rates, name, dop_ok, &speakers).map_err(tell)?,
+    };
     if let Some(out) = opts.dsp.dsd_out.filter(|_| plan.encode.is_none() && !track.is_dop()) {
         log::info!(
-            "USB direct: {} asked for, PCM planned ({} Hz source, DoP at {} Hz {})",
+            "USB direct: {} asked for, PCM planned ({} Hz source, {} at {} Hz {})",
             crate::dsd::dsd_name(out.rate.hz()),
             track.sample_rate,
+            if opts.native_dsd { "native" } else { "DoP" },
             out.rate.wire_rate(),
             if dop_ok { "possible" } else { "not possible" },
         );
     }
+    // The warm stream goes on only for this same native stream. Anything else needs the DAC's
+    // interfaces: it stops first, with its lead-out.
+    let warm = match warm {
+        Some(w) if native.is_some_and(|(spec, _)| spec == w.spec) && w.is_running() => Some(w),
+        Some(w) => {
+            w.stop();
+            None
+        }
+        None => None,
+    };
     let rate = plan.target.round() as u32;
     let source_bits = if plan.dop {
         24
@@ -1199,7 +1511,11 @@ fn play_direct(
         Some(err) => Direct::Tell(err),
         None => Direct::Fallback { why: format!("starting {name} at {rate} Hz: {e}"), claimed: true },
     };
-    let format = dac.out_format(want).map_err(refusal)?;
+    // (A native stream has no sample format: the feed writes its bytes.)
+    let format = match native {
+        Some(_) => OutFormat::I32 { bits: 32 },
+        None => dac.out_format(want).map_err(refusal)?,
+    };
 
     let channels = 2usize;
     let playback = Playback::new(track.clone(), &opts_eff, &plan, rate as f64).map_err(tell)?;
@@ -1213,35 +1529,101 @@ fn play_direct(
     }
     let io = Box::new(IoContext { playback, format, channels });
     let io_addr = &*io as *const IoContext as usize;
-    let failure = Arc::new(Mutex::new(None));
-    let render: Render = Box::new(move |data: &mut [u8], _frames: usize, fill: Fill| {
-        // SAFETY: `io` is boxed and outlives the stream: the player stops the stream (joining
-        // its thread) before `io` drops. `data` holds whole frames in `format`.
-        let io = unsafe { &*(io_addr as *const IoContext) };
-        let buffers = &mut [OutBuf { data, channels: io.channels, format: io.format }];
-        match fill {
-            // The lead-in while the DAC locks: silence (DoP idle under the markers), the
-            // music untouched.
-            Fill::Idle => io.playback.shared().render_idle(buffers),
-            Fill::Audio => {
-                io.playback.shared().render(buffers);
-            }
-        }
-    });
-    let on_error: OnError = {
-        let failure = failure.clone();
-        Box::new(move |e: UsbAudioError| {
-            *failure.lock().unwrap() = Some(stream_failure(e));
-            // SAFETY: as above (this runs on the streaming thread, before it ends).
-            unsafe { &*(io_addr as *const IoContext) }.playback.set_paused(true);
-        })
-    };
-    let stream = dac.start(want, render, on_error).map_err(refusal)?;
-    if stream.out_format() != format {
-        drop(stream);
-        return Err(Direct::Fallback { why: format!("{name}: the stream took another sample format than planned"), claimed: true });
+    // A listening check's stream sends DSD idle until the DAC's own volume is down to the
+    // check's cap: none of the layout being heard goes out before it.
+    let hold = native.is_some() && audition;
+    if hold {
+        io.playback.set_paused(true);
     }
-    let si = stream.info().clone();
+    let failure = Arc::new(Mutex::new(None));
+    let fail = {
+        let failure = failure.clone();
+        move |e: UsbAudioError| {
+            *failure.lock().unwrap() = Some(stream_failure(e));
+            // SAFETY: as for the render callback (this runs on the streaming thread, while the
+            // playback is attached).
+            unsafe { &*(io_addr as *const IoContext) }.playback.set_paused(true);
+        }
+    };
+    let (slot, native_out) = match native {
+        Some((spec, _)) => {
+            // The warm stream goes on if it still runs once this playback is attached to it
+            // (from then on its errors are this playback's). One that ended meanwhile stops
+            // here, and a new stream starts.
+            let mut reused = None;
+            if let Some(mut w) = warm {
+                // SAFETY: `io` is boxed and outlives the attachment: the player's UsbOut
+                // detaches it (stop) before `io` drops; a session dropped here detaches it.
+                unsafe { w.feed.attach(io.playback.shared(), Box::new(fail.clone())) };
+                if w.is_running() {
+                    reused = w.slot.take().map(|slot| (w.feed.clone(), slot));
+                } else {
+                    // It ended between the two looks: its error may have reached this playback
+                    // already. Once it is stopped (detached: nothing more comes from it), this
+                    // playback starts afresh on a new stream.
+                    drop(w);
+                    *failure.lock().unwrap() = None;
+                    io.playback.set_paused(opts.start_paused || hold);
+                }
+            }
+            let feed = reused.as_ref().map_or_else(NativeFeed::new, |(f, _)| f.clone());
+            if reused.is_none() {
+                // SAFETY: as above.
+                unsafe { feed.attach(io.playback.shared(), Box::new(fail)) };
+            }
+            let slot = match reused.map(|(_, slot)| slot) {
+                Some(slot) => {
+                    log::info!("USB direct: {name}: the native {} stream goes on: no restart", spec.dsd);
+                    slot
+                }
+                None => match dac.start_native(spec, feed.render(spec.profile.layout, channels), feed.on_error()) {
+                    Ok(stream) => {
+                        let slot = StreamSlot::new(stream);
+                        watch_stats(slot.clone());
+                        // (Matched when the stream stops: UsbOut::stop, or the warm stream's end.)
+                        usb_streaming(true);
+                        slot
+                    }
+                    Err(e) => {
+                        feed.detach();
+                        return Err(native_refusal(e, name, usb, spec));
+                    }
+                },
+            };
+            (slot, Some(Box::new((spec, feed))))
+        }
+        None => {
+            let render: Render = Box::new(move |data: &mut [u8], _frames: usize, fill: Fill| {
+                // SAFETY: `io` is boxed and outlives the stream: the player stops the stream
+                // (joining its thread) before `io` drops. `data` holds whole frames in `format`.
+                let io = unsafe { &*(io_addr as *const IoContext) };
+                let buffers = &mut [OutBuf { data, channels: io.channels, format: io.format }];
+                match fill {
+                    // The lead-in while the DAC locks: silence (DoP idle under the markers), the
+                    // music untouched.
+                    Fill::Idle => io.playback.shared().render_idle(buffers),
+                    Fill::Audio => {
+                        io.playback.shared().render(buffers);
+                    }
+                }
+            });
+            let on_error: OnError = Box::new(fail);
+            let stream = dac.start(want, render, on_error).map_err(refusal)?;
+            if stream.out_format() != Some(format) {
+                drop(stream);
+                return Err(Direct::Fallback { why: format!("{name}: the stream took another sample format than planned"), claimed: true });
+            }
+            let slot = StreamSlot::new(stream);
+            watch_stats(slot.clone());
+            // (Matched by the one in UsbOut::stop, which the player's drop always runs.)
+            usb_streaming(true);
+            (slot, None)
+        }
+    };
+    let Some(si) = slot.stream.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|s| s.info().clone()) else {
+        return Err(Direct::Tell(UserError::DeviceStalled.into()));
+    };
+    let wire = native.map(|(spec, _)| format!(", native {} as {}", spec.dsd, wire_line(spec.profile.layout, spec.dsd)));
     log::info!(
         "USB direct: playing on {name}: {} Hz, {} bits in {} bytes, alt {} of interface {}, {:?} speed, {:?} feedback, {} URBs × {} packets, {} µs queued, {} frames of lead-in{}",
         si.rate,
@@ -1255,39 +1637,312 @@ fn play_direct(
         si.packets_per_urb,
         si.queued_us,
         si.lead_in_frames,
-        if plan.dop { ", DoP" } else { "" },
+        wire.as_deref().unwrap_or(if plan.dop { ", DoP" } else { "" }),
     );
+    let mut u = usb_state();
+    match native {
+        Some((spec, _)) => u.auditioned.insert(usb_id, spec.profile),
+        None => u.auditioned.remove(&usb_id),
+    };
+    if let Some(r) = u.reports.get_mut(&usb_id) {
+        r.last_stream = Some(format!(
+            "{} Hz, alt {} of interface {}, {} bits in {} bytes, {:?} feedback, {} frames of lead-in{}",
+            si.rate,
+            si.alt_setting,
+            si.interface,
+            si.bit_resolution,
+            si.subslot_bytes,
+            si.feedback,
+            si.lead_in_frames,
+            wire.as_deref().unwrap_or(if plan.dop { ", DoP" } else { ", PCM" }),
+        ));
+    }
+    drop(u);
+    // What goes over the wire: for a native stream its own frames, of its subslot's width.
     let physical = StreamFormat {
-        sample_rate: rate as f64,
-        bits: u32::from(si.bit_resolution),
+        sample_rate: native.map_or(rate as f64, |(spec, _)| f64::from(spec.frame_rate())),
+        bits: native.map_or(u32::from(si.bit_resolution), |(spec, _)| 8 * spec.profile.layout.subslot_bytes() as u32),
         float: false,
         channels: channels as u32,
         non_mixable: true,
     };
-    let path = output::signal_path(track, &opts_eff, &plan, rate as f64, Some(physical), format, true, Transport::Usb);
+    let mut path = output::signal_path(track, &opts_eff, &plan, rate as f64, Some(physical), format, true, Transport::Usb);
+    if let Some((spec, trust)) = native {
+        let confirmed = trust == Trust::Confirmed;
+        path.native = Some(NativeWire { layout: spec.profile.layout, dsd: spec.dsd, confirmed });
+        // Bit-perfect is said only where the layout was confirmed on this DAC.
+        path.bit_perfect &= confirmed;
+    }
     let (volume, shown) = live_volume(dac, &si, name, &model, &io.playback, software);
-    let slot = Arc::new(StreamSlot { stream: Mutex::new(Some(stream)), stopped: Condvar::new() });
-    watch_stats(slot.clone());
-    // (Matched by the one in UsbOut::stop, which the player's drop always runs.)
-    usb_streaming(true);
+    // Live before the hold is let go: from here a listening check that ends finds this native
+    // stream playing, and its cap holds until the stream stops (see `set_listening_cap`).
     let unplugged = Arc::new(AtomicBool::new(false));
     usb_state().live.push(Live {
         usb_id,
         uid: uid.to_string(),
         failure: failure.clone(),
         unplugged: unplugged.clone(),
-        volume: Some(volume),
+        volume: Some(volume.clone()),
+        native: native.is_some(),
     });
+    if hold && failure.lock().unwrap().is_none() {
+        // Released only with every channel of the DAC's own volume read back under the cap. A
+        // DAC with none (DSD can't be scaled) has the listener's own volume and the warning; one
+        // that can't be read back or set stays on idle, paused, for the listener to decide.
+        let cap = usb_state().listen_cap.as_ref().map(|c| c.cap);
+        let safe = match (&volume, cap) {
+            (LiveVolume::Dac { handle, .. }, Some(c)) => {
+                handle.raws().is_ok_and(|raws| raws.iter().all(|&r| r <= handle.scale().raw(c)))
+            }
+            (LiveVolume::Dac { .. }, None) => false,
+            // None that the DSD path can move: safe only if the DAC has none on it at all. One
+            // its descriptors give that didn't answer may stand at any level.
+            _ => !dac.advertises_volume(si.interface, si.alt_setting),
+        };
+        if !safe {
+            // Not a pause the listener could press Play on: no native stream at all, and the
+            // app plays the track as PCM. (Stopped the usual way: as a player, dropped, which
+            // takes it out of `live` too.)
+            log::warn!("USB direct: {name}: its own volume isn't confirmed under the listening check's level: no native DSD");
+            let dsd = native.map_or_else(|| "DSD".to_string(), |(spec, _)| spec.dsd.to_string());
+            drop(Player {
+                device: device.clone(),
+                out: Out::Usb(UsbOut { usb_id, dac: None, stream: slot, native: native_out }),
+                io,
+                failure,
+                unplugged,
+                released: false,
+                path,
+            });
+            return Err(Direct::Tell(UserError::NativeRefused { device: name.trim().to_string(), dsd, remembered: false }.into()));
+        }
+        io.playback.set_paused(opts.start_paused);
+    }
     tell_volume(Some(shown));
     Ok(Player {
         device: device.clone(),
-        out: Out::Usb(UsbOut { usb_id, dac: None, stream: slot }),
+        out: Out::Usb(UsbOut { usb_id, dac: None, stream: slot, native: native_out }),
         io,
         failure,
         unplugged,
         released: false,
         path,
     })
+}
+
+/// The native stream for DSD at `dsd_hz` on this DAC, with how sure we are of it: None where
+/// its profile offers none, its raw alt's clock doesn't run the rate, or it turned the rate
+/// down before.
+fn native_spec(dac: &UsbDac<Usbfs>, usb: &UsbEntry, name: &str, dsd_hz: u32) -> Option<(NativeSpec, Trust)> {
+    let dsd = DsdRate::from_hz(dsd_hz)?;
+    let memory = usb_state().memory.dsd(&usb.model_key());
+    let r = resolution(dac, &memory);
+    let found = r.profile.filter(|_| !memory.refused.contains(&dsd_hz)).and_then(|profile| match dac.raw_caps(&profile) {
+        Ok(raw) => raw.rates.contains(&dsd).then_some(NativeSpec { dsd, profile }),
+        Err(e) => {
+            log::warn!("USB direct: {name}: asking the native DSD clock for its rates: {e}");
+            None
+        }
+    });
+    if found.is_none() {
+        log::info!("USB direct: {name} doesn't carry {dsd} natively ({:?}, {:?}): PCM", r.trust, r.why);
+    }
+    found.map(|spec| (spec, r.trust))
+}
+
+/// A native stream that didn't start, as the listener is told it (the app then plays the file
+/// as PCM). A rate the DAC set to something else is remembered for the model, so it plays as
+/// PCM from then on; one it couldn't run just now (an external clock not locked, a clock that
+/// didn't settle) is tried again next time.
+fn native_refusal(e: UsbAudioError, name: &str, usb: &UsbEntry, spec: NativeSpec) -> Direct {
+    use UsbAudioError::*;
+    let refused = |remembered: bool| {
+        Direct::Tell(UserError::NativeRefused { device: name.trim().to_string(), dsd: spec.dsd.to_string(), remembered }.into())
+    };
+    match e {
+        RateUnsupported { .. } | RateNotAccepted { got: None, .. } | NoNativeAlt { .. } => {
+            log::warn!("USB direct: {name} can't run native {} now: {e}; PCM this time", spec.dsd);
+            refused(false)
+        }
+        RateNotAccepted { got: Some(_), .. } => {
+            let hz = spec.dsd.hz();
+            let model = usb.model_key();
+            log::warn!("USB direct: {name} turned down native {}: {e}; PCM from now on", spec.dsd);
+            let mut u = usb_state();
+            u.memory.refuse_native(&model, hz);
+            let caps = u.known.get_mut(&usb.usb_id).and_then(|k| k.caps.as_mut()).map(|c| {
+                c.native.retain(|&r| r != hz);
+                if c.native.is_empty() {
+                    c.native_trust = None;
+                }
+                c.clone()
+            });
+            if let Some(c) = caps {
+                u.memory.learn(&model, c);
+            }
+            if let Some(r) = u.reports.get_mut(&usb.usb_id)
+                && !r.refused.contains(&spec.dsd)
+            {
+                r.refused.push(spec.dsd);
+            }
+            refused(true)
+        }
+        // Never a fall back to Android for this: the DAC stays ours, the listener is told.
+        DeviceGone => Direct::Tell(UserError::DeviceUnplugged.into()),
+        // Anything else (the raw alt not taken: no bandwidth for it, a transfer that failed):
+        // not this time, and PCM may well work. A PCM start that fails too says why itself.
+        e => {
+            log::warn!("USB direct: {name} didn't start native {}: {e}; PCM this time", spec.dsd);
+            refused(false)
+        }
+    }
+}
+
+/// The DAC report of output `uid` as text, if our driver has opened that DAC (or tried to)
+/// since it was plugged in. `app`: the app's version; `mode`: the DSD mode the listener chose
+/// for it ("PCM", "DoP" or "Native").
+pub fn dac_report(uid: &str, app: &str, mode: Option<&str>) -> Option<String> {
+    let usb_id = list().ok()?.into_iter().find(|d| d.uid == uid)?.usb?.usb_id;
+    let mut r = usb_state().reports.get(&usb_id)?.clone();
+    r.app = format!("{app}, {}", android_build());
+    r.mode = mode.map(str::to_string);
+    Some(r.text())
+}
+
+/// "Android 15 (SDK 35), Google Pixel 9" for the report.
+fn android_build() -> String {
+    let r = with_env(|env, _| {
+        let field = |env: &mut JNIEnv, class: &str, name: &str| -> jni::errors::Result<String> {
+            let o = env.get_static_field(class, name, "Ljava/lang/String;")?.l()?;
+            java_string(env, o)
+        };
+        let release = field(env, "android/os/Build$VERSION", "RELEASE")?;
+        let sdk = sdk_int(env)?;
+        let maker = field(env, "android/os/Build", "MANUFACTURER")?;
+        let model = field(env, "android/os/Build", "MODEL")?;
+        Ok(format!("Android {release} (SDK {sdk}), {maker} {model}"))
+    });
+    r.unwrap_or_else(|e| format!("Android (unknown: {e:#})"))
+}
+
+/// The listener's answer to the one-time listening check of native DSD on output `uid`: kept
+/// for the DAC model, for the layout and alt setting of the native stream it last started.
+/// Clean makes it Confirmed; anything else takes native DSD away from it. False if `uid` isn't
+/// a DAC whose last stream was native (none started, or PCM or DoP played since): the answer
+/// would be about something the listener didn't hear.
+pub fn set_native_heard(uid: &str, answer: Answer) -> bool {
+    let Some(usb) = list().ok().and_then(|l| l.into_iter().find(|d| d.uid == uid)).and_then(|d| d.usb) else { return false };
+    let model = usb.model_key();
+    let mut u = usb_state();
+    let Some(p) = u.auditioned.get(&usb.usb_id).copied() else { return false };
+    let memory = u.memory.dsd(&model);
+    let heard = Heard { answer, layout: p.layout, interface: p.interface, alt_setting: p.alt_setting };
+    u.memory.set_heard(&model, heard);
+    let caps = u.known.get_mut(&usb.usb_id).and_then(|k| k.caps.as_mut()).map(|c| {
+        if answer == Answer::Clean {
+            c.native_trust = (!c.native.is_empty()).then_some(Trust::Confirmed);
+        } else {
+            c.native.clear();
+            c.native_trust = None;
+        }
+        c.clone()
+    });
+    if let Some(c) = caps {
+        u.memory.learn(&model, c);
+    }
+    if let Some(n) = u.reports.get_mut(&usb.usb_id).and_then(|r| r.native.as_mut()) {
+        n.hear(heard);
+    }
+    log::info!("USB direct: listening check of native DSD on {}: {answer:?} (was {:?})", usb.name.trim(), memory.heard.map(|h| h.answer));
+    true
+}
+
+/// While the one-time listening check runs on output `uid` (`Some(percent)`), a stream on that
+/// DAC model starts with its own volume no higher than that; None ends it. False if `uid` isn't
+/// a DAC on our driver.
+pub fn set_listening_cap(uid: &str, cap: Option<u32>, token: u64) -> bool {
+    let Some(cap) = cap else {
+        // Lifting it needs no device (the DAC may be gone), and lifts only this check's own.
+        let lifted = {
+            let mut u = usb_state();
+            let Some(usb_id) = u.listen_cap.as_ref().filter(|c| c.uid == uid && c.token == token).map(|c| c.usb_id) else {
+                return true;
+            };
+            // Native DSD the listener hasn't confirmed still plays on it (the app's word that it
+            // stopped can come before it has): the cap holds until it does.
+            if u.unconfirmed_native_plays(usb_id, uid) {
+                log::info!("USB direct: the listening check is over, but unconfirmed native DSD still plays: its volume cap holds until that stops");
+                if let Some(c) = u.listen_cap.as_mut() {
+                    c.lift_pending = true;
+                }
+                return false;
+            }
+            u.listen_cap.take()
+        };
+        put_back_before(lifted);
+        return true;
+    };
+    let Some(usb) = list().ok().and_then(|l| l.into_iter().find(|d| d.uid == uid)).and_then(|d| d.usb) else { return false };
+    let mut u = usb_state();
+    // (A check begun again on the same output while the last one's cap still holds: the DAC
+    // still stands at that cap, and the level before it is the one to put back.)
+    let model = usb.model_key();
+    let before = u
+        .listen_cap
+        .take()
+        .filter(|c| c.uid == uid)
+        .and_then(|c| c.before)
+        .or_else(|| u.unrestored.take_if(|(m, ..)| *m == model).map(|(_, control, raws)| (control, raws)));
+    u.listen_cap = Some(ListenCap { uid: uid.to_string(), usb_id: usb.usb_id, model: usb.model_key(), cap: cap.min(100), token, before, lift_pending: false });
+    true
+}
+
+/// A listening check's cap lifted: a stream that plays on at the check's level goes to the
+/// level the listener last set for the model, or, with none, back to where the DAC stood
+/// before the check, on the control those levels were read from (another path to the DAC may
+/// have another). With nothing playing, the next stream starts at the remembered level anyway;
+/// the levels it stood at are kept for it where there is none.
+fn put_back_before(lifted: Option<ListenCap>) {
+    let Some(c) = lifted else { return };
+    let (remembered, live) = {
+        let mut u = usb_state();
+        (u.memory.volume(&c.model), u.volume_of(Some(&c.uid)))
+    };
+    let Some(LiveVolume::Dac { handle, .. }) = live else {
+        if remembered.is_none()
+            && let Some((control, before)) = c.before
+        {
+            usb_state().unrestored = Some((c.model, control, before));
+        }
+        return;
+    };
+    if let Some(p) = remembered {
+        match handle.set(p) {
+            Ok(()) => tell_volume(Some(Shown::Level(p))),
+            Err(e) => log::warn!("USB direct: putting the DAC's own volume back to {p} % after the listening check: {e}"),
+        }
+        return;
+    }
+    let Some((control, before)) = c.before else { return };
+    if *handle.control() != control {
+        log::info!("USB direct: the listening check's levels were on another volume control than what plays now: left as they are");
+        return;
+    }
+    match handle.set_raws(&before) {
+        Ok(()) => {
+            let loudest = before.iter().copied().max().unwrap_or(i16::MIN);
+            tell_volume(Some(Shown::Level(handle.scale().percent(loudest))));
+        }
+        Err(e) => log::warn!("USB direct: putting the DAC's own volume back after the listening check: {e}"),
+    }
+}
+
+/// A cap [`UsbState::take_pending_cap`] let go of: lifted now.
+fn lift_pending_cap(lifted: Option<ListenCap>) {
+    if lifted.is_some() {
+        log::info!("USB direct: the unconfirmed native DSD stopped: the listening check's volume cap is lifted");
+        put_back_before(lifted);
+    }
 }
 
 /// The volume of the stream just started, and what the media session is to show for it: the
@@ -1346,22 +2001,68 @@ fn dac_volume(dac: &UsbDac<Usbfs>, si: &StreamInfo, name: &str, model: &str) -> 
             return None;
         }
     };
-    let remembered = usb_state().memory.volume(model);
-    let level = match remembered {
-        Some(p) => {
-            // (Only when it differs: most tracks start with the DAC already there.)
-            if handle.raw().ok() != Some(handle.scale().raw(p))
-                && let Err(e) = handle.set(p)
-            {
-                log::warn!("USB direct: setting {name}'s own volume to {p} %: {e}");
-            }
-            p
+    let (remembered, cap) = {
+        let mut u = usb_state();
+        (u.memory.volume(model), u.listen_cap.as_ref().filter(|c| c.model == model).map(|c| c.cap))
+    };
+    // A listening check: no louder than its cap from the first byte, and never louder than the
+    // DAC stands now (turned down by hand, it stays there). The level remembered for the model
+    // isn't touched; the one the DAC had is kept to put back after.
+    // Channel by channel: one turned lower than the cap stays where it is.
+    let capped = cap.map(|c| {
+        let ceiling = handle.scale().raw(c);
+        let now = handle.raws().ok();
+        if let Some(lc) = usb_state().listen_cap.as_mut().filter(|lc| lc.model == model)
+            && lc.before.is_none()
+        {
+            lc.before = now.clone().map(|raws| (handle.control().clone(), raws));
         }
-        None => match handle.get() {
-            Ok(p) => p,
-            Err(e) => {
-                log::warn!("USB direct: reading {name}'s own volume: {e}");
-                return None;
+        match now {
+            Some(raws) => {
+                let want: Vec<i16> = raws.iter().map(|&r| r.min(ceiling)).collect();
+                if want != raws
+                    && let Err(e) = handle.set_raws(&want)
+                {
+                    log::warn!("USB direct: holding {name}'s own volume under {c} % for the listening check: {e}");
+                }
+                handle.scale().percent(want.iter().copied().max().unwrap_or(ceiling))
+            }
+            None => {
+                // Levels that can't be read can't be put back: nothing is written, and a native
+                // stream under the check doesn't start (see `play_direct`), as its volume isn't
+                // read back under the cap either.
+                log::warn!("USB direct: {name}'s own volume can't be read: not touched for the listening check");
+                c
+            }
+        }
+    });
+    let level = match capped {
+        Some(p) => p,
+        None => match remembered {
+            Some(p) => {
+                // (Only when it differs: most tracks start with the DAC already there.)
+                if handle.raw().ok() != Some(handle.scale().raw(p))
+                    && let Err(e) = handle.set(p)
+                {
+                    log::warn!("USB direct: setting {name}'s own volume to {p} %: {e}");
+                }
+                p
+            }
+            None => {
+                // (Levels a listening check found the DAC at, and couldn't put back then.)
+                let unrestored = usb_state().unrestored.take_if(|(m, control, _)| m.as_str() == model && *control == *handle.control());
+                if let Some((_, _, raws)) = unrestored
+                    && let Err(e) = handle.set_raws(&raws)
+                {
+                    log::warn!("USB direct: putting {name}'s own volume back as it was before the listening check: {e}");
+                }
+                match handle.get() {
+                    Ok(p) => p,
+                    Err(e) => {
+                        log::warn!("USB direct: reading {name}'s own volume: {e}");
+                        return None;
+                    }
+                }
             }
         },
     };
@@ -1399,11 +2100,19 @@ fn set_volume(uid: Option<&str>, percent: u32) -> Option<LiveVolume> {
     let volume = usb_state().volume_of(uid)?;
     match &volume {
         LiveVolume::Dac { handle, model } => {
-            if let Err(e) = handle.set(percent) {
-                log::warn!("USB direct: setting the DAC's own volume to {percent} %: {e}");
+            // While a listening check holds the model: no louder than its cap, and the level
+            // isn't remembered (it is the check's, not the listener's).
+            let cap = usb_state().listen_cap.as_ref().filter(|c| c.model == *model).map(|c| c.cap);
+            let set = cap.map_or(percent, |c| percent.min(c));
+            if let Err(e) = handle.set(set) {
+                log::warn!("USB direct: setting the DAC's own volume to {set} %: {e}");
                 return None;
             }
-            if usb_state().memory.set_volume(model, percent) {
+            if cap.is_some() {
+                if set < percent {
+                    log::info!("USB direct: the DAC's own volume held at {set} % while the listening check runs");
+                }
+            } else if usb_state().memory.set_volume(model, percent) {
                 save_volume_soon();
             }
         }
@@ -1520,7 +2229,15 @@ impl Player {
     }
 
     fn start_android(device: Device, info: DeviceInfo, android_id: i32, track: Arc<Track>, opts: &PlayOptions) -> Result<Self> {
-        let dop_ok = output::wire_dsd_rate(&track, opts).is_some_and(|r| android_dop(&info, r));
+        // (Native DSD was asked for and our driver isn't playing: PCM, never DoP.)
+        // A DSD file opened for the native wire, or PCM to be encoded for it (our driver didn't
+        // get the DAC: no access, or it couldn't claim it): the app plays it again as PCM. Planned without DoP, it would only
+        // fail as DoP refused.
+        if opts.native_dsd && output::wire_dsd_rate(&track, opts).is_some() {
+            let dsd = output::wire_dsd_rate(&track, opts).map_or_else(|| "DSD".to_string(), crate::dsd::dsd_name);
+            return Err(UserError::NativeRefused { device: info.name.trim().to_string(), dsd, remembered: false }.into());
+        }
+        let dop_ok = !opts.native_dsd && output::wire_dsd_rate(&track, opts).is_some_and(|r| android_dop(&info, r));
         let bit_perfect_on = opts.exclusive && !info.bit_perfect.is_empty();
         let mut bp_rates: Vec<u32> = info.bit_perfect.iter().map(|b| b.rate).collect();
         bp_rates.sort_unstable();
@@ -1676,11 +2393,13 @@ impl Player {
                 st.released.push(l);
             }
             st.memory.save();
-            had_volume && !st.has_volume()
+            (had_volume && !st.has_volume(), st.take_pending_cap())
         };
+        let (volume_gone, pending) = volume_gone;
         if volume_gone {
             tell_volume(None);
         }
+        lift_pending_cap(pending);
         log::info!("USB direct: paused a long while: the stream stops, the DAC goes back to Android in {} s", IDLE_RELEASE.as_secs());
         u.stop();
         self.released = true;
@@ -1725,8 +2444,10 @@ impl Drop for Player {
                     st.live.retain(|l| !Arc::ptr_eq(&l.failure, &self.failure));
                     st.released.retain(|l| !Arc::ptr_eq(&l.failure, &self.failure));
                     st.memory.save();
-                    had_volume && !st.has_volume()
+                    (had_volume && !st.has_volume(), st.take_pending_cap())
                 };
+                let (volume_gone, pending) = volume_gone;
+                lift_pending_cap(pending);
                 // (The next track's stream, if one follows, tells it again: the app waits a
                 // moment before giving the keys back to Android's volume.)
                 if volume_gone {

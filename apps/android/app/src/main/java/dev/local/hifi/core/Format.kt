@@ -55,11 +55,14 @@ fun Strings.layoutName(layout: String): String = when {
 fun Strings.dsdNoteText(n: DsdNote): String = when (n.kind) {
     "rate" -> t("dsd.rate", "device" to deviceLabel(n.device.orEmpty()), "rate" to num(n.khz ?: 0.0), "dsd" to n.dsd)
     "channels" -> t("dsd.channels", "n" to num(n.channels ?: 0))
+    "nativeRate" -> t("dsd.nativeRate", "device" to deviceLabel(n.device.orEmpty()), "dsd" to n.dsd)
+    "nativeRefused" -> t(if (n.remembered == true) "dsd.nativeRefusedKept" else "dsd.nativeRefused", "device" to deviceLabel(n.device.orEmpty()), "dsd" to n.dsd)
     else -> t("dsd.${n.kind}")
 }
 
 fun Strings.dsdOutNoteText(n: DsdOutNote): String = when (n.kind) {
     "rate", "refused" -> t("dsdOutNote.${n.kind}", "device" to deviceLabel(n.device.orEmpty()), "rate" to num(n.khz ?: 0.0), "dsd" to n.dsd)
+    "nativeRate", "nativeRefused" -> t("dsdOutNote.${n.kind}", "device" to deviceLabel(n.device.orEmpty()), "dsd" to n.dsd)
     else -> t("dsdOutNote.${n.kind}")
 }
 

@@ -58,20 +58,35 @@ pub enum DsdOutNote {
     Rate { device: String, dsd: String, khz: f64 },
     /// The device was opened for DoP at `khz` (`dsd`) and failed to start; PCM plays.
     Refused { device: String, dsd: String, khz: f64 },
+    /// Native DSD: the DAC carries no DSD rate natively at or below the wish, down to `dsd`.
+    NativeRate { device: String, dsd: String },
+    /// Native DSD: the DAC was opened for native `dsd` and failed to start; PCM plays.
+    NativeRefused { device: String, dsd: String },
 }
 
 impl DsdOutNote {
     /// `device` failed to start with DSD output `asked`, for whatever reason (the engine's
     /// error may be about DoP, the format, the rate or the device not opening): what was
     /// asked for, not what the error says.
-    pub fn refused(device: &str, asked: DsdOut) -> Self {
+    /// `native`: it was asked for as native DSD, not DoP.
+    pub fn refused(device: &str, asked: DsdOut, native: bool) -> Self {
         let (dsd, khz) = Self::wire(asked.rate);
-        Self::Refused { device: device.trim().to_string(), dsd, khz }
+        let device = device.trim().to_string();
+        if native {
+            Self::NativeRefused { device, dsd }
+        } else {
+            Self::Refused { device, dsd, khz }
+        }
     }
 
-    fn rate(device: &str, rate: DsdRate) -> Self {
+    fn rate(device: &str, rate: DsdRate, native: bool) -> Self {
         let (dsd, khz) = Self::wire(rate);
-        Self::Rate { device: device.to_string(), dsd, khz }
+        let device = device.to_string();
+        if native {
+            Self::NativeRate { device, dsd }
+        } else {
+            Self::Rate { device, dsd, khz }
+        }
     }
 
     /// The rate's name ("DSD64") and the PCM rate DoP carries it at, in kHz.
@@ -86,8 +101,10 @@ pub struct Facts<'a> {
     pub network: bool,
     /// The playback has the device to itself.
     pub exclusive: bool,
-    /// The user's per-device switch: this DAC decodes DoP.
+    /// The user's per-device switch: this DAC decodes DoP (or native DSD, see `native`).
     pub dop: bool,
+    /// The switch says native DSD: `carries` is about native rates, and the notes say so.
+    pub native: bool,
     /// Something system-wide blocks DoP now (`output::dop_blocker`).
     pub blocked: bool,
     /// The device's name, for the note.
@@ -113,23 +130,25 @@ pub fn decide(want: Option<DsdOut>, facts: &Facts) -> (Option<DsdOut>, Option<Ds
         let rate = DsdRate::ALL.into_iter().rev().filter(|r| r.multiple() <= want.rate.multiple()).find(|r| (facts.carries)(*r));
         match rate {
             Some(rate) => return (Some(DsdOut { rate, order: want.order }), None),
-            None => DsdOutNote::rate(facts.device, DsdRate::Dsd64),
+            None => DsdOutNote::rate(facts.device, DsdRate::Dsd64, facts.native),
         }
     };
     (None, Some(note))
 }
 
 /// [`decide`] for a playback on `device`: `exclusive` as it is asked for, `dop` the device's
-/// DoP switch.
-pub fn resolve(want: Option<DsdOut>, device: &Output, exclusive: bool, dop: bool) -> (Option<DsdOut>, Option<DsdOutNote>) {
+/// DSD switch (DoP or native), `native` whether it says native, and `carries` whether the
+/// device carries a DSD rate (Hz) that way.
+pub fn resolve(want: Option<DsdOut>, device: &Output, exclusive: bool, dop: bool, native: bool, carries: &dyn Fn(u32) -> bool) -> (Option<DsdOut>, Option<DsdOutNote>) {
     if want.is_none() {
         return (None, None);
     }
-    let carries = |r: DsdRate| device.supports_dop(r.hz());
+    let carries = |r: DsdRate| carries(r.hz());
     let facts = Facts {
         network: device.is_network(),
         exclusive,
         dop,
+        native,
         blocked: output::dop_blocker().is_some(),
         device: device.name().trim(),
         carries: &carries,
@@ -233,7 +252,7 @@ mod tests {
 
     fn run(want: Option<DsdOut>, (network, exclusive, dop, blocked, max): (bool, bool, bool, bool, u32)) -> (Option<DsdOut>, Option<DsdOutNote>) {
         let carries = move |r: DsdRate| r.multiple() <= max;
-        decide(want, &Facts { network, exclusive, dop, blocked, device: "DAC", carries: &carries })
+        decide(want, &Facts { network, exclusive, dop, native: false, blocked, device: "DAC", carries: &carries })
     }
 
     #[test]
@@ -253,6 +272,12 @@ mod tests {
         let rate = DsdOutNote::Rate { device: "DAC".into(), dsd: "DSD64".into(), khz: 176.4 };
         assert_eq!(run(want, facts(0)), (None, Some(rate.clone())));
         assert_eq!(run(Some(out(64, 5)), facts(0)), (None, Some(rate)));
+        // Native: no DoP rate in the note, and the same reasons before it.
+        let carries = |_: DsdRate| false;
+        let mut f = Facts { network: false, exclusive: true, dop: true, native: true, blocked: false, device: "DAC", carries: &carries };
+        assert_eq!(decide(want, &f), (None, Some(DsdOutNote::NativeRate { device: "DAC".into(), dsd: "DSD64".into() })));
+        f.dop = false;
+        assert_eq!(decide(want, &f), (None, Some(DsdOutNote::Device)));
     }
 
     #[test]
@@ -265,17 +290,18 @@ mod tests {
         assert_eq!(run(Some(out(128, 7)), facts(256)), (Some(out(128, 7)), None));
         // A device that carries DSD128 but not DSD64 (a clock without 176.4 kHz): DSD128.
         let carries = |r: DsdRate| r == DsdRate::Dsd128;
-        let f = Facts { network: false, exclusive: true, dop: true, blocked: false, device: "DAC", carries: &carries };
+        let f = Facts { network: false, exclusive: true, dop: true, native: false, blocked: false, device: "DAC", carries: &carries };
         assert_eq!(decide(Some(out(256, 7)), &f), (Some(out(128, 7)), None));
         assert_eq!(decide(Some(out(64, 7)), &f).0, None);
     }
 
     #[test]
     fn refused_names_what_was_asked_for() {
-        let note = |m, o| DsdOutNote::refused(" DAC ", out(m, o));
+        let note = |m, o| DsdOutNote::refused(" DAC ", out(m, o), false);
         assert_eq!(note(64, 7), DsdOutNote::Refused { device: "DAC".into(), dsd: "DSD64".into(), khz: 176.4 });
         assert_eq!(note(128, 5), DsdOutNote::Refused { device: "DAC".into(), dsd: "DSD128".into(), khz: 352.8 });
         assert_eq!(note(256, 7), DsdOutNote::Refused { device: "DAC".into(), dsd: "DSD256".into(), khz: 705.6 });
+        assert_eq!(DsdOutNote::refused(" DAC ", out(128, 7), true), DsdOutNote::NativeRefused { device: "DAC".into(), dsd: "DSD128".into() });
     }
 
     #[test]
@@ -285,8 +311,10 @@ mod tests {
             DsdOutNote::Device,
             DsdOutNote::Volume,
             DsdOutNote::Network,
-            DsdOutNote::rate("DAC", DsdRate::Dsd64),
-            DsdOutNote::refused("DAC", out(256, 7)),
+            DsdOutNote::rate("DAC", DsdRate::Dsd64, false),
+            DsdOutNote::refused("DAC", out(256, 7), false),
+            DsdOutNote::rate("DAC", DsdRate::Dsd64, true),
+            DsdOutNote::refused("DAC", out(256, 7), true),
         ];
         let json: Vec<String> = notes.iter().map(|n| serde_json::to_string(n).unwrap()).collect();
         for j in &json {
@@ -298,6 +326,8 @@ mod tests {
         assert_eq!(json[3], r#"{"kind":"network"}"#);
         assert_eq!(json[4], r#"{"kind":"rate","device":"DAC","dsd":"DSD64","khz":176.4}"#);
         assert_eq!(json[5], r#"{"kind":"refused","device":"DAC","dsd":"DSD256","khz":705.6}"#);
+        assert_eq!(json[6], r#"{"kind":"nativeRate","device":"DAC","dsd":"DSD64"}"#);
+        assert_eq!(json[7], r#"{"kind":"nativeRefused","device":"DAC","dsd":"DSD256"}"#);
         let step = serde_json::to_string(&DsdStep { seq: 2, dsd_out: Some(64), order: Some(5), device_key: "dac".into() }).unwrap();
         println!("{step}");
         assert_eq!(step, r#"{"seq":2,"dsdOut":64,"order":5,"deviceKey":"dac"}"#);
