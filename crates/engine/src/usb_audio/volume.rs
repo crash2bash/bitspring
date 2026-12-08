@@ -124,6 +124,13 @@ impl Scale {
         stepped.clamp(min, max) as i16
     }
 
+    /// The highest percent whose value ([`Scale::raw`]) is no louder than `raw`: a level to
+    /// remember for it that never sets the DAC louder than it stood (where [`Scale::percent`]
+    /// rounds to the nearest, and gives 1 % to a level far below the span).
+    pub fn at_most(&self, raw: i16) -> u32 {
+        (0..=100).rev().find(|&p| self.raw(p) <= raw).unwrap_or(0)
+    }
+
     /// The percent a value read from the DAC stands for, to the nearest percent. Silence and
     /// the minimum are 0 %; anything else above them is at least 1 %, however far below the
     /// scale's span it is, so a level that still sounds never reads as off.
@@ -134,6 +141,30 @@ impl Scale {
         let below = f64::from(self.max) - f64::from(raw);
         (100.0 * (1.0 - below / f64::from(self.span()))).round().clamp(1.0, 100.0) as u32
     }
+}
+
+/// Where a DAC's own volume goes, channel by channel, when a listening check's cap is lifted
+/// while it still plays: `target` (the level the listener last set; None = none set, so the
+/// channel's level before the check), but never louder than the channel stood before the check
+/// (`before`, read when the cap first held it down), nor than it stands now where the listener
+/// turned it below where the cap (`ceiling`) had put it. One value for each channel in `live`.
+pub fn after_listening_check(target: Option<i16>, before: Option<&[i16]>, live: &[i16], ceiling: i16) -> Vec<i16> {
+    live.iter()
+        .enumerate()
+        .map(|(i, &now)| {
+            let was = before.and_then(|b| b.get(i)).copied();
+            let mut level = target.or(was).unwrap_or(now);
+            if let Some(w) = was {
+                level = level.min(w);
+            }
+            // (Where the cap put it: the lower of its level before and the cap.)
+            let held = was.map_or(ceiling, |w| w.min(ceiling));
+            if now < held {
+                level = level.min(now);
+            }
+            level
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -466,6 +497,38 @@ mod tests {
     use super::super::fixtures;
     use super::super::parse;
     use super::*;
+
+    #[test]
+    fn at_most_never_sets_louder_than_the_level() {
+        // −100 dB .. 0 dB in 1/256 dB steps: the percent scale covers the top 60 dB.
+        let s = Scale { min: -100 * 256, max: 0, res: 1, silence: false };
+        assert_eq!(s.at_most(0), 100);
+        assert_eq!(s.at_most(-90 * 256), 0, "below the span: 0 %, not the 1 % shown");
+        assert_eq!(s.percent(-90 * 256), 1);
+        for raw in [-30 * 256 - 77, -12 * 256 - 5, -59 * 256] {
+            let p = s.at_most(raw);
+            assert!(s.raw(p) <= raw && s.raw(p + 1) > raw, "{raw}: {p}");
+        }
+    }
+
+    #[test]
+    fn after_listening_check_is_never_louder_than_before_or_than_turned_down() {
+        // Remembered level above where the DAC stood before the check: the level before.
+        assert_eq!(after_listening_check(Some(-1000), Some(&[-3000, -3000]), &[-4000, -4000], -4000), vec![-3000, -3000]);
+        // Remembered level below it: the remembered one.
+        assert_eq!(after_listening_check(Some(-5000), Some(&[-3000, -3000]), &[-4000, -4000], -4000), vec![-5000, -5000]);
+        // Turned below the cap during the check (one channel): that channel stays there.
+        assert_eq!(after_listening_check(Some(-1000), Some(&[-1000, -1000]), &[-6000, -4000], -4000), vec![-6000, -1000]);
+        // Below the cap from the start (the DAC stood there before): not a turn-down, back to before.
+        assert_eq!(after_listening_check(Some(-1000), Some(&[-5000, -5000]), &[-5000, -5000], -4000), vec![-5000, -5000]);
+        // Nothing remembered: the level before the check.
+        assert_eq!(after_listening_check(None, Some(&[-2000, -2500]), &[-4000, -4000], -4000), vec![-2000, -2500]);
+        // Nothing known before the check: the remembered level, or the cap's where it was turned lower.
+        assert_eq!(after_listening_check(Some(-1000), None, &[-4000, -4500], -4000), vec![-1000, -4500]);
+        assert_eq!(after_listening_check(None, None, &[-4000], -4000), vec![-4000]);
+        // Silence is the lowest of all.
+        assert_eq!(after_listening_check(Some(-1000), Some(&[VOLUME_SILENCE]), &[VOLUME_SILENCE], -4000), vec![VOLUME_SILENCE]);
+    }
 
     fn unit(id: u8, volumes: &[Access]) -> FeatureUnit {
         FeatureUnit { id, channels: volumes.iter().map(|&volume| FeatureControls { mute: Access::Programmable, volume, raw: 0 }).collect() }

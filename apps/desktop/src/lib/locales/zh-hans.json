@@ -947,6 +947,7 @@
   "dev.nativeShouldWork": "常规排列的原生 DSD。尚未在 {device} 上确认。",
   "dev.nativeOffered": "{device} 可原生接收 DSD，最高 {max}。先进行一次简短的试听检查。",
   "dev.nativeOfferedConfirmed": "{device} 原生接收 DSD，比特完美，最高 {max}。",
+  "dev.nativeNeedsBitPerfect": "开启“{setting}”后，{device} 可原生接收 DSD。",
   "dev.copyReport": "复制 DAC 报告",
   "dev.reportCopied": "已复制到剪贴板。不会发送到任何地方。",
   "dev.reportNone": "尚无报告：请先在此 DAC 上播放一些内容。",

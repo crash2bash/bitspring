@@ -947,6 +947,7 @@
   "dev.nativeShouldWork": "Olağan düzende yerel DSD. {device} için henüz doğrulanmadı.",
   "dev.nativeOffered": "{device}, {max} değerine kadar DSD'yi yerel olarak alabilir. Önce kısa bir dinleme testi gelir.",
   "dev.nativeOfferedConfirmed": "{device}, DSD'yi yerel olarak, bit-perfect, {max} değerine kadar alır.",
+  "dev.nativeNeedsBitPerfect": "{device}, “{setting}” açıkken DSD'yi yerel olarak alabilir.",
   "dev.copyReport": "DAC raporunu kopyala",
   "dev.reportCopied": "Panoya kopyalandı. Hiçbir yere gönderilmez.",
   "dev.reportNone": "Henüz rapor yok: önce bu DAC'ta bir şey çalın.",

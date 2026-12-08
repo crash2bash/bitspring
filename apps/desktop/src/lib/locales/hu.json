@@ -947,6 +947,7 @@
   "dev.nativeShouldWork": "Natív DSD a szokásos elrendezésben. {device} esetén még nincs megerősítve.",
   "dev.nativeOffered": "{device} natívan is fogadhat DSD-t, legfeljebb {max}. Előbb egy rövid hallási próba jön.",
   "dev.nativeOfferedConfirmed": "{device} natívan fogadja a DSD-t, bitpontosan, legfeljebb {max}.",
+  "dev.nativeNeedsBitPerfect": "{device} natívan fogadhatja a DSD-t, ha a „{setting}” be van kapcsolva.",
   "dev.copyReport": "DAC-jelentés másolása",
   "dev.reportCopied": "Vágólapra másolva. Semmi nem megy el sehova.",
   "dev.reportNone": "Még nincs jelentés: előbb játssz le valamit ezen a DAC-on.",

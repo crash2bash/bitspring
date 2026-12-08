@@ -947,6 +947,7 @@
   "dev.nativeShouldWork": "通常の配置のネイティブDSD。{device}ではまだ確認されていません。",
   "dev.nativeOffered": "{device}は{max}までDSDをネイティブで受け取れます。先に短い試聴チェックを行います。",
   "dev.nativeOfferedConfirmed": "{device}はDSDをネイティブで、ビットパーフェクトで受け取ります（{max}まで）。",
+  "dev.nativeNeedsBitPerfect": "「{setting}」をオンにすると、{device}はDSDをネイティブで受け取れます。",
   "dev.copyReport": "DACレポートをコピー",
   "dev.reportCopied": "クリップボードにコピーしました。どこにも送信されません。",
   "dev.reportNone": "レポートはまだありません：先にこのDACで何か再生してください。",

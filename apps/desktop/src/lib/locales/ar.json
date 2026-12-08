@@ -980,6 +980,7 @@
   "dev.nativeShouldWork": "DSD أصلي بالترتيب المعتاد. لم يُؤكَّد بعد لـ {device}.",
   "dev.nativeOffered": "يمكن لـ {device} استقبال DSD أصليًا حتى {max}. يسبق ذلك اختبار استماع قصير.",
   "dev.nativeOfferedConfirmed": "يستقبل {device} الـ DSD أصليًا، مطابقًا بتًّا ببت، حتى {max}.",
+  "dev.nativeNeedsBitPerfect": "يمكن لـ {device} استقبال الـ DSD أصليًا عند تفعيل «{setting}».",
   "dev.copyReport": "نسخ تقرير المحوّل",
   "dev.reportCopied": "نُسخ إلى الحافظة. لا يُرسَل شيء إلى أي مكان.",
   "dev.reportNone": "لا يوجد تقرير بعد: شغّل شيئًا على هذا المحوّل أولًا.",

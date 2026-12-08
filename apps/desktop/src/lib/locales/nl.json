@@ -947,6 +947,7 @@
   "dev.nativeShouldWork": "Native DSD in de gebruikelijke indeling. Nog niet bevestigd voor {device}.",
   "dev.nativeOffered": "{device} kan DSD native ontvangen, tot {max}. Eerst volgt een korte luistertest.",
   "dev.nativeOfferedConfirmed": "{device} ontvangt DSD native, bit-perfect, tot {max}.",
+  "dev.nativeNeedsBitPerfect": "{device} kan DSD native ontvangen zodra “{setting}” aan staat.",
   "dev.copyReport": "DAC-rapport kopiëren",
   "dev.reportCopied": "Gekopieerd naar het klembord. Er wordt niets verstuurd.",
   "dev.reportNone": "Nog geen rapport: speel eerst iets af op deze DAC.",

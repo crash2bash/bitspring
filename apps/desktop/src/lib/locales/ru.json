@@ -960,6 +960,7 @@
   "dev.nativeShouldWork": "Нативный DSD в обычной раскладке. Для {device} пока не подтверждён.",
   "dev.nativeOffered": "{device} может принимать DSD нативно, до {max}. Сначала — короткая проверка на слух.",
   "dev.nativeOfferedConfirmed": "{device} принимает DSD нативно, бит в бит, до {max}.",
+  "dev.nativeNeedsBitPerfect": "{device} может принимать DSD нативно, когда включено «{setting}».",
   "dev.copyReport": "Скопировать отчёт о ЦАП",
   "dev.reportCopied": "Скопировано в буфер обмена. Никуда не отправляется.",
   "dev.reportNone": "Отчёта пока нет: сначала включите что-нибудь на этом ЦАП.",

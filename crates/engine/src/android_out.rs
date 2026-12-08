@@ -48,7 +48,7 @@ use crate::usb_audio::listing::{self, Caps, Known, Memory, UsbEntry, direct_id};
 use crate::usb_audio::requests::{rate_ranges, volume_to_db};
 use crate::usb_audio::dsd::report::{NativeLines, function_lines, wire_line};
 use crate::usb_audio::dsd::{self as native, Answer, DacReport, DsdProfile, DsdRate, Heard, NativeSpec, Trust};
-use crate::usb_audio::volume::{VolumeControl, software_gain};
+use crate::usb_audio::volume::{Scale, VolumeControl, after_listening_check, software_gain};
 use crate::usb_audio::{Fill, OnError, Render, StreamInfo, UsbAudioError, UsbDac, UsbStream, Usbfs, Volume, Want};
 
 // android.media constants (AudioDeviceInfo.TYPE_*, AudioFormat.ENCODING_*, …).
@@ -526,11 +526,14 @@ struct UsbState {
     /// The levels a lifted check's cap found its DAC at, for a model with none remembered,
     /// when nothing played on it to put them back on: the next stream on that control starts
     /// at them (see [`put_back_before`]). Gone with the DAC to Android, which puts its own back.
-    unrestored: Option<Unrestored>,
+    unrestored: Vec<Unrestored>,
 }
 
-/// A DAC model, one of its volume controls, and levels on it, channel by channel.
-type Unrestored = (String, VolumeControl, Vec<i16>);
+/// One of a DAC's volume controls, its scale, and levels on it, channel by channel.
+type Levels = (VolumeControl, Scale, Vec<i16>);
+
+/// A DAC model, levels on one of its volume controls, and the cap of the check that left them.
+type Unrestored = (String, Levels, u32);
 
 /// A listening check's hold on a DAC's own volume.
 struct ListenCap {
@@ -544,10 +547,12 @@ struct ListenCap {
     /// The check's own token: only its own end lifts the cap (another check may have begun on
     /// the same output meanwhile).
     token: u64,
-    /// The DAC's own level, channel by channel, when the cap first held it down, and the
-    /// control it was read from: put back when the check ends on a stream still playing on
-    /// that same control.
-    before: Option<(VolumeControl, Vec<i16>)>,
+    /// The DAC's own levels, channel by channel, on each control the cap held down, as they
+    /// stood when it first did: the check ends no louder than them (see [`put_back_before`]).
+    before: Vec<Levels>,
+    /// A level the listener set during the check at or under the cap (one above it was held
+    /// at the cap): theirs once the check ends, as it would have been without one.
+    asked: Option<u32>,
     /// The check is over, but unconfirmed native DSD still played on the DAC when the app
     /// lifted the cap: it goes once that playback stops ([`UsbState::take_pending_cap`]).
     lift_pending: bool,
@@ -646,7 +651,7 @@ fn give_back(h: Held) {
         w.stop();
     }
     release(h.usb_id, h.dac);
-    usb_state().unrestored = None;
+    usb_state().unrestored.clear();
 }
 
 /// The DAC we hold for `usb_id`, taken to play on, with its warm native stream if it has one.
@@ -1445,9 +1450,10 @@ fn play_direct(
     // A layout not confirmed on this DAC plays only inside its listening check (the check's
     // volume cap set for this model): a saved Native choice from before a firmware or table
     // change doesn't send it unheard. Elsewhere it goes to PCM.
-    let audition = usb_state().listen_cap.as_ref().is_some_and(|c| c.model == usb.model_key());
+    // (The check's token: the hold below is let go only while that same check still runs.)
+    let audition = usb_state().listen_cap.as_ref().filter(|c| c.model == usb.model_key()).map(|c| c.token);
     let native = native.filter(|&(_, trust)| {
-        let ok = trust == Trust::Confirmed || audition;
+        let ok = trust == Trust::Confirmed || audition.is_some();
         if !ok {
             log::info!("USB direct: {name}: native DSD isn't confirmed on this DAC and no listening check runs: PCM");
         }
@@ -1531,7 +1537,7 @@ fn play_direct(
     let io_addr = &*io as *const IoContext as usize;
     // A listening check's stream sends DSD idle until the DAC's own volume is down to the
     // check's cap: none of the layout being heard goes out before it.
-    let hold = native.is_some() && audition;
+    let hold = native.is_some() && audition.is_some();
     if hold {
         io.playback.set_paused(true);
     }
@@ -1689,16 +1695,29 @@ fn play_direct(
         // Released only with every channel of the DAC's own volume read back under the cap. A
         // DAC with none (DSD can't be scaled) has the listener's own volume and the warning; one
         // that can't be read back or set stays on idle, paused, for the listener to decide.
-        let cap = usb_state().listen_cap.as_ref().map(|c| c.cap);
+        // Only while the check this stream was started for still runs on this DAC: one ended
+        // (or begun again) meanwhile took its cap along, and nothing unconfirmed goes out.
+        // (A check called off with this stream already live leaves its cap pending a lift.)
+        let running = |c: &&ListenCap| Some(c.token) == audition && c.usb_id == usb_id && !c.lift_pending;
+        let cap = usb_state().listen_cap.as_ref().filter(running).map(|c| c.cap);
         let safe = match (&volume, cap) {
+            (_, None) => false,
             (LiveVolume::Dac { handle, .. }, Some(c)) => {
                 handle.raws().is_ok_and(|raws| raws.iter().all(|&r| r <= handle.scale().raw(c)))
             }
-            (LiveVolume::Dac { .. }, None) => false,
             // None that the DSD path can move: safe only if the DAC has none on it at all. One
             // its descriptors give that didn't answer may stand at any level.
             _ => !dac.advertises_volume(si.interface, si.alt_setting),
         };
+        // Checked again as the hold goes, with the state locked: a check called off meanwhile
+        // finds this stream either still held (and refused below) or already playing under the
+        // cap it then keeps.
+        let u = usb_state();
+        let safe = safe && u.listen_cap.as_ref().filter(running).is_some();
+        if safe {
+            io.playback.set_paused(opts.start_paused);
+        }
+        drop(u);
         if !safe {
             // Not a pause the listener could press Play on: no native stream at all, and the
             // app plays the track as PCM. (Stopped the usual way: as a player, dropped, which
@@ -1716,7 +1735,6 @@ fn play_direct(
             });
             return Err(Direct::Tell(UserError::NativeRefused { device: name.trim().to_string(), dsd, remembered: false }.into()));
         }
-        io.playback.set_paused(opts.start_paused);
     }
     tell_volume(Some(shown));
     Ok(Player {
@@ -1887,53 +1905,97 @@ pub fn set_listening_cap(uid: &str, cap: Option<u32>, token: u64) -> bool {
     // (A check begun again on the same output while the last one's cap still holds: the DAC
     // still stands at that cap, and the level before it is the one to put back.)
     let model = usb.model_key();
-    let before = u
-        .listen_cap
-        .take()
-        .filter(|c| c.uid == uid)
-        .and_then(|c| c.before)
-        .or_else(|| u.unrestored.take_if(|(m, ..)| *m == model).map(|(_, control, raws)| (control, raws)));
-    u.listen_cap = Some(ListenCap { uid: uid.to_string(), usb_id: usb.usb_id, model: usb.model_key(), cap: cap.min(100), token, before, lift_pending: false });
+    let (mut before, asked) = u.listen_cap.take().filter(|c| c.uid == uid).map_or_else(|| (Vec::new(), None), |c| (c.before, c.asked));
+    if before.is_empty() {
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut u.unrestored).into_iter().partition(|(m, ..)| *m == model);
+        u.unrestored = rest;
+        before = mine.into_iter().map(|(_, levels, _)| levels).collect();
+    }
+    u.listen_cap = Some(ListenCap { uid: uid.to_string(), usb_id: usb.usb_id, model, cap: cap.min(100), token, before, asked, lift_pending: false });
     true
 }
 
-/// A listening check's cap lifted: a stream that plays on at the check's level goes to the
-/// level the listener last set for the model, or, with none, back to where the DAC stood
-/// before the check, on the control those levels were read from (another path to the DAC may
-/// have another). With nothing playing, the next stream starts at the remembered level anyway;
-/// the levels it stood at are kept for it where there is none.
+/// A listening check's cap lifted. A level the listener set under the cap is theirs from now
+/// on. A stream that plays on at the check's level goes to the level the listener last set for
+/// the model (with none, back to where the DAC stood before the check), but never louder than
+/// the DAC stood before the check on that control, nor than a channel the listener turned
+/// lower during it; a lower level than the remembered one is remembered, so the next track
+/// doesn't jump back up. Levels on controls nothing plays on now: with a level remembered, it
+/// comes down to the lowest of them; with none, they are kept for the next stream on their
+/// control.
 fn put_back_before(lifted: Option<ListenCap>) {
-    let Some(c) = lifted else { return };
+    let Some(ListenCap { uid, model, cap, mut before, asked, .. }) = lifted else { return };
+    if let Some(p) = asked {
+        let changed = usb_state().memory.set_volume(&model, p);
+        if changed {
+            save_volume_soon();
+        }
+    }
     let (remembered, live) = {
         let mut u = usb_state();
-        (u.memory.volume(&c.model), u.volume_of(Some(&c.uid)))
+        (u.memory.volume(&model), u.volume_of(Some(&uid)))
     };
-    let Some(LiveVolume::Dac { handle, .. }) = live else {
-        if remembered.is_none()
-            && let Some((control, before)) = c.before
-        {
-            usb_state().unrestored = Some((c.model, control, before));
-        }
-        return;
-    };
-    if let Some(p) = remembered {
-        match handle.set(p) {
-            Ok(()) => tell_volume(Some(Shown::Level(p))),
-            Err(e) => log::warn!("USB direct: putting the DAC's own volume back to {p} % after the listening check: {e}"),
-        }
+    if let Some(LiveVolume::Dac { handle, .. }) = live {
+        let was = before.iter().position(|(control, ..)| control == handle.control()).map(|i| before.remove(i));
+        put_back_on(&handle, &model, remembered, was.as_ref().map(|(_, _, raws)| raws.as_slice()), cap);
+    }
+    if before.is_empty() {
         return;
     }
-    let Some((control, before)) = c.before else { return };
-    if *handle.control() != control {
-        log::info!("USB direct: the listening check's levels were on another volume control than what plays now: left as they are");
+    // (Read again: putting the live control back may have lowered it.)
+    let remembered = usb_state().memory.volume(&model);
+    match remembered {
+        Some(p) => {
+            // (The quietest channel: a level set on every channel raises none of them.)
+            let lowest = before.iter().map(|(_, scale, raws)| scale.at_most(raws.iter().copied().min().unwrap_or(i16::MIN))).min();
+            if let Some(l) = lowest.filter(|&l| l < p) {
+                log::info!("USB direct: the DAC stood at {l} % before the listening check: its remembered level comes down to it");
+                let changed = usb_state().memory.set_volume(&model, l);
+                if changed {
+                    save_volume_soon();
+                }
+            }
+        }
+        None => {
+            let mut u = usb_state();
+            for levels in before {
+                u.unrestored.retain(|(m, (control, ..), _)| !(*m == model && *control == levels.0));
+                u.unrestored.push((model.clone(), levels, cap));
+            }
+        }
+    }
+}
+
+/// [`put_back_before`] for the stream playing on `handle`: `was`, the levels on its control
+/// before the check, where the cap held that one down.
+fn put_back_on(handle: &Volume<Usbfs>, model: &str, remembered: Option<u32>, was: Option<&[i16]>, cap: u32) {
+    let scale = handle.scale();
+    let target = remembered.map(|p| scale.raw(p));
+    // Levels that can't be read now can't be compared with what the listener did during the
+    // check (a channel turned off may come back): left under the cap, where they are.
+    let now = match handle.raws() {
+        Ok(now) => now,
+        Err(e) => {
+            log::warn!("USB direct: reading the DAC's own volume after the listening check: {e}; left as it is");
+            return;
+        }
+    };
+    let levels = after_listening_check(target, was, &now, scale.raw(cap));
+    let (Some(loudest), Some(quietest)) = (levels.iter().copied().max(), levels.iter().copied().min()) else { return };
+    if let Err(e) = handle.set_raws(&levels) {
+        log::warn!("USB direct: putting the DAC's own volume back after the listening check: {e}");
         return;
     }
-    match handle.set_raws(&before) {
-        Ok(()) => {
-            let loudest = before.iter().copied().max().unwrap_or(i16::MIN);
-            tell_volume(Some(Shown::Level(handle.scale().percent(loudest))));
+    tell_volume(Some(Shown::Level(scale.percent(loudest))));
+    // Below the level last set: the quietest channel's level is remembered (the next track sets
+    // one level on every channel, so it raises none of them).
+    if target.is_some_and(|t| quietest < t) {
+        let p = scale.at_most(quietest);
+        log::info!("USB direct: the DAC's own volume after the listening check is below the level last set: {p} % remembered (never louder than before or during the check)");
+        let changed = usb_state().memory.set_volume(model, p);
+        if changed {
+            save_volume_soon();
         }
-        Err(e) => log::warn!("USB direct: putting the DAC's own volume back after the listening check: {e}"),
     }
 }
 
@@ -2013,9 +2075,10 @@ fn dac_volume(dac: &UsbDac<Usbfs>, si: &StreamInfo, name: &str, model: &str) -> 
         let ceiling = handle.scale().raw(c);
         let now = handle.raws().ok();
         if let Some(lc) = usb_state().listen_cap.as_mut().filter(|lc| lc.model == model)
-            && lc.before.is_none()
+            && !lc.before.iter().any(|(control, ..)| control == handle.control())
+            && let Some(raws) = &now
         {
-            lc.before = now.clone().map(|raws| (handle.control().clone(), raws));
+            lc.before.push((handle.control().clone(), handle.scale(), raws.clone()));
         }
         match now {
             Some(raws) => {
@@ -2050,8 +2113,17 @@ fn dac_volume(dac: &UsbDac<Usbfs>, si: &StreamInfo, name: &str, model: &str) -> 
             }
             None => {
                 // (Levels a listening check found the DAC at, and couldn't put back then.)
-                let unrestored = usb_state().unrestored.take_if(|(m, control, _)| m.as_str() == model && *control == *handle.control());
-                if let Some((_, _, raws)) = unrestored
+                let unrestored = {
+                    let mut u = usb_state();
+                    let at = u.unrestored.iter().position(|(m, (control, ..), _)| m.as_str() == model && control == handle.control());
+                    at.map(|i| u.unrestored.remove(i))
+                };
+                // As a check's end puts levels back: none louder than the DAC stands now where
+                // it was turned below the cap; none at all where it can't be read.
+                let levels = unrestored.and_then(|(_, (_, _, raws), cap)| {
+                    handle.raws().ok().map(|now| after_listening_check(None, Some(&raws), &now, handle.scale().raw(cap)))
+                });
+                if let Some(raws) = levels
                     && let Err(e) = handle.set_raws(&raws)
                 {
                     log::warn!("USB direct: putting {name}'s own volume back as it was before the listening check: {e}");
@@ -2094,8 +2166,10 @@ fn save_volume_soon() {
 
 /// Set the volume of the newest playback on our driver that has one (on output `uid`, if
 /// given) to `percent`, and remember it for the DAC model: the DAC's own, or the player's.
-/// The volume set, or None when there is none to set (also DoP's fixed one) or the DAC refused.
-fn set_volume(uid: Option<&str>, percent: u32) -> Option<LiveVolume> {
+/// The volume set and the level it was set to (below `percent` while a listening check holds
+/// the DAC under its cap), or None when there is none to set (also DoP's fixed one) or the DAC
+/// refused.
+fn set_volume(uid: Option<&str>, percent: u32) -> Option<(LiveVolume, u32)> {
     let percent = percent.min(100);
     let volume = usb_state().volume_of(uid)?;
     match &volume {
@@ -2111,10 +2185,13 @@ fn set_volume(uid: Option<&str>, percent: u32) -> Option<LiveVolume> {
             if cap.is_some() {
                 if set < percent {
                     log::info!("USB direct: the DAC's own volume held at {set} % while the listening check runs");
+                } else if let Some(lc) = usb_state().listen_cap.as_mut().filter(|c| c.model == *model) {
+                    lc.asked = Some(percent);
                 }
             } else if usb_state().memory.set_volume(model, percent) {
                 save_volume_soon();
             }
+            return Some((volume, set));
         }
         LiveVolume::Software { gain, percent: level, model } => {
             gain.set(software_gain(percent));
@@ -2127,7 +2204,7 @@ fn set_volume(uid: Option<&str>, percent: u32) -> Option<LiveVolume> {
         }
         LiveVolume::Fixed => return None,
     }
-    Some(volume)
+    Some((volume, percent))
 }
 
 /// The level a volume stands at now, as the app and the media session show it.
@@ -2154,7 +2231,7 @@ pub fn output_volume(uid: &str) -> Option<OutputVolume> {
 /// Set the volume of output `uid` (see [`output_volume`]) from the app; the media session
 /// follows. False when there is none to set.
 pub fn set_output_volume(uid: &str, percent: u32) -> bool {
-    let Some(volume) = set_volume(Some(uid), percent) else { return false };
+    let Some((volume, _)) = set_volume(Some(uid), percent) else { return false };
     tell_volume(Some(Shown::Level(level_of(&volume).map_or(percent.min(100), |v| v.percent))));
     true
 }
@@ -2165,7 +2242,9 @@ pub fn set_output_volume(uid: &str, percent: u32) -> bool {
 static SYSTEM_VOLUME: Mutex<(Option<u32>, bool)> = Mutex::new((None, false));
 
 /// PlaybackService: the volume keys or the system's volume panel set the volume (the DAC's own,
-/// or the player's) to `percent`. (Not told back: the session already shows it.)
+/// or the player's) to `percent`. (Told back only when it was set lower, under a listening
+/// check's cap: the session already shows what it asked for, and the next step counts from
+/// what it shows.)
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeSetVolume(_env: JNIEnv, _class: JClass, percent: jint) {
     let mut g = SYSTEM_VOLUME.lock().unwrap_or_else(|p| p.into_inner());
@@ -2175,6 +2254,7 @@ pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeSetVolume(_env:
     }
     g.1 = true;
     let spawned = std::thread::Builder::new().name("usb-volume".into()).spawn(|| {
+        let mut corrected = false;
         loop {
             let next = {
                 let mut g = SYSTEM_VOLUME.lock().unwrap_or_else(|p| p.into_inner());
@@ -2186,7 +2266,23 @@ pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeSetVolume(_env:
                     }
                 }
             };
-            set_volume(None, next);
+            let applied = set_volume(None, next).map(|(_, set)| set);
+            // A level held under a listening check's cap is told back, unless a newer request
+            // already waits (it says its own); one told is followed by the level that ends up
+            // set, so the session never keeps a correction a later request overtook.
+            // (Nor once what played has stopped: the keys went back to Android's volume.)
+            let newer = SYSTEM_VOLUME.lock().unwrap_or_else(|p| p.into_inner()).0.is_some() || !usb_state().has_volume();
+            match applied {
+                Some(set) if set < next && !newer => {
+                    tell_volume(Some(Shown::Level(set)));
+                    corrected = true;
+                }
+                Some(set) if corrected && !newer => {
+                    tell_volume(Some(Shown::Level(set)));
+                    corrected = false;
+                }
+                _ => {}
+            }
         }
     });
     if let Err(e) = spawned {

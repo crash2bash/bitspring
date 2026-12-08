@@ -952,6 +952,7 @@
   "dev.nativeShouldWork": "Nativní DSD v obvyklém uspořádání. Pro {device} zatím nepotvrzeno.",
   "dev.nativeOffered": "{device} umí přijímat DSD nativně, až do {max}. Nejdřív krátký poslechový test.",
   "dev.nativeOfferedConfirmed": "{device} přijímá DSD nativně, bit po bitu, až do {max}.",
+  "dev.nativeNeedsBitPerfect": "{device} může přijímat DSD nativně, když je zapnuto „{setting}“.",
   "dev.copyReport": "Kopírovat zprávu o DAC",
   "dev.reportCopied": "Zkopírováno do schránky. Nic se nikam neodesílá.",
   "dev.reportNone": "Zatím žádná zpráva: nejdřív na tomto DAC něco přehrajte.",

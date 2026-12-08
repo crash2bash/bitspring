@@ -1205,7 +1205,9 @@ impl<T: Transport> UsbDac<T> {
         if before != Some(rate) {
             if s.frequency == Access::Programmable {
                 match self.shared.control_out(uac2::set_sam_freq(s.id, iface, rate)) {
-                    Err(e) if is_stall(&e) => return Err(UsbAudioError::RateNotAccepted { rate, got: before }),
+                    // (A stalled SET says nothing of what the clock runs at: the rate read before
+                    // it is no readback, and a stall can pass. As for UAC 1.0, no rate is given.)
+                    Err(e) if is_stall(&e) => return Err(UsbAudioError::RateNotAccepted { rate, got: None }),
                     r => r?,
                 }
             } else if before.is_some() {
@@ -1976,6 +1978,8 @@ pub(super) mod tests {
         old_rate: u32,
         /// The clock ignores rate SETs.
         stuck: bool,
+        /// Rate SETs stall.
+        set_stalls: bool,
         /// After a rate SET, the clock reads invalid this many times.
         invalid_reads: u32,
         invalid_left: u32,
@@ -2091,6 +2095,9 @@ pub(super) mod tests {
                     answer(data, &rate.to_le_bytes())
                 }
                 (0x21, 0x01, 0x01) if clock.is_some() => {
+                    if s.set_stalls {
+                        return Err(STALL_ERR);
+                    }
                     if !s.stuck {
                         let i = clock.unwrap();
                         s.old_rate = s.clocks[i].rate;
@@ -2637,6 +2644,14 @@ pub(super) mod tests {
         assert_eq!(r.err(), Some(UsbAudioError::RateNotAccepted { rate: 192_000, got: Some(44_100) }));
         assert_eq!(fake.events().last(), Some(&Ev::SetAlt(1, 0)));
         assert!(dac.start(want(44_100, 24), silence(), errors().1).is_ok());
+
+        // A SET that stalls: refused with no rate (the one read before proves nothing), so it
+        // isn't taken for what the clock runs at.
+        let fake = q7_fake(0);
+        fake.st().set_stalls = true;
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        let r = dac.start(want(192_000, 24), silence(), errors().1);
+        assert_eq!(r.err(), Some(UsbAudioError::RateNotAccepted { rate: 192_000, got: None }));
 
         // A rate the clock doesn't list.
         let fake = q7_fake(0);
