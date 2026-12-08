@@ -1,9 +1,10 @@
 #!/bin/bash
 # Cuts the XCUITest take into the App Store preview (886x1920, 30 fps) and lays an ambient pad under it.
 # The take: a Debug build installed on a 6.9" iPhone simulator, then from this folder
-#   xcodegen && xcrun simctl io <udid> recordVideo --codec=h264 --force take.mov &
+#   xcodegen
+#   xcrun simctl io <udid> recordVideo --codec=h264 --force take.mov & rec=$!
 #   xcodebuild test -project Tour.xcodeproj -scheme Tour -destination id=<udid> -derivedDataPath dd
-# and Ctrl-C the recording. SEGS are seconds of that take (re-pick them for a new one); the result,
+#   kill -INT $rec; wait $rec   # (SIGINT, not a kill: the recorder finishes the file) SEGS are seconds of that take (re-pick them for a new one); the result,
 # BitSpring-preview-6.9.mp4, goes to ../iphone-6.9.mp4.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -19,7 +20,7 @@ for s in "${SEGS[@]}"; do
   i=$((i + 1))
 done
 fc+="${labels}concat=n=${i}:v=1:a=0[v]"
-ffmpeg -loglevel error -y -i take.mov -filter_complex "$fc" -map "[v]" -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p -profile:v high -r 30 video.mp4
+ffmpeg -loglevel error -y -i take.mov -filter_complex "$fc" -map "[v]" -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p -profile:v high -level:v 4.0 -x264-params ref=4 -r 30 video.mp4
 D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 video.mp4)
 OUT=$(python3 -I -c "print(round($D - 2.5, 2))")
 echo "video $D s"

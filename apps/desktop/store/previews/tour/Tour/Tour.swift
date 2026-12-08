@@ -5,7 +5,8 @@ import XCTest
 final class Tour: XCTestCase {
     func testTour() throws {
         let app = XCUIApplication(bundleIdentifier: "dev.local.hifi.native")
-        app.launchArguments = ["-demo", "eqprofile", "-tab", "player", "-face", "cover"]
+        // English whatever the simulator's language: the taps below find the controls by their English labels.
+        app.launchArguments = ["-language", "en", "-demo", "eqprofile", "-tab", "player", "-face", "cover"]
         app.launch()
         func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))

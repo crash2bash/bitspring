@@ -26,7 +26,7 @@ for s in "${SCENES[@]}"; do
   i=$((i + 1))
 done
 fc="${fc%;}"
-ffmpeg -loglevel error -y "${inputs[@]}" -filter_complex "$fc" -map "[$prev]" -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p -profile:v high -r 30 video.mp4
+ffmpeg -loglevel error -y "${inputs[@]}" -filter_complex "$fc" -map "[$prev]" -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p -profile:v high -level:v 4.0 -x264-params ref=4 -r 30 video.mp4
 D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 video.mp4)
 OUT=$(python3 -I -c "print(round($D - 2.5, 2))")
 echo "video $D s"
