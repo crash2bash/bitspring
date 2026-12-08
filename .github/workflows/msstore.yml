@@ -155,6 +155,11 @@ jobs:
       - name: Build the Tauri Store package
         shell: pwsh
         working-directory: apps/desktop
+        # Not tauri.conf.json's version: that one follows the Linux app's own releases now
+        # (RELEASING.md) and may pass the native package's. Every Tauri Store package was below
+        # 0.28.0, where the native one took over; 0.27.10 is the last Tauri version built.
+        env:
+          MSSTORE_VERSION: 0.27.10
         run: |
           npm ci
           if ($LASTEXITCODE) { throw 'npm ci failed' }

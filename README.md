@@ -86,13 +86,14 @@ them, and off means bit-perfect again.
 
 | Platform | Get it |
 | --- | --- |
-| **Mac**, Apple Silicon and Intel | [BitSpring-mac.dmg](https://github.com/crash2bash/bitspring/releases/latest/download/BitSpring-mac.dmg) |
-| **Windows** 10 and 11 | [Microsoft Store](https://apps.microsoft.com/detail/9NDVJBXLSHVM) (no Qobuz or TIDAL) or [BitSpring-windows-setup.exe](https://github.com/crash2bash/bitspring/releases/latest/download/BitSpring-windows-setup.exe) |
-| **Linux**, any distribution | [AppImage](https://github.com/crash2bash/bitspring/releases/latest/download/BitSpring-linux.AppImage) (updates itself) or [.deb](https://github.com/crash2bash/bitspring/releases/latest/download/BitSpring-linux.deb) for Ubuntu, Debian and Mint |
+| **Mac**, Apple Silicon and Intel | [BitSpring-mac.dmg](https://bitspring.app/download/#mac) |
+| **Windows** 10 and 11 | [Microsoft Store](https://apps.microsoft.com/detail/9NDVJBXLSHVM) (no Qobuz or TIDAL) or [BitSpring-windows-setup.exe](https://bitspring.app/download/#windows) |
+| **Linux**, any distribution | [AppImage or .deb](https://bitspring.app/download/#linux) (the AppImage updates itself; the .deb is for Ubuntu, Debian and Mint) |
 | **Android** 9 and later | [BitSpring-android.apk](https://bitspring.app/download/#android) |
 | **iPhone** | [App Store](https://apps.apple.com/app/id6841891518) (free; no Qobuz or TIDAL) |
 
 Install notes for each platform are at [bitspring.app/download](https://bitspring.app/download/).
+Each platform has versions of its own; [RELEASING.md](RELEASING.md) explains the numbering.
 
 ## Community
 

@@ -46,6 +46,19 @@ function notesOf(body) {
   return kept.join("\n").trim();
 }
 
+// Two kinds of tag (see RELEASING.md). Up to 0.28.2 every platform drew its number from one
+// sequence and tagged it v<version>. From 0.29.0 each platform has its own sequence and says
+// which it is: android-v0.29.0, mac-v0.29.0. Two platforms may then share a version, so a
+// release is told apart by its tag, never by its version alone.
+const TAG_PLATFORMS = { mac: "macOS", windows: "Windows", linux: "Linux", android: "Android", ios: "iOS" };
+function parseTag(tag) {
+  const shared = tag.match(/^v(\d+\.\d+\.\d+)$/);
+  if (shared) return { version: shared[1], platform: null };
+  const own = tag.match(/^([a-z]+)-v(\d+\.\d+\.\d+)$/);
+  if (own && own[1] in TAG_PLATFORMS) return { version: own[2], platform: TAG_PLATFORMS[own[1]] };
+  return null;
+}
+
 // GitHub may carry forward identical installers to preserve its /latest/download links.
 // Compare their digests to find the release that actually shipped each downloadable file.
 const installers = {
@@ -60,21 +73,24 @@ const digests = new Map();
 const data = [];
 let splitReleases = false;
 for (const r of releases
-  .filter((r) => !r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name))
+  .filter((r) => !r.draft && !r.prerelease && parseTag(r.tag_name))
   .sort((a, b) => a.published_at.localeCompare(b.published_at))) {
-  const version = r.tag_name.slice(1);
+  const tag = r.tag_name;
+  const { version, platform: own } = parseTag(tag);
   if (version === "0.26.1") splitReleases = true;
-  const platforms = new Set();
+  const platforms = new Set(own ? [own] : []);
   for (const [key, [platform, file]] of Object.entries(installers)) {
+    // A platform's own release ships that platform's files only.
+    if (own && platform !== own) continue;
     const asset = r.assets.find((a) => a.name === file);
     if (!asset) continue;
     if (asset.digest && asset.digest === digests.get(key)) continue;
     digests.set(key, asset.digest);
-    downloads[key] = { version, url: asset.browser_download_url };
+    downloads[key] = { version, tag, url: asset.browser_download_url };
     platforms.add(platform);
   }
   data.push({
-    version, name: r.name, date: r.published_at, url: r.html_url, notes: notesOf(r.body ?? ""),
+    version, tag, name: r.name, date: r.published_at, url: r.html_url, notes: notesOf(r.body ?? ""),
     // Only label releases from the introduction of per-platform updates onward.
     ...(splitReleases && platforms.size ? { platforms: [...platforms] } : {}),
   });

@@ -167,15 +167,16 @@ offered the update.
    --app-version <version> BitSpring-windows-setup.exe` (in `apps/desktop`), giving
    `BitSpring-windows-setup.exe.sig`. Without `--app-version` the native app refuses the
    installer, and `updater-manifest.mjs --win-native-sig` refuses the signature.
-4. `latest.json`: `node apps/desktop/scripts/updater-manifest.mjs --version <version> --notes notes.md
-   --mac-sig <BitSpring.app.tar.gz.sig> --win-native-sig BitSpring-windows-setup.exe.sig [--linux-sig …]
-   [--changed …] > latest.json`. `--win-native-sig` replaces `--win-sig`: `windows-x86_64` and
-   `windows-native-x86_64` both point at the one installer.
-5. GitHub release `v<version>` with the installer, its `.sig`, `latest.json` and the other
-   platforms' assets; mark it Latest.
-6. `bitspring.app/updates/windows.json`: the same manifest (the website's copy, read first by
-   Tauri copies and the native app alike; a copy without `windows-native-x86_64` is passed over
-   by the native app, never by Tauri copies, so update it together with the release).
+4. The feed: `node apps/desktop/scripts/updater-manifest.mjs --platform windows --version <version>
+   --notes notes.md --win-native-sig BitSpring-windows-setup.exe.sig > windows.json`.
+   `windows-x86_64` and `windows-native-x86_64` both point at the one installer, under the tag
+   `windows-v<version>`.
+5. GitHub release `windows-v<version>` with the installer and its `.sig`, on a tag pushed to the
+   commit the installer was built from, created with `--verify-tag --latest=false`: `v0.27.1` stays the release marked Latest, and the other platforms' files are
+   no longer carried along (root `RELEASING.md`).
+6. `apps/website/public/updates/windows.json`: the manifest of step 4 (read first by Tauri copies
+   and the native app alike; a copy without `windows-native-x86_64` is passed over by the native
+   app, never by Tauri copies, so update it together with the release).
 7. Store: run the `Microsoft Store package` workflow (or `apps\windows\release\pack-msix.ps1`),
    check its install, launch and App Certification Kit results, and upload
    `BitSpring_<version>.0_x64.msix` from its artifact to Partner Center as the new package of the

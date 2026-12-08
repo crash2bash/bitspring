@@ -5,7 +5,8 @@ builds as `libbitspring.so` (see `crates/android/README.md`). The version is thi
 in `version.properties` here: an Android release changes that one file (nothing under
 `apps/desktop`, whose version belongs to the Tauri builds). The version code is
 `major * 1000000 + minor * 1000 + patch`. Only `arm64-v8a` is built. Publish an APK under the
-GitHub tag `v<version>` of that file: the site's update feed (`/updates/android.json`) takes the
+GitHub tag `android-v<version>` of that file (`v<version>` up to 0.28.1; see the root
+`RELEASING.md` for the numbering): the site's update feed (`/updates/android.json`) takes the
 version from the release tag, and a copy whose own version differs would be offered it forever.
 
 ## The three variants

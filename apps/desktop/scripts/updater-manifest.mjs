@@ -42,6 +42,17 @@
 //   BitSpring-linux.AppImage   the AppImage (it replaces itself on update; .deb installs don't update)
 // --base overrides the download address (for testing against a local server).
 //
+// From 0.29.0 each platform releases on its own, under a tag of its own (RELEASING.md at the
+// repository's root): a release of one platform carries that platform's files only. Its feed
+// on the website names that platform alone, from the release's tag:
+//
+//   node scripts/updater-manifest.mjs --platform windows --version 0.29.0 --notes notes.md \
+//     --win-native-sig <BitSpring-windows-setup.exe.sig> > windows.json
+//   node scripts/updater-manifest.mjs --platform linux --version 0.29.0 --notes notes.md \
+//     --linux-sig <BitSpring-linux.AppImage.sig> > linux.json
+//
+// The URLs point at <platform>-v<version> (--tag overrides it); changed_in is this version.
+//
 // Keep the Tauri migration build on the website's /updates/darwin.json. Pin the first
 // macOS 14+ Swift release separately, under /updates/darwin-swift.json, with:
 //   node scripts/updater-manifest.mjs --version VERSION --mac-swift-sig BitSpring-mac-swift.app.tar.gz.sig
@@ -54,7 +65,18 @@ const args = Object.fromEntries(
 );
 const swift = Object.hasOwn(args, "mac-swift-sig");
 const native = Object.hasOwn(args, "win-native-sig");
-const required = swift ? ["version", "mac-swift-sig"] : ["version", "mac-sig", native ? "win-native-sig" : "win-sig"];
+// One platform's own release (see the header): which signature it needs.
+const SINGLE = { windows: "win-native-sig", linux: "linux-sig" };
+const single = args.platform;
+if (single !== undefined && !SINGLE[single]) {
+  throw new Error(`--platform: ${single} has no feed made here (${Object.keys(SINGLE).join(", ")})`);
+}
+if (single && Object.keys(args).some((key) => !["platform", "version", "notes", "tag", "base", SINGLE[single]].includes(key))) {
+  throw new Error(`--platform ${single} takes --version, --notes, --tag, --base and --${SINGLE[single]} only`);
+}
+const required = single
+  ? ["version", SINGLE[single]]
+  : swift ? ["version", "mac-swift-sig"] : ["version", "mac-sig", native ? "win-native-sig" : "win-sig"];
 for (const k of required) if (!args[k]) throw new Error(`--${k} is required`);
 if (native && Object.hasOwn(args, "win-sig")) {
   throw new Error("--win-native-sig signs the one Windows installer: leave --win-sig out");
@@ -63,7 +85,8 @@ if (swift && ["mac-sig", "win-sig", "win-native-sig", "linux-sig", "changed", "p
   throw new Error("--mac-swift-sig generates a separate macOS migration manifest");
 }
 
-const base = args.base ?? `https://github.com/crash2bash/bitspring/releases/download/v${args.version}`;
+const tag = args.tag ?? (single ? `${single}-v${args.version}` : `v${args.version}`);
+const base = args.base ?? `https://github.com/crash2bash/bitspring/releases/download/${tag}`;
 const swiftArchive = "BitSpring-mac-swift.app.tar.gz";
 // The repository was called hi-fi until 0.4.1, and those Android builds only download from an
 // address under that name. GitHub redirects it to bitspring, so their APK link keeps the old one.
@@ -104,7 +127,20 @@ if (m) notes = m[1].trim();
 const pubDate = new Date().toISOString().replace(/\.\d+Z$/, "Z");
 const version = args.version;
 
-if (swift) {
+if (single) {
+  const entries = single === "windows"
+    ? (() => {
+        // Both Windows keys, as in a shared manifest: the native app reads windows-native-x86_64,
+        // installed Tauri copies windows-x86_64 (and 0.26.1 the bare OS name).
+        const entry = { signature: sig(args["win-native-sig"], "Windows (native)", false, true), url: `${base}/BitSpring-windows-setup.exe`, changed_in: version };
+        return { "windows-x86_64": entry, "windows-native-x86_64": entry, windows: entry };
+      })()
+    : (() => {
+        const entry = { signature: sig(args["linux-sig"], "Linux"), url: `${base}/BitSpring-linux.AppImage`, changed_in: version };
+        return { "linux-x86_64": entry, linux: entry };
+      })();
+  process.stdout.write(JSON.stringify({ version, notes, pub_date: pubDate, platforms: entries }, null, 2) + "\n");
+} else if (swift) {
   const signature = sig(args["mac-swift-sig"], "macOS Swift", true);
   const manifest = {
     version,

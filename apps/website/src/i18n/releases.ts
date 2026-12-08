@@ -9,6 +9,8 @@ import type { Locale } from "./locales";
 
 interface Release {
   version: string;
+  /** The GitHub tag: v0.28.1 up to 0.28.2, android-v0.29.0 from then on (see RELEASING.md). */
+  tag: string;
   name: string;
   platforms?: string[];
   /** ISO time the release was published. */
@@ -76,8 +78,10 @@ export function releasesHtml(locale: Locale, t: (key: string) => string): string
   const release = (r: Release) => {
     const oldName = r.name.startsWith("Hifi ") ? `<span class="rel-was">${escapeHtml(t("releases.as_hifi"))}</span>` : "";
     const platforms = r.platforms?.length ? `<bdi class="rel-platforms">${r.platforms.map(escapeHtml).join(" · ")}</bdi>` : "";
-    return `<li class="rel" id="v${r.version}">
-            <h3 class="rel-version"><a href="#v${r.version}">${r.version}</a>${platforms}${oldName}</h3>
+    // The tag, not the version, names the anchor: two platforms may release the same version.
+    // Older tags are v<version>, so links to #v0.28.1 keep working.
+    return `<li class="rel" id="${escapeHtml(r.tag)}">
+            <h3 class="rel-version"><a href="#${escapeHtml(r.tag)}">${r.version}</a>${platforms}${oldName}</h3>
             <div class="rel-notes" lang="en" dir="ltr">${notesHtml(r.notes)}</div>
             <a class="rel-files" href="${escapeHtml(r.url)}" rel="noopener">${escapeHtml(t("releases.files"))}</a>
           </li>`;
