@@ -166,7 +166,7 @@ impl Device {
     /// `dsd_rate / 16` with an integer format of at least 24 bits. (Whether the DAC decodes
     /// DoP can't be queried — that's the user's per-device switch.)
     pub fn supports_dop(&self, dsd_rate: u32) -> bool {
-        self.caps().is_some_and(|caps| caps.wide_int && caps.rates.contains(&(dsd_rate / 16)))
+        self.probed().is_some_and(|caps| caps.wide_int && caps.rates.contains(&(dsd_rate / 16)))
     }
 
     /// The layout this device takes DSD at `dsd_rate` (1-bit Hz) natively in: a card's own
@@ -180,13 +180,21 @@ impl Device {
         self.native_layout(dsd_rate).is_some()
     }
 
-    /// A card's device's caps: as found when it was first opened, else opened now, else (a
-    /// USB card another app holds: PipeWire, until it lets go) as the kernel lists them.
-    fn caps(&self) -> Option<Caps> {
-        let Self::Hw { card, dev } = self else { return None };
+    /// A card's device's caps: as found when it was first opened, else opened now.
+    fn probed(&self) -> Option<Caps> {
+        let Self::Hw { .. } = self else { return None };
         // In its own statement, so the cache's lock is let go before `probe` takes it again.
         let cached = caps_cache().lock().unwrap().get(&self.uid()).cloned();
-        cached.or_else(|| probe(self)).or_else(|| usb_stream_caps(card, *dev))
+        cached.or_else(|| probe(self))
+    }
+
+    /// [`Device::probed`], else (a USB card another app holds: PipeWire, until it lets go) as
+    /// the kernel lists it. For native DSD only: the listing's DSD rates are each a DSD
+    /// format's own, while its PCM rates and widths come from different alt settings, so it
+    /// can't say which rates take DoP.
+    fn caps(&self) -> Option<Caps> {
+        let Self::Hw { card, dev } = self else { return None };
+        self.probed().or_else(|| usb_stream_caps(card, *dev))
     }
 }
 
