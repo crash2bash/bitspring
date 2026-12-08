@@ -143,31 +143,38 @@ private struct MacLibraryBar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
+    /// The bar's width, the pills' and the section keys' (measured), for whether one row holds
+    /// the pills, the keys and the search at its narrowest.
+    @State private var width: CGFloat = 0
+    @State private var pillsWidth: CGFloat = 0
+    @State private var keysWidth: CGFloat = 0
+
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
+        let twoRows = width > 0 && width < pillsWidth + 12 + MacSearchField.narrowest + 12 + keysWidth
+        // (One layout or the other around the same views: the search keeps its focus, and what
+        // is typed in it, when the bar goes to two rows or back.)
+        let layout = twoRows ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            ViewThatFits(in: .horizontal) {
                 pills
-                tools(count: true)
+                ScrollView(.horizontal, showsIndicators: false) { pills }
             }
             .frame(height: 35)
             HStack(spacing: 12) {
-                pills
-                tools(count: false)
+                MacSearchField()
+                SectionKeys()
+                    .fixedSize()
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { keysWidth = $0 }
+                Spacer(minLength: 0)
+                ViewThatFits(in: .horizontal) {
+                    MacLibraryCount()
+                    Color.clear.frame(width: 0, height: 0)
+                }
             }
             .frame(height: 35)
-            VStack(alignment: .leading, spacing: 10) {
-                ViewThatFits(in: .horizontal) {
-                    pills
-                    ScrollView(.horizontal, showsIndicators: false) { pills }
-                }
-                .frame(height: 35)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { tools(count: true) }
-                    HStack(spacing: 12) { tools(count: false) }
-                }
-                .frame(height: 35)
-            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
         .glassTogether()
     }
 
@@ -177,14 +184,7 @@ private struct MacLibraryBar: View {
             library.view = view
         }
         .fixedSize()
-    }
-
-    @ViewBuilder
-    private func tools(count: Bool) -> some View {
-        MacSearchField()
-        SectionKeys()
-        Spacer(minLength: 0)
-        if count { MacLibraryCount() }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { pillsWidth = $0 }
     }
 }
 
@@ -227,6 +227,8 @@ extension View {
 /// The search (mac-library.html `.field`): a capsule of glass 220 wide (narrower where the bar
 /// is short of room), the lens and the words in 13.5. ⌘F goes to it; Escape empties it.
 private struct MacSearchField: View {
+    /// The narrowest the field goes.
+    static let narrowest: CGFloat = 132
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     @FocusState private var focused: Bool
@@ -256,7 +258,7 @@ private struct MacSearchField: View {
         }
         .padding(.horizontal, 13)
         .frame(height: 32)
-        .frame(minWidth: 130, idealWidth: 220, maxWidth: 220)
+        .frame(minWidth: Self.narrowest - 2, idealWidth: 220, maxWidth: 220)
         .padding(1)
         .contentShape(Capsule())
         .onTapGesture { focused = true }

@@ -51,12 +51,16 @@ struct MacNowPlaying: View {
 /// Now Playing in the Queue beside layout (Settings › Layout; the Tauri app's glass look, as
 /// the design's second layout has it), right of the queue's pane: the cover (150, smaller where
 /// the window is short) with the title beside it, 48 under the header; the signal card 24 under
-/// them with the seek bar closing it (or, with the lyrics on, the words in its place); the keys
+/// them with the seek bar closing it (or, with the lyrics on, the words in its place, the seek
+/// bar under them); what is above the keys scrolls where the window is too short; the keys
 /// centred at the foot, 30 from the bottom, the heart and the lyrics key among them. 40 in from
 /// either side, at most 1100 wide and centred.
 struct MacNowPlayingSide: View {
     @Environment(AppModel.self) private var model
     @Environment(\.webViewport) private var viewport
+    @State private var titleHeight: CGFloat = 150
+    @State private var upperHeight: CGFloat = 0
+    @State private var scrollHeight: CGFloat = 0
 
     var body: some View {
         let store = model.store
@@ -68,26 +72,45 @@ struct MacNowPlayingSide: View {
             // What the card, the keys and the gaps take; the cover gets what is left, up to 150.
             let cover = min(150, max(72, height - (24 + 300 + 20 + 68)))
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .center, spacing: 24) {
-                    CoverKey(side: cover)
-                        .macLaunchPart(0, scale: MacMotion.launchScale)
-                    MacTitle(lyricsOn: lyrics, cornerKeys: false)
-                        .macLaunchPart(2)
-                }
-                Group {
-                    if lyrics {
-                        LyricsFace()
-                            .frame(maxHeight: .infinity, alignment: .top)
-                            .transition(.opacity)
-                    } else {
-                        MacInstrument(readout: model.readout, sweep: MacSweep.key(store), narrow: content < 520, foot: AnyView(MacSeek()))
-                            .transition(.opacity)
+                // (Where the window is too short for the title and the card, they scroll above
+                // the keys, which stay in view; the words, with the lyrics on, take the height
+                // the title leaves.)
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .center, spacing: 24) {
+                            CoverKey(side: cover)
+                                .macLaunchPart(0, scale: MacMotion.launchScale)
+                            MacTitle(lyricsOn: lyrics, cornerKeys: false)
+                                .macLaunchPart(2)
+                        }
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { titleHeight = $0 }
+                        Group {
+                            if lyrics {
+                                VStack(spacing: 16) {
+                                    LyricsFace()
+                                        .frame(height: max(120, height - titleHeight - 24 - 16 - 32 - 20 - 68))
+                                    // (The seek bar stays: the card that holds it gives way to the words.)
+                                    MacSeek()
+                                }
+                                .transition(.opacity)
+                            } else {
+                                MacInstrument(readout: model.readout, sweep: MacSweep.key(store), narrow: content < 520, foot: AnyView(MacSeek()))
+                                    .transition(.opacity)
+                            }
+                        }
+                        .animation(Motion.content, value: lyrics)
+                        .padding(.top, 24)
+                        .macLaunchPart(3)
                     }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { upperHeight = $0 }
                 }
-                .animation(Motion.content, value: lyrics)
-                .padding(.top, 24)
-                .macLaunchPart(3)
-                Spacer(minLength: 20)
+                .scrollBounceBehavior(.basedOnSize)
+                // (Where it all fits, nothing is cut at the scroll view's edges: the card's
+                // shadow reaches past them.)
+                .scrollClipDisabled(upperHeight <= scrollHeight + 0.5)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { scrollHeight = $0 }
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.bottom, 20)
                 MacTransport(extras: true)
                     .background {
                         GeometryReader { keys in

@@ -106,31 +106,43 @@ private struct EqEditorColumn: View {
 private struct EqHead: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @State private var width: CGFloat = 0
+
+    /// Narrower than this (the editor beside the queue's pane in a small window), the tools go
+    /// under the name: on one line they leave the name no room.
+    static let oneLine: CGFloat = 430
 
     var body: some View {
         let eq = model.eq
-        HStack(spacing: 14) {
-            WebSwitch(label: s.t("eq.switch"), isOn: eq.heard, enabled: !eq.device.isEmpty) { _ in eq.toggleOn() }
-                .help(s.t("eq.switch"))
-                .accessibilityHint(eq.deviceName.map { s.t("enh.forDevice", ["device": s.deviceLabel($0)]) } ?? "")
-            MacPresetName()
-                .layoutPriority(1)
-            if let name = eq.deviceName {
-                // (Where the line is short, whose output it is gives way before the name.)
-                ViewThatFits(in: .horizontal) {
-                    Text(s.t("enh.forDevice", ["device": s.deviceLabel(name)]).lowercasedFirst(s.locale.code))
-                        .font(Web.font(.regular, 13.5))
-                        .foregroundStyle(Web.mist)
-                        .lineLimit(1)
-                        .fixedSize()
-                    Color.clear.frame(width: 0, height: 0)
+        let twoLines = width > 0 && width < Self.oneLine
+        // (One layout or the other around the same views: a name being typed keeps its field.)
+        let layout = twoLines ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 36))
+        layout {
+            HStack(spacing: 14) {
+                WebSwitch(label: s.t("eq.switch"), isOn: eq.heard, enabled: !eq.device.isEmpty) { _ in eq.toggleOn() }
+                    .help(s.t("eq.switch"))
+                    .accessibilityHint(eq.deviceName.map { s.t("enh.forDevice", ["device": s.deviceLabel($0)]) } ?? "")
+                MacPresetName()
+                    .layoutPriority(1)
+                if let name = eq.deviceName {
+                    // (Where the line is short, whose output it is gives way before the name.)
+                    ViewThatFits(in: .horizontal) {
+                        Text(s.t("enh.forDevice", ["device": s.deviceLabel(name)]).lowercasedFirst(s.locale.code))
+                            .font(Web.font(.regular, 13.5))
+                            .foregroundStyle(Web.mist)
+                            .lineLimit(1)
+                            .fixedSize()
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                    .accessibilityHidden(true)
                 }
-                .accessibilityHidden(true)
             }
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 34)
             EqTools()
+                .frame(height: 34)
         }
-        .frame(height: 34)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
     }
 }
 

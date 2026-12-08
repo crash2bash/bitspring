@@ -170,6 +170,11 @@ enum WebAmbient {
     ]
     static let lightEnd = 0.72
     static let veil: [Double] = [6, 10, 14]
+    /// The most the veil darkens (backdrop.ts stops at 0.62): with all of the picture kept, a
+    /// near-white cover would leave the page a light grey that the dim small text (the shelf's
+    /// years and formats) is hard to read on. Only covers brighter than about two-thirds of
+    /// white on average go past 0.62.
+    static let veilMost = 0.78
     /// How much of the web UI's picture is kept over the design's ground (#0b1217): all of it,
     /// the album's colours as bright as the Tauri app's glass look had them (the redesign of
     /// 8 December 2026; the first native window kept 0.32 of it).
@@ -207,7 +212,7 @@ enum WebAmbient {
             b[i] = Double(data[i * 4 + 2])
             luminance += 0.2126 * linear(data[i * 4]) + 0.7152 * linear(data[i * 4 + 1]) + 0.0722 * linear(data[i * 4 + 2])
         }
-        let veilAmount = min(0.62, 0.22 + luminance / Double(n) * 0.6)
+        let veilAmount = min(veilMost, 0.22 + luminance / Double(n) * 0.6)
         var tmp = [Double](repeating: 0, count: n)
         for k in 0..<4 {
             switch k {

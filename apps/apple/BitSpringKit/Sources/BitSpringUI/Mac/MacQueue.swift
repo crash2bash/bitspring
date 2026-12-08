@@ -111,8 +111,6 @@ struct MacQueueList: View {
 
     private func heading(_ all: [Entry]) -> some View {
         let store = model.store
-        let lengths = all.map { length($0.path) }
-        let total = lengths.allSatisfy { $0 != nil } ? lengths.reduce(0) { $0 + ($1 ?? 0) } : nil
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(s.t("nav.queue"))
                 .font(Web.font(.displaySemibold, 17))
@@ -121,6 +119,9 @@ struct MacQueueList: View {
                 .accessibilityAddTraits(.isHeader)
             if !all.isEmpty {
                 if count {
+                // (The total only where it shows: the pane at the side leaves it out.)
+                let lengths = all.map { length($0.path) }
+                let total = lengths.allSatisfy { $0 != nil } ? lengths.reduce(0) { $0 + ($1 ?? 0) } : nil
                 Text(s.list(s.tn("lib.nTracks", Double(all.count)), total.map { s.longDuration($0) }))
                     .font(Web.font(.regular, 13, num: true))
                     .foregroundStyle(Web.mockMistDim)
