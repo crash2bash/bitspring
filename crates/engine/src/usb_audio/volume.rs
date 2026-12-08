@@ -380,7 +380,7 @@ mod device {
         }
 
         /// A channel's volume range (UAC 1.0: GET_MIN, GET_MAX, GET_RES; UAC 2.0: GET RANGE,
-        /// asking the subrange count first as Linux does), as a [`Scale`]. None, logged with
+        /// asking the subrange count first), as a [`Scale`]. None, logged with
         /// the numbers, when the DAC refuses a request or the range makes no sense.
         fn volume_range(&self, unit: u8, channel: u8) -> Result<Option<Scale>, UsbAudioError> {
             let iface = self.function.control_interface;

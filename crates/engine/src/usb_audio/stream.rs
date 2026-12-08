@@ -26,7 +26,7 @@ use super::{
 };
 use crate::output::OutFormat;
 
-/// Control transfers time out after this (snd-usb-audio uses 1 s for its class requests too).
+/// Control transfers time out after this (a class request answers in far less).
 const CONTROL_TIMEOUT_MS: u32 = 1000;
 /// Audio per OUT URB. See [`ring_plan`] for the numbers.
 const URB_US: u32 = 2000;
@@ -387,8 +387,8 @@ impl<T: Transport> Shared<T> {
 
 impl<T: Transport> Drop for Shared<T> {
     /// Give the DAC back to Android: put its volume back as we found it (if we changed it),
-    /// release every interface, then let snd-usb-audio bind again. It probes on the AudioControl interface and claims the streaming ones itself
-    /// (`usb_audio_probe` → `snd_usb_create_streams`), so all must be free first and the
+    /// release every interface, then let snd-usb-audio bind again. It binds on the AudioControl
+    /// interface and claims the streaming ones itself, so all must be free first and the
     /// AudioControl one goes first; the others then answer EBUSY (already bound), which is
     /// fine.
     ///
@@ -739,8 +739,7 @@ impl<T: Transport> UsbDac<T> {
         Ok(UsbStream { info, format, fps: self.speed.frames_per_second(), control, thread: Some(thread) })
     }
 
-    /// The start sequence of snd-usb-audio's `snd_usb_endpoint_prepare()`: deselect the alt
-    /// setting first; UAC 1.0 selects the alt before setting the rate (its rate lives on the
+    /// The start sequence: deselect the alt setting first; UAC 1.0 selects the alt before setting the rate (its rate lives on the
     /// endpoint, which only exists in the alt), UAC 2.0 sets the clock first and selects the
     /// alt last.
     fn configure(&self, alt: &StreamAlt, rate: u32) -> Result<(), UsbAudioError> {
@@ -757,9 +756,9 @@ impl<T: Transport> UsbDac<T> {
         }
     }
 
-    /// snd-usb-audio's `set_sample_rate_v1()`: SET CUR on the endpoint if it has the control,
-    /// then read it back. Devices that can't be read back (a STALL, an error, or 0) are
-    /// trusted, as Linux does; one that reads back another rate is not.
+    /// UAC 1.0 rate (§5.2.3.2.3.1): SET CUR on the endpoint if it has the control, then read it
+    /// back. Devices that can't be read back (a STALL, an error, or 0) are trusted, since many
+    /// don't implement GET CUR; one that reads back another rate is not.
     fn set_rate_uac1(&self, alt: &StreamAlt, rate: u32) -> Result<(), UsbAudioError> {
         if !alt.rates.allows(rate) {
             return Err(UsbAudioError::RateUnsupported { rate });
@@ -797,11 +796,10 @@ impl<T: Transport> UsbDac<T> {
     }
 
     /// The clock source under `node` that will run `rate`, switching selectors on the way if
-    /// the input they have selected can't. Mirrors snd-usb-audio's `__uac_clock_find_source()`
-    /// (keep the current pin if it works, else try the others and select the first that does),
-    /// judging "works" by the source's rate range rather than only its validity, since a DAC
-    /// may have one clock per rate family behind a selector. Multipliers pass through, as in
-    /// Linux: the rate is set on the source.
+    /// the input they have selected can't: keep the current pin if it works, else try the others
+    /// and select the first that does. "Works" is judged by the source's rate range, not only
+    /// its validity, since a DAC may have one clock per rate family behind a selector (UAC 2.0
+    /// §4.7.2.2). Multipliers pass through: the rate is set on the source.
     fn route_clock(&self, node: &ClockNode, rate: u32) -> Result<Option<ClockSource>, UsbAudioError> {
         match node {
             ClockNode::Source(s) => Ok(self.source_can(s, rate)?.then_some(*s)),
@@ -836,7 +834,7 @@ impl<T: Transport> UsbDac<T> {
 
     /// Whether clock source `s` can run `rate`: its RANGE says so, or (no RANGE answer) it is
     /// programmable, or it already runs at it. An external clock must also be valid (locked to
-    /// its input), as Linux requires of every clock it switches to.
+    /// its input, CS_CLOCK_VALID_CONTROL): an invalid clock doesn't run at all.
     fn source_can(&self, s: &ClockSource, rate: u32) -> Result<bool, UsbAudioError> {
         if s.kind == ClockKind::External && s.validity != Access::None && self.clock_valid(s.id)? == Some(false) {
             return Ok(false);
@@ -874,7 +872,7 @@ impl<T: Transport> UsbDac<T> {
         })
     }
 
-    /// A clock source's rates (GET RANGE, asking the subrange count first as Linux does).
+    /// A clock source's rates (GET RANGE, asking the subrange count first).
     /// None when the device doesn't answer.
     fn clock_ranges(&self, clock: u8) -> Result<Option<Vec<FreqRange>>, UsbAudioError> {
         let iface = self.function.control_interface;
@@ -904,7 +902,7 @@ impl<T: Transport> UsbDac<T> {
         soft(self.shared.control_in(uac2::get_clock_selector(selector, iface)).and_then(|a| requests::parse_u8(&a)))
     }
 
-    /// snd-usb-audio's `uac_clock_selector_set_val()`: SET CUR, then read it back.
+    /// Select a clock selector's input (CX_CLOCK_SELECTOR_CONTROL): SET CUR, then read it back.
     fn select_pin(&self, selector: u8, pin: u8) -> Result<bool, UsbAudioError> {
         let iface = self.function.control_interface;
         if soft(self.shared.control_out(uac2::set_clock_selector(selector, iface, pin)))?.is_none() {
@@ -919,9 +917,9 @@ impl<T: Transport> UsbDac<T> {
         })
     }
 
-    /// snd-usb-audio's `snd_usb_set_sample_rate_v2v3()`: read the rate, SET CUR it if it
-    /// differs and the control is programmable, read it back, then check the clock's validity.
-    /// Linux carries on after a mismatch; a bit-perfect player can't, so a rate that never reads
+    /// UAC 2.0/3.0 rate (CS_SAM_FREQ_CONTROL): read the rate, SET CUR it if it differs and the
+    /// control is programmable, read it back, then check the clock's validity. A bit-perfect
+    /// player can't carry on after a mismatch, so a rate that never reads
     /// back right (after `RATE_TRIES` reads) is an error. A rate or validity that can't be read
     /// at all is trusted.
     fn set_clock_rate(&self, s: &ClockSource, rate: u32) -> Result<(), UsbAudioError> {
@@ -1473,8 +1471,8 @@ fn stream<T: Transport>(
     fatal
 }
 
-/// End a stream: cancel and reap every URB, put the interface back to alt 0 (snd-usb-audio's
-/// `endpoint_set_interface(…, false)` on stop), and mark the device free for the next one.
+/// End a stream: cancel and reap every URB, put the interface back to alt 0 (the zero-bandwidth
+/// setting every streaming interface has), and mark the device free for the next one.
 /// A device that is gone skips alt 0; one whose stream was interrupted gets it (it is still
 /// there) and its handle is marked stale.
 fn finish<T: Transport>(

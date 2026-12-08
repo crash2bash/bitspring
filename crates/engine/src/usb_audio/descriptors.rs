@@ -566,7 +566,7 @@ impl RawAlt {
         let data = *self.endpoints.iter().find(|e| e.is_iso() && !e.is_in() && !e.is_feedback())?;
         let terminal_link = self.terminal_link?;
         // UAC 1.0 names the feedback endpoint in bSynchAddress (direction bit sometimes
-        // missing, as Linux also allows for); UAC 2.0 marks it by usage type.
+        // missing on some devices); UAC 2.0 marks it by usage type.
         let synch = data.synch_address | 0x80;
         let feedback = self
             .endpoints

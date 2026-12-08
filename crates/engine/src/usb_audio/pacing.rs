@@ -26,8 +26,7 @@ pub fn nominal_q16(rate: u32, speed: UsbSpeed) -> u32 {
 ///
 /// The spec says 10.14 in 3 bytes per 1 ms frame on full speed and 16.16 in 4 bytes per
 /// 125 µs microframe on high speed, but devices get it wrong both ways (3 bytes on high
-/// speed, 16.16 per frame, …). Like Linux's snd-usb-audio (`snd_usb_handle_sync_urb`), the
-/// first value decides the format: it is shifted left or right a bit at a time until it lies
+/// speed, 16.16 per frame, …). So the first value decides the format: it is shifted left or right a bit at a time until it lies
 /// within −25 % / +50 % of the nominal rate, and that shift is kept for later values. A value
 /// is then believed only within −12.5 % / +25 % of nominal; anything else is ignored (the
 /// last good value stays) and the next value guesses the format again, in case the guess
@@ -328,7 +327,7 @@ mod tests {
         // After a rejection the format is guessed again: a 10.14 value is now understood.
         let v = 6u32 << 14;
         assert_eq!(d.push(&v.to_le_bytes()[..3]), Some(v << 2));
-        // Values only the top nibble of could change are masked to 28 bits, as Linux does.
+        // Values only the top nibble of could change are masked to 28 bits: some devices set them.
         assert_eq!(d.push(&(0xF000_0000u32 | (6 << 14)).to_le_bytes()), Some(6 << 16));
         // Far-off garbage can't make the shift search run away.
         let mut d = FeedbackDecoder::new(48_000, UsbSpeed::High);

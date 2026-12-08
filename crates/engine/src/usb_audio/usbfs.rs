@@ -131,9 +131,9 @@ pub const USBDEVFS_GET_SPEED: u32 = ioc(IOC_NONE, 31, 0);
 
 pub const URB_TYPE_ISO: u8 = 0;
 /// `USBDEVFS_URB_ISO_ASAP`: start right after what is queued on the endpoint (or as soon as
-/// possible when nothing is), as snd-usb-audio's URBs do.
+/// possible when nothing is), so the stream runs on without gaps between URBs.
 pub const URB_ISO_ASAP: u32 = 0x02;
-/// The kernel refuses isochronous URBs with more packets than this (`proc_do_submiturb`).
+/// usbfs refuses isochronous URBs with more packets than this.
 pub const MAX_ISO_PACKETS: usize = 128;
 /// `USBDEVFS_DISCONNECT_CLAIM_EXCEPT_DRIVER`: unbind any driver but the one named.
 pub const DISCONNECT_CLAIM_EXCEPT_DRIVER: u32 = 0x02;
