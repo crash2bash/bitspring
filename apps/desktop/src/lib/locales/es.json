@@ -615,6 +615,7 @@
   "eq.saved": "Guardado: {path}",
   "eq.dismiss": "Ocultar",
   "eq.backup": "Hacer copia de todos los preajustes",
+  "eq.restoreBackup": "Restaurar desde la copia",
   "eq.playing": "Sonando",
   "eq.bandsCount": { "one": "{n} banda", "many": "{n} bandas", "other": "{n} bandas" },
   "eq.withCurve": "curva",

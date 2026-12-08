@@ -61,6 +61,7 @@ import dev.local.hifi.i18n.resolveLocale
 import dev.local.hifi.ui.player.PlayerScreen
 import dev.local.hifi.ui.eq.EqualizerScreen
 import dev.local.hifi.ui.eq.EqualizerState
+import dev.local.hifi.ui.eq.EqFilePicker
 import dev.local.hifi.ui.eq.HeadphonePickerSheet
 import dev.local.hifi.ui.eq.PasteSheet
 import androidx.compose.runtime.LaunchedEffect
@@ -197,6 +198,7 @@ fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, s
                     // The equalizer's sheets, over any tab (the headphone hint opens the picker).
                     HeadphonePickerSheet(shell.eq)
                     PasteSheet(shell.eq)
+                    EqFilePicker(shell.eq)
                     // A track's quality report, from the badges of an album page.
                     QualitySheet(checks, library.dynamics)
                     // Over the whole screen: the processing is a long read on a phone.

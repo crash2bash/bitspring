@@ -615,6 +615,7 @@
   "eq.saved": "Kaydedildi: {path}",
   "eq.dismiss": "Gizle",
   "eq.backup": "Tüm ön ayarları yedekle",
+  "eq.restoreBackup": "Yedekten geri yükle",
   "eq.playing": "Çalıyor",
   "eq.bandsCount": { "one": "{n} bant", "other": "{n} bant" },
   "eq.withCurve": "eğri",

@@ -615,6 +615,7 @@
   "eq.saved": "Tallennettu: {path}",
   "eq.dismiss": "Piilota",
   "eq.backup": "Varmuuskopioi kaikki esiasetukset",
+  "eq.restoreBackup": "Palauta varmuuskopiosta",
   "eq.playing": "Soi",
   "eq.bandsCount": { "one": "{n} kaista", "other": "{n} kaistaa" },
   "eq.withCurve": "käyrä",

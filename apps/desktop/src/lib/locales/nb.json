@@ -615,6 +615,7 @@
   "eq.saved": "Lagret: {path}",
   "eq.dismiss": "Skjul",
   "eq.backup": "Sikkerhetskopier alle forhåndsinnstillinger",
+  "eq.restoreBackup": "Gjenopprett fra sikkerhetskopi",
   "eq.playing": "Spilles",
   "eq.bandsCount": { "one": "{n} bånd", "other": "{n} bånd" },
   "eq.withCurve": "kurve",

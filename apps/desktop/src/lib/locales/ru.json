@@ -620,6 +620,7 @@
   "eq.saved": "Сохранено: {path}",
   "eq.dismiss": "Скрыть",
   "eq.backup": "Резервная копия всех пресетов",
+  "eq.restoreBackup": "Восстановить из резервной копии",
   "eq.playing": "Звучит",
   "eq.bandsCount": { "one": "{n} полоса", "few": "{n} полосы", "many": "{n} полос", "other": "{n} полосы" },
   "eq.withCurve": "кривая",

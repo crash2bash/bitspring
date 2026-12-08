@@ -620,6 +620,7 @@
   "eq.saved": "Збережено: {path}",
   "eq.dismiss": "Сховати",
   "eq.backup": "Резервна копія всіх пресетів",
+  "eq.restoreBackup": "Відновити з резервної копії",
   "eq.playing": "Звучить",
   "eq.bandsCount": { "one": "{n} смуга", "few": "{n} смуги", "many": "{n} смуг", "other": "{n} смуги" },
   "eq.withCurve": "крива",
