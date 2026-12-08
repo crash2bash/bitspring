@@ -143,7 +143,7 @@ First release in the App Store.
 ```
 BitSpring is a music player for the user's own audio files. It has no account and no in-app purchases. Its only internet use is the equalizer's headphone profiles: when the user opens them, it downloads a catalog of AutoEQ headphone corrections (a public JSON file) from the BitSpring website, at most once a month; nothing is sent besides the request itself. Everything else is on the local network: it finds UPnP/DLNA and Google Cast network players (Sonos, WiiM, Chromecast and the like) and streams the user's music to them, which is why it asks for local network access. When the user turns on the phone remote in Settings, it also serves a small control page to phones on the same network (off by default, protected by a random address).
 
-To try it: on iPhone, add audio files with the "Add files" button in the library (any FLAC, WAV, MP3 or AAC file works) or copy them into Files → On My iPhone → BitSpring. On Mac, press "Add folder" and pick any folder with music.
+To try it: on iPhone, add audio files with the "Add files" button in the library (any FLAC, WAV, MP3 or AAC file works) or copy them into Files → On My iPhone → BitSpring. On Mac, press "Choose folder" in the Library and pick any folder with music, or "Add files" on the player. The Mac app reads only the folders and files the user picks in the Open panel or drops on its window, and saves EQ presets and playlists only through the Save panel; it uses no other file access entitlements.
 
 A USB DAC is not required: the app plays through the built-in speaker or headphones too, and the indicator then shows the path the signal takes. Bit-perfect playback is offered on the Mac only; the iPhone listing says so.
 ```
@@ -153,12 +153,35 @@ A USB DAC is not required: the app plays through the built-in speaker or headpho
 - iPhone: 6.9" display (1320 × 2868), 3 to 10 screenshots: `screenshots/iphone-6.9`, taken with
   `node scripts/store-screenshots.mjs iphone`. The equalizer stays on in every shot, so none shows
   the bit-perfect state (the iPhone isn't sold as bit-perfect).
-- Mac: 2880 × 1800 (16:10), 1 to 10 screenshots: `screenshots/mac`, taken with
-  `node scripts/store-screenshots.mjs mac`.
-- iPhone Duo (`APP_IPHONE_DUO` in the API): none yet, so the App Store scales the 6.9" shots.
-  Add real Duo shots (outer and unfolded screen) with the next update; screenshots can't be
-  added while a version is in review. The Duo simulator needs its own iOS runtime
-  (`xcodebuild -downloadPlatform iOS`) — it was missing on 2026-12-02.
+- Mac: 2880 × 1800 (16:10), 1 to 10 screenshots: `screenshots/mac`, six demo scenes of the
+  native Swift app (bit-perfect, Library, an album, the Equalizer with the Audeze LCD-2 profile,
+  upsampling, lyrics), taken with `store/mac-capture.sh shots <Debug BitSpringN.app>` (window
+  1440 × 900 pt on a Retina display, no Streaming tab: `-demoStreaming NO`). They go through the
+  asset library: `node scripts/appstore-assets.mjs mac --mac`.
+- Mac app preview: `previews/mac.mp4`, 1920 × 1080, 30 fps, 29 s, the same six scenes live,
+  recorded with `store/mac-capture.sh takes <app> <folder>` and cut by `previews/mac/edit.sh
+  <folder>` (cross-dissolves, the iPhone preview's synthesized pad). Poster frame 2 s in.
+  `node scripts/appstore-assets.mjs preview --mac`; the header and search pictures go on the Mac
+  page the same way (`header --mac`, `search --mac`).
+- iPhone Duo: `screenshots/iphone-duo`, the folded Duo's outer screen (1398 × 2034; the open
+  screen is 2007 × 2853 or 2853 × 2007), SwiftUI demo scenes on the Duo simulator
+  (`-demo upsampled`, `-demo eqprofile -tab eq`), taken with `xcrun simctl io <udid> screenshot
+  --display=1`, then flattened (`ffmpeg -i in.png -pix_fmt rgb24 out.png`: simctl saves RGBA,
+  and App Store specs allow no alpha). They go through the asset library, not `appScreenshotSets`:
+  `node scripts/appstore-assets.mjs duo`.
+- Product page header (21:9, 3840 × 1646) and search results picture (3:2, 1920 × 1280 to
+  3840 × 2560), `creative/header.png` and `creative/search.png`: gold spiral of the icon on
+  dark navy, no text; the header keeps its top and lower left quiet for the icon, name and Get
+  button drawn over it. `node scripts/appstore-assets.mjs header|search`.
+- App preview (iPhone 6.9"): `previews/iphone-6.9.mp4`, 886 × 1920, 30 fps, 15–30 s, a sound
+  track required (Apple's spec). One take of a scripted tour of the demo app (`previews/tour`:
+  an XCUITest that taps through `-demo eqprofile` and picks Audeze LCD-2 from the headphone
+  catalogue, recorded with `simctl io recordVideo`), cut
+  where the screen is still and laid over our own synthesized pad (`tour/edit.sh`, no
+  third-party music). Never the bit-perfect state (the Lyrics demo plays bit-perfect: left
+  out). `node scripts/appstore-assets.mjs preview`; the poster frame is 5 s in, the Signal face.
+- Asset-library placements can't be added while the version waits for or is in review (409
+  `STATE_ERROR.INVALID_STATE`): add them while the version is being prepared.
 - Both with `npm run dev` running. Like the App Store builds they have no Streaming tab; covers
   are our own abstract art (src/lib/mockCovers.ts). English only: the App Store shows the
   English screenshots for every language.
@@ -220,6 +243,22 @@ productbuild --component ../../target/universal-apple-darwin/release/bundle/maco
   --sign "3rd Party Mac Developer Installer: Oleksandr Hurov (ZYVJ4SQ3GZ)" ../../target/BitSpring-mas.pkg
 security list-keychains -d user -s ~/Library/Keychains/login.keychain-db   # take it out again
 ```
+
+Mac, the native Swift app (0.28.1 on): the core with `crates/apple/build.sh --store`, then
+`xcodegen generate --spec apps/apple/project.yml` and a Release build of `BitSpring-macOS` with
+`CODE_SIGNING_ALLOWED=NO` (Xcode's manual signing on the command line also tries to give the
+Swift package's resource bundles the profile, and fails). Then, by hand: copy
+`~/.appstore/bitspring_mas.provisionprofile` to `BitSpring.app/Contents/embedded.provisionprofile`,
+`codesign -f -s "Apple Distribution: Oleksandr Hurov (ZYVJ4SQ3GZ)" -o runtime --entitlements
+src-tauri/AppStore.entitlements BitSpring.app`, and `productbuild --component <that BitSpring.app>
+/Applications --sign "3rd Party Mac Developer Installer: Oleksandr Hurov (ZYVJ4SQ3GZ)"
+BitSpring-mas.pkg` (the Xcode build's app, not the Tauri bundle above). On 2026-12-08 the
+password stored for `bitspring-signing.keychain-db` didn't open it: the build signed from a
+throwaway keychain instead (`security create-keychain` in a temporary folder, `security import`
+of `~/.appstore/{dist,installer}.{key,cer}`, `security set-key-partition-list`, deleted after).
+Before uploading, check the sandbox with an ad-hoc signed copy under another bundle id (the
+App Store signature doesn't run locally): it should start, list the outputs and play a file
+opened from Finder, with no `deny` from the sandbox in `log show`.
 
 Upload either one (`-t ios` with the .ipa from src-tauri/gen/apple/build/arm64, `-t macos` with the .pkg):
 

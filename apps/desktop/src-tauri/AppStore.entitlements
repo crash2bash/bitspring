@@ -29,11 +29,9 @@
 	<!-- Keeps those folders across launches (bookmarks.rs). -->
 	<key>com.apple.security.files.bookmarks.app-scope</key>
 	<true/>
-	<!-- ~/Music, without asking: where most libraries already are. -->
-	<key>com.apple.security.assets.music.read-only</key>
-	<true/>
-	<!-- Exports that go straight to Downloads. -->
-	<key>com.apple.security.files.downloads.read-write</key>
-	<true/>
+	<!-- Nothing else. App Review (2.4.5(i), 0.25.3) rejected assets.music.read-only and
+	     files.downloads.read-write as unused, and they were: the Mac app never reads ~/Music
+	     on its own (folders come only from the open panel) and saves exports only through the
+	     save panel. Add an entitlement only together with the code that needs it. -->
 </dict>
 </plist>

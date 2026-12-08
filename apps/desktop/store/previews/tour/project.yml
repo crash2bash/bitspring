@@ -1,0 +1,19 @@
+name: Tour
+options:
+  bundleIdPrefix: dev.local.tour
+targets:
+  TourUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources: [Tour]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      CODE_SIGNING_ALLOWED: NO
+schemes:
+  Tour:
+    build:
+      targets:
+        TourUITests: [test]
+    test:
+      targets: [TourUITests]

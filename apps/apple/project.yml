@@ -91,8 +91,8 @@ targets:
         PRODUCT_NAME: BitSpring
         INFOPLIST_KEY_CFBundleDisplayName: BitSpring
         # The Mac App Store's version (the website build's is in project-website.yml).
-        MARKETING_VERSION: "0.27.5"
-        CURRENT_PROJECT_VERSION: "0.27.5"
+        MARKETING_VERSION: "0.28.1"
+        CURRENT_PROJECT_VERSION: "0.28.1"
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.music
         INFOPLIST_FILE: macOS/Info.plist
         ENABLE_HARDENED_RUNTIME: YES

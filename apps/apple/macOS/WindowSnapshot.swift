@@ -8,6 +8,24 @@ import AppKit
 /// come out flat.)
 @MainActor
 enum WindowSnapshot {
+    /// `-windowsize <w>x<h>` (debug builds): the window made that many points once it is up, and
+    /// centred. For the Mac App Store screenshots: 1440x900 is 2880 × 1800 on a Retina display.
+    /// (The title bar is hidden and the content runs under it, so the content is the window.)
+    static func resize(to spec: String) {
+        let sides = spec.lowercased().split(separator: "x").compactMap { Double($0) }
+        guard sides.count == 2 else { return }
+        Task { @MainActor in
+            for _ in 0..<100 {
+                if let window = NSApp.windows.first(where: \.isVisible) {
+                    window.setContentSize(NSSize(width: sides[0], height: sides[1]))
+                    window.center()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
     static func start(to prefix: String) {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(5))
