@@ -438,7 +438,9 @@ struct MacTrackTable: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     @State private var width: CGFloat = 0
-    @State private var outer: CGFloat = 0
+    /// The width the table is offered (measured on an empty line, which a wide row never
+    /// widens), for the header's columns before the scroll view has told its own.
+    @State private var offered: CGFloat = 0
     @State private var selected: String?
     @FocusState private var focused: Bool
     /// A new order asked for from the header and not come yet (the list is sorted off the main
@@ -451,9 +453,12 @@ struct MacTrackTable: View {
         let tracks = library.shownTracks
         let paths = tracks.map(\.path)
         let cells: [TrackCell] = [.cover, .title, .artist, .album, .format] + (library.anyDynamics ? [.dr] : []) + [.time] + (library.ratingsShown ? [.rating] : []) + [.heart]
-        let cols = TrackCols(cells, width: width > 0 ? width : outer)
+        let cols = TrackCols(cells, width: width > 0 ? width : offered)
         let now = model.store.now?.path
         VStack(alignment: .leading, spacing: 0) {
+            Color.clear
+                .frame(height: 0)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width.rounded(.down) }) { offered = $0 }
             MacTableHeader(cols: cols, sort: (library.trackSort, library.trackAscending)) { key in
                 // The rows find their new places in ``Motion/content`` once the order comes.
                 sorting = true
@@ -488,7 +493,9 @@ struct MacTrackTable: View {
                         }
                         .scrollTargetLayout()
                         .frame(width: width > 0 ? width : nil)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        // (minWidth 0: the frame takes the scroll view's width, never the rows'
+                        // last one, so the scroll view narrows with the window and tells it.)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .modifier(MacRowChanges(ids: paths, animate: sorting))
                     }
                     .contentMargins(.bottom, macFootRoom, for: .scrollContent)
@@ -506,7 +513,6 @@ struct MacTrackTable: View {
                 }
             }
         }
-        .onGeometry({ $0.size.width }) { outer = $0 }
         .onChange(of: paths) { sorting = false }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(s.t("lib.tracks"))

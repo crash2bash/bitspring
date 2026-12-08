@@ -208,7 +208,7 @@ private struct AlbumProof: View {
                     }
                 }
                 .frame(width: width > 0 ? width : nil, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.automatic)
             .softTopEdge()

@@ -26,7 +26,7 @@ struct MacEqualizer: View {
                 Color.clear
             } else if eq.eqs?.presets.isEmpty == true {
                 ScrollView {
-                    EmptyEditor()
+                    MacEmptyEditor()
                         .padding(.vertical, 20)
                         .frame(maxWidth: 620, alignment: .leading)
                 }
@@ -103,6 +103,64 @@ private struct EqEditorColumn: View {
 }
 
 /// The switch, the name, whose output, the tools (mac-eq.html `.eqhead`).
+/// No presets yet, on the Mac (the shared EmptyEditor drawn as the Mac's other pages are, the
+/// empty library's in particular): the heading, what can be done; the templates as keys of glass;
+/// under them the headphone profiles, the way most begin, lit as the library's Choose a folder,
+/// beside a file and pasted text; what can be read, under those.
+private struct MacEmptyEditor: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let eq = model.eq
+        VStack(alignment: .leading, spacing: 0) {
+            Text(s.t("eq.emptyTitle"))
+                .font(Web.font(.displaySemibold, 28))
+                .foregroundStyle(Web.porcelain)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(s.t("eq.emptyText"))
+                .font(Web.font(.regular, 15))
+                .foregroundStyle(Web.mist)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+            Wrap(spacing: 10) {
+                ForEach(EqTemplate.all) { tpl in
+                    GlassKey(action: { eq.create(tpl.make(s.t("eq.tpl.\(tpl.key)"))) }) {
+                        Text(s.t("eq.tpl.\(tpl.key)")).font(Web.font(.medium, 14)).foregroundStyle(Web.porcelain)
+                    }
+                }
+            }
+            .padding(.top, 22)
+            Wrap(spacing: 10) {
+                Button { eq.picking = "" } label: {
+                    Text(s.t("eq.importHeadphones"))
+                        .font(Web.font(.semibold, 14))
+                        .foregroundStyle(Web.ink)
+                        .lineLimit(1)
+                        .frame(height: 32)
+                        .padding(.horizontal, 16)
+                        .background(Capsule().fill(Web.porcelain))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(MacKeyStyle())
+                GlassKey(action: { eq.choosingFiles = true }) {
+                    Text(s.t("eq.importFile")).font(Web.font(.medium, 14)).foregroundStyle(Web.porcelain)
+                }
+                GlassKey(action: { eq.pasting = true }) {
+                    Text(s.t("eq.importPaste")).font(Web.font(.medium, 14)).foregroundStyle(Web.porcelain)
+                }
+            }
+            .padding(.top, 14)
+            Text(s.t("eq.importHelp"))
+                .font(Web.font(.regular, 13))
+                .foregroundStyle(Web.mockMistDim)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 12)
+        }
+    }
+}
+
 private struct EqHead: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s

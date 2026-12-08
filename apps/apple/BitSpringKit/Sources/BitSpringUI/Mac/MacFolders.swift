@@ -85,7 +85,7 @@ struct MacFolderList: View {
                         }
                         .scrollTargetLayout()
                         .frame(width: width > 0 ? width : nil, alignment: .leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     }
                     .contentMargins(.bottom, macFootRoom, for: .scrollContent)
                     .softTopEdge()

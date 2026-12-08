@@ -143,18 +143,11 @@ private struct MacLibraryBar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
-    /// The bar's width, the pills' and the section keys' (measured), for whether one row holds
-    /// the pills, the keys and the search at its narrowest.
-    @State private var width: CGFloat = 0
-    @State private var pillsWidth: CGFloat = 0
-    @State private var keysWidth: CGFloat = 0
-
     var body: some View {
-        let twoRows = width > 0 && width < pillsWidth + 12 + MacSearchField.narrowest + 12 + keysWidth
-        // (One layout or the other around the same views: the search keeps its focus, and what
-        // is typed in it, when the bar goes to two rows or back.)
-        let layout = twoRows ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
-        layout {
+        // (One layout around the same views, choosing one row or two from the width it is
+        // offered, measured afresh on every pass: the search keeps its focus, and what is typed
+        // in it, when the bar goes to two rows or back.)
+        LibraryBarRows(spacing: 12, rowSpacing: 10) {
             ViewThatFits(in: .horizontal) {
                 pills
                 ScrollView(.horizontal, showsIndicators: false) { pills }
@@ -164,7 +157,6 @@ private struct MacLibraryBar: View {
                 MacSearchField()
                 SectionKeys()
                     .fixedSize()
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { keysWidth = $0 }
                 Spacer(minLength: 0)
                 ViewThatFits(in: .horizontal) {
                     MacLibraryCount()
@@ -173,8 +165,6 @@ private struct MacLibraryBar: View {
             }
             .frame(height: 35)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
         .glassTogether()
     }
 
@@ -184,7 +174,48 @@ private struct MacLibraryBar: View {
             library.view = view
         }
         .fixedSize()
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { pillsWidth = $0 }
+    }
+}
+
+/// The library bar's two parts, the pills and the tools (the search, the keys, the count): on
+/// one row where the pills at their own width and the tools at their narrowest fit, the tools
+/// taking what the pills leave; otherwise the tools on a row of their own under the pills.
+struct LibraryBarRows: Layout {
+    var spacing: CGFloat
+    var rowSpacing: CGFloat
+
+    private func oneRow(_ width: CGFloat?, _ subviews: Subviews) -> Bool {
+        guard let width, subviews.count == 2 else { return true }
+        let pills = subviews[0].sizeThatFits(.unspecified).width
+        let tools = subviews[1].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
+        return pills + spacing + tools <= width + 0.5
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let width = proposal.width
+        if oneRow(width, subviews) {
+            let pills = subviews[0].sizeThatFits(.unspecified)
+            let tools = subviews[1].sizeThatFits(ProposedViewSize(width: width.map { max(0, $0 - pills.width - spacing) }, height: nil))
+            return CGSize(width: width ?? pills.width + spacing + tools.width, height: max(pills.height, tools.height))
+        }
+        let pills = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let tools = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        return CGSize(width: width ?? max(pills.width, tools.width), height: pills.height + rowSpacing + tools.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        if oneRow(bounds.width, subviews) {
+            let pills = subviews[0].sizeThatFits(.unspecified)
+            subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(pills))
+            let rest = max(0, bounds.width - pills.width - spacing)
+            subviews[1].place(at: CGPoint(x: bounds.minX + pills.width + spacing, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: rest, height: nil))
+        } else {
+            let pills = subviews[0].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: pills.height))
+            subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + pills.height + rowSpacing), proposal: ProposedViewSize(width: bounds.width, height: nil))
+        }
     }
 }
 
@@ -459,7 +490,7 @@ struct MacShelf: View {
                     .id(MacShelf.top)
                 }
                 }
-                .frame(maxWidth: .infinity, minHeight: 1, alignment: .topLeading)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 1, alignment: .topLeading)
             }
             .scrollIndicators(.automatic)
             .contentMargins(.bottom, macFootRoom, for: .scrollContent)
@@ -758,7 +789,7 @@ private struct MacGroupList: View {
                 }
                 .scrollTargetLayout()
                 .frame(width: width > 0 ? width : nil, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
             .contentMargins(.bottom, macFootRoom, for: .scrollContent)
             .softTopEdge()

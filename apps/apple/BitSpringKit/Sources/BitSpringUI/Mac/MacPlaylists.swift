@@ -51,7 +51,7 @@ struct MacPlaylistIndex: View {
                 }
             }
             .frame(width: width > 0 ? width : nil, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
         .contentMargins(.bottom, macFootRoom, for: .scrollContent)
         .visibleWidth($width)
@@ -370,7 +370,7 @@ private struct PlaylistProof: View {
                     .modifier(MacRowChanges(ids: rows.map(\.id), animate: term.isEmpty))
                 }
                 .frame(width: width > 0 ? width : nil, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.automatic)
             .softTopEdge()

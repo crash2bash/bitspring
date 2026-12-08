@@ -38,6 +38,27 @@ struct HeadphonePicker: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        // The Mac: a sheet of its own, as Settings is (MacHeadphonePicker below).
+        mac
+            .background(PickerKeys { press($0) })
+            .onChange(of: text) { active = 0 }
+            .onChange(of: path) { activeMeasure = 0 }
+            .task {
+                try? await Task.sleep(for: .milliseconds(350))
+                searching = true
+            }
+            .preferredColorScheme(.dark)
+            .environment(\.layoutDirection, s.locale.rtl ? .rightToLeft : .leftToRight)
+            .environment(\.locale, s.systemLocale)
+            .task { await load(refresh: false) }
+            .task(id: SearchKey(text: text, models: index?.models.count ?? 0)) { await search() }
+        #else
+        stack
+        #endif
+    }
+
+    private var stack: some View {
         NavigationStack(path: $path) {
             list
                 .navigationTitle(s.t("eq.hpTitle"))
@@ -74,9 +95,6 @@ struct HeadphonePicker: View {
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, s.locale.rtl ? .rightToLeft : .leftToRight)
         .environment(\.locale, s.systemLocale)
-        #if os(macOS)
-        .frame(minWidth: 480, idealWidth: 560, minHeight: 520, idealHeight: 620)
-        #endif
         .task { await load(refresh: false) }
         .task(id: SearchKey(text: text, models: index?.models.count ?? 0)) { await search() }
     }
@@ -281,6 +299,273 @@ struct HeadphonePicker: View {
         }
     }
 }
+
+#if os(macOS)
+// MARK: - The Mac's picker
+
+/// The picker on the Mac, a sheet like Settings: the heading (the model's name, with a key back
+/// to the list, once one is open) and Cancel; the search as the Library's, a capsule of glass;
+/// what is listed in a line; the models as rows between hairlines (the parts typed lit, how many
+/// measured it, a chevron where there is a choice); the row the keys or the pointer are on, a
+/// faint ground. Under the list: nothing found, the catalogue out of reach with Try again, an
+/// error, the credit.
+extension HeadphonePicker {
+    @ViewBuilder var mac: some View {
+        let open = path.last.flatMap { name in index?.models.first(where: { $0.name == name }) }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
+                if open != nil {
+                    GlassKey(height: 30, padding: 10, action: { path = [] }) {
+                        Image(systemName: "chevron.backward")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Web.porcelain)
+                    }
+                    .accessibilityLabel(s.t("eq.hpTitle"))
+                }
+                Text(open?.name ?? s.t("eq.hpTitle"))
+                    .font(Web.font(.displaySemibold, 24))
+                    .foregroundStyle(Web.porcelain)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                GlassKey(height: 30, padding: 12, action: { model.eq.picking = nil }) {
+                    Text(s.t("eq.cancel")).font(Web.font(.medium, 13)).foregroundStyle(Web.porcelain)
+                }
+                .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            Group {
+                if let open {
+                    macMeasures(open)
+                } else {
+                    macModels
+                }
+            }
+            .transition(.opacity)
+        }
+        .animation(Motion.content, value: path)
+        .frame(width: 560, height: 620)
+        .background(Web.ground)
+        .presentationBackground(Web.ground)
+    }
+
+    private var macModels: some View {
+        let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(searching ? Web.mist : Web.mockMistDim)
+                TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(Web.mockMistDim))
+                    .textFieldStyle(.plain)
+                    .font(Web.font(.regular, 14))
+                    .foregroundStyle(Web.porcelain)
+                    .autocorrectionDisabled()
+                    .focused($searching)
+                    .onExitCommand { if text.isEmpty { model.eq.picking = nil } else { text = "" } }
+                if !text.isEmpty {
+                    Button { text = "" } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Web.mist)
+                            .frame(width: 16, height: 16)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(s.t("queue.clear"))
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .contentShape(Capsule())
+            .onTapGesture { searching = true }
+            .glassSurface(Capsule())
+            .padding(.horizontal, 24)
+            .padding(.top, 16)
+            macStatus(q)
+                .padding(.horizontal, 24)
+                .padding(.top, 14)
+                .padding(.bottom, 6)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(matches.enumerated()), id: \.element.id) { i, m in
+                            Button { self.open(m) } label: {
+                                macRow(m, query: q, on: i == active, rule: i > 0 && i != active && i - 1 != active)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(busy)
+                            .id(m.id)
+                        }
+                        macFoot(q)
+                            .padding(.horizontal, 10)
+                            .padding(.top, 16)
+                    }
+                    .padding(EdgeInsets(top: 0, leading: 14, bottom: 20, trailing: 14))
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of: active) { _, i in
+                    if matches.indices.contains(i) { proxy.scrollTo(matches[i].id) }
+                }
+            }
+        }
+    }
+
+    private func macStatus(_ q: String) -> some View {
+        HStack(spacing: 8) {
+            Group {
+                if q.isEmpty {
+                    Text(s.t("eq.hpPopular"))
+                } else if total > HeadphoneIndex.limit {
+                    Text(s.t("eq.hpFirst", ["n": s.num(HeadphoneIndex.limit), "total": s.num(total)]))
+                } else if total > 0 {
+                    Text(s.tn("eq.hpFound", Double(total)))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if catalog == .loading {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(s.t("eq.hpLoading")).foregroundStyle(Web.mockMistDim)
+                }
+            }
+        }
+        .font(Web.font(.regular, 13))
+        .foregroundStyle(Web.mist)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    /// A model: its name (the parts typed lit), how many measured it or who, a chevron where
+    /// there is a choice; hairlines between rows, none beside the lit one.
+    private func macRow(_ m: HeadphoneModel, query: String, on: Bool, rule: Bool) -> some View {
+        let name = HeadphoneIndex.pieces(m.name, query: query).reduce(Text("")) { text, piece in
+            text + Text(piece.text).foregroundStyle(query.isEmpty || piece.hit ? Web.porcelain : Web.mist).font(Web.font(piece.hit && !query.isEmpty ? .semibold : .regular, 15))
+        }
+        return Hovering { over in
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                name
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(m.measures.count > 1 ? s.tn("eq.hpMeasures", Double(m.measures.count)) : m.measures.first?.source ?? "")
+                    .font(Web.font(.regular, 13))
+                    .foregroundStyle(Web.mockMistDim)
+                    .lineLimit(1)
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Web.mockMistDim)
+                    .opacity(m.measures.count > 1 ? 1 : 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 44)
+            .background {
+                RoundedRectangle(cornerRadius: 10, style: .circular)
+                    .fill(Color.white.opacity(on ? 0.08 : over ? 0.04 : 0))
+            }
+            .overlay(alignment: .top) {
+                if rule && !over { Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1).padding(.horizontal, 10) }
+            }
+            .contentShape(Rectangle())
+            .animation(Motion.hover, value: over)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func macFoot(_ q: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !q.isEmpty && total == 0 && index != nil {
+                Text(s.sentences(s.t("eq.hpNone", ["q": q]), catalog == .ready ? nil : s.t("eq.hpNoneOffline")))
+                    .font(Web.font(.regular, 14))
+                    .foregroundStyle(Web.mist)
+            }
+            if case .failed(let detail) = catalog {
+                Text(s.sentences(s.t("eq.hpOffline"), detail))
+                    .font(Web.font(.regular, 14))
+                    .foregroundStyle(Web.mist)
+                GlassKey(height: 30, padding: 12, action: { Task { await load(refresh: true) } }) {
+                    Text(s.t("eq.hpRetry")).font(Web.font(.medium, 13)).foregroundStyle(Web.porcelain)
+                }
+            }
+            if let error {
+                Text(s.errorText(error))
+                    .font(Web.font(.regular, 13))
+                    .foregroundStyle(Web.alarm)
+            }
+            Text(s.t("eq.hpCredit"))
+                .font(Web.font(.regular, 12))
+                .foregroundStyle(Web.mockMistDim)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A model measured by several people: whose measurement, the most careful first (marked).
+    private func macMeasures(_ m: HeadphoneModel) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(s.t("eq.hpWhich"))
+                    .font(Web.font(.regular, 13))
+                    .foregroundStyle(Web.mist)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 6)
+                ForEach(Array(m.measures.enumerated()), id: \.offset) { i, measure in
+                    Button { pick(m, measure) } label: {
+                        Hovering { over in
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(measure.source)
+                                    .font(Web.font(.regular, 15))
+                                    .foregroundStyle(Web.porcelain)
+                                if i == 0 {
+                                    Text(s.t("eq.hpBest"))
+                                        .font(Web.font(.medium, 12))
+                                        .foregroundStyle(Web.ink)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 2)
+                                        .background(Web.porcelain, in: Capsule())
+                                }
+                                Spacer(minLength: 8)
+                                if let rig = measure.rig {
+                                    Text(rig)
+                                        .font(Web.font(.regular, 13))
+                                        .foregroundStyle(Web.mockMistDim)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(height: 44)
+                            .background {
+                                RoundedRectangle(cornerRadius: 10, style: .circular)
+                                    .fill(Color.white.opacity(i == activeMeasure ? 0.08 : over ? 0.04 : 0))
+                            }
+                            .overlay(alignment: .top) {
+                                if i > 0 && i != activeMeasure && i - 1 != activeMeasure && !over {
+                                    Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1).padding(.horizontal, 10)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                            .animation(Motion.hover, value: over)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy)
+                    .accessibilityElement(children: .combine)
+                }
+                if let error {
+                    Text(s.errorText(error))
+                        .font(Web.font(.regular, 13))
+                        .foregroundStyle(Web.alarm)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 12)
+                }
+            }
+            .padding(EdgeInsets(top: 16, leading: 14, bottom: 20, trailing: 14))
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+}
+#endif
 
 /// A model measured by several people: whose measurement, the most careful first.
 private struct Measures: View {
