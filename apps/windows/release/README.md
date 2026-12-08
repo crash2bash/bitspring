@@ -16,8 +16,8 @@ The build decides which app it is: `BitSpringChannel` in `../Directory.Build.pro
 | `Website` | `dev.local.hifi`, the Tauri app's | its own updater (`crates/updater`) | yes | `build-installer.ps1` |
 | `Store` | `app.bitspring.player`, in the package (LocalCache) | the Store | no Qobuz/TIDAL, no Streaming section | `pack-msix.ps1` |
 
-The version is `BitSpringVersion` in the same file (0.28.1), one place for the exe, the
-installer, the package (0.28.1.0) and Settings → About.
+The version is `BitSpringVersion` in the same file (0.29.0), one place for the exe, the
+installer, the package (0.29.0.0) and Settings → About.
 
 ## The chain an installed copy follows
 
@@ -153,7 +153,7 @@ The biggest left: the Windows SDK projection (`Microsoft.Windows.SDK.NET.dll`, 5
 
 ## The owner's release steps
 
-`<version>` below is `BitSpringVersion` as the build has it (0.28.1 now): the signature, the
+`<version>` below is `BitSpringVersion` as the build has it (0.29.0 now): the signature, the
 manifest, the tag and the package's name all carry that one number, or installed copies are not
 offered the update.
 
