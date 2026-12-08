@@ -9,6 +9,8 @@
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="https://github.com/crash2bash/bitspring/releases">What's new</a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="https://discord.gg/qgATVwMPXg">Discord</a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="#building">Build from source</a>
 </p>
 
@@ -90,6 +92,12 @@ them, and off means bit-perfect again.
 | **iPhone** | [App Store](https://apps.apple.com/app/id6841891518) (free; no Qobuz or TIDAL) |
 
 Install notes for each platform are at [bitspring.app/download](https://bitspring.app/download/).
+
+## Community
+
+Ask for help, share how BitSpring works with your DAC, try betas and vote for what comes next on
+the [BitSpring Discord](https://discord.gg/qgATVwMPXg). Bugs are welcome there or in
+[GitHub Issues](https://github.com/crash2bash/bitspring/issues).
 
 ## Building
 
