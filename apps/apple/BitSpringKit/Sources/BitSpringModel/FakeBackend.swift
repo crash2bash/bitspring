@@ -636,10 +636,13 @@ public final class FakeBackend: Backend {
         }
         if command.hasPrefix("streaming_") {
             if state.withLock({ $0.refused.contains(command) }) { throw FakeEq.error("other", detail: "\(command) refused") }
-            let mac = platform == .mac
+            // `-demoStreaming NO`: none, as the App Store build's core answers (its store screenshots).
+            let d = UserDefaults.standard
+            let off = d.object(forKey: "demoStreaming") != nil && !d.bool(forKey: "demoStreaming")
+            let available = platform == .mac && !off
             return try state.withLock { s in
                 let known = Set(s.shelf.library.tracks.map(\.path))
-                return try s.streaming.answer(command, args, playlists: &s.playlists, known: known, available: mac)
+                return try s.streaming.answer(command, args, playlists: &s.playlists, known: known, available: available)
             }
         }
         // A blind test's start and stop are counted, as the core counts them: a start that a stop
@@ -1737,8 +1740,11 @@ extension FakeBackend {
             smile.autoPreamp = false
             smile.preamp = -4.4
         }
-        var profile = FakeEq.profilePreset(name: "Sennheiser HD 650", source: "oratory1990")
-        profile.name = "Sennheiser HD 650 (oratory1990)"
+        // `-demoHeadphone <model>`: the kept profile is that model's instead (the store's
+        // screenshots show the Audeze LCD-2, as the iPhone preview picks it).
+        let model = UserDefaults.standard.string(forKey: "demoHeadphone") ?? "Sennheiser HD 650"
+        var profile = FakeEq.profilePreset(name: model, source: "oratory1990")
+        profile.name = "\(model) (oratory1990)"
         var night = EqTemplate.all[3].make("Late night")
         night.bands[0].gain = 3
         night.bands[2].gain = -2.5

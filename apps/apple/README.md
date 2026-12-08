@@ -98,6 +98,9 @@ variant before replacing the shared XCFramework with the other.
 | `-libraryReturn <album title>` | Debug builds: the album grid's place through another section and back, then that album's page opened over the grid and closed; the log says which album the grid has at its top at each step ("BitSpring check: libraryReturn"). |
 | `-countBodies YES` | Debug builds: every five seconds, how many times the long lists' rows (and the root view) were worked out, in the log ("BitSpring bodies:"): which rows a scroll makes, and whether rows are drawn again while music plays. |
 | `-snapshot <prefix>` | Mac, debug builds: every few seconds each window (a sheet is one) drawn by the app itself into `<prefix>.<n>.png` and `<prefix>.<n>.layers.png`, for a Mac whose display is asleep or shared (the window server's captures come out blank then; glass and materials come out flat here). |
+| `-demoStreaming NO` | With `-demo` on the Mac: no streaming, as the App Store build (no Streaming tab), for its screenshots. |
+| `-demoHeadphone <model>` | With `-demo eqprofile` (and the other Equalizer scenes): the kept headphone profile is that model's (`"Audeze LCD-2"`, as in the store's screenshots) instead of the Sennheiser HD 650. |
+| `-windowsize <w>x<h>` | Mac, debug builds: the window made that many points and centred once it is up (`1440x900` gives the Mac App Store's 2880 × 1800 on a Retina display). |
 | `-AppleLanguages (ar)` | The system language for the app, as for any app. |
 
 Without `-demo` the app starts the Rust core and shows what it says: the real outputs, and the
