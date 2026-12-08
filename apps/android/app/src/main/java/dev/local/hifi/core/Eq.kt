@@ -123,13 +123,13 @@ data class HeadphoneProfile(val name: String, val source: String)
 @Serializable
 data class CatalogEntry(val name: String, val source: String, val rig: String? = null)
 
-/** The export formats (api.ts `EqFormat`) with the file extension each is written with. */
-enum class EqFormat(val id: String, val ext: String) {
-    Apo("apo", "txt"),
-    GraphicEq("graphicEq", "txt"),
-    EasyEffects("easyEffects", "json"),
-    Csv("csv", "csv"),
-    Hifi("hifi", "json"),
+/** The export formats (api.ts `EqFormat`) with the file extension and MIME type each is written with. */
+enum class EqFormat(val id: String, val ext: String, val mime: String) {
+    Apo("apo", "txt", "text/plain"),
+    GraphicEq("graphicEq", "txt", "text/plain"),
+    EasyEffects("easyEffects", "json", "application/json"),
+    Csv("csv", "csv", "text/csv"),
+    Hifi("hifi", "json", "application/json"),
 }
 
 /** The EQ preset that plays on the output with settings key [key] (null: EQ off there). An

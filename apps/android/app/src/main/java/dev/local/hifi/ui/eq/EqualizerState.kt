@@ -362,16 +362,49 @@ class EqualizerState(
         }
     }
 
-    /** Into the app's own folder (a phone has no save dialog); the toast says where. */
+    /** Opens the system's save dialog for [EqSave] ([EqFilePicker] sets it); false: the device
+     *  has none. */
+    var saveFile: (EqSave) -> Boolean = { false }
+
+    /**
+     * The preset (or, [all], every preset: the backup) as [format], through the system's save
+     * dialog, as the Mac and Windows apps save it: where the person chooses, so a backup outlives
+     * the app (its own folder goes with it) and Import from a file reaches it again. The text is
+     * asked for first, so a refusal shows before any dialog; with no dialog on the device it goes
+     * into the app's own folder, as before. The toast says where it went.
+     */
     fun exportAs(format: EqFormat, all: Boolean, s: Strings) {
         val ids = if (all) eqs?.presets?.map { it.id }.orEmpty() else listOfNotNull(editId)
         if (ids.isEmpty()) return
+        val name = (if (all) "BitSpring EQ" else editing?.name?.trim()?.ifEmpty { null } ?: "EQ") +
+            (if (format == EqFormat.GraphicEq) " GraphicEQ" else "") + "." + format.ext
         scope.launch {
             try {
-                say(s.t("eq.saved", "path" to api.eqExport(ids, format, null)), lines = 3)
+                val text = api.eqExportText(ids, format)
+                if (!saveFile(EqSave(name.replace('/', '_'), format.mime, text))) {
+                    say(s.t("eq.saved", "path" to api.eqExport(ids, format, null)), lines = 3)
+                }
                 error = null
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: Exception) {
+                error = engineError(e)
+            }
+        }
+    }
+
+    /** The save dialog's answer: [save] written to [write]'s document, or why not. [shown] is the
+     *  name the document ended up with (the provider may have changed it). */
+    fun saved(save: EqSave, write: suspend (String) -> String, s: Strings) {
+        scope.launch {
+            try {
+                val shown = write(save.text)
+                say(s.t("eq.saved", "path" to shown), lines = 3)
+                error = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: EqFileError) {
+                error = e.error
             } catch (e: Exception) {
                 error = engineError(e)
             }

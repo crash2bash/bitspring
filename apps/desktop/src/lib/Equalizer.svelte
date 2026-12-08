@@ -487,6 +487,8 @@
         {/each}
       </ul>
       <button class="backup" onclick={() => exportAs("hifi", "json", true)}>{t("eq.backup")}</button>
+      <!-- Its way back, beside it: the file picker, for the backup wherever it was saved. -->
+      {#if !isAndroid}<button class="backup" onclick={importFile}>{t("eq.restoreBackup")}</button>{/if}
     {/if}
   </aside>
 
@@ -871,6 +873,12 @@
   }
   .backup:hover {
     color: var(--porcelain);
+  }
+  .backup:has(+ .backup) {
+    margin-bottom: 4px;
+  }
+  .backup + .backup {
+    margin-top: 0;
   }
 
   /* ---- menus ---- */

@@ -617,6 +617,7 @@
   "eq.dismiss": "Elrejtés",
   "eq.backup": "Minden előbeállítás mentése",
   "eq.restoreBackup": "Visszaállítás a mentésből",
+  "eq.restoreAppBackup": "Az alkalmazásban tárolt másolat visszaállítása",
   "eq.playing": "Szól",
   "eq.bandsCount": { "one": "{n} sáv", "other": "{n} sáv" },
   "eq.withCurve": "görbe",

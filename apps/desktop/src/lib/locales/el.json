@@ -617,6 +617,7 @@
   "eq.dismiss": "Απόκρυψη",
   "eq.backup": "Αντίγραφο ασφαλείας όλων των προρυθμίσεων",
   "eq.restoreBackup": "Επαναφορά από αντίγραφο ασφαλείας",
+  "eq.restoreAppBackup": "Επαναφορά του αντιγράφου της εφαρμογής",
   "eq.playing": "Παίζει",
   "eq.bandsCount": { "one": "{n} ζώνη", "other": "{n} ζώνες" },
   "eq.withCurve": "καμπύλη",

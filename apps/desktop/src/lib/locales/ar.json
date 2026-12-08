@@ -645,6 +645,7 @@
   "eq.dismiss": "إخفاء",
   "eq.backup": "نسخ احتياطي لكل الإعدادات المسبقة",
   "eq.restoreBackup": "استعادة من النسخة الاحتياطية",
+  "eq.restoreAppBackup": "استعادة النسخة المحفوظة في التطبيق",
   "eq.playing": "قيد التشغيل",
   "eq.bandsCount": { "zero": "{n} نطاق", "one": "نطاق واحد", "two": "نطاقان", "few": "{n} نطاقات", "many": "{n} نطاقًا", "other": "{n} نطاق" },
   "eq.withCurve": "منحنى",
