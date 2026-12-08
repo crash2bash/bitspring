@@ -92,7 +92,8 @@ function i18nPages(): Plugin {
         }
       }
       const android = downloads.android;
-      const release = releases.find((entry) => entry.version === android.version);
+      // By tag: from 0.29.0 another platform's release may carry the same version.
+      const release = releases.find((entry) => entry.tag === android.tag);
       if (!release) throw new Error(`Missing release notes for Android ${android.version}`);
       this.emitFile({
         type: "asset",

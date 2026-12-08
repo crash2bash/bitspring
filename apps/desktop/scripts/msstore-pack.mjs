@@ -29,8 +29,11 @@ if (!existsSync(exe)) throw new Error(`--exe ${exe} does not exist; build with t
 if (!['x64', 'arm64'].includes(arch)) throw new Error(`--arch must be x64 or arm64, not ${arch}`);
 
 // 0.18.0 → 0.18.0.0. The Store reserves the fourth part, so it has to stay 0.
-const { version } = JSON.parse(readFileSync(join(tauriDir, 'tauri.conf.json'), 'utf8'));
-if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`tauri.conf.json version ${version} is not x.y.z`);
+// MSSTORE_VERSION overrides tauri.conf.json's: since each platform counts its own versions
+// (RELEASING.md), that file follows the Linux app, while the Store's upgrade rehearsal
+// (.github/workflows/msstore.yml) needs a Tauri Store version below the native package's.
+const version = process.env.MSSTORE_VERSION || JSON.parse(readFileSync(join(tauriDir, 'tauri.conf.json'), 'utf8')).version;
+if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`MSIX version ${version} is not x.y.z`);
 const msixVersion = `${version}.0`;
 
 const identity = JSON.parse(readFileSync(identityFile, 'utf8'));
