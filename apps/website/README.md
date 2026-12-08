@@ -56,11 +56,18 @@ no settings. Deploys are skipped when a commit doesn't touch `apps/website`.
 - Store and file links: `LINKS` in `src/config.ts` (until set, buttons read "Coming …").
 - Site origin: `SITE_URL` in `src/config.ts`, for absolute hreflang/canonical/og URLs.
 
-`public/screens/<screen>-<look>.webp` are screenshots of the desktop UI (mock data, 1120×740 @2x)
-behind the home page's tabs: `player` (bit-perfect), `processing` (the same with the equalizer
-on, shown by the switch under Now Playing), `library` and `eq`, each in `glass` and `classic`.
-To retake them: `npm run dev` in `apps/desktop`, `node scripts/site-screenshots.mjs <url> <dir>`,
-then `cwebp -q 82 <dir>/<name>.png -o public/screens/<name>.webp` for each.
+`public/screens/<screen>-<look>.webp` are screenshots (mock data, 1120×740 @2x) behind the home
+page's tabs: `player` (bit-perfect), `processing` (the same with the equalizer on, shown by the
+switch under Now Playing), `library` and `eq`, each in `glass` and `classic`.
+The `glass` ones are the Mac app's window (Settings › Layout › Queue beside), a Debug build of
+`BitSpring-macOS` started with `-windowSize 1120x740 -layout side -demo <scene> -tab <tab>`
+(`bitperfect`/`player`, `processed`/`player`, `bitperfect`/`library` with `-libview albums`,
+`eq`/`eq`), each captured with `screencapture -o -l <window id>`, laid on `#162036` (the window's
+corners) and encoded as below; the meters run only while the window is on screen. The README's
+`player`, `library` and `eq` shots are copies of them, and `.github/readme/src/render.sh` makes the
+hero from them. The `classic` ones are the desktop UI's: `npm run dev` in `apps/desktop`,
+`node scripts/site-screenshots.mjs <url> <dir>`. Either way, `cwebp -q 82 <name>.png -o
+public/screens/<name>.webp`. The tab hotspots in `style.css` sit over each look's tabs.
 Phones (≤700px wide) get the iPhone app's screens instead, `<screen>-<look>-phone.webp`
 (393×852 @3x with the iOS status bar and home indicator drawn in): the same script with `--phone`.
 Android phones get `<screen>-<look>-android.webp` (412×915 @2.625x, Android status bar and gesture
