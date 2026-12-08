@@ -23,10 +23,28 @@ on:
     paths:
       - .github/workflows/windows-website.yml
       - apps/windows/**
-      - crates/**
+      # What bitspring-windows compiles with its default features (cargo tree -p bitspring-windows).
+      - crates/windows/**
+      - crates/app-native/**
+      - crates/updater/**
+      - crates/streaming/**
+      - crates/tauri-shim/**
+      - crates/tauri-shim-macros/**
+      - crates/engine/**
       - apps/desktop/src-tauri/src/**
       - apps/desktop/src-tauri/nsis/**
       - Cargo.lock
+      # Compiled for other systems only (lib.rs: cfg(target_os = ...)), and docs anywhere.
+      - '!crates/engine/src/android_out.rs'
+      - '!crates/engine/src/linux_out.rs'
+      - '!crates/engine/src/coreaudio.rs'
+      - '!crates/engine/src/ios_out.rs'
+      - '!**/*.md'
+
+# A new push to the same branch makes the run still going on the previous one moot.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   # The Tauri app the rehearsal installs over: the last release with the Tauri Windows installer
