@@ -77,7 +77,8 @@ struct MacSkipList: View {
     var body: some View {
         let library = model.library
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            // The rows made as they come into sight (a music folder may hold thousands).
+            LazyVStack(alignment: .leading, spacing: 0) {
                 PopHeading(FolderPlace.name(path))
                 PopHint(s.t("lib.skipHelp"))
                     .padding(.top, 4)

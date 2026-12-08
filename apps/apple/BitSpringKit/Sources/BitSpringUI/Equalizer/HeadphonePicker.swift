@@ -408,6 +408,11 @@ extension HeadphonePicker {
                 .onChange(of: active) { _, i in
                     if matches.indices.contains(i) { proxy.scrollTo(matches[i].id) }
                 }
+                // Back from a model's measurements the list is made anew: the row the keys are
+                // on in sight again, where Return would open it.
+                .onAppear {
+                    if active > 0, matches.indices.contains(active) { proxy.scrollTo(matches[active].id, anchor: .center) }
+                }
             }
         }
     }

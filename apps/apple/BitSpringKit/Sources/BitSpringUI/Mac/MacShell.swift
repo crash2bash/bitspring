@@ -27,6 +27,7 @@ struct MacShell: View {
     var body: some View {
         GeometryReader { geo in
             let viewport = WebViewport(width: geo.size.width, height: geo.size.height)
+            let side = beside(viewport)
             ZStack(alignment: .topLeading) {
                 WebBackdropLayers(picture: ambient, signal: model.store.signal, glow: onPlayer ? glow : nil)
                 VStack(spacing: 0) {
@@ -41,7 +42,7 @@ struct MacShell: View {
                         }
                         // (Beside the pane the screen lays itself out for the width it has, as the
                         // web UI's media queries would in a window that wide.)
-                        screen
+                        screen(side: side)
                             .environment(\.macRowHover, rowHover)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             // The page fades out under the mini player into the backdrop, whatever
@@ -117,8 +118,16 @@ struct MacShell: View {
 
     private var onPlayer: Bool { [.player, .queue].contains(model.tab) }
 
-    /// The Queue beside layout is chosen.
-    private var side: Bool { MacLayout.current(model.settings) == .side }
+    /// The Queue beside layout is chosen and the window is wide enough for it: under
+    /// ``besideFrom`` the pages beside the pane would be cramped (an album's titles squeezed to
+    /// nothing, the equalizer's band rows over the presets), so the window is laid out as Large
+    /// cover, the queue in the mini player's popover, until it is wider again.
+    private func beside(_ viewport: WebViewport) -> Bool {
+        MacLayout.current(model.settings) == .side && viewport.width >= Self.besideFrom
+    }
+
+    /// The narrowest window with the queue's pane beside the page.
+    static let besideFrom: CGFloat = 1100
 
     /// The queue's pane: 250 wide, 220 in a narrow window (the Tauri app's sidebar).
     private func sideWidth(_ viewport: WebViewport) -> CGFloat { viewport.narrow ? 220 : 250 }
@@ -126,7 +135,7 @@ struct MacShell: View {
     /// The mini player shows: something plays, and the screen isn't Now Playing.
     private var mini: Bool { model.store.now != nil && !onPlayer }
 
-    @ViewBuilder private var screen: some View {
+    @ViewBuilder private func screen(side: Bool) -> some View {
         Group {
             switch model.tab {
             case .player, .queue:

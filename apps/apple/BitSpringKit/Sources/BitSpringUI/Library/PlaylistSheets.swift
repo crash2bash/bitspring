@@ -342,6 +342,7 @@ private struct PickerSearch: ViewModifier {
     @Binding var text: String
     let shown: Bool
     let prompt: String
+    @Environment(\.strings) private var s
 
     func body(content: Content) -> some View {
         if shown {
@@ -366,7 +367,7 @@ private struct PickerSearch: ViewModifier {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(Web.mist)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(prompt)
+                        .accessibilityLabel(s.t("queue.clear"))
                     }
                 }
                 .padding(.horizontal, 13)
