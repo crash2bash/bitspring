@@ -9,6 +9,8 @@
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="https://github.com/crash2bash/bitspring/releases">What's new</a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="https://discord.gg/qgATVwMPXg">Discord</a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="#building">Build from source</a>
 </p>
 
@@ -17,6 +19,7 @@
   <img alt="macOS, Windows, Linux, Android" src="https://img.shields.io/badge/runs_on-macOS_%7C_Windows_%7C_Linux_%7C_Android-2b414c?style=flat-square&labelColor=16232a">
   <a href="LICENSE"><img alt="GPLv3 license" src="https://img.shields.io/github/license/crash2bash/bitspring?style=flat-square&labelColor=16232a&color=2b414c"></a>
   <img alt="Written in Rust" src="https://img.shields.io/badge/engine-Rust-2b414c?style=flat-square&logo=rust&logoColor=e8edea&labelColor=16232a">
+  <a href="https://discord.gg/qgATVwMPXg"><img alt="Discord" src="https://img.shields.io/badge/chat-Discord-2b414c?style=flat-square&logo=discord&logoColor=e8edea&labelColor=16232a"></a>
 </p>
 
 BitSpring is a free, open-source music player that sends your DAC exactly what is in the file: no
@@ -90,6 +93,12 @@ them, and off means bit-perfect again.
 | **iPhone** | [App Store](https://apps.apple.com/app/id6841891518) (free; no Qobuz or TIDAL) |
 
 Install notes for each platform are at [bitspring.app/download](https://bitspring.app/download/).
+
+## Community
+
+Ask for help, share how BitSpring works with your DAC, try betas and vote for what comes next on
+the [BitSpring Discord](https://discord.gg/qgATVwMPXg). Bugs are welcome there or in
+[GitHub Issues](https://github.com/crash2bash/bitspring/issues).
 
 ## Building
 
