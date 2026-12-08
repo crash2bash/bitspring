@@ -962,6 +962,8 @@
   "verdict.nativeUnconfirmed": "The DAC gets the file's DSD stream natively ({wire}). Not confirmed for this DAC yet, so it isn't called bit-perfect.",
   "verdict.noNative": "Native DSD is not used: {reason}.",
   "dsd.nativeRate": "{device} doesn't carry {dsd} natively",
+  "dsd.nativeExclusive": "native DSD works only in exclusive mode",
+  "dsd.nativeChannels": "the file has more than two channels ({n}), and native DSD carries only two",
   "dsd.nativeRefused": "{device} couldn't run {dsd} natively just now",
   "dsd.nativeRefusedKept": "{device} turned {dsd} down natively, so this rate plays as PCM from now on",
   "dsdOutNote.nativeRate": "{device} doesn't take DSD natively at this rate",

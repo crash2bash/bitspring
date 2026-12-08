@@ -959,6 +959,8 @@
   "verdict.nativeUnconfirmed": "Der DAC erhält den DSD-Strom der Datei nativ ({wire}). Für diesen DAC noch nicht bestätigt, daher nicht als bitgenau bezeichnet.",
   "verdict.noNative": "Natives DSD wird nicht verwendet: {reason}.",
   "dsd.nativeRate": "{device} überträgt {dsd} nicht nativ",
+  "dsd.nativeExclusive": "natives DSD funktioniert nur im exklusiven Modus",
+  "dsd.nativeChannels": "die Datei hat mehr als zwei Kanäle ({n}), und natives DSD überträgt nur zwei",
   "dsd.nativeRefused": "{device} konnte {dsd} gerade nicht nativ starten",
   "dsd.nativeRefusedKept": "{device} hat {dsd} nativ abgelehnt, diese Rate läuft ab jetzt als PCM",
   "dsdOutNote.nativeRate": "{device} nimmt DSD bei dieser Rate nicht nativ an",

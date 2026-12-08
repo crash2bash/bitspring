@@ -959,6 +959,8 @@
   "verdict.nativeUnconfirmed": "DAC, dosyanın DSD akışını yerel olarak alır ({wire}). Bu DAC için henüz doğrulanmadığından bit-perfect denmez.",
   "verdict.noNative": "Yerel DSD kullanılmıyor: {reason}.",
   "dsd.nativeRate": "{device}, {dsd} biçimini yerel olarak taşımıyor",
+  "dsd.nativeExclusive": "yerel DSD yalnızca özel modda çalışır",
+  "dsd.nativeChannels": "dosyada ikiden fazla kanal ({n}) var ve yerel DSD yalnızca iki kanal taşır",
   "dsd.nativeRefused": "{device}, {dsd} biçimini şu an yerel olarak başlatamadı",
   "dsd.nativeRefusedKept": "{device}, {dsd} biçimini yerel olarak reddetti; bu hız artık PCM olarak çalar",
   "dsdOutNote.nativeRate": "{device} bu hızda yerel DSD kabul etmiyor",

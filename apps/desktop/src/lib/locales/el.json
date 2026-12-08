@@ -959,6 +959,8 @@
   "verdict.nativeUnconfirmed": "Ο DAC λαμβάνει τη ροή DSD του αρχείου εγγενώς ({wire}). Δεν έχει επιβεβαιωθεί ακόμη για αυτόν τον DAC, οπότε δεν λέγεται bit-perfect.",
   "verdict.noNative": "Το εγγενές DSD δεν χρησιμοποιείται: {reason}.",
   "dsd.nativeRate": "Το {device} δεν μεταφέρει {dsd} εγγενώς",
+  "dsd.nativeExclusive": "το εγγενές DSD λειτουργεί μόνο σε αποκλειστική λειτουργία",
+  "dsd.nativeChannels": "το αρχείο έχει περισσότερα από δύο κανάλια ({n}), και το εγγενές DSD μεταφέρει μόνο δύο",
   "dsd.nativeRefused": "Το {device} δεν μπόρεσε να ξεκινήσει {dsd} εγγενώς τώρα",
   "dsd.nativeRefusedKept": "Το {device} απέρριψε το {dsd} εγγενώς, οπότε αυτός ο ρυθμός παίζει ως PCM από εδώ και πέρα",
   "dsdOutNote.nativeRate": "Το {device} δεν δέχεται εγγενές DSD σε αυτόν τον ρυθμό",

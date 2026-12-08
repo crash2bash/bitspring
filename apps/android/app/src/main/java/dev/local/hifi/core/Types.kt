@@ -100,6 +100,8 @@ data class Signal(
     /** DSD sent natively (not as DoP): the physical stream. */
     val native: NativeWire? = null,
     val dsdNote: DsdNote? = null,
+    /** Native DSD was the mode asked for: [dsdNote] says why native isn't used, not DoP. */
+    val dsdNative: Boolean = false,
     val layout: String = "Stereo",
     val downmix: Downmix? = null,
     /** "linear" | "minimum" | "apodizing" */

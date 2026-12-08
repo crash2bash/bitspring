@@ -959,6 +959,8 @@
   "verdict.nativeUnconfirmed": "A DAC natívan kapja a fájl DSD-folyamát ({wire}). Ennél a DAC-nál még nincs megerősítve, ezért nem nevezzük bitpontosnak.",
   "verdict.noNative": "Natív DSD nincs használatban: {reason}.",
   "dsd.nativeRate": "{device} nem viszi át natívan a(z) {dsd} formátumot",
+  "dsd.nativeExclusive": "a natív DSD csak exkluzív módban működik",
+  "dsd.nativeChannels": "a fájlnak kettőnél több csatornája van ({n}), a natív DSD pedig csak kettőt visz át",
   "dsd.nativeRefused": "{device} most nem tudta natívan elindítani a(z) {dsd} formátumot",
   "dsd.nativeRefusedKept": "{device} natívan elutasította a(z) {dsd} formátumot, ez a frekvencia mostantól PCM-ként szól",
   "dsdOutNote.nativeRate": "{device} ezen a frekvencián nem fogad natív DSD-t",

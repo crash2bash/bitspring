@@ -964,6 +964,8 @@
   "verdict.nativeUnconfirmed": "Przetwornik dostaje strumień DSD pliku natywnie ({wire}). Jeszcze niepotwierdzone dla tego przetwornika, więc nie nazywamy tego „bit w bit”.",
   "verdict.noNative": "Natywne DSD nie jest używane: {reason}.",
   "dsd.nativeRate": "{device} nie przenosi {dsd} natywnie",
+  "dsd.nativeExclusive": "natywne DSD działa tylko w trybie wyłącznym",
+  "dsd.nativeChannels": "plik ma więcej niż dwa kanały ({n}), a natywne DSD przenosi tylko dwa",
   "dsd.nativeRefused": "{device} nie mógł teraz uruchomić {dsd} natywnie",
   "dsd.nativeRefusedKept": "{device} odrzucił {dsd} natywnie, więc ta częstotliwość gra odtąd jako PCM",
   "dsdOutNote.nativeRate": "{device} nie przyjmuje natywnego DSD przy tej częstotliwości",

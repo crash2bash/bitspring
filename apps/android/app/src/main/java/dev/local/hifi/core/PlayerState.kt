@@ -1044,6 +1044,8 @@ class PlayerState(
                 devices = devices.map { if (it.uid == check.uid) it.copy(nativeDsd = it.nativeDsd?.copy(confirmed = true)) else it }
                 storeMode(check.key, "native")
                 listening = null
+                // What plays is confirmed now too: the Signal card says so without a restart.
+                followSignal()
             } else {
                 listening = null
                 storeMode(check.key, if (check.before == "native") "pcm" else check.before)

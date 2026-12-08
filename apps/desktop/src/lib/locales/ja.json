@@ -959,6 +959,8 @@
   "verdict.nativeUnconfirmed": "DACはファイルのDSDストリームをネイティブで受け取っています（{wire}）。このDACではまだ確認されていないため、ビットパーフェクトとは表示しません。",
   "verdict.noNative": "ネイティブDSDは使用されていません：{reason}。",
   "dsd.nativeRate": "{device}は{dsd}をネイティブで扱えません",
+  "dsd.nativeExclusive": "ネイティブDSDは排他モードでのみ使えます",
+  "dsd.nativeChannels": "ファイルのチャンネル数（{n}）が2より多く、ネイティブDSDは2チャンネルしか扱えません",
   "dsd.nativeRefused": "{device}は今{dsd}をネイティブで開始できませんでした",
   "dsd.nativeRefusedKept": "{device}が{dsd}のネイティブ再生を拒否したため、このレートは今後PCMで再生されます",
   "dsdOutNote.nativeRate": "{device}はこのレートのネイティブDSDを受け付けません",

@@ -182,7 +182,10 @@ fun Strings.readout(
         return sentences(
             t(if (processing.isNotEmpty()) "verdict.processed" else "verdict.changed", "reasons" to reasons),
             if (clipping) t("verdict.clip") else null,
-            signal.dsdNote?.let { t(if (it.kind.startsWith("native")) "verdict.noNative" else "verdict.noDop", "reason" to dsdNoteText(it)) },
+            signal.dsdNote?.let {
+                val native = signal.dsdNative || it.kind.startsWith("native")
+                t(if (native) "verdict.noNative" else "verdict.noDop", "reason" to dsdNoteText(it, native))
+            },
             noDsdOut,
         )
     }

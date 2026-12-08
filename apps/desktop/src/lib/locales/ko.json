@@ -959,6 +959,8 @@
   "verdict.nativeUnconfirmed": "DAC가 파일의 DSD 스트림을 네이티브로 받습니다({wire}). 이 DAC에서는 아직 확인되지 않아 비트 퍼펙트라고 하지 않습니다.",
   "verdict.noNative": "네이티브 DSD를 사용하지 않습니다: {reason}.",
   "dsd.nativeRate": "{device}은(는) {dsd}을(를) 네이티브로 전달하지 않습니다",
+  "dsd.nativeExclusive": "네이티브 DSD는 독점 모드에서만 작동합니다",
+  "dsd.nativeChannels": "파일의 채널 수({n})가 2보다 많고, 네이티브 DSD는 2채널만 전달합니다",
   "dsd.nativeRefused": "{device}이(가) 지금 {dsd}을(를) 네이티브로 시작하지 못했습니다",
   "dsd.nativeRefusedKept": "{device}이(가) {dsd} 네이티브 재생을 거부하여 이 레이트는 이제부터 PCM으로 재생됩니다",
   "dsdOutNote.nativeRate": "{device}은(는) 이 레이트에서 네이티브 DSD를 받지 않습니다",

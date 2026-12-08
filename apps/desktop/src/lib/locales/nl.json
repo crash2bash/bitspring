@@ -959,6 +959,8 @@
   "verdict.nativeUnconfirmed": "De DAC krijgt de DSD-stroom van het bestand native ({wire}). Nog niet bevestigd voor deze DAC, dus niet bit-perfect genoemd.",
   "verdict.noNative": "Native DSD wordt niet gebruikt: {reason}.",
   "dsd.nativeRate": "{device} draagt {dsd} niet native",
+  "dsd.nativeExclusive": "native DSD werkt alleen in exclusieve modus",
+  "dsd.nativeChannels": "het bestand heeft meer dan twee kanalen ({n}), en native DSD draagt er maar twee",
   "dsd.nativeRefused": "{device} kon {dsd} nu niet native starten",
   "dsd.nativeRefusedKept": "{device} weigerde {dsd} native, dus deze rate speelt voortaan als PCM",
   "dsdOutNote.nativeRate": "{device} neemt DSD bij deze rate niet native aan",

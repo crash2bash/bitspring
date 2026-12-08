@@ -959,6 +959,8 @@
   "verdict.nativeUnconfirmed": "DAC:n får filens DSD-ström native ({wire}). Ännu inte bekräftat för den här DAC:n, så det kallas inte bitperfekt.",
   "verdict.noNative": "Native DSD används inte: {reason}.",
   "dsd.nativeRate": "{device} bär inte {dsd} native",
+  "dsd.nativeExclusive": "native DSD fungerar bara i exklusivt läge",
+  "dsd.nativeChannels": "filen har fler än två kanaler ({n}), och native DSD bär bara två",
   "dsd.nativeRefused": "{device} kunde inte starta {dsd} native just nu",
   "dsd.nativeRefusedKept": "{device} avböjde {dsd} native, så den här frekvensen spelas som PCM från och med nu",
   "dsdOutNote.nativeRate": "{device} tar inte emot native DSD vid den här frekvensen",

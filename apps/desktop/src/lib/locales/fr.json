@@ -959,6 +959,8 @@
   "verdict.nativeUnconfirmed": "Le DAC reçoit le flux DSD du fichier en natif ({wire}). Pas encore confirmé pour ce DAC, il n'est donc pas dit bit à bit.",
   "verdict.noNative": "Le DSD natif n'est pas utilisé : {reason}.",
   "dsd.nativeRate": "{device} ne transmet pas le {dsd} en natif",
+  "dsd.nativeExclusive": "le DSD natif ne fonctionne qu’en mode exclusif",
+  "dsd.nativeChannels": "le fichier a plus de deux canaux ({n}), et le DSD natif n’en transmet que deux",
   "dsd.nativeRefused": "{device} n'a pas pu lancer le {dsd} en natif pour l'instant",
   "dsd.nativeRefusedKept": "{device} a refusé le {dsd} en natif : ce débit est lu en PCM désormais",
   "dsdOutNote.nativeRate": "{device} n'accepte pas le DSD natif à ce débit",

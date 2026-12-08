@@ -959,6 +959,8 @@
   "verdict.nativeUnconfirmed": "DAC-ul primește fluxul DSD al fișierului nativ ({wire}). Încă neconfirmat pentru acest DAC, deci nu se numește bit cu bit.",
   "verdict.noNative": "DSD nativ nu este folosit: {reason}.",
   "dsd.nativeRate": "{device} nu transmite {dsd} nativ",
+  "dsd.nativeExclusive": "DSD nativ funcționează doar în modul exclusiv",
+  "dsd.nativeChannels": "fișierul are mai mult de două canale ({n}), iar DSD nativ transmite doar două",
   "dsd.nativeRefused": "{device} nu a putut porni {dsd} nativ acum",
   "dsd.nativeRefusedKept": "{device} a refuzat {dsd} nativ, așa că această rată se redă ca PCM de acum înainte",
   "dsdOutNote.nativeRate": "{device} nu acceptă DSD nativ la această rată",

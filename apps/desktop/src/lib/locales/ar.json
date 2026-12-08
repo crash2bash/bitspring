@@ -992,6 +992,8 @@
   "verdict.nativeUnconfirmed": "يستقبل المحوّل دفق DSD من الملف أصليًا ({wire}). لم يُؤكَّد بعد لهذا المحوّل، لذا لا يُسمّى مطابقًا بتًّا ببت.",
   "verdict.noNative": "لا يُستخدم DSD الأصلي: {reason}.",
   "dsd.nativeRate": "لا ينقل {device} صيغة {dsd} أصليًا",
+  "dsd.nativeExclusive": "لا يعمل DSD الأصلي إلا في الوضع الحصري",
+  "dsd.nativeChannels": "في الملف أكثر من قناتين ({n})، ولا ينقل DSD الأصلي إلا قناتين",
   "dsd.nativeRefused": "تعذّر على {device} تشغيل {dsd} أصليًا الآن",
   "dsd.nativeRefusedKept": "رفض {device} صيغة {dsd} أصليًا، لذا يُشغَّل هذا المعدل كـ PCM من الآن",
   "dsdOutNote.nativeRate": "لا يقبل {device} DSD أصليًا بهذا المعدل",

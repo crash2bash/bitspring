@@ -221,6 +221,11 @@ struct LinedUp {
     path: String,
     track: Arc<Track>,
     dsd_note: Option<DsdNote>,
+    /// The DSD mode it was opened for: a change of mode makes it stale.
+    wire: DsdWire,
+    /// Played on its own, it would be encoded to DSD (DSD output on, and not a DSD file the
+    /// DAC doesn't carry natively).
+    encode: bool,
     /// The player can't join it on (another rate or kind): it starts anew when the current
     /// track ends — already decoded, at least.
     refused: bool,
@@ -437,6 +442,9 @@ struct SignalDto {
     dsd_out_note: Option<DsdOutNote>,
     /// The DSD goes out natively (not as DoP), as this.
     native: Option<NativeWireDto>,
+    /// Native DSD is the DSD mode asked for on this device: `dsd_note` says why it isn't used
+    /// (not why DoP isn't).
+    dsd_native: bool,
     bit_perfect: bool,
 }
 
@@ -515,6 +523,7 @@ impl From<&SignalPath> for SignalDto {
                 bits: 8 * n.layout.subslot_bytes() as u32,
                 confirmed: n.confirmed,
             }),
+            dsd_native: false,
             bit_perfect: p.bit_perfect,
         }
     }
@@ -642,10 +651,21 @@ fn dac_report(app: tauri::AppHandle, device_uid: String, mode: Option<String>) -
 #[tauri::command]
 fn set_dsd_wire(state: State<'_, AppState>, device_uid: String, dop: bool, native: bool) {
     let _one = state.play_lock.lock().unwrap();
+    if !state.current.lock().unwrap().as_ref().is_some_and(|c| c.device_uid == device_uid) {
+        return;
+    }
+    // What was lined up was opened for the old way (a DSD file decoded to PCM, say): the
+    // player lets go of it first, so it can't start in the old way from here on. One it has
+    // already taken in (rendered, not heard yet) plays as it is: its entry stays, so that it
+    // is shown as what plays when it is heard; the rest go.
+    let committed = state.player.lock().unwrap().as_ref().and_then(|p| {
+        p.clear_next();
+        p.upcoming()
+    });
+    took_over(&state);
+    state.lined_up.lock().unwrap().retain(|e| committed.as_ref().is_some_and(|c| Arc::ptr_eq(c, &e.track)));
     if let Some(cur) = state.current.lock().unwrap().as_mut().filter(|c| c.device_uid == device_uid) {
         cur.wire = DsdWire::of(dop, native);
-        // What was lined up was opened for the old way (a DSD file decoded to PCM, say).
-        state.lined_up.lock().unwrap().clear();
     }
 }
 
@@ -663,7 +683,7 @@ fn set_listening_cap(device_uid: String, cap: Option<u32>, token: u64) -> CmdRes
 /// The listener's answer to the one-time listening check of native DSD on a DAC: "clean",
 /// "noise", "oneSide" or "silent". False when the device has no native stream to answer for.
 #[tauri::command]
-fn set_native_heard(device_uid: String, answer: String) -> CmdResult<bool> {
+fn set_native_heard(state: State<'_, AppState>, device_uid: String, answer: String) -> CmdResult<bool> {
     let answer = match answer.as_str() {
         "clean" => NativeAnswer::Clean,
         "noise" => NativeAnswer::Noise,
@@ -671,7 +691,34 @@ fn set_native_heard(device_uid: String, answer: String) -> CmdResult<bool> {
         "silent" => NativeAnswer::Silent,
         _ => return Ok(false),
     };
-    Ok(find_device(&device_uid)?.set_native_heard(answer))
+    let saved = find_device(&device_uid)?.set_native_heard(answer);
+    if saved && answer == NativeAnswer::Clean {
+        confirm_playing_native(&state, &device_uid);
+    }
+    Ok(saved)
+}
+
+/// The listener confirmed native DSD on `device_uid`: what plays there natively is shown as
+/// confirmed (and bit-perfect, where it is) at once, not only from the next stream on. Tracks
+/// that join on after it inherit that (see `SignalPath::for_next`).
+fn confirm_playing_native(state: &AppState, device_uid: &str) {
+    let _one = state.play_lock.lock().unwrap();
+    if !state.current.lock().unwrap().as_ref().is_some_and(|c| c.device_uid == device_uid) {
+        return;
+    }
+    let mut player = state.player.lock().unwrap();
+    let Some(p) = player.as_mut() else { return };
+    if !p.path.confirm_native() {
+        return;
+    }
+    let mut signal = SignalDto::from(&p.path);
+    drop(player);
+    if let Some(now) = state.now.lock().unwrap().as_mut() {
+        signal.dsd_note = now.signal.dsd_note.clone();
+        signal.dsd_out_note = now.signal.dsd_out_note.clone();
+        signal.dsd_native = now.signal.dsd_native;
+        now.signal = signal;
+    }
 }
 
 /// Stop whatever plays and start `track` on `device`. The old player is dropped *first*, so
@@ -1091,6 +1138,7 @@ fn begin(
     };
     let (track, mut signal, dsd_note) = start_or_pcm(state, device, &file, track, opts, dsd_out_note, dsd_note)?;
     signal.dsd_note = dsd_note.clone();
+    signal.dsd_native = wire == DsdWire::Native;
     let current = Current {
         track,
         path: file,
@@ -1373,6 +1421,12 @@ fn line_up_before(state: &AppState) -> f64 {
     LINE_UP_BEFORE + extra
 }
 
+/// A DSD file the DAC doesn't carry natively, or turned down as native when it started: it
+/// plays as PCM, not encoded back to DSD (see `begin`, `start_or_pcm`).
+fn pcm_only(note: &Option<DsdNote>) -> bool {
+    matches!(note, Some(DsdNote::NativeRate { .. } | DsdNote::NativeRefused { .. }))
+}
+
 /// The gapless half of the queue: notice when the player has moved on to a lined-up track by
 /// itself (and show it), and line up the next one as the current track nears its end.
 fn follow_queue(state: &AppState) {
@@ -1384,10 +1438,16 @@ fn follow_queue(state: &AppState) {
     // (A crossfade starts that much before the end.)
     let before = line_up_before(state) + crossfade;
     let Some(want) = wanted_next(state, before) else { return };
-    let known = state.lined_up.lock().unwrap().iter().find(|l| l.index == want.index && l.path == want.path).map(|l| (l.track.clone(), l.refused));
-    let track = match known {
-        Some((_, true)) => return,
-        Some((track, false)) => track,
+    let known = state
+        .lined_up
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|l| l.index == want.index && l.path == want.path && l.wire == want.wire)
+        .map(|l| (l.track.clone(), l.refused, l.dsd_note.clone(), l.encode));
+    let (track, dsd_note, encode) = match known {
+        Some((_, true, _, _)) => return,
+        Some((track, false, note, encode)) => (track, note, encode),
         None => {
             let key = (want.index, want.path.clone());
             if state.line_up_failed.lock().unwrap().as_ref() == Some(&key) {
@@ -1410,20 +1470,41 @@ fn follow_queue(state: &AppState) {
             set_level(&dsp, &file, &track);
             let mut l = state.lined_up.lock().unwrap();
             l.retain(|e| e.index == want.index);
-            l.push(LinedUp { index: want.index, path: want.path.clone(), track: track.clone(), dsd_note, refused: false });
-            track
+            let encode = dsp.dsd_out.is_some() && !track.is_dop() && !pcm_only(&dsd_note);
+            l.push(LinedUp {
+                index: want.index,
+                path: want.path.clone(),
+                track: track.clone(),
+                dsd_note: dsd_note.clone(),
+                wire: want.wire,
+                encode,
+                refused: false,
+            });
+            (track, dsd_note, encode)
         }
     };
     let _one = state.play_lock.lock().unwrap();
     let player = state.player.lock().unwrap();
     let Some(p) = player.as_ref() else { return };
-    // Still the same situation as when we looked?
-    let same = state.current.lock().unwrap().as_ref().is_some_and(|c| Arc::ptr_eq(&c.track, &p.heard()))
-        && {
-            let q = state.queue.lock().unwrap();
-            q.following() == Some(want.index) && q.paths.get(want.index) == Some(&want.path)
-        };
+    // Still the same situation as when we looked (the DSD mode included)?
+    let now = state.current.lock().unwrap().as_ref().filter(|c| Arc::ptr_eq(&c.track, &p.heard()) && c.wire == want.wire).map(|c| c.dsd_note.clone());
+    let Some(now_note) = now else { return };
+    let same = {
+        let q = state.queue.lock().unwrap();
+        q.following() == Some(want.index) && q.paths.get(want.index) == Some(&want.path)
+    };
     if !same {
+        return;
+    }
+    // A DSD file the DAC doesn't carry natively plays as PCM and isn't encoded back to DSD
+    // (see `begin`): it can't join a player that encodes to DSD, nor can a track that would be
+    // encoded join one whose encoder is off for that reason. Either starts anew instead.
+    let encodes = p.path.dsd_out.is_some();
+    if (encodes && pcm_only(&dsd_note)) || (encode && pcm_only(&now_note)) {
+        let mut l = state.lined_up.lock().unwrap();
+        if let Some(e) = l.iter_mut().find(|e| Arc::ptr_eq(&e.track, &track)) {
+            e.refused = true;
+        }
         return;
     }
     // Crossfade, unless the album just goes on (see `crossfade`).
@@ -1467,9 +1548,12 @@ fn wanted_next(state: &AppState, before: f64) -> Option<WantNext> {
         let i = q.following()?;
         (i, q.paths.get(i)?.clone())
     };
-    // Forget what was lined up for a queue that has changed since.
-    state.lined_up.lock().unwrap().retain(|e| e.index == index && e.path == path);
-    if let Some(up) = p.upcoming() {
+    // Forget what was lined up for a queue (or a DSD mode) that has changed since, but not
+    // what the player has taken in already: that plays, and is shown when it does.
+    let up = p.upcoming();
+    let taken = |e: &LinedUp| up.as_ref().is_some_and(|u| Arc::ptr_eq(u, &e.track));
+    state.lined_up.lock().unwrap().retain(|e| (e.index == index && e.path == path && e.wire == wire) || taken(e));
+    if let Some(up) = up {
         let ours = state.lined_up.lock().unwrap().iter().any(|e| Arc::ptr_eq(&e.track, &up));
         if ours {
             return None;
@@ -1505,6 +1589,7 @@ fn took_over(state: &AppState) {
     p.path = p.path.for_next(&heard);
     let mut signal = SignalDto::from(&p.path);
     signal.dsd_note = e.dsd_note.clone();
+    signal.dsd_native = cur.wire == DsdWire::Native;
     // The same player, so the same DSD output as before, and the same reason when there is
     // none (a refusal included).
     let dsd_out_note = if p.path.dsd_out.is_some() || heard.is_dop() { None } else { cur.dsd_out_note.clone() };
@@ -2005,6 +2090,7 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
     let Some(cur) = current.as_mut() else { return Ok(None) };
     let device = find_device(&cur.device_uid)?;
     let (mut settings, mut dsd_out_note) = dsp_for(state, &device, cur.exclusive, cur.wire);
+    let dsd_out_wanted = settings.dsd_out.is_some();
     // A DSD file may have to switch between DoP and PCM (the EQ and friends need PCM).
     let mut mode = DsdMode::Pcm;
     if dsd::is_dsd_path(&cur.path) {
@@ -2027,9 +2113,12 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
     }
     // The settings may be new, or the track just opened: its gain under them.
     set_level(&settings, &cur.path, &cur.track);
-    // So does what is lined up to follow it: it joins the new player as it is.
-    for next in state.lined_up.lock().unwrap().iter() {
+    // So does what is lined up to follow it: it joins the new player as it is, if that player
+    // takes it (asked again: a refusal was the old player's, under the old settings).
+    for next in state.lined_up.lock().unwrap().iter_mut() {
         set_level(&settings, std::path::Path::new(&next.path), &next.track);
+        next.refused = false;
+        next.encode = dsd_out_wanted && !next.track.is_dop() && !pcm_only(&next.dsd_note);
     }
     let opts = PlayOptions {
         exclusive: cur.exclusive,
@@ -2043,6 +2132,7 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
     cur.track = track;
     cur.dsd_note = note;
     signal.dsd_note = cur.dsd_note.clone();
+    signal.dsd_native = cur.wire == DsdWire::Native;
     cur.dsd_out_note = signal.dsd_out_note.clone();
     if let Some(now) = state.now.lock().unwrap().as_mut() {
         now.signal = signal.clone();
@@ -2171,6 +2261,7 @@ fn apply_eq(state: &AppState) -> CmdResult<Option<SignalDto>> {
                 if let Some(now) = now.as_mut() {
                     signal.dsd_note = now.signal.dsd_note.clone();
                     signal.dsd_out_note = now.signal.dsd_out_note.clone();
+                    signal.dsd_native = now.signal.dsd_native;
                     now.signal = signal.clone();
                 }
                 return Ok(Some(signal));

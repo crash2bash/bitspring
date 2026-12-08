@@ -1669,7 +1669,7 @@ fn play_direct(
     let mut path = output::signal_path(track, &opts_eff, &plan, rate as f64, Some(physical), format, true, Transport::Usb);
     if let Some((spec, trust)) = native {
         let confirmed = trust == Trust::Confirmed;
-        path.native = Some(NativeWire { layout: spec.profile.layout, dsd: spec.dsd, confirmed });
+        path.native = Some(NativeWire { layout: spec.profile.layout, dsd: spec.dsd, confirmed, perfect: path.bit_perfect });
         // Bit-perfect is said only where the layout was confirmed on this DAC.
         path.bit_perfect &= confirmed;
     }

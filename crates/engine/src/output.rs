@@ -201,6 +201,8 @@ pub struct NativeWire {
     /// Our own test or the listener's check confirmed the layout on this DAC: only then is it
     /// called bit-perfect.
     pub confirmed: bool,
+    /// The path's bit-perfect verdict once the layout is confirmed (see [`SignalPath::confirm_native`]).
+    pub perfect: bool,
 }
 
 /// A multichannel source folded down to the speakers the device has.
@@ -213,6 +215,20 @@ pub struct Downmix {
 }
 
 impl SignalPath {
+    /// The listener confirmed the native layout this path sends while it plays: it is
+    /// bit-perfect now where it would have been had it been confirmed at the start. False when
+    /// there was nothing to change.
+    pub fn confirm_native(&mut self) -> bool {
+        match self.native.as_mut() {
+            Some(n) if !n.confirmed => {
+                n.confirmed = true;
+                self.bit_perfect = n.perfect;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The path for `track` joining on after the current one (same device setup, same
     /// processing — see `Playback::queue_next`): only what depends on the source changes.
     pub fn for_next(&self, track: &Track) -> SignalPath {
@@ -4064,6 +4080,17 @@ pub(crate) mod tests {
             let path = signal_path(&dsd, &o, &p, 176_400.0, Some(physical), OutFormat::I24Packed, true, Transport::Usb);
             assert!(path.bit_perfect && path.dsd_out.is_none());
             assert_eq!(wire_dsd_rate(&dsd, &o), Some(2_822_400));
+
+            // Sent natively in a layout not confirmed on this DAC yet: not called bit-perfect
+            // until the listener confirms it while it plays; then it is, once.
+            let mut native = path.clone();
+            let layout = crate::usb_audio::dsd::DsdLayout::U32_BE;
+            native.native = Some(NativeWire { layout, dsd: crate::usb_audio::dsd::DsdRate::DSD64, confirmed: false, perfect: path.bit_perfect });
+            native.bit_perfect = false;
+            assert!(native.confirm_native());
+            assert!(native.bit_perfect && native.native.is_some_and(|n| n.confirmed));
+            assert!(!native.confirm_native());
+            assert!(!path.clone().confirm_native(), "nothing native: nothing to confirm");
 
             // Where it can: the wire rate, whatever "upsample to" says.
             assert_eq!(wire_dsd_rate(&pcm, &o), Some(2_822_400));

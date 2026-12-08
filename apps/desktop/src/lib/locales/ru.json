@@ -972,6 +972,8 @@
   "verdict.nativeUnconfirmed": "ЦАП получает DSD-поток файла нативно ({wire}). Для этого ЦАП пока не подтверждено, поэтому не называется «бит в бит».",
   "verdict.noNative": "Нативный DSD не используется: {reason}.",
   "dsd.nativeRate": "{device} не принимает {dsd} нативно",
+  "dsd.nativeExclusive": "нативный DSD работает только в эксклюзивном режиме",
+  "dsd.nativeChannels": "в файле больше двух каналов ({n}), а нативный DSD передаёт только два",
   "dsd.nativeRefused": "{device} сейчас не смог запустить {dsd} нативно",
   "dsd.nativeRefusedKept": "{device} отказался от {dsd} нативно, поэтому эта частота дальше играет как PCM",
   "dsdOutNote.nativeRate": "{device} не принимает DSD нативно на этой частоте",

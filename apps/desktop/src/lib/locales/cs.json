@@ -964,6 +964,8 @@
   "verdict.nativeUnconfirmed": "DAC dostává DSD stream souboru nativně ({wire}). Pro tento DAC zatím nepotvrzeno, proto se to neoznačuje jako bit po bitu.",
   "verdict.noNative": "Nativní DSD se nepoužívá: {reason}.",
   "dsd.nativeRate": "{device} nepřenáší {dsd} nativně",
+  "dsd.nativeExclusive": "nativní DSD funguje jen ve výhradním režimu",
+  "dsd.nativeChannels": "soubor má víc než dva kanály ({n}) a nativní DSD přenáší jen dva",
   "dsd.nativeRefused": "{device} teď nemohl spustit {dsd} nativně",
   "dsd.nativeRefusedKept": "{device} odmítl {dsd} nativně, tato frekvence proto odteď hraje jako PCM",
   "dsdOutNote.nativeRate": "{device} nepřijímá nativní DSD při této frekvenci",

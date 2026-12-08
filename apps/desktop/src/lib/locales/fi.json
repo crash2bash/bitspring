@@ -959,6 +959,8 @@
   "verdict.nativeUnconfirmed": "DAC saa tiedoston DSD-virran natiivisti ({wire}). Ei vielä vahvistettu tälle DAC:lle, joten sitä ei kutsuta bittitarkaksi.",
   "verdict.noNative": "Natiivia DSD:tä ei käytetä: {reason}.",
   "dsd.nativeRate": "{device} ei välitä {dsd}:tä natiivisti",
+  "dsd.nativeExclusive": "natiivi DSD toimii vain yksinomaisessa tilassa",
+  "dsd.nativeChannels": "tiedostossa on yli kaksi kanavaa ({n}), ja natiivi DSD välittää vain kaksi",
   "dsd.nativeRefused": "{device} ei juuri nyt saanut {dsd}:tä käyntiin natiivisti",
   "dsd.nativeRefusedKept": "{device} hylkäsi {dsd}:n natiivisti, joten tämä taajuus soi tästä lähtien PCM:nä",
   "dsdOutNote.nativeRate": "{device} ei hyväksy natiivia DSD:tä tällä taajuudella",

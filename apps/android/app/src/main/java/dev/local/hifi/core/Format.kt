@@ -52,7 +52,14 @@ fun Strings.layoutName(layout: String): String = when {
     else -> Regex("^(\\d+) ch$").find(layout)?.let { tn("layout.channels", it.groupValues[1].toInt()) } ?: layout
 }
 
-fun Strings.dsdNoteText(n: DsdNote): String = when (n.kind) {
+/** [native]: native DSD was asked for, so a reason shared with DoP is worded for native. */
+fun Strings.dsdNoteText(n: DsdNote, native: Boolean = false): String = when {
+    native && n.kind == "exclusive" -> t("dsd.nativeExclusive")
+    native && n.kind == "channels" -> t("dsd.nativeChannels", "n" to num(n.channels ?: 0))
+    else -> dsdNoteKindText(n)
+}
+
+private fun Strings.dsdNoteKindText(n: DsdNote): String = when (n.kind) {
     "rate" -> t("dsd.rate", "device" to deviceLabel(n.device.orEmpty()), "rate" to num(n.khz ?: 0.0), "dsd" to n.dsd)
     "channels" -> t("dsd.channels", "n" to num(n.channels ?: 0))
     "nativeRate" -> t("dsd.nativeRate", "device" to deviceLabel(n.device.orEmpty()), "dsd" to n.dsd)

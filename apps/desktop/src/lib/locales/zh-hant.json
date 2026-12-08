@@ -959,6 +959,8 @@
   "verdict.nativeUnconfirmed": "DAC 原生接收檔案的 DSD 串流（{wire}）。尚未在此 DAC 上確認，因此不稱為位元完美。",
   "verdict.noNative": "未使用原生 DSD：{reason}。",
   "dsd.nativeRate": "{device} 無法原生傳輸 {dsd}",
+  "dsd.nativeExclusive": "原生 DSD 僅在獨占模式下可用",
+  "dsd.nativeChannels": "檔案的聲道數（{n}）多於兩個，而原生 DSD 只能傳輸兩個",
   "dsd.nativeRefused": "{device} 暫時無法原生啟動 {dsd}",
   "dsd.nativeRefusedKept": "{device} 拒絕了原生 {dsd}，此取樣率今後以 PCM 播放",
   "dsdOutNote.nativeRate": "{device} 在此取樣率下不接受原生 DSD",
