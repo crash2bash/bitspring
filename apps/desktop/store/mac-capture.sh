@@ -15,8 +15,12 @@ set -euo pipefail
 mode=${1:?shots or takes}
 APP=${2:?the Debug BitSpringN.app}
 here=$(cd "$(dirname "$0")" && pwd)
+APP=$(cd "$APP" && pwd)
+exe="$APP/Contents/MacOS/BitSpringN"
+[ -x "$exe" ] || { echo "no BitSpringN in $APP" >&2; exit 2; }
 tools=$(mktemp -d)
-trap 'pkill -f "BitSpringN.app/Contents/MacOS/BitSpringN" || true; rm -r "$tools"' EXIT
+# Only this build's instance is stopped (another worktree's BitSpring N may be running).
+trap 'pkill -f "^$exe" || true; rm -r "$tools"' EXIT
 
 cat >"$tools/winid.swift" <<'SWIFT'
 import CoreGraphics
@@ -40,9 +44,10 @@ swiftc -O "$tools/park.swift" -o "$tools/park"
 # Starts a scene and leaves its window's "<id> <x> <y> <w> <h>" in $win.
 start() {
   local size=$1; shift
-  pkill -f "BitSpringN.app/Contents/MacOS/BitSpringN" || true
+  pkill -f "^$exe" || true
   sleep 1
-  open -n "$APP" --args -demoStreaming NO -windowsize "$size" "$@"
+  # English: the en-US page's pictures, whatever this Mac's language.
+  open -n "$APP" --args -language en -demoStreaming NO -windowsize "$size" "$@"
   win=""
   for _ in $(seq 1 40); do win=$("$tools/winid" "BitSpring N"); [ -n "$win" ] && break; sleep 0.5; done
   [ -n "$win" ] || { echo "no window for $*" >&2; exit 1; }

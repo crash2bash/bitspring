@@ -4,8 +4,8 @@
 # third-party music). The result goes to ../mac.mp4.
 #   edit.sh <folder of takes>
 set -euo pipefail
+T=$(cd "${1:?folder of takes}" && pwd)
 cd "$(dirname "$0")"
-T=${1:?folder of takes}
 # Each scene: its take and the seconds kept from it (the first and last moments of a take are cut).
 SCENES=("1-signal 0.3 5.8" "2-library 0.3 4.8" "3-album 0.3 4.8" "4-eq 0.3 5.8" "5-processing 0.3 5.8" "6-lyrics 0.3 6.3")
 X=0.5

@@ -235,7 +235,9 @@ Mac, the native Swift app (0.28.1 on): the core with `crates/apple/build.sh --st
 Swift package's resource bundles the profile, and fails). Then, by hand: copy
 `~/.appstore/bitspring_mas.provisionprofile` to `BitSpring.app/Contents/embedded.provisionprofile`,
 `codesign -f -s "Apple Distribution: Oleksandr Hurov (ZYVJ4SQ3GZ)" -o runtime --entitlements
-src-tauri/AppStore.entitlements BitSpring.app`, and `productbuild` as above. On 2026-12-08 the
+src-tauri/AppStore.entitlements BitSpring.app`, and `productbuild --component <that BitSpring.app>
+/Applications --sign "3rd Party Mac Developer Installer: Oleksandr Hurov (ZYVJ4SQ3GZ)"
+BitSpring-mas.pkg` (the Xcode build's app, not the Tauri bundle above). On 2026-12-08 the
 password stored for `bitspring-signing.keychain-db` didn't open it: the build signed from a
 throwaway keychain instead (`security create-keychain` in a temporary folder, `security import`
 of `~/.appstore/{dist,installer}.{key,cer}`, `security set-key-partition-list`, deleted after).

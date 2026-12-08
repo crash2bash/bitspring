@@ -67,6 +67,10 @@ const en = (await all(`/v1/appStoreVersions/${version.id}/appStoreVersionLocaliz
 const files = slot.dir
   ? readdirSync(slot.dir).filter((f) => f.endsWith(".png")).sort().map((f) => slot.dir + f)
   : [slot.file];
+// An empty capture must not wipe the slot (its placements are deleted before the new ones go in).
+if (!files.length) throw new Error(`no screenshots in ${slot.dir}`);
+// Processed by Apple: the only states a placement takes.
+const ready = (state) => !["AWAITING_UPLOAD", "UPLOAD_COMPLETE", "FAILED", "ARCHIVED"].includes(state);
 
 // Upload into the library: reserve, send the parts, mark uploaded, wait for Apple to process it.
 const upload = async (path) => {
@@ -91,24 +95,28 @@ const upload = async (path) => {
   await asc("PATCH", `/v1/${kind.type}/${image.id}`, {
     data: { type: kind.type, id: image.id, attributes: { uploaded: true } },
   });
-  for (let i = 0; i < 150; i++) {
+  for (let i = 0; ; i++) {
     const { state, stateDetails } = (await asc("GET", `/v1/${kind.type}/${image.id}`)).data.attributes;
     if (state === "FAILED") throw new Error(`${basename(path)} was refused: ${JSON.stringify(stateDetails)}`);
-    if (!["AWAITING_UPLOAD", "UPLOAD_COMPLETE"].includes(state)) break;
+    if (ready(state)) break;
+    if (i >= 150) throw new Error(`${basename(path)} still ${state} after 5 minutes: nothing placed`);
     await new Promise((r) => setTimeout(r, 2000));
   }
   console.log(`library ← ${basename(path)} (md5 ${createHash("md5").update(bytes).digest("hex")})`);
   return image.id;
 };
 
-// A file already in the library (same name and size, processed) is placed again, not re-sent.
+// A file already in the library (same name and size, processed) is placed again, not re-sent; a
+// video's poster frame is set to this slot's if it differs.
 const library = await all(`/v1/appAssetLibraries/${APP_ID}/${kind.collection}?limit=200`);
 const images = [];
 for (const f of files) {
   const have = library.find(
-    (i) => i.attributes.fileName === basename(f) && i.attributes.fileSize === statSync(f).size && i.attributes.category === slot.category && !["FAILED", "ARCHIVED"].includes(i.attributes.state),
+    (i) => i.attributes.fileName === basename(f) && i.attributes.fileSize === statSync(f).size && i.attributes.category === slot.category && ready(i.attributes.state),
   );
   if (have) console.log(`library has ${basename(f)}`);
+  if (have && slot.posterFrame && have.attributes.previewFrameTimeCode !== slot.posterFrame)
+    await asc("PATCH", `/v1/${kind.type}/${have.id}`, { data: { type: kind.type, id: have.id, attributes: { previewFrameTimeCode: slot.posterFrame } } });
   images.push(have ? have.id : await upload(f));
 }
 
