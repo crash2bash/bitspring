@@ -163,10 +163,25 @@ A USB DAC is not required: the app plays through the built-in speaker or headpho
   <folder>` (cross-dissolves, the iPhone preview's synthesized pad). Poster frame 2 s in.
   `node scripts/appstore-assets.mjs preview --mac`; the header and search pictures go on the Mac
   page the same way (`header --mac`, `search --mac`).
-- iPhone Duo (`APP_IPHONE_DUO` in the API): none yet, so the App Store scales the 6.9" shots.
-  Add real Duo shots (outer and unfolded screen) with the next update; screenshots can't be
-  added while a version is in review. The Duo simulator needs its own iOS runtime
-  (`xcodebuild -downloadPlatform iOS`) — it was missing on 2026-12-02.
+- iPhone Duo: `screenshots/iphone-duo`, the folded Duo's outer screen (1398 × 2034; the open
+  screen is 2007 × 2853 or 2853 × 2007), SwiftUI demo scenes on the Duo simulator
+  (`-demo upsampled`, `-demo eqprofile -tab eq`), taken with `xcrun simctl io <udid> screenshot
+  --display=1`, then flattened (`ffmpeg -i in.png -pix_fmt rgb24 out.png`: simctl saves RGBA,
+  and App Store specs allow no alpha). They go through the asset library, not `appScreenshotSets`:
+  `node scripts/appstore-assets.mjs duo`.
+- Product page header (21:9, 3840 × 1646) and search results picture (3:2, 1920 × 1280 to
+  3840 × 2560), `creative/header.png` and `creative/search.png`: gold spiral of the icon on
+  dark navy, no text; the header keeps its top and lower left quiet for the icon, name and Get
+  button drawn over it. `node scripts/appstore-assets.mjs header|search`.
+- App preview (iPhone 6.9"): `previews/iphone-6.9.mp4`, 886 × 1920, 30 fps, 15–30 s, a sound
+  track required (Apple's spec). One take of a scripted tour of the demo app (`previews/tour`:
+  an XCUITest that taps through `-demo eqprofile` and picks Audeze LCD-2 from the headphone
+  catalogue, recorded with `simctl io recordVideo`), cut
+  where the screen is still and laid over our own synthesized pad (`tour/edit.sh`, no
+  third-party music). Never the bit-perfect state (the Lyrics demo plays bit-perfect: left
+  out). `node scripts/appstore-assets.mjs preview`; the poster frame is 5 s in, the Signal face.
+- Asset-library placements can't be added while the version waits for or is in review (409
+  `STATE_ERROR.INVALID_STATE`): add them while the version is being prepared.
 - Both with `npm run dev` running. Like the App Store builds they have no Streaming tab; covers
   are our own abstract art (src/lib/mockCovers.ts). English only: the App Store shows the
   English screenshots for every language.
