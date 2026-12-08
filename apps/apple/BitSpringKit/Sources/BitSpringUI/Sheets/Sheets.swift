@@ -1,6 +1,59 @@
 import BitSpringModel
 import SwiftUI
 
+/// A key of a sheet's: Close or Cancel, or what the sheet is for (Save, Import). Given once, a
+/// sheet's keys go into the navigation bar on the iPhone (``SheetKeys``) and beside its name on
+/// the Mac (``MacSheetChrome``).
+struct SheetKey {
+    enum Role { case close, cancel, confirm }
+    let role: Role
+    let label: String
+    var disabled = false
+    let action: () -> Void
+}
+
+/// A sheet's keys in its navigation bar: Close (the system's own close key from iOS 26) or
+/// Cancel where a sheet is cancelled, the other at the confirming end.
+struct SheetKeys: ToolbarContent {
+    let keys: [SheetKey]
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            if let key = keys.first(where: { $0.role != .confirm }) {
+                if key.role == .close {
+                    if #available(iOS 26, macOS 26, *) {
+                        Button(role: .close, action: key.action)
+                            .accessibilityLabel(key.label)
+                            .disabled(key.disabled)
+                    } else {
+                        Button(key.label, action: key.action).disabled(key.disabled)
+                    }
+                } else {
+                    Button(key.label, action: key.action).disabled(key.disabled)
+                }
+            }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+            if let key = keys.first(where: { $0.role == .confirm }) {
+                Button(key.label, action: key.action).disabled(key.disabled)
+            }
+        }
+    }
+}
+
+extension View {
+    /// A sheet's text field: the system's rounded field on the iPhone, the app's own well on the
+    /// Mac (``MacFieldLook``).
+    @ViewBuilder
+    func sheetField() -> some View {
+        #if os(macOS)
+        modifier(MacFieldLook())
+        #else
+        textFieldStyle(.roundedBorder)
+        #endif
+    }
+}
+
 /// A sheet's title and close control. Half height first on the iPhone,
 /// a fixed size on the Mac. `path`: the pages pushed inside it (a sheet that walks into folders).
 /// `wide`: a sheet whose content can use two columns asks for a page's size where the system
@@ -16,16 +69,29 @@ struct SheetFrame<Content: View>: View {
     @Environment(\.strings) private var s
 
     var body: some View {
+        #if os(macOS)
+        MacSheetChrome(
+            title: title,
+            back: path.wrappedValue.isEmpty ? nil : { path.wrappedValue.removeLast() },
+            keys: [SheetKey(role: .close, label: s.t("q.close")) { model.sheet = nil }]
+        ) {
+            NavigationStack(path: path) {
+                content
+                    .scrollContentBackground(.hidden)
+                    .toolbar(.hidden, for: .windowToolbar)
+            }
+        }
+        .modifier(PageSizing(on: wide))
+        .frame(minWidth: 460, idealWidth: wide ? 860 : 520, minHeight: 420, idealHeight: wide ? 680 : 520)
+        #else
         NavigationStack(path: path) {
             content
                 .scrollContentBackground(.hidden)
                 .navigationTitle(title)
-                #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
-                #endif
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        if #available(iOS 26, macOS 26, *) {
+                        if #available(iOS 26, *) {
                             Button(role: .close) { model.sheet = nil }
                         } else {
                             Button(s.t("q.close")) { model.sheet = nil }
@@ -41,8 +107,6 @@ struct SheetFrame<Content: View>: View {
             detent = .large
         }
         .modifier(PageSizing(on: wide))
-        #if os(macOS)
-        .frame(minWidth: 460, idealWidth: wide ? 860 : 520, minHeight: 420, idealHeight: wide ? 680 : 520)
         #endif
     }
 }

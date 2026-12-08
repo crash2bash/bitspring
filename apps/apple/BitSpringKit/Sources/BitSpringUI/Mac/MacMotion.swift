@@ -280,6 +280,8 @@ struct MacHeartKey: View {
     var hoverColour: Color?
     var disabledColour = Color.white.opacity(0.3)
     var enabled = true
+    /// Set in a round key of glass its own size (``GlassDisc``).
+    var glass = false
     let label: String
     let action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -302,6 +304,7 @@ struct MacHeartKey: View {
                 }
                 .animation(MacMotion.or(Motion.control, reduceMotion), value: on)
                 .frame(width: size, height: size)
+                .background { if glass { GlassDisc(size: size, over: over && enabled) } }
                 .contentShape(Circle())
                 .animation(Motion.hover, value: over)
             }

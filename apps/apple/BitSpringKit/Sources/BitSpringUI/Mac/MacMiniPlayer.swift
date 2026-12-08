@@ -281,16 +281,24 @@ private struct MiniProgressLine: NSViewRepresentable {
     }
 }
 
-/// The page fading out under the mini player (`.fade`): 130 high at the window's foot, clear at
-/// its top, the ground at 92 % from 62 % down.
+/// The page fading out under the mini player (`.fade`), as the mask of the page: whole down to
+/// 130 above the window's foot, from there fading to 8 % at 62 % of the way down (where the web
+/// UI's ground reached 92 %), so the backdrop shows through rather than a ground laid over it.
+/// `on`: the mini player shows; without it the page is whole to its foot.
 struct MiniFade: View {
+    let on: Bool
+
     var body: some View {
-        LinearGradient(stops: [
-            .init(color: Web.ground.opacity(0), location: 0),
-            .init(color: Web.ground.opacity(0.92), location: 0.62),
-            .init(color: Web.ground.opacity(0.92), location: 1),
-        ], startPoint: .top, endPoint: .bottom)
-        .frame(height: 130)
+        let rest = on ? 0.08 : 1
+        VStack(spacing: 0) {
+            Color.black
+            LinearGradient(stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black.opacity(rest), location: 0.62),
+                .init(color: .black.opacity(rest), location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+            .frame(height: 130)
+        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

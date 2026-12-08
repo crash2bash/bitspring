@@ -51,7 +51,7 @@ struct MacPlaylistIndex: View {
                 }
             }
             .frame(width: width > 0 ? width : nil, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
         .contentMargins(.bottom, macFootRoom, for: .scrollContent)
         .visibleWidth($width)
@@ -355,7 +355,7 @@ private struct PlaylistProof: View {
                             let current = row.entry.uri != nil && row.entry.uri == now
                             let previous = i > 0 ? rows[i - 1] : nil
                             let rule = i > 0 && !current && selected != row.id && (previous?.entry.uri == nil || previous?.entry.uri != now) && previous?.id != selected
-                            EntryRow(row: row, cols: cols, current: current, selected: selected == row.id, focused: focused, rule: rule, count: all.count, smart: smart, movable: movable)
+                            EntryRow(row: row, cols: cols, current: current, selected: selected == row.id, focused: focused, rule: rule, previous: previous?.id, count: all.count, smart: smart, movable: movable)
                                 .id(row.id)
                                 .onTapGesture(count: 2) { if row.entry.available { playlists.play(from: row.position) } }
                                 .simultaneousGesture(TapGesture().onEnded {
@@ -370,7 +370,7 @@ private struct PlaylistProof: View {
                     .modifier(MacRowChanges(ids: rows.map(\.id), animate: term.isEmpty))
                 }
                 .frame(width: width > 0 ? width : nil, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.automatic)
             .softTopEdge()
@@ -464,6 +464,8 @@ private struct EntryRow: View {
     let selected: Bool
     let focused: Bool
     let rule: Bool
+    /// The row above it, for the hairlines under the pointer.
+    let previous: String?
     let count: Int
     let smart: Bool
     let movable: Bool
@@ -475,7 +477,7 @@ private struct EntryRow: View {
         let e = row.entry
         let playlists = model.playlists
         let live = Web.live(model.store.signal == .none ? .bitPerfect : model.store.signal)
-        MacRowChrome(current: current, selected: selected, focused: focused, rule: rule) { over in
+        MacRowChrome(current: current, selected: selected, focused: focused, rule: rule, id: row.id, previous: previous) { over in
             HStack(spacing: TrackCols.gap) {
                 ForEach(Array(cols.cells.enumerated()), id: \.offset) { i, cell in
                     self.cell(cell, live: live, over: over)

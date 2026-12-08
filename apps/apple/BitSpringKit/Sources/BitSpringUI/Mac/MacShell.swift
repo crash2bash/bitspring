@@ -7,6 +7,8 @@ import SwiftUI
 /// across the top (its own tab pills switch the screen: no system tab view, sidebar or
 /// toolbar), the screen under it, the mini player floating over the foot of the Library and the
 /// Equalizer (with the queue in a popover), all over the backdrop made from the playing cover.
+/// In the Queue beside layout (``MacLayout``) the queue's pane stands at the leading side under
+/// the header on every tab, the screen and the mini player beside it.
 struct MacShell: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -19,25 +21,43 @@ struct MacShell: View {
     /// The tab the last update showed: the mini player rises into place where playback starts,
     /// and only fades where a tab changes.
     @State private var shownTab: AppTab?
+    /// The table row under the pointer (``MacRowHover``), for the pages' tables.
+    @State private var rowHover = MacRowHover()
 
     var body: some View {
         GeometryReader { geo in
             let viewport = WebViewport(width: geo.size.width, height: geo.size.height)
+            let side = beside(viewport)
             ZStack(alignment: .topLeading) {
                 WebBackdropLayers(picture: ambient, signal: model.store.signal, glow: onPlayer ? glow : nil)
                 VStack(spacing: 0) {
                     MacHeader()
-                    screen
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    HStack(spacing: 0) {
+                        if side {
+                            MacQueueSide()
+                                .frame(width: sideWidth(viewport))
+                                .padding(.leading, 10)
+                                .padding(.bottom, 10)
+                                .transition(.opacity.combined(with: .offset(x: reduceMotion ? 0 : -24)))
+                        }
+                        // (Beside the pane the screen lays itself out for the width it has, as the
+                        // web UI's media queries would in a window that wide.)
+                        screen(side: side)
+                            .environment(\.macRowHover, rowHover)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            // The page fades out under the mini player into the backdrop, whatever
+                            // its colours (a ground laid over it stood out as a dark band).
+                            .mask { MiniFade(on: mini) }
+                            .environment(\.webViewport, side ? WebViewport(width: max(0, viewport.width - 10 - sideWidth(viewport)), height: viewport.height) : viewport)
+                    }
                 }
                 // The mini player floats over the foot of the Library and the Equalizer, the page
                 // fading out under it (mac-library.html `.mini`, `.fade`).
                 if mini {
                     ZStack(alignment: .bottom) {
-                        MiniFade()
                         MacMiniPlayer()
                             .frame(maxWidth: 1500)
-                            .padding(.leading, 44)
+                            .padding(.leading, 44 + (side ? 10 + sideWidth(viewport) : 0))
                             .padding(.trailing, 36)
                             .padding(.bottom, 18)
                     }
@@ -52,6 +72,7 @@ struct MacShell: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
             .animation(MacMotion.or(Motion.content, reduceMotion), value: mini)
+            .animation(MacMotion.or(Motion.content, reduceMotion), value: side)
             .environment(\.webViewport, viewport)
             .environment(\.macPopovers, popovers)
             .onPreferenceChange(RecordGlowKey.self) { at in glow = at }
@@ -97,13 +118,28 @@ struct MacShell: View {
 
     private var onPlayer: Bool { [.player, .queue].contains(model.tab) }
 
+    /// The Queue beside layout is chosen and the window is wide enough for it: under
+    /// ``besideFrom`` the pages beside the pane would be cramped (an album's titles squeezed to
+    /// nothing, the equalizer's band rows over the presets), so the window is laid out as Large
+    /// cover, the queue in the mini player's popover, until it is wider again.
+    private func beside(_ viewport: WebViewport) -> Bool {
+        MacLayout.current(model.settings) == .side && viewport.width >= Self.besideFrom
+    }
+
+    /// The narrowest window with the queue's pane beside the page.
+    static let besideFrom: CGFloat = 1100
+
+    /// The queue's pane: 250 wide, 220 in a narrow window (the Tauri app's sidebar).
+    private func sideWidth(_ viewport: WebViewport) -> CGFloat { viewport.narrow ? 220 : 250 }
+
     /// The mini player shows: something plays, and the screen isn't Now Playing.
     private var mini: Bool { model.store.now != nil && !onPlayer }
 
-    @ViewBuilder private var screen: some View {
+    @ViewBuilder private func screen(side: Bool) -> some View {
         Group {
             switch model.tab {
-            case .player, .queue: MacNowPlaying()
+            case .player, .queue:
+                if side { MacNowPlayingSide() } else { MacNowPlaying() }
             case .library: MacLibrary()
             case .streaming:
                 if model.streaming.available { MacStreaming() } else { MacLibrary() }
@@ -134,6 +170,22 @@ struct MacShell: View {
         let made = await Task.detached(priority: .userInitiated) { SendableImage(image: WebAmbient.picture(from: cover, window: size)) }.value
         guard !Task.isCancelled else { return }
         ambient = made.image
+    }
+}
+
+/// How the Mac's window is laid out (Settings › Layout, `macLayout` in the UI's settings: kept on
+/// this Mac only, as the web UI kept its look).
+/// - `cover`: the large cover beside the signal card, the queue under the card (the default).
+/// - `side`: the queue in a pane at the side on every tab, the cover small over the card and the
+///   keys under it (the Tauri app's glass look).
+enum MacLayout: String, CaseIterable {
+    case cover, side
+
+    static let key = "macLayout"
+
+    @MainActor
+    static func current(_ settings: UiSettings) -> MacLayout {
+        MacLayout(rawValue: settings.string(key, MacLayout.cover.rawValue)) ?? .cover
     }
 }
 

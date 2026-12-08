@@ -158,7 +158,12 @@ struct MacRowChrome<Content: View>: View {
     let selected: Bool
     let focused: Bool
     let rule: Bool
+    /// The row's and the one's above it, for ``MacRowHover``: the hairlines either side of the
+    /// row under the pointer go, as they do beside the playing and the selected one.
+    var id: String?
+    var previous: String?
     @ViewBuilder let content: (Bool) -> Content
+    @Environment(\.macRowHover) private var hover
 
     var body: some View {
         Hovering { over in
@@ -173,9 +178,17 @@ struct MacRowChrome<Content: View>: View {
                         .animation(Motion.hover, value: over)
                 }
                 .overlay(alignment: .top) {
-                    if rule { Rectangle().fill(Web.hairline).frame(height: 1) }
+                    MacRowRule(on: rule, id: id, previous: previous)
                 }
                 .contentShape(Rectangle())
+                .onChange(of: over) { _, now in
+                    guard let hover, let id else { return }
+                    if now {
+                        hover.id = id
+                    } else if hover.id == id {
+                        hover.id = nil
+                    }
+                }
         }
     }
 }
@@ -219,6 +232,36 @@ struct RowKeys: ViewModifier {
     }
 }
 
+/// Which row of a table the pointer is over (its id), kept by the table: the rows' hairlines
+/// read it, so the pointer moving from row to row redraws the hairlines, not the rows.
+@MainActor
+@Observable
+final class MacRowHover {
+    var id: String?
+}
+
+extension EnvironmentValues {
+    @Entry var macRowHover: MacRowHover?
+}
+
+/// A row's hairline (over it), gone where the row or the one above it is under the pointer.
+private struct MacRowRule: View {
+    let on: Bool
+    let id: String?
+    let previous: String?
+    @Environment(\.macRowHover) private var hover
+
+    var body: some View {
+        let lit = hover?.id.map { $0 == id || $0 == previous } ?? false
+        Rectangle()
+            .fill(Web.hairline)
+            .frame(height: 1)
+            .opacity(on && !lit ? 1 : 0)
+            .animation(Motion.hover, value: lit)
+            .accessibilityHidden(true)
+    }
+}
+
 /// A library track in a table: the cells `cols` has, the one playing in the signal's colour.
 /// The number is a key that plays it (a ▶ under the pointer); the heart and the stars are keys
 /// of their own.
@@ -229,6 +272,8 @@ struct MacTrackRow: View {
     let selected: Bool
     let focused: Bool
     let rule: Bool
+    /// The row above it (its track's path), for the hairlines under the pointer.
+    var previous: String?
     /// The album's page: its place there, for the checks' marks after the title.
     var marks: (album: Album, place: Int)?
     let play: () -> Void
@@ -238,7 +283,7 @@ struct MacTrackRow: View {
     var body: some View {
         let _ = BodyCounts.tick("MacTrackRow")
         let live = Web.live(model.store.signal == .none ? .bitPerfect : model.store.signal)
-        MacRowChrome(current: current, selected: selected, focused: focused, rule: rule) { over in
+        MacRowChrome(current: current, selected: selected, focused: focused, rule: rule, id: track.path, previous: previous) { over in
             HStack(spacing: TrackCols.gap) {
                 ForEach(Array(cols.cells.enumerated()), id: \.offset) { i, cell in
                     self.cell(cell, live: live, over: over)
@@ -438,7 +483,9 @@ struct MacTrackTable: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     @State private var width: CGFloat = 0
-    @State private var outer: CGFloat = 0
+    /// The width the table is offered (measured on an empty line, which a wide row never
+    /// widens), for the header's columns before the scroll view has told its own.
+    @State private var offered: CGFloat = 0
     @State private var selected: String?
     @FocusState private var focused: Bool
     /// A new order asked for from the header and not come yet (the list is sorted off the main
@@ -451,9 +498,12 @@ struct MacTrackTable: View {
         let tracks = library.shownTracks
         let paths = tracks.map(\.path)
         let cells: [TrackCell] = [.cover, .title, .artist, .album, .format] + (library.anyDynamics ? [.dr] : []) + [.time] + (library.ratingsShown ? [.rating] : []) + [.heart]
-        let cols = TrackCols(cells, width: width > 0 ? width : outer)
+        let cols = TrackCols(cells, width: width > 0 ? width : offered)
         let now = model.store.now?.path
         VStack(alignment: .leading, spacing: 0) {
+            Color.clear
+                .frame(height: 0)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width.rounded(.down) }) { offered = $0 }
             MacTableHeader(cols: cols, sort: (library.trackSort, library.trackAscending)) { key in
                 // The rows find their new places in ``Motion/content`` once the order comes.
                 sorting = true
@@ -476,7 +526,7 @@ struct MacTrackTable: View {
                                 let current = track.path == now
                                 let previous = i > 0 ? tracks[i - 1].path : nil
                                 let rule = i > 0 && !current && selected != track.path && previous != now && previous != selected
-                                MacTrackRow(track: track, cols: cols, current: current, selected: selected == track.path, focused: focused, rule: rule) { play(track) }
+                                MacTrackRow(track: track, cols: cols, current: current, selected: selected == track.path, focused: focused, rule: rule, previous: previous) { play(track) }
                                     .id(track.path)
                                     .onTapGesture(count: 2) { play(track) }
                                     .simultaneousGesture(TapGesture().onEnded {
@@ -488,7 +538,9 @@ struct MacTrackTable: View {
                         }
                         .scrollTargetLayout()
                         .frame(width: width > 0 ? width : nil)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        // (minWidth 0: the frame takes the scroll view's width, never the rows'
+                        // last one, so the scroll view narrows with the window and tells it.)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .modifier(MacRowChanges(ids: paths, animate: sorting))
                     }
                     .contentMargins(.bottom, macFootRoom, for: .scrollContent)
@@ -506,7 +558,6 @@ struct MacTrackTable: View {
                 }
             }
         }
-        .onGeometry({ $0.size.width }) { outer = $0 }
         .onChange(of: paths) { sorting = false }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(s.t("lib.tracks"))

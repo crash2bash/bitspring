@@ -70,7 +70,7 @@ struct MacFolderList: View {
                                     let current = track.path == now
                                     let previous = i > 0 ? tracks[i - 1].path : nil
                                     let rule = i > 0 && !current && selected != track.path && previous != now && previous != selected
-                                    MacTrackRow(track: track, cols: cols, current: current, selected: selected == track.path, focused: focused, rule: rule) {
+                                    MacTrackRow(track: track, cols: cols, current: current, selected: selected == track.path, focused: focused, rule: rule, previous: previous) {
                                         library.play(inFolders: tracks, from: i)
                                     }
                                     .id(track.path)
@@ -85,7 +85,7 @@ struct MacFolderList: View {
                         }
                         .scrollTargetLayout()
                         .frame(width: width > 0 ? width : nil, alignment: .leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     }
                     .contentMargins(.bottom, macFootRoom, for: .scrollContent)
                     .softTopEdge()

@@ -3,8 +3,9 @@ import BitSpringModel
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The queue as the design has it (mac-player.html `.next`): plain rows on the backdrop, no panel
-/// and no glass. A heading ("Queue" in 17, how many tracks and how long, the save-to-a-playlist
+/// The queue as the design has it (mac-player.html `.next`), set in a pane of glass by its owner
+/// (``GlassPane``, `.panel`): under the signal card, or at the side in the Queue beside layout.
+/// A heading ("Queue" in 17, how many tracks and how long, the save-to-a-playlist
 /// key and Clear at the trailing end), then rows of 38: the number, the title and its length,
 /// hairlines between them, the playing row on a faint porcelain wash in the signal's colour. It
 /// scrolls in itself. As the Mac's queue before it: a click selects, a double click or Return
@@ -16,12 +17,24 @@ import UniformTypeIdentifiers
 /// ``Motion/content``, a dragged row lifts (the system's drag, its picture the row a little
 /// larger with a shadow), the count rolls.
 struct MacQueueList: View {
+    /// Only as tall as its rows, up to the height it is given (under the signal card); otherwise
+    /// it takes all of that height (at the side).
+    var hug = false
+    /// How far in the heading starts, past the rows' own edge (in a pane: 8).
+    var headInset: CGFloat = 2
+    /// How many tracks and how long, beside the heading (not in the narrow side pane).
+    var count = true
+    /// How wide its rows are, for what stands under them (the side pane's Add files): the scroll
+    /// view may keep a gutter for its scroller, overlay scrollers too; nil while there are none.
+    var rowsWidth: Binding<CGFloat?>?
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selected: String?
     @FocusState private var focused: Bool
     @Namespace private var wash
+    /// The rows' own height, for `hug`.
+    @State private var rowsHeight: CGFloat?
 
     /// An entry: its path, and which time it is in the queue (a file may be in it twice).
     struct Entry: Identifiable {
@@ -45,13 +58,14 @@ struct MacQueueList: View {
         let all = entries
         VStack(alignment: .leading, spacing: 0) {
             heading(all)
-                .padding(.horizontal, 2)
+                .padding(.horizontal, headInset)
                 .padding(.bottom, 8)
             if all.isEmpty {
                 Text(s.t("queue.empty"))
                     .font(Web.font(.regular, 13))
                     .foregroundStyle(Web.mist)
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, headInset)
+                    .padding(.bottom, hug ? 6 : 0)
             } else {
                 ScrollViewReader { scroller in
                     ScrollView {
@@ -63,7 +77,13 @@ struct MacQueueList: View {
                         }
                         .animation(MacMotion.or(Motion.content, reduceMotion), value: store.index)
                         .modifier(MacRowChanges(ids: all.map(\.id)))
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                            rowsHeight = $0.height
+                            rowsWidth?.wrappedValue = $0.width
+                        }
                     }
+                    .onDisappear { rowsWidth?.wrappedValue = nil }
+                    .frame(maxHeight: hug ? rowsHeight ?? .infinity : .infinity)
                     .scrollIndicators(.automatic)
                     .focusable()
                     .focused($focused)
@@ -98,8 +118,6 @@ struct MacQueueList: View {
 
     private func heading(_ all: [Entry]) -> some View {
         let store = model.store
-        let lengths = all.map { length($0.path) }
-        let total = lengths.allSatisfy { $0 != nil } ? lengths.reduce(0) { $0 + ($1 ?? 0) } : nil
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(s.t("nav.queue"))
                 .font(Web.font(.displaySemibold, 17))
@@ -107,11 +125,16 @@ struct MacQueueList: View {
                 .frame(height: 20)
                 .accessibilityAddTraits(.isHeader)
             if !all.isEmpty {
+                if count {
+                // (The total only where it shows: the pane at the side leaves it out.)
+                let lengths = all.map { length($0.path) }
+                let total = lengths.allSatisfy { $0 != nil } ? lengths.reduce(0) { $0 + ($1 ?? 0) } : nil
                 Text(s.list(s.tn("lib.nTracks", Double(all.count)), total.map { s.longDuration($0) }))
                     .font(Web.font(.regular, 13, num: true))
                     .foregroundStyle(Web.mockMistDim)
                     .contentTransition(.numericText(value: Double(all.count)))
                     .animation(Motion.content, value: all.count)
+                }
                 Spacer(minLength: 0)
                 QuietKey(icon: [WebIcon.Layer(d: "M10 4v12M4 10h12", stroke: 1.5, cap: .round)], size: 16, iconSize: 14, colour: Web.mist, label: s.t("pl.saveQueue")) {
                     model.saveQueue()
@@ -223,6 +246,35 @@ struct MacQueueList: View {
 
     /// What a dragged row carries: its place in the queue.
     nonisolated static let dragPrefix = "bitspring-queue:"
+}
+
+/// The queue's pane in the Queue beside layout (the Tauri app's `.queue` in its glass look): at
+/// the window's leading side under the header on every tab, 10 in from the window's edge and
+/// bottom, a quiet pane of glass (``GlassPane``, `.panel`), the queue in it taking its height and
+/// Add files at its foot.
+struct MacQueueSide: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+    @State private var rowsWidth: CGFloat?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            MacQueueList(headInset: 10, count: false, rowsWidth: $rowsWidth)
+                .frame(maxHeight: .infinity, alignment: .top)
+            GlassKey(height: 36, grows: true, action: { model.openFiles() }) {
+                Text(s.t("common.addFiles"))
+                    .font(Web.font(.regular, 14))
+                    .foregroundStyle(Web.mist)
+            }
+            // As wide as the rows over it, which leave the scroller its room.
+            .frame(width: rowsWidth)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 10)
+        }
+        .padding(EdgeInsets(top: 18, leading: 10, bottom: 12, trailing: 10))
+        .frame(maxHeight: .infinity)
+        .glassPane(RoundedRectangle(cornerRadius: 22, style: .circular), .panel)
+    }
 }
 
 /// A row dropped on another: the queue moves it there.

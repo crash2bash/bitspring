@@ -135,29 +135,87 @@ private struct MacLibraryRoot: View {
     }
 }
 
-/// The sections' pills, the search, the section's own keys, and how much it holds.
+/// The sections' pills, the search, the section's own keys, and how much it holds. Short of
+/// room (beside the queue pane of the layout with the queue at the side), the count gives way
+/// first; shorter still, the search and the keys go to a second row under the pills, and the
+/// pills scroll where even they alone do not fit.
 private struct MacLibraryBar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
     var body: some View {
-        @Bindable var library = model.library
-        HStack(spacing: 12) {
-            GlassPills(items: LibView.allCases.map { ($0, s.t("lib.\($0.rawValue)")) }, selection: library.view, label: s.t("lib.section")) { view in
-                library.view = view
-            }
-            .fixedSize()
-            MacSearchField()
-            SectionKeys()
-            Spacer(minLength: 0)
-            // (Where the bar is short of room, the count gives way.)
+        // (One layout around the same views, choosing one row or two from the width it is
+        // offered, measured afresh on every pass: the search keeps its focus, and what is typed
+        // in it, when the bar goes to two rows or back.)
+        LibraryBarRows(spacing: 12, rowSpacing: 10) {
             ViewThatFits(in: .horizontal) {
-                MacLibraryCount()
-                Color.clear.frame(width: 0, height: 0)
+                pills
+                ScrollView(.horizontal, showsIndicators: false) { pills }
             }
+            .frame(height: 35)
+            HStack(spacing: 12) {
+                MacSearchField()
+                SectionKeys()
+                    .fixedSize()
+                Spacer(minLength: 0)
+                ViewThatFits(in: .horizontal) {
+                    MacLibraryCount()
+                    Color.clear.frame(width: 0, height: 0)
+                }
+            }
+            .frame(height: 35)
         }
-        .frame(height: 35)
         .glassTogether()
+    }
+
+    private var pills: some View {
+        let library = model.library
+        return GlassPills(items: LibView.allCases.map { ($0, s.t("lib.\($0.rawValue)")) }, selection: library.view, label: s.t("lib.section")) { view in
+            library.view = view
+        }
+        .fixedSize()
+    }
+}
+
+/// The library bar's two parts, the pills and the tools (the search, the keys, the count): on
+/// one row where the pills at their own width and the tools at their narrowest fit, the tools
+/// taking what the pills leave; otherwise the tools on a row of their own under the pills.
+struct LibraryBarRows: Layout {
+    var spacing: CGFloat
+    var rowSpacing: CGFloat
+
+    private func oneRow(_ width: CGFloat?, _ subviews: Subviews) -> Bool {
+        guard let width, subviews.count == 2 else { return true }
+        let pills = subviews[0].sizeThatFits(.unspecified).width
+        let tools = subviews[1].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
+        return pills + spacing + tools <= width + 0.5
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let width = proposal.width
+        if oneRow(width, subviews) {
+            let pills = subviews[0].sizeThatFits(.unspecified)
+            let tools = subviews[1].sizeThatFits(ProposedViewSize(width: width.map { max(0, $0 - pills.width - spacing) }, height: nil))
+            return CGSize(width: width ?? pills.width + spacing + tools.width, height: max(pills.height, tools.height))
+        }
+        let pills = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let tools = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        return CGSize(width: width ?? max(pills.width, tools.width), height: pills.height + rowSpacing + tools.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        if oneRow(bounds.width, subviews) {
+            let pills = subviews[0].sizeThatFits(.unspecified)
+            subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(pills))
+            let rest = max(0, bounds.width - pills.width - spacing)
+            subviews[1].place(at: CGPoint(x: bounds.minX + pills.width + spacing, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: rest, height: nil))
+        } else {
+            let pills = subviews[0].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: pills.height))
+            subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + pills.height + rowSpacing), proposal: ProposedViewSize(width: bounds.width, height: nil))
+        }
     }
 }
 
@@ -200,6 +258,8 @@ extension View {
 /// The search (mac-library.html `.field`): a capsule of glass 220 wide (narrower where the bar
 /// is short of room), the lens and the words in 13.5. ⌘F goes to it; Escape empties it.
 private struct MacSearchField: View {
+    /// The narrowest the field goes.
+    static let narrowest: CGFloat = 132
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     @FocusState private var focused: Bool
@@ -229,7 +289,7 @@ private struct MacSearchField: View {
         }
         .padding(.horizontal, 13)
         .frame(height: 32)
-        .frame(minWidth: 130, idealWidth: 220, maxWidth: 220)
+        .frame(minWidth: Self.narrowest - 2, idealWidth: 220, maxWidth: 220)
         .padding(1)
         .contentShape(Capsule())
         .onTapGesture { focused = true }
@@ -430,7 +490,7 @@ struct MacShelf: View {
                     .id(MacShelf.top)
                 }
                 }
-                .frame(maxWidth: .infinity, minHeight: 1, alignment: .topLeading)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 1, alignment: .topLeading)
             }
             .scrollIndicators(.automatic)
             .contentMargins(.bottom, macFootRoom, for: .scrollContent)
@@ -729,7 +789,7 @@ private struct MacGroupList: View {
                 }
                 .scrollTargetLayout()
                 .frame(width: width > 0 ? width : nil, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
             .contentMargins(.bottom, macFootRoom, for: .scrollContent)
             .softTopEdge()

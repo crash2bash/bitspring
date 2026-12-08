@@ -445,9 +445,12 @@ public final class AppModel {
         func show(_ title: String, track n: Int) {
             guard let a = open(title) else { return }
             let t = all.tracks[a.tracks[n]]
-            Task {
-                await checks.loadCached(a)
-                checks.shown = t
+            // Once the library is in: the album's tracks are what the reports are looked up by.
+            whenLoaded {
+                Task {
+                    await self.checks.loadCached(a)
+                    self.checks.shown = t
+                }
             }
         }
         switch scene {

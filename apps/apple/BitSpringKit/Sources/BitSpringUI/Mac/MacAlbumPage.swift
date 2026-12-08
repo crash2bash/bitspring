@@ -193,7 +193,7 @@ private struct AlbumProof: View {
                             let current = track.path == now
                             let previous = k > 0 ? disc.tracks[k - 1].path : nil
                             let rule = k > 0 && !current && selected != track.path && previous != now && previous != selected
-                            MacTrackRow(track: track, cols: cols, current: current, selected: selected == track.path, focused: focused, rule: rule, marks: (album, i)) {
+                            MacTrackRow(track: track, cols: cols, current: current, selected: selected == track.path, focused: focused, rule: rule, previous: previous, marks: (album, i)) {
                                 library.play(album, from: i)
                             }
                             .id(track.path)
@@ -208,7 +208,7 @@ private struct AlbumProof: View {
                     }
                 }
                 .frame(width: width > 0 ? width : nil, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.automatic)
             .softTopEdge()

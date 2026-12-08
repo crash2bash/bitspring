@@ -8,7 +8,8 @@ import SwiftUI
 /// colour, the output with its connection), the dark display set into it (the rate and bits in
 /// 52-point numerals with the file's own format under them, the L/R meters with their scale and
 /// peak marks beside them, or under them where the column is narrower than 520), the chain of
-/// four stations joined by lines in the signal's colour, and the sentence.
+/// four stations joined by lines in the signal's colour, and the sentence; in the Queue beside
+/// layout, the seek bar under it all (`foot`). Frosted glass with a lit rim (``GlassPane``).
 ///
 /// When the signal's state changes its lamp pulses once, softly, the state's word and the
 /// sentence cross-fade and the colours follow in ``Motion/signal``.
@@ -17,6 +18,8 @@ struct MacInstrument: View {
     let sweep: Int
     /// The column is narrower than 520: the meters go under the readout.
     let narrow: Bool
+    /// What closes the card (the Queue beside layout's seek bar), 12 under the sentence.
+    var foot: AnyView?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -61,13 +64,16 @@ struct MacInstrument: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 11)
+            if let foot {
+                foot.padding(.top, 12)
+            }
         }
         .animation(Motion.signal, value: readout.tone)
         .animation(Motion.content, value: readout.lamp)
         .animation(Motion.content, value: readout.verdict)
         .padding(EdgeInsets(top: 14, leading: 18, bottom: 16, trailing: 18))
         .padding(1)
-        .glassSurface(RoundedRectangle(cornerRadius: 22, style: .circular))
+        .glassPane(RoundedRectangle(cornerRadius: 22, style: .circular), .readout)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(verbatim: readout.lamp))
     }

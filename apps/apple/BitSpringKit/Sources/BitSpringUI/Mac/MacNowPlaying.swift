@@ -46,6 +46,88 @@ struct MacNowPlaying: View {
     }
 }
 
+// MARK: - Queue beside
+
+/// Now Playing in the Queue beside layout (Settings › Layout; the Tauri app's glass look, as
+/// the design's second layout has it), right of the queue's pane: the cover (150, smaller where
+/// the window is short) with the title beside it, 48 under the header; the signal card 24 under
+/// them with the seek bar closing it (or, with the lyrics on, the words in its place, the seek
+/// bar under them); what is above the keys scrolls where the window is too short; the keys
+/// centred at the foot, 30 from the bottom, the heart and the lyrics key among them. 40 in from
+/// either side, at most 1100 wide and centred.
+struct MacNowPlayingSide: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.webViewport) private var viewport
+    @State private var titleHeight: CGFloat = 150
+    @State private var upperHeight: CGFloat = 0
+    @State private var scrollHeight: CGFloat = 0
+
+    var body: some View {
+        let store = model.store
+        let lyrics = model.settings.bool("lyrics", false) && store.now != nil && !store.testing
+        GeometryReader { geo in
+            let top: CGFloat = viewport.short ? 24 : 48
+            let content = min(max(0, geo.size.width - 80), 1100)
+            let height = max(0, geo.size.height - top - 30)
+            // What the card, the keys and the gaps take; the cover gets what is left, up to 150.
+            let cover = min(150, max(72, height - (24 + 300 + 20 + 68)))
+            VStack(alignment: .leading, spacing: 0) {
+                // (Where the window is too short for the title and the card, they scroll above
+                // the keys, which stay in view; the words, with the lyrics on, take the height
+                // the title leaves.)
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .center, spacing: 24) {
+                            CoverKey(side: cover)
+                                .macLaunchPart(0, scale: MacMotion.launchScale)
+                            MacTitle(lyricsOn: lyrics, cornerKeys: false)
+                                .macLaunchPart(2)
+                        }
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { titleHeight = $0 }
+                        Group {
+                            if lyrics {
+                                VStack(spacing: 16) {
+                                    LyricsFace()
+                                        .frame(height: max(120, height - titleHeight - 24 - 16 - 32 - 20 - 68))
+                                    // (The seek bar stays: the card that holds it gives way to the words.)
+                                    MacSeek()
+                                }
+                                .transition(.opacity)
+                            } else {
+                                MacInstrument(readout: model.readout, sweep: MacSweep.key(store), narrow: content < 520, foot: AnyView(MacSeek()))
+                                    .transition(.opacity)
+                            }
+                        }
+                        .animation(Motion.content, value: lyrics)
+                        .padding(.top, 24)
+                        .macLaunchPart(3)
+                    }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { upperHeight = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                // (Where it all fits, nothing is cut at the scroll view's edges: the card's
+                // shadow reaches past them.)
+                .scrollClipDisabled(upperHeight <= scrollHeight + 0.5)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { scrollHeight = $0 }
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.bottom, 20)
+                MacTransport(extras: true)
+                    .background {
+                        GeometryReader { keys in
+                            let at = keys.frame(in: .named(MacShell.space))
+                            // (The glow: 92 under the middle of the keys, as in the other layout.)
+                            Color.clear.preference(key: RecordGlowKey.self, value: CGPoint(x: at.midX, y: at.midY + 92))
+                        }
+                    }
+                    .macLaunchPart(1)
+            }
+            .frame(width: content, height: height, alignment: .topLeading)
+            .padding(.top, top)
+            .padding(.leading, (geo.size.width - content) / 2)
+        }
+    }
+}
+
 // MARK: - The record
 
 /// The cover, where the track is, and the keys.
@@ -57,20 +139,9 @@ private struct MacRecord: View {
     var body: some View {
         let store = model.store
         VStack(spacing: 0) {
-            // The cover: back to where the queue was started; its menu (a right-click) offers its
-            // album, artist and folder.
-            Button { model.goToSource() } label: {
-                RecordCover(image: store.now == nil ? nil : model.cover, side: side)
-                    .macLaunchPart(0, scale: MacMotion.launchScale)
-            }
-            .buttonStyle(.plain)
-            .disabled(store.now == nil || store.testing)
-            .help(s.t("np.openSource"))
-            .accessibilityLabel(s.t("common.cover", ["album": store.now?.album ?? store.now?.title ?? ""]))
-            .accessibilityHint(s.t("np.openSource"))
-            .accessibilityHidden(store.now == nil)
-            .contextMenu { if store.now != nil && !store.testing { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
-            .frame(maxWidth: .infinity)
+            CoverKey(side: side)
+                .macLaunchPart(0, scale: MacMotion.launchScale)
+                .frame(maxWidth: .infinity)
             MacSeek()
                 .padding(.top, 26)
                 .macLaunchPart(1)
@@ -78,6 +149,28 @@ private struct MacRecord: View {
                 .padding(.top, 26)
                 .macLaunchPart(1)
         }
+    }
+}
+
+/// The cover as a key: back to where the queue was started; its menu (a right-click) offers its
+/// album, artist and folder.
+private struct CoverKey: View {
+    let side: CGFloat
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let store = model.store
+        Button { model.goToSource() } label: {
+            RecordCover(image: store.now == nil ? nil : model.cover, side: side)
+        }
+        .buttonStyle(.plain)
+        .disabled(store.now == nil || store.testing)
+        .help(s.t("np.openSource"))
+        .accessibilityLabel(s.t("common.cover", ["album": store.now?.album ?? store.now?.title ?? ""]))
+        .accessibilityHint(s.t("np.openSource"))
+        .accessibilityHidden(store.now == nil)
+        .contextMenu { if store.now != nil && !store.testing { GoToLibrary(openAlbum: "np.openAlbum", openArtist: "np.openArtist") } }
     }
 }
 
@@ -189,35 +282,47 @@ private struct MacSeek: View {
     }
 }
 
-/// Shuffle, previous, play, next, repeat, spread across the record's width (6 in from each
-/// side): the quiet keys bare icons (40, mist; previous and next 46 in porcelain), play a ring of
-/// 68 in the signal's colour with a faint fill and glow. They keep their tape direction in
-/// right-to-left languages.
+/// Shuffle, previous, play, next, repeat in a row, 16 apart and centred: each key in a round key
+/// of glass (shuffle and repeat 40 with their icons in mist, previous and next 48 in porcelain),
+/// play a ring of 68 in the signal's colour with a faint fill and glow (glass.css `.keys`).
+/// `extras` (the Queue beside layout): the heart before them and the lyrics key after, 40 each.
+/// They keep their tape direction in right-to-left languages.
 private struct MacTransport: View {
+    var extras = false
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
     var body: some View {
         let store = model.store
-        HStack(spacing: 0) {
-            QuietKey(icon: WebIcon.Design.shuffle, size: 40, iconSize: 17, colour: Web.mist, on: store.shuffle, enabled: !store.testing, label: s.t("common.shuffle"), answer: .cross) { store.toggleShuffle() }
+        HStack(spacing: 16) {
+            if extras {
+                let fav = store.isFavorite
+                MacHeartKey(on: fav, size: 40, iconSize: 17, enabled: store.canMark && store.now != nil, glass: true, label: s.t(fav ? "fav.remove" : "fav.add")) {
+                    store.toggleFavorite()
+                }
+                .help(keyHint(s.t(fav ? "fav.remove" : "fav.add"), "F"))
+            }
+            QuietKey(icon: WebIcon.Design.shuffle, size: 40, iconSize: 17, colour: Web.mist, on: store.shuffle, enabled: !store.testing, glass: true, label: s.t("common.shuffle"), answer: .cross) { store.toggleShuffle() }
                 .help(keyHint(s.t("common.shuffle"), "S"))
-            Spacer(minLength: 0)
-            QuietKey(icon: WebIcon.Design.previous, size: 46, iconSize: 21, colour: Web.porcelain, enabled: store.now != nil && !store.testing, label: s.t("common.prev"), answer: .nudge(-MacMotion.nudge)) { store.previous() }
+            QuietKey(icon: WebIcon.Design.previous, size: 48, iconSize: 20, colour: Web.porcelain, enabled: store.now != nil && !store.testing, glass: true, label: s.t("common.prev"), answer: .nudge(-MacMotion.nudge)) { store.previous() }
                 .help(keyHint(s.t("common.prev"), "⌘←"))
-            Spacer(minLength: 0)
             PlayRing(playing: store.playing, enabled: !store.loading && (store.now != nil || !store.queue.isEmpty), signal: store.signal) { store.togglePause() }
                 .accessibilityLabel(s.t(store.playing ? "common.pause" : "common.play"))
                 .help(keyHint(s.t(store.playing ? "common.pause" : "common.play"), s.t("keys.space")))
-            Spacer(minLength: 0)
-            QuietKey(icon: WebIcon.Design.next, size: 46, iconSize: 21, colour: Web.porcelain, enabled: store.canNext && !store.testing, label: s.t("common.next"), answer: .nudge(MacMotion.nudge)) { store.next() }
+            QuietKey(icon: WebIcon.Design.next, size: 48, iconSize: 20, colour: Web.porcelain, enabled: store.canNext && !store.testing, glass: true, label: s.t("common.next"), answer: .nudge(MacMotion.nudge)) { store.next() }
                 .help(keyHint(s.t("common.next"), "⌘→"))
-            Spacer(minLength: 0)
-            QuietKey(icon: store.repeatMode == "one" ? WebIcon.Design.repeatOne : WebIcon.Design.repeatAll, size: 40, iconSize: 17, colour: Web.mist, on: store.repeatMode != "off", enabled: !store.testing, label: s.t("repeat.\(store.repeatMode)"), answer: .nudge(2)) { store.cycleRepeat() }
+            QuietKey(icon: store.repeatMode == "one" ? WebIcon.Design.repeatOne : WebIcon.Design.repeatAll, size: 40, iconSize: 17, colour: Web.mist, on: store.repeatMode != "off", enabled: !store.testing, glass: true, label: s.t("repeat.\(store.repeatMode)"), answer: .nudge(2)) { store.cycleRepeat() }
                 .help(keyHint(s.t("repeat.\(store.repeatMode)"), "R"))
+            if extras {
+                let lyricsOn = model.settings.bool("lyrics", false)
+                QuietKey(icon: WebIcon.Design.lyrics, size: 40, iconSize: 17, colour: Web.mist, on: lyricsOn, enabled: store.now != nil && !store.testing, glass: true, label: s.t(lyricsOn ? "lyrics.hide" : "lyrics.show")) {
+                    model.settings.put("lyrics", !lyricsOn)
+                }
+                .help("\(s.t(lyricsOn ? "lyrics.hide" : "lyrics.show")) (L)")
+            }
         }
-        .padding(.horizontal, 6)
         .frame(height: 68)
+        .frame(maxWidth: .infinity)
         .environment(\.layoutDirection, .leftToRight)
     }
 }
@@ -233,7 +338,8 @@ enum MacKeyAnswer {
 
 /// A key that is its icon alone: porcelain under the pointer (``Motion/hover``); on (shuffle,
 /// repeat, the lyrics), porcelain with a dot under it that grows in; pressed, it gives as every
-/// bare key does (``MacKeyStyle``). `answer`: what its icon does when it is used.
+/// bare key does (``MacKeyStyle``). `answer`: what its icon does when it is used. `glass`: set
+/// in a round key of glass its own size (``GlassDisc``), as the player's keys are.
 struct QuietKey: View {
     let icon: [WebIcon.Layer]
     let size: CGFloat
@@ -241,6 +347,7 @@ struct QuietKey: View {
     let colour: Color
     var on = false
     var enabled = true
+    var glass = false
     let label: String
     var answer = MacKeyAnswer.none
     let action: () -> Void
@@ -257,6 +364,7 @@ struct QuietKey: View {
                 answered(SVGIcon(layers: icon, box: CGSize(width: 20, height: 20), width: iconSize))
                     .foregroundStyle(!enabled ? Color.white.opacity(0.3) : on || over ? Web.porcelain : colour)
                     .frame(width: size, height: size)
+                    .background { if glass { GlassDisc(size: size, over: over && enabled) } }
                     .overlay(alignment: .bottom) {
                         if on {
                             Circle().fill(Web.porcelain).frame(width: 4, height: 4)
@@ -369,7 +477,9 @@ private struct MacProof: View {
                     LyricsFace()
                         .transition(.opacity)
                 } else {
-                    MacQueueList()
+                    MacQueueList(hug: true, headInset: 8)
+                        .padding(EdgeInsets(top: 14, leading: 10, bottom: 10, trailing: 10))
+                        .glassPane(RoundedRectangle(cornerRadius: 22, style: .circular), .panel)
                         .transition(.opacity)
                 }
             }
@@ -380,20 +490,27 @@ private struct MacProof: View {
         }
     }
 
-    /// A new track, the channel test, or the signal changed: the chain's lines light up again.
-    private var sweepKey: Int {
+    private var sweepKey: Int { MacSweep.key(model.store) }
+}
+
+/// A new track, the channel test, or the signal changed: the chain's lines light up again.
+enum MacSweep {
+    @MainActor
+    static func key(_ store: PlayerStore) -> Int {
         var sweep = Hasher()
-        sweep.combine(model.store.now?.rev)
-        sweep.combine(model.store.now?.signal)
+        sweep.combine(store.now?.rev)
+        sweep.combine(store.now?.signal)
         return sweep.finalize()
     }
 }
 
 /// The title (36, Barlow Semi Condensed 600), the artist (17) and "album, year" (15, mist), each
-/// name a link to its page in the library; at the corner the lyrics and heart keys (21, mist).
+/// name a link to its page in the library; at the corner the lyrics and heart keys (round keys of
+/// glass, 36), unless `cornerKeys` is off (the Queue beside layout has them in its key row).
 /// With nothing playing, what the web UI says and its Add files.
 private struct MacTitle: View {
     let lyricsOn: Bool
+    var cornerKeys = true
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -470,19 +587,18 @@ private struct MacTitle: View {
             }
             .animation(MacMotion.or(Motion.content, reduceMotion), value: store.now?.rev)
             .accessibilityElement(children: .contain)
-            if store.now != nil {
-                HStack(spacing: 16) {
-                    QuietKey(icon: WebIcon.Design.lyrics, size: 21, iconSize: 21, colour: Web.mist, on: lyricsOn, enabled: !store.testing, label: s.t(lyricsOn ? "lyrics.hide" : "lyrics.show")) {
+            if store.now != nil && cornerKeys {
+                HStack(spacing: 10) {
+                    QuietKey(icon: WebIcon.Design.lyrics, size: 36, iconSize: 18, colour: Web.mist, on: lyricsOn, enabled: !store.testing, glass: true, label: s.t(lyricsOn ? "lyrics.hide" : "lyrics.show")) {
                         model.settings.put("lyrics", !lyricsOn)
                     }
                     .help("\(s.t(lyricsOn ? "lyrics.hide" : "lyrics.show")) (L)")
                     let fav = store.isFavorite
-                    MacHeartKey(on: fav, size: 21, iconSize: 21, enabled: store.canMark, label: s.t(fav ? "fav.remove" : "fav.add")) {
+                    MacHeartKey(on: fav, size: 36, iconSize: 18, enabled: store.canMark, glass: true, label: s.t(fav ? "fav.remove" : "fav.add")) {
                         store.toggleFavorite()
                     }
                     .help(keyHint(s.t(fav ? "fav.remove" : "fav.add"), "F"))
                 }
-                .padding(.top, 4)
             }
         }
     }

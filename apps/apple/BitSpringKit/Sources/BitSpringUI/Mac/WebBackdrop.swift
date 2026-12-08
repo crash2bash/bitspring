@@ -5,7 +5,8 @@ import SwiftUI
 
 /// The Mac window's backdrop (design/mock/mac-player.html's `.ambient`): the design's ground,
 /// the playing album's cover made into one small finished picture (backdrop.ts's, ported below:
-/// its colours muted and blurred) overhanging the window by 12 % a side, and the signal's glow
+/// its colours muted and blurred) overhanging the window by 12 % a side, darkened towards the
+/// edges (glass.css `.ambient::after`), and the signal's glow
 /// rising under the record's keys (`::after`: 420 × 220 round `glow`, the signal's colour at
 /// 30 % fading out by 72 %), cross-faded on a new signal in ``Motion/ambient``.
 struct WebBackdropLayers: View {
@@ -30,6 +31,11 @@ struct WebBackdropLayers: View {
                         .transition(.opacity)
                         .id(ObjectIdentifier(picture))
                 }
+                // A darkening towards the edges, over the cover (glass.css `.ambient::after`).
+                CSSRadial(rx: 1.2, ry: 0.9, cx: 0.5, cy: 0.4, stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: Color(.sRGB, red: 5 / 255, green: 9 / 255, blue: 12 / 255, opacity: 0.4), location: 1),
+                ])
                 if let glow, geo.size.width > 0, geo.size.height > 0 {
                     ForEach([SignalState.bitPerfect, .processed], id: \.self) { tone in
                         CSSRadial(rx: 420 / geo.size.width, ry: 220 / geo.size.height, cx: glow.x / geo.size.width, cy: glow.y / geo.size.height, stops: [
@@ -77,6 +83,57 @@ extension View {
     }
 }
 
+/// A pane of frosted glass as the Tauri app's glass look drew it (glass.css): the panes the
+/// window is built of, under the header's system glass.
+/// - `.readout`: the signal card. --glass-tint over the backdrop, the 1-point edge, the lit rim
+///   (light along the top edge, a fainter one along the bottom, a faint ring) and the lift.
+/// - `.panel`: the queue. Lighter: rgba(14, 20, 26, 0.24), the edge and a line of light along
+///   its top, no lift.
+/// The backdrop under them is already one blurred picture, so they need no blur of their own.
+/// With Reduce Transparency the tint turns all but solid.
+struct GlassPane<S: InsettableShape>: ViewModifier {
+    enum Kind { case readout, panel }
+
+    let shape: S
+    let kind: Kind
+    @Environment(\.accessibilityReduceTransparency) private var reduced
+
+    func body(content: Content) -> some View {
+        content
+            .background(shape.fill(fill))
+            .overlay(shape.strokeBorder(Web.glassEdge, lineWidth: 1))
+            .boxShadows(shape, kind == .readout ? CSSShadow.rim + [CSSShadow.lift] : [CSSShadow.topLight])
+    }
+
+    private var fill: Color {
+        switch kind {
+        case .readout: Web.glassTint(reduced)
+        case .panel: reduced ? Web.glassTint(true) : Web.panel
+        }
+    }
+}
+
+extension View {
+    func glassPane<S: InsettableShape>(_ shape: S, _ kind: GlassPane<S>.Kind) -> some View {
+        modifier(GlassPane(shape: shape, kind: kind))
+    }
+}
+
+/// A round key of glass (glass.css `.keys .key`): --glass-quiet in a circle with the 1-point
+/// edge, a little lighter under the pointer.
+struct GlassDisc: View {
+    let size: CGFloat
+    var over = false
+
+    var body: some View {
+        Circle()
+            .fill(over ? Color.white.opacity(0.11) : Web.glassQuiet)
+            .overlay(Circle().strokeBorder(Web.glassEdge, lineWidth: 1))
+            .frame(width: size, height: size)
+            .animation(Motion.hover, value: over)
+    }
+}
+
 /// Glass shapes that sit together (the tab pills, the header's keys) sampled and drawn as one,
 /// so they blend where they come close (`GlassEffectContainer`).
 struct GlassTogether<Content: View>: View {
@@ -93,15 +150,17 @@ struct GlassTogether<Content: View>: View {
 }
 
 /// backdrop.ts's picture: the cover shrunk to 160 px, blurred (as far as 64 px of the drawn
-/// cover), muted (saturation 0.6, brightness 0.72) at 85 % over the page's colour and the two
+/// cover), muted (saturation 1.05, brightness 0.8) at 85 % over the page's colour and the two
 /// cool lights, then veiled darker over a bright cover. Worked out once per cover and window
 /// size, never per frame.
 enum WebAmbient {
     static let overscan = 0.12
     static let blur = 64.0
     static let size = 160.0
-    static let saturate = 0.6
-    static let brightness = 0.72
+    /// (backdrop.ts mutes to 0.6 and 0.72; the Mac keeps more of the cover's colour, as the
+    /// approved design has it.)
+    static let saturate = 1.05
+    static let brightness = 0.8
     static let opacity = 0.85
     static let base: [Double] = [9, 16, 21]
     /// (x, y, rx, ry, rgb, alpha), bottom first.
@@ -111,9 +170,15 @@ enum WebAmbient {
     ]
     static let lightEnd = 0.72
     static let veil: [Double] = [6, 10, 14]
-    /// How much of the web UI's picture the design keeps over its ground (#0b1217), measured
-    /// against design/mock/mac-player.html's backdrop.
-    static let presence = 0.32
+    /// The most the veil darkens (backdrop.ts stops at 0.62): with all of the picture kept, a
+    /// near-white cover would leave the page a light grey that the dim small text (the shelf's
+    /// years and formats) is hard to read on. Only covers brighter than about two-thirds of
+    /// white on average go past 0.62.
+    static let veilMost = 0.78
+    /// How much of the web UI's picture is kept over the design's ground (#0b1217): all of it,
+    /// the album's colours as bright as the Tauri app's glass look had them (the redesign of
+    /// 8 December 2026; the first native window kept 0.32 of it).
+    static let presence = 1.0
     static let ground: [Double] = [11, 18, 23]
 
     static func picture(from cover: CGImage, window: CGSize) -> CGImage? {
@@ -147,7 +212,7 @@ enum WebAmbient {
             b[i] = Double(data[i * 4 + 2])
             luminance += 0.2126 * linear(data[i * 4]) + 0.7152 * linear(data[i * 4 + 1]) + 0.0722 * linear(data[i * 4 + 2])
         }
-        let veilAmount = min(0.62, 0.22 + luminance / Double(n) * 0.6)
+        let veilAmount = min(veilMost, 0.22 + luminance / Double(n) * 0.6)
         var tmp = [Double](repeating: 0, count: n)
         for k in 0..<4 {
             switch k {
@@ -178,7 +243,7 @@ enum WebAmbient {
                 for c in 0..<3 {
                     let over = under[c] + (muted[c] - under[c]) * alpha
                     let veiled = over + (veil[c] - over) * veilAmount
-                    // The design's backdrop is darker than the web UI's: brought down toward its ground.
+                    // (With a presence under 1, brought down toward the ground.)
                     let kept = ground[c] + (veiled - ground[c]) * presence
                     out[i * 4 + c] = UInt8(max(0, min(255, kept.rounded())))
                 }

@@ -24,83 +24,87 @@ struct FoldersSheet: View {
         // Only a scan or a change of the lists is a reason to count again.
         let shape = ([String(status.revision)] + status.folders + [""] + status.skipped).joined(separator: "\n")
         SheetFrame(title: s.t("lib.foldersDialog"), path: $trail) {
-            List {
-                Section {
-                    if phone {
-                        Text(s.t("lib.iosHelp"))
-                            .font(BrandType.body)
-                            .foregroundStyle(Palette.mist)
-                        Text(s.t("lib.iosOnlyFolder"))
-                            .font(BrandType.body)
-                            .foregroundStyle(Palette.mist)
-                    }
-                    ForEach(status.folders, id: \.self) { path in
-                        FolderRow(path: path, status: status, held: held[path], skipInside: { trail = [path] })
-                            #if os(iOS)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparatorTint(Look.rule)
-                            #endif
-                    }
-                    if status.folders.isEmpty {
-                        Text(s.t("lib.noFolders"))
-                            .font(BrandType.body)
-                            .foregroundStyle(Palette.mist)
-                    }
-                } header: {
-                    Text(s.t(phone ? "lib.iosTitle" : "lib.foldersTitle"))
-                        .font(BrandType.section)
-                        .foregroundStyle(Palette.mist)
-                        .textCase(nil)
-                }
-                Section {
-                    Button {
+            Group {
+                #if os(macOS)
+                MacLibraryFolders(status: status, held: held, trail: $trail)
+                #else
+                List {
+                    Section {
                         if phone {
-                            model.sheet = nil
-                            model.importTarget = .library
-                            model.importing = true
-                        } else {
-                            model.chooseLibraryFolder()
-                        }
-                    } label: {
-                        Label(s.t(phone ? "common.addFiles" : "lib.addFolder"), systemImage: phone ? "plus" : "folder.badge.plus")
-                            .font(BrandType.bodyLarge)
-                            .foregroundStyle(Palette.on)
-                            .frame(minHeight: 44)
-                    }
-                    Button {
-                        Task { await library.rescan() }
-                    } label: {
-                        Label(s.t("common.rescan"), systemImage: "arrow.clockwise")
-                            .font(BrandType.bodyLarge)
-                            .foregroundStyle(Palette.on)
-                            .frame(minHeight: 44)
-                    }
-                    .disabled(status.progress != nil)
-                    if let p = status.progress {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(s.t("lib.scanning", ["done": s.num(p.done), "total": s.num(p.total)]))
+                            Text(s.t("lib.iosHelp"))
                                 .font(BrandType.body)
                                 .foregroundStyle(Palette.mist)
-                            ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
-                                .tint(Palette.porcelain)
+                            Text(s.t("lib.iosOnlyFolder"))
+                                .font(BrandType.body)
+                                .foregroundStyle(Palette.mist)
                         }
-                        .padding(.vertical, 4)
+                        ForEach(status.folders, id: \.self) { path in
+                            LibraryFolderRow(path: path, status: status, held: held[path], skipInside: { trail = [path] })
+                                #if os(iOS)
+                                .listRowBackground(Color.clear)
+                                .listRowSeparatorTint(Look.rule)
+                                #endif
+                        }
+                        if status.folders.isEmpty {
+                            Text(s.t("lib.noFolders"))
+                                .font(BrandType.body)
+                                .foregroundStyle(Palette.mist)
+                        }
+                    } header: {
+                        Text(s.t(phone ? "lib.iosTitle" : "lib.foldersTitle"))
+                            .font(BrandType.section)
+                            .foregroundStyle(Palette.mist)
+                            .textCase(nil)
                     }
-                } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let error = library.error {
-                            Text(s.errorText(error)).foregroundStyle(Palette.alarm)
+                    Section {
+                        Button {
+                            if phone {
+                                model.sheet = nil
+                                model.importTarget = .library
+                                model.importing = true
+                            } else {
+                                model.chooseLibraryFolder()
+                            }
+                        } label: {
+                            Label(s.t(phone ? "common.addFiles" : "lib.addFolder"), systemImage: phone ? "plus" : "folder.badge.plus")
+                                .font(BrandType.bodyLarge)
+                                .foregroundStyle(Palette.on)
+                                .frame(minHeight: 44)
                         }
-                        if status.failed > 0 {
-                            Text(s.tn("lib.failed", Double(status.failed))).foregroundStyle(Palette.mist)
+                        Button {
+                            Task { await library.rescan() }
+                        } label: {
+                            Label(s.t("common.rescan"), systemImage: "arrow.clockwise")
+                                .font(BrandType.bodyLarge)
+                                .foregroundStyle(Palette.on)
+                                .frame(minHeight: 44)
                         }
+                        .disabled(status.progress != nil)
+                        if let p = status.progress {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(s.t("lib.scanning", ["done": s.num(p.done), "total": s.num(p.total)]))
+                                    .font(BrandType.body)
+                                    .foregroundStyle(Palette.mist)
+                                ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+                                    .tint(Palette.porcelain)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    } footer: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if let error = library.error {
+                                Text(s.errorText(error)).foregroundStyle(Palette.alarm)
+                            }
+                            if status.failed > 0 {
+                                Text(s.tn("lib.failed", Double(status.failed))).foregroundStyle(Palette.mist)
+                            }
+                        }
+                        .font(BrandType.small)
                     }
-                    .font(BrandType.small)
                 }
+                .listStyle(.plain)
+                #endif
             }
-            #if os(iOS)
-            .listStyle(.plain)
-            #endif
             .navigationDestination(for: String.self) { path in
                 SkipPicker(path: path, trail: $trail)
             }
@@ -108,6 +112,13 @@ struct FoldersSheet: View {
                 let roots = await library.subfolders(nil)
                 held = Dictionary(roots.map { ($0.path, $0) }) { first, _ in first }
             }
+            #if DEBUG
+            // `-skipIn <folder>` (with `-sheet folders`): "Skip a folder…" open in that folder,
+            // for checks and screenshots.
+            .task {
+                if trail.isEmpty, let folder = UserDefaults.standard.string(forKey: "skipIn") { trail = [folder] }
+            }
+            #endif
         }
     }
 }
@@ -116,7 +127,7 @@ struct FoldersSheet: View {
 /// is, the folders skipped inside it, and what can be done with it: removed (a folder the user
 /// added), skipped (a phone's own, but not on the iPhone, where it is the whole library), or
 /// included again (skipped as a whole).
-private struct FolderRow: View {
+struct LibraryFolderRow: View {
     let path: String
     let status: LibraryStatus
     let held: LibrarySubfolder?
@@ -230,8 +241,16 @@ private struct SkipPicker: View {
     @State private var choices: [LibrarySubfolder]?
 
     var body: some View {
+        #if os(macOS)
+        MacSkipList(path: path, trail: $trail)
+        #else
+        list
+        #endif
+    }
+
+    private var list: some View {
         let library = model.library
-        List {
+        return List {
             Section {
                 Text(s.t("lib.skipHelp"))
                     .font(BrandType.body)

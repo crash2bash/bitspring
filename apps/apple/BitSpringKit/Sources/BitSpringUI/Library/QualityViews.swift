@@ -193,27 +193,20 @@ struct ToolSheetFrame<Content: View>: View {
     @Environment(\.strings) private var s
 
     var body: some View {
+        #if os(macOS)
+        MacSheetChrome(title: title, keys: [SheetKey(role: .close, label: s.t("q.close"), action: close)]) {
+            content.scrollContentBackground(.hidden)
+        }
+        .frame(minWidth: 520, idealWidth: 640, minHeight: 520, idealHeight: 700)
+        #else
         NavigationStack {
             content
                 .scrollContentBackground(.hidden)
                 .navigationTitle(title)
-                #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
-                #endif
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        if #available(iOS 26, macOS 26, *) {
-                            Button(role: .close, action: close)
-                                .accessibilityLabel(s.t("q.close"))
-                        } else {
-                            Button(s.t("q.close"), action: close)
-                        }
-                    }
-                }
+                .toolbar { SheetKeys(keys: [SheetKey(role: .close, label: s.t("q.close"), action: close)]) }
         }
         .sheetGround()
-        #if os(macOS)
-        .frame(minWidth: 520, idealWidth: 640, minHeight: 520, idealHeight: 700)
         #endif
     }
 }

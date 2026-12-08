@@ -5,7 +5,7 @@ import SwiftUI
 /// Settings on the Mac (no mock: derived from the popovers'): a sheet of its own on the window,
 /// the heading and a close key, then the groups as plain sections between hairlines, each
 /// switch and choice as Enhancers has them. Playback (the short fades, crossfades between albums
-/// with their length), appearance (the language, star ratings), the network (lyrics from LRCLIB,
+/// with their length), appearance (the language, the window's layout, star ratings), the network (lyrics from LRCLIB,
 /// the phone remote), and about (the version, the website, the licences).
 struct MacSettingsSheet: View {
     @Environment(AppModel.self) private var model
@@ -43,6 +43,7 @@ struct MacSettingsSheet: View {
                         Group {
                             SectionTitle(s.t("settings.appearance"))
                             MacLanguage()
+                            MacLayoutChoice().padding(.top, 14)
                             PopSwitchLine(title: s.t("settings.ratings"), help: s.t("settings.ratingsHelp"), isOn: model.library.ratingsShown) { model.library.ratingsShown = $0 }
                                 .padding(.top, 14)
                         }
@@ -180,6 +181,174 @@ private struct MacLanguage: View {
             }
             .accessibilityLabel(s.t("settings.language"))
         }
+    }
+}
+
+/// The window's layout (``MacLayout``), as the design draws it: two cards side by side (16
+/// apart), each a little picture of its layout over the playing cover, 118 high; the one in
+/// use ringed in brass, a radio dot and its name under each; under both, what the chosen one
+/// means. The window changes at once.
+private struct MacLayoutChoice: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let now = MacLayout.current(model.settings)
+        let cover = model.store.now == nil ? nil : model.cover
+        VStack(alignment: .leading, spacing: 0) {
+            PopHeading(s.t("settings.layout"))
+            HStack(alignment: .top, spacing: 16) {
+                card(.cover, title: s.t("settings.layoutCover"), help: s.t("settings.layoutCoverHelp"), now: now, cover: cover)
+                card(.side, title: s.t("settings.layoutSide"), help: s.t("settings.layoutSideHelp"), now: now, cover: cover)
+            }
+            .padding(.top, 10)
+            Text(s.t(now == .side ? "settings.layoutSideHelp" : "settings.layoutCoverHelp"))
+                .font(Web.font(.regular, 13))
+                .lineSpacing(13 * 0.45 / 2)
+                .foregroundStyle(Web.mist)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 12)
+                .contentTransition(.opacity)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func card(_ layout: MacLayout, title: String, help: String, now: MacLayout, cover: CGImage?) -> some View {
+        let on = now == layout
+        return Button { if !on { pick(layout) } } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                MacLayoutPicture(layout: layout, cover: cover)
+                    .frame(height: 118)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .circular))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .circular)
+                            .strokeBorder(on ? Web.brass : Color.white.opacity(0.13), lineWidth: on ? 2 : 1)
+                    }
+                HStack(spacing: 8) {
+                    Circle()
+                        .strokeBorder(on ? Web.brass : Web.mockMistDim, lineWidth: on ? 4 : 1.5)
+                        .frame(width: 14, height: 14)
+                    Text(title)
+                        .font(Web.font(on ? .semibold : .regular, 14))
+                        .foregroundStyle(Web.porcelain)
+                        .lineLimit(1)
+                }
+            }
+            .contentShape(Rectangle())
+            .animation(Motion.control, value: on)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityHint(help)
+        .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
+    }
+
+    private func pick(_ layout: MacLayout) {
+        withAnimation(MacMotion.or(Motion.content, reduceMotion)) {
+            model.settings.put(MacLayout.key, layout.rawValue)
+        }
+    }
+}
+
+/// A layout in small (the design's Settings cards): the cover blurred and darkened as the
+/// backdrop, and over it, for the large cover, the cover at the left with the play ring under
+/// it, the title, the signal card and the queue beside; for the queue beside, the queue's pane
+/// at the left, the cover small with the title, the signal card under them, the play ring under
+/// that. Without a cover, the page's own blues.
+private struct MacLayoutPicture: View {
+    let layout: MacLayout
+    let cover: CGImage?
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height
+            ZStack(alignment: .topLeading) {
+                Color(hex: 0x091015)
+                backdrop(w, h)
+                if layout == .cover {
+                    art(70, radius: 6).offset(x: 10, y: 12)
+                    bar(60, 6, Web.porcelain).offset(x: 90, y: 14)
+                    readout(w - 100, 36).offset(x: 90, y: 26)
+                    panel(w - 100, h - 78).offset(x: 90, y: 68)
+                    ring(22).offset(x: 33, y: 88)
+                } else {
+                    panel(50, h - 14).offset(x: 6, y: 8)
+                    bar(40, 8, Color.white.opacity(0.18)).offset(x: 11, y: 18)
+                    art(30, radius: 4).offset(x: 66, y: 10)
+                    bar(50, 6, Web.porcelain).offset(x: 104, y: 18)
+                    readout(w - 74, 40).offset(x: 66, y: 48)
+                    ring(18).offset(x: 66 + (w - 74) / 2 - 9, y: 94)
+                }
+            }
+            .frame(width: w, height: h, alignment: .topLeading)
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func backdrop(_ w: CGFloat, _ h: CGFloat) -> some View {
+        if let cover {
+            Image(decorative: cover, scale: 1)
+                .resizable()
+                .scaledToFill()
+                .frame(width: w * 1.4, height: h * 1.4)
+                .blur(radius: 18)
+                .colorMultiply(Color(white: 0.55))
+                .offset(x: -w * 0.2, y: -h * 0.2)
+        } else {
+            RadialGradient(colors: [Color(hex: 0x2B3D63), Color(hex: 0x091015)], center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0, endRadius: max(w, h) * 0.8)
+        }
+    }
+
+    @ViewBuilder
+    private func art(_ side: CGFloat, radius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
+        Group {
+            if let cover {
+                Image(decorative: cover, scale: 1).resizable().scaledToFill()
+            } else {
+                Color.white.opacity(0.1)
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(shape)
+        .shadow(color: .black.opacity(0.4), radius: 7, y: 6)
+    }
+
+    private func bar(_ w: CGFloat, _ h: CGFloat, _ colour: Color) -> some View {
+        RoundedRectangle(cornerRadius: 3, style: .circular).fill(colour).frame(width: w, height: h)
+    }
+
+    private func readout(_ w: CGFloat, _ h: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .circular)
+        return shape
+            .fill(Color(.sRGB, red: 20 / 255, green: 28 / 255, blue: 36 / 255, opacity: 0.4))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+            .overlay(alignment: .top) {
+                // (The lit rim: a hairline of light along the top.)
+                Rectangle().fill(Color.white.opacity(0.3)).frame(height: 1).padding(.horizontal, 6).padding(.top, 1)
+            }
+            .frame(width: max(0, w), height: h)
+    }
+
+    private func panel(_ w: CGFloat, _ h: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .circular)
+        return shape
+            .fill(Color(.sRGB, red: 14 / 255, green: 20 / 255, blue: 26 / 255, opacity: 0.3))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.13), lineWidth: 1))
+            .frame(width: max(0, w), height: max(0, h))
+    }
+
+    private func ring(_ side: CGFloat) -> some View {
+        Circle()
+            .fill(Web.brass.opacity(0.15))
+            .overlay(Circle().strokeBorder(Web.brass, lineWidth: 1.5))
+            .frame(width: side, height: side)
     }
 }
 

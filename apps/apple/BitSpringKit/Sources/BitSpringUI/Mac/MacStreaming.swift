@@ -33,9 +33,12 @@ struct MacStreaming: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) { selectors }
                 if stream.signedIn {
-                    HStack {
+                    // On a line of its own the search starts at the left, as the library's does;
+                    // the quality and account keys stay at the right.
+                    HStack(spacing: 12) {
+                        search
                         Spacer(minLength: 0)
-                        accountControls
+                        accountKeys
                     }
                 }
             }
@@ -59,10 +62,20 @@ struct MacStreaming: View {
 
     private var accountControls: some View {
         HStack(spacing: 12) {
-            if stream.tab == .search {
-                MacStreamSearch(stream: stream)
-                    .frame(minWidth: 130, idealWidth: 210, maxWidth: 260)
-            }
+            search
+            accountKeys
+        }
+    }
+
+    @ViewBuilder private var search: some View {
+        if stream.tab == .search {
+            MacStreamSearch(stream: stream)
+                .frame(minWidth: 130, idealWidth: 210, maxWidth: 260)
+        }
+    }
+
+    private var accountKeys: some View {
+        HStack(spacing: 12) {
             GlassMenuKey {
                 ForEach(streamQualities, id: \.self) { quality in
                     Button {

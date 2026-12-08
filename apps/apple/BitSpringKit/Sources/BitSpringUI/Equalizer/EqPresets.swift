@@ -342,74 +342,82 @@ private struct PasteSheet: View {
     @Environment(\.strings) private var s
     @FocusState private var textFocused: Bool
 
+    private var keys: [SheetKey] {
+        let eq = model.eq
+        return [
+            SheetKey(role: .cancel, label: s.t("eq.cancel")) {
+                eq.pasting = false
+                eq.error = nil
+            },
+            SheetKey(role: .confirm, label: s.t("eq.pasteImport"), disabled: eq.pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                eq.importText(defaultName: s.t("eq.defaultName"))
+            }
+        ]
+    }
+
     var body: some View {
-        @Bindable var eq = model.eq
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    HelpText(s.t("eq.pasteHint"))
-                    TextField(s.t("eq.defaultName"), text: $eq.pasteName)
-                        .font(BrandType.bodyLarge)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityLabel(s.t("eq.name"))
-                    // Filter lines are code: left to right, in a fixed-width face, whatever the language.
-                    TextEditor(text: $eq.pasteText)
-                        .font(.system(.footnote, design: .monospaced))
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .scrollContentBackground(.hidden)
-                        .padding(8)
-                        .frame(minHeight: 200)
-                        .background(Palette.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(alignment: .topLeading) {
-                            if eq.pasteText.isEmpty {
-                                Text("Preamp: -6.4 dB\nFilter 1: ON LSC Fc 105 Hz Gain 6.0 dB Q 0.70\nFilter 2: ON PK Fc 2700 Hz Gain -3.1 dB Q 1.41")
-                                    .font(.system(.footnote, design: .monospaced))
-                                    .foregroundStyle(Palette.mistDim)
-                                    .padding(.horizontal, 13)
-                                    .padding(.vertical, 16)
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .environment(\.layoutDirection, .leftToRight)
-                        .focused($textFocused)
-                        .accessibilityLabel(s.t("eq.pasteTitle"))
-                    if let error = eq.error {
-                        Text(s.errorText(error))
-                            .font(BrandType.label)
-                            .foregroundStyle(Palette.alarm)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityAddTraits(.isStaticText)
-                    }
-                }
-                .padding(16)
+        Group {
+            #if os(macOS)
+            MacSheetChrome(title: s.t("eq.pasteTitle"), keys: keys) { form }
+                .frame(minWidth: 480, idealWidth: 560, minHeight: 420, idealHeight: 480)
+            #else
+            NavigationStack {
+                form
+                    .navigationTitle(s.t("eq.pasteTitle"))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { SheetKeys(keys: keys) }
             }
-            .navigationTitle(s.t("eq.pasteTitle"))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+            .sheetGround()
             #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(s.t("eq.cancel")) {
-                        eq.pasting = false
-                        eq.error = nil
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(s.t("eq.pasteImport")) { eq.importText(defaultName: s.t("eq.defaultName")) }
-                        .disabled(eq.pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
         }
-        .sheetGround()
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, s.locale.rtl ? .rightToLeft : .leftToRight)
-        #if os(macOS)
-        .frame(minWidth: 480, idealWidth: 560, minHeight: 420, idealHeight: 480)
-        #endif
-        .onAppear { if eq.pasteText.isEmpty { textFocused = true } }
+        .onAppear { if model.eq.pasteText.isEmpty { textFocused = true } }
+    }
+
+    private var form: some View {
+        @Bindable var eq = model.eq
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HelpText(s.t("eq.pasteHint"))
+                TextField(s.t("eq.defaultName"), text: $eq.pasteName)
+                    .font(BrandType.bodyLarge)
+                    .sheetField()
+                    .accessibilityLabel(s.t("eq.name"))
+                // Filter lines are code: left to right, in a fixed-width face, whatever the language.
+                TextEditor(text: $eq.pasteText)
+                    .font(.system(.footnote, design: .monospaced))
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .frame(minHeight: 200)
+                    .background(Palette.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(alignment: .topLeading) {
+                        if eq.pasteText.isEmpty {
+                            Text("Preamp: -6.4 dB\nFilter 1: ON LSC Fc 105 Hz Gain 6.0 dB Q 0.70\nFilter 2: ON PK Fc 2700 Hz Gain -3.1 dB Q 1.41")
+                                .font(.system(.footnote, design: .monospaced))
+                                .foregroundStyle(Palette.mistDim)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 16)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .environment(\.layoutDirection, .leftToRight)
+                    .focused($textFocused)
+                    .accessibilityLabel(s.t("eq.pasteTitle"))
+                if let error = eq.error {
+                    Text(s.errorText(error))
+                        .font(BrandType.label)
+                        .foregroundStyle(Palette.alarm)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isStaticText)
+                }
+            }
+            .padding(16)
+        }
     }
 }

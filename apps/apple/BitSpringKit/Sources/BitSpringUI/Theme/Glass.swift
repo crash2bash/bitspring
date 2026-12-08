@@ -22,7 +22,11 @@ extension View {
     /// keys, the heart, the header's buttons outside a toolbar.
     @ViewBuilder
     public func glassButton(prominent: Bool = false) -> some View {
-        if #available(iOS 26, macOS 26, *) {
+        #if os(macOS)
+        // The app's own keys on the Mac, as its pages have them (the system's stand out there).
+        buttonStyle(MacGlassButtonStyle(prominent: prominent))
+        #else
+        if #available(iOS 26, *) {
             if prominent {
                 buttonStyle(.glassProminent)
             } else {
@@ -33,6 +37,7 @@ extension View {
         } else {
             buttonStyle(.bordered)
         }
+        #endif
     }
 }
 
