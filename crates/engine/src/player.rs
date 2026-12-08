@@ -83,9 +83,10 @@ impl Output {
     }
 
     /// The output can carry DSD at `dsd_rate` natively: a USB DAC on our own driver, whose raw
-    /// stream carries it (Android only).
+    /// stream carries it (Android), or a card's own ALSA device whose kernel driver offers a
+    /// DSD format at that rate (Linux).
     pub fn carries_native(&self, dsd_rate: u32) -> bool {
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "linux"))]
         if let Self::Device(d) = self {
             return d.device.carries_native(dsd_rate);
         }
@@ -95,9 +96,9 @@ impl Output {
 
     /// What native DSD the output offers: how sure we are of it, and the DSD rates it carries,
     /// as of when the output was listed. None where it offers none (everything but a USB DAC on
-    /// our own driver, on Android).
+    /// our own driver on Android, and a card's own device in a DSD format on Linux).
     pub fn native_dsd(&self) -> Option<(NativeTrust, Vec<u32>)> {
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "linux"))]
         if let Self::Device(d) = self {
             return d.native_dsd();
         }

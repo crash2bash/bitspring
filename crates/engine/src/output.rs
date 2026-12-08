@@ -114,10 +114,11 @@ pub struct PlayOptions {
     /// seek, stop), instead of a click. A track playing through, and a gapless join, are never
     /// touched. Off for a network stream: there the player on the other end does the pausing.
     pub fades: bool,
-    /// The DSD wire (a DSD track's own bits, or PCM encoded to DSD) goes to a USB DAC on our
-    /// own driver natively instead of as DoP. Android only; every other output ignores it. The
-    /// app sets it only for a DAC the listener chose Native for, at a rate it carries
-    /// natively, so where it is set a DoP plan means native.
+    /// The DSD wire (a DSD track's own bits, or PCM encoded to DSD) goes to the DAC natively
+    /// instead of as DoP: a USB DAC on our own driver (Android), or a card's own ALSA device in
+    /// a DSD format the kernel offers (Linux); every other output ignores it. The app sets it
+    /// only for a DAC the listener chose Native for, at a rate it carries natively, so where
+    /// it is set a DoP plan means native.
     pub native_dsd: bool,
 }
 
@@ -2157,8 +2158,8 @@ impl Shared {
     /// layout's idle (as a USB stream hands its transfers over). Returns how many payload
     /// frames came from the music. Realtime-safe: no locks, no allocation.
     #[cfg_attr(
-        not(any(test, target_os = "android")),
-        expect(dead_code, reason = "only android_out drives USB DACs itself so far")
+        not(any(test, target_os = "android", target_os = "linux")),
+        expect(dead_code, reason = "only android_out (its own USB driver) and linux_out (ALSA's DSD formats) send native DSD")
     )]
     pub(crate) fn render_native(&self, data: &mut [u8], packer: &mut crate::usb_audio::dsd::NativePacker) -> usize {
         // A byte the packer carries over belongs to what played before: not in front of a
@@ -2181,7 +2182,7 @@ impl Shared {
 
     /// This playback goes out natively ([`Shared::render_native`]): call before its first
     /// render, so [`Playback::is_finished`] waits for the packer's last byte of music.
-    #[cfg(any(test, target_os = "android"))]
+    #[cfg(any(test, target_os = "android", target_os = "linux"))]
     pub(crate) fn mark_native(&self) {
         self.native_state.store(NATIVE_PLAYING, Ordering::Release);
     }
