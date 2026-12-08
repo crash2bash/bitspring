@@ -119,16 +119,9 @@ struct Caps {
     max_channels: u32,
     /// An integer format of 24 bits or more exists (needed for DoP).
     wide_int: bool,
-    /// The native DSD format the device takes, if any.
-    native: Option<NativeCaps>,
-}
-
-/// A native DSD format a card's device takes, stereo, and at which DSD rates.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct NativeCaps {
-    layout: DsdLayout,
-    /// DSD rates in 1-bit Hz, as [`DsdRate::ALL`] lists them.
-    rates: Vec<u32>,
+    /// The DSD rates the device takes natively in stereo, each with the format it takes it in
+    /// (the widest word where it offers several), in [`DsdRate::ALL`]'s order.
+    native: Vec<(DsdRate, DsdLayout)>,
 }
 
 fn caps_cache() -> &'static Mutex<HashMap<String, Caps>> {
@@ -179,7 +172,7 @@ impl Device {
     /// The layout this device takes DSD at `dsd_rate` (1-bit Hz) natively in: a card's own
     /// device whose kernel driver offers a DSD format at that rate.
     pub fn native_layout(&self, dsd_rate: u32) -> Option<DsdLayout> {
-        self.caps()?.native.filter(|n| n.rates.contains(&dsd_rate)).map(|n| n.layout)
+        self.caps()?.native.iter().find(|(d, _)| d.hz() == dsd_rate).map(|&(_, l)| l)
     }
 
     /// The device carries DSD at `dsd_rate` (1-bit Hz) natively.
@@ -187,12 +180,13 @@ impl Device {
         self.native_layout(dsd_rate).is_some()
     }
 
-    /// A card's device's caps: as found when it was first opened, else opened now.
+    /// A card's device's caps: as found when it was first opened, else opened now, else (a
+    /// USB card another app holds: PipeWire, until it lets go) as the kernel lists them.
     fn caps(&self) -> Option<Caps> {
-        let Self::Hw { .. } = self else { return None };
+        let Self::Hw { card, dev } = self else { return None };
         // In its own statement, so the cache's lock is let go before `probe` takes it again.
         let cached = caps_cache().lock().unwrap().get(&self.uid()).cloned();
-        cached.or_else(|| probe(self))
+        cached.or_else(|| probe(self)).or_else(|| usb_stream_caps(card, *dev))
     }
 }
 
@@ -207,59 +201,66 @@ fn probe(device: &Device) -> Option<Caps> {
     if rates.is_empty() {
         return None;
     }
-    let native = if matches!(device, Device::Hw { .. }) { probe_native(&pcm) } else { None };
+    let native = if matches!(device, Device::Hw { .. }) { probe_native(&pcm) } else { Vec::new() };
     let caps = Caps { rates, max_channels, wide_int, native };
     caps_cache().lock().unwrap().insert(device.uid(), caps.clone());
     Some(caps)
 }
 
-/// The first of [`DSD_FORMATS`] the device takes in stereo, and the DSD rates it takes it at
-/// (each at its own frame rate: the DSD rate over the word's bits).
-fn probe_native(pcm: &PCM) -> Option<NativeCaps> {
-    DSD_FORMATS.iter().find_map(|&(format, layout)| {
-        // A fresh space for each format: setting one narrows what the others could take.
-        let hw = HwParams::any(pcm).ok()?;
-        hw.set_access(Access::RWInterleaved).ok()?;
-        hw.set_format(format).ok()?;
-        hw.set_channels(2).ok()?;
-        let rates: Vec<u32> = DsdRate::ALL.iter().filter(|&&d| hw.test_rate(layout.frame_rate(d)).is_ok()).map(|d| d.hz()).collect();
-        (!rates.is_empty()).then_some(NativeCaps { layout, rates })
-    })
+/// The DSD rates the device takes natively in stereo, each in the first of [`DSD_FORMATS`]
+/// that takes it (at its own frame rate: the DSD rate over the word's bits).
+fn probe_native(pcm: &PCM) -> Vec<(DsdRate, DsdLayout)> {
+    // A space per format, each stereo: setting one format narrows what the others could take.
+    let spaces: Vec<(HwParams, DsdLayout)> = DSD_FORMATS
+        .iter()
+        .filter_map(|&(format, layout)| {
+            let hw = HwParams::any(pcm).ok()?;
+            hw.set_access(Access::RWInterleaved).ok()?;
+            hw.set_format(format).ok()?;
+            hw.set_channels(2).ok()?;
+            Some((hw, layout))
+        })
+        .collect();
+    DsdRate::ALL
+        .iter()
+        .filter_map(|&d| spaces.iter().find(|(hw, l)| hw.test_rate(l.frame_rate(d)).is_ok()).map(|(_, l)| (d, *l)))
+        .collect()
 }
 
-/// A USB card's rates as the kernel lists them (`/proc/asound/cardN/stream0`): readable even
-/// while another app has the card open.
-fn usb_stream_caps(card_index: i32) -> Option<Caps> {
-    let text = std::fs::read_to_string(format!("/proc/asound/card{card_index}/stream0")).ok()?;
+/// A USB card's device `dev` as the kernel lists it (`/proc/asound/<card>/stream<dev>`, the
+/// card by its id): readable even while another app has the card open.
+fn usb_stream_caps(card: &str, dev: u32) -> Option<Caps> {
+    let text = std::fs::read_to_string(format!("/proc/asound/{card}/stream{dev}")).ok()?;
     parse_stream_caps(&text)
 }
 
 /// [`usb_stream_caps`] from the file's text. Each alt setting lists its formats, then its
-/// channels and rates; an alt whose formats are all DSD gives its rates (frame rates, as ALSA
-/// counts them for a DSD format) to native DSD only.
+/// channels and rates; an alt's DSD formats get its rates as frame rates (as ALSA counts them
+/// for a DSD format), its PCM formats as sample rates.
 fn parse_stream_caps(text: &str) -> Option<Caps> {
     // Only the "Playback:" part: capture interfaces come after it.
     let playback = text.split("Capture:").next()?;
     let mut rates = Vec::new();
     let mut max_channels = 2;
     let mut wide_int = false;
-    let mut native: Option<NativeCaps> = None;
-    // The alt setting read now: its PCM formats exist, its DSD layout, its channels.
-    let (mut pcm, mut dsd, mut channels) = (true, None::<DsdLayout>, 2u32);
+    let mut native: Vec<(DsdRate, DsdLayout)> = Vec::new();
+    // Preference among DSD formats: the order of ALSA's list (widest word first).
+    let rank = |l: DsdLayout| DsdLayout::ALSA.iter().position(|&(_, a)| a == l);
+    // The alt setting read now: its PCM formats exist, its DSD layouts, its channels.
+    let (mut pcm, mut dsd, mut channels) = (true, Vec::<DsdLayout>::new(), 2u32);
     for line in playback.lines().map(str::trim) {
         if let Some(list) = line.strip_prefix("Rates:") {
-            let listed = list.split(',').filter_map(|r| r.trim().parse::<u32>().ok());
-            for r in listed {
+            for r in list.split(',').filter_map(|r| r.trim().parse::<u32>().ok()) {
                 if pcm && RATES.contains(&r) && !rates.contains(&r) {
                     rates.push(r);
                 }
-                // The first DSD format listed is the one we use; its rates from every alt.
-                let Some(layout) = dsd.filter(|_| channels == 2) else { continue };
-                let n = native.get_or_insert_with(|| NativeCaps { layout, rates: Vec::new() });
-                if let Some(d) = DsdRate::ALL.iter().find(|&&d| n.layout == layout && layout.frame_rate(d) == r)
-                    && !n.rates.contains(&d.hz())
-                {
-                    n.rates.push(d.hz());
+                for &layout in dsd.iter().filter(|_| channels == 2) {
+                    let Some(&d) = DsdRate::ALL.iter().find(|&&d| layout.frame_rate(d) == r) else { continue };
+                    match native.iter_mut().find(|(n, _)| *n == d) {
+                        Some((_, had)) if rank(layout) < rank(*had) => *had = layout,
+                        Some(_) => {}
+                        None => native.push((d, layout)),
+                    }
                 }
             }
         } else if let Some(c) = line.strip_prefix("Channels:") {
@@ -268,18 +269,16 @@ fn parse_stream_caps(text: &str) -> Option<Caps> {
                 max_channels = max_channels.max(channels);
             }
         } else if let Some(f) = line.strip_prefix("Format:") {
-            let names: Vec<&str> = f.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
-            dsd = names.iter().find_map(|n| DsdLayout::from_alsa(n));
+            // (Names separated by spaces, commas, or both.)
+            let names: Vec<&str> = f.split(|c: char| c == ',' || c.is_whitespace()).filter(|n| !n.is_empty()).collect();
+            dsd = names.iter().filter_map(|n| DsdLayout::from_alsa(n)).collect();
             pcm = names.iter().any(|n| DsdLayout::from_alsa(n).is_none());
             channels = 2;
-            wide_int |= pcm && (f.contains("S32_LE") || f.contains("S24_3LE") || f.contains("S24_LE"));
+            wide_int |= pcm && names.iter().any(|n| matches!(*n, "S32_LE" | "S24_3LE" | "S24_LE"));
         }
     }
     rates.sort_unstable();
-    if let Some(n) = native.as_mut() {
-        n.rates.sort_unstable_by_key(|&hz| DsdRate::ALL.iter().position(|d| d.hz() == hz));
-    }
-    let native = native.filter(|n| !n.rates.is_empty());
+    native.sort_unstable_by_key(|&(d, _)| DsdRate::ALL.iter().position(|&a| a == d));
     (!rates.is_empty()).then_some(Caps { rates, max_channels, wide_int, native })
 }
 
@@ -339,7 +338,7 @@ pub fn output_devices() -> Result<Vec<DeviceInfo>> {
                 Transport::BuiltIn
             };
             let cached = caps_cache().lock().unwrap().get(&uid).cloned();
-            let caps = cached.or_else(|| probe(&device)).or_else(|| if usb { usb_stream_caps(index) } else { None });
+            let caps = cached.or_else(|| probe(&device)).or_else(|| if usb { usb_stream_caps(&format!("card{index}"), dev) } else { None });
             // An HDMI port with nothing plugged in (or a device that won't open) has no rates.
             let Some(caps) = caps else { continue };
             let name = match transport {
@@ -358,7 +357,7 @@ pub fn output_devices() -> Result<Vec<DeviceInfo>> {
                 nominal_rate: *caps.rates.last().unwrap() as f64,
                 rates: caps.rates.iter().copied().map(exact).collect(),
                 is_default: false,
-                native: caps.native.map(|n| n.rates).unwrap_or_default(),
+                native: caps.native.iter().map(|(d, _)| d.hz()).collect(),
             });
         }
     }
@@ -472,6 +471,18 @@ impl Player {
             Ok(Ok(n)) => n,
             Ok(Err(e)) => {
                 let _ = thread.join();
+                // The device didn't take the DSD format as listed (format, stereo, rate): PCM
+                // this time, as the app plays the file again on `NativeRefused`. Not when the
+                // device itself is the trouble (gone, held by another app).
+                let gone = matches!(
+                    e.downcast_ref::<UserError>(),
+                    Some(UserError::DeviceBusy | UserError::DeviceNotFound | UserError::DeviceUnplugged | UserError::DeviceStalled)
+                );
+                if let Some((layout, dsd)) = native.filter(|_| !gone) {
+                    log::warn!("ALSA: {} didn't open native {dsd} as {}: {e:#}; PCM this time", info.name.trim(), layout.name());
+                    let dsd = crate::dsd::dsd_name(dsd.hz());
+                    bail!(UserError::NativeRefused { device: info.name.trim().to_string(), dsd, remembered: false });
+                }
                 return Err(e);
             }
             Err(_) => {
@@ -803,25 +814,32 @@ Capture:
         assert_eq!(caps.rates, [44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000]);
         assert_eq!(caps.max_channels, 2);
         assert!(caps.wide_int);
-        let native = caps.native.unwrap();
-        assert_eq!(native.layout, DsdLayout::U32_BE);
+        let u32_be = |rates: &[DsdRate]| rates.iter().map(|&d| (d, DsdLayout::U32_BE)).collect::<Vec<_>>();
         assert_eq!(
-            native.rates.iter().map(|&hz| DsdRate::from_hz(hz).unwrap()).collect::<Vec<_>>(),
-            [DsdRate::DSD64, DsdRate::DSD128, DsdRate::DSD256, DsdRate::DSD512, DsdRate::DSD64_48K, DsdRate::DSD128_48K, DsdRate::DSD256_48K, DsdRate::DSD512_48K],
+            caps.native,
+            u32_be(&[DsdRate::DSD64, DsdRate::DSD128, DsdRate::DSD256, DsdRate::DSD512, DsdRate::DSD64_48K, DsdRate::DSD128_48K, DsdRate::DSD256_48K, DsdRate::DSD512_48K]),
         );
 
-        // One alt carrying both 32-bit PCM and DSD: its rates count for both.
-        let both = "Playback:\n  Interface 1\n    Altset 1\n    Format: S32_LE, DSD_U32_BE\n    Channels: 2\n    Rates: 88200, 176400\n";
-        let caps = parse_stream_caps(both).unwrap();
-        assert_eq!(caps.rates, [88_200, 176_400]);
-        assert_eq!(caps.native.unwrap().rates, [DsdRate::DSD64.hz(), DsdRate::DSD128.hz()]);
+        // One alt carrying both 32-bit PCM and DSD: its rates count for both. The kernel may
+        // separate the names with spaces, or commas.
+        for formats in ["S32_LE DSD_U32_BE", "S32_LE, DSD_U32_BE"] {
+            let both = format!("Playback:\n  Interface 1\n    Altset 1\n    Format: {formats}\n    Channels: 2\n    Rates: 88200, 176400\n");
+            let caps = parse_stream_caps(&both).unwrap();
+            assert_eq!(caps.rates, [88_200, 176_400], "{formats}");
+            assert!(caps.wide_int, "{formats}");
+            assert_eq!(caps.native, u32_be(&[DsdRate::DSD64, DsdRate::DSD128]), "{formats}");
+        }
 
         // 8-bit words run at the DSD rate over 8; PCM alone has no native DSD.
         let u8 = "Playback:\n  Interface 1\n    Altset 1\n    Format: S16_LE\n    Channels: 2\n    Rates: 44100\n  Interface 1\n    Altset 2\n    Format: DSD_U8\n    Channels: 2\n    Rates: 352800\n";
         let caps = parse_stream_caps(u8).unwrap();
         assert_eq!(caps.rates, [44_100]);
         assert!(!caps.wide_int);
-        assert_eq!(caps.native.unwrap(), NativeCaps { layout: DsdLayout::U8, rates: vec![DsdRate::DSD64.hz()] });
-        assert!(parse_stream_caps("Playback:\n    Format: S16_LE\n    Channels: 2\n    Rates: 48000\n").unwrap().native.is_none());
+        assert_eq!(caps.native, [(DsdRate::DSD64, DsdLayout::U8)]);
+        assert!(parse_stream_caps("Playback:\n    Format: S16_LE\n    Channels: 2\n    Rates: 48000\n").unwrap().native.is_empty());
+
+        // Two layouts: each rate in the widest word that carries it.
+        let two = "Playback:\n    Format: DSD_U8\n    Channels: 2\n    Rates: 352800, 705600\n    Format: DSD_U32_BE\n    Channels: 2\n    Rates: 88200\n    Format: S32_LE\n    Channels: 2\n    Rates: 44100\n";
+        assert_eq!(parse_stream_caps(two).unwrap().native, [(DsdRate::DSD64, DsdLayout::U32_BE), (DsdRate::DSD128, DsdLayout::U8)]);
     }
 }

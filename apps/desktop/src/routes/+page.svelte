@@ -75,7 +75,9 @@
   /** Devices the user chose native DSD for (by settings key): DSD goes to them as it is, in the
    *  DSD format their driver offers. Never also in `dopDevices`. */
   let nativeDevices = $state<string[]>(load("nativeDevices", []));
-  let native = $derived(nativeDevices.includes(selectedKey));
+  /** Native only where the output offers it now (confirmed): a saved choice for an output that
+   *  no longer does plays as DoP or PCM, as the picker shows it. */
+  let native = $derived(nativeDevices.includes(selectedKey) && !!devices.find((d) => d.uid === selected)?.nativeDsd?.confirmed);
 
   let queue = $state<string[]>([]);
   let index = $state(-1);
@@ -861,6 +863,8 @@
       lastDop = mode;
       if (sameDevice && untrack(() => status.active && !testing && index >= 0 && (now?.signal.dsdRate !== null || dsp.dsdOut !== null)))
         playIndex(index, untrack(() => status.position), untrack(() => status.paused));
+      // Nothing restarts (a PCM track): the queue's next DSD track still goes the new way.
+      else if (sameDevice && selected) void api.setDsdWire(selected, dop, native).catch(() => {});
     }
   });
 

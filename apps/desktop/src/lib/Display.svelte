@@ -73,8 +73,11 @@
       steps.push(t(`step.level.${trackLevel.basis}${trackLevel.basis === "unknown" ? "" : limited}`, { db }));
     }
     // The last thing done: everything above works on PCM, which is then encoded to DSD.
-    if (signal.dsdOut)
-      steps.push(t(signal.dsdOutOrder === 5 ? "step.pcmToDsd5" : "step.pcmToDsd7", { dsd: `DSD${signal.dsdOut}`, rate: khz(signal.deviceRate) }));
+    if (signal.dsdOut) {
+      const dsd = `DSD${signal.dsdOut}`;
+      if (signal.native) steps.push(t(signal.dsdOutOrder === 5 ? "step.pcmToNative5" : "step.pcmToNative7", { dsd, rate: khz(signal.native.frameRate) }));
+      else steps.push(t(signal.dsdOutOrder === 5 ? "step.pcmToDsd5" : "step.pcmToDsd7", { dsd, rate: khz(signal.deviceRate) }));
+    }
     // The player's own volume, for a DAC with none: the last thing done to the samples.
     if (status.volumeDb !== null) steps.push(t("step.volume", { db: status.volumeDb <= -120 ? "−∞" : num(status.volumeDb) }));
     return steps;

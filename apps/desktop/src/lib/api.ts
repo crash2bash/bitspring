@@ -117,7 +117,9 @@ export type DsdOutNote =
   | { kind: "volume" }
   | { kind: "network" }
   | { kind: "rate"; device: string; dsd: string; khz: number }
-  | { kind: "refused"; device: string; dsd: string; khz: number };
+  | { kind: "refused"; device: string; dsd: string; khz: number }
+  | { kind: "nativeRate"; device: string; dsd: string }
+  | { kind: "nativeRefused"; device: string; dsd: string };
 
 /** Why a DSD file plays as PCM although DoP was asked for (worded by dsdNoteText). */
 export type DsdNote =
@@ -818,6 +820,9 @@ export const api = {
   updateInstall: () => call<void>("update_install"),
   updateProgress: () => call<[number, number]>("update_progress"),
   expandPaths: (paths: string[]) => call<{ path: string; title: string | null; artist: string | null }[]>("expand_paths", { paths }),
+  /** The DSD mode changed for an output while what plays didn't restart: the queue's next DSD
+   *  track goes out the new way. */
+  setDsdWire: (deviceUid: string, dop: boolean, native: boolean) => call<void>("set_dsd_wire", { deviceUid, dop, native }),
   playFile: (path: string, deviceUid: string, exclusive: boolean, startAt = 0, dop = false, index: number | null = null, paused = false, native = false) =>
     call<NowPlaying>("play_file", { path, deviceUid, exclusive, startAt, dop, index, paused, native }),
   setQueue: (paths: string[], index: number | null, rev: number) => call<void>("set_queue", { paths, index, rev }),
@@ -1092,6 +1097,7 @@ export function dsdNoteText(n: DsdNote, native = false): string {
 /** Why DSD output doesn't run, in the UI language. */
 export function dsdOutNoteText(n: DsdOutNote): string {
   if (n.kind === "rate" || n.kind === "refused") return t(`dsdOutNote.${n.kind}`, { device: deviceLabel(n.device), rate: num(n.khz), dsd: n.dsd });
+  if (n.kind === "nativeRate" || n.kind === "nativeRefused") return t(`dsdOutNote.${n.kind}`, { device: deviceLabel(n.device), dsd: n.dsd });
   return t(`dsdOutNote.${n.kind}`);
 }
 

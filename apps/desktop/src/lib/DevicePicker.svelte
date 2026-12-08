@@ -97,6 +97,8 @@
     if (!current) return;
     const key = current.key;
     dopDevices = on ? [...dopDevices.filter((k) => k !== key), key] : dopDevices.filter((k) => k !== key);
+    // DoP chosen where Native isn't offered (any more): a saved Native choice goes.
+    if (on) nativeDevices = nativeDevices.filter((k) => k !== key);
   }
 
   // Native DSD: offered here only where it is confirmed on the DAC (on Linux, a DSD format
