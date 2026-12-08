@@ -177,24 +177,26 @@ struct PlaylistFile: FileDocument {
 
 /// A sheet's frame for the playlists' sheets: its own navigation for the title and the keys, the
 /// sheet's solid ground, a size of its own on the Mac.
-private struct PlaylistSheetFrame<Content: View, Tools: ToolbarContent>: View {
+private struct PlaylistSheetFrame<Content: View>: View {
     let title: String
+    let keys: [SheetKey]
     @ViewBuilder let content: Content
-    @ToolbarContentBuilder let tools: Tools
 
     var body: some View {
+        #if os(macOS)
+        MacSheetChrome(title: title, keys: keys) {
+            content.scrollContentBackground(.hidden)
+        }
+        .frame(minWidth: 480, idealWidth: 560, minHeight: 440, idealHeight: 560)
+        #else
         NavigationStack {
             content
                 .scrollContentBackground(.hidden)
                 .navigationTitle(title)
-                #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
-                #endif
-                .toolbar { tools }
+                .toolbar { SheetKeys(keys: keys) }
         }
         .sheetGround()
-        #if os(macOS)
-        .frame(minWidth: 480, idealWidth: 560, minHeight: 440, idealHeight: 560)
         #endif
     }
 }
@@ -212,7 +214,7 @@ struct PlaylistPicker: View {
     var body: some View {
         @Bindable var playlists = model.playlists
         let pick = playlists.picking
-        PlaylistSheetFrame(title: s.t("pl.addDialog")) {
+        PlaylistSheetFrame(title: s.t("pl.addDialog"), keys: [SheetKey(role: .close, label: s.t("q.close")) { playlists.picking = nil }]) {
             List {
                 if let pick {
                     VStack(alignment: .leading, spacing: 2) {
@@ -248,7 +250,7 @@ struct PlaylistPicker: View {
                             }
                             TextField(s.t("pl.name"), text: $playlists.pickName)
                                 .font(BrandType.bodyLarge)
-                                .textFieldStyle(.roundedBorder)
+                                .sheetField()
                                 .focused($naming)
                                 .submitLabel(.done)
                                 .onSubmit { playlists.pickCreate(defaultName: s.t("pl.defaultName")) }
@@ -287,16 +289,12 @@ struct PlaylistPicker: View {
                 }
             }
             .listStyle(.plain)
+            #if os(macOS)
+            // (In line with the sheet's name and search field.)
+            .padding(.horizontal, 14)
+            #endif
             .environment(\.defaultMinListRowHeight, 52)
             .modifier(PickerSearch(text: $playlists.pickQuery, shown: (playlists.pickLists?.count ?? 0) > 0, prompt: s.t("lib.search")))
-        } tools: {
-            ToolbarItem(placement: .cancellationAction) {
-                if #available(iOS 26, macOS 26, *) {
-                    Button(role: .close) { playlists.picking = nil }
-                } else {
-                    Button(s.t("q.close")) { playlists.picking = nil }
-                }
-            }
         }
         .presentationDetents([.medium, .large])
     }
@@ -331,9 +329,7 @@ struct PlaylistPicker: View {
         .buttonStyle(.plain)
         .disabled(playlists.pickingBusy)
         .listRowBackground(Color.clear)
-        #if os(iOS)
         .listRowSeparatorTint(Look.rule)
-        #endif
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(s.t(here ? "pl.removeFrom" : "pl.addTo", ["name": p.name]))
         .accessibilityValue(s.tn("lib.nTracks", Double(p.count)))
@@ -352,7 +348,35 @@ private struct PickerSearch: ViewModifier {
             #if os(iOS)
             content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(prompt))
             #else
-            content.searchable(text: $text, prompt: Text(prompt))
+            // (No toolbar on the Mac's sheets to hold the system's search: the app's own field
+            // of glass, over the list, as the headphone profiles have it.)
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Web.mist)
+                        .accessibilityHidden(true)
+                    TextField(prompt, text: $text)
+                        .textFieldStyle(.plain)
+                        .font(Web.font(.regular, 14))
+                        .foregroundStyle(Web.porcelain)
+                        .onExitCommand { text = "" }
+                    if !text.isEmpty {
+                        Button { text = "" } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(Web.mist)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(prompt)
+                    }
+                }
+                .padding(.horizontal, 13)
+                .frame(height: 34)
+                .glassSurface(Capsule(), interactive: true)
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+                content
+            }
             #endif
         } else {
             content
@@ -371,7 +395,15 @@ private struct PastePlaylist: View {
 
     var body: some View {
         @Bindable var playlists = model.playlists
-        PlaylistSheetFrame(title: s.t("pl.paste")) {
+        PlaylistSheetFrame(title: s.t("pl.paste"), keys: [
+            SheetKey(role: .cancel, label: s.t("pl.cancel")) {
+                playlists.pasting = false
+                playlists.error = nil
+            },
+            SheetKey(role: .confirm, label: s.t("pl.importButton"), disabled: playlists.busy || playlists.pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                Task { await playlists.importText(defaultName: s.t("pl.importedName")) }
+            }
+        ]) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     // (No links to a streaming service: the Apple builds have no streaming yet.)
@@ -401,7 +433,7 @@ private struct PastePlaylist: View {
                         .accessibilityLabel(s.t("pl.trackList"))
                     TextField(s.t("pl.name"), text: $playlists.pasteName)
                         .font(BrandType.bodyLarge)
-                        .textFieldStyle(.roundedBorder)
+                        .sheetField()
                         .accessibilityLabel(s.t("pl.name"))
                         // Return in the name imports (the web UI's form submits).
                         .onSubmit {
@@ -416,19 +448,6 @@ private struct PastePlaylist: View {
                     }
                 }
                 .padding(16)
-            }
-        } tools: {
-            ToolbarItem(placement: .cancellationAction) {
-                Button(s.t("pl.cancel")) {
-                    playlists.pasting = false
-                    playlists.error = nil
-                }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(s.t("pl.importButton")) {
-                    Task { await playlists.importText(defaultName: s.t("pl.importedName")) }
-                }
-                .disabled(playlists.busy || playlists.pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .onAppear { if playlists.pasteText.isEmpty { textFocused = true } }
@@ -449,7 +468,10 @@ private struct SmartEditor: View {
     var body: some View {
         @Bindable var playlists = model.playlists
         let ratings = model.library.ratingsShown
-        PlaylistSheetFrame(title: s.t("sp.title")) {
+        PlaylistSheetFrame(title: s.t("sp.title"), keys: [
+            SheetKey(role: .cancel, label: s.t("pl.cancel")) { playlists.smartEdit = nil },
+            SheetKey(role: .confirm, label: s.t("tags.save")) { playlists.saveSmart(defaultName: s.t("sp.defaultName")) }
+        ]) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HelpText(s.t("sp.note"))
@@ -459,7 +481,7 @@ private struct SmartEditor: View {
                                 Text(s.t("pl.name")).font(BrandType.label).foregroundStyle(Palette.mist)
                                 TextField(s.t("pl.name"), text: Binding(get: { playlists.smartEdit?.name ?? "" }, set: { playlists.smartEdit?.name = $0 }))
                                     .font(BrandType.bodyLarge)
-                                    .textFieldStyle(.roundedBorder)
+                                    .sheetField()
                                     .accessibilityLabel(s.t("pl.name"))
                             }
                             VStack(alignment: .leading, spacing: 2) {
@@ -496,7 +518,7 @@ private struct SmartEditor: View {
                             .frame(minHeight: 44)
                             TextField("100", text: Binding(get: { playlists.smartEdit?.limit ?? "" }, set: { playlists.smartEdit?.limit = $0 }))
                                 .font(BrandType.bodyLarge)
-                                .textFieldStyle(.roundedBorder)
+                                .sheetField()
                                 .frame(maxWidth: 160)
                                 #if os(iOS)
                                 .keyboardType(.numberPad)
@@ -511,13 +533,6 @@ private struct SmartEditor: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .onGeometry({ $0.size.width }) { width = $0 }
-        } tools: {
-            ToolbarItem(placement: .cancellationAction) {
-                Button(s.t("pl.cancel")) { playlists.smartEdit = nil }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(s.t("tags.save")) { playlists.saveSmart(defaultName: s.t("sp.defaultName")) }
-            }
         }
     }
 }
@@ -559,7 +574,7 @@ private struct RuleRow: View {
                 default:
                     TextField(s.t("sp.value"), text: binding(\.value))
                         .font(BrandType.bodyLarge)
-                        .textFieldStyle(.roundedBorder)
+                        .sheetField()
                         .frame(minWidth: 80, maxWidth: sideBySide ? 200 : .infinity)
                         #if os(iOS)
                         .keyboardType(kind == .text ? .default : kind == .days ? .numberPad : .decimalPad)

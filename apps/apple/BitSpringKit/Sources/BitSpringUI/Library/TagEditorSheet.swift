@@ -17,7 +17,14 @@ struct TagEditorSheet: View {
     var body: some View {
         let draft = editor.draft
         let tableWide = width >= 520 && !typeSize.isAccessibilitySize
-        NavigationStack {
+        let keys = [
+            SheetKey(role: .cancel, label: s.t("pl.cancel"), disabled: editor.isSaving) { model.tagEditor = nil },
+            SheetKey(role: .confirm, label: s.t("tags.save"), disabled: editor.isSaving || draft.writable.isEmpty) {
+                let s = s
+                Task { await editor.save { s.errorText($0) } }
+            }
+        ]
+        frame(keys) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HelpText(s.t("tags.note"))
@@ -63,23 +70,6 @@ struct TagEditorSheet: View {
             .scrollDismissesKeyboard(.interactively)
             .onGeometry({ $0.size.width }) { width = $0 }
             .disabled(editor.isSaving)
-            .navigationTitle(s.t("tags.edit"))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(s.t("pl.cancel")) { model.tagEditor = nil }
-                        .disabled(editor.isSaving)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(s.t("tags.save")) {
-                        let s = s
-                        Task { await editor.save { s.errorText($0) } }
-                    }
-                    .disabled(editor.isSaving || draft.writable.isEmpty)
-                }
-            }
             .safeAreaInset(edge: .bottom) {
                 if let p = editor.saving {
                     HStack(spacing: 10) {
@@ -97,15 +87,29 @@ struct TagEditorSheet: View {
                 }
             }
         }
-        .sheetGround()
         // Not swiped away while files are being written.
         .interactiveDismissDisabled(editor.isSaving)
-        #if os(macOS)
-        .frame(minWidth: 560, idealWidth: 680, minHeight: 480, idealHeight: 620)
-        #endif
         .onChange(of: editor.finished) { _, done in
             if done { model.tagEditor = nil }
         }
+    }
+
+    /// The editor in the sheet's frame: the Mac's own (its name and keys at the top), or the
+    /// navigation bar's on the iPhone.
+    @ViewBuilder
+    private func frame(_ keys: [SheetKey], @ViewBuilder content: () -> some View) -> some View {
+        #if os(macOS)
+        MacSheetChrome(title: s.t("tags.edit"), keys: keys, content: content)
+            .frame(minWidth: 560, idealWidth: 680, minHeight: 480, idealHeight: 620)
+        #else
+        NavigationStack {
+            content()
+                .navigationTitle(s.t("tags.edit"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { SheetKeys(keys: keys) }
+        }
+        .sheetGround()
+        #endif
     }
 }
 
@@ -126,7 +130,7 @@ private struct AlbumFieldRow: View {
                 set: { editor.draft.setAlbum(field, $0) }
             ))
             .font(BrandType.bodyLarge)
-            .textFieldStyle(.roundedBorder)
+            .sheetField()
             #if os(iOS)
             .keyboardType(field == .year ? .numberPad : .default)
             #endif
@@ -173,7 +177,7 @@ private struct TrackFieldsRow: View {
             }
         ))
         .font(BrandType.bodyLarge)
-        .textFieldStyle(.roundedBorder)
+        .sheetField()
         .frame(maxWidth: .infinity)
         .accessibilityLabel(label)
     }
