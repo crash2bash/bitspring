@@ -3,6 +3,16 @@
     <channel>
         <title>BitSpring</title>
         <item>
+            <title>0.28.2</title>
+            <description><![CDATA[<ul><li>A new look: the desktop app's glass design, now drawn natively on the Mac. Panes of glass over a backdrop made from the playing cover.</li><li>Two layouts in <b>Settings → Layout</b>: <b>Large cover</b>, the cover beside the signal card and the queue under it, and <b>Queue beside</b>, the queue in a pane at the side on every tab. Queue beside needs a window at least 1100 points wide; in a narrower window BitSpring uses Large cover until the window is wider again.</li><li>The Library and the Streaming tab fit a narrow window: the search moves to a line of its own.</li><li>The empty equalizer offers headphone profiles, a file to import and text to paste. Headphone profiles open in a window of their own, with a search.</li><li>Library folders, Skip a folder, Add to playlist, the tag editor, the quality report and the other windows are drawn in the app's own look.</li></ul>]]></description>
+            <pubDate>Tue, 08 Dec 2026 14:50:26 +0400</pubDate>
+            <link>https://bitspring.app/</link>
+            <sparkle:version>0.28.2</sparkle:version>
+            <sparkle:shortVersionString>0.28.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/crash2bash/bitspring/releases/download/v0.28.2/BitSpring-mac-swift.app.tar.gz" length="23168568" type="application/octet-stream" sparkle:edSignature="XbDgz1WYh96UQO+pWgEKzQvZy/lZvB7p8JSAvCLO9E4no8KP0x4n+GS4bUBum987YD2vYBBzLOofSq3cpzNdAg=="/>
+        </item>
+        <item>
             <title>0.28.1</title>
             <description><![CDATA[<ul><li>DTS: <b>.dts</b> files show up in the library and play as 5.1, mixed down to stereo on a two-channel DAC.</li><li>DTS-CD: a FLAC, WAV, APE, WavPack or TTA file with a DTS 5.1 stream hidden inside used to play as loud noise. BitSpring now recognizes it and plays it as 5.1; Signal labels it DTS-CD. Files already in the library are checked once after the update.</li><li>DST-compressed DFF at DSD128 and higher plays, not only DST at DSD64 as on SACDs.</li><li>CUE sheets for DSD images: a DSF or DFF image with a CUE sheet, DST-compressed and multichannel ones included, is split into tracks. They play without gaps, and over DoP they reach the DAC bit for bit.</li><li>A folder's only picture becomes the album's cover when no file is named cover or folder.</li><li>Signal: the big numbers are captioned "To the DAC": they are what the DAC receives, and the file's format is on the line below (not over Bluetooth or AirPlay, where the Mac knows only the stream it hands over).</li><li>32-bit float files are no longer marked "truncated to 24": Signal says what they are rounded to, for example "32-bit float rounded to 32 bits, a difference below −192 dB". MP3, AAC and DTS no longer show "?-bit".</li></ul>]]></description>
             <pubDate>Mon, 07 Dec 2026 21:53:07 +0400</pubDate>
