@@ -157,6 +157,7 @@ enum AppStart {
             if let folder = defaults.string(forKey: "libfolder") { settings["lib.folder"] = .string(folder) }
             if let sort = defaults.string(forKey: "libsort") { settings["lib.albumSort"] = .string(sort) }
             if defaults.object(forKey: "ratings") != nil { settings["ratings"] = .bool(defaults.bool(forKey: "ratings")) }
+            if let layout = defaults.string(forKey: "layout") { settings["macLayout"] = .string(layout) }
             let model = AppModel.demo(scene, settings: settings, version: version)
             if let sheet = defaults.string(forKey: "sheet") { model.sheet = AppSheet(rawValue: sheet) }
             model.sheetScroll = defaults.string(forKey: "scrollTo")

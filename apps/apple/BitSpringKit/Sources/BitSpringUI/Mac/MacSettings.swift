@@ -5,7 +5,7 @@ import SwiftUI
 /// Settings on the Mac (no mock: derived from the popovers'): a sheet of its own on the window,
 /// the heading and a close key, then the groups as plain sections between hairlines, each
 /// switch and choice as Enhancers has them. Playback (the short fades, crossfades between albums
-/// with their length), appearance (the language, star ratings), the network (lyrics from LRCLIB,
+/// with their length), appearance (the language, the window's layout, star ratings), the network (lyrics from LRCLIB,
 /// the phone remote), and about (the version, the website, the licences).
 struct MacSettingsSheet: View {
     @Environment(AppModel.self) private var model
@@ -43,6 +43,7 @@ struct MacSettingsSheet: View {
                         Group {
                             SectionTitle(s.t("settings.appearance"))
                             MacLanguage()
+                            MacLayoutChoice().padding(.top, 14)
                             PopSwitchLine(title: s.t("settings.ratings"), help: s.t("settings.ratingsHelp"), isOn: model.library.ratingsShown) { model.library.ratingsShown = $0 }
                                 .padding(.top, 14)
                         }
@@ -179,6 +180,31 @@ private struct MacLanguage: View {
                 }
             }
             .accessibilityLabel(s.t("settings.language"))
+        }
+    }
+}
+
+/// The window's layout (``MacLayout``): the large cover, or the queue beside (the Tauri app's
+/// glass look), each with what it means under it; the window changes at once.
+private struct MacLayoutChoice: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let now = MacLayout.current(model.settings)
+        VStack(alignment: .leading, spacing: 4) {
+            PopHeading(s.t("settings.layout"))
+                .padding(.bottom, 2)
+            PopOption(title: s.t("settings.layoutCover"), detail: s.t("settings.layoutCoverHelp"), on: now == .cover) { pick(.cover) }
+            PopOption(title: s.t("settings.layoutSide"), detail: s.t("settings.layoutSideHelp"), on: now == .side) { pick(.side) }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func pick(_ layout: MacLayout) {
+        withAnimation(MacMotion.or(Motion.content, reduceMotion)) {
+            model.settings.put(MacLayout.key, layout.rawValue)
         }
     }
 }

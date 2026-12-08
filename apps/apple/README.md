@@ -82,6 +82,7 @@ variant before replacing the shared XCFramework with the other.
 | `-libview <albums\|artists\|tracks\|genres\|folders>`, `-libfolder <path>`, `-search <text>` | With `-demo`: the library's section (with `-libfolder`, the folder open in Folders), and a search typed into it. |
 | `-libsort <artist\|title\|year\|added>` | With `-demo`: the albums' order. |
 | `-ratings YES` | With `-demo`: Settings › Star ratings on (the stars in the lists and on the player). |
+| `-layout <cover\|side>` | Mac, with `-demo`: Settings › Layout (`side`: Queue beside, the queue in a pane at the side). |
 | `-album <title>` | That album's page open in the Library tab, once the library is in (with or without `-demo`). |
 | `-playlist <name>` | That playlist open in the Library's playlists (with or without `-demo`); `-rules YES` with it opens a smart playlist's rule editor. |
 | `-tags <album title>` | The tag editor open for that album, once the library is in (with or without `-demo`). |

@@ -135,29 +135,56 @@ private struct MacLibraryRoot: View {
     }
 }
 
-/// The sections' pills, the search, the section's own keys, and how much it holds.
+/// The sections' pills, the search, the section's own keys, and how much it holds. Short of
+/// room (beside the queue pane of the layout with the queue at the side), the count gives way
+/// first; shorter still, the search and the keys go to a second row under the pills, and the
+/// pills scroll where even they alone do not fit.
 private struct MacLibraryBar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
 
     var body: some View {
-        @Bindable var library = model.library
-        HStack(spacing: 12) {
-            GlassPills(items: LibView.allCases.map { ($0, s.t("lib.\($0.rawValue)")) }, selection: library.view, label: s.t("lib.section")) { view in
-                library.view = view
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                pills
+                tools(count: true)
             }
-            .fixedSize()
-            MacSearchField()
-            SectionKeys()
-            Spacer(minLength: 0)
-            // (Where the bar is short of room, the count gives way.)
-            ViewThatFits(in: .horizontal) {
-                MacLibraryCount()
-                Color.clear.frame(width: 0, height: 0)
+            .frame(height: 35)
+            HStack(spacing: 12) {
+                pills
+                tools(count: false)
+            }
+            .frame(height: 35)
+            VStack(alignment: .leading, spacing: 10) {
+                ViewThatFits(in: .horizontal) {
+                    pills
+                    ScrollView(.horizontal, showsIndicators: false) { pills }
+                }
+                .frame(height: 35)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { tools(count: true) }
+                    HStack(spacing: 12) { tools(count: false) }
+                }
+                .frame(height: 35)
             }
         }
-        .frame(height: 35)
         .glassTogether()
+    }
+
+    private var pills: some View {
+        let library = model.library
+        return GlassPills(items: LibView.allCases.map { ($0, s.t("lib.\($0.rawValue)")) }, selection: library.view, label: s.t("lib.section")) { view in
+            library.view = view
+        }
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private func tools(count: Bool) -> some View {
+        MacSearchField()
+        SectionKeys()
+        Spacer(minLength: 0)
+        if count { MacLibraryCount() }
     }
 }
 
