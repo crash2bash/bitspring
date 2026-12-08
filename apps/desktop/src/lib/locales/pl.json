@@ -622,6 +622,7 @@
   "eq.dismiss": "Ukryj",
   "eq.backup": "Kopia zapasowa wszystkich presetów",
   "eq.restoreBackup": "Przywróć z kopii zapasowej",
+  "eq.restoreAppBackup": "Przywróć kopię zapisaną w aplikacji",
   "eq.playing": "Odtwarzany",
   "eq.bandsCount": { "one": "{n} pasmo", "few": "{n} pasma", "many": "{n} pasm", "other": "{n} pasma" },
   "eq.withCurve": "krzywa",

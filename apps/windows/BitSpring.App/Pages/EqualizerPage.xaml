@@ -634,6 +634,15 @@
                     FontSize="12.5"
                     Foreground="{StaticResource MistBrush}"
                     Style="{StaticResource LinkKeyStyle}" />
+                <!-- Its way back, beside it: the file picker, for the backup wherever it was saved. -->
+                <HyperlinkButton
+                    x:Name="RestoreKey"
+                    Margin="10,0,0,0"
+                    Click="OnImportFile"
+                    Content="{x:Bind local:Ui.T(Store.Strings, 'eq.restoreBackup'), Mode=OneWay}"
+                    FontSize="12.5"
+                    Foreground="{StaticResource MistBrush}"
+                    Style="{StaticResource LinkKeyStyle}" />
 
                 <TextBlock
                     Margin="0,22,0,0"

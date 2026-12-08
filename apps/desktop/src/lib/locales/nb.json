@@ -617,6 +617,7 @@
   "eq.dismiss": "Skjul",
   "eq.backup": "Sikkerhetskopier alle forhåndsinnstillinger",
   "eq.restoreBackup": "Gjenopprett fra sikkerhetskopi",
+  "eq.restoreAppBackup": "Gjenopprett kopien lagret i appen",
   "eq.playing": "Spilles",
   "eq.bandsCount": { "one": "{n} bånd", "other": "{n} bånd" },
   "eq.withCurve": "kurve",

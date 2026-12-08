@@ -617,6 +617,7 @@
   "eq.dismiss": "숨기기",
   "eq.backup": "모든 프리셋 백업",
   "eq.restoreBackup": "백업에서 복원",
+  "eq.restoreAppBackup": "앱에 보관된 사본에서 복원",
   "eq.playing": "재생 중",
   "eq.bandsCount": { "other": "{n}밴드" },
   "eq.withCurve": "곡선",

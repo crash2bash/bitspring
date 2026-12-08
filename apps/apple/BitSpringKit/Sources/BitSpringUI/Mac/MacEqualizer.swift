@@ -941,6 +941,17 @@ private struct EqSideColumn: View {
                 .buttonStyle(.plain)
                 .padding(.top, 8)
                 .padding(.leading, 12)
+                // Its way back, beside it: the file picker, for the backup wherever it was saved.
+                Button { eq.choosingFiles = true } label: {
+                    Hovering { over in
+                        Text(s.t("eq.restoreBackup"))
+                            .font(Web.font(.regular, 12.5))
+                            .foregroundStyle(over ? Web.porcelain : Web.mockMistDim)
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 6)
+                .padding(.leading, 12)
                 Color.clear.frame(height: 18)
                 ColumnHeading(s.t("dev.headphones"))
                     .padding(.bottom, 8)

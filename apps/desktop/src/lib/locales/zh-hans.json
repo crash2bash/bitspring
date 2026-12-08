@@ -617,6 +617,7 @@
   "eq.dismiss": "隐藏",
   "eq.backup": "备份所有预设",
   "eq.restoreBackup": "从备份恢复",
+  "eq.restoreAppBackup": "从应用内保存的副本恢复",
   "eq.playing": "正在播放",
   "eq.bandsCount": { "other": "{n} 个频段" },
   "eq.withCurve": "曲线",

@@ -617,6 +617,7 @@
   "eq.dismiss": "Hide",
   "eq.backup": "Back up all presets",
   "eq.restoreBackup": "Restore from backup",
+  "eq.restoreAppBackup": "Restore the copy kept in the app",
   "eq.playing": "Playing",
   "eq.bandsCount": { "one": "{n} band", "other": "{n} bands" },
   "eq.withCurve": "curve",

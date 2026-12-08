@@ -86,6 +86,12 @@ struct PresetList: View {
                 .foregroundStyle(Palette.mist)
                 .buttonStyle(.plain)
                 .frame(minHeight: 44)
+            // Its way back, beside it: the file picker, for the backup wherever it was saved.
+            Button(s.t("eq.restoreBackup")) { eq.choosingFiles = true }
+                .font(BrandType.label)
+                .foregroundStyle(Palette.mist)
+                .buttonStyle(.plain)
+                .frame(minHeight: 44)
             HelpText(s.t("eq.importHelp"))
         }
     }

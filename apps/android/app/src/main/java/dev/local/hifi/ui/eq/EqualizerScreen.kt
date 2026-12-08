@@ -127,11 +127,13 @@ fun EqualizerScreen(state: EqualizerState, player: PlayerState, landscape: Boole
 private fun PresetsHead(state: EqualizerState, modifier: Modifier) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
-    // Looked up again after a toast: "Back up all presets" may just have written one.
+    // The copy the app kept in its own folder (0.28.x, or a device with no save dialog), which
+    // the picker can't reach: offered by name, apart from "Restore from backup". Looked up again
+    // after a toast.
     val backup by rememberEqBackup(state.said)
     val restore = @Composable { close: () -> Unit ->
         backup?.let { f ->
-            MenuItem(s.t("eq.restoreBackup")) {
+            MenuItem(s.t("eq.restoreAppBackup")) {
                 close()
                 state.importFile({ f }, temporary = false, s)
             }
@@ -171,7 +173,12 @@ private fun PresetsHead(state: EqualizerState, modifier: Modifier) {
                 close()
                 state.exportAs(dev.local.hifi.core.EqFormat.Hifi, all = true, s)
             }
-            // And its way back, beside it (the picker can't reach the folder it was saved to).
+            // Its way back, as on the other platforms: the picker, for the backup wherever it was
+            // saved; then the copy the app kept, if there is one.
+            MenuItem(s.t("eq.restoreBackup")) {
+                close()
+                state.openFile()
+            }
             restore(close)
         }
     }
@@ -256,7 +263,7 @@ private fun EmptyEditor(state: EqualizerState, modifier: Modifier) {
         FlowRow(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             PillButton(s.t("eq.importHeadphones"), primary = true) { state.picking = "" }
             PillButton(s.t("eq.importFile"), primary = false) { state.openFile() }
-            backup?.let { f -> PillButton(s.t("eq.restoreBackup"), primary = false) { state.importFile({ f }, temporary = false, s) } }
+            backup?.let { f -> PillButton(s.t("eq.restoreAppBackup"), primary = false) { state.importFile({ f }, temporary = false, s) } }
             PillButton(s.t("eq.importPaste"), primary = false) { state.pasting = true }
         }
         Fine(s.t("eq.importHelp"), Modifier.padding(top = 12.dp))

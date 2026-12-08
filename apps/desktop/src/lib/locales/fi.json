@@ -617,6 +617,7 @@
   "eq.dismiss": "Piilota",
   "eq.backup": "Varmuuskopioi kaikki esiasetukset",
   "eq.restoreBackup": "Palauta varmuuskopiosta",
+  "eq.restoreAppBackup": "Palauta sovelluksen tallentama kopio",
   "eq.playing": "Soi",
   "eq.bandsCount": { "one": "{n} kaista", "other": "{n} kaistaa" },
   "eq.withCurve": "käyrä",

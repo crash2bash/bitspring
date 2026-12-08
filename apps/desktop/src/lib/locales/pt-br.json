@@ -617,6 +617,7 @@
   "eq.dismiss": "Ocultar",
   "eq.backup": "Fazer backup de todas as predefinições",
   "eq.restoreBackup": "Restaurar do backup",
+  "eq.restoreAppBackup": "Restaurar a cópia guardada no app",
   "eq.playing": "Tocando",
   "eq.bandsCount": { "one": "{n} banda", "many": "{n} bandas", "other": "{n} bandas" },
   "eq.withCurve": "curva",

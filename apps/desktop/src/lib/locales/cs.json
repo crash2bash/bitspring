@@ -622,6 +622,7 @@
   "eq.dismiss": "Skrýt",
   "eq.backup": "Zálohovat všechny předvolby",
   "eq.restoreBackup": "Obnovit ze zálohy",
+  "eq.restoreAppBackup": "Obnovit kopii uloženou v aplikaci",
   "eq.playing": "Hraje",
   "eq.bandsCount": { "one": "{n} pásmo", "few": "{n} pásma", "many": "{n} pásma", "other": "{n} pásem" },
   "eq.withCurve": "křivka",

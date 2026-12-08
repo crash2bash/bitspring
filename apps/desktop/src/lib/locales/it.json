@@ -617,6 +617,7 @@
   "eq.dismiss": "Nascondi",
   "eq.backup": "Backup di tutti i preset",
   "eq.restoreBackup": "Ripristina dal backup",
+  "eq.restoreAppBackup": "Ripristina la copia salvata nell’app",
   "eq.playing": "In riproduzione",
   "eq.bandsCount": { "one": "{n} banda", "many": "{n} bande", "other": "{n} bande" },
   "eq.withCurve": "curva",
