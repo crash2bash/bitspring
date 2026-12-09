@@ -14,6 +14,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use hifi_engine::MediaSource;
+mod srvsvc;
+
 use smb::{Client, ClientConfig, ConnectionConfig, FileAccessMask, FileCreateArgs, FileDirectoryInformation, ReadAt, UncPath};
 
 /// Who we are to a server. An empty user name is a guest.
@@ -60,6 +62,9 @@ pub fn refusal(e: &anyhow::Error) -> Option<Refusal> {
     }
     e.chain().find_map(|c| c.downcast_ref::<smb::Error>()).and_then(|e| match e {
         smb::Error::SspiError(_) => Some(Refusal::Login),
+        // A server that lets a session through before the sign-in is over (Samba, for a guest it
+        // will not take) leaves smb-rs here: for the listener it is a refused sign-in.
+        smb::Error::InvalidState(m) if m.contains("SSPI") => Some(Refusal::Login),
         smb::Error::ReceivedErrorMessage(status, _) | smb::Error::UnexpectedMessageStatus(status) => match *status {
             // LOGON_FAILURE, ACCESS_DENIED, ACCOUNT_RESTRICTED, ACCOUNT_DISABLED, PASSWORD_EXPIRED,
             // WRONG_PASSWORD, NO_SUCH_USER, ACCOUNT_LOCKED_OUT.
@@ -136,11 +141,21 @@ impl Shares {
     pub fn shares(&self, acc: &Account) -> Result<Vec<String>> {
         self.with(acc, |c| {
             c.ipc_connect(&acc.host, user_of(acc), acc.password.clone()).map_err(anyhow::Error::from)?;
-            let list = c.list_shares(&acc.host).map_err(anyhow::Error::from).context("listing the shares")?;
-            let mut names: Vec<String> = list
-                .iter()
-                .filter(|s| s.share_type.kind() == smb_rpc::interface::ShareKind::Disk)
-                .filter_map(|s| s.netname.as_ref().map(|n| n.to_string()))
+            // Classic NDR first: every server speaks it. smb-rs's own call (NDR64 only) stays as
+            // the fallback, Samba refuses it.
+            let mut names: Vec<String> = match srvsvc::list(c, &acc.host) {
+                Ok(list) => list.into_iter().filter(|s| s.is_disk()).map(|s| s.name).collect(),
+                Err(ndr) => c
+                    .list_shares(&acc.host)
+                    .map_err(|e| anyhow!("{ndr:#}; {e}"))
+                    .context("listing the shares")?
+                    .iter()
+                    .filter(|s| s.share_type.kind() == smb_rpc::interface::ShareKind::Disk)
+                    .filter_map(|s| s.netname.as_ref().map(|n| n.to_string()))
+                    .collect(),
+            };
+            names = names
+                .into_iter()
                 .map(|n| n.trim_end_matches('\0').to_string())
                 .filter(|n| !n.is_empty() && !n.ends_with('$'))
                 .collect();
@@ -207,7 +222,9 @@ impl Shares {
 }
 
 fn user_of(acc: &Account) -> &str {
-    if acc.is_guest() { "Guest" } else { &acc.user }
+    // "/GUEST": an empty domain and the guest account. Samba takes no other spelling of a guest
+    // (a bare "Guest" or an empty name ends the sign-in early); Windows and macOS take it too.
+    if acc.is_guest() { "/GUEST" } else { &acc.user }
 }
 
 fn open_file(c: &Client, acc: &Account, share: &str, path: &str) -> Result<OpenFile> {
