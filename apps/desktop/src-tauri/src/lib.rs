@@ -1607,7 +1607,17 @@ fn took_over(state: &AppState) {
     };
     drop(current);
     let device_name = state.now.lock().unwrap().as_ref().map(|n| n.device_name.clone()).unwrap_or_default();
-    state.queue.lock().unwrap().index = Some(e.index);
+    {
+        // Its place in the queue: the entry it was lined up for, or else the one after the one
+        // that played (an edit before it shifts its index), where either is still this track. One
+        // the listener removed or moved after the player took it in plays all the same (it
+        // can't be taken back), but names no place now: the queue goes on from where it stood.
+        let mut q = state.queue.lock().unwrap();
+        let place = Some(e.index).filter(|&i| q.paths.get(i) == Some(&e.path)).or(q.following().filter(|&i| q.paths.get(i) == Some(&e.path)));
+        if place.is_some() {
+            q.index = place;
+        }
+    }
     record_now(state, next, device_name, signal);
 }
 

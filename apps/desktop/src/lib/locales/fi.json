@@ -947,6 +947,7 @@
   "dev.nativeShouldWork": "Natiivi DSD tavallisessa asettelussa. Ei vielä vahvistettu laitteelle {device}.",
   "dev.nativeOffered": "{device} voi vastaanottaa DSD:tä natiivisti, enintään {max}. Ensin lyhyt kuuntelutesti.",
   "dev.nativeOfferedConfirmed": "{device} vastaanottaa DSD:tä natiivisti, bittitarkasti, enintään {max}.",
+  "dev.nativeNeedsBitPerfect": "{device} voi vastaanottaa DSD:tä natiivisti, kun ”{setting}” on päällä.",
   "dev.copyReport": "Kopioi DAC-raportti",
   "dev.reportCopied": "Kopioitu leikepöydälle. Mitään ei lähetetä minnekään.",
   "dev.reportNone": "Ei vielä raporttia: toista ensin jotain tällä DAC:lla.",

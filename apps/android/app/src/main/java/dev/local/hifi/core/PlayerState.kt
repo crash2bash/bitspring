@@ -943,6 +943,9 @@ class PlayerState(
     fun pickExclusive(on: Boolean) {
         if (on == exclusive) return
         exclusive = on
+        // Native DSD goes only over our own driver: a listening check can't go on without it.
+        // (The output switch below restarts what plays: the cancel doesn't too.)
+        if (!on) cancelListeningCheck(restart = false)
         outputChanged()
         checkUsbAccess()
     }
@@ -1076,12 +1079,12 @@ class PlayerState(
     }
 
     /** The check called off: what was chosen before it plays again, then the volume. */
-    fun cancelListeningCheck() {
+    fun cancelListeningCheck(restart: Boolean = true) {
         val check = listening ?: return
         listening = null
         if (!check.started) return
         scope.launch {
-            restartForMode()
+            if (restart) restartForMode()
             endListening(check)
         }
     }

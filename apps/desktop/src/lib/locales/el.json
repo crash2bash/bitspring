@@ -947,6 +947,7 @@
   "dev.nativeShouldWork": "Εγγενές DSD στη συνήθη διάταξη. Δεν έχει επιβεβαιωθεί ακόμη για το {device}.",
   "dev.nativeOffered": "Το {device} μπορεί να λάβει DSD εγγενώς, έως {max}. Πρώτα ένας σύντομος έλεγχος ακρόασης.",
   "dev.nativeOfferedConfirmed": "Το {device} λαμβάνει DSD εγγενώς, bit-perfect, έως {max}.",
+  "dev.nativeNeedsBitPerfect": "Το {device} μπορεί να λάβει DSD εγγενώς όταν είναι ενεργό το «{setting}».",
   "dev.copyReport": "Αντιγραφή αναφοράς DAC",
   "dev.reportCopied": "Αντιγράφηκε στο πρόχειρο. Τίποτα δεν στέλνεται πουθενά.",
   "dev.reportNone": "Δεν υπάρχει ακόμη αναφορά: παίξτε πρώτα κάτι σε αυτόν τον DAC.",

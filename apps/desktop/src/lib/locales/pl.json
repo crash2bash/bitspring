@@ -952,6 +952,7 @@
   "dev.nativeShouldWork": "Natywne DSD w zwykłym układzie. Jeszcze niepotwierdzone dla {device}.",
   "dev.nativeOffered": "{device} może przyjmować DSD natywnie, do {max}. Najpierw krótki test odsłuchowy.",
   "dev.nativeOfferedConfirmed": "{device} przyjmuje DSD natywnie, bit w bit, do {max}.",
+  "dev.nativeNeedsBitPerfect": "{device} może przyjmować DSD natywnie po włączeniu „{setting}”.",
   "dev.copyReport": "Kopiuj raport przetwornika",
   "dev.reportCopied": "Skopiowano do schowka. Nic nie jest nigdzie wysyłane.",
   "dev.reportNone": "Brak raportu: najpierw odtwórz coś na tym przetworniku.",

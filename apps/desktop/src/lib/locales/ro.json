@@ -947,6 +947,7 @@
   "dev.nativeShouldWork": "DSD nativ în aranjamentul obișnuit. Încă neconfirmat pentru {device}.",
   "dev.nativeOffered": "{device} poate primi DSD nativ, până la {max}. Mai întâi vine un scurt test de ascultare.",
   "dev.nativeOfferedConfirmed": "{device} primește DSD nativ, bit cu bit, până la {max}.",
+  "dev.nativeNeedsBitPerfect": "{device} poate primi DSD nativ când „{setting}” este activat.",
   "dev.copyReport": "Copiază raportul DAC",
   "dev.reportCopied": "Copiat în clipboard. Nimic nu este trimis nicăieri.",
   "dev.reportNone": "Încă nu există raport: redă mai întâi ceva pe acest DAC.",
