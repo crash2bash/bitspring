@@ -1,22 +1,22 @@
 {
-  "version": "0.28.1",
-  "notes": "- DTS: .dts files show up in the library and play as 5.1, mixed down to stereo on a two-channel DAC.\n- DTS-CD: a FLAC, WAV, APE, WavPack or TTA file with a DTS 5.1 stream hidden inside used to play as loud noise. BitSpring now recognizes it and plays it as 5.1; Signal labels it DTS-CD. Files already in the library are checked once after the update.\n- DST-compressed DFF at DSD128 and higher plays, not only DST at DSD64 as on SACDs.\n- CUE sheets for DSD images: a DSF or DFF image with a CUE sheet, DST-compressed and multichannel ones included, is split into tracks that play without gaps, bit for bit over DoP.\n- Signal: in exclusive mode the big numbers are captioned \"To the DAC\": they are what the DAC receives, and the file's format is on the line below. 32-bit float files are no longer marked \"truncated to 24\": Signal says what they are rounded to. MP3, AAC and DTS no longer show \"?-bit\".",
-  "pub_date": "2026-12-07T17:53:07Z",
+  "version": "0.29.0",
+  "notes": "## What's new\n- Restore from backup in the equalizer, beside Back up all presets: pick a backup you saved earlier, wherever it is, and its presets come back. They are added beside yours; nothing is overwritten.\n- Smooth pause and seek now starts off: pause, seek and stop cut the sound at once. Turn it on in Settings if you prefer the short fade. If you had turned it on yourself, it stays on.\n",
+  "pub_date": "2026-12-09T08:35:40Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEJPSzJ2VzQ3ZG1tSDN4TTgrQnRTUzNySE4rUGtyMXlHZ0pwcE5nNjMxMCt6d2N4OVdIT0g0aHZyd1piVDRwRzR6ZnYya1RjeXZKK0FXUEZXbERzVkFnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjY1MDkyCWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4yOC4xCjQ2WFRRRzZHZG02c2lVRnR0QWRFTW9WYjYxbDJjTUM3RmtmOUxITzBBYnYvN1FCK3NQTU5mdmVHZ0lMd2dKejRLWWdNR3BLcFRFVnI5Wmh5dm0wekNRPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/v0.28.1/BitSpring-windows-setup.exe",
-      "changed_in": "0.28.1"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dFBhNkw0QnQyODFIY28wNTdoNVJreDAyU2Iyd3lNUW5icGRrbXZLNGV0RkY2K1dkalY2MVQ1UUxyMUpzS29UQnAxM2QyR2paa2lhaFcvbjd2WDBvL1FFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODA1MzM2CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4yOS4wCmd2YXZvd25tYldyQ3lVS0VVNmM5bEcxK3BnNVRNS1ZUWkVqQmtkL0Rkc0tYM0E2QVZKQ2FFa0F2WitlR3FCYUthcVovdVpOTjlpaElXNmpwVUNrVkRRPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.29.0/BitSpring-windows-setup.exe",
+      "changed_in": "0.29.0"
     },
     "windows-native-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEJPSzJ2VzQ3ZG1tSDN4TTgrQnRTUzNySE4rUGtyMXlHZ0pwcE5nNjMxMCt6d2N4OVdIT0g0aHZyd1piVDRwRzR6ZnYya1RjeXZKK0FXUEZXbERzVkFnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjY1MDkyCWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4yOC4xCjQ2WFRRRzZHZG02c2lVRnR0QWRFTW9WYjYxbDJjTUM3RmtmOUxITzBBYnYvN1FCK3NQTU5mdmVHZ0lMd2dKejRLWWdNR3BLcFRFVnI5Wmh5dm0wekNRPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/v0.28.1/BitSpring-windows-setup.exe",
-      "changed_in": "0.28.1"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dFBhNkw0QnQyODFIY28wNTdoNVJreDAyU2Iyd3lNUW5icGRrbXZLNGV0RkY2K1dkalY2MVQ1UUxyMUpzS29UQnAxM2QyR2paa2lhaFcvbjd2WDBvL1FFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODA1MzM2CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4yOS4wCmd2YXZvd25tYldyQ3lVS0VVNmM5bEcxK3BnNVRNS1ZUWkVqQmtkL0Rkc0tYM0E2QVZKQ2FFa0F2WitlR3FCYUthcVovdVpOTjlpaElXNmpwVUNrVkRRPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.29.0/BitSpring-windows-setup.exe",
+      "changed_in": "0.29.0"
     },
     "windows": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEJPSzJ2VzQ3ZG1tSDN4TTgrQnRTUzNySE4rUGtyMXlHZ0pwcE5nNjMxMCt6d2N4OVdIT0g0aHZyd1piVDRwRzR6ZnYya1RjeXZKK0FXUEZXbERzVkFnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjY1MDkyCWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4yOC4xCjQ2WFRRRzZHZG02c2lVRnR0QWRFTW9WYjYxbDJjTUM3RmtmOUxITzBBYnYvN1FCK3NQTU5mdmVHZ0lMd2dKejRLWWdNR3BLcFRFVnI5Wmh5dm0wekNRPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/v0.28.1/BitSpring-windows-setup.exe",
-      "changed_in": "0.28.1"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dFBhNkw0QnQyODFIY28wNTdoNVJreDAyU2Iyd3lNUW5icGRrbXZLNGV0RkY2K1dkalY2MVQ1UUxyMUpzS29UQnAxM2QyR2paa2lhaFcvbjd2WDBvL1FFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODA1MzM2CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4yOS4wCmd2YXZvd25tYldyQ3lVS0VVNmM5bEcxK3BnNVRNS1ZUWkVqQmtkL0Rkc0tYM0E2QVZKQ2FFa0F2WitlR3FCYUthcVovdVpOTjlpaElXNmpwVUNrVkRRPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.29.0/BitSpring-windows-setup.exe",
+      "changed_in": "0.29.0"
     }
   }
 }
