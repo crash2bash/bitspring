@@ -675,7 +675,8 @@ pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Tra
     let kind = kind_of(&n, uri);
     if kind.as_deref().is_some_and(|e| NEEDS_FILE.contains(&e)) {
         let path = local_copy(&n, uri)?;
-        return hifi_engine::open_file_at(&path, mode, start_secs);
+        let (meta, cover) = copy_extras(&n, uri);
+        return open_copy(&path, mode, start_secs, meta, cover);
     }
     let mut kind = kind;
     let (source, meta, cover, reopen): (Box<dyn MediaSource>, TrackMeta, Option<CoverFallback>, Reopen) = if hifi_shares::is_smb_uri(uri) {
@@ -708,10 +709,35 @@ pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Tra
             // rip's DTS, an edit list).
             drop(src);
             let path = local_copy(&n, uri)?;
-            return hifi_engine::open_range_at(&path, None, start_secs, meta);
+            return open_copy(&path, mode, start_secs, meta, cover);
         }
     };
     hifi_engine::open_seekable_at(source, kind.as_deref(), start_secs, meta, cover, Some(reopen))
+}
+
+/// The tags and the cover of a track played from a copy: a media server's tags, and the
+/// picture next to it on its share or the one its server names.
+fn copy_extras(n: &Network, uri: &str) -> (TrackMeta, Option<CoverFallback>) {
+    if hifi_shares::is_smb_uri(uri) {
+        let Ok(u) = SmbUri::parse(uri) else { return Default::default() };
+        let Ok(acc) = n.account(&u.host) else { return Default::default() };
+        let (shares, dir) = (n.shares.clone(), u.path.rsplit_once('/').map_or(String::new(), |(d, _)| d.to_string()));
+        (TrackMeta::default(), Some(Box::new(move || smb_folder_cover(&shares, &acc, &u.share, &dir))))
+    } else {
+        let item = n.metas.lock().unwrap().by_url.get(uri).cloned();
+        let meta = item.as_ref().map(meta_of).unwrap_or_default();
+        let cover = item.and_then(|i| i.art).map(|a| Box::new(move || http_picture(&a)) as CoverFallback);
+        (meta, cover)
+    }
+}
+
+/// Play the cached copy of a network file. The copy is away from its folder, so a file with no
+/// picture inside takes `cover`'s, as one played from where it is would take its folder's.
+fn open_copy(path: &Path, mode: DsdMode, start_secs: f64, mut meta: TrackMeta, cover: Option<CoverFallback>) -> anyhow::Result<Arc<Track>> {
+    if meta.cover.is_none() && hifi_engine::library::read_cover(path).is_none() {
+        meta.cover = cover.and_then(|f| f());
+    }
+    hifi_engine::open_file_with(path, mode, start_secs, meta)
 }
 
 fn host_of(url: &str) -> String {
@@ -745,17 +771,26 @@ fn smb_folder_cover(shares: &Arc<Shares>, acc: &Account, share: &str, dir: &str)
 }
 
 fn http_picture(url: &str) -> Option<(String, Vec<u8>)> {
-    let mut src = HttpSource::open(url).ok()?;
+    picture_of(HttpSource::open(url).ok()?, url).ok().flatten()
+}
+
+/// The picture `src` serves (None: none to show, too big or empty; an error: it didn't all
+/// arrive).
+fn picture_of(mut src: HttpSource, url: &str) -> std::io::Result<Option<(String, Vec<u8>)>> {
     if src.byte_len().is_some_and(|l| l > ART_LIMIT) {
-        return None;
+        return Ok(None);
     }
     let mut bytes = Vec::new();
-    (&mut src).take(ART_LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    (&mut src).take(ART_LIMIT + 1).read_to_end(&mut bytes)?;
     if bytes.is_empty() || bytes.len() as u64 > ART_LIMIT {
-        return None;
+        return Ok(None);
+    }
+    // A server that hung up early (and can't be asked for the rest): half a picture isn't one.
+    if src.byte_len().is_some_and(|l| l != bytes.len() as u64) {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
     }
     let mime = src.mime().filter(|m| m.starts_with("image/")).map(str::to_string).unwrap_or_else(|| picture_mime(url, &bytes));
-    Some((mime, bytes))
+    Ok(Some((mime, bytes)))
 }
 
 fn fetch_picture(n: &Network, url: &str) -> Res<Option<(String, Vec<u8>)>> {
@@ -767,8 +802,9 @@ fn fetch_picture(n: &Network, url: &str) -> Res<Option<(String, Vec<u8>)>> {
             Err(e) => Err(smb_error(&u.host, &e)),
         }
     } else {
-        HttpSource::open(url).map_err(|e| UserError::NetworkUnreachable { server: host_of(url), detail: format!("{e:#}") })?;
-        Ok(http_picture(url))
+        let unreachable = |detail: String| UserError::NetworkUnreachable { server: host_of(url), detail };
+        let src = HttpSource::open(url).map_err(|e| unreachable(format!("{e:#}")))?;
+        picture_of(src, url).map_err(|e| unreachable(e.to_string()))
     }
 }
 
@@ -1129,5 +1165,30 @@ mod tests {
         left.sort();
         assert_eq!(left, ["a", "d"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn half_a_picture_isnt_one() {
+        use std::net::TcpListener;
+        let serve = |head: &'static str, body: Vec<u8>| {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                let (mut c, _) = l.accept().unwrap();
+                let mut r = std::io::BufReader::new(c.try_clone().unwrap());
+                let mut line = String::new();
+                while std::io::BufRead::read_line(&mut r, &mut line).unwrap_or(0) > 2 {
+                    line.clear();
+                }
+                c.write_all(head.as_bytes()).unwrap();
+                c.write_all(&body).unwrap();
+            });
+            format!("http://127.0.0.1:{port}/art.jpg")
+        };
+        let jpeg = |n: usize| [&[0xffu8, 0xd8][..], &vec![7u8; n - 2]].concat();
+        let url = serve("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: 5000\r\n\r\n", jpeg(1234));
+        assert!(picture_of(HttpSource::open(&url).unwrap(), &url).is_err(), "cut at 1234 of 5000");
+        let url = serve("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: 5000\r\n\r\n", jpeg(5000));
+        let (mime, bytes) = picture_of(HttpSource::open(&url).unwrap(), &url).unwrap().unwrap();
+        assert_eq!((mime.as_str(), bytes.len()), ("image/jpeg", 5000));
     }
 }

@@ -98,9 +98,11 @@ impl HttpSource {
         }
         let mut url = self.url.clone();
         // A server may refuse any range for some files (MiniDLNA its album art, with 406): from
-        // the start, such a file is asked for again whole, and can't seek.
+        // the start, such a file is asked for again whole, and can't seek. (Not one already
+        // read in parts: there a refusal is the error it is.)
         let mut ranged = true;
-        for _ in 0..=MAX_REDIRECTS + 1 {
+        let mut redirects = 0;
+        loop {
             let u = Url::parse(&url)?;
             if u.path.bytes().chain(u.host.bytes()).any(|b| b.is_ascii_control() || b == b' ') {
                 bail!("bad URL from a network device: {url:?}");
@@ -127,10 +129,14 @@ impl HttpSource {
                 if !super::dlna::allowed(&next, &u) {
                     bail!("refused a redirect off the local network: {next}");
                 }
+                redirects += 1;
+                if redirects > MAX_REDIRECTS {
+                    bail!("too many redirects");
+                }
                 url = next;
                 continue;
             }
-            if ranged && from == 0 && matches!(status, 400 | 406 | 416) {
+            if ranged && from == 0 && !self.ranges && matches!(status, 400 | 406 | 416) {
                 ranged = false;
                 continue;
             }
@@ -161,7 +167,6 @@ impl HttpSource {
             }
             return Ok(());
         }
-        bail!("too many redirects")
     }
 
     fn discard(&mut self, mut n: u64) -> io::Result<()> {
@@ -290,6 +295,21 @@ mod tests {
         format!("http://127.0.0.1:{port}/a.flac")
     }
 
+    /// A server that answers each connection with the next of `answers`, whatever it asked.
+    fn script(answers: Vec<&'static str>) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for (conn, answer) in l.incoming().zip(answers) {
+                let Ok(mut c) = conn else { break };
+                let mut r = BufReader::new(c.try_clone().unwrap());
+                let _ = read_head(&mut r);
+                let _ = c.write_all(answer.as_bytes());
+            }
+        });
+        format!("http://127.0.0.1:{port}/a.flac")
+    }
+
     fn data() -> Arc<Vec<u8>> {
         Arc::new((0..2_000_000u32).map(|i| (i * 7 % 251) as u8).collect())
     }
@@ -353,5 +373,33 @@ mod tests {
         let mut all = Vec::new();
         s.read_to_end(&mut all).unwrap();
         assert!(all == *d);
+    }
+
+    #[test]
+    fn a_refusal_on_a_file_read_in_parts_is_an_error_not_a_whole_file() {
+        let part = "HTTP/1.1 206 Partial Content\r\nContent-Length: 10\r\nContent-Range: bytes 0-9/10\r\n\r\n0123456789";
+        let refused = "HTTP/1.1 406 Not Acceptable\r\nContent-Length: 0\r\n\r\n";
+        let whole = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789";
+        let mut s = HttpSource::open(&script(vec![part, refused, whole])).unwrap();
+        assert!(s.is_seekable());
+        let mut b = [0u8; 5];
+        s.read_exact(&mut b).unwrap();
+        assert!(s.seek(SeekFrom::Start(0)).is_err(), "back to the start: asked for again, refused");
+        assert!(s.is_seekable(), "still a file that seeks");
+    }
+
+    #[test]
+    fn three_redirects_are_followed_and_a_fourth_isnt() {
+        let moved = "HTTP/1.1 302 Found\r\nLocation: /b.flac\r\nContent-Length: 0\r\n\r\n";
+        let ok = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc";
+        let mut s = HttpSource::open(&script(vec![moved, moved, moved, ok])).unwrap();
+        let mut all = Vec::new();
+        s.read_to_end(&mut all).unwrap();
+        assert_eq!(all, b"abc");
+        let e = HttpSource::open(&script(vec![moved, moved, moved, moved, ok])).err().unwrap();
+        assert!(format!("{e:#}").contains("too many redirects"), "{e:#}");
+        // A refusal of the range doesn't count as one.
+        let refused = "HTTP/1.1 406 Not Acceptable\r\nContent-Length: 0\r\n\r\n";
+        assert!(HttpSource::open(&script(vec![moved, moved, moved, refused, ok])).is_ok());
     }
 }

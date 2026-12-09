@@ -104,3 +104,17 @@ pub fn open_file_at(path: &Path, dsd: dsd::DsdMode, start_secs: f64) -> anyhow::
         decode::open_track_at(path, start_secs)
     }
 }
+
+/// [`open_file_at`] for a whole file whose tags come (partly) from elsewhere, as a media
+/// server's do: those set in `meta`, the cover included, win over the file's own.
+pub fn open_file_with(path: &Path, dsd: dsd::DsdMode, start_secs: f64, meta: TrackMeta) -> anyhow::Result<Arc<Track>> {
+    if dsd::is_dsd_path(path) {
+        dsd::open_range_at(path, dsd, None, start_secs, meta)
+    } else if lossless::is_lossless_extra(path) {
+        lossless::open_range_at(path, None, start_secs, meta)
+    } else if dts::is_dts_path(path) {
+        dts::open_range_at(path, None, start_secs, meta)
+    } else {
+        decode::open_range_at(path, None, start_secs, meta)
+    }
+}
