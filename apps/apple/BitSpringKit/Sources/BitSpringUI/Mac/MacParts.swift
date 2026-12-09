@@ -579,8 +579,11 @@ struct ColumnHeading: View {
     }
 }
 
-/// The way back from a page (mac-album.html `.crumbs`): a chevron and where it goes back to,
-/// 13.5 in mist; ⌘[ and Escape take it too.
+/// The way back from a page: a key of glass (``GlassKey``: the glass of the header's tabs and
+/// keys), 38 tall, with a chevron and where it goes back to in 15 medium, porcelain. It stands
+/// in for the design's crumb (mac-album.html `.crumbs`: 13.5 in mist, straight on the backdrop),
+/// which was small to see and to hit. A long name (an artist's page) ends in "…"; ⌘[ and Escape
+/// take it too.
 struct BackCrumb: View {
     let title: String
     let back: () -> Void
@@ -589,20 +592,17 @@ struct BackCrumb: View {
     private static let chevron: [WebIcon.Layer] = [WebIcon.Layer(d: "M10 3L5 8l5 5", stroke: 1.5, cap: .round, join: .round)]
 
     var body: some View {
-        Button(action: back) {
-            Hovering { over in
-                HStack(spacing: 8) {
-                    SVGIcon(layers: Self.chevron, box: CGSize(width: 16, height: 16), width: 13)
-                    Text(title)
-                        .font(Web.font(.regular, 13.5))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(over ? Web.porcelain : Web.mist)
-                .frame(height: 17)
-                .contentShape(Rectangle())
+        GlassKey(height: 38, padding: 13, action: back) {
+            HStack(spacing: 6) {
+                SVGIcon(layers: Self.chevron, box: CGSize(width: 16, height: 16), width: 15)
+                Text(title)
+                    .font(Web.font(.medium, 15))
+                    .frame(maxWidth: 260, alignment: .leading)
             }
+            .foregroundStyle(Web.porcelain)
+            // (The chevron's box has room round it: the words get as much at their end.)
+            .padding(.trailing, 3)
         }
-        .buttonStyle(.plain)
         .keyboardShortcut("[", modifiers: .command)
         .help(s.t("lib.back"))
         .accessibilityLabel(s.t("lib.back"))
