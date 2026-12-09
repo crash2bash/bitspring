@@ -149,7 +149,7 @@ impl Remote for UpnpRemote {
 // SOAP
 // ---------------------------------------------------------------------------------------------
 
-fn soap(control: &str, service: &str, action: &str, args: &[(&str, &str)], timeout: Duration) -> Result<String> {
+pub(crate) fn soap(control: &str, service: &str, action: &str, args: &[(&str, &str)], timeout: Duration) -> Result<String> {
     let mut inner = String::new();
     for (k, v) in args {
         inner += &format!("<{k}>{}</{k}>", escape(v));
@@ -175,13 +175,13 @@ fn soap(control: &str, service: &str, action: &str, args: &[(&str, &str)], timeo
 }
 
 /// Text of the first element named `name` (any namespace).
-fn value(xml: &str, name: &str) -> Option<String> {
+pub(crate) fn value(xml: &str, name: &str) -> Option<String> {
     let doc = roxmltree::Document::parse(xml).ok()?;
     doc.descendants().find(|n| n.tag_name().name() == name).map(|n| n.text().unwrap_or("").to_string())
 }
 
 /// "H:MM:SS" or "H:MM:SS.fff" (or "NOT_IMPLEMENTED").
-fn parse_time(t: &str) -> Option<f64> {
+pub(crate) fn parse_time(t: &str) -> Option<f64> {
     let mut secs = 0.0;
     let parts: Vec<&str> = t.trim().split(':').collect();
     if parts.len() != 3 {
@@ -238,10 +238,16 @@ const SSDP: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(239, 255, 255,
 
 /// Send M-SEARCH for media renderers and collect the description URLs that answer.
 fn search(wait: Duration) -> Result<HashSet<String>> {
+    search_for(&["urn:schemas-upnp-org:device:MediaRenderer:1", "urn:schemas-upnp-org:service:AVTransport:1"], wait)
+}
+
+/// Send M-SEARCH for each search target in `targets` and collect the description URLs that
+/// answer.
+pub(crate) fn search_for(targets: &[&str], wait: Duration) -> Result<HashSet<String>> {
     let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
     sock.set_read_timeout(Some(Duration::from_millis(200)))?;
     let _ = sock.set_multicast_ttl_v4(2);
-    for st in ["urn:schemas-upnp-org:device:MediaRenderer:1", "urn:schemas-upnp-org:service:AVTransport:1"] {
+    for st in targets {
         let msg = format!("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {st}\r\nUSER-AGENT: BitSpring UPnP/1.0\r\n\r\n");
         // Twice: UDP gets lost.
         for _ in 0..2 {

@@ -125,9 +125,10 @@ pub fn after_scan(app: &AppHandle, lib: &Library) {
     }
 }
 
-/// A local file, not a streaming service's track (those are that service's to mark).
+/// A local file, not a streaming service's track (those are that service's to mark) nor one
+/// on the network (browsed, not in the library).
 fn markable(path: &str) -> bool {
-    !path.is_empty() && !crate::stream::is_uri(path)
+    !path.is_empty() && !crate::is_remote_uri(path)
 }
 
 /// From the phone remote or the API: a library track's heart (None: the other of what it

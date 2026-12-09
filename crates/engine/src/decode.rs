@@ -1578,18 +1578,45 @@ pub fn open_stream(source: Box<dyn MediaSource>, hint: Hint, expected_secs: Opti
     open_stream_trimmed(source, hint, expected_secs, meta, Local::No)
 }
 
-/// How a source is read: a stream once and whole; a local file in a window, from any point.
+/// [`open_stream`] for a source that can be read again from any point (a file on a share or a
+/// media server): decoded from `start_secs` on and held in a window, as a local file is. A
+/// seek outside the window opens the source again at the new place.
+/// `cover`: where to get a picture if neither `meta` nor the file has one (asked only then:
+/// a folder's cover.jpg on a share, a media server's album art).
+pub fn open_seekable_at(source: Box<dyn MediaSource>, hint: Hint, start_secs: f64, meta: TrackMeta, cover: Option<CoverFallback>) -> Result<Arc<Track>> {
+    open_stream_trimmed(source, hint, None, meta, Local::File { path: None, edit: None, start_secs, range: None, cover: cover.map(CoverSlot::new) })
+}
+
+/// Fetches a cover picture (MIME type, bytes) for a track that has none.
+pub type CoverFallback = Box<dyn FnOnce() -> Option<(String, Vec<u8>)> + Send>;
+
+/// A [`CoverFallback`] carried in [`Local`] (which is Clone): taken out once.
+#[derive(Clone)]
+struct CoverSlot(Arc<std::sync::Mutex<Option<CoverFallback>>>);
+
+impl CoverSlot {
+    fn new(f: CoverFallback) -> Self {
+        Self(Arc::new(std::sync::Mutex::new(Some(f))))
+    }
+    fn fetch(&self) -> Option<(String, Vec<u8>)> {
+        let f = self.0.lock().unwrap().take()?;
+        f()
+    }
+}
+
+/// How a source is read: a stream once and whole; a file in a window, from any point.
 #[derive(Clone)]
 enum Local {
     No,
-    /// `path`: the file, for a cover.jpg-style picture next to it when it has none inside.
-    File { path: std::path::PathBuf, edit: Option<Mp4Edit>, start_secs: f64, range: Option<Range> },
+    /// `path`: a local file, for a cover.jpg-style picture next to it when it has none inside
+    /// (None: a file elsewhere, read through its source alone).
+    File { path: Option<std::path::PathBuf>, edit: Option<Mp4Edit>, start_secs: f64, range: Option<Range>, cover: Option<CoverSlot> },
 }
 
 fn open_stream_trimmed(source: Box<dyn MediaSource>, hint: Hint, expected_secs: Option<f64>, meta: TrackMeta, local: Local) -> Result<Arc<Track>> {
-    let (edit, range, path) = match &local {
-        Local::File { edit, range, path, .. } => (*edit, *range, Some(path.clone())),
-        Local::No => (None, None, None),
+    let (edit, range, path, cover_slot) = match &local {
+        Local::File { edit, range, path, cover, .. } => (*edit, *range, path.clone(), cover.clone()),
+        Local::No => (None, None, None, None),
     };
     let Opened { mut format, mut decoder, track_id, mut track, mut trim, ts_delay, mut pre_roll } = open(source, &hint, None, edit, range)?;
     let cd = path.as_deref().and_then(|p| dts_cd(p, &mut track));
@@ -1619,7 +1646,7 @@ fn open_stream_trimmed(source: Box<dyn MediaSource>, hint: Hint, expected_secs: 
         year: meta.year.or(own.year),
         track_number: meta.track_number.or(own.track_number),
         disc_number: meta.disc_number.or(own.disc_number),
-        cover: meta.cover.or(own.cover).or_else(|| path.as_deref().and_then(folder_cover)),
+        cover: meta.cover.or(own.cover).or_else(|| path.as_deref().and_then(folder_cover)).or_else(|| cover_slot.and_then(|c| c.fetch())),
         gain: match (meta.gain.is_empty(), range.is_some()) {
             (false, _) => meta.gain,
             (true, true) => own.gain.of_image(),
@@ -1673,7 +1700,7 @@ pub fn open_track_at(path: &Path, start_secs: f64) -> Result<Arc<Track>> {
 /// win over the file's own.
 pub fn open_range_at(path: &Path, range: Option<Range>, start_secs: f64, meta: TrackMeta) -> Result<Arc<Track>> {
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
-    open_stream_trimmed(Box::new(file), hint_for(path), None, meta, Local::File { path: path.to_path_buf(), edit: file_edit(path), start_secs, range })
+    open_stream_trimmed(Box::new(file), hint_for(path), None, meta, Local::File { path: Some(path.to_path_buf()), edit: file_edit(path), start_secs, range, cover: None })
 }
 
 /// The edit list of a local MP4/M4A file (looked for only in those).
@@ -1943,6 +1970,35 @@ pub(crate) mod tests {
         assert!(!t.can_seek_to(at - 10_000));
         assert!(t.can_seek_to(at + 1_000));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_seekable_source_opens_in_the_middle_and_takes_a_fallback_cover() {
+        let path = std::env::temp_dir().join(format!("hifi-seekable-{}.wav", std::process::id()));
+        ramp_wav(&path, 44_100, 44_100 * 3);
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let mut hint = Hint::new();
+        hint.with_extension("wav");
+        let asked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let a = asked.clone();
+        let cover: CoverFallback = Box::new(move || {
+            a.store(true, Ordering::Relaxed);
+            Some(("image/png".into(), vec![1, 2, 3]))
+        });
+        let meta = TrackMeta { title: Some("From the server".into()), ..Default::default() };
+        let t = open_seekable_at(Box::new(std::io::Cursor::new(bytes)), hint, 1.5, meta, Some(cover)).unwrap();
+        assert!(t.wait_for(usize::MAX, Duration::from_secs(10)));
+        let at = 66_150;
+        assert_eq!(t.held_from(), at);
+        assert_eq!(t.frames(), 44_100 * 3);
+        for f in [at, at + 12_345, t.frames() - 1] {
+            assert_eq!(t.sample(f, 0), value(f), "frame {f}");
+        }
+        assert!(!t.loads_whole());
+        assert_eq!(t.meta.title.as_deref(), Some("From the server"));
+        assert_eq!(t.meta.cover.as_ref().map(|c| c.1.clone()), Some(vec![1, 2, 3]));
+        assert!(asked.load(Ordering::Relaxed));
     }
 
     #[test]

@@ -1,0 +1,314 @@
+//! A file on a media server, read over plain HTTP as the decoder asks for it: from the start,
+//! and from anywhere else with a Range request when the server takes them (every DLNA server
+//! does). A connection that drops mid-track is picked up again where it left off.
+
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
+use std::net::TcpStream;
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail};
+use symphonia::core::io::MediaSource;
+
+use super::http::{Url, read_head, read_line};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// A server that sends nothing for this long has gone (a NAS spinning its disks up takes a
+/// few seconds, not this).
+const READ_TIMEOUT: Duration = Duration::from_secs(20);
+/// Skipping ahead by less than this reads through instead of asking again.
+const SKIP_READ: u64 = 256 << 10;
+/// Attempts to carry on after a dropped connection, per read.
+const RETRIES: usize = 3;
+const MAX_REDIRECTS: usize = 3;
+
+/// The body of one GET, plain or chunked.
+struct Body {
+    r: BufReader<TcpStream>,
+    /// Chunked transfer: bytes left in the current chunk (None: between chunks / not started).
+    chunked: Option<Option<u64>>,
+    done: bool,
+}
+
+impl Body {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.done || buf.is_empty() {
+            return Ok(0);
+        }
+        let Some(state) = &mut self.chunked else {
+            let n = self.r.read(buf)?;
+            self.done = n == 0;
+            return Ok(n);
+        };
+        if state.is_none_or(|left| left == 0) {
+            let mut line = String::new();
+            if state.is_some() {
+                // The CRLF after the chunk just finished.
+                read_line(&mut self.r, &mut line).map_err(io::Error::other)?;
+            }
+            read_line(&mut self.r, &mut line).map_err(io::Error::other)?;
+            let size = u64::from_str_radix(line.trim().split(';').next().unwrap_or(""), 16).map_err(|_| io::Error::other("bad chunk size"))?;
+            if size == 0 {
+                self.done = true;
+                return Ok(0);
+            }
+            *state = Some(size);
+        }
+        let left = state.unwrap();
+        let want = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+        let n = self.r.read(&mut buf[..want])?;
+        if n == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        *state = Some(left - n as u64);
+        Ok(n)
+    }
+}
+
+/// A file on a server, as the decoder reads it.
+pub struct HttpSource {
+    url: String,
+    body: Option<Body>,
+    pos: u64,
+    len: Option<u64>,
+    ranges: bool,
+    mime: Option<String>,
+}
+
+impl HttpSource {
+    /// Connect and read the answer's headers (the body follows as the decoder reads).
+    pub fn open(url: &str) -> Result<Self> {
+        let mut s = Self { url: url.to_string(), body: None, pos: 0, len: None, ranges: false, mime: None };
+        s.connect(0).with_context(|| format!("can't open {url}"))?;
+        Ok(s)
+    }
+
+    /// The type the server says the file is.
+    pub fn mime(&self) -> Option<&str> {
+        self.mime.as_deref()
+    }
+
+    /// (Re)connect, reading from `from` on.
+    fn connect(&mut self, from: u64) -> Result<()> {
+        self.body = None;
+        let mut url = self.url.clone();
+        for _ in 0..=MAX_REDIRECTS {
+            let u = Url::parse(&url)?;
+            if u.path.bytes().chain(u.host.bytes()).any(|b| b.is_ascii_control() || b == b' ') {
+                bail!("bad URL from a network device: {url:?}");
+            }
+            let conn = TcpStream::connect_timeout(&u.addr()?, CONNECT_TIMEOUT).with_context(|| format!("can't reach {}", u.host))?;
+            conn.set_read_timeout(Some(READ_TIMEOUT))?;
+            conn.set_write_timeout(Some(READ_TIMEOUT))?;
+            let _ = conn.set_nodelay(true);
+            let host = if u.host.contains(':') { format!("[{}]", u.host) } else { u.host.clone() };
+            // Range even from 0: the answer (206 or not) says whether the server can seek.
+            let req = format!(
+                "GET {} HTTP/1.1\r\nHost: {host}:{}\r\nUser-Agent: BitSpring DLNA/1.0\r\nAccept: */*\r\nRange: bytes={from}-\r\nConnection: close\r\ngetcontentFeatures.dlna.org: 1\r\n\r\n",
+                u.path, u.port
+            );
+            (&conn).write_all(req.as_bytes())?;
+            let mut r = BufReader::new(conn);
+            let (_, status, headers) = read_head(&mut r)?;
+            let status: u16 = status.parse().context("bad HTTP status")?;
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                let to = headers.get("location").ok_or_else(|| anyhow!("redirect without a location"))?;
+                url = u.join(to);
+                continue;
+            }
+            let length = headers.get("content-length").and_then(|n| n.parse::<u64>().ok());
+            match status {
+                206 => {
+                    // "bytes 100-199/1234" (or ".../*").
+                    let total = headers.get("content-range").and_then(|c| c.rsplit('/').next()).and_then(|t| t.trim().parse::<u64>().ok());
+                    self.ranges = true;
+                    self.len = total.or(self.len).or(length.map(|l| l + from));
+                    self.pos = from;
+                }
+                200 => {
+                    self.ranges = headers.get("accept-ranges").is_some_and(|a| a.eq_ignore_ascii_case("bytes"));
+                    self.len = length.or(self.len);
+                    self.pos = 0;
+                }
+                416 if from > 0 && self.len.is_some_and(|l| from >= l) => {
+                    // Asked past the end: nothing left to read.
+                    self.pos = from;
+                    self.body = None;
+                    return Ok(());
+                }
+                s => bail!("the server answered HTTP {s}"),
+            }
+            if self.mime.is_none() {
+                self.mime = headers.get("content-type").map(|m| m.split(';').next().unwrap_or("").trim().to_ascii_lowercase());
+            }
+            let chunked = headers.get("transfer-encoding").is_some_and(|t| t.eq_ignore_ascii_case("chunked"));
+            self.body = Some(Body { r, chunked: chunked.then_some(None), done: false });
+            // A server that ignored the range: read up to where we wanted to be.
+            if self.pos < from {
+                self.discard(from - self.pos)?;
+            }
+            return Ok(());
+        }
+        bail!("too many redirects")
+    }
+
+    fn discard(&mut self, mut n: u64) -> io::Result<()> {
+        let mut buf = [0u8; 16 << 10];
+        while n > 0 {
+            let want = buf.len().min(usize::try_from(n).unwrap_or(usize::MAX));
+            let got = self.read_once(&mut buf[..want])?;
+            if got == 0 {
+                break;
+            }
+            n -= got as u64;
+        }
+        Ok(())
+    }
+
+    fn read_once(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let Some(body) = self.body.as_mut() else { return Ok(0) };
+        let n = body.read(buf)?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Read for HttpSource {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let mut tries = 0;
+        loop {
+            match self.read_once(buf) {
+                // The end, or the connection closed early: pick up again if there should be more.
+                Ok(0) if self.ranges && self.len.is_some_and(|l| self.pos < l) && tries < RETRIES => {}
+                Ok(n) => return Ok(n),
+                Err(e) if self.ranges && tries < RETRIES && e.kind() != io::ErrorKind::Interrupted => {
+                    log::warn!("network source: {e}; reconnecting at byte {}", self.pos);
+                }
+                Err(e) => return Err(e),
+            }
+            tries += 1;
+            std::thread::sleep(Duration::from_millis(300 * tries as u64));
+            let at = self.pos;
+            self.connect(at).map_err(io::Error::other)?;
+        }
+    }
+}
+
+impl Seek for HttpSource {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let target = match to {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
+            SeekFrom::End(d) => self.len.and_then(|l| l.checked_add_signed(d)),
+        }
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "can't seek there"))?;
+        if target == self.pos {
+            return Ok(target);
+        }
+        if target > self.pos && target - self.pos <= SKIP_READ && self.body.is_some() {
+            self.discard(target - self.pos)?;
+            if self.pos == target {
+                return Ok(target);
+            }
+        }
+        if !self.ranges {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "the server can't seek"));
+        }
+        self.connect(target).map_err(io::Error::other)?;
+        Ok(self.pos)
+    }
+}
+
+impl MediaSource for HttpSource {
+    fn is_seekable(&self) -> bool {
+        self.ranges && self.len.is_some()
+    }
+    fn byte_len(&self) -> Option<u64> {
+        self.len
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::sync::Arc;
+
+    /// A server of `data` that takes ranges (or not), and may hang up after `cut` bytes once.
+    fn serve(data: Arc<Vec<u8>>, ranges: bool, cut: Option<usize>) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let mut cut = cut;
+            for conn in l.incoming() {
+                let Ok(mut c) = conn else { break };
+                let mut r = BufReader::new(c.try_clone().unwrap());
+                let Ok((_, _, headers)) = read_head(&mut r) else { continue };
+                let from = headers
+                    .get("range")
+                    .and_then(|v| v.strip_prefix("bytes="))
+                    .and_then(|v| v.trim_end_matches('-').parse::<usize>().ok())
+                    .filter(|_| ranges)
+                    .unwrap_or(0);
+                let body = &data[from.min(data.len())..];
+                let head = if ranges && headers.contains_key("range") {
+                    format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{}\r\nContent-Type: audio/flac\r\n\r\n", body.len(), data.len() - 1, data.len())
+                } else {
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: audio/flac\r\n\r\n", body.len())
+                };
+                let _ = c.write_all(head.as_bytes());
+                let send = match cut.take() {
+                    Some(n) => &body[..n.min(body.len())],
+                    None => body,
+                };
+                let _ = c.write_all(send);
+            }
+        });
+        format!("http://127.0.0.1:{port}/a.flac")
+    }
+
+    fn data() -> Arc<Vec<u8>> {
+        Arc::new((0..2_000_000u32).map(|i| (i * 7 % 251) as u8).collect())
+    }
+
+    #[test]
+    fn reads_seeks_and_reports_the_length() {
+        let d = data();
+        let mut s = HttpSource::open(&serve(d.clone(), true, None)).unwrap();
+        assert!(s.is_seekable());
+        assert_eq!(s.byte_len(), Some(d.len() as u64));
+        assert_eq!(s.mime(), Some("audio/flac"));
+        let mut buf = vec![0u8; 1000];
+        s.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf[..], &d[..1000]);
+        // Far ahead (a new request), a little ahead (read through), back, from the end.
+        for at in [1_500_000u64, 1_500_000 + 5000, 10, d.len() as u64 - 100] {
+            s.seek(SeekFrom::Start(at)).unwrap();
+            let mut b = vec![0u8; 100];
+            s.read_exact(&mut b).unwrap();
+            assert_eq!(&b[..], &d[at as usize..at as usize + 100], "at {at}");
+        }
+        assert_eq!(s.read(&mut buf).unwrap(), 0);
+    }
+
+    #[test]
+    fn carries_on_after_the_connection_drops() {
+        let d = data();
+        let mut s = HttpSource::open(&serve(d.clone(), true, Some(300_000))).unwrap();
+        let mut all = Vec::new();
+        s.read_to_end(&mut all).unwrap();
+        assert_eq!(all.len(), d.len());
+        assert!(all == *d);
+    }
+
+    #[test]
+    fn a_server_without_ranges_reads_front_to_back() {
+        let d = data();
+        let mut s = HttpSource::open(&serve(d.clone(), false, None)).unwrap();
+        assert!(!s.is_seekable());
+        s.seek(SeekFrom::Start(1000)).unwrap(); // a short skip reads through
+        let mut b = vec![0u8; 10];
+        s.read_exact(&mut b).unwrap();
+        assert_eq!(&b[..], &d[1000..1010]);
+        assert!(s.seek(SeekFrom::Start(0)).is_err());
+    }
+}

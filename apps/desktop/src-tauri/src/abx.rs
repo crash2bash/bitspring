@@ -167,7 +167,7 @@ pub async fn abx_start(
     if device.is_network() {
         return Err(UserError::AbxNetwork);
     }
-    if crate::stream::is_uri(&a) || b.as_deref().is_some_and(crate::stream::is_uri) {
+    if crate::is_remote_uri(&a) || b.as_deref().is_some_and(crate::is_remote_uri) {
         return Err(UserError::AbxNotFile);
     }
     // (Rendered here, not played through the device: no DSD output.)

@@ -24,6 +24,7 @@ mod library;
 mod loudness;
 mod lyrics;
 mod marks;
+mod network;
 /// The door for a native UI (Jetpack Compose, SwiftUI, WinUI 3) in the build without Tauri.
 #[cfg(native_shell)]
 pub mod native;
@@ -804,6 +805,9 @@ fn start_or_pcm(
 /// track the same way for both (`DsdMode::Dop`), and `PlayOptions::native_dsd` sends it
 /// natively. Returns the mode and, for a PCM fallback, the reason.
 fn dsd_mode(path: &std::path::Path, device: &Output, exclusive: bool, wire: DsdWire, dsp: &DspSettings) -> (DsdMode, Option<DsdNote>) {
+    // A DSD file on the network plays from its copy in the cache (see network::prepare).
+    let copy = path.to_str().filter(|p| network::is_uri(p)).and_then(network::cached_copy);
+    let path = copy.as_deref().unwrap_or(path);
     if !wire.dsd() || !dsd::is_dsd_path(path) {
         return (DsdMode::Pcm, None);
     }
@@ -836,17 +840,25 @@ fn dsd_mode(path: &std::path::Path, device: &Output, exclusive: bool, wire: DsdW
     (if note.is_none() { DsdMode::Dop } else { DsdMode::Pcm }, note)
 }
 
-/// Open a library file — or a Qobuz/TIDAL track, whose "path" is its id (`qobuz:track:…`).
+/// Open a library file — or a Qobuz/TIDAL track, whose "path" is its id (`qobuz:track:…`), or
+/// a track on a media server or a share (`http://…`, `smb://…`).
 fn open_for(path: &std::path::Path, mode: DsdMode) -> CmdResult<Arc<Track>> {
     open_for_at(path, mode, 0.0)
 }
 
-/// [`open_for`], decoding from `start_secs` on (a stream always starts at its beginning).
+/// [`open_for`], decoding from `start_secs` on (a streaming service's track always starts at
+/// its beginning).
 fn open_for_at(path: &std::path::Path, mode: DsdMode, start_secs: f64) -> CmdResult<Arc<Track>> {
-    match path.to_str().filter(|p| stream::is_uri(p)) {
-        Some(uri) => stream::open(uri).map_err(|e| UserError::of(&e)),
-        None => open_file_at(path, mode, start_secs).map_err(err),
+    match path.to_str() {
+        Some(uri) if stream::is_uri(uri) => stream::open(uri).map_err(|e| UserError::of(&e)),
+        Some(uri) if network::is_uri(uri) => network::open(uri, mode, start_secs).map_err(|e| UserError::of(&e)),
+        _ => open_file_at(path, mode, start_secs).map_err(err),
     }
+}
+
+/// Not a file of this device: a streaming service's track, or one on the network.
+pub(crate) fn is_remote_uri(path: &str) -> bool {
+    stream::is_uri(path) || network::is_uri(path)
 }
 
 /// The OS's preferred UI languages, best first (BCP 47, e.g. "de-DE", "zh-Hant-TW"). The web
@@ -1250,6 +1262,12 @@ async fn play_file(
     }
     let device = find_device(&device_uid)?;
     let file = PathBuf::from(&path);
+    // A file on the network that plays from a copy (DSD and the like): fetched first, so the
+    // DSD mode below is worked out from the file itself.
+    if network::needs_file(&path) {
+        let p = path.clone();
+        tauri::async_runtime::spawn_blocking(move || network::prepare(&p)).await.map_err(err)?;
+    }
     let wire = DsdWire::of(dop.unwrap_or(false), native.unwrap_or(false));
     let (dsp, _) = dsp_for(&state, &device, exclusive, wire);
     let (mode, dsd_note) = dsd_mode(&file, &device, exclusive, wire, &dsp);
@@ -2341,6 +2359,7 @@ fn start_up(app: &tauri::AppHandle) -> std::io::Result<()> {
     app.manage(ripcheck::RipCheck::load(app));
     *app.state::<AppState>().eq.lock().unwrap() = eq::EqStore::load(app);
     stream::init(app);
+    network::init(app);
     let _ = APP.set(app.clone());
     #[cfg(system_media)]
     media::install(app);
@@ -2531,6 +2550,12 @@ macro_rules! with_commands {
             stream::streaming_playlist,
             stream::streaming_import_playlist,
             stream::streaming_find_missing,
+            network::network_servers,
+            network::network_discover,
+            network::network_browse,
+            network::network_add_smb,
+            network::network_forget,
+            network::network_art,
             $($extra)*
         ]
     };

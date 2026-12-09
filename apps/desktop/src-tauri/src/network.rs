@@ -1,0 +1,758 @@
+//! Music on the network, browsed and played where it is: UPnP/DLNA media servers and SMB
+//! shares (a NAS, a computer's shared folder). Nothing is added to the library; a track's
+//! address in the queue is where it lives (`http://…` on a media server, `smb://…` on a share).
+//!
+//! Formats the decoder reads front to back (FLAC, ALAC, WAV, AIFF, MP3, AAC, Ogg, Opus) play
+//! as they arrive, and seek by asking the server for another part of the file. The rest (DSD,
+//! APE, WavPack, TTA, DTS) are copied whole into the cache first, then play as a local file
+//! does: DSD goes to the DAC natively or as DoP from there.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine as _;
+use hifi_engine::dsd::DsdMode;
+use hifi_engine::net::dlna::{self, Entry};
+use hifi_engine::net::mdns;
+use hifi_engine::net::source::HttpSource;
+use hifi_engine::{CoverFallback, Hint, MediaSource, Track, TrackMeta, UserError};
+use hifi_shares::{Account, Refusal, Shares, SmbUri};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+type Res<T> = Result<T, UserError>;
+
+/// Formats played from a copy in the cache: their decoders read a file, not a stream.
+const NEEDS_FILE: [&str; 7] = ["dsf", "dff", "iso", "ape", "wv", "tta", "dts"];
+/// The cache of those copies is kept under this size (oldest go first).
+const CACHE_LIMIT: u64 = 4 << 30;
+/// A cover picture larger than this is not fetched.
+const ART_LIMIT: u64 = 8 << 20;
+/// Track details from the media servers kept for the player (by URL).
+const META_KEEP: usize = 20_000;
+const COVER_NAMES: [&str; 6] = ["cover", "folder", "front", "albumart", "album", "albumartsmall"];
+
+// ---------------------------------------------------------------------------------------------
+// What is kept
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Saved {
+    #[serde(default)]
+    smb: Vec<SmbServer>,
+    /// Media servers browsed before: listed at once next time, and found again where they were.
+    #[serde(default)]
+    dlna: Vec<DlnaServer>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SmbServer {
+    host: String,
+    name: String,
+    #[serde(default)]
+    user: String,
+    #[serde(default)]
+    password: String,
+    /// The share to show when the server won't list its shares.
+    #[serde(default)]
+    share: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DlnaServer {
+    uid: String,
+    name: String,
+    location: String,
+}
+
+/// Track details of what was browsed, by URL (the bounded half of a map).
+#[derive(Default)]
+struct Metas {
+    by_url: HashMap<String, dlna::Item>,
+    order: VecDeque<String>,
+}
+
+impl Metas {
+    fn put(&mut self, item: dlna::Item) {
+        if self.by_url.insert(item.url.clone(), item.clone()).is_none() {
+            self.order.push_back(item.url);
+            while self.order.len() > META_KEEP {
+                if let Some(old) = self.order.pop_front() {
+                    self.by_url.remove(&old);
+                }
+            }
+        }
+    }
+}
+
+pub struct Network {
+    file: Option<PathBuf>,
+    cache: Option<PathBuf>,
+    saved: Mutex<Saved>,
+    shares: Arc<Shares>,
+    /// SMB servers announced on the network (mDNS), by host.
+    found_smb: Mutex<Vec<(String, String)>>,
+    metas: Mutex<Metas>,
+    /// Pictures the UI may ask for: those named by something browsed.
+    art: Mutex<HashSet<String>>,
+    /// One copy into the cache at a time.
+    copying: Mutex<()>,
+}
+
+pub fn init(app: &AppHandle) {
+    let file = app.path().app_data_dir().ok().map(|d| d.join("network.json"));
+    let cache = app.path().app_cache_dir().ok().map(|d| d.join("network"));
+    let saved = file.as_deref().and_then(hifi_engine::store::load_json).unwrap_or_default();
+    app.manage(Network {
+        file,
+        cache,
+        saved: Mutex::new(saved),
+        shares: Arc::default(),
+        found_smb: Mutex::default(),
+        metas: Mutex::default(),
+        art: Mutex::default(),
+        copying: Mutex::new(()),
+    });
+}
+
+fn net(app: &AppHandle) -> tauri::State<'_, Network> {
+    app.state::<Network>()
+}
+
+impl Network {
+    fn save(&self) {
+        let Some(f) = &self.file else { return };
+        let snapshot = self.saved.lock().unwrap().clone();
+        if let Err(e) = hifi_engine::store::save_json(f, &snapshot) {
+            eprintln!("network: can't save {}: {e}", f.display());
+        }
+    }
+
+    /// Who we are to `host`: the saved account, else a guest.
+    fn account(&self, host: &str) -> Account {
+        self.saved
+            .lock()
+            .unwrap()
+            .smb
+            .iter()
+            .find(|s| s.host.eq_ignore_ascii_case(host))
+            .map(|s| Account { host: s.host.clone(), user: s.user.clone(), password: s.password.clone() })
+            .unwrap_or_else(|| Account::guest(host))
+    }
+
+    fn servers(&self) -> Vec<NetServer> {
+        let saved = self.saved.lock().unwrap().clone();
+        let mut out: Vec<NetServer> = Vec::new();
+        for s in &saved.smb {
+            out.push(NetServer { id: smb_id(&s.host), kind: "smb", name: s.name.clone(), detail: s.host.clone(), saved: true, online: true });
+        }
+        for (host, name) in self.found_smb.lock().unwrap().iter() {
+            if !out.iter().any(|s| s.id.eq_ignore_ascii_case(&smb_id(host))) {
+                out.push(NetServer { id: smb_id(host), kind: "smb", name: name.clone(), detail: host.clone(), saved: false, online: true });
+            }
+        }
+        let seen = dlna::known();
+        for s in &seen {
+            let detail = [s.manufacturer.as_str(), s.model.as_str()].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join(" ");
+            out.push(NetServer { id: s.uid.clone(), kind: "dlna", name: s.name.clone(), detail, saved: saved.dlna.iter().any(|d| d.uid == s.uid), online: true });
+        }
+        for d in &saved.dlna {
+            if !seen.iter().any(|s| s.uid == d.uid) {
+                out.push(NetServer { id: d.uid.clone(), kind: "dlna", name: d.name.clone(), detail: String::new(), saved: true, online: false });
+            }
+        }
+        out
+    }
+
+    fn remember_dlna(&self, s: &dlna::MediaServer) {
+        let mut saved = self.saved.lock().unwrap();
+        let entry = DlnaServer { uid: s.uid.clone(), name: s.name.clone(), location: s.location.clone() };
+        match saved.dlna.iter_mut().find(|d| d.uid == s.uid) {
+            Some(d) if d.location == entry.location && d.name == entry.name => return,
+            Some(d) => *d = entry,
+            None => saved.dlna.push(entry),
+        }
+        drop(saved);
+        self.save();
+    }
+}
+
+fn smb_id(host: &str) -> String {
+    format!("smb://{}", host.to_ascii_lowercase())
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the UI gets
+// ---------------------------------------------------------------------------------------------
+
+/// A media server or a computer with shares.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NetServer {
+    /// "dlna:<udn>" or "smb://<host>".
+    pub id: String,
+    /// "dlna" or "smb".
+    pub kind: &'static str,
+    pub name: String,
+    /// The model, or the host's address.
+    pub detail: String,
+    /// Kept between runs (an SMB server added by hand, a media server browsed before).
+    pub saved: bool,
+    /// Seen on the network now (a saved media server may not be).
+    pub online: bool,
+}
+
+/// One entry of a folder: a folder to open, or a track to play (`id` is its address, to go
+/// into the queue as a library track's path does).
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NetEntry {
+    /// "folder" or "track".
+    pub kind: &'static str,
+    pub id: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub genre: Option<String>,
+    pub year: Option<u32>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+    pub duration: Option<f64>,
+    /// "FLAC 24/96", "DSF", …
+    pub format: Option<String>,
+    /// A picture to ask `network_art` for.
+    pub art: Option<String>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Commands
+// ---------------------------------------------------------------------------------------------
+
+async fn blocking<T: Send + 'static>(app: AppHandle, f: impl FnOnce(&Network) -> Res<T> + Send + 'static) -> Res<T> {
+    tauri::async_runtime::spawn_blocking(move || f(&net(&app))).await.map_err(UserError::other)?
+}
+
+/// The servers known now (no search): saved ones, and those found lately.
+#[tauri::command]
+pub fn network_servers(app: AppHandle) -> Vec<NetServer> {
+    net(&app).servers()
+}
+
+/// Look for media servers and shares on the network (takes about three seconds).
+#[tauri::command]
+pub async fn network_discover(app: AppHandle) -> Res<Vec<NetServer>> {
+    blocking(app, |n| {
+        let smb = std::thread::spawn(|| mdns::browse("_smb._tcp.local", Duration::from_secs(3)).unwrap_or_default());
+        dlna::discover(Duration::from_secs(3));
+        let found: Vec<(String, String)> = smb
+            .join()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|i| {
+                let host = i.ip.map(|ip| ip.to_string()).or_else(|| Some(i.host.trim_end_matches('.').to_string()).filter(|h| !h.is_empty()))?;
+                let name = i.name.split("._smb.").next().unwrap_or(&i.name).replace("\\032", " ").to_string();
+                Some((host, name))
+            })
+            .collect();
+        let mut seen = HashSet::new();
+        *n.found_smb.lock().unwrap() = found.into_iter().filter(|(h, _)| seen.insert(h.to_ascii_lowercase())).collect();
+        Ok(n.servers())
+    })
+    .await
+}
+
+/// The entries of a folder of `server` (`folder` None: its top).
+#[tauri::command]
+pub async fn network_browse(app: AppHandle, server: String, folder: Option<String>) -> Res<Vec<NetEntry>> {
+    blocking(app, move |n| {
+        if let Some(host) = server.strip_prefix("smb://") {
+            browse_smb(n, host, folder.as_deref().unwrap_or(""))
+        } else if server.starts_with("dlna:") {
+            browse_dlna(n, &server, folder.as_deref().unwrap_or("0"))
+        } else {
+            Err(UserError::other(format!("unknown server {server}")))
+        }
+    })
+    .await
+}
+
+/// Add (or change) an SMB server: checked first, kept only if the server takes the account.
+/// An empty `user` is a guest. `share` is needed only for a server that won't list its shares.
+#[tauri::command]
+pub async fn network_add_smb(app: AppHandle, host: String, user: String, password: String, name: Option<String>, share: Option<String>) -> Res<NetServer> {
+    blocking(app, move |n| {
+        let host = host.trim().trim_start_matches("smb://").trim_start_matches(r"\\").trim_end_matches(['/', '\\']).to_string();
+        if host.is_empty() || host.contains(['/', '\\', ' ']) {
+            return Err(UserError::other("bad server address"));
+        }
+        let share = share.map(|s| s.trim().trim_matches(['/', '\\']).to_string()).filter(|s| !s.is_empty());
+        let acc = Account { host: host.clone(), user: user.trim().to_string(), password };
+        n.shares.drop_client(&acc);
+        let listed = n.shares.shares(&acc);
+        match (&listed, &share) {
+            (Ok(_), _) => {}
+            (Err(e), _) if hifi_shares::refusal(e) == Some(Refusal::Login) => return Err(UserError::NetworkLogin { server: host }),
+            (Err(_), Some(s)) => n.shares.check(&acc, s).map_err(|e| smb_error(&host, &e))?,
+            (Err(e), None) => return Err(smb_error(&host, e)),
+        }
+        let found_name = n.found_smb.lock().unwrap().iter().find(|(h, _)| h.eq_ignore_ascii_case(&host)).map(|(_, name)| name.clone());
+        let name = name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).or(found_name).unwrap_or_else(|| host.clone());
+        let server = SmbServer { host: host.clone(), name, user: acc.user.clone(), password: acc.password.clone(), share };
+        {
+            let mut saved = n.saved.lock().unwrap();
+            saved.smb.retain(|s| !s.host.eq_ignore_ascii_case(&host));
+            saved.smb.push(server);
+        }
+        n.save();
+        Ok(n.servers().into_iter().find(|s| s.id == smb_id(&host)).expect("just saved"))
+    })
+    .await
+}
+
+/// Forget a saved server (its password with it).
+#[tauri::command]
+pub fn network_forget(app: AppHandle, server: String) {
+    let n = net(&app);
+    {
+        let mut saved = n.saved.lock().unwrap();
+        if let Some(host) = server.strip_prefix("smb://") {
+            if let Some(s) = saved.smb.iter().find(|s| s.host.eq_ignore_ascii_case(host)) {
+                n.shares.drop_client(&Account { host: s.host.clone(), user: s.user.clone(), password: s.password.clone() });
+            }
+            saved.smb.retain(|s| !s.host.eq_ignore_ascii_case(host));
+        } else {
+            saved.dlna.retain(|d| d.uid != server);
+        }
+    }
+    n.save();
+}
+
+/// A picture named by a browsed entry, as a data: URL (None: there is none any more).
+#[tauri::command]
+pub async fn network_art(app: AppHandle, url: String) -> Res<Option<String>> {
+    blocking(app, move |n| {
+        if !n.art.lock().unwrap().contains(&url) {
+            return Ok(None);
+        }
+        Ok(fetch_picture(n, &url).map(|(mime, bytes)| format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
+    })
+    .await
+}
+
+// ---------------------------------------------------------------------------------------------
+// Browsing
+// ---------------------------------------------------------------------------------------------
+
+fn smb_error(host: &str, e: &anyhow::Error) -> UserError {
+    match hifi_shares::refusal(e) {
+        Some(Refusal::Login) => UserError::NetworkLogin { server: host.to_string() },
+        _ => UserError::NetworkUnreachable { server: host.to_string(), detail: format!("{e:#}") },
+    }
+}
+
+fn browse_smb(n: &Network, host: &str, folder: &str) -> Res<Vec<NetEntry>> {
+    let acc = n.account(host);
+    let folder = folder.trim_matches('/');
+    if folder.is_empty() {
+        let fixed = n.saved.lock().unwrap().smb.iter().find(|s| s.host.eq_ignore_ascii_case(host)).and_then(|s| s.share.clone());
+        let shares = match (n.shares.shares(&acc), fixed) {
+            (Ok(list), _) => list,
+            (Err(e), _) if hifi_shares::refusal(&e) == Some(Refusal::Login) => return Err(smb_error(host, &e)),
+            (Err(_), Some(share)) => vec![share],
+            (Err(e), None) => return Err(smb_error(host, &e)),
+        };
+        return Ok(shares.into_iter().map(|s| NetEntry { kind: "folder", id: s.clone(), title: s, ..Default::default() }).collect());
+    }
+    let (share, dir) = folder.split_once('/').unwrap_or((folder, ""));
+    let list = n.shares.list(&acc, share, dir).map_err(|e| smb_error(host, &e))?;
+    let cover = list.iter().filter(|e| !e.folder && e.size <= ART_LIMIT).find(|e| is_cover_name(&e.name)).map(|e| uri_in(host, share, dir, &e.name));
+    if let Some(c) = &cover {
+        n.art.lock().unwrap().insert(c.clone());
+    }
+    let mut out = Vec::new();
+    for e in list {
+        if e.folder {
+            let id = if dir.is_empty() { format!("{share}/{}", e.name) } else { format!("{share}/{dir}/{}", e.name) };
+            out.push(NetEntry { kind: "folder", id, title: e.name, ..Default::default() });
+            continue;
+        }
+        let Some(ext) = extension(&e.name) else { continue };
+        if !hifi_engine::library::AUDIO_EXTENSIONS.contains(&ext.as_str()) {
+            continue;
+        }
+        let stem = e.name.rsplit_once('.').map_or(e.name.as_str(), |(s, _)| s).to_string();
+        out.push(NetEntry {
+            kind: "track",
+            id: uri_in(host, share, dir, &e.name),
+            title: stem,
+            format: Some(ext.to_ascii_uppercase()),
+            art: cover.clone(),
+            ..Default::default()
+        });
+    }
+    Ok(out)
+}
+
+fn uri_in(host: &str, share: &str, dir: &str, name: &str) -> String {
+    let path = if dir.is_empty() { name.to_string() } else { format!("{dir}/{name}") };
+    SmbUri { host: host.to_string(), share: share.to_string(), path }.to_uri()
+}
+
+fn is_cover_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let Some((stem, ext)) = lower.rsplit_once('.') else { return false };
+    matches!(ext, "jpg" | "jpeg" | "png") && COVER_NAMES.iter().any(|c| stem == *c || stem.starts_with(&format!("{c} ")) || stem.starts_with(&format!("{c}_")))
+}
+
+fn browse_dlna(n: &Network, uid: &str, folder: &str) -> Res<Vec<NetEntry>> {
+    let location = n.saved.lock().unwrap().dlna.iter().find(|d| d.uid == uid).map(|d| d.location.clone());
+    let server = dlna::find(uid, location.as_deref()).map_err(|e| UserError::NetworkUnreachable { server: uid.to_string(), detail: format!("{e:#}") })?;
+    let entries = server.browse(folder).map_err(|e| UserError::NetworkUnreachable { server: server.name.clone(), detail: format!("{e:#}") })?;
+    n.remember_dlna(&server);
+    let mut out = Vec::with_capacity(entries.len());
+    let (mut metas, mut art) = (n.metas.lock().unwrap(), n.art.lock().unwrap());
+    for e in entries {
+        match e {
+            Entry::Folder(f) => {
+                if let Some(a) = &f.art {
+                    art.insert(a.clone());
+                }
+                out.push(NetEntry { kind: "folder", id: f.id, title: f.title, art: f.art, ..Default::default() });
+            }
+            Entry::Track(t) => {
+                if let Some(a) = &t.art {
+                    art.insert(a.clone());
+                }
+                out.push(NetEntry {
+                    kind: "track",
+                    id: t.url.clone(),
+                    title: t.title.clone(),
+                    artist: t.artist.clone(),
+                    album: t.album.clone(),
+                    album_artist: t.album_artist.clone(),
+                    genre: t.genre.clone(),
+                    year: t.year,
+                    track_number: t.track_number,
+                    disc_number: t.disc_number,
+                    duration: t.duration,
+                    format: format_of(&t),
+                    art: t.art.clone(),
+                });
+                metas.put(t);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// "FLAC 24/96" from what a media server says of a track.
+fn format_of(t: &dlna::Item) -> Option<String> {
+    let codec = t.mime.as_deref().and_then(codec_of_mime).map(str::to_string).or_else(|| extension(&t.url).map(|e| e.to_ascii_uppercase()))?;
+    Some(match (t.bits, t.sample_rate) {
+        (Some(b), Some(r)) if r > 0 && !codec.starts_with("DS") => format!("{codec} {b}/{}", khz(r)),
+        (None, Some(r)) if r > 0 && !codec.starts_with("DS") => format!("{codec} {}", khz(r)),
+        _ => codec,
+    })
+}
+
+fn khz(rate: u32) -> String {
+    if rate % 1000 == 0 { (rate / 1000).to_string() } else { format!("{:.1}", rate as f64 / 1000.0) }
+}
+
+fn codec_of_mime(m: &str) -> Option<&'static str> {
+    let m = m.trim().to_ascii_lowercase();
+    let m = m.split(';').next().unwrap_or("");
+    Some(match m {
+        "audio/flac" | "audio/x-flac" => "FLAC",
+        "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/vnd.wave" => "WAV",
+        "audio/l16" | "audio/l24" => "PCM",
+        "audio/aiff" | "audio/x-aiff" => "AIFF",
+        "audio/mpeg" | "audio/mp3" => "MP3",
+        "audio/mp4" | "audio/x-m4a" | "audio/m4a" | "audio/aac" => "M4A",
+        "audio/ogg" | "application/ogg" | "audio/x-ogg" => "OGG",
+        "audio/opus" => "OPUS",
+        "audio/x-dsf" | "audio/dsf" => "DSF",
+        "audio/x-dff" | "audio/dff" => "DFF",
+        "audio/x-ape" | "audio/ape" => "APE",
+        "audio/x-wavpack" | "audio/wavpack" => "WV",
+        _ => return None,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Playing
+// ---------------------------------------------------------------------------------------------
+
+/// A track on the network (`smb://…`, or a media server's `http://…`).
+pub fn is_uri(s: &str) -> bool {
+    hifi_shares::is_smb_uri(s) || s.starts_with("http://")
+}
+
+fn extension(name: &str) -> Option<String> {
+    let last = name.split(['?', '#']).next()?.rsplit('/').next()?;
+    let (_, ext) = last.rsplit_once('.')?;
+    (!ext.is_empty() && ext.len() <= 5).then(|| ext.to_ascii_lowercase())
+}
+
+/// The file extension a track plays as: its name's, else (a media server's URL often has
+/// none) what the server said it is.
+fn kind_of(n: &Network, uri: &str) -> Option<String> {
+    let known = |e: &str| hifi_engine::library::AUDIO_EXTENSIONS.contains(&e);
+    if let Some(e) = extension(uri).filter(|e| known(e)) {
+        return Some(e);
+    }
+    let mime = n.metas.lock().unwrap().by_url.get(uri).and_then(|i| i.mime.clone())?;
+    Some(codec_of_mime(&mime)?.to_ascii_lowercase()).map(|e| if e == "pcm" { "wav".into() } else { e })
+}
+
+/// Whether `uri` must be copied to the cache before it can play.
+pub fn needs_file(uri: &str) -> bool {
+    let Some(app) = crate::APP.get() else { return false };
+    is_uri(uri) && kind_of(&net(app), uri).is_some_and(|e| NEEDS_FILE.contains(&e.as_str()))
+}
+
+/// The copy of `uri` in the cache, if it is there already (never fetches).
+pub fn cached_copy(uri: &str) -> Option<PathBuf> {
+    let app = crate::APP.get()?;
+    let n = net(app);
+    let p = cache_path(&n, uri)?;
+    p.is_file().then_some(p)
+}
+
+/// Copy `uri` into the cache now if it needs a file and isn't there yet (blocks meanwhile).
+pub fn prepare(uri: &str) {
+    if needs_file(uri)
+        && let Some(app) = crate::APP.get()
+        && let Err(e) = local_copy(&net(app), uri)
+    {
+        eprintln!("network: can't copy {uri}: {e:#}");
+    }
+}
+
+/// Open a network track for playback, decoding from `start_secs` on.
+pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Track>> {
+    let app = crate::APP.get().ok_or_else(|| anyhow::anyhow!("the app hasn't started yet"))?;
+    let n = net(app);
+    let kind = kind_of(&n, uri);
+    if kind.as_deref().is_some_and(|e| NEEDS_FILE.contains(&e)) {
+        let path = local_copy(&n, uri)?;
+        return hifi_engine::open_file_at(&path, mode, start_secs);
+    }
+    let mut hint = Hint::new();
+    if let Some(e) = &kind {
+        hint.with_extension(e);
+    }
+    let (source, meta, cover): (Box<dyn MediaSource>, TrackMeta, Option<CoverFallback>) = if hifi_shares::is_smb_uri(uri) {
+        let u = SmbUri::parse(uri)?;
+        let acc = n.account(&u.host);
+        let src = n.shares.open(&acc, &u.share, &u.path).map_err(|e| anyhow::Error::new(smb_error(&u.host, &e)))?;
+        let (shares, dir) = (n.shares.clone(), u.path.rsplit_once('/').map_or(String::new(), |(d, _)| d.to_string()));
+        let cover: CoverFallback = Box::new(move || smb_folder_cover(&shares, &acc, &u.share, &dir));
+        (Box::new(src), TrackMeta::default(), Some(cover))
+    } else {
+        let src = HttpSource::open(uri).map_err(|e| anyhow::Error::new(UserError::NetworkUnreachable { server: host_of(uri), detail: format!("{e:#}") }))?;
+        let item = n.metas.lock().unwrap().by_url.get(uri).cloned();
+        if kind.is_none()
+            && let Some(e) = src.mime().and_then(codec_of_mime)
+        {
+            hint.with_extension(&e.to_ascii_lowercase());
+        }
+        let meta = item.as_ref().map(meta_of).unwrap_or_default();
+        let art = item.and_then(|i| i.art);
+        let cover: Option<CoverFallback> = art.map(|a| Box::new(move || http_picture(&a)) as CoverFallback);
+        if src.is_seekable() {
+            (Box::new(src), meta, cover)
+        } else {
+            // A server that can't seek: read once, front to back, as a stream.
+            let secs = n.metas.lock().unwrap().by_url.get(uri).and_then(|i| i.duration);
+            return hifi_engine::open_stream(Box::new(src), hint, secs, meta);
+        }
+    };
+    hifi_engine::open_seekable_at(source, hint, start_secs, meta, cover)
+}
+
+fn host_of(url: &str) -> String {
+    url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or(url).to_string()
+}
+
+fn meta_of(i: &dlna::Item) -> TrackMeta {
+    TrackMeta {
+        title: Some(i.title.clone()).filter(|t| !t.is_empty()),
+        artist: i.artist.clone(),
+        album: i.album.clone(),
+        album_artist: i.album_artist.clone(),
+        genre: i.genre.clone(),
+        year: i.year.map(|y| y.to_string()),
+        track_number: i.track_number.map(u64::from),
+        disc_number: i.disc_number.map(u64::from),
+        ..Default::default()
+    }
+}
+
+fn picture_mime(name: &str, bytes: &[u8]) -> String {
+    if bytes.starts_with(b"\x89PNG") || name.to_ascii_lowercase().ends_with(".png") { "image/png" } else { "image/jpeg" }.to_string()
+}
+
+fn smb_folder_cover(shares: &Arc<Shares>, acc: &Account, share: &str, dir: &str) -> Option<(String, Vec<u8>)> {
+    let list = shares.list(acc, share, dir).ok()?;
+    let name = list.iter().filter(|e| !e.folder && e.size <= ART_LIMIT).find(|e| is_cover_name(&e.name))?.name.clone();
+    let path = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
+    let bytes = shares.read_all(acc, share, &path, ART_LIMIT).ok()?;
+    Some((picture_mime(&name, &bytes), bytes))
+}
+
+fn http_picture(url: &str) -> Option<(String, Vec<u8>)> {
+    let mut src = HttpSource::open(url).ok()?;
+    if src.byte_len().is_some_and(|l| l > ART_LIMIT) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    (&mut src).take(ART_LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.is_empty() || bytes.len() as u64 > ART_LIMIT {
+        return None;
+    }
+    let mime = src.mime().filter(|m| m.starts_with("image/")).map(str::to_string).unwrap_or_else(|| picture_mime(url, &bytes));
+    Some((mime, bytes))
+}
+
+fn fetch_picture(n: &Network, url: &str) -> Option<(String, Vec<u8>)> {
+    if hifi_shares::is_smb_uri(url) {
+        let u = SmbUri::parse(url).ok()?;
+        let bytes = n.shares.read_all(&n.account(&u.host), &u.share, &u.path, ART_LIMIT).ok()?;
+        Some((picture_mime(&u.path, &bytes), bytes))
+    } else {
+        http_picture(url)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The cache of whole copies
+// ---------------------------------------------------------------------------------------------
+
+fn cache_path(n: &Network, uri: &str) -> Option<PathBuf> {
+    let dir = n.cache.as_ref()?;
+    // FNV-1a: a stable name for the address (not a secret, just short).
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in uri.bytes() {
+        h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+    }
+    let ext = kind_of(n, uri).unwrap_or_else(|| "bin".into());
+    Some(dir.join(format!("{h:016x}.{ext}")))
+}
+
+/// The whole file in the cache, fetched now if it isn't there.
+fn local_copy(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
+    let path = cache_path(n, uri).ok_or_else(|| anyhow::anyhow!("no cache folder"))?;
+    let _one = n.copying.lock().unwrap();
+    if path.is_file() {
+        // Used now: the last to be cleared away.
+        let _ = std::fs::File::options().append(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        return Ok(path);
+    }
+    let dir = path.parent().expect("in the cache folder");
+    std::fs::create_dir_all(dir)?;
+    let mut src: Box<dyn Read> = if hifi_shares::is_smb_uri(uri) {
+        let u = SmbUri::parse(uri)?;
+        Box::new(n.shares.open(&n.account(&u.host), &u.share, &u.path).map_err(|e| anyhow::Error::new(smb_error(&u.host, &e)))?)
+    } else {
+        Box::new(HttpSource::open(uri).map_err(|e| anyhow::Error::new(UserError::NetworkUnreachable { server: host_of(uri), detail: format!("{e:#}") }))?)
+    };
+    let part = path.with_extension("part");
+    let result = (|| {
+        let mut out = std::fs::File::create(&part)?;
+        std::io::copy(&mut src, &mut out)?;
+        out.flush()?;
+        out.sync_all()?;
+        std::fs::rename(&part, &path)
+    })();
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&part);
+        return Err(e.into());
+    }
+    trim_cache(dir, CACHE_LIMIT, &path);
+    Ok(path)
+}
+
+/// Remove the oldest copies until the folder holds at most `limit` bytes (`keep` stays).
+fn trim_cache(dir: &Path, limit: u64, keep: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            m.is_file().then(|| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    files.sort_by_key(|f| f.0);
+    for (_, len, p) in files {
+        if total <= limit {
+            break;
+        }
+        if p != keep && std::fs::remove_file(&p).is_ok() {
+            total -= len;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_read_like_the_library() {
+        let mut t = dlna::Item { mime: Some("audio/x-flac".into()), bits: Some(24), sample_rate: Some(96000), url: "http://x/1".into(), ..Default::default() };
+        assert_eq!(format_of(&t).as_deref(), Some("FLAC 24/96"));
+        t.sample_rate = Some(44100);
+        t.bits = Some(16);
+        assert_eq!(format_of(&t).as_deref(), Some("FLAC 16/44.1"));
+        t.mime = Some("audio/x-dsf".into());
+        t.sample_rate = Some(2_822_400);
+        assert_eq!(format_of(&t).as_deref(), Some("DSF"));
+        t = dlna::Item { url: "http://x/a.wv".into(), ..Default::default() };
+        assert_eq!(format_of(&t).as_deref(), Some("WV"));
+    }
+
+    #[test]
+    fn extensions_ignore_queries_and_folders() {
+        assert_eq!(extension("http://10.0.0.2:9000/disk/music/O12.flac?x=1").as_deref(), Some("flac"));
+        assert_eq!(extension("http://10.0.0.2:9000/a.b/stream").as_deref(), None);
+        assert_eq!(extension("smb://nas/m/A/01 Intro.DSF").as_deref(), Some("dsf"));
+    }
+
+    #[test]
+    fn cover_pictures_are_recognised_by_name() {
+        for yes in ["cover.jpg", "Folder.JPG", "front.png", "AlbumArtSmall.jpg", "cover (1).jpeg", "folder_hq.jpg"] {
+            assert!(is_cover_name(yes), "{yes}");
+        }
+        for no in ["cover.txt", "back.jpg", "booklet.pdf", "covers.jpg", "01 cover me.flac"] {
+            assert!(!is_cover_name(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn the_cache_keeps_the_newest_and_the_one_in_use() {
+        let dir = std::env::temp_dir().join(format!("bitspring-net-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let t0 = std::time::SystemTime::now() - Duration::from_secs(1000);
+        for (i, name) in ["a", "b", "c", "d"].iter().enumerate() {
+            let p = dir.join(name);
+            std::fs::write(&p, vec![0u8; 100]).unwrap();
+            std::fs::File::options().append(true).open(&p).unwrap().set_modified(t0 + Duration::from_secs(i as u64 * 10)).unwrap();
+        }
+        // "a" is the oldest but in use.
+        trim_cache(&dir, 250, &dir.join("a"));
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["a", "d"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
