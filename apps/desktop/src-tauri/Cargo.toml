@@ -35,6 +35,7 @@ sys-locale = "0.3"
 # AutoEQ's headphone catalog, and Android updates (latest.json and the APK).
 ureq = "3"
 tauri-plugin-opener = "2"
+log = "0.4"
 
 # Now Playing and its remote commands (iPhone lock screen, Mac media keys), and on the Mac
 # security-scoped bookmarks: the sandboxed Mac App Store build keeps its music folders.
@@ -43,14 +44,17 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSData", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue"] }
 objc2-media-player = { version = "0.3", default-features = false, features = ["std", "block2", "MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent"] }
+# The Keychain, for passwords and sign-ins (secrets.rs).
+security-framework = "3"
 
 # The system media controls (media keys, the volume flyout's player): SMTC.
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Foundation", "Media", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT"] }
+# The Credential Manager, for passwords and sign-ins (secrets.rs).
+keyring = { version = "3.6", features = ["windows-native"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
-log = "0.4"
 ndk-context = "0.1"
 
 
@@ -70,8 +74,10 @@ tauri-plugin-updater = { version = "2", optional = true }
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 hifi-streaming = { path = "../../../crates/streaming", optional = true }
 
-# Game controllers: WebKitGTK may be built without the Gamepad API.
 [target.'cfg(target_os = "linux")'.dependencies]
+# Passwords and sign-ins (secrets.rs): the desktop's Secret Service (GNOME Keyring, KWallet).
+keyring = { version = "3.6", features = ["sync-secret-service", "crypto-rust"] }
+# Game controllers: WebKitGTK may be built without the Gamepad API.
 gilrs = "0.11.2"
 # MPRIS: the desktop's media controls and media keys (the version Tauri's opener already uses).
 zbus = "5"

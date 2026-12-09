@@ -24,7 +24,7 @@ pub const ENABLED: bool = true;
 
 pub fn init(app: &AppHandle) {
     let path = app.path().app_data_dir().map(|d| d.join("streaming.json")).unwrap_or_else(|_| "streaming.json".into());
-    app.manage(Streaming::load(path));
+    app.manage(Streaming::load(path, crate::secrets::shared()));
 }
 
 fn svc(app: &AppHandle) -> tauri::State<'_, Streaming> {

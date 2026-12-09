@@ -108,5 +108,11 @@ Mirrors the Streaming section in shape and placement, next to it:
 4. **Errors.** `networkLogin` opens the sign-in form; `networkUnreachable` and others show in
    the section as Streaming's errors do. Every new string in every locale the app has.
 
-Passwords are kept in the app's data folder (`network.json`), as the streaming services' sign-ins
-are.
+Passwords are kept by the system, as the streaming services' sign-ins and the phone remote's
+address are (`secrets.rs`): the Keychain on a Mac and an iPhone (there kept on this phone only,
+readable once it has been unlocked after starting), the Credential Manager on Windows, the
+Secret Service on Linux (a desktop without one keeps them until the app quits), and on Android
+sealed with a key the Keystore holds (`Secrets.kt`), in preferences no backup takes.
+`network.json` keeps the address, user name, name and share; a password still in it from an
+older version is moved to the system's store at start and the file written again without it.
+Forgetting a server forgets its password first.

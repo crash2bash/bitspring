@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hifi_engine::net::http;
+use hifi_engine::secrets::Secrets;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -30,9 +31,15 @@ const PAGE: &str = include_str!("remote.html");
 #[derive(Serialize, Deserialize, Default, Clone)]
 struct Config {
     enabled: bool,
+    /// The address's secret, kept by the system's store (`REMOTE_TOKEN`): read here only from a
+    /// file written before, never written back.
+    #[serde(default, skip_serializing)]
     token: String,
     port: u16,
 }
+
+/// Where the system's store keeps the token.
+const REMOTE_TOKEN: &str = "remote";
 
 #[derive(Default)]
 struct Running {
@@ -40,11 +47,11 @@ struct Running {
     stop: Arc<AtomicBool>,
 }
 
-#[derive(Default)]
 pub struct Remote {
     config: Mutex<Config>,
     running: Mutex<Option<Running>>,
     file: Option<PathBuf>,
+    secrets: Arc<Secrets>,
 }
 
 #[derive(Serialize)]
@@ -63,7 +70,13 @@ impl Remote {
     pub fn load(app: &AppHandle) -> Self {
         let file = app.path().app_data_dir().ok().map(|d| d.join("remote.json"));
         let config: Config = file.as_deref().and_then(hifi_engine::store::load_json).unwrap_or_default();
-        let r = Self { config: Mutex::new(config), running: Mutex::new(None), file };
+        let old = config.token.clone();
+        let r = Self { config: Mutex::new(config), running: Mutex::new(None), file, secrets: crate::secrets::shared() };
+        // A token in a file written before: to the system's store, and the file written again
+        // without it (if the store has nowhere to keep it, the file stays as it was).
+        if !old.is_empty() && r.secrets.set(REMOTE_TOKEN, &old) {
+            r.save();
+        }
         if r.config.lock().unwrap().enabled {
             let _ = r.start(app);
         }
@@ -71,8 +84,12 @@ impl Remote {
     }
 
     fn save(&self) {
+        let c = self.config.lock().unwrap().clone();
+        if !c.token.is_empty() {
+            self.secrets.set(REMOTE_TOKEN, &c.token);
+        }
         if let Some(f) = &self.file {
-            let _ = hifi_engine::store::save_json(f, &*self.config.lock().unwrap());
+            let _ = hifi_engine::store::save_json(f, &c);
         }
     }
 
@@ -82,6 +99,9 @@ impl Remote {
             return Ok(());
         }
         let mut c = self.config.lock().unwrap();
+        if c.token.is_empty() {
+            c.token = self.secrets.get(REMOTE_TOKEN).unwrap_or_default();
+        }
         if c.token.len() < 32 {
             c.token = http::random_hex();
         }

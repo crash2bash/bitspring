@@ -33,7 +33,7 @@ import dev.local.hifi.ui.theme.Type
  * address filled in, the focus on the user name). The address, the user name and password (both
  * left empty: a guest), the share (for a server that doesn't list its shares) and the name the
  * list shows. "Connect" checks the account with the server; it is kept only if the server takes
- * it, and the password stays in the app's data on this phone.
+ * it, and the password stays on this phone, sealed by its Keystore (core/Secrets.kt).
  */
 @Composable
 fun SmbSheet(state: NetworkState) {

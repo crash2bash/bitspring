@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, anyhow, bail};
+use hifi_engine::secrets::Secrets;
 use hifi_engine::{Hint, Track, TrackMeta, UserError};
 use serde::{Deserialize, Serialize};
 
@@ -139,7 +140,8 @@ pub struct PlaylistPage {
     pub tracks: Vec<STrack>,
 }
 
-/// What survives a restart: tokens, the web player's app id and secrets, the quality wish.
+/// What survives a restart: who is signed in, the web player's app id and secrets (the same
+/// for everyone), the quality wish. The tokens are kept by the system's store.
 #[derive(Default, Serialize, Deserialize)]
 struct Saved {
     #[serde(default)]
@@ -171,22 +173,77 @@ pub struct LoginStart {
     pub redirect: String,
 }
 
-/// Both services, their sign-ins kept in one JSON file (readable by the user only).
+/// Where the system's store keeps each service's token.
+const QOBUZ_TOKEN: &str = "qobuz";
+const TIDAL_TOKEN: &str = "tidal";
+
+/// Both services: who is signed in kept in one JSON file (readable by the user only), the
+/// tokens in the system's store ([`Secrets`]), read from there when first needed.
 pub struct Streaming {
     path: PathBuf,
     saved: Mutex<Saved>,
+    secrets: Arc<Secrets>,
     /// TIDAL PKCE verifier of the sign-in under way.
     pending_tidal: Mutex<Option<tidal::Pending>>,
     covers: Mutex<HashMap<String, Arc<Vec<u8>>>>,
 }
 
 impl Streaming {
-    pub fn load(path: PathBuf) -> Self {
-        let saved = hifi_engine::store::load_json(&path).unwrap_or_default();
-        Self { path, saved: Mutex::new(saved), pending_tidal: Mutex::new(None), covers: Mutex::new(HashMap::new()) }
+    pub fn load(path: PathBuf, secrets: Arc<Secrets>) -> Self {
+        let saved: Saved = hifi_engine::store::load_json(&path).unwrap_or_default();
+        // Tokens in a file written before they went to the system's store: there now, and the
+        // file written again without them, once the store has kept them all (else they stay in
+        // the file as they were until the next change writes it).
+        let old = saved.qobuz.as_ref().is_some_and(|a| !a.token.is_empty()) || saved.tidal.as_ref().is_some_and(|a| !a.refresh_token.is_empty());
+        let s = Self { path, saved: Mutex::new(saved), secrets, pending_tidal: Mutex::new(None), covers: Mutex::new(HashMap::new()) };
+        if old && s.keep_tokens() {
+            s.save();
+        }
+        s
+    }
+
+    /// The tokens to the system's store (a service signed out: its token gone from there).
+    /// Whether the store kept them all; a token it couldn't keep lasts this run.
+    fn keep_tokens(&self) -> bool {
+        let (qobuz, tidal) = {
+            let s = self.saved.lock().unwrap();
+            (s.qobuz.as_ref().map(|a| a.token.clone()), s.tidal.as_ref().map(|a| a.refresh_token.clone()))
+        };
+        let mut all = true;
+        for (name, token) in [(QOBUZ_TOKEN, qobuz), (TIDAL_TOKEN, tidal)] {
+            all &= match token {
+                Some(t) if !t.is_empty() => self.secrets.set(name, &t),
+                // Signed in, the token not read from the store yet: it is there as it was.
+                Some(_) => true,
+                None => self.secrets.delete(name).map_err(|e| log::warn!("streaming: {name}'s token not forgotten: {e}")).is_ok(),
+            };
+        }
+        all
+    }
+
+    /// The tokens from the system's store, for accounts that don't have them yet this run.
+    fn read_tokens(&self) {
+        let (need_qobuz, need_tidal) = {
+            let s = self.saved.lock().unwrap();
+            (s.qobuz.as_ref().is_some_and(|a| a.token.is_empty()), s.tidal.as_ref().is_some_and(|a| a.refresh_token.is_empty()))
+        };
+        let qobuz = need_qobuz.then(|| self.secrets.get(QOBUZ_TOKEN)).flatten();
+        let tidal = need_tidal.then(|| self.secrets.get(TIDAL_TOKEN)).flatten();
+        let mut s = self.saved.lock().unwrap();
+        if let (Some(t), Some(a)) = (qobuz, s.qobuz.as_mut()) {
+            a.token = t;
+        }
+        if let (Some(t), Some(a)) = (tidal, s.tidal.as_mut()) {
+            a.refresh_token = t;
+            // The access token isn't kept: a refresh gets one.
+            if a.access_token.is_empty() {
+                a.expires_at = 0;
+            }
+        }
     }
 
     fn save(&self) {
+        self.keep_tokens();
         let s = self.saved.lock().unwrap();
         let Ok(bytes) = serde_json::to_vec(&*s) else { return };
         drop(s);
@@ -299,7 +356,9 @@ impl Streaming {
     }
 
     fn qobuz(&self) -> Result<qobuz::Client> {
-        let account = self.saved.lock().unwrap().qobuz.clone().ok_or_else(|| anyhow!(UserError::SignInNeeded { service: "Qobuz".into() }))?;
+        self.read_tokens();
+        let account = self.saved.lock().unwrap().qobuz.clone().filter(|a| !a.token.is_empty());
+        let account = account.ok_or_else(|| anyhow!(UserError::SignInNeeded { service: "Qobuz".into() }))?;
         let app = match self.saved.lock().unwrap().qobuz_app.clone() {
             Some(a) if a.app_id == account.app_id => a,
             _ => self.qobuz_app()?,
@@ -309,7 +368,9 @@ impl Streaming {
 
     /// A TIDAL client with a fresh token (refreshed and saved when it ran out).
     fn tidal(&self) -> Result<tidal::Client> {
-        let account = self.saved.lock().unwrap().tidal.clone().ok_or_else(|| anyhow!(UserError::SignInNeeded { service: "TIDAL".into() }))?;
+        self.read_tokens();
+        let account = self.saved.lock().unwrap().tidal.clone().filter(|a| !a.refresh_token.is_empty());
+        let account = account.ok_or_else(|| anyhow!(UserError::SignInNeeded { service: "TIDAL".into() }))?;
         let (client, refreshed) = tidal::Client::new(account)?;
         if refreshed {
             self.saved.lock().unwrap().tidal = Some(client.account.clone());
@@ -494,6 +555,93 @@ fn best_match<'a>(hits: &'a [STrack], title: &str, artist: Option<&str>, duratio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hifi_engine::secrets::{MemoryStore, SERVICE, SecretError, SecretStore};
+
+    /// `streaming.json` as it was before the tokens went to the system's store.
+    const OLD_FILE: &str = r#"{"qobuz":{"app_id":"123","token":"qobuz-token","user_id":7,"user":"me","secret":null,"note":null},"qobuz_app":null,"tidal":{"access_token":"tidal-access","refresh_token":"tidal-refresh","expires_at":4102444800,"user_id":8,"country":"DE","user":"me","unique_key":"k"},"quality":"max"}"#;
+
+    fn temp_file(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bitspring-streaming-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("streaming.json")
+    }
+
+    struct Nowhere;
+
+    impl SecretStore for Nowhere {
+        fn get(&self, _: &str, _: &str) -> Result<Option<String>, SecretError> {
+            Err(SecretError::Unavailable("none".into()))
+        }
+        fn set(&self, _: &str, _: &str, _: &str) -> Result<(), SecretError> {
+            Err(SecretError::Unavailable("none".into()))
+        }
+        fn delete(&self, _: &str, _: &str) -> Result<(), SecretError> {
+            Err(SecretError::Unavailable("none".into()))
+        }
+    }
+
+    #[test]
+    fn old_tokens_move_to_the_store_and_out_of_the_file() {
+        let file = temp_file("migrate");
+        std::fs::write(&file, OLD_FILE).unwrap();
+        let store = MemoryStore::default();
+        let s = Streaming::load(file.clone(), Arc::new(Secrets::new(store.clone())));
+        assert_eq!(store.get(SERVICE, QOBUZ_TOKEN).unwrap().as_deref(), Some("qobuz-token"));
+        assert_eq!(store.get(SERVICE, TIDAL_TOKEN).unwrap().as_deref(), Some("tidal-refresh"));
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(!written.contains("token") && !written.contains("tidal-"), "{written}");
+        assert!(written.contains("\"user\":\"me\"") && written.contains("\"quality\":\"max\""), "the rest stays: {written}");
+        // This run still has the access token it read.
+        assert_eq!(s.saved.lock().unwrap().tidal.as_ref().unwrap().access_token, "tidal-access");
+
+        // The next start: signed in as before, the tokens read from the store when needed.
+        let next = Streaming::load(file.clone(), Arc::new(Secrets::new(store.clone())));
+        assert!(next.signed_in(Service::Qobuz) && next.signed_in(Service::Tidal));
+        next.read_tokens();
+        let saved = next.saved.lock().unwrap();
+        assert_eq!(saved.qobuz.as_ref().unwrap().token, "qobuz-token");
+        let tidal = saved.tidal.as_ref().unwrap();
+        assert_eq!((tidal.refresh_token.as_str(), tidal.access_token.as_str(), tidal.expires_at), ("tidal-refresh", "", 0), "refreshed before use");
+        drop(saved);
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    #[test]
+    fn signing_out_forgets_the_token() {
+        let file = temp_file("logout");
+        std::fs::write(&file, OLD_FILE).unwrap();
+        let store = MemoryStore::default();
+        let s = Streaming::load(file.clone(), Arc::new(Secrets::new(store.clone())));
+        s.logout(Service::Qobuz);
+        assert_eq!(store.get(SERVICE, QOBUZ_TOKEN).unwrap(), None);
+        assert_eq!(store.get(SERVICE, TIDAL_TOKEN).unwrap().as_deref(), Some("tidal-refresh"));
+        assert!(!s.signed_in(Service::Qobuz));
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    #[test]
+    fn a_token_missing_from_the_store_means_signing_in_again() {
+        let file = temp_file("missing");
+        std::fs::write(&file, r#"{"qobuz":{"app_id":"123","user_id":7,"user":"me"}}"#).unwrap();
+        let s = Streaming::load(file.clone(), Arc::new(Secrets::new(MemoryStore::default())));
+        let e = s.qobuz().err().expect("no token");
+        assert!(matches!(e.downcast_ref::<UserError>(), Some(UserError::SignInNeeded { .. })), "{e}");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    #[test]
+    fn with_no_store_the_old_file_stays_as_it_was() {
+        let file = temp_file("nowhere");
+        std::fs::write(&file, OLD_FILE).unwrap();
+        let s = Streaming::load(file.clone(), Arc::new(Secrets::new(Nowhere)));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), OLD_FILE);
+        assert_eq!(s.saved.lock().unwrap().qobuz.as_ref().unwrap().token, "qobuz-token", "known for this run");
+        // The next change writes the file, without them.
+        s.set_quality(Quality::Cd);
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("token"));
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
 
     #[test]
     fn picks_the_right_hit() {

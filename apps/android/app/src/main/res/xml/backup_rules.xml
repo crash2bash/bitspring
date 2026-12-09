@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What a backup leaves out (Android 11 and older; data_extraction_rules.xml from Android 12).
+     The secrets (core/Secrets.kt) are sealed with a key that stays on the phone: no use in a
+     backup. The core's files that kept a password or a sign-in in older versions stay out too,
+     in case one is backed up before the app has run once since the update and moved them to
+     Secrets: the servers on the network (network.json), the streaming sign-ins (streaming.json),
+     the phone remote's address (remote.json). -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="secrets.xml" />
+    <exclude domain="root" path="network.json" />
+    <exclude domain="root" path="streaming.json" />
+    <exclude domain="root" path="remote.json" />
+</full-backup-content>

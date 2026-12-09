@@ -28,7 +28,7 @@ pub struct TrackInfo {
     pub cover: Option<Vec<u8>>,
 }
 
-fn with_env<R>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<R>) -> Option<R> {
+pub(crate) fn with_env<R>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<R>) -> Option<R> {
     let ctx = ndk_context::android_context();
     // SAFETY: ndk-context holds the process's JavaVM and a global ref to the app Context.
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
@@ -222,7 +222,7 @@ pub fn storage_root() -> Option<String> {
 
 /// One of our Kotlin classes, through the app's class loader (a native thread's default one
 /// can't see app classes).
-fn app_class<'a>(env: &mut JNIEnv<'a>, ctx: &JObject, name: &str) -> jni::errors::Result<JClass<'a>> {
+pub(crate) fn app_class<'a>(env: &mut JNIEnv<'a>, ctx: &JObject, name: &str) -> jni::errors::Result<JClass<'a>> {
     let loader = env.call_method(ctx, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
     let name = env.new_string(name)?;
     let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;

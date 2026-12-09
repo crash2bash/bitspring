@@ -35,6 +35,7 @@ pub mod quality;
 pub mod rate;
 pub mod ripcheck;
 pub mod sacd;
+pub mod secrets;
 pub mod smart;
 pub mod ring;
 pub mod store;
