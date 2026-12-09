@@ -97,7 +97,10 @@ impl HttpSource {
             return Ok(());
         }
         let mut url = self.url.clone();
-        for _ in 0..=MAX_REDIRECTS {
+        // A server may refuse any range for some files (MiniDLNA its album art, with 406): from
+        // the start, such a file is asked for again whole, and can't seek.
+        let mut ranged = true;
+        for _ in 0..=MAX_REDIRECTS + 1 {
             let u = Url::parse(&url)?;
             if u.path.bytes().chain(u.host.bytes()).any(|b| b.is_ascii_control() || b == b' ') {
                 bail!("bad URL from a network device: {url:?}");
@@ -108,8 +111,9 @@ impl HttpSource {
             let _ = conn.set_nodelay(true);
             let host = if u.host.contains(':') { format!("[{}]", u.host) } else { u.host.clone() };
             // Range even from 0: the answer (206 or not) says whether the server can seek.
+            let range = if ranged { format!("Range: bytes={from}-\r\n") } else { String::new() };
             let req = format!(
-                "GET {} HTTP/1.1\r\nHost: {host}:{}\r\nUser-Agent: BitSpring DLNA/1.0\r\nAccept: */*\r\nRange: bytes={from}-\r\nConnection: close\r\ngetcontentFeatures.dlna.org: 1\r\n\r\n",
+                "GET {} HTTP/1.1\r\nHost: {host}:{}\r\nUser-Agent: BitSpring DLNA/1.0\r\nAccept: */*\r\n{range}Connection: close\r\ngetcontentFeatures.dlna.org: 1\r\n\r\n",
                 u.path, u.port
             );
             (&conn).write_all(req.as_bytes())?;
@@ -126,6 +130,10 @@ impl HttpSource {
                 url = next;
                 continue;
             }
+            if ranged && from == 0 && matches!(status, 400 | 406 | 416) {
+                ranged = false;
+                continue;
+            }
             let length = headers.get("content-length").and_then(|n| n.parse::<u64>().ok());
             match status {
                 206 => {
@@ -136,7 +144,7 @@ impl HttpSource {
                     self.pos = from;
                 }
                 200 => {
-                    self.ranges = headers.get("accept-ranges").is_some_and(|a| a.eq_ignore_ascii_case("bytes"));
+                    self.ranges = ranged && headers.get("accept-ranges").is_some_and(|a| a.eq_ignore_ascii_case("bytes"));
                     self.len = length.or(self.len);
                     self.pos = 0;
                 }
@@ -240,6 +248,12 @@ mod tests {
 
     /// A server of `data` that takes ranges (or not), and may hang up after `cut` bytes once.
     fn serve(data: Arc<Vec<u8>>, ranges: bool, cut: Option<usize>) -> String {
+        serve_with(data, ranges, cut, false)
+    }
+
+    /// As [`serve`]; `refuse`: a request with any range is answered 406, as MiniDLNA answers
+    /// one for its album art.
+    fn serve_with(data: Arc<Vec<u8>>, ranges: bool, cut: Option<usize>, refuse: bool) -> String {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -248,6 +262,10 @@ mod tests {
                 let Ok(mut c) = conn else { break };
                 let mut r = BufReader::new(c.try_clone().unwrap());
                 let Ok((_, _, headers)) = read_head(&mut r) else { continue };
+                if refuse && headers.contains_key("range") {
+                    let _ = c.write_all(b"HTTP/1.1 406 Not Acceptable\r\nContent-Length: 0\r\n\r\n");
+                    continue;
+                }
                 let from = headers
                     .get("range")
                     .and_then(|v| v.strip_prefix("bytes="))
@@ -258,7 +276,8 @@ mod tests {
                 let head = if ranges && headers.contains_key("range") {
                     format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{}\r\nContent-Type: audio/flac\r\n\r\n", body.len(), data.len() - 1, data.len())
                 } else {
-                    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: audio/flac\r\n\r\n", body.len())
+                    let says = if refuse { "Accept-Ranges: bytes\r\n" } else { "" };
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: audio/flac\r\n{says}\r\n", body.len())
                 };
                 let _ = c.write_all(head.as_bytes());
                 let send = match cut.take() {
@@ -323,5 +342,16 @@ mod tests {
         s.read_exact(&mut b).unwrap();
         assert_eq!(&b[..], &d[1000..1010]);
         assert!(s.seek(SeekFrom::Start(0)).is_err());
+    }
+
+    #[test]
+    fn a_file_the_server_wont_give_in_ranges_is_asked_for_whole() {
+        let d = data();
+        let mut s = HttpSource::open(&serve_with(d.clone(), true, None, true)).unwrap();
+        assert!(!s.is_seekable(), "it said Accept-Ranges, but refused one");
+        assert_eq!(s.byte_len(), Some(d.len() as u64));
+        let mut all = Vec::new();
+        s.read_to_end(&mut all).unwrap();
+        assert!(all == *d);
     }
 }

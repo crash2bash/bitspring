@@ -26,7 +26,9 @@ local file. DSD (DSF, DFF), APE, WavPack, TTA and DTS are copied whole into the 
 first (`<cache>/network`, at most 4 GB, oldest first out; a file over 3 GB doesn't play), then
 play as a local file does — DSD natively or as DoP where the DAC takes it. That first copy takes
 a moment (a DSD128 track is a few hundred MB). A media server that can't send part of a file
-(no Range, or no length) gets the same: the file is copied first, then played from the copy. An SACD image (.iso) isn't listed on a share: its
+(no Range, or no length) gets the same: the file is copied first, then played from the copy. A file
+the server won't send in parts at all (MiniDLNA answers 406 to a Range on its album art) is asked
+for again whole. An SACD image (.iso) isn't listed on a share: its
 tracks are the library's, once its folder is scanned. A media server's raw PCM copies
 (audio/L16, L24) are left out. A CD rip hiding DTS in its PCM plays as the 5.1 it is, as it
 does from a local file, and so does an AAC file's gapless edit list.
