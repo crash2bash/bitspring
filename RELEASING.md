@@ -34,7 +34,7 @@ pull requests raising the minor at once then meet as a conflict here, before any
 
 | Line | What it brings |
 | --- | --- |
-| 0.29 | Per-platform versions begin. Android: native DSD over BitSpring's own USB driver. |
+| 0.29 | Per-platform versions begin. Android: native DSD over BitSpring's own USB driver. Android, Mac, Windows: the equalizer's presets restored from a backup file. |
 
 ## Tags and GitHub releases
 

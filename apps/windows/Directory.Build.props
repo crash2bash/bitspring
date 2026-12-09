@@ -18,12 +18,12 @@
     <!--
       The app's version, the one place it is set: the assemblies, the exe's manifest, the
       core's start (crash reports, the updater's comparisons), Settings → About, the installer
-      and the MSIX (as 0.28.1.0) all take it from here. Windows counts its own versions, apart
+      and the MSIX (as 0.29.0.0) all take it from here. Windows counts its own versions, apart
       from the other apps' (RELEASING.md at the repository's root). Installed Tauri copies
       compare it with their own version, and every Tauri version shipped for Windows is below
       0.28.0, where the native app took over.
     -->
-    <BitSpringVersion>0.28.1</BitSpringVersion>
+    <BitSpringVersion>0.29.0</BitSpringVersion>
     <!--
       Which build this is (pass -p:BitSpringChannel=... or build.ps1 -Channel):
         Dev     - the default for every local build: folders of its own (app.bitspring.dev),

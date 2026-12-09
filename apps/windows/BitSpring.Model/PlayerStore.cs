@@ -149,7 +149,7 @@ public sealed partial class PlayerStore : ObservableObject
         Exclusive = settings.Bool("exclusive", true);
         dopDevices = [.. settings.StringList("dopDevices")];
         dspByDevice = settings.Decoded("dspByDevice", ModelJson.Default.DictionaryStringDspEntry) ?? [];
-        Fades = settings.Bool("fades", true);
+        Fades = settings.Bool("fades", false);
         Crossfade = settings.Double("crossfade", 0);
         lastOutput = $"{Selected}|{Exclusive}";
         lastSelected = Selected;

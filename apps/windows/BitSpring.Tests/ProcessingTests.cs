@@ -341,10 +341,16 @@ public sealed class ProcessingTests
     {
         var p = await Player.Loaded();
         var s = p.SettingsPage();
-        Assert.True(s.Fades);
+        // Off unless the listener turns it on (the start is in AFreshStartTurnsSmoothPauseOff).
+        Assert.False(s.Fades);
         Assert.False(s.Crossfade);
         Assert.Equal(["2 s", "4 s", "6 s", "8 s", "12 s"], s.CrossfadeChoices);
         Assert.Equal(2, s.CrossfadeIndex);
+
+        s.SetFades(true);
+        Assert.Equal("true", p.LastSent("set_fades")["on"]!.ToJsonString());
+        Assert.True(p.Settings.Bool("fades", false));
+        Assert.True(s.Fades);
 
         s.SetFades(false);
         Assert.Equal("false", p.LastSent("set_fades")["on"]!.ToJsonString());
@@ -368,15 +374,27 @@ public sealed class ProcessingTests
     public async Task TheSettingsAreKeptAtTheNextStart()
     {
         var p = await Player.Loaded();
-        p.Store.SetFades(false);
+        p.Store.SetFades(true);
         p.Store.SetCrossfade(8);
         var again = new PlayerStore(new PlayerApi(p.Core), p.Settings, Texts.English, InlineDispatcher.Instance);
         p.Core.Asked.Clear();
         await again.LoadAsync();
-        Assert.False(again.Fades);
+        // Turned on, it stays on: the core is on by itself, so nothing is sent.
+        Assert.True(again.Fades);
+        Assert.DoesNotContain(p.Core.Asked, a => a.Command == "set_fades");
         Assert.Equal(8, again.Crossfade);
-        Assert.Equal("false", p.LastSent("set_fades")["on"]!.ToJsonString());
         Assert.Equal(8, (double?)p.LastSent("set_crossfade")["secs"]);
+    }
+
+    [Fact]
+    public async Task AFreshStartTurnsSmoothPauseOff()
+    {
+        // Nothing saved: the core, on by itself, is told to leave the fades out.
+        var p = await Player.Loaded();
+        var fresh = new PlayerStore(new PlayerApi(p.Core), new UiSettings(new JsonObject()), Texts.English, InlineDispatcher.Instance);
+        await fresh.LoadAsync();
+        Assert.False(fresh.Fades);
+        Assert.Equal("false", p.LastSent("set_fades")["on"]!.ToJsonString());
     }
 
     [Fact]

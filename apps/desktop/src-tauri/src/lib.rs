@@ -1550,9 +1550,17 @@ fn wanted_next(state: &AppState, before: f64) -> Option<WantNext> {
     };
     // Forget what was lined up for a queue (or a DSD mode) that has changed since, but not
     // what the player has taken in already: that plays, and is shown when it does.
+    let fits = |e: &LinedUp| e.index == index && e.path == path && e.wire == wire;
+    // A successor that no longer fits is let go of first: `upcoming` gives the track in the
+    // player's `next` slot as well as one already taken in, and only the latter must stay.
+    if let Some(up) = p.upcoming() {
+        if !state.lined_up.lock().unwrap().iter().any(|e| Arc::ptr_eq(&e.track, &up) && fits(e)) {
+            p.clear_next();
+        }
+    }
     let up = p.upcoming();
     let taken = |e: &LinedUp| up.as_ref().is_some_and(|u| Arc::ptr_eq(u, &e.track));
-    state.lined_up.lock().unwrap().retain(|e| (e.index == index && e.path == path && e.wire == wire) || taken(e));
+    state.lined_up.lock().unwrap().retain(|e| fits(e) || taken(e));
     if let Some(up) = up {
         let ours = state.lined_up.lock().unwrap().iter().any(|e| Arc::ptr_eq(&e.track, &up));
         if ours {

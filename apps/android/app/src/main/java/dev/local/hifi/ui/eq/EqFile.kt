@@ -68,8 +68,9 @@ fun EqFilePicker(state: EqualizerState) {
         if (uri == null) return@rememberLauncherForActivityResult
         if (what == null) {
             // The app was gone meanwhile and the text with it: no empty file left behind, and
-            // word that nothing was saved.
-            runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, uri) }
+            // word that nothing was saved. Only an empty document goes: one the listener chose
+            // to replace (an earlier backup) is left as it was.
+            if (documentSize(ctx, uri) == 0L) runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, uri) }
             state.error = EngineError(code = "writeFailed", detail = "the app was restarted while the save dialog was open")
             return@rememberLauncherForActivityResult
         }
@@ -100,13 +101,25 @@ fun EqFilePicker(state: EqualizerState) {
     }
 }
 
+/** The document's size as its provider gives it; null where it gives none. */
+private fun documentSize(ctx: Context, uri: Uri): Long? = runCatching {
+    ctx.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+        if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+    }
+}.getOrNull()
+
 /** [text] into the document the save dialog made (replacing what was there); the name it has. */
 private suspend fun writeDocument(ctx: Context, uri: Uri, text: String): String = withContext(Dispatchers.IO) {
     val resolver = ctx.contentResolver
     try {
-        // "wt" where the provider has it (some, Drive among them, only take "w": the document is
-        // new and empty anyway).
-        val out = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull() ?: resolver.openOutputStream(uri, "w")
+        // "wt" where the provider has it (some, Drive among them, only take "w": fine for a new,
+        // empty document, but "w" needn't cut an earlier, longer backup it replaces short).
+        val out = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull()
+            ?: if ((documentSize(ctx, uri) ?: 0L) > 0L) {
+                throw IOException("this place can't replace the file: save it under a new name")
+            } else {
+                resolver.openOutputStream(uri, "w")
+            }
         (out ?: throw IOException("no stream")).use { it.write(text.toByteArray()) }
     } catch (e: CancellationException) {
         throw e

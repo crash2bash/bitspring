@@ -263,7 +263,7 @@ public final class PlayerStore {
         lastDopDevice = device
         dspByDevice = settings.decoded("dspByDevice", as: [String: DspEntry].self) ?? [:]
         launchDevice = device
-        fades = settings.bool("fades", true)
+        fades = settings.bool("fades", false)
         crossfade = settings.double("crossfade", 0)
         eqHintDismissed = settings.stringList("eqHintDismissed")
         // An update from a version with one set of settings for every output (`dsp`): they
@@ -329,7 +329,7 @@ public final class PlayerStore {
     /// and the processing is sent: from then on a track can be played.
     @discardableResult
     public func load() -> Task<Void, Never> {
-        if !settings.bool("fades", true) { quietly { try await $0.setFades(false) } }
+        if !settings.bool("fades", false) { quietly { try await $0.setFades(false) } }
         let crossfade = settings.double("crossfade", 0)
         if crossfade > 0 { quietly { try await $0.setCrossfade(crossfade) } }
         mirrorQueue()
