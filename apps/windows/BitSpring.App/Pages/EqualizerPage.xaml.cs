@@ -118,7 +118,7 @@ public sealed partial class EqualizerPage : Page
     private async Task OpenAsync()
     {
         await Eq.OpenAsync();
-        if (session.Options.Core == CoreChoice.Fake && session.Options.Section == 2 && Eq.Draft is { Bands.Count: > 4 } && Eq.SelectedBand is null)
+        if (session.Options.Core == CoreChoice.Fake && session.Options.Section == StartOptions.EqualizerSection && Eq.Draft is { Bands.Count: > 4 } && Eq.SelectedBand is null)
         {
             // (The design mock has the fifth band chosen.)
             Eq.SelectedBand = 4;

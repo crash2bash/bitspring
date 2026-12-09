@@ -8,9 +8,10 @@ import SwiftUI
 /// The app's sections, the Tauri app's and Android's. `rawValue` is the web UI's `screen` value,
 /// kept under `screen` in ui-settings.json.
 public enum AppTab: String, CaseIterable, Hashable, Sendable {
-    case player, library, eq, queue, streaming
+    case player, library, eq, queue, streaming, network
 
-    static let phoneTabs: [AppTab] = [.player, .library, .eq, .queue]
+    /// (The Network section is every build's, the iPhone's too: beside the Library.)
+    static let phoneTabs: [AppTab] = [.player, .library, .network, .eq, .queue]
 
     var labelKey: String { "tab.\(rawValue)" }
 
@@ -21,6 +22,7 @@ public enum AppTab: String, CaseIterable, Hashable, Sendable {
         case .eq: "slider.vertical.3"
         case .queue: "music.note.list"
         case .streaming: "antenna.radiowaves.left.and.right"
+        case .network: "server.rack"
         }
     }
 }
@@ -54,6 +56,8 @@ public final class AppModel {
     /// The playlists: the list, the one open, the rule editor, the picker that adds to one.
     public let playlists: PlaylistStore
     public let streaming: StreamingStore
+    /// The media servers and shared folders on the network (every build's).
+    public let network: NetworkStore
     /// The playing track's lyrics, and those found this run.
     public let lyrics: LyricsStore
     /// The tag editor open (a sheet), with what has been typed in it.
@@ -143,6 +147,12 @@ public final class AppModel {
         eq = EqStore(api: api, player: store)
         playlists = PlaylistStore(api: api, player: store)
         streaming = StreamingStore(api: api, settings: settings, player: store)
+        // (The iPhone looks for shared folders through Bonjour: the core's own search needs the
+        // multicast entitlement there. Not on the stand-in, which has its own.)
+        let findShares: (@Sendable () async -> [FoundShare])? = platform == .iPhone && !(backend is FakeBackend)
+            ? { @Sendable in await ShareFinder.find() }
+            : nil
+        network = NetworkStore(api: api, player: store, findShares: findShares)
         lyrics = LyricsStore(api: api)
         checks = AlbumChecks(api: api, library: library)
         abx = AbxStore(api: api, player: store)
@@ -251,6 +261,7 @@ public final class AppModel {
                 if streaming.available, let demo { await prepareStreamingScene(demo) }
             }
         }
+        if let demo, DemoScene.networkScenes.contains(demo) { Task { await prepareNetworkScene(demo) } }
         return store.load()
     }
 
@@ -316,8 +327,31 @@ public final class AppModel {
         }
     }
 
+    /// The Network scenes: the servers found, an album of the media server open, or the sign-in
+    /// a computer asked for.
+    private func prepareNetworkScene(_ scene: DemoScene) async {
+        await network.open().value
+        switch scene {
+        case .netFolder:
+            guard let server = network.servers.first(where: { !$0.isShare && $0.online }) else { return }
+            network.open(server)
+            for (depth, title) in ["Music", "Albums", "Nordlys"].enumerated() {
+                for _ in 0..<100 where network.entries(depth: depth) == nil { try? await Task.sleep(for: .milliseconds(30)) }
+                guard let folder = network.entries?.first(where: { $0.isFolder && $0.title == title }) else { return }
+                network.open(folder: folder)
+            }
+        case .netLogin:
+            if let studio = network.servers.first(where: { $0.isShare && !$0.saved }) { network.open(studio) }
+        default:
+            break
+        }
+    }
+
     /// The Streaming tab tapped again scrolls back to the top after closing any detail page.
     var streamingHome = 0
+
+    /// The Network tab tapped again: back to its servers, then up to the top of their list.
+    var networkHome = 0
 
     /// The Library's tab tapped again with nothing open over or beside its lists: they scroll
     /// up to their top.
@@ -330,6 +364,10 @@ public final class AppModel {
     func tabAgain(_ again: AppTab) {
         if again == .streaming {
             if streaming.open != nil { streaming.back() } else { streamingHome += 1 }
+            return
+        }
+        if again == .network {
+            if network.place != nil { network.close() } else { networkHome += 1 }
             return
         }
         guard again == .library else { return }
@@ -373,6 +411,25 @@ public final class AppModel {
                     case .album, .playlist: false
                     default: true
                     }
+                }
+            }
+        )
+    }
+
+    /// The Network section's pages (the iPhone's): the server's top and each folder walked into,
+    /// pushed over the list of servers; going back pops them.
+    var networkPath: Binding<[NetRoute]> {
+        Binding(
+            get: { [self] in
+                guard let place = network.place else { return [] }
+                return place.steps.indices.map { NetRoute(server: place.server.id, depth: $0) }
+            },
+            set: { [self] routes in
+                guard let place = network.place else { return }
+                if routes.isEmpty {
+                    network.close()
+                } else if routes.count < place.steps.count {
+                    network.go(to: routes.count - 1)
                 }
             }
         )
@@ -550,4 +607,11 @@ public final class AppModel {
 private struct SendableImages: @unchecked Sendable {
     let cover: CGImage?
     let ambient: CGImage?
+}
+
+/// A page of the Network section (the iPhone's stack): the step at `depth` of the way into
+/// `server`.
+struct NetRoute: Hashable {
+    let server: String
+    let depth: Int
 }

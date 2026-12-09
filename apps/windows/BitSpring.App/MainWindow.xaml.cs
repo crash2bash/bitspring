@@ -150,7 +150,7 @@ public sealed partial class MainWindow : Window
         session.Streaming.PropertyChanged += (_, e) =>
         {
             // (A build without the services, or they went: away from their section.)
-            if (e.PropertyName == nameof(StreamingStore.Available) && !session.Streaming.Available && section == 2 && !inSettings)
+            if (e.PropertyName == nameof(StreamingStore.Available) && !session.Streaming.Available && section == StartOptions.StreamingSection && !inSettings)
             {
                 Sections.SelectedItem = PlayerSection;
             }
@@ -332,12 +332,13 @@ public sealed partial class MainWindow : Window
         ShowBar();
     }
 
-    /// <summary>Now Playing, the Library, Streaming, the Equalizer.</summary>
+    /// <summary>Now Playing, the Library, Streaming, the Network, the Equalizer (<see cref="StartOptions.PlayerSection"/> and on).</summary>
     private static Type PageOf(int section) => section switch
     {
-        0 => typeof(NowPlayingPage),
-        1 => typeof(LibraryPage),
-        2 => typeof(StreamingPage),
+        StartOptions.PlayerSection => typeof(NowPlayingPage),
+        StartOptions.LibrarySection => typeof(LibraryPage),
+        StartOptions.StreamingSection => typeof(StreamingPage),
+        StartOptions.NetworkSection => typeof(NetworkPage),
         _ => typeof(EqualizerPage),
     };
 

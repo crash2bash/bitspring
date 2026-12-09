@@ -64,7 +64,8 @@ private struct HeaderTabs: View {
 
     var body: some View {
         let current = model.tab == .queue ? AppTab.player : model.tab
-        let tabs: [AppTab] = model.streaming.available ? [.player, .library, .streaming, .eq] : [.player, .library, .eq]
+        // (Network beside Streaming: every build has it, as the App Store's has no Streaming.)
+        let tabs: [AppTab] = model.streaming.available ? [.player, .library, .streaming, .network, .eq] : [.player, .library, .network, .eq]
         GlassPills(items: tabs.map { ($0, s.t("nav.\($0.rawValue)")) }, selection: current, label: s.t("nav.screens"), size: 14, font: .medium, pad: EdgeInsets(top: 6, leading: 15, bottom: 6, trailing: 15), again: { model.tabAgain($0) }) { tab in
             model.tab = tab
         }

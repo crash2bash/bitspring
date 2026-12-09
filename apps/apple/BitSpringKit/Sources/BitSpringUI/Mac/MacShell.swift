@@ -143,6 +143,7 @@ struct MacShell: View {
             case .library: MacLibrary()
             case .streaming:
                 if model.streaming.available { MacStreaming() } else { MacLibrary() }
+            case .network: MacNetwork()
             case .eq: MacEqualizer()
             }
         }

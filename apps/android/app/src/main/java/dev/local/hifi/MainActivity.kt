@@ -355,7 +355,7 @@ class MainActivity : ComponentActivity() {
      * `adb shell am start -n dev.local.hifi.native/dev.local.hifi.MainActivity --es look glass --es face signal`
      * (the website flavor's; the Play and 4PDA flavors' are app.bitspring.player.native).
      * Extras: backend (fake: the stand-in engine, at a cold start only), look (material|glass),
-     * language (auto|en|ru|ar|…), tab (player|library|eq|queue), face (cover|signal|lyrics),
+     * language (auto|en|ru|ar|…), tab (player|library|streaming|network|eq|queue), face (cover|signal|lyrics),
      * signal (bitperfect|processed|lossy|none|empty: the stand-in only), fakeDac (the stand-in's DAC
      * name, e.g. "USB-Audio - FiiO Q7"; shown from the next `signal`), settings (true|false),
      * sheet (output|enhancers|none), blur (true|false: the no-blur fallback's fill), paneBlur (true|false:

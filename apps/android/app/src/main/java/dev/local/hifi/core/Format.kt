@@ -92,6 +92,8 @@ fun Strings.errorText(e: EngineError): String = when (e.code) {
     "irChannels" -> t("error.irChannels", "channels" to num(e.channels ?: 0))
     "irTooLong" -> t("error.irTooLong", "seconds" to num(e.seconds ?: 0.0))
     "serviceUnreachable" -> t("error.serviceUnreachable", "service" to e.service, "detail" to e.detail)
+    "networkLogin" -> t("error.networkLogin", "server" to e.server)
+    "networkUnreachable" -> t("error.networkUnreachable", "server" to e.server, "detail" to e.detail)
     else -> t("error.${e.code}", "detail" to e.detail, "service" to e.service)
 }
 

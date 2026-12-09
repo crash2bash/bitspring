@@ -2,8 +2,8 @@ using System.Text.Json;
 
 namespace BitSpring.Model;
 
-// The commands of the playlists, the quality check, the blind test, the streaming services and
-// the stars (api.ts's names, as PlayerApi.cs has the rest).
+// The commands of the playlists, the quality check, the blind test, the streaming services, the
+// network's media servers and shares, and the stars (api.ts's names, as PlayerApi.cs has the rest).
 public sealed partial class PlayerApi
 {
     // MARK: Stars
@@ -205,4 +205,41 @@ public sealed partial class PlayerApi
             w.WriteString("playlistId", playlistId);
             w.WriteString("service", service);
         }), Json.Double).ConfigureAwait(false);
+
+    // MARK: The network (media servers, shared folders; every build has them)
+
+    /// <summary>The servers known now (saved ones, and those found lately): no search, at once.</summary>
+    public Task<List<NetServer>> NetworkServersAsync() => Need("network_servers", null, Json.ListNetServer);
+
+    /// <summary>The servers after looking for them on the network (about 3 s).</summary>
+    public Task<List<NetServer>> NetworkDiscoverAsync() => Need("network_discover", null, Json.ListNetServer);
+
+    /// <summary>A folder's entries: folders and tracks (<paramref name="folder"/> null: the server's top).</summary>
+    public Task<List<NetEntry>> NetworkBrowseAsync(string server, string? folder) =>
+        Need("network_browse", Args(w =>
+        {
+            w.WriteString("server", server);
+            WriteString(w, "folder", folder);
+        }), Json.ListNetEntry);
+
+    /// <summary>
+    /// A computer's shared folders, checked with this account and saved (an empty
+    /// <paramref name="user"/> is a guest). <paramref name="share"/>: for a computer that doesn't
+    /// list its shares. Refused with <c>networkLogin</c> when the account isn't taken.
+    /// </summary>
+    public Task<NetServer> NetworkAddSmbAsync(string host, string user, string password, string? name, string? share) =>
+        Need("network_add_smb", Args(w =>
+        {
+            w.WriteString("host", host);
+            w.WriteString("user", user);
+            w.WriteString("password", password);
+            WriteString(w, "name", name);
+            WriteString(w, "share", share);
+        }), Json.NetServer);
+
+    /// <summary>A saved server forgotten (a computer's password with it).</summary>
+    public Task NetworkForgetAsync(string server) => Run("network_forget", Args(w => w.WriteString("server", server)));
+
+    /// <summary>The picture an entry named (its <see cref="NetEntry.Art"/>), as a <c>data:</c> URL; null: none.</summary>
+    public Task<string?> NetworkArtAsync(string url) => Ask("network_art", Args(w => w.WriteString("url", url)), Json.String);
 }

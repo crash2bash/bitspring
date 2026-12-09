@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { trackSafeArea } from "$lib/safeArea";
   import { trackTouch } from "$lib/touch";
-  import { api, clock, isNetworkUid, inTauri, isMac, isIOS, isAndroid, isLinux, khz, dsdName, artistLabel, errorText, signalNow, systemVolumeAtUnity, AUDIO_EXTENSIONS, type Device, type DspSettings, type DsdStep, type FilterStep, type UpsampleFilter, type LibraryGoto, type EqState, type IrInfo, type NowPlaying, type PlaylistEntry, type Status, type StreamingStatus, type RemoteCommand } from "$lib/api";
+  import { api, clock, isNetworkUid, isRemoteTrack, inTauri, isMac, isIOS, isAndroid, isLinux, khz, dsdName, artistLabel, errorText, signalNow, systemVolumeAtUnity, AUDIO_EXTENSIONS, type Device, type DspSettings, type DsdStep, type FilterStep, type UpsampleFilter, type LibraryGoto, type EqState, type IrInfo, type NowPlaying, type PlaylistEntry, type Status, type StreamingStatus, type RemoteCommand } from "$lib/api";
   import { i18n, sentences, t } from "$lib/i18n.svelte";
   import Settings from "$lib/Settings.svelte";
   import Heart from "$lib/Heart.svelte";
@@ -12,6 +12,7 @@
   import AddToPlaylist from "$lib/AddToPlaylist.svelte";
   import Library from "$lib/Library.svelte";
   import Streaming from "$lib/Streaming.svelte";
+  import Network from "$lib/Network.svelte";
   import DevicePicker from "$lib/DevicePicker.svelte";
   import Display from "$lib/Display.svelte";
   import LyricsView from "$lib/Lyrics.svelte";
@@ -243,7 +244,7 @@
   const POLL_PLAYING = 250;
   const POLL_IDLE = 2000;
   const POLL_HIDDEN = 5000;
-  type Screen = "player" | "library" | "queue" | "streaming" | "eq" | "settings";
+  type Screen = "player" | "library" | "queue" | "streaming" | "network" | "eq" | "settings";
   let screen = $state<Screen>(load("screen", "player"));
   /** The settings open over whatever screen was up, and go back to it. */
   let behindSettings: Screen = "player";
@@ -310,7 +311,7 @@
   }
   /** The queue as playlist entries (tags come from the library on the Rust side). */
   function queueEntries(): PlaylistEntry[] {
-    return queue.map((p) => ({ uri: p, title: labelOf(p), artist: labels[p]?.artist ?? null, album: null, duration: null }));
+    return queue.map((p) => ({ uri: p, title: labelOf(p), artist: labels[p]?.artist ?? null, album: labels[p]?.album ?? null, duration: labels[p]?.duration ?? null }));
   }
   /** A tap on the tab already open: that screen goes back to its start (out of an album, up to the top). */
   let tabAgain = $state(0);
@@ -1085,6 +1086,8 @@
       {#if streaming?.available}
         <button class:sel={screen === "streaming"} aria-current={screen === "streaming" ? "page" : undefined} data-label={t("nav.streaming")} onclick={() => openTab("streaming")}>{t("nav.streaming")}</button>
       {/if}
+      <!-- (media servers and shared folders: in every build, store builds too) -->
+      <button class:sel={screen === "network"} aria-current={screen === "network" ? "page" : undefined} data-label={t("nav.network")} onclick={() => openTab("network")}>{t("nav.network")}</button>
       <button class:sel={screen === "eq"} aria-current={screen === "eq" ? "page" : undefined} data-label={t("nav.eq")} onclick={() => openTab("eq")}>{t("nav.eq")}</button>
     </nav>
     <div class="controls">
@@ -1311,6 +1314,10 @@
     <main class="lib">
       <Streaming status={streaming} home={tabAgain} currentPath={testing ? null : (now?.path ?? null)} onstatus={refreshStreaming} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
     </main>
+  {:else if screen === "network"}
+    <main class="lib">
+      <Network home={tabAgain} currentPath={testing ? null : (now?.path ?? null)} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
+    </main>
   {:else}
     <main class="lib">
       <Library currentPath={testing ? null : (now?.path ?? null)} playing={!!now && !testing && status.active && !status.paused} goto={libGoto} ongoto={(n) => libGoto?.n === n && (libGoto = null)} home={tabAgain} {streaming} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
@@ -1367,6 +1374,10 @@
         <span class="tl" data-label={t("tab.streaming")} title={t("nav.streaming")}>{t("tab.streaming")}</span>
       </button>
     {/if}
+    <button class:sel={screen === "network"} aria-current={screen === "network" ? "page" : undefined} onclick={() => openTab("network")}>
+      <svg class="ti ti-network" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect class="box" style="--i: 0" x="3" y="3" width="16" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect class="box" style="--i: 1" x="3" y="12" width="16" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><circle class="dot" style="--i: 0" cx="15.5" cy="6" r="1.1" fill="currentColor" /><circle class="dot" style="--i: 1" cx="15.5" cy="15" r="1.1" fill="currentColor" /></svg>
+      <span class="tl" data-label={t("tab.network")} title={t("nav.network")}>{t("tab.network")}</span>
+    </button>
     <button class:sel={screen === "eq"} aria-current={screen === "eq" ? "page" : undefined} onclick={() => openTab("eq")}>
       <svg class="ti ti-eq" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M5 3v16M11 3v16M17 3v16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><rect class="knob" style="--d: -5px; --i: 0" x="2.5" y="12" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /><rect class="knob" style="--d: 6px; --i: 1" x="8.5" y="6" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /><rect class="knob" style="--d: -4px; --i: 2" x="14.5" y="10" width="5" height="3" rx="1.5" fill="var(--ink)" stroke="currentColor" stroke-width="1.6" /></svg>
       <span class="tl" data-label={t("tab.eq")} title={t("nav.eq")}>{t("tab.eq")}</span>
@@ -1386,7 +1397,8 @@
     <PopMenu at={gotoMenu} label={t("np.gotoMenu")} onclose={() => (gotoMenu = null)}>
       <button role="menuitem" onclick={() => goToLibrary("album")}>{t("mini.openAlbum")}</button>
       {#if now.artist}<button role="menuitem" onclick={() => goToLibrary("artist")}>{t("mini.openArtist")}</button>{/if}
-      <button role="menuitem" onclick={() => goToLibrary("folder")}>{t("mini.openFolder")}</button>
+      <!-- (a streaming or network track is in no library folder) -->
+      {#if !isRemoteTrack(now.path)}<button role="menuitem" onclick={() => goToLibrary("folder")}>{t("mini.openFolder")}</button>{/if}
     </PopMenu>
   {/if}
   {#if picker.entries}
@@ -2648,9 +2660,9 @@
 
   /* --- the phone tab bar: the chosen tab's icon and name come alive when it is chosen, each
      icon in its own way (the ring opens out, the tiles land one by one, the waves go out, the
-     sliders move, the lines fill in), as Telegram's iOS tab bar does. Only transforms and
-     opacity, once per choice; nothing loops, and no part ever vanishes (the icon stays
-     readable through it). `.live` (lens.ts) keeps the first screen still. --- */
+     servers stack up and light, the sliders move, the lines fill in), as Telegram's iOS tab bar
+     does. Only transforms and opacity, once per choice; nothing loops, and no part ever
+     vanishes (the icon stays readable through it). `.live` (lens.ts) keeps the first screen still. --- */
   @media (max-width: 700px), (max-height: 500px) {
     .tabbar :global(.ti *) {
       transform-box: fill-box;
@@ -2675,6 +2687,12 @@
     .tabbar:global(.live) button.sel .ti-streaming .wave {
       transform-origin: center bottom;
       animation: tab-wave 520ms cubic-bezier(0.2, 1.3, 0.4, 1) calc(80ms + var(--i) * 90ms) both;
+    }
+    .tabbar:global(.live) button.sel .ti-network .box {
+      animation: tab-tile 460ms cubic-bezier(0.3, 1.5, 0.5, 1) calc(var(--i) * 70ms) both;
+    }
+    .tabbar:global(.live) button.sel .ti-network .dot {
+      animation: tab-dot 480ms cubic-bezier(0.3, 1.6, 0.5, 1) calc(140ms + var(--i) * 70ms) both;
     }
     .tabbar:global(.live) button.sel .ti-eq .knob {
       animation: tab-knob 620ms cubic-bezier(0.4, 0, 0.2, 1) calc(var(--i) * 60ms) both;

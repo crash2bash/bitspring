@@ -120,4 +120,35 @@ public static class MoreUi
 
     /// <summary>Back: the chevron that points the way the page reads from.</summary>
     public static string BackGlyph(Strings s) => Ui.FlowOf(s) == FlowDirection.RightToLeft ? "" : "";
+
+    // MARK: The network
+
+    /// <summary>A media server's sign (an album), a computer's (a network drive).</summary>
+    public static string ServerGlyph(bool computer) => computer ? "\uE8CE" : "\uE93C";
+
+    /// <summary>A saved server not seen on the network now is drawn quieter.</summary>
+    public static double ServerOpacity(bool online) => online ? 1 : 0.55;
+
+    /// <summary>Under a server's name: what it is, and where ("Computer, nas.local").</summary>
+    public static string ServerLine(string kind, string detail) => Words.List(kind, detail);
+
+    /// <summary>A server as a screen reader says it: "Living room NAS, Computer, nas.local, Offline".</summary>
+    public static string ServerName(string name, string kind, string detail, string badge) => Words.List(name, kind, detail, badge);
+
+    /// <summary>A folder opens further: the chevron points the way the page reads.</summary>
+    public static string ForwardGlyph() => Ui.FlowOf(Words) == FlowDirection.RightToLeft ? "\uE76B" : "\uE76C";
+
+    public static Visibility WhenServers(bool open) => Ui.Shown(!open);
+
+    public static Visibility WhenFolder(bool open) => Ui.Shown(open);
+
+    /// <summary>"Search again" and "Add a computer": with the list of servers.</summary>
+    public static Visibility WhenServerKeys(bool open) => Ui.Shown(!open);
+
+    /// <summary>The ring by the bar: while servers are looked for, or a folder is read.</summary>
+    public static bool Busy(bool searching, bool loading) => searching || loading;
+
+    public static Visibility WhenAnyFolder(IReadOnlyList<NetFolderItem> items) => Ui.Shown(items.Count > 0);
+
+    public static Visibility WhenAnyNetTrack(IReadOnlyList<NetTrackItem> items) => Ui.Shown(items.Count > 0);
 }

@@ -13,10 +13,16 @@ struct LibrarySheets: ViewModifier {
 
     func body(content: Content) -> some View {
         @Bindable var playlists = model.playlists
+        @Bindable var network = model.network
         @Bindable var model = model
         content
             .sheet(item: $playlists.picking) { _ in
                 PlaylistPicker()
+                    .modifier(SheetEnvironment(model: model, strings: s))
+            }
+            // (The Network section's form for a computer: from its list, or where one asked for a login.)
+            .sheet(item: $network.form) { _ in
+                NetworkForm()
                     .modifier(SheetEnvironment(model: model, strings: s))
             }
             .sheet(item: $playlists.smartEdit) { _ in

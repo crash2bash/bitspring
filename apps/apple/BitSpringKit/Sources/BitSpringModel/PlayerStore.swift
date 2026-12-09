@@ -295,6 +295,19 @@ public final class PlayerStore {
         labels.merge(more) { _, new in new }
     }
 
+    /// What the queue knows of entries no library lists (a network track: what its media server
+    /// said of it), for their rows: the artist, the album, the length.
+    public private(set) var details: [String: EntryDetails] = [:]
+
+    /// The details of entries no library lists; the artist is kept with the place, as a
+    /// streaming track's is.
+    public func remember(details more: [String: EntryDetails]) {
+        details.merge(more) { _, new in new }
+        for (path, d) in more {
+            if let artist = d.artist, !artist.isEmpty { keptArtists[path] = artist }
+        }
+    }
+
     /// Tags written into files this run (the tag editor), by path: the core keeps what it read
     /// when a track started, so the playing track's title, artist and album are shown as edited
     /// until it starts again (and its queue row is named by the new title).
@@ -675,12 +688,12 @@ public final class PlayerStore {
         now = retagged(NowPlaying(
             path: path,
             title: t?.title ?? label(of: path),
-            artist: t?.artist ?? keptArtists[path],
-            album: t?.album ?? w.album,
+            artist: t?.artist ?? keptArtists[path] ?? details[path]?.artist,
+            album: t?.album ?? w.album ?? details[path]?.album,
             year: t?.year,
             cover: cover,
             channels: t?.channels ?? 2,
-            duration: w.duration > 0 ? w.duration : t?.duration ?? 0,
+            duration: w.duration > 0 ? w.duration : t?.duration ?? details[path]?.duration ?? 0,
             deviceName: "",
             signal: signal,
             rev: -1
@@ -1635,5 +1648,19 @@ public final class PlayerStore {
     /// The uid of a network player (UPnP or Chromecast), which may take a moment to be found.
     public static func isNetworkUid(_ uid: String) -> Bool {
         uid.hasPrefix("upnp:") || uid.hasPrefix("cast:")
+    }
+}
+
+/// What the queue knows of an entry no library lists (``PlayerStore/details``).
+public struct EntryDetails: Sendable, Hashable {
+    public var artist: String?
+    public var album: String?
+    /// Seconds; nil: not known.
+    public var duration: Double?
+
+    public init(artist: String? = nil, album: String? = nil, duration: Double? = nil) {
+        self.artist = artist
+        self.album = album
+        self.duration = duration
     }
 }

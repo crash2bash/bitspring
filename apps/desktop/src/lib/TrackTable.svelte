@@ -11,6 +11,7 @@
   import Stars from "./Stars.svelte";
   import { markable, marks, setFavorite, setRating } from "./marks.svelte";
   import { swipe, swipeBusy, type SwipeOptions, type SwipeSide } from "./swipe";
+  import { seen } from "./seen";
 
   let {
     tracks,
@@ -27,6 +28,7 @@
     dynamics = {},
     swipeLeft,
     cover,
+    coverSeen,
   }: {
     tracks: LibTrack[];
     currentPath?: string | null;
@@ -53,6 +55,9 @@
      *  it as the number does, and whose head sorts by the number (the Tracks section, where
      *  rows of every album meet). */
     cover?: (t: LibTrack) => string | null;
+    /** A row's cover came into sight (or near it): for covers fetched one by one (a network
+     *  folder's), which `cover` gives once they have come. */
+    coverSeen?: (t: LibTrack) => void;
   } = $props();
 
   const drOf = (t: LibTrack) => dynamics[t.path]?.dr ?? null;
@@ -243,7 +248,7 @@
       <tr use:swipe={swipesOf(tr)} class:current={tr.path === currentPath} class:off aria-rowindex={windowed ? i + 2 : undefined} ondblclick={(e) => !off && !inControl(e) && onplay(sorted, i)} onclick={(e) => touch && !off && !inControl(e) && !swipeBusy(e.currentTarget) && onplay(sorted, i)}>
         {#if cover}
           {@const src = cover(tr)}
-          <td class="cover">
+          <td class="cover" use:seen={coverSeen && (() => coverSeen(tr))}>
             {#if tr.path === currentPath}
               <!-- the playing track: its cover darkened under a ring in the signal's colour -->
               <span class="row-cover now">

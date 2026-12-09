@@ -100,10 +100,11 @@ class NoticesAndStreamingTest {
 
     /** Whatever the screens show of streaming and updates comes from the core's answers, as the
      *  store flavors' cores give them (stream_off.rs and update_off.rs, word for word): no
-     *  Streaming tab, no update row or notice, without the screens knowing the flavor. */
+     *  Streaming tab, no update row or notice, without the screens knowing the flavor. The
+     *  Network tab is in every build. */
     @Test
     fun theStoreBuildsShowNoStreamingAndNoUpdates() = runBlocking {
-        assertEquals(listOf(Tab.Player, Tab.Library, Tab.Equalizer, Tab.Queue), shownTabs(null))
+        assertEquals(listOf(Tab.Player, Tab.Library, Tab.Network, Tab.Equalizer, Tab.Queue), shownTabs(null))
         val play = core(
             mapOf(
                 "streaming_status" to """{"available":false,"accounts":[],"quality":"max"}""",
@@ -111,7 +112,7 @@ class NoticesAndStreamingTest {
             ),
         )
         val status = play.streamingStatus()
-        assertEquals(listOf(Tab.Player, Tab.Library, Tab.Equalizer, Tab.Queue), shownTabs(status))
+        assertEquals(listOf(Tab.Player, Tab.Library, Tab.Network, Tab.Equalizer, Tab.Queue), shownTabs(status))
         assertEquals(emptyList<String>(), status.signedIn())
         val updates = coroutineScope { Updates(play, this, allowed = true).also { it.check(manual = true) } }
         assertFalse(updates.enabled)

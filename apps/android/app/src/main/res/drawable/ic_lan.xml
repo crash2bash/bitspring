@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Three computers joined by a network (the Network tab), in the weight of the app's Material Symbols Rounded icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M10.2,3h3.6a1.2,1.2 0,0 1,1.2,1.2v2.6a1.2,1.2 0,0 1,-1.2,1.2h-3.6a1.2,1.2 0,0 1,-1.2,-1.2v-2.6a1.2,1.2 0,0 1,1.2,-1.2zM4.2,16h3.6a1.2,1.2 0,0 1,1.2,1.2v2.6a1.2,1.2 0,0 1,-1.2,1.2h-3.6a1.2,1.2 0,0 1,-1.2,-1.2v-2.6a1.2,1.2 0,0 1,1.2,-1.2zM16.2,16h3.6a1.2,1.2 0,0 1,1.2,1.2v2.6a1.2,1.2 0,0 1,-1.2,1.2h-3.6a1.2,1.2 0,0 1,-1.2,-1.2v-2.6a1.2,1.2 0,0 1,1.2,-1.2zM12,8v4M6,16v-4h12v4"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round" />
+</vector>

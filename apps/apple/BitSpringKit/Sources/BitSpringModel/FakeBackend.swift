@@ -144,8 +144,18 @@ public enum DemoScene: String, CaseIterable, Sendable {
     /// A sign-in the service finishes by itself (Qobuz's loopback): the window goes.
     case signInSelf = "signinself"
 
+    /// The Network section: the media servers and computers, a search for more under way.
+    case network
+    /// An album on the media server open, its tracks with their art and formats.
+    case netFolder = "netfolder"
+    /// A computer found on the network that wants a user name and password: its sign-in.
+    case netLogin = "netlogin"
+
     /// The streaming scenes (the Mac's; on the iPhone the stand-in, as the core, has no services).
     public static let streamScenes: [DemoScene] = [.streaming, .streamSearch, .streamAlbum, .streamFavorites, .streamPlaylists, .streamPlaylist, .streamImport, .streamTidal, .streamExpired, .streamOffline, .signIn, .signInClosed, .signInSelf]
+
+    /// The Network section's scenes.
+    public static let networkScenes: [DemoScene] = [.network, .netFolder, .netLogin]
 
     /// The quality check's and the rip check's scenes, in the Library.
     public static let checkScenes: [DemoScene] = [.quality, .qualityGenuine, .qualityUpsampled, .qualityLossy, .qualityUnclear, .checking, .dynamics, .rip, .ripVerified, .ripUnknown, .ripAsk, .ripping, .ripOffline]
@@ -167,6 +177,7 @@ public enum DemoScene: String, CaseIterable, Sendable {
         if Self.abxScenes.contains(self) { return ["screen": .string("player")] }
         if self == .streamFind { return ["screen": .string("library"), "lib.view": .string("playlists")] }
         if self == .streamPlaying { return ["screen": .string("player")] }
+        if Self.networkScenes.contains(self) { return ["screen": .string("network")] }
         if Self.streamScenes.contains(self) {
             let tab = [.streamFavorites, .streamExpired].contains(self) ? "favorites" : [.streamPlaylists, .streamPlaylist, .streamImport].contains(self) ? "playlists" : "search"
             return ["screen": .string("streaming"), "stream.tab": .string(tab), "stream.service": .string([.streamTidal, .streamOffline].contains(self) ? "tidal" : "qobuz")]
@@ -312,6 +323,8 @@ public final class FakeBackend: Backend {
         var streaming: FakeStreaming
         /// A sign-in waiting for its page's answer.
         var loginWaiting: CheckedContinuation<String?, Never>?
+        /// The media servers and shares (every build's).
+        var network = FakeNetwork()
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -455,7 +468,7 @@ public final class FakeBackend: Backend {
              .playlists, .smartEdit, .pick, .lyrics, .tags, .tagsOne, .quality, .qualityGenuine, .qualityUpsampled, .qualityLossy,
              .qualityUnclear, .checking, .dynamics, .rip, .ripVerified, .ripUnknown, .ripAsk, .ripping, .ripOffline,
              .streaming, .streamSearch, .streamAlbum, .streamFavorites, .streamPlaylists, .streamPlaylist, .streamImport, .streamTidal,
-             .streamExpired, .streamOffline, .streamFind, .signIn, .signInClosed, .signInSelf: start = 0
+             .streamExpired, .streamOffline, .streamFind, .signIn, .signInClosed, .signInSelf, .network, .netFolder, .netLogin: start = 0
         case .streamPlaying: start = 1
         case .processed, .upsampled, .dsdOut, .levelling, .convolution, .lyricsPlain, .abx, .abxFilters, .abxResult, .abxPreparing,
              .abxSame, .abxFiles: start = 1
@@ -645,6 +658,15 @@ public final class FakeBackend: Backend {
                 return try s.streaming.answer(command, args, playlists: &s.playlists, known: known, available: available)
             }
         }
+        if command.hasPrefix("network_") {
+            if state.withLock({ $0.refused.contains(command) }) { throw FakeEq.error("other", detail: "\(command) refused") }
+            // The search takes its moment, as the core's three seconds; a folder a little.
+            if !quick {
+                if command == "network_discover" { try await Task.sleep(for: .seconds(2)) }
+                if command == "network_browse" || command == "network_add_smb" { try await Task.sleep(for: .milliseconds(250)) }
+            }
+            return try state.withLock { try $0.network.answer(command, args) }
+        }
         // A blind test's start and stop are counted, as the core counts them: a start that a stop
         // overtook while it was being prepared leaves what plays alone.
         let ticket = command == "abx_start" || command == "abx_stop" ? state.withLock { s -> Int in
@@ -770,6 +792,15 @@ public final class FakeBackend: Backend {
     private func track(_ path: String, _ s: State) -> Track {
         if let t = tracks.first(where: { $0.path == path }) { return t }
         if let t = s.streaming.track(path) { return Self.streamTrack(t, tracks[0].signal) }
+        if let n = s.network.track(path) {
+            // As the media server or share said it: its own format's rate, untouched.
+            var signal = tracks[0].signal
+            let dsd = n.format?.hasPrefix("DS") == true
+            signal.sourceRate = n.hiRes && !dsd ? 96000 : 44100
+            signal.sourceBits = n.hiRes && !dsd ? 24 : 16
+            signal.deviceRate = Double(signal.sourceRate)
+            return Track(path: path, title: n.title, duration: n.duration ?? 240, signal: signal, artist: n.artist ?? "", album: n.album ?? "", year: n.year.map(String.init))
+        }
         if let l = s.shelf.all.tracks.first(where: { $0.path == path }) {
             var signal = tracks[0].signal
             signal.sourceRate = l.sampleRate

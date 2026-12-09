@@ -1,6 +1,6 @@
 // What the listener marked: favourite tracks and albums, and ratings. Kept by the backend
 // (on this device only); a change made here shows at once and is then confirmed by it.
-import { api, serviceOf, type Mark } from "./api";
+import { api, isRemoteTrack, type Mark } from "./api";
 
 const RATINGS_KEY = "ratings";
 
@@ -39,8 +39,9 @@ export const marks = {
 };
 
 /** A track that can carry a mark: a file, not a streaming service's track (those have that
- *  service's own favourites) and not a playlist line whose file was never found. */
-export const markable = (path: string | null | undefined): path is string => !!path && !serviceOf(path) && !path.startsWith("missing:");
+ *  service's own favourites) nor one on the network (it may be gone or another file next
+ *  time), and not a playlist line whose file was never found. */
+export const markable = (path: string | null | undefined): path is string => !!path && !isRemoteTrack(path) && !path.startsWith("missing:");
 
 /** Fetch everything marked: at the start, and when the backend says the marks changed
  *  without us (the phone remote, the API, a favourite album renamed by a scan). */

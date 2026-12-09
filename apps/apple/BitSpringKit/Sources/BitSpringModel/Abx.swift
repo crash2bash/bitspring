@@ -179,10 +179,11 @@ public struct AbxRequest: Sendable, Hashable, Identifiable {
 /// The trial counts offered before the first answer.
 public let abxTrialCounts = [8, 12, 16, 24]
 
-/// Only files can be tested: not a streaming track (Enhancers.svelte's checks).
+/// Only files can be tested: not a streaming track (Enhancers.svelte's checks), not one on the
+/// network.
 public func abxFile(_ path: String?) -> Bool {
     guard let path, !path.isEmpty else { return false }
-    return !path.hasPrefix("qobuz:") && !path.hasPrefix("tidal:")
+    return !isRemotePath(path)
 }
 
 /// "Blind test: do I hear it?" is offered: a file plays, and processing that reshapes the sound

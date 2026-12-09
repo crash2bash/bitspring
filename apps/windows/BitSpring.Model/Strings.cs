@@ -60,7 +60,7 @@ public sealed class Dictionaries(string folder)
 }
 
 /// <summary>A UI language with its dictionary: what the screens translate with.</summary>
-public sealed class Strings
+public sealed partial class Strings
 {
     /// <summary>
     /// Strings only the native apps have, until they join the shared dictionaries: by key, then by
@@ -145,7 +145,9 @@ public sealed class Strings
     private static Dictionaries.Entry? Native(string key, string code) =>
         NativeStrings.TryGetValue(key, out var byCode) && byCode.TryGetValue(code, out string? text)
             ? new Dictionaries.Entry(text, null)
-            : null;
+            : NetworkStrings.TryGetValue(code, out var words) && words.TryGetValue(key, out string? word)
+                ? new Dictionaries.Entry(word, null)
+                : null;
 
     /// <summary>Translates <paramref name="key"/>, filling {placeholders}. Numbers go in as given: format them with <see cref="Num(double, int)"/>.</summary>
     public string T(string key, params ReadOnlySpan<(string Name, string? Value)> values)

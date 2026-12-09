@@ -26,7 +26,7 @@ public enum CoreChoice
 /// <c>--core</c>, the real one (the default). For development only: <c>--snapshot
 /// &lt;file.png&gt;</c> draws the window once and writes it there, then quits
 /// (<c>--snapshot-xaml &lt;file.png&gt;</c>: XAML's own drawing of it, see
-/// <see cref="Snapshot"/>); <c>--section=library</c> (or <c>equalizer</c>) starts in that
+/// <see cref="Snapshot"/>); <c>--section=library</c> (or <c>streaming</c>, <c>network</c>, <c>equalizer</c>) starts in that
 /// section, <c>--view=tracks</c> (any of the library's sections) in that part of the library;
 /// <c>--open=output</c> opens the output key's panel first (<c>--open=enhancers</c> the
 /// Enhancers panel), <c>--open=settings</c> the settings page, <c>--open=folders</c> the music
@@ -41,7 +41,8 @@ public enum CoreChoice
 /// (<c>folder-menu:&lt;path&gt;</c> with its row's menu open), <c>--open=cover-menu</c> the
 /// menu of the bar's cover, <c>--open=playing</c> the Tracks section at the track playing,<c>--open=abx</c> the blind test (<c>abx:result</c> answered through, on the
 /// stand-in only), <c>--open=streaming</c> the streaming section (<c>streaming:signin</c> on the
-/// service signed out of), and <c>--scroll=end</c> scrolls what is opened to its end; <c>--lang=&lt;code&gt;</c> sets the UI language (<c>ar</c>, <c>de</c>, ...) instead of
+/// service signed out of), <c>--open=network</c> the network section at the stand-in's album of
+/// a media server (<c>network:signin</c> with the sign-in a computer asks for), and <c>--scroll=end</c> scrolls what is opened to its end; <c>--lang=&lt;code&gt;</c> sets the UI language (<c>ar</c>, <c>de</c>, ...) instead of
 /// the setting's; <c>--size=&lt;width&gt;x&lt;height&gt;</c> (or <c>--size=min</c>) the
 /// window's size; <c>--background</c> (implied by either snapshot) keeps the window out of sight:
 /// transparent, never activated, not in the taskbar or Alt+Tab.
@@ -94,7 +95,10 @@ public sealed record StartOptions
     /// <summary>What <see cref="Open"/> opens is scrolled to its end (<c>--scroll=end</c>), for a look at its foot.</summary>
     public bool ScrollToEnd { get; init; }
 
-    /// <summary>The section to start in: 0 Now Playing (the default), 1 the library, 2 streaming, 3 the equalizer.</summary>
+    /// <summary>The sections in the title bar's order (their places in it): Now Playing, the library, streaming, the network, the equalizer.</summary>
+    public const int PlayerSection = 0, LibrarySection = 1, StreamingSection = 2, NetworkSection = 3, EqualizerSection = 4;
+
+    /// <summary>The section to start in: 0 Now Playing (the default), 1 the library, 2 streaming, 3 the network, 4 the equalizer.</summary>
     public int Section { get; init; }
 
     /// <summary>The library's section to start in (<c>albums</c>, <c>tracks</c>, ...), over the saved one; null: the saved one.</summary>
@@ -133,8 +137,9 @@ public sealed record StartOptions
 
     /// <summary>The section <see cref="Open"/> or <see cref="Section"/> starts in.</summary>
     public int StartSection => OpenAlbum is not null || OpenFolder is not null || Open is "folders" or "picker" or "cover-menu" or "playing" || OpenPlaylist is not null || OpenQuality is not null || OpenAbx || View is not null ? 1
-        : Open is "streaming" or "streaming:signin" ? 2
-        : OpenHeadphones is not null ? 3
+        : Open is "streaming" or "streaming:signin" ? StreamingSection
+        : Open is "network" or "network:signin" ? NetworkSection
+        : OpenHeadphones is not null ? EqualizerSection
         : Open is { } o && (o.StartsWith("lyrics", StringComparison.Ordinal) || o == "idle") ? 0
         : Section;
 
@@ -230,7 +235,17 @@ public sealed record StartOptions
                     options = options with { ScrollToEnd = true };
                     break;
                 case "--section" when value is not null:
-                    options = options with { Section = value switch { "library" => 1, "streaming" => 2, "equalizer" => 3, _ => 0 } };
+                    options = options with
+                    {
+                        Section = value switch
+                        {
+                            "library" => LibrarySection,
+                            "streaming" => StreamingSection,
+                            "network" => NetworkSection,
+                            "equalizer" => EqualizerSection,
+                            _ => PlayerSection,
+                        },
+                    };
                     break;
                 case "--view" when value is not null && Enum.TryParse(value, ignoreCase: true, out LibView view) && Enum.IsDefined(view):
                     options = options with { View = view };

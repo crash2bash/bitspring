@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A computer (a screen on its stand), for shared folders, in the weight of the app's Material Symbols Rounded icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M4.6,4h14.8a1.6,1.6 0,0 1,1.6,1.6v8.8a1.6,1.6 0,0 1,-1.6,1.6h-14.8a1.6,1.6 0,0 1,-1.6,-1.6v-8.8a1.6,1.6 0,0 1,1.6,-1.6zM12,16v4M8.5,20h7"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round" />
+</vector>
