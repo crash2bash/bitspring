@@ -250,6 +250,8 @@ struct CSSShadow {
 /// them, issue #136).
 /// Past the ellipse's box nothing is drawn, so either the box covers the view (the darkening)
 /// or the last stop is clear (the glow).
+/// `cx` is from the left edge whatever the language: the glow's place is measured in the window,
+/// and a right-to-left layout would otherwise mirror it to the other side.
 struct CSSRadial: View {
     let rx: CGFloat
     let ry: CGFloat
@@ -264,6 +266,7 @@ struct CSSRadial: View {
                 .frame(width: 2 * rx * w, height: 2 * ry * h)
                 .position(x: cx * w, y: cy * h)
         }
+        .environment(\.layoutDirection, .leftToRight)
         .clipped()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
