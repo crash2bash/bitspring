@@ -2,6 +2,7 @@ import BitSpringCore
 import BitSpringModel
 import BitSpringUI
 import Foundation
+import os
 
 /// How the app starts, for both app targets: on the stand-in core when launched with
 /// `-demo <scene>` (screenshots and checks: plays nothing, keeps its settings in memory), else
@@ -261,6 +262,32 @@ enum DebugChecks {
         }
         if let title = d.string(forKey: "libraryReturn") {
             Task { await libraryReturn(model, title: title) }
+        }
+        let every = d.double(forKey: "cycleTabs")
+        if every > 0 {
+            Task { await cycleTabs(model, every: every) }
+        }
+    }
+
+    /// The header's tabs taken in turn, one every `every` seconds, for as long as the app runs:
+    /// a tab change to profile in Instruments over and over (each change is a "tab" point in
+    /// Points of Interest, named after the tab it goes to). The tabs are the ones on screen at
+    /// each step (the Mac's header gains Streaming once the service answers; the iPhone's bar
+    /// has Queue instead), and each step goes to the one after the tab showing, so every point
+    /// is a change.
+    private static func cycleTabs(_ model: AppModel, every: Double) async {
+        let signposter = OSSignposter(subsystem: "dev.local.hifi.native", category: .pointsOfInterest)
+        try? await Task.sleep(for: .seconds(3))
+        while true {
+            #if os(macOS)
+            let tabs: [AppTab] = model.streaming.available ? [.player, .library, .streaming, .eq] : [.player, .library, .eq]
+            #else
+            let tabs: [AppTab] = [.player, .library, .eq, .queue]
+            #endif
+            let tab = tabs[((tabs.firstIndex(of: model.tab) ?? -1) + 1) % tabs.count]
+            signposter.emitEvent("tab", "\(tab.rawValue, privacy: .public)")
+            model.tab = tab
+            try? await Task.sleep(for: .seconds(every))
         }
     }
 
