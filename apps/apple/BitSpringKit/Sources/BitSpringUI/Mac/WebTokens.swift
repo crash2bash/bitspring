@@ -244,7 +244,12 @@ struct CSSShadow {
 // MARK: - Radial gradients, as CSS sizes them
 
 /// `radial-gradient(<rx> <ry> at <cx> <cy>, …)`: an ellipse of radii `rx`, `ry` (shares of the
-/// box's width and height) round (`cx`, `cy`), its stops along the radius.
+/// box's width and height) round (`cx`, `cy`), its stops along the radius. The system's own
+/// gradient in the ellipse's box, which the GPU draws: a `Canvas` the size of the window was
+/// painted again on the CPU whenever the backdrop changed (the player coming in brought two of
+/// them, issue #136).
+/// Past the ellipse's box nothing is drawn, so either the box covers the view (the darkening)
+/// or the last stop is clear (the glow).
 struct CSSRadial: View {
     let rx: CGFloat
     let ry: CGFloat
@@ -253,15 +258,13 @@ struct CSSRadial: View {
     let stops: [Gradient.Stop]
 
     var body: some View {
-        Canvas { context, size in
-            var c = context
-            c.translateBy(x: size.width * cx, y: size.height * cy)
-            c.scaleBy(x: size.width * rx, y: size.height * ry)
-            // The whole box, in the ellipse's unit space.
-            let w = 1 / rx, h = 1 / ry
-            let box = CGRect(x: -cx * w, y: -cy * h, width: w, height: h)
-            c.fill(Path(box), with: .radialGradient(Gradient(stops: stops), center: .zero, startRadius: 0, endRadius: 1))
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height
+            EllipticalGradient(stops: stops, center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
+                .frame(width: 2 * rx * w, height: 2 * ry * h)
+                .position(x: cx * w, y: cy * h)
         }
+        .clipped()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

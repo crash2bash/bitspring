@@ -184,18 +184,37 @@ struct LibraryBarRows: Layout {
     var spacing: CGFloat
     var rowSpacing: CGFloat
 
-    private func oneRow(_ width: CGFloat?, _ subviews: Subviews) -> Bool {
-        guard let width, subviews.count == 2 else { return true }
-        let pills = subviews[0].sizeThatFits(.unspecified).width
-        let tools = subviews[1].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
-        return pills + spacing + tools <= width + 0.5
+    /// What doesn't depend on the width offered: the pills at their own width and the tools at
+    /// their narrowest, measured once until the parts change (the search and the keys' `Wrap`
+    /// were measured over again on every pass, issue #136).
+    struct Cache {
+        var pills: CGSize?
+        var narrowestTools: CGFloat?
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache = Cache() }
+
+    private func pills(_ subviews: Subviews, _ cache: inout Cache) -> CGSize {
+        if let pills = cache.pills { return pills }
+        let pills = subviews[0].sizeThatFits(.unspecified)
+        cache.pills = pills
+        return pills
+    }
+
+    private func oneRow(_ width: CGFloat?, _ subviews: Subviews, _ cache: inout Cache) -> Bool {
+        guard let width, subviews.count == 2 else { return true }
+        let tools = cache.narrowestTools ?? subviews[1].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
+        cache.narrowestTools = tools
+        return pills(subviews, &cache).width + spacing + tools <= width + 0.5
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         guard subviews.count == 2 else { return .zero }
         let width = proposal.width
-        if oneRow(width, subviews) {
-            let pills = subviews[0].sizeThatFits(.unspecified)
+        if oneRow(width, subviews, &cache) {
+            let pills = pills(subviews, &cache)
             let tools = subviews[1].sizeThatFits(ProposedViewSize(width: width.map { max(0, $0 - pills.width - spacing) }, height: nil))
             return CGSize(width: width ?? pills.width + spacing + tools.width, height: max(pills.height, tools.height))
         }
@@ -204,10 +223,10 @@ struct LibraryBarRows: Layout {
         return CGSize(width: width ?? max(pills.width, tools.width), height: pills.height + rowSpacing + tools.height)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         guard subviews.count == 2 else { return }
-        if oneRow(bounds.width, subviews) {
-            let pills = subviews[0].sizeThatFits(.unspecified)
+        if oneRow(bounds.width, subviews, &cache) {
+            let pills = pills(subviews, &cache)
             subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(pills))
             let rest = max(0, bounds.width - pills.width - spacing)
             subviews[1].place(at: CGPoint(x: bounds.minX + pills.width + spacing, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: rest, height: nil))
@@ -536,11 +555,7 @@ struct MacTile: View {
                     VStack(alignment: .leading, spacing: 0) {
                         // (While its page is open over the shelf, the page has the cover.)
                         MacArt(album: album, side: side, hero: library.openAlbum != album.id)
-                            .boxShadows(RoundedRectangle(cornerRadius: 10, style: .circular), [.outer(0, 14, 30, 0, .black.opacity(0.42)), .outer(0, 0, 0, 1, .white.opacity(over ? 0.14 : 0.07))])
-                            .background {
-                                BoxShadow(shape: RoundedRectangle(cornerRadius: 10, style: .circular), y: 20, blur: 40, color: .black.opacity(0.3))
-                                    .opacity(over ? 1 : 0)
-                            }
+                            .background { TileShadows(over: over) }
                             .overlay(alignment: .bottomLeading) {
                                 if playing {
                                     Text(s.t("common.playing"))
@@ -606,6 +621,46 @@ struct MacTile: View {
             Button { model.playlists.pick(library.tracks(of: album).map(PlaylistEntry.init(track:)), title: album.title, subtitle: s.tn("lib.nTracks", Double(album.trackCount))) } label: {
                 Label(s.t("pl.add"), systemImage: "text.badge.plus")
             }
+        }
+    }
+}
+
+/// What lies under a tile's cover (mac-library.html `.tile .art`): its shadow
+/// (`0 14px 30px rgba(0,0,0,.42)`), a ring of light 1 point round it (white at 7 %, 14 % under
+/// the pointer), and under the pointer a deeper shadow (`0 20px 40px rgba(0,0,0,.3)`).
+/// The system's shadows, which the GPU draws: ``BoxShadow``'s painted `Canvas`es (three a
+/// tile, two of them blurred) made a shelf slow to come in (issue #136). As CSS draws them, none
+/// of it is under the cover itself, which can be see-through (an album without a picture, or
+/// one whose picture is still loading).
+private struct TileShadows: View {
+    let over: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .circular)
+        ZStack {
+            // (A shape under the cover casts each shadow; the mask takes the shape away.)
+            shape.fill(.black)
+                .shadow(color: .black.opacity(0.3), radius: 20, y: 20)
+                .opacity(over ? 1 : 0)
+            RoundedRectangle(cornerRadius: 11, style: .circular)
+                .fill(Color.white.opacity(over ? 0.14 : 0.07))
+                .padding(-1)
+            shape.fill(.black)
+                .shadow(color: .black.opacity(0.42), radius: 15, y: 14)
+        }
+        .mask { Outside(shape: shape).fill(style: FillStyle(eoFill: true)) }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// Everything round `shape` as far as the shadows reach, the shape itself left out.
+    private struct Outside<S: Shape>: Shape {
+        let shape: S
+
+        func path(in rect: CGRect) -> Path {
+            var path = Path(rect.insetBy(dx: -80, dy: -80))
+            path.addPath(shape.path(in: rect))
+            return path
         }
     }
 }

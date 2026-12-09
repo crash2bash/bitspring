@@ -188,29 +188,45 @@ struct EmptyEditor: View {
 struct Wrap: Layout {
     var spacing: CGFloat = 8
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+    /// The rows for the last two widths asked about, until the views change: a pass asks for
+    /// the size at a width and then places them at it, and each time every view was measured
+    /// again (twice over when placed; the Mac's library bar, issue #136). Two, as a pass often
+    /// asks about the ideal width and the real one; no more, as dragging the window's edge asks
+    /// about a new width at every step.
+    struct Cache {
+        var rows: [(width: CGFloat, rows: [Row])] = []
+    }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache = Cache() }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews, cache: &cache)
         return CGSize(width: proposal.width ?? rows.map(\.width).max() ?? 0, height: rows.last.map { $0.y + $0.height } ?? 0)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for row in arrange(width: bounds.width, subviews: subviews) {
-            for (i, x) in zip(row.items, row.xs) {
-                let size = subviews[i].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
-                subviews[i].place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + row.y), proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height))
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        for row in arrange(width: bounds.width, subviews: subviews, cache: &cache) {
+            for (j, i) in row.items.enumerated() {
+                let size = row.sizes[j]
+                subviews[i].place(at: CGPoint(x: bounds.minX + row.xs[j], y: bounds.minY + row.y), proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height))
             }
         }
     }
 
-    private struct Row {
+    struct Row {
         var items: [Int] = []
         var xs: [CGFloat] = []
+        /// Each view's size at the width the rows are for.
+        var sizes: [CGSize] = []
         var width: CGFloat = 0
         var y: CGFloat = 0
         var height: CGFloat = 0
     }
 
-    private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
+    private func arrange(width: CGFloat, subviews: Subviews, cache: inout Cache) -> [Row] {
+        if let hit = cache.rows.first(where: { $0.width == width }) { return hit.rows }
         var rows: [Row] = []
         var row = Row()
         for (i, sub) in subviews.enumerated() {
@@ -224,9 +240,11 @@ struct Wrap: Layout {
             row.xs.append(row.items.isEmpty ? 0 : row.width + spacing)
             row.width = row.items.isEmpty ? w : row.width + spacing + w
             row.items.append(i)
+            row.sizes.append(size)
             row.height = max(row.height, size.height)
         }
         if !row.items.isEmpty { rows.append(row) }
+        cache.rows = [(width, rows)] + cache.rows.prefix(1)
         return rows
     }
 }
