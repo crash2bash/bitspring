@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -40,17 +41,27 @@ object Secrets {
     fun get(ctx: Context, account: String): String? {
         val sealed = prefs(ctx).getString(account, null) ?: return null
         if (!keyStore().containsAlias(KEY)) {
-            Log.w(TAG, "secret $account: its key is gone, forgotten")
-            prefs(ctx).edit().remove(account).commit()
+            // The key is gone (the app's data restored by hand): every secret sealed with it is.
+            Log.w(TAG, "secrets: their key is gone, all forgotten")
+            prefs(ctx).edit().clear().commit()
             return null
         }
-        return open(sealed)
+        return try {
+            open(sealed)
+        } catch (e: AEADBadTagException) {
+            // Sealed with another key than this one: nothing will open it.
+            Log.w(TAG, "secret $account: sealed with another key, forgotten", e)
+            prefs(ctx).edit().remove(account).commit()
+            null
+        }
     }
 
     /** Keep [secret] under [account]. False when it couldn't be sealed or written. */
     @JvmStatic
     @Synchronized
     fun set(ctx: Context, account: String, secret: String): Boolean = try {
+        // A new key (none yet, or it is gone): what the old one sealed goes, as nothing opens it.
+        if (!keyStore().containsAlias(KEY)) prefs(ctx).edit().clear().commit()
         prefs(ctx).edit().putString(account, seal(secret)).commit()
     } catch (e: Exception) {
         Log.w(TAG, "secret $account: not kept", e)

@@ -34,6 +34,8 @@ let package = Package(
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("AudioToolbox"),
                 .linkedFramework("MediaPlayer"),
+                // The Keychain (passwords and sign-ins, secrets.rs).
+                .linkedFramework("Security"),
                 .linkedFramework("AudioUnit", .when(platforms: [.macOS])),
                 .linkedFramework("CoreMIDI", .when(platforms: [.macOS])),
                 .linkedFramework("OpenAL", .when(platforms: [.macOS])),

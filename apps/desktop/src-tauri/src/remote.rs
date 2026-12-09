@@ -31,15 +31,26 @@ const PAGE: &str = include_str!("remote.html");
 #[derive(Serialize, Deserialize, Default, Clone)]
 struct Config {
     enabled: bool,
-    /// The address's secret, kept by the system's store (`REMOTE_TOKEN`): read here only from a
-    /// file written before, never written back.
+    /// The address's secret, kept by the system's store under [`key`](Self::key): read here only
+    /// from a file written before, never written back.
     #[serde(default, skip_serializing)]
     token: String,
     port: u16,
+    /// What the token is kept under, made anew with each new address: an old token the store
+    /// couldn't let go of is never read again.
+    #[serde(default)]
+    key: String,
 }
 
-/// Where the system's store keeps the token.
-const REMOTE_TOKEN: &str = "remote";
+impl Config {
+    fn secret(&self) -> String {
+        format!("remote:{}", self.key)
+    }
+}
+
+fn new_key() -> String {
+    http::random_hex().chars().take(12).collect()
+}
 
 #[derive(Default)]
 struct Running {
@@ -69,13 +80,17 @@ pub struct RemoteStatus {
 impl Remote {
     pub fn load(app: &AppHandle) -> Self {
         let file = app.path().app_data_dir().ok().map(|d| d.join("remote.json"));
-        let config: Config = file.as_deref().and_then(hifi_engine::store::load_json).unwrap_or_default();
-        let old = config.token.clone();
+        let mut config: Config = file.as_deref().and_then(hifi_engine::store::load_json).unwrap_or_default();
+        let old = !config.token.is_empty();
+        if config.key.is_empty() {
+            config.key = new_key();
+        }
         let r = Self { config: Mutex::new(config), running: Mutex::new(None), file, secrets: crate::secrets::shared() };
         // A token in a file written before: to the system's store, and the file written again
-        // without it (if the store has nowhere to keep it, the file stays as it was).
-        if !old.is_empty() && r.secrets.set(REMOTE_TOKEN, &old) {
-            r.save();
+        // without it (if the store won't keep it, the file stays as it was).
+        let c = r.config.lock().unwrap().clone();
+        if old && r.secrets.keep(&c.secret(), &c.token) {
+            let _ = r.save();
         }
         if r.config.lock().unwrap().enabled {
             let _ = r.start(app);
@@ -83,14 +98,15 @@ impl Remote {
         r
     }
 
-    /// Writes the file, and the token to the system's store. Whether the store kept it.
-    fn save(&self) -> bool {
+    /// The token to the system's store, and the file (with the key, whether the store kept the
+    /// token or not). What didn't work, said for the user.
+    fn save(&self) -> Result<(), String> {
         let c = self.config.lock().unwrap().clone();
-        let kept = c.token.is_empty() || self.secrets.set(REMOTE_TOKEN, &c.token);
+        let kept = c.token.is_empty() || self.secrets.keep(&c.secret(), &c.token);
         if let Some(f) = &self.file {
-            let _ = hifi_engine::store::save_json(f, &c);
+            hifi_engine::store::save_json(f, &c).map_err(|e| format!("The settings weren't written ({e}): the address before may work again after a restart."))?;
         }
-        kept
+        if kept { Ok(()) } else { Err("The address lasts until BitSpring quits: the system's keychain didn't keep it.".into()) }
     }
 
     fn start(&self, app: &AppHandle) -> std::io::Result<()> {
@@ -102,7 +118,7 @@ impl Remote {
         // The address as it was: a new one only when there surely was none (a store that can't
         // answer now would otherwise cost every phone its bookmark).
         if c.token.is_empty() {
-            c.token = self.secrets.find(REMOTE_TOKEN).map_err(std::io::Error::other)?.unwrap_or_default();
+            c.token = self.secrets.find(&c.secret()).map_err(std::io::Error::other)?.unwrap_or_default();
         }
         if c.token.len() < 32 {
             c.token = http::random_hex();
@@ -127,7 +143,7 @@ impl Remote {
         })?;
         *running = Some(Running { port, stop });
         drop(c);
-        self.save();
+        let _ = self.save();
         Ok(())
     }
 
@@ -170,7 +186,7 @@ pub fn remote_status(remote: State<'_, Remote>) -> RemoteStatus {
 #[tauri::command]
 pub fn remote_enable(app: AppHandle, remote: State<'_, Remote>, enabled: bool) -> RemoteStatus {
     remote.config.lock().unwrap().enabled = enabled;
-    remote.save();
+    let _ = remote.save();
     let error = if enabled { remote.start(&app).err().map(|e| e.to_string()) } else { None };
     if !enabled {
         remote.stop();
@@ -182,16 +198,19 @@ pub fn remote_enable(app: AppHandle, remote: State<'_, Remote>, enabled: bool) -
 #[tauri::command]
 pub fn remote_new_address(app: AppHandle, remote: State<'_, Remote>) -> RemoteStatus {
     remote.stop();
-    remote.config.lock().unwrap().token = http::random_hex();
-    let kept = remote.save();
-    if !kept {
-        // At least the old one mustn't come back at the next start.
-        let _ = remote.secrets.delete(REMOTE_TOKEN);
-    }
+    // Under a new key: the old token isn't read again, even if the store keeps it.
+    let old = {
+        let mut c = remote.config.lock().unwrap();
+        c.token = http::random_hex();
+        let old = c.secret();
+        c.key = new_key();
+        old
+    };
+    let saved = remote.save();
+    let _ = remote.secrets.delete(&old);
     let enabled = remote.config.lock().unwrap().enabled;
     let error = if enabled { remote.start(&app).err().map(|e| e.to_string()) } else { None };
-    let error = error.or_else(|| (!kept).then(|| "The new address lasts until BitSpring quits: the system's keychain didn't keep it.".to_string()));
-    remote.status(error)
+    remote.status(error.or(saved.err()))
 }
 
 // ---------------------------------------------------------------------------------------------

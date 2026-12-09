@@ -127,24 +127,35 @@ impl Secrets {
         self.find(account).ok().flatten()
     }
 
-    /// Keep `secret` (empty: none). Whether the system kept it: if not, it lasts this run.
-    pub fn set(&self, account: &str, secret: &str) -> bool {
+    /// Keep `secret` (empty: none). `Ok(true)`: the system kept it; `Ok(false)`: the system has no
+    /// store, it lasts this run; an error: the store refused (locked, too long), and it lasts this
+    /// run all the same, but the caller may rather undo what it was for.
+    pub fn set(&self, account: &str, secret: &str) -> Result<bool, SecretError> {
         if secret.is_empty() {
-            return self.delete(account).is_ok();
+            return self.delete(account).map(|()| true);
         }
         let _trip = self.trips.lock().unwrap();
         if self.known.lock().unwrap().get(account).is_some_and(|k| k.kept && k.value.as_deref() == Some(secret)) {
-            return true;
+            return Ok(true);
         }
-        let kept = match self.store.set(SERVICE, &self.name(account), secret) {
-            Ok(()) => true,
+        let result = match self.store.set(SERVICE, &self.name(account), secret) {
+            Ok(()) => Ok(true),
+            Err(SecretError::NoStore(e)) => {
+                log::warn!("secret {account}: no store, kept for this run only: {e}");
+                Ok(false)
+            }
             Err(e) => {
-                log::warn!("secret {account}: kept for this run only: {e}");
-                false
+                log::warn!("secret {account}: not kept, for this run only: {e}");
+                Err(e)
             }
         };
-        self.known.lock().unwrap().insert(account.to_string(), Known { value: Some(secret.to_string()), kept });
-        kept
+        self.known.lock().unwrap().insert(account.to_string(), Known { value: Some(secret.to_string()), kept: result == Ok(true) });
+        result
+    }
+
+    /// [`set`](Self::set), true only when the system kept it.
+    pub fn keep(&self, account: &str, secret: &str) -> bool {
+        self.set(account, secret) == Ok(true)
     }
 
     /// Forget it. Fails when the store is there and didn't (locked, refused): then it isn't gone.
@@ -186,7 +197,7 @@ mod tests {
     #[test]
     fn kept_in_the_store_and_read_back_later() {
         let store = MemoryStore::default();
-        assert!(Secrets::new(store.clone(), "").set("smb:nas", "secret"));
+        assert!(Secrets::new(store.clone(), "").keep("smb:nas", "secret"));
         assert_eq!(store.get(SERVICE, "smb:nas").unwrap().as_deref(), Some("secret"));
         // A later run reads it from the store.
         assert_eq!(Secrets::new(store.clone(), "").get("smb:nas").as_deref(), Some("secret"));
@@ -196,7 +207,7 @@ mod tests {
     fn each_profile_has_its_own() {
         let store = MemoryStore::default();
         let (a, b) = (Secrets::new(store.clone(), "a1"), Secrets::new(store.clone(), "b2"));
-        a.set("qobuz", "mine");
+        a.keep("qobuz", "mine");
         assert!(b.delete("qobuz").is_ok());
         assert_eq!(b.get("qobuz"), None);
         assert_eq!(Secrets::new(store.clone(), "a1").get("qobuz").as_deref(), Some("mine"));
@@ -207,8 +218,8 @@ mod tests {
     fn an_empty_secret_is_none() {
         let store = MemoryStore::default();
         let s = Secrets::new(store.clone(), "");
-        s.set("smb:nas", "secret");
-        s.set("smb:nas", "");
+        s.keep("smb:nas", "secret");
+        s.keep("smb:nas", "");
         assert_eq!(s.get("smb:nas"), None);
         assert_eq!(store.get(SERVICE, "smb:nas").unwrap(), None);
     }
@@ -217,7 +228,7 @@ mod tests {
     fn without_a_store_it_lasts_the_run() {
         let s = Secrets::new(Refusing(SecretError::NoStore("none".into())), "");
         assert_eq!(s.find("qobuz"), Ok(None), "none there: nothing could be");
-        assert!(!s.set("qobuz", "token"));
+        assert_eq!(s.set("qobuz", "token"), Ok(false));
         assert_eq!(s.get("qobuz").as_deref(), Some("token"));
         // Forgetting still works: there is nothing written anywhere to be left behind.
         assert!(s.delete("qobuz").is_ok());
@@ -251,8 +262,9 @@ mod tests {
         }
         let store = MemoryStore::default();
         let s = Secrets::new(LockedOnce(store.clone(), Mutex::new(true)), "");
-        assert!(!s.set("smb:nas", "secret"));
-        assert!(s.set("smb:nas", "secret"), "the store unlocked: written now");
+        assert!(s.set("smb:nas", "secret").is_err());
+        assert_eq!(s.get("smb:nas").as_deref(), Some("secret"), "this run knows it");
+        assert!(s.keep("smb:nas", "secret"), "the store unlocked: written now");
         assert_eq!(store.get(SERVICE, "smb:nas").unwrap().as_deref(), Some("secret"));
     }
 }

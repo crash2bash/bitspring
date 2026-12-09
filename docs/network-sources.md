@@ -113,6 +113,11 @@ address are (`secrets.rs`): the Keychain on a Mac and an iPhone (there kept on t
 readable once it has been unlocked after starting), the Credential Manager on Windows, the
 Secret Service on Linux (a desktop without one keeps them until the app quits), and on Android
 sealed with a key the Keystore holds (`Secrets.kt`), in preferences no backup takes.
-`network.json` keeps the address, user name, name and share; a password still in it from an
-older version is moved to the system's store at start and the file written again without it.
-Forgetting a server forgets its password first.
+Each copy of the app's data (the Tauri app and the native one on one computer, a test's folder)
+files them under a name of its own (`secrets-profile`); data in the system's temporary folder
+keeps them for the run only. `network.json` keeps the address, user name, name and share; a
+password still in it from an older version is moved to the system's store at start or at the
+next write, and the file written without it (until the store takes it, it stays where it was:
+nothing is added to the file, and its only copy isn't dropped). A store that is there but locked
+stops what needs the password, rather than trying the server with none. Forgetting a server
+forgets its password first, and a store that won't let go of it keeps the server listed.

@@ -61,9 +61,11 @@ struct SmbServer {
     name: String,
     #[serde(default)]
     user: String,
-    /// Only read, from a file written before passwords went to the system's store: moved there
-    /// at start (`migrate`) and never written back.
-    #[serde(default, skip_serializing)]
+    /// Only from a file written before passwords went to the system's store: moved there at
+    /// start or at the next write (`keep_old_passwords`), and cleared then. Until the store
+    /// takes it (locked, or none on this system), it stays in the file it was already in: no
+    /// password is ever added to the file, but the only copy of one isn't dropped either.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     password: String,
     /// The share to show when the server won't list its shares.
     #[serde(default)]
@@ -104,6 +106,8 @@ pub struct Network {
     saved: Mutex<Saved>,
     /// The computers' passwords, by host (`smb_secret`).
     secrets: Arc<Secrets>,
+    /// One account change at a time (its password and the file together).
+    editing: Mutex<()>,
     shares: Arc<Shares>,
     /// SMB servers announced on the network (mDNS), by host.
     found_smb: Mutex<Vec<(String, String)>>,
@@ -125,6 +129,7 @@ pub fn init(app: &AppHandle) {
         cache,
         saved: Mutex::new(saved),
         secrets: crate::secrets::shared(),
+        editing: Mutex::new(()),
         shares: Arc::default(),
         found_smb: Mutex::default(),
         metas: Mutex::default(),
@@ -153,6 +158,7 @@ impl Network {
         let mut saved = self.saved.lock().unwrap();
         let mut next = saved.clone();
         let r = f(&mut next);
+        self.keep_old_passwords(&mut next);
         if let Some(file) = &self.file {
             hifi_engine::store::save_json(file, &next).map_err(|e| UserError::WriteFailed { detail: e.to_string() })?;
         }
@@ -160,38 +166,43 @@ impl Network {
         Ok(r)
     }
 
-    /// Who we are to `host`: the saved account, else a guest.
-    fn account(&self, host: &str) -> Account {
-        let saved = self.saved.lock().unwrap().smb.iter().find(|s| s.host.eq_ignore_ascii_case(host)).map(|s| (s.host.clone(), s.user.clone()));
+    /// Who we are to `host`: the saved account, else a guest. An error when the system's store
+    /// can't give the password now (locked): rather than knock with a wrong one.
+    fn account(&self, host: &str) -> Res<Account> {
+        let saved = self.saved.lock().unwrap().smb.iter().find(|s| s.host.eq_ignore_ascii_case(host)).map(|s| (s.host.clone(), s.user.clone(), s.password.clone()));
         match saved {
-            Some((host, user)) => {
-                let password = self.secrets.get(&smb_secret(&host)).unwrap_or_default();
-                Account { host, user, password }
+            // Not moved to the store yet: this run has it here.
+            Some((host, user, old)) if !old.is_empty() => Ok(Account { host, user, password: old }),
+            Some((host, user, _)) => {
+                let password = self.secrets.find(&smb_secret(&host)).map_err(|e| UserError::other(format!("{host}'s password can't be read now: {e}")))?;
+                Ok(Account { host, user, password: password.unwrap_or_default() })
             }
-            None => Account::guest(host),
+            None => Ok(Account::guest(host)),
         }
     }
 
-    /// Passwords a `network.json` from before kept in itself go to the system's store, and the
-    /// file is written again without them. Only once the store has kept every one: else they
-    /// stay in the file as they were (this run knows them all the same) until the next change
-    /// writes it, without them.
+    /// Passwords a `network.json` from before kept in itself, to the system's store; each one it
+    /// kept is cleared here, so the file is written without it.
+    fn keep_old_passwords(&self, saved: &mut Saved) {
+        for s in saved.smb.iter_mut().filter(|s| !s.password.is_empty()) {
+            if self.secrets.keep(&smb_secret(&s.host), &s.password) {
+                s.password.clear();
+            }
+        }
+    }
+
+    /// At start: a file from before written again without the passwords the store now keeps.
     fn migrate(&self) {
-        let old: Vec<(String, String)> =
-            self.saved.lock().unwrap().smb.iter().filter(|s| !s.password.is_empty()).map(|s| (s.host.clone(), s.password.clone())).collect();
-        if old.is_empty() {
+        let old = self.saved.lock().unwrap().smb.iter().filter(|s| !s.password.is_empty()).count();
+        if old == 0 {
             return;
         }
-        let mut all_kept = true;
-        for (host, password) in &old {
-            all_kept &= self.secrets.set(&smb_secret(host), password);
-        }
-        if all_kept {
-            let cleared = self.change(|saved| saved.smb.iter_mut().for_each(|s| s.password.clear()));
-            match cleared {
-                Ok(()) => log::info!("network: {} password(s) moved to the system's store", old.len()),
-                Err(e) => log::warn!("network: passwords kept by the system, but network.json not rewritten: {e:?}"),
+        match self.change(|_| ()) {
+            Ok(()) => {
+                let left = self.saved.lock().unwrap().smb.iter().filter(|s| !s.password.is_empty()).count();
+                log::info!("network: {} of {old} password(s) moved to the system's store", old - left);
             }
+            Err(e) => log::warn!("network: network.json not written again: {e:?}"),
         }
     }
 
@@ -200,13 +211,14 @@ impl Network {
     /// file then can't be written, the password is put back with the server that stays.
     fn forget(&self, server: &str) -> Res<()> {
         if let Some(host) = server.strip_prefix("smb://") {
-            let account = self.account(host);
+            let _editing = self.editing.lock().unwrap();
+            let account = self.account(host)?;
             let key = smb_secret(host);
             self.secrets.delete(&key).map_err(|e| UserError::WriteFailed { detail: e.to_string() })?;
             self.shares.drop_client(&account);
             let forgotten = self.change(|saved| saved.smb.retain(|s| !s.host.eq_ignore_ascii_case(host)));
             if forgotten.is_err() && !account.password.is_empty() {
-                self.secrets.set(&key, &account.password);
+                let _ = self.secrets.set(&key, &account.password);
             }
             forgotten
         } else {
@@ -401,18 +413,24 @@ pub async fn network_add_smb(app: AppHandle, host: String, user: String, passwor
         let found_name = n.found_smb.lock().unwrap().iter().find(|(h, _)| h.eq_ignore_ascii_case(&host)).map(|(_, name)| name.clone());
         let name = name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).or(found_name).unwrap_or_else(|| host.clone());
         // The password to the system's store before the server is saved (an empty one, a guest:
-        // none). Should the store have nowhere to keep it, it lasts this run; should the file
-        // not be written, the password before is put back with the account that stays.
+        // none). A system with no store keeps it for this run; a store that refuses (locked)
+        // changes nothing, and neither does a file that can't be written: the password before
+        // is put back with the account that stays.
+        let _editing = n.editing.lock().unwrap();
         let key = smb_secret(&host);
-        let before = n.secrets.get(&key).unwrap_or_default();
-        n.secrets.set(&key, &acc.password);
+        let write_failed = |e: hifi_engine::secrets::SecretError| UserError::WriteFailed { detail: e.to_string() };
+        let before = n.secrets.find(&key).map_err(write_failed)?.unwrap_or_default();
+        if let Err(e) = n.secrets.set(&key, &acc.password) {
+            let _ = n.secrets.set(&key, &before);
+            return Err(write_failed(e));
+        }
         let server = SmbServer { host: host.clone(), name, user: acc.user.clone(), password: String::new(), share };
         let saved = n.change(|saved| {
             saved.smb.retain(|s| !s.host.eq_ignore_ascii_case(&host));
             saved.smb.push(server);
         });
         if saved.is_err() {
-            n.secrets.set(&key, &before);
+            let _ = n.secrets.set(&key, &before);
         }
         saved?;
         *n.failed_copy.lock().unwrap() = None;
@@ -452,7 +470,7 @@ fn smb_error(host: &str, e: &anyhow::Error) -> UserError {
 }
 
 fn browse_smb(n: &Network, host: &str, folder: &str) -> Res<Vec<NetEntry>> {
-    let acc = n.account(host);
+    let acc = n.account(host)?;
     let folder = folder.trim_matches('/');
     if folder.is_empty() {
         let fixed = n.saved.lock().unwrap().smb.iter().find(|s| s.host.eq_ignore_ascii_case(host)).and_then(|s| s.share.clone());
@@ -662,7 +680,7 @@ pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Tra
     let mut kind = kind;
     let (source, meta, cover, reopen): (Box<dyn MediaSource>, TrackMeta, Option<CoverFallback>, Reopen) = if hifi_shares::is_smb_uri(uri) {
         let u = SmbUri::parse(uri)?;
-        let acc = n.account(&u.host);
+        let acc = n.account(&u.host)?;
         let src = n.shares.open(&acc, &u.share, &u.path).map_err(|e| anyhow::Error::new(smb_error(&u.host, &e)))?;
         let (shares, dir) = (n.shares.clone(), u.path.rsplit_once('/').map_or(String::new(), |(d, _)| d.to_string()));
         let reopen: Reopen = {
@@ -743,7 +761,7 @@ fn http_picture(url: &str) -> Option<(String, Vec<u8>)> {
 fn fetch_picture(n: &Network, url: &str) -> Res<Option<(String, Vec<u8>)>> {
     if hifi_shares::is_smb_uri(url) {
         let Ok(u) = SmbUri::parse(url) else { return Ok(None) };
-        match n.shares.read_all(&n.account(&u.host), &u.share, &u.path, ART_LIMIT) {
+        match n.shares.read_all(&n.account(&u.host)?, &u.share, &u.path, ART_LIMIT) {
             Ok(bytes) => Ok(Some((picture_mime(&u.path, &bytes), bytes))),
             Err(e) if hifi_shares::refusal(&e) == Some(Refusal::NotFound) => Ok(None),
             Err(e) => Err(smb_error(&u.host, &e)),
@@ -797,7 +815,7 @@ fn copy_into(n: &Network, uri: &str, path: &Path) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let (mut src, size): (Box<dyn Read>, Option<u64>) = if hifi_shares::is_smb_uri(uri) {
         let u = SmbUri::parse(uri)?;
-        let s = n.shares.open(&n.account(&u.host), &u.share, &u.path).map_err(|e| anyhow::Error::new(smb_error(&u.host, &e)))?;
+        let s = n.shares.open(&n.account(&u.host)?, &u.share, &u.path).map_err(|e| anyhow::Error::new(smb_error(&u.host, &e)))?;
         let len = s.len();
         (Box::new(s), Some(len))
     } else {
@@ -866,6 +884,7 @@ mod tests {
             cache: None,
             saved: Mutex::new(saved),
             secrets: Arc::new(secrets),
+            editing: Mutex::new(()),
             shares: Arc::default(),
             found_smb: Mutex::default(),
             metas: Mutex::default(),
@@ -922,26 +941,61 @@ mod tests {
         // The next start reads the file without it, and the password from the store.
         let next = network(Some(file.clone()), hifi_engine::store::load_json(&file).unwrap(), Secrets::new(store.clone(), ""));
         next.migrate();
-        let acc = next.account("nas.local");
+        let acc = next.account("nas.local").unwrap();
         assert_eq!((acc.user.as_str(), acc.password.as_str()), ("me", "hunter2"));
-        assert_eq!(next.account("guest-box").password, "");
+        assert_eq!(next.account("guest-box").unwrap().password, "");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn with_no_store_the_old_file_stays_as_it_was() {
+    fn with_no_store_the_old_password_stays_where_it_was() {
         let dir = temp_dir("migrate-nowhere");
         let file = dir.join("network.json");
         std::fs::write(&file, OLD_FILE).unwrap();
-        let nowhere = Refusing(MemoryStore::default(), SecretError::NoStore("no Secret Service".into()));
-        let n = network(Some(file.clone()), hifi_engine::store::load_json(&file).unwrap(), Secrets::new(nowhere, ""));
+        let locked = Refusing(MemoryStore::default(), SecretError::Unavailable("locked".into()));
+        let n = network(Some(file.clone()), hifi_engine::store::load_json(&file).unwrap(), Secrets::new(locked, ""));
         n.migrate();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), OLD_FILE, "not rewritten: the password would be lost");
-        assert_eq!(n.account("NAS.local").password, "hunter2", "known for this run all the same");
-        // The next change writes the file, and the password is not in it.
+        assert!(std::fs::read_to_string(&file).unwrap().contains("hunter2"), "its only copy");
+        assert_eq!(n.account("NAS.local").unwrap().password, "hunter2", "known for this run");
+        // A later change writes the file: the password that was in it stays.
         n.change(|s| s.dlna.clear()).unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("hunter2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_old_password_moves_once_the_store_takes_it() {
+        let dir = temp_dir("migrate-later");
+        let file = dir.join("network.json");
+        std::fs::write(&file, OLD_FILE).unwrap();
+        let store = MemoryStore::default();
+        let mut saved: Saved = hifi_engine::store::load_json(&file).unwrap();
+        // Started while the store was locked: the password is still in the file and in memory.
+        saved.smb[0].password = "hunter2".into();
+        let n = network(Some(file.clone()), saved, Secrets::new(store.clone(), ""));
+        n.change(|s| s.dlna.clear()).unwrap();
+        assert_eq!(store.get(SERVICE, "smb:nas.local").unwrap().as_deref(), Some("hunter2"));
         assert!(!std::fs::read_to_string(&file).unwrap().contains("hunter2"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_locked_store_stops_before_the_server_is_asked() {
+        struct Locked;
+        impl SecretStore for Locked {
+            fn get(&self, _: &str, _: &str) -> Result<Option<String>, SecretError> {
+                Err(SecretError::Unavailable("locked".into()))
+            }
+            fn set(&self, _: &str, _: &str, _: &str) -> Result<(), SecretError> {
+                Err(SecretError::Unavailable("locked".into()))
+            }
+            fn delete(&self, _: &str, _: &str) -> Result<(), SecretError> {
+                Err(SecretError::Unavailable("locked".into()))
+            }
+        }
+        let n = network(None, Saved { smb: vec![smb("nas", "me", "")], dlna: vec![] }, Secrets::new(Locked, ""));
+        assert!(n.account("nas").is_err(), "not a guest's empty password");
+        assert_eq!(n.account("elsewhere").unwrap().user, "", "a server not saved is a guest");
     }
 
     #[test]
@@ -952,12 +1006,12 @@ mod tests {
         store.set(SERVICE, "smb:nas.local", "hunter2").unwrap();
         store.set(SERVICE, "smb:other", "kept").unwrap();
         let n = network(Some(file.clone()), Saved { smb: vec![smb("NAS.local", "me", ""), smb("other", "you", "")], dlna: vec![] }, Secrets::new(store.clone(), ""));
-        assert_eq!(n.account("nas.local").password, "hunter2");
+        assert_eq!(n.account("nas.local").unwrap().password, "hunter2");
 
         n.forget("smb://nas.local").unwrap();
         assert_eq!(store.get(SERVICE, "smb:nas.local").unwrap(), None);
         assert_eq!(store.get(SERVICE, "smb:other").unwrap().as_deref(), Some("kept"));
-        assert_eq!(n.account("nas.local").password, "", "a guest now");
+        assert_eq!(n.account("nas.local").unwrap().password, "", "a guest now");
         let saved: Saved = hifi_engine::store::load_json(&file).unwrap();
         assert_eq!(saved.smb.iter().map(|s| s.host.as_str()).collect::<Vec<_>>(), ["other"]);
         let _ = std::fs::remove_dir_all(&dir);
@@ -970,17 +1024,21 @@ mod tests {
         let n = network(None, Saved { smb: vec![smb("nas", "me", "")], dlna: vec![] }, Secrets::new(Refusing(store, SecretError::Failed("locked".into())), ""));
         assert!(matches!(n.forget("smb://nas"), Err(UserError::WriteFailed { .. })));
         assert_eq!(n.saved.lock().unwrap().smb.len(), 1, "not shown as forgotten while its password is still kept");
-        assert_eq!(n.account("nas").password, "hunter2");
+        assert_eq!(n.account("nas").unwrap().password, "hunter2");
     }
 
     #[test]
     fn a_server_that_cant_be_forgotten_keeps_its_password() {
         let store = MemoryStore::default();
         store.set(SERVICE, "smb:nas", "hunter2").unwrap();
-        let n = network(Some(PathBuf::from("/dev/null/network.json")), Saved { smb: vec![smb("nas", "me", "")], dlna: vec![] }, Secrets::new(store.clone(), ""));
+        // A file where a folder should be: the write fails on every system.
+        let dir = temp_dir("unwritable");
+        std::fs::write(dir.join("file"), b"").unwrap();
+        let n = network(Some(dir.join("file").join("network.json")), Saved { smb: vec![smb("nas", "me", "")], dlna: vec![] }, Secrets::new(store.clone(), ""));
         assert!(matches!(n.forget("smb://nas"), Err(UserError::WriteFailed { .. })));
         assert_eq!(n.saved.lock().unwrap().smb.len(), 1);
         assert_eq!(store.get(SERVICE, "smb:nas").unwrap().as_deref(), Some("hunter2"), "put back");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -988,7 +1046,7 @@ mod tests {
         let dir = temp_dir("never");
         let file = dir.join("network.json");
         let n = network(Some(file.clone()), Saved::default(), Secrets::in_memory());
-        // As if an old password were still in memory: writing leaves it out all the same.
+        // A password in a record goes to the store before the file is written.
         n.change(|s| s.smb.push(smb("nas", "me", "hunter2"))).unwrap();
         assert!(!std::fs::read_to_string(&file).unwrap().contains("hunter2"));
         let _ = std::fs::remove_dir_all(&dir);
