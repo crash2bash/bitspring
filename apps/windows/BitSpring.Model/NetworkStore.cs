@@ -73,6 +73,10 @@ public sealed partial class NetworkStore : ObservableObject
     private readonly IUiDispatcher ui;
     private readonly List<Level> levels = [];
     private readonly ConcurrentDictionary<string, Task<string?>> art = new();
+    /// <summary>What the pictures kept may come to (characters of data: URLs).</summary>
+    private const long ArtBudget = 48L << 20;
+    private readonly ConcurrentQueue<(string Key, int Size)> artOrder = new();
+    private long artSize;
     private int request;
     private bool listed;
 
@@ -419,15 +423,32 @@ public sealed partial class NetworkStore : ObservableObject
 
     /// <summary>
     /// The picture <paramref name="key"/> names (an entry's <see cref="NetEntry.Art"/>), as a
-    /// <c>data:</c> URL; null: none. Asked once a session (rows on screen ask, the answers are
-    /// kept); one that failed is asked again next time.
+    /// <c>data:</c> URL; null: none. Asked once (rows on screen ask, the answers are kept up
+    /// to <see cref="ArtBudget"/>, the oldest let go first and asked again if wanted); one that
+    /// failed is asked again next time.
     /// </summary>
     public async Task<string?> ArtAsync(string key)
     {
-        var asking = art.GetOrAdd(key, k => api.NetworkArtAsync(k));
+        var mine = false;
+        var asking = art.GetOrAdd(key, k =>
+        {
+            mine = true;
+            return api.NetworkArtAsync(k);
+        });
         try
         {
-            return await asking.ConfigureAwait(false);
+            var picture = await asking.ConfigureAwait(false);
+            if (mine && picture is not null)
+            {
+                artOrder.Enqueue((key, picture.Length));
+                Interlocked.Add(ref artSize, picture.Length);
+                while (Interlocked.Read(ref artSize) > ArtBudget && artOrder.TryDequeue(out var old))
+                {
+                    art.TryRemove(old.Key, out _);
+                    Interlocked.Add(ref artSize, -old.Size);
+                }
+            }
+            return picture;
         }
         catch (Exception)
         {

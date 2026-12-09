@@ -110,14 +110,17 @@ impl MediaServer {
     pub fn browse(&self, id: &str) -> Result<Vec<Entry>> {
         let mut all = Vec::new();
         let mut start = 0u32;
-        // However the server counts, no more pages than a full folder takes (a server that
-        // answers entries we skip, pictures say, still gets to MAX_ENTRIES).
-        for _ in 0..(MAX_ENTRIES as u32 / PAGE) * 2 + 2 {
+        // Pages as long as the server gives (many give 50 whatever is asked for), until it
+        // gives none or says that was all (TotalMatches 0: it doesn't know). Bounded by what
+        // it has handed over, so one sending only entries we skip (pictures) still stops.
+        while all.len() < MAX_ENTRIES && (start as usize) < MAX_ENTRIES * 4 {
             let page = self.browse_page(id, start, PAGE)?;
+            if page.returned == 0 {
+                break;
+            }
             all.extend(page.entries);
             start = start.saturating_add(page.returned);
-            let more = page.total.map_or(page.returned >= PAGE, |t| start < t);
-            if page.returned == 0 || !more || all.len() >= MAX_ENTRIES {
+            if page.total.is_some_and(|t| t > 0 && start >= t) {
                 break;
             }
         }
@@ -202,7 +205,9 @@ pub(crate) fn allowed(url: &str, base: &Url) -> bool {
 /// on the fly (DLNA.ORG_CI=1) to MP3 or L16 for players that can't take the original.
 /// Only resources `url` takes (an address we may fetch) are considered.
 fn pick_res<'a>(item: roxmltree::Node<'a, 'a>, url: impl Fn(&str) -> Option<String>) -> Option<(roxmltree::Node<'a, 'a>, String)> {
-    let res: Vec<_> = item.children().filter(|c| c.tag_name().name() == "res").filter_map(|r| Some((r, url(r.text()?)?))).collect();
+    // (Never raw PCM, audio/L16 and the like: samples with no header to say what they are.)
+    let raw = |r: &roxmltree::Node| r.attribute("protocolInfo").and_then(|p| p.split(':').nth(2)).is_some_and(|m| m.to_ascii_lowercase().starts_with("audio/l"));
+    let res: Vec<_> = item.children().filter(|c| c.tag_name().name() == "res" && !raw(c)).filter_map(|r| Some((r, url(r.text()?)?))).collect();
     let info = |r: &&(roxmltree::Node, String)| r.0.attribute("protocolInfo").unwrap_or("").to_ascii_lowercase();
     let http = |r: &&(roxmltree::Node, String)| info(r).starts_with("http-get:");
     let audio = |r: &&(roxmltree::Node, String)| info(r).split(':').nth(2).is_some_and(|m| m.starts_with("audio/") || m == "application/ogg" || m == "application/octet-stream");
@@ -281,12 +286,16 @@ static KNOWN: Mutex<Option<HashMap<String, Known>>> = Mutex::new(None);
 /// by name.
 pub fn discover(wait: Duration) -> Vec<MediaServer> {
     if let Ok(locations) = search_for(&["urn:schemas-upnp-org:device:MediaServer:1", "urn:schemas-upnp-org:service:ContentDirectory:1"], wait) {
-        let handles: Vec<_> = locations.into_iter().map(|loc| std::thread::spawn(move || describe_at(&loc).ok())).collect();
+        // A home network has a few; a crowded one is read 16 at a time, at most 64 of them.
+        let locations: Vec<String> = locations.into_iter().take(64).collect();
         let now = Instant::now();
-        let mut k = KNOWN.lock().unwrap();
-        let known = k.get_or_insert_with(HashMap::new);
-        for h in handles {
-            if let Ok(Some(server)) = h.join() {
+        for batch in locations.chunks(16) {
+            let handles: Vec<_> = batch.iter().cloned().map(|loc| std::thread::spawn(move || describe_at(&loc).ok())).collect();
+            let found: Vec<MediaServer> = handles.into_iter().filter_map(|h| h.join().ok().flatten()).collect();
+            // (Locked only to put them in: listing the servers doesn't wait for slow ones.)
+            let mut k = KNOWN.lock().unwrap();
+            let known = k.get_or_insert_with(HashMap::new);
+            for server in found {
                 known.insert(server.uid.clone(), Known { server, seen: now });
             }
         }
@@ -390,8 +399,10 @@ pub(crate) mod tests {
     }
 
     /// A media server on loopback with one folder of `n` tracks, answering pages of at most
-    /// 50 whatever is asked for (as some do).
-    fn fake_server(n: usize) -> MediaServer {
+    /// 50 whatever is asked for (as some do); `total`: whether it says how many there are
+    /// (TotalMatches 0 when not).
+    fn fake_server(n: usize, total: bool) -> MediaServer {
+        let total = if total { n } else { 0 };
         let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -407,7 +418,7 @@ pub(crate) mod tests {
                 let didl = format!("<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">{items}</DIDL-Lite>");
                 let returned = (start + count).min(n).saturating_sub(start);
                 let answer = format!(
-                    "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:BrowseResponse xmlns:u=\"{CD}\"><Result>{}</Result><NumberReturned>{returned}</NumberReturned><TotalMatches>{n}</TotalMatches><UpdateID>1</UpdateID></u:BrowseResponse></s:Body></s:Envelope>",
+                    "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:BrowseResponse xmlns:u=\"{CD}\"><Result>{}</Result><NumberReturned>{returned}</NumberReturned><TotalMatches>{total}</TotalMatches><UpdateID>1</UpdateID></u:BrowseResponse></s:Body></s:Envelope>",
                     super::super::upnp::escape(&didl)
                 );
                 let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\n\r\n{answer}", answer.len());
@@ -427,11 +438,26 @@ pub(crate) mod tests {
 
     #[test]
     fn a_folder_is_read_page_by_page_to_the_end() {
-        let s = fake_server(437);
+        let s = fake_server(437, true);
         let all = s.browse("0").unwrap();
         assert_eq!(all.len(), 437);
         let Entry::Track(last) = &all[436] else { panic!() };
         assert_eq!(last.title, "Track 436");
         assert!(last.url.ends_with("/t/436.flac") && last.url.starts_with("http://127.0.0.1:"));
+        // Pages of 50 to the end, with or without a count; a big folder cut at MAX_ENTRIES.
+        assert_eq!(fake_server(3000, false).browse("0").unwrap().len(), 3000);
+        assert_eq!(fake_server(4000, true).browse("0").unwrap().len(), 4000);
+        assert_eq!(fake_server(MAX_ENTRIES + 700, true).browse("0").unwrap().len(), MAX_ENTRIES);
+    }
+
+    #[test]
+    fn raw_pcm_resources_are_left_out() {
+        let base = Url::parse("http://10.0.0.2:9000/cd").unwrap();
+        let item = |res: &str| format!("<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"><item id=\"1\"><dc:title>T</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class>{res}</item></DIDL-Lite>");
+        let l16 = r#"<res protocolInfo="http-get:*:audio/L16;rate=44100;channels=2:DLNA.ORG_PN=LPCM">/t/1.pcm</res>"#;
+        assert!(parse_didl(&item(l16), &base).unwrap().is_empty());
+        let both = format!(r#"{l16}<res protocolInfo="http-get:*:audio/x-flac:DLNA.ORG_CI=1">/t/1.flac</res>"#);
+        let [Entry::Track(t)] = &parse_didl(&item(&both), &base).unwrap()[..] else { panic!() };
+        assert!(t.url.ends_with("/t/1.flac"));
     }
 }

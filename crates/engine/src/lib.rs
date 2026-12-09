@@ -55,7 +55,7 @@ pub mod android_out;
 pub mod linux_out;
 
 pub use error::UserError;
-pub use decode::{CoverFallback, DsdSource, Track, TrackMeta, load_track, open_seekable_at, open_source, open_stream, open_range_at, open_track, open_track_at};
+pub use decode::{CoverFallback, DsdSource, Reopen, Track, TrackMeta, load_track, open_seekable_at, open_source, open_stream, open_range_at, open_track, open_track_at};
 pub use symphonia::core::formats::probe::Hint;
 pub use symphonia::core::io::MediaSource;
 

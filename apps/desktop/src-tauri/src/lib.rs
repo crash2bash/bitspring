@@ -805,8 +805,15 @@ fn start_or_pcm(
 /// track the same way for both (`DsdMode::Dop`), and `PlayOptions::native_dsd` sends it
 /// natively. Returns the mode and, for a PCM fallback, the reason.
 fn dsd_mode(path: &std::path::Path, device: &Output, exclusive: bool, wire: DsdWire, dsp: &DspSettings) -> (DsdMode, Option<DsdNote>) {
-    // A DSD file on the network plays from its copy in the cache (see network::prepare).
-    let copy = path.to_str().filter(|p| network::is_uri(p)).and_then(network::cached_copy);
+    // A DSD file on the network plays from its copy in the cache (see network::prepare),
+    // fetched now if it isn't there yet: a queue moving on to it gets here before opening it,
+    // and opening would fetch it anyway.
+    let copy = path.to_str().filter(|p| network::is_uri(p)).and_then(|p| {
+        if wire.dsd() {
+            network::prepare(p);
+        }
+        network::cached_copy(p)
+    });
     let path = copy.as_deref().unwrap_or(path);
     if !wire.dsd() || !dsd::is_dsd_path(path) {
         return (DsdMode::Pcm, None);

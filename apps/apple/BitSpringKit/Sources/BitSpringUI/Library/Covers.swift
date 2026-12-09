@@ -109,9 +109,10 @@ public final class CoverCache: @unchecked Sendable {
     static func remoteKey(_ url: URL) -> String { "stream-cover:" + url.absoluteString }
 
     /// A picture a network entry named (a media server's album art, a share's cover.jpg), at
-    /// `pixels` a side: asked of the core (`network_art`) once for the session, whatever the
-    /// sizes it is shown at and however many rows share it (a folder's tracks share its cover);
-    /// a picture the core hasn't got is not asked for again. Nil: none, or the row went away.
+    /// `pixels` a side: asked of the core (`network_art`) once at a time, however many rows
+    /// share it (a folder's tracks share its cover); only the thumbnails are kept after, not
+    /// the picture's bytes (a big collection would hold hundreds of MB of them). A picture the
+    /// core hasn't got is not asked for again. Nil: none, or the row went away.
     @concurrent
     func loadNetwork(_ art: String, pixels: Int) async -> CGImage? {
         let id = Self.networkKey(art)
@@ -132,15 +133,17 @@ public final class CoverCache: @unchecked Sendable {
             return task
         }
         let data: Data
-        switch await fetch.value {
+        let result = await fetch.value
+        // Done: the next row to want it at another size asks again (bytes aren't kept).
+        netLock.withLock { _ = netFetches.removeValue(forKey: art) }
+        switch result {
         case .picture(let bytes):
             data = bytes
         case .none:
             missing.withLock { _ = none.insert(id) }
             return nil
         case .failed:
-            // (Not kept: asked again when the row comes back.)
-            netLock.withLock { _ = netFetches.removeValue(forKey: art) }
+            // (Asked again when the row comes back.)
             return nil
         }
         guard !Task.isCancelled, let image = Self.decode(data, pixels: pixels) else { return nil }

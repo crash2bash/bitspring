@@ -191,7 +191,8 @@ private struct NetFolderPage: View {
                 if entries.isEmpty {
                     note(s.t("net.empty"))
                 }
-                ForEach(Array(entries.enumerated()), id: \.element.id) { i, entry in
+                // (By place: a server's playlist may hold the same track twice.)
+                ForEach(Array(entries.enumerated()), id: \.offset) { i, entry in
                     if entry.isFolder {
                         NetFolderRow(entry: entry, depth: depth)
                     } else {

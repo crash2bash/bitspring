@@ -22,10 +22,17 @@ the queue (`set_queue`) and to `play_file` as any other path does.
 
 FLAC, ALAC, WAV, AIFF, MP3, AAC, Ogg and Opus play as they arrive and seek by asking the server
 for another part of the file; only a window of the decoded track is held in memory, as for a
-local file. DSD (DSF, DFF, SACD ISO), APE, WavPack, TTA and DTS are copied whole into the cache
-first (`<cache>/network`, at most 4 GB, oldest first out), then play as a local file does —
-DSD natively or as DoP where the DAC takes it. That first copy takes a moment (a DSD128 track
-is a few hundred MB).
+local file. DSD (DSF, DFF), APE, WavPack, TTA and DTS are copied whole into the cache
+first (`<cache>/network`, at most 4 GB, oldest first out; a file over 3 GB doesn't play), then
+play as a local file does — DSD natively or as DoP where the DAC takes it. That first copy takes
+a moment (a DSD128 track is a few hundred MB). An SACD image (.iso) isn't listed on a share: its
+tracks are the library's, once its folder is scanned. A media server's raw PCM copies
+(audio/L16, L24) are left out. A CD rip hiding DTS in its PCM plays as the 5.1 it is, as it
+does from a local file, and so does an AAC file's gapless edit list.
+
+A playlist may hold network tracks (saved from a queue that had them): they count as there while
+their server is one the listener has (saved, announced on the network, or browsed before), and
+never otherwise — an imported playlist can't make the app fetch from anywhere else.
 
 Tags: a media server's track carries the server's tags (title, artist, album, …) and its album
 art; a file on a share carries its own tags, and its folder's cover.jpg / folder.jpg when it has
@@ -41,7 +48,7 @@ All are in every build. `NetServer`, `NetEntry` are camelCase JSON.
 | `network_discover` | — | `NetServer[]` after looking for servers on the network (about 3 s) |
 | `network_browse` | `server: string`, `folder?: string` | `NetEntry[]`: a folder's entries (no `folder`: the server's top) |
 | `network_add_smb` | `host`, `user`, `password`, `name?`, `share?` | `NetServer`: checked and saved (an empty `user` is a guest) |
-| `network_forget` | `server: string` | — (a saved server and its password are forgotten) |
+| `network_forget` | `server: string` | — (a saved server and its password are forgotten; `writeFailed` if that couldn't be saved) |
 | `network_art` | `url: string` | `string \| null`: a `data:` URL of a picture an entry named |
 
 ```ts
@@ -90,7 +97,8 @@ Mirrors the Streaming section in shape and placement, next to it:
 2. **Folders.** Tapping a server or folder opens it (`network_browse`); a way back up (the
    platform's back, a breadcrumb or a title with the path). Folders first as rows; tracks as
    track rows: title, artist, duration, the format as a small badge. Album art and folder art
-   through `network_art`, loaded lazily, cached in memory for the session.
+   through `network_art`, loaded lazily, the latest few dozen MB of them kept in memory (asked
+   again when a row comes back after being let go).
 3. **Playing.** Tapping a track plays the folder's tracks from that one on (the queue is the
    folder's tracks, their ids as paths, with the entry's title / artist / album / duration for
    the queue's rows); "Play all" and "Add to queue" for a folder of tracks, as the Streaming

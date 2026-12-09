@@ -25,9 +25,24 @@
   /** A search under way (the section can close and open again meanwhile). */
   let discovering: Promise<NetServer[]> | null = null;
 
-  // ---- pictures: asked for as their rows come into sight, kept for the session ----------------
+  // ---- pictures: asked for as their rows come into sight, the latest kept ---------------------
   /** By the URL an entry named: a data: URL, or null where there is none. */
   const art = new SvelteMap<string, string | null>();
+  /** What the pictures kept may come to (characters of data: URLs); the oldest go first and
+   *  are asked for again if their rows come back. */
+  const ART_BUDGET = 48 << 20;
+  let artSize = 0;
+  function keepArt(url: string, src: string | null) {
+    art.set(url, src);
+    artSize += src?.length ?? 0;
+    for (const [k, v] of art) {
+      if (artSize <= ART_BUDGET) break;
+      if (k === url) continue;
+      art.delete(k);
+      asked.delete(k);
+      artSize -= v?.length ?? 0;
+    }
+  }
   const asked = new Set<string>();
   const waiting: string[] = [];
   let fetching = 0;
@@ -47,7 +62,7 @@
       api
         .networkArt(url)
         .then(
-          (src) => art.set(url, src),
+          (src) => keepArt(url, src),
           // (Not kept: the row asks again the next time it is drawn.)
           () => asked.delete(url),
         )

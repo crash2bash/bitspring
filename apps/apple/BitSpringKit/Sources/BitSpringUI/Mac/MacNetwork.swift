@@ -223,14 +223,14 @@ private struct MacNetFolder: View {
                         if !tracks.isEmpty {
                             MacTableHeader(cols: cols)
                                 .padding(.top, folders.isEmpty ? 0 : 22)
-                            ForEach(Array(tracks.enumerated()), id: \.element.id) { i, entry in
+                            // (By place: a server's playlist may hold the same track twice.)
+                            ForEach(Array(tracks.enumerated()), id: \.offset) { i, entry in
                                 let current = entry.id == now
                                 let previous = i > 0 ? tracks[i - 1].id : nil
                                 let rule = i > 0 && !current && selected != entry.id && previous != now && previous != selected
                                 MacTrackRow(track: entry.asLibTrack, cols: cols, current: current, selected: selected == entry.id, focused: focused, rule: rule, previous: previous) {
                                     network.play(tracks, from: i)
                                 }
-                                .id(entry.id)
                                 .onTapGesture(count: 2) { network.play(tracks, from: i) }
                                 .simultaneousGesture(TapGesture().onEnded {
                                     selected = entry.id

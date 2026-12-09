@@ -18,7 +18,7 @@ use hifi_engine::dsd::DsdMode;
 use hifi_engine::net::dlna::{self, Entry};
 use hifi_engine::net::mdns;
 use hifi_engine::net::source::HttpSource;
-use hifi_engine::{CoverFallback, Hint, MediaSource, Track, TrackMeta, UserError};
+use hifi_engine::{CoverFallback, Hint, MediaSource, Reopen, Track, TrackMeta, UserError};
 use hifi_shares::{Account, Refusal, Shares, SmbUri};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -128,12 +128,15 @@ fn net(app: &AppHandle) -> tauri::State<'_, Network> {
 }
 
 impl Network {
-    fn save(&self) {
-        let Some(f) = &self.file else { return };
-        let snapshot = self.saved.lock().unwrap().clone();
-        if let Err(e) = hifi_engine::store::save_json(f, &snapshot) {
-            eprintln!("network: can't save {}: {e}", f.display());
+    /// Change what is kept and write it, under the one lock: two changes at once can't write
+    /// over each other, and a change that couldn't be written says so.
+    fn change<R>(&self, f: impl FnOnce(&mut Saved) -> R) -> Res<R> {
+        let mut saved = self.saved.lock().unwrap();
+        let r = f(&mut saved);
+        if let Some(file) = &self.file {
+            hifi_engine::store::save_json(file, &*saved).map_err(|e| UserError::WriteFailed { detail: e.to_string() })?;
         }
+        Ok(r)
     }
 
     /// Who we are to `host`: the saved account, else a guest.
@@ -173,15 +176,41 @@ impl Network {
     }
 
     fn remember_dlna(&self, s: &dlna::MediaServer) {
-        let mut saved = self.saved.lock().unwrap();
         let entry = DlnaServer { uid: s.uid.clone(), name: s.name.clone(), location: s.location.clone() };
-        match saved.dlna.iter_mut().find(|d| d.uid == s.uid) {
-            Some(d) if d.location == entry.location && d.name == entry.name => return,
-            Some(d) => *d = entry,
-            None => saved.dlna.push(entry),
+        let same = |d: &DlnaServer| d.uid == entry.uid && d.location == entry.location && d.name == entry.name;
+        if self.saved.lock().unwrap().dlna.iter().any(same) {
+            return;
         }
-        drop(saved);
-        self.save();
+        let kept = self.change(|saved| {
+            saved.dlna.retain(|d| d.uid != entry.uid);
+            saved.dlna.push(entry);
+        });
+        if let Err(e) = kept {
+            eprintln!("network: can't save the media server: {e}");
+        }
+    }
+
+    /// Whether `uri` is on a server the listener has: a saved or announced SMB host, or the
+    /// machine of a media server found or browsed. (A playlist may name any address; only
+    /// these are played from one.)
+    fn knows(&self, uri: &str) -> bool {
+        if hifi_shares::is_smb_uri(uri) {
+            let Ok(u) = SmbUri::parse(uri) else { return false };
+            self.saved.lock().unwrap().smb.iter().any(|s| s.host.eq_ignore_ascii_case(&u.host))
+                || self.found_smb.lock().unwrap().iter().any(|(h, _)| h.eq_ignore_ascii_case(&u.host))
+        } else if uri.starts_with("http://") {
+            let machine = |url: &str| {
+                let h = host_of(url);
+                // "[v6]:port" or "host:port" → the machine alone.
+                let h = if h.starts_with('[') { h.split(']').next().unwrap_or("").trim_start_matches('[').to_string() } else { h.rsplit_once(':').map_or(h.clone(), |(m, _)| m.to_string()) };
+                h.to_ascii_lowercase()
+            };
+            let m = machine(uri);
+            !m.is_empty()
+                && (self.saved.lock().unwrap().dlna.iter().any(|d| machine(&d.location) == m) || dlna::known().iter().any(|s| machine(&s.location) == m))
+        } else {
+            false
+        }
     }
 }
 
@@ -297,22 +326,19 @@ pub async fn network_add_smb(app: AppHandle, host: String, user: String, passwor
         let share = share.map(|s| s.trim().trim_matches(['/', '\\']).to_string()).filter(|s| !s.is_empty());
         let acc = Account { host: host.clone(), user: user.trim().to_string(), password };
         n.shares.drop_client(&acc);
-        let listed = n.shares.shares(&acc);
-        match (&listed, &share) {
-            (Ok(_), _) => {}
-            (Err(e), _) if hifi_shares::refusal(e) == Some(Refusal::Login) => return Err(UserError::NetworkLogin { server: host }),
-            (Err(_), Some(s)) => n.shares.check(&acc, s).map_err(|e| smb_error(&host, &e))?,
-            (Err(e), None) => return Err(smb_error(&host, e)),
+        // A share named is tried itself: an account may reach it and still not be let list
+        // the shares (IPC$ refused), or the share may be one the list leaves out (hidden).
+        match &share {
+            Some(s) => n.shares.check(&acc, s).map_err(|e| smb_error(&host, &e))?,
+            None => drop(n.shares.shares(&acc).map_err(|e| smb_error(&host, &e))?),
         }
         let found_name = n.found_smb.lock().unwrap().iter().find(|(h, _)| h.eq_ignore_ascii_case(&host)).map(|(_, name)| name.clone());
         let name = name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).or(found_name).unwrap_or_else(|| host.clone());
         let server = SmbServer { host: host.clone(), name, user: acc.user.clone(), password: acc.password.clone(), share };
-        {
-            let mut saved = n.saved.lock().unwrap();
+        n.change(|saved| {
             saved.smb.retain(|s| !s.host.eq_ignore_ascii_case(&host));
             saved.smb.push(server);
-        }
-        n.save();
+        })?;
         Ok(n.servers().into_iter().find(|s| s.id == smb_id(&host)).expect("just saved"))
     })
     .await
@@ -320,10 +346,9 @@ pub async fn network_add_smb(app: AppHandle, host: String, user: String, passwor
 
 /// Forget a saved server (its password with it).
 #[tauri::command]
-pub fn network_forget(app: AppHandle, server: String) {
+pub fn network_forget(app: AppHandle, server: String) -> Res<()> {
     let n = net(&app);
-    {
-        let mut saved = n.saved.lock().unwrap();
+    n.change(|saved| {
         if let Some(host) = server.strip_prefix("smb://") {
             if let Some(s) = saved.smb.iter().find(|s| s.host.eq_ignore_ascii_case(host)) {
                 n.shares.drop_client(&Account { host: s.host.clone(), user: s.user.clone(), password: s.password.clone() });
@@ -332,8 +357,7 @@ pub fn network_forget(app: AppHandle, server: String) {
         } else {
             saved.dlna.retain(|d| d.uid != server);
         }
-    }
-    n.save();
+    })
 }
 
 /// A picture named by a browsed entry, as a data: URL (None: there is none any more).
@@ -364,9 +388,16 @@ fn browse_smb(n: &Network, host: &str, folder: &str) -> Res<Vec<NetEntry>> {
     let folder = folder.trim_matches('/');
     if folder.is_empty() {
         let fixed = n.saved.lock().unwrap().smb.iter().find(|s| s.host.eq_ignore_ascii_case(host)).and_then(|s| s.share.clone());
+        // The share named when the server was added shows whatever the list says (it may
+        // leave it out, or not be had at all); its own sign-in is asked for once it's opened.
         let shares = match (n.shares.shares(&acc), fixed) {
-            (Ok(list), _) => list,
-            (Err(e), _) if hifi_shares::refusal(&e) == Some(Refusal::Login) => return Err(smb_error(host, &e)),
+            (Ok(mut list), Some(share)) => {
+                if !list.iter().any(|s| s.eq_ignore_ascii_case(&share)) {
+                    list.insert(0, share);
+                }
+                list
+            }
+            (Ok(list), None) => list,
             (Err(_), Some(share)) => vec![share],
             (Err(e), None) => return Err(smb_error(host, &e)),
         };
@@ -385,8 +416,10 @@ fn browse_smb(n: &Network, host: &str, folder: &str) -> Res<Vec<NetEntry>> {
             out.push(NetEntry { kind: "folder", id, title: e.name, ..Default::default() });
             continue;
         }
-        let Some(ext) = extension(&e.name) else { continue };
-        if !hifi_engine::library::AUDIO_EXTENSIONS.contains(&ext.as_str()) {
+        let Some(ext) = name_extension(&e.name) else { continue };
+        // (An .iso is a whole SACD: the library lists its tracks, here it would be one track
+        // that can't play.)
+        if !hifi_engine::library::AUDIO_EXTENSIONS.contains(&ext.as_str()) || ext == "iso" {
             continue;
         }
         let stem = e.name.rsplit_once('.').map_or(e.name.as_str(), |(s, _)| s).to_string();
@@ -497,10 +530,21 @@ pub fn is_uri(s: &str) -> bool {
     hifi_shares::is_smb_uri(s) || s.starts_with("http://")
 }
 
-fn extension(name: &str) -> Option<String> {
-    let last = name.split(['?', '#']).next()?.rsplit('/').next()?;
-    let (_, ext) = last.rsplit_once('.')?;
+/// The extension of the file a URL names (no query, no fragment).
+fn extension(url: &str) -> Option<String> {
+    name_extension(url.split(['?', '#']).next()?.rsplit('/').next()?)
+}
+
+/// The extension of a file name as it is ("Song #1.flac" is a FLAC).
+fn name_extension(name: &str) -> Option<String> {
+    let (_, ext) = name.rsplit_once('.')?;
     (!ext.is_empty() && ext.len() <= 5).then(|| ext.to_ascii_lowercase())
+}
+
+/// Whether `uri` is on a server the listener has (see `Network::knows`): a playlist's network
+/// entries count as there only then.
+pub fn is_known(uri: &str) -> bool {
+    crate::APP.get().is_some_and(|app| net(app).knows(uri))
 }
 
 /// The file extension a track plays as: its name's, else (a media server's URL often has
@@ -547,37 +591,42 @@ pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Tra
         let path = local_copy(&n, uri)?;
         return hifi_engine::open_file_at(&path, mode, start_secs);
     }
-    let mut hint = Hint::new();
-    if let Some(e) = &kind {
-        hint.with_extension(e);
-    }
-    let (source, meta, cover): (Box<dyn MediaSource>, TrackMeta, Option<CoverFallback>) = if hifi_shares::is_smb_uri(uri) {
+    let mut kind = kind;
+    let (source, meta, cover, reopen): (Box<dyn MediaSource>, TrackMeta, Option<CoverFallback>, Reopen) = if hifi_shares::is_smb_uri(uri) {
         let u = SmbUri::parse(uri)?;
         let acc = n.account(&u.host);
         let src = n.shares.open(&acc, &u.share, &u.path).map_err(|e| anyhow::Error::new(smb_error(&u.host, &e)))?;
         let (shares, dir) = (n.shares.clone(), u.path.rsplit_once('/').map_or(String::new(), |(d, _)| d.to_string()));
+        let reopen: Reopen = {
+            let (shares, acc, u) = (shares.clone(), acc.clone(), u.clone());
+            Arc::new(move || shares.open(&acc, &u.share, &u.path).ok().map(|s| Box::new(s) as Box<dyn MediaSource>))
+        };
         let cover: CoverFallback = Box::new(move || smb_folder_cover(&shares, &acc, &u.share, &dir));
-        (Box::new(src), TrackMeta::default(), Some(cover))
+        (Box::new(src), TrackMeta::default(), Some(cover), reopen)
     } else {
         let src = HttpSource::open(uri).map_err(|e| anyhow::Error::new(UserError::NetworkUnreachable { server: host_of(uri), detail: format!("{e:#}") }))?;
         let item = n.metas.lock().unwrap().by_url.get(uri).cloned();
-        if kind.is_none()
-            && let Some(e) = src.mime().and_then(codec_of_mime)
-        {
-            hint.with_extension(&e.to_ascii_lowercase());
+        if kind.is_none() {
+            kind = src.mime().and_then(codec_of_mime).map(str::to_ascii_lowercase);
         }
+        let url = uri.to_string();
+        let reopen: Reopen = Arc::new(move || HttpSource::open(&url).ok().map(|s| Box::new(s) as Box<dyn MediaSource>));
         let meta = item.as_ref().map(meta_of).unwrap_or_default();
         let art = item.and_then(|i| i.art);
         let cover: Option<CoverFallback> = art.map(|a| Box::new(move || http_picture(&a)) as CoverFallback);
         if src.is_seekable() {
-            (Box::new(src), meta, cover)
+            (Box::new(src), meta, cover, reopen)
         } else {
             // A server that can't seek: read once, front to back, as a stream.
             let secs = n.metas.lock().unwrap().by_url.get(uri).and_then(|i| i.duration);
+            let mut hint = Hint::new();
+            if let Some(e) = &kind {
+                hint.with_extension(e);
+            }
             return hifi_engine::open_stream(Box::new(src), hint, secs, meta);
         }
     };
-    hifi_engine::open_seekable_at(source, hint, start_secs, meta, cover)
+    hifi_engine::open_seekable_at(source, kind.as_deref(), start_secs, meta, cover, Some(reopen))
 }
 
 fn host_of(url: &str) -> String {
@@ -682,6 +731,10 @@ fn local_copy(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
         if copied > FILE_LIMIT {
             return Err(std::io::Error::other("the file is too large to play from the network"));
         }
+        // A server that hangs up early ends the read as if the file did: not a copy to keep.
+        if size.is_some_and(|l| copied != l) {
+            return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("the copy ended after {copied} of {} bytes", size.unwrap_or(0))));
+        }
         out.flush()?;
         out.sync_all()?;
         std::fs::rename(&part, &path)
@@ -739,6 +792,32 @@ mod tests {
         assert_eq!(extension("http://10.0.0.2:9000/disk/music/O12.flac?x=1").as_deref(), Some("flac"));
         assert_eq!(extension("http://10.0.0.2:9000/a.b/stream").as_deref(), None);
         assert_eq!(extension("smb://nas/m/A/01 Intro.DSF").as_deref(), Some("dsf"));
+        // A name on a share is a name, not a URL; its address has the '#' encoded.
+        assert_eq!(name_extension("Song #1.flac").as_deref(), Some("flac"));
+        assert_eq!(extension(&uri_in("nas", "m", "A", "Song #1?.flac")).as_deref(), Some("flac"));
+    }
+
+    #[test]
+    fn a_playlist_plays_only_from_servers_the_listener_has() {
+        let n = Network {
+            file: None,
+            cache: None,
+            saved: Mutex::new(Saved {
+                smb: vec![SmbServer { host: "NAS.local".into(), name: "NAS".into(), user: String::new(), password: String::new(), share: None }],
+                dlna: vec![DlnaServer { uid: "dlna:x".into(), name: "M".into(), location: "http://10.0.0.2:8200/rootDesc.xml".into() }],
+            }),
+            shares: Arc::default(),
+            found_smb: Mutex::new(vec![("10.0.0.9".into(), "Mac".into())]),
+            metas: Mutex::default(),
+            art: Mutex::default(),
+            copying: Mutex::new(()),
+        };
+        assert!(n.knows("smb://nas.local/m/a.flac"));
+        assert!(n.knows("smb://10.0.0.9/m/a.flac"));
+        assert!(!n.knows("smb://10.0.0.7/m/a.flac"));
+        assert!(n.knows("http://10.0.0.2:9000/MediaItems/1.flac"));
+        assert!(!n.knows("http://10.0.0.3:8200/MediaItems/1.flac"));
+        assert!(!n.knows("http://evil.example/1.flac"));
     }
 
     #[test]

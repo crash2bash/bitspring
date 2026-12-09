@@ -211,6 +211,10 @@ fn known(tracks: &[TrackInfo]) -> Known<'_> {
 fn available(uri: &str, library: &Known) -> bool {
     if is_stream(uri) {
         crate::stream::ENABLED
+    } else if crate::network::is_uri(uri) {
+        // A DLNA or SMB track saved from the Network section: there while its server is one
+        // the listener has.
+        crate::network::is_known(uri)
     } else if playlist::is_network_path(uri) {
         library.contains(uri)
     } else {
