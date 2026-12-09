@@ -12,7 +12,7 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use hifi_engine::MediaSource;
 mod srvsvc;
 
@@ -145,10 +145,10 @@ impl Shares {
             // the fallback, Samba refuses it.
             let mut names: Vec<String> = match srvsvc::list(c, &acc.host) {
                 Ok(list) => list.into_iter().filter(|s| s.is_disk()).map(|s| s.name).collect(),
+                // (Both failing: the first error goes on, with its SMB status for `refusal`.)
                 Err(ndr) => c
                     .list_shares(&acc.host)
-                    .map_err(|e| anyhow!("{ndr:#}; {e}"))
-                    .context("listing the shares")?
+                    .map_err(|e| ndr.context(format!("listing the shares (NDR64: {e})")))?
                     .iter()
                     .filter(|s| s.share_type.kind() == smb_rpc::interface::ShareKind::Disk)
                     .filter_map(|s| s.netname.as_ref().map(|n| n.to_string()))

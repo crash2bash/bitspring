@@ -810,7 +810,8 @@ fn dsd_mode(path: &std::path::Path, device: &Output, exclusive: bool, wire: DsdW
     // and opening would fetch it anyway.
     let copy = path.to_str().filter(|p| network::is_uri(p)).and_then(|p| {
         if wire.dsd() {
-            network::prepare(p);
+            // (Failing, it fails again with its reason when the track opens.)
+            let _ = network::prepare(p);
         }
         network::cached_copy(p)
     });
@@ -1273,7 +1274,7 @@ async fn play_file(
     // DSD mode below is worked out from the file itself.
     if network::needs_file(&path) {
         let p = path.clone();
-        tauri::async_runtime::spawn_blocking(move || network::prepare(&p)).await.map_err(err)?;
+        tauri::async_runtime::spawn_blocking(move || network::prepare(&p)).await.map_err(err)?.map_err(err)?;
     }
     let wire = DsdWire::of(dop.unwrap_or(false), native.unwrap_or(false));
     let (dsp, _) = dsp_for(&state, &device, exclusive, wire);

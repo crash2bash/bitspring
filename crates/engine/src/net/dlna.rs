@@ -112,8 +112,11 @@ impl MediaServer {
         let mut start = 0u32;
         // Pages as long as the server gives (many give 50 whatever is asked for), until it
         // gives none or says that was all (TotalMatches 0: it doesn't know). Bounded by what
-        // it has handed over, so one sending only entries we skip (pictures) still stops.
-        while all.len() < MAX_ENTRIES && (start as usize) < MAX_ENTRIES * 4 {
+        // it has handed over, so one sending only entries we skip (pictures) still stops, and
+        // by pages: a full folder at 50 a page takes 100, one handing out 1 a page gets 200.
+        let mut pages = 0;
+        while all.len() < MAX_ENTRIES && (start as usize) < MAX_ENTRIES * 4 && pages < MAX_ENTRIES / 25 {
+            pages += 1;
             let page = self.browse_page(id, start, PAGE)?;
             if page.returned == 0 {
                 break;

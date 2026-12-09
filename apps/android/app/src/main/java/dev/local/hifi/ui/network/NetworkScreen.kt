@@ -1,6 +1,11 @@
 package dev.local.hifi.ui.network
 
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -84,11 +89,23 @@ import dev.local.hifi.ui.theme.Type
  */
 @Composable
 fun NetworkScreen(state: NetworkState, player: PlayerState, modifier: Modifier = Modifier) {
-    LaunchedEffect(Unit) { state.opened() }
+    // Android 17 keeps an app off the local network until the listener lets it: asked here,
+    // where it's needed, and the search runs after the answer (refused: nothing is found).
+    val ctx = LocalContext.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { state.opened() }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 37 && ctx.checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
+            ask.launch(LOCAL_NETWORK)
+        } else {
+            state.opened()
+        }
+    }
     val server = state.server
     BackHandler(enabled = server != null) { state.up() }
     if (server == null) Servers(state, modifier) else Folder(state, server, player, modifier)
 }
+
+private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 
 // ---- the servers ----
 

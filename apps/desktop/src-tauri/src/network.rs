@@ -18,7 +18,7 @@ use hifi_engine::dsd::DsdMode;
 use hifi_engine::net::dlna::{self, Entry};
 use hifi_engine::net::mdns;
 use hifi_engine::net::source::HttpSource;
-use hifi_engine::{CoverFallback, Hint, MediaSource, Reopen, Track, TrackMeta, UserError};
+use hifi_engine::{CoverFallback, MediaSource, Reopen, Track, TrackMeta, UserError};
 use hifi_shares::{Account, Refusal, Shares, SmbUri};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -105,6 +105,8 @@ pub struct Network {
     art: Mutex<HashSet<String>>,
     /// One copy into the cache at a time.
     copying: Mutex<()>,
+    /// The last copy that failed, when, and why (cleared when an account changes).
+    failed_copy: Mutex<Option<(String, std::time::Instant, UserError)>>,
 }
 
 pub fn init(app: &AppHandle) {
@@ -120,6 +122,7 @@ pub fn init(app: &AppHandle) {
         metas: Mutex::default(),
         art: Mutex::default(),
         copying: Mutex::new(()),
+        failed_copy: Mutex::new(None),
     });
 }
 
@@ -130,12 +133,16 @@ fn net(app: &AppHandle) -> tauri::State<'_, Network> {
 impl Network {
     /// Change what is kept and write it, under the one lock: two changes at once can't write
     /// over each other, and a change that couldn't be written says so.
+    /// (Written first: what isn't on disk isn't taken, so a forgotten password that couldn't be
+    /// written away isn't shown as gone either.)
     fn change<R>(&self, f: impl FnOnce(&mut Saved) -> R) -> Res<R> {
         let mut saved = self.saved.lock().unwrap();
-        let r = f(&mut saved);
+        let mut next = saved.clone();
+        let r = f(&mut next);
         if let Some(file) = &self.file {
-            hifi_engine::store::save_json(file, &*saved).map_err(|e| UserError::WriteFailed { detail: e.to_string() })?;
+            hifi_engine::store::save_json(file, &next).map_err(|e| UserError::WriteFailed { detail: e.to_string() })?;
         }
+        *saved = next;
         Ok(r)
     }
 
@@ -323,7 +330,10 @@ pub async fn network_add_smb(app: AppHandle, host: String, user: String, passwor
         if host.is_empty() || host.contains(['/', '\\', ' ']) {
             return Err(UserError::other("bad server address"));
         }
-        let share = share.map(|s| s.trim().trim_matches(['/', '\\']).to_string()).filter(|s| !s.is_empty());
+        // (No share given, as when only the password changes: the one it was added with.)
+        let share = share.map(|s| s.trim().trim_matches(['/', '\\']).to_string()).filter(|s| !s.is_empty()).or_else(|| {
+            n.saved.lock().unwrap().smb.iter().find(|s| s.host.eq_ignore_ascii_case(&host)).and_then(|s| s.share.clone())
+        });
         let acc = Account { host: host.clone(), user: user.trim().to_string(), password };
         n.shares.drop_client(&acc);
         // A share named is tried itself: an account may reach it and still not be let list
@@ -339,6 +349,7 @@ pub async fn network_add_smb(app: AppHandle, host: String, user: String, passwor
             saved.smb.retain(|s| !s.host.eq_ignore_ascii_case(&host));
             saved.smb.push(server);
         })?;
+        *n.failed_copy.lock().unwrap() = None;
         Ok(n.servers().into_iter().find(|s| s.id == smb_id(&host)).expect("just saved"))
     })
     .await
@@ -367,7 +378,8 @@ pub async fn network_art(app: AppHandle, url: String) -> Res<Option<String>> {
         if !n.art.lock().unwrap().contains(&url) {
             return Ok(None);
         }
-        Ok(fetch_picture(n, &url).map(|(mime, bytes)| format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
+        // (A server that didn't answer is an error, asked again later; None is "it has none".)
+        Ok(fetch_picture(n, &url)?.map(|(mime, bytes)| format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
     })
     .await
 }
@@ -573,13 +585,13 @@ pub fn cached_copy(uri: &str) -> Option<PathBuf> {
 }
 
 /// Copy `uri` into the cache now if it needs a file and isn't there yet (blocks meanwhile).
-pub fn prepare(uri: &str) {
+pub fn prepare(uri: &str) -> anyhow::Result<()> {
     if needs_file(uri)
         && let Some(app) = crate::APP.get()
-        && let Err(e) = local_copy(&net(app), uri)
     {
-        eprintln!("network: can't copy {uri}: {e:#}");
+        local_copy(&net(app), uri)?;
     }
+    Ok(())
 }
 
 /// Open a network track for playback, decoding from `start_secs` on.
@@ -617,13 +629,12 @@ pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Tra
         if src.is_seekable() {
             (Box::new(src), meta, cover, reopen)
         } else {
-            // A server that can't seek: read once, front to back, as a stream.
-            let secs = n.metas.lock().unwrap().by_url.get(uri).and_then(|i| i.duration);
-            let mut hint = Hint::new();
-            if let Some(e) = &kind {
-                hint.with_extension(e);
-            }
-            return hifi_engine::open_stream(Box::new(src), hint, secs, meta);
+            // A server that can't seek (or won't say how long the file is): played from a copy,
+            // so only a window of it is held decoded and it's read as a local file is (a CD
+            // rip's DTS, an edit list).
+            drop(src);
+            let path = local_copy(&n, uri)?;
+            return hifi_engine::open_range_at(&path, None, start_secs, meta);
         }
     };
     hifi_engine::open_seekable_at(source, kind.as_deref(), start_secs, meta, cover, Some(reopen))
@@ -673,13 +684,17 @@ fn http_picture(url: &str) -> Option<(String, Vec<u8>)> {
     Some((mime, bytes))
 }
 
-fn fetch_picture(n: &Network, url: &str) -> Option<(String, Vec<u8>)> {
+fn fetch_picture(n: &Network, url: &str) -> Res<Option<(String, Vec<u8>)>> {
     if hifi_shares::is_smb_uri(url) {
-        let u = SmbUri::parse(url).ok()?;
-        let bytes = n.shares.read_all(&n.account(&u.host), &u.share, &u.path, ART_LIMIT).ok()?;
-        Some((picture_mime(&u.path, &bytes), bytes))
+        let Ok(u) = SmbUri::parse(url) else { return Ok(None) };
+        match n.shares.read_all(&n.account(&u.host), &u.share, &u.path, ART_LIMIT) {
+            Ok(bytes) => Ok(Some((picture_mime(&u.path, &bytes), bytes))),
+            Err(e) if hifi_shares::refusal(&e) == Some(Refusal::NotFound) => Ok(None),
+            Err(e) => Err(smb_error(&u.host, &e)),
+        }
     } else {
-        http_picture(url)
+        HttpSource::open(url).map_err(|e| UserError::NetworkUnreachable { server: host_of(url), detail: format!("{e:#}") })?;
+        Ok(http_picture(url))
     }
 }
 
@@ -702,6 +717,21 @@ fn cache_path(n: &Network, uri: &str) -> Option<PathBuf> {
 fn local_copy(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
     let path = cache_path(n, uri).ok_or_else(|| anyhow::anyhow!("no cache folder"))?;
     let _one = n.copying.lock().unwrap();
+    // The same file failing again right after (a start goes through here more than once):
+    // its reason, not another download of it.
+    if let Some((u, at, why)) = &*n.failed_copy.lock().unwrap()
+        && u == uri
+        && at.elapsed() < Duration::from_secs(20)
+    {
+        return Err(anyhow::Error::new(why.clone()));
+    }
+    let copied = copy_into(n, uri, &path);
+    *n.failed_copy.lock().unwrap() = copied.as_ref().err().map(|e| (uri.to_string(), std::time::Instant::now(), UserError::of(e)));
+    copied
+}
+
+fn copy_into(n: &Network, uri: &str, path: &Path) -> anyhow::Result<PathBuf> {
+    let path = path.to_path_buf();
     if path.is_file() {
         // Used now: the last to be cleared away.
         let _ = std::fs::File::options().append(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
@@ -723,7 +753,7 @@ fn local_copy(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
         anyhow::bail!("the file is too large to play from the network");
     }
     // Room for it first, then no more than that: a server can't fill the disk.
-    trim_cache(dir, CACHE_LIMIT.saturating_sub(size.unwrap_or(0)), &path);
+    trim_cache(dir, CACHE_LIMIT.saturating_sub(size.unwrap_or(FILE_LIMIT)), &path);
     let part = path.with_extension("part");
     let result = (|| {
         let mut out = std::fs::File::create(&part)?;
@@ -811,6 +841,7 @@ mod tests {
             metas: Mutex::default(),
             art: Mutex::default(),
             copying: Mutex::new(()),
+        failed_copy: Mutex::new(None),
         };
         assert!(n.knows("smb://nas.local/m/a.flac"));
         assert!(n.knows("smb://10.0.0.9/m/a.flac"));
@@ -818,6 +849,23 @@ mod tests {
         assert!(n.knows("http://10.0.0.2:9000/MediaItems/1.flac"));
         assert!(!n.knows("http://10.0.0.3:8200/MediaItems/1.flac"));
         assert!(!n.knows("http://evil.example/1.flac"));
+    }
+
+    #[test]
+    fn a_change_that_cant_be_written_isnt_taken() {
+        let n = Network {
+            file: Some(PathBuf::from("/dev/null/network.json")),
+            cache: None,
+            saved: Mutex::new(Saved { smb: vec![SmbServer { host: "nas".into(), name: "NAS".into(), user: "me".into(), password: "secret".into(), share: None }], dlna: vec![] }),
+            shares: Arc::default(),
+            found_smb: Mutex::default(),
+            metas: Mutex::default(),
+            art: Mutex::default(),
+            copying: Mutex::new(()),
+            failed_copy: Mutex::new(None),
+        };
+        assert!(matches!(n.change(|s| s.smb.clear()), Err(UserError::WriteFailed { .. })));
+        assert_eq!(n.saved.lock().unwrap().smb.len(), 1, "still there, as it still is on disk");
     }
 
     #[test]

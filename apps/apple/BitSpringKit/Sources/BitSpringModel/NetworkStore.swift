@@ -170,7 +170,8 @@ public final class NetworkStore {
         if place?.server.id == server.id { close() }
         servers.removeAll { $0.id == server.id && !isFound($0) }
         return Task {
-            try? await api.networkForget(server.id)
+            // (Not written away: it says why, and stays listed as the core still has it.)
+            do { try await api.networkForget(server.id) } catch { self.error = engineError(error) }
             await refreshServers()
         }
     }

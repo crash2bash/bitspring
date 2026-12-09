@@ -260,7 +260,8 @@ class NetworkState(
     /** A saved server forgotten (a computer's password with it). */
     fun forget(s: NetServer) {
         scope.launch {
-            runCatching { api.networkForget(s.id) }
+            // (Not written away: it says why, and stays listed as the core still has it.)
+            runCatching { api.networkForget(s.id) }.onFailure { error = engineError(it) }
             if (server?.id == s.id) close()
             reloadServers()
         }

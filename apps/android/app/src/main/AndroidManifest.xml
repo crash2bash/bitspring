@@ -4,6 +4,9 @@
     <!-- What the Tauri app asked for (apps/desktop/src-tauri/gen/android), less the web view's. -->
     <!-- Streaming, lyrics, the AutoEQ catalog, the phone remote, updates: all in the Rust core. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The Network tab: media servers and shared folders on this network (Android 17 asks the
+         listener first, NetworkScreen). -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Keep playing with the screen off: a foreground media-playback service. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
