@@ -83,14 +83,14 @@ impl Remote {
         r
     }
 
-    fn save(&self) {
+    /// Writes the file, and the token to the system's store. Whether the store kept it.
+    fn save(&self) -> bool {
         let c = self.config.lock().unwrap().clone();
-        if !c.token.is_empty() {
-            self.secrets.set(REMOTE_TOKEN, &c.token);
-        }
+        let kept = c.token.is_empty() || self.secrets.set(REMOTE_TOKEN, &c.token);
         if let Some(f) = &self.file {
             let _ = hifi_engine::store::save_json(f, &c);
         }
+        kept
     }
 
     fn start(&self, app: &AppHandle) -> std::io::Result<()> {
@@ -99,8 +99,10 @@ impl Remote {
             return Ok(());
         }
         let mut c = self.config.lock().unwrap();
+        // The address as it was: a new one only when there surely was none (a store that can't
+        // answer now would otherwise cost every phone its bookmark).
         if c.token.is_empty() {
-            c.token = self.secrets.get(REMOTE_TOKEN).unwrap_or_default();
+            c.token = self.secrets.find(REMOTE_TOKEN).map_err(std::io::Error::other)?.unwrap_or_default();
         }
         if c.token.len() < 32 {
             c.token = http::random_hex();
@@ -181,9 +183,14 @@ pub fn remote_enable(app: AppHandle, remote: State<'_, Remote>, enabled: bool) -
 pub fn remote_new_address(app: AppHandle, remote: State<'_, Remote>) -> RemoteStatus {
     remote.stop();
     remote.config.lock().unwrap().token = http::random_hex();
-    remote.save();
+    let kept = remote.save();
+    if !kept {
+        // At least the old one mustn't come back at the next start.
+        let _ = remote.secrets.delete(REMOTE_TOKEN);
+    }
     let enabled = remote.config.lock().unwrap().enabled;
     let error = if enabled { remote.start(&app).err().map(|e| e.to_string()) } else { None };
+    let error = error.or_else(|| (!kept).then(|| "The new address lasts until BitSpring quits: the system's keychain didn't keep it.".to_string()));
     remote.status(error)
 }
 

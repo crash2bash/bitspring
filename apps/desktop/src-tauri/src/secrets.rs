@@ -7,15 +7,75 @@
 //!   desktop without one keeps them for the run only.
 //! - Android: through `Secrets.kt`, sealed with a key the Android Keystore holds and never lets
 //!   out, in preferences kept out of backups (`backup_rules.xml`).
+//!
+//! Filed under this copy of the app's data (`secrets-profile` in its folder, made the first
+//! time), so two apps or profiles on one computer don't sign each other out.
 
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use hifi_engine::secrets::{SecretError, SecretStore, Secrets};
 
+static SHARED: OnceLock<Arc<Secrets>> = OnceLock::new();
+
+/// The app's secrets for the data in `dir`. First thing at start, before anything reads one.
+pub fn init(dir: Option<&Path>) {
+    let profile = dir.map(profile).unwrap_or_default();
+    let _ = SHARED.set(Arc::new(Secrets::new(System, &profile)));
+}
+
 /// The app's secrets, the same for every part of it.
 pub fn shared() -> Arc<Secrets> {
-    static SHARED: OnceLock<Arc<Secrets>> = OnceLock::new();
-    SHARED.get_or_init(|| Arc::new(Secrets::new(System))).clone()
+    SHARED.get_or_init(|| Arc::new(Secrets::new(System, ""))).clone()
+}
+
+/// This copy of the app's data's name for its secrets: read from the folder, else made and
+/// written there (if it can't be written, the secrets last the run: a name made anew next time
+/// wouldn't find them).
+fn profile(dir: &Path) -> String {
+    let file = dir.join("secrets-profile");
+    if let Ok(id) = std::fs::read_to_string(&file) {
+        let id = id.trim();
+        if !id.is_empty() {
+            return id.to_string();
+        }
+    }
+    let id: String = hifi_engine::net::http::random_hex().chars().take(12).collect();
+    let written = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&file, &id));
+    match written {
+        Ok(()) => id,
+        Err(e) => {
+            log::warn!("secrets: can't write {}: {e}", file.display());
+            format!("run-{id}")
+        }
+    }
+}
+
+/// A build without streaming that replaced one with it (the same app: the Play build after the
+/// forum one) finds the old sign-ins in `streaming.json`: their tokens go to the system's
+/// store, under the names the streaming crate gives them, and out of `saved`. True when there
+/// were some and the store kept them all (else `saved` is left as it was).
+#[cfg_attr(all(feature = "streaming", not(target_os = "ios")), allow(dead_code))]
+pub fn streaming_tokens_out(saved: &mut serde_json::Value, secrets: &Secrets) -> bool {
+    let token = |ptr: &str| saved.pointer(ptr).and_then(serde_json::Value::as_str).filter(|t| !t.is_empty()).map(String::from);
+    let (qobuz, tidal, access) = (token("/qobuz/token"), token("/tidal/refresh_token"), token("/tidal/access_token"));
+    if qobuz.is_none() && tidal.is_none() && access.is_none() {
+        return false;
+    }
+    let mut all = true;
+    for (name, token) in [("qobuz", qobuz), ("tidal", tidal)] {
+        if let Some(t) = token {
+            all &= secrets.set(name, &t);
+        }
+    }
+    if all {
+        for (service, field) in [("qobuz", "token"), ("tidal", "refresh_token"), ("tidal", "access_token")] {
+            if let Some(account) = saved.get_mut(service).and_then(serde_json::Value::as_object_mut) {
+                account.remove(field);
+            }
+        }
+    }
+    all
 }
 
 struct System;
@@ -39,12 +99,18 @@ mod imp {
 
     // Security.framework's OSStatus codes.
     const ITEM_NOT_FOUND: i32 = -25300;
-    /// errSecNotAvailable, errSecAuthFailed, errSecInteractionNotAllowed (an iPhone not yet
-    /// unlocked since it started), errSecUserCanceled, errSecMissingEntitlement.
-    const NO_ACCESS: [i32; 5] = [-25291, -25293, -25308, -128, -34018];
+    /// errSecNotAvailable: no keychain at all.
+    const NO_KEYCHAIN: i32 = -25291;
+    /// errSecAuthFailed, errSecInteractionNotAllowed (an iPhone not yet unlocked since it
+    /// started), errSecUserCanceled, errSecMissingEntitlement.
+    const NO_ACCESS: [i32; 4] = [-25293, -25308, -128, -34018];
 
     fn error(e: security_framework::base::Error) -> SecretError {
-        if NO_ACCESS.contains(&e.code()) { SecretError::Unavailable(e.to_string()) } else { SecretError::Failed(e.to_string()) }
+        match e.code() {
+            NO_KEYCHAIN => SecretError::NoStore(e.to_string()),
+            c if NO_ACCESS.contains(&c) => SecretError::Unavailable(e.to_string()),
+            _ => SecretError::Failed(e.to_string()),
+        }
     }
 
     pub fn get(service: &str, account: &str) -> Result<Option<String>, SecretError> {
@@ -85,11 +151,11 @@ mod imp {
 
     fn error(e: keyring::Error) -> SecretError {
         match e {
-            // No Secret Service on this desktop, its keyring locked and not opened, a secret
-            // longer than the Credential Manager takes.
-            keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_) | keyring::Error::TooLong(..) => {
-                SecretError::Unavailable(e.to_string())
-            }
+            // On Linux: no Secret Service on this desktop (D-Bus has no one to ask).
+            #[cfg(target_os = "linux")]
+            keyring::Error::PlatformFailure(_) => SecretError::NoStore(e.to_string()),
+            // The keyring locked and not opened, a secret longer than the store takes.
+            keyring::Error::NoStorageAccess(_) | keyring::Error::TooLong(..) => SecretError::Unavailable(e.to_string()),
             e => SecretError::Failed(e.to_string()),
         }
     }
@@ -181,7 +247,7 @@ mod imp {
     use hifi_engine::secrets::SecretError;
 
     fn none() -> SecretError {
-        SecretError::Unavailable("no secret store on this system".into())
+        SecretError::NoStore("no secret store on this system".into())
     }
     pub fn get(_: &str, _: &str) -> Result<Option<String>, SecretError> {
         Err(none())
@@ -191,5 +257,39 @@ mod imp {
     }
     pub fn delete(_: &str, _: &str) -> Result<(), SecretError> {
         Err(none())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hifi_engine::secrets::{MemoryStore, SERVICE};
+
+    #[test]
+    fn a_build_without_streaming_moves_the_old_tokens_too() {
+        let mut saved = serde_json::json!({
+            "qobuz": {"app_id": "1", "token": "q", "user_id": 7},
+            "tidal": {"access_token": "a", "refresh_token": "r", "expires_at": 1, "user_id": 8, "country": "DE", "unique_key": "k"},
+            "quality": "max"
+        });
+        let store = MemoryStore::default();
+        assert!(streaming_tokens_out(&mut saved, &Secrets::new(store.clone(), "p")));
+        assert_eq!(store.get(SERVICE, "p:qobuz").unwrap().as_deref(), Some("q"));
+        assert_eq!(store.get(SERVICE, "p:tidal").unwrap().as_deref(), Some("r"));
+        let text = saved.to_string();
+        assert!(!text.contains("token"), "{text}");
+        assert_eq!(saved["tidal"]["user_id"], 8);
+        // Nothing left to move: the file needn't be written again.
+        assert!(!streaming_tokens_out(&mut saved, &Secrets::new(store, "p")));
+    }
+
+    #[test]
+    fn a_profile_is_made_once_and_found_again() {
+        let dir = std::env::temp_dir().join(format!("bitspring-secrets-profile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let first = profile(&dir);
+        assert_eq!(first.len(), 12);
+        assert_eq!(profile(&dir), first);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

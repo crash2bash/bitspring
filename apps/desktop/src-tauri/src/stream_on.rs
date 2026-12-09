@@ -74,8 +74,7 @@ pub fn streaming_set_quality(app: AppHandle, quality: Quality) {
 
 #[tauri::command]
 pub fn streaming_logout(app: AppHandle, service: String) -> Res<()> {
-    svc(&app).logout(parse(&service)?);
-    Ok(())
+    svc(&app).logout(parse(&service)?).map_err(|e| UserError::of(&e))
 }
 
 // --- sign-in -----------------------------------------------------------------------------------

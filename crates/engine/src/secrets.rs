@@ -6,6 +6,10 @@
 //! read or wrote for the run (one trip to the Keychain per secret), and where the system has no
 //! store to give (a Linux desktop without Secret Service) it keeps them for this run only: the
 //! password is asked for again next time, but it is never written down.
+//!
+//! Each copy of the app's data is a profile of its own (the Tauri app and the native one on the
+//! same computer, a test's folder): its secrets are filed under its own name, so one profile
+//! signing out leaves another's sign-in alone.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -15,7 +19,10 @@ pub const SERVICE: &str = "BitSpring";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecretError {
-    /// The system has nowhere to keep it (no Secret Service, access refused, too long for it).
+    /// The system has no store at all (a Linux desktop without Secret Service): nothing can be
+    /// in it, so nothing is there to read or forget.
+    NoStore(String),
+    /// The store is there but can't be used now (locked, access refused, too long for it).
     Unavailable(String),
     /// The store is there but this didn't work.
     Failed(String),
@@ -24,11 +31,14 @@ pub enum SecretError {
 impl std::fmt::Display for SecretError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unavailable(e) => write!(f, "no secret store: {e}"),
+            Self::NoStore(e) => write!(f, "no secret store: {e}"),
+            Self::Unavailable(e) => write!(f, "the secret store can't be used now: {e}"),
             Self::Failed(e) => write!(f, "{e}"),
         }
     }
 }
+
+impl std::error::Error for SecretError {}
 
 /// The system's own store for secrets, by service and account.
 pub trait SecretStore: Send + Sync {
@@ -58,39 +68,63 @@ impl SecretStore for MemoryStore {
     }
 }
 
+/// What this run knows of one secret.
+struct Known {
+    /// `None`: there is none.
+    value: Option<String>,
+    /// The store has it so (else: kept for this run only).
+    kept: bool,
+}
+
 /// The app's secrets: the system's store, and what was read from it or kept for this run.
 pub struct Secrets {
     store: Box<dyn SecretStore>,
-    /// By account: what the store holds as far as this run knows (`None`: nothing).
-    known: Mutex<HashMap<String, Option<String>>>,
+    /// Put before each account's name: this copy of the app's data (empty: none).
+    profile: String,
+    known: Mutex<HashMap<String, Known>>,
+    /// One trip to the store at a time: a read can't put back what a change since replaced.
+    trips: Mutex<()>,
 }
 
 impl Secrets {
-    pub fn new(store: impl SecretStore + 'static) -> Self {
-        Self { store: Box::new(store), known: Mutex::default() }
+    pub fn new(store: impl SecretStore + 'static, profile: &str) -> Self {
+        Self { store: Box::new(store), profile: profile.to_string(), known: Mutex::default(), trips: Mutex::default() }
     }
 
     /// Secrets that last for this run only.
     pub fn in_memory() -> Self {
-        Self::new(MemoryStore::default())
+        Self::new(MemoryStore::default(), "")
     }
 
-    pub fn get(&self, account: &str) -> Option<String> {
+    fn name(&self, account: &str) -> String {
+        if self.profile.is_empty() { account.to_string() } else { format!("{}:{account}", self.profile) }
+    }
+
+    /// The secret, `None` when there surely is none, an error when the store can't say now.
+    pub fn find(&self, account: &str) -> Result<Option<String>, SecretError> {
+        let _trip = self.trips.lock().unwrap();
         if let Some(known) = self.known.lock().unwrap().get(account) {
-            return known.clone();
+            return Ok(known.value.clone());
         }
-        match self.store.get(SERVICE, account) {
-            Ok(v) => {
-                self.known.lock().unwrap().insert(account.to_string(), v.clone());
-                v
+        match self.store.get(SERVICE, &self.name(account)) {
+            Ok(value) => {
+                self.known.lock().unwrap().insert(account.to_string(), Known { value: value.clone(), kept: true });
+                Ok(value)
             }
+            // A system with no store has none.
+            Err(SecretError::NoStore(_)) => Ok(None),
             // Not remembered: the store may answer later (an iPhone not yet unlocked since it
-            // started, a keyring still opening).
+            // started, a keyring still locked).
             Err(e) => {
                 log::warn!("secret {account}: can't read it: {e}");
-                None
+                Err(e)
             }
         }
+    }
+
+    /// The secret, if it can be had now.
+    pub fn get(&self, account: &str) -> Option<String> {
+        self.find(account).ok().flatten()
     }
 
     /// Keep `secret` (empty: none). Whether the system kept it: if not, it lasts this run.
@@ -98,30 +132,34 @@ impl Secrets {
         if secret.is_empty() {
             return self.delete(account).is_ok();
         }
-        if self.known.lock().unwrap().get(account).is_some_and(|k| k.as_deref() == Some(secret)) {
+        let _trip = self.trips.lock().unwrap();
+        if self.known.lock().unwrap().get(account).is_some_and(|k| k.kept && k.value.as_deref() == Some(secret)) {
             return true;
         }
-        self.known.lock().unwrap().insert(account.to_string(), Some(secret.to_string()));
-        match self.store.set(SERVICE, account, secret) {
+        let kept = match self.store.set(SERVICE, &self.name(account), secret) {
             Ok(()) => true,
             Err(e) => {
                 log::warn!("secret {account}: kept for this run only: {e}");
                 false
             }
-        }
+        };
+        self.known.lock().unwrap().insert(account.to_string(), Known { value: Some(secret.to_string()), kept });
+        kept
     }
 
-    /// Forget it. Fails only when the store is there and wouldn't: then it isn't gone.
+    /// Forget it. Fails when the store is there and didn't (locked, refused): then it isn't gone.
     pub fn delete(&self, account: &str) -> Result<(), SecretError> {
-        if self.known.lock().unwrap().get(account).is_some_and(Option::is_none) {
+        let _trip = self.trips.lock().unwrap();
+        if self.known.lock().unwrap().get(account).is_some_and(|k| k.kept && k.value.is_none()) {
             return Ok(());
         }
-        match self.store.delete(SERVICE, account) {
-            Ok(()) => {}
-            Err(SecretError::Unavailable(e)) => log::warn!("secret {account}: no store to forget it in: {e}"),
+        let kept = match self.store.delete(SERVICE, &self.name(account)) {
+            Ok(()) => true,
+            // Nothing could have been kept, and what this run knew goes now.
+            Err(SecretError::NoStore(_)) => false,
             Err(e) => return Err(e),
-        }
-        self.known.lock().unwrap().insert(account.to_string(), None);
+        };
+        self.known.lock().unwrap().insert(account.to_string(), Known { value: None, kept });
         Ok(())
     }
 }
@@ -130,34 +168,45 @@ impl Secrets {
 mod tests {
     use super::*;
 
-    /// A system with no store at all.
-    struct Nowhere;
+    /// A store that answers every call with this error.
+    struct Refusing(SecretError);
 
-    impl SecretStore for Nowhere {
+    impl SecretStore for Refusing {
         fn get(&self, _: &str, _: &str) -> Result<Option<String>, SecretError> {
-            Err(SecretError::Unavailable("none".into()))
+            Err(self.0.clone())
         }
         fn set(&self, _: &str, _: &str, _: &str) -> Result<(), SecretError> {
-            Err(SecretError::Unavailable("none".into()))
+            Err(self.0.clone())
         }
         fn delete(&self, _: &str, _: &str) -> Result<(), SecretError> {
-            Err(SecretError::Unavailable("none".into()))
+            Err(self.0.clone())
         }
     }
 
     #[test]
     fn kept_in_the_store_and_read_back_later() {
         let store = MemoryStore::default();
-        assert!(Secrets::new(store.clone()).set("smb:nas", "secret"));
+        assert!(Secrets::new(store.clone(), "").set("smb:nas", "secret"));
         assert_eq!(store.get(SERVICE, "smb:nas").unwrap().as_deref(), Some("secret"));
         // A later run reads it from the store.
-        assert_eq!(Secrets::new(store.clone()).get("smb:nas").as_deref(), Some("secret"));
+        assert_eq!(Secrets::new(store.clone(), "").get("smb:nas").as_deref(), Some("secret"));
+    }
+
+    #[test]
+    fn each_profile_has_its_own() {
+        let store = MemoryStore::default();
+        let (a, b) = (Secrets::new(store.clone(), "a1"), Secrets::new(store.clone(), "b2"));
+        a.set("qobuz", "mine");
+        assert!(b.delete("qobuz").is_ok());
+        assert_eq!(b.get("qobuz"), None);
+        assert_eq!(Secrets::new(store.clone(), "a1").get("qobuz").as_deref(), Some("mine"));
+        assert_eq!(store.get(SERVICE, "a1:qobuz").unwrap().as_deref(), Some("mine"));
     }
 
     #[test]
     fn an_empty_secret_is_none() {
         let store = MemoryStore::default();
-        let s = Secrets::new(store.clone());
+        let s = Secrets::new(store.clone(), "");
         s.set("smb:nas", "secret");
         s.set("smb:nas", "");
         assert_eq!(s.get("smb:nas"), None);
@@ -166,11 +215,44 @@ mod tests {
 
     #[test]
     fn without_a_store_it_lasts_the_run() {
-        let s = Secrets::new(Nowhere);
+        let s = Secrets::new(Refusing(SecretError::NoStore("none".into())), "");
+        assert_eq!(s.find("qobuz"), Ok(None), "none there: nothing could be");
         assert!(!s.set("qobuz", "token"));
         assert_eq!(s.get("qobuz").as_deref(), Some("token"));
         // Forgetting still works: there is nothing written anywhere to be left behind.
         assert!(s.delete("qobuz").is_ok());
         assert_eq!(s.get("qobuz"), None);
+    }
+
+    #[test]
+    fn a_locked_store_neither_forgets_nor_says_none() {
+        let s = Secrets::new(Refusing(SecretError::Unavailable("locked".into())), "");
+        assert!(s.find("smb:nas").is_err(), "not known to be none");
+        assert!(s.delete("smb:nas").is_err(), "not gone");
+        assert!(s.find("smb:nas").is_err(), "still not known after all that");
+    }
+
+    #[test]
+    fn a_secret_kept_only_for_the_run_is_written_when_set_again() {
+        struct LockedOnce(MemoryStore, Mutex<bool>);
+        impl SecretStore for LockedOnce {
+            fn get(&self, s: &str, a: &str) -> Result<Option<String>, SecretError> {
+                self.0.get(s, a)
+            }
+            fn set(&self, s: &str, a: &str, v: &str) -> Result<(), SecretError> {
+                if std::mem::replace(&mut *self.1.lock().unwrap(), false) {
+                    return Err(SecretError::Unavailable("locked".into()));
+                }
+                self.0.set(s, a, v)
+            }
+            fn delete(&self, s: &str, a: &str) -> Result<(), SecretError> {
+                self.0.delete(s, a)
+            }
+        }
+        let store = MemoryStore::default();
+        let s = Secrets::new(LockedOnce(store.clone(), Mutex::new(true)), "");
+        assert!(!s.set("smb:nas", "secret"));
+        assert!(s.set("smb:nas", "secret"), "the store unlocked: written now");
+        assert_eq!(store.get(SERVICE, "smb:nas").unwrap().as_deref(), Some("secret"));
     }
 }

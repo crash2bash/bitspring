@@ -2355,6 +2355,8 @@ fn start_up(app: &tauri::AppHandle) -> std::io::Result<()> {
     }
     // First: whatever breaks from here on leaves a report (on this device only).
     crash::install(app);
+    // Before anything reads a password or a sign-in (the remote, streaming, the network).
+    secrets::init(app.path().app_data_dir().ok().as_deref());
     // (Before the library: its first scan looks the favourite albums up when it ends, and
     // drops what was measured of files that play as something else now.)
     app.manage(marks::Marks::load(app));

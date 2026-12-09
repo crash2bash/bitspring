@@ -30,17 +30,21 @@ object Secrets {
     private const val CIPHER = "AES/GCM/NoPadding"
     private const val IV_BYTES = 12
 
-    /** The secret under [account], or null: none, or sealed with a key this phone no longer has. */
+    /**
+     * The secret under [account], or null: none, or sealed with a key this phone no longer has
+     * (then it is dropped: nothing will ever open it). Any other failure (the Keystore not
+     * answering for now) is thrown, so the core tells it from "none" and asks again later.
+     */
     @JvmStatic
     @Synchronized
     fun get(ctx: Context, account: String): String? {
         val sealed = prefs(ctx).getString(account, null) ?: return null
-        return try {
-            open(sealed)
-        } catch (e: Exception) {
-            Log.w(TAG, "secret $account: can't be opened", e)
-            null
+        if (!keyStore().containsAlias(KEY)) {
+            Log.w(TAG, "secret $account: its key is gone, forgotten")
+            prefs(ctx).edit().remove(account).commit()
+            return null
         }
+        return open(sealed)
     }
 
     /** Keep [secret] under [account]. False when it couldn't be sealed or written. */
@@ -60,9 +64,10 @@ object Secrets {
 
     private fun prefs(ctx: Context): SharedPreferences = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    private fun keyStore(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+
     private fun key(): SecretKey {
-        val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (store.getKey(KEY, null) as? SecretKey)?.let { return it }
+        (keyStore().getKey(KEY, null) as? SecretKey)?.let { return it }
         val spec = KeyGenParameterSpec.Builder(KEY, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)

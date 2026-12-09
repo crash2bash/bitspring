@@ -196,13 +196,19 @@ impl Network {
     }
 
     /// Forget a saved server, a computer's password first: one shown as forgotten has none left
-    /// behind (and one whose password the store wouldn't let go of stays, saying so).
+    /// behind (and one whose password the store wouldn't let go of stays, saying so). If the
+    /// file then can't be written, the password is put back with the server that stays.
     fn forget(&self, server: &str) -> Res<()> {
         if let Some(host) = server.strip_prefix("smb://") {
             let account = self.account(host);
-            self.secrets.delete(&smb_secret(host)).map_err(|e| UserError::WriteFailed { detail: e.to_string() })?;
+            let key = smb_secret(host);
+            self.secrets.delete(&key).map_err(|e| UserError::WriteFailed { detail: e.to_string() })?;
             self.shares.drop_client(&account);
-            self.change(|saved| saved.smb.retain(|s| !s.host.eq_ignore_ascii_case(host)))
+            let forgotten = self.change(|saved| saved.smb.retain(|s| !s.host.eq_ignore_ascii_case(host)));
+            if forgotten.is_err() && !account.password.is_empty() {
+                self.secrets.set(&key, &account.password);
+            }
+            forgotten
         } else {
             self.change(|saved| saved.dlna.retain(|d| d.uid != server))
         }
@@ -395,13 +401,20 @@ pub async fn network_add_smb(app: AppHandle, host: String, user: String, passwor
         let found_name = n.found_smb.lock().unwrap().iter().find(|(h, _)| h.eq_ignore_ascii_case(&host)).map(|(_, name)| name.clone());
         let name = name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).or(found_name).unwrap_or_else(|| host.clone());
         // The password to the system's store before the server is saved (an empty one, a guest:
-        // none). Should the store have nowhere to keep it, it lasts this run.
-        n.secrets.set(&smb_secret(&host), &acc.password);
+        // none). Should the store have nowhere to keep it, it lasts this run; should the file
+        // not be written, the password before is put back with the account that stays.
+        let key = smb_secret(&host);
+        let before = n.secrets.get(&key).unwrap_or_default();
+        n.secrets.set(&key, &acc.password);
         let server = SmbServer { host: host.clone(), name, user: acc.user.clone(), password: String::new(), share };
-        n.change(|saved| {
+        let saved = n.change(|saved| {
             saved.smb.retain(|s| !s.host.eq_ignore_ascii_case(&host));
             saved.smb.push(server);
-        })?;
+        });
+        if saved.is_err() {
+            n.secrets.set(&key, &before);
+        }
+        saved?;
         *n.failed_copy.lock().unwrap() = None;
         Ok(n.servers().into_iter().find(|s| s.id == smb_id(&host)).expect("just saved"))
     })
@@ -897,7 +910,7 @@ mod tests {
         let file = dir.join("network.json");
         std::fs::write(&file, OLD_FILE).unwrap();
         let store = MemoryStore::default();
-        let n = network(Some(file.clone()), hifi_engine::store::load_json(&file).unwrap(), Secrets::new(store.clone()));
+        let n = network(Some(file.clone()), hifi_engine::store::load_json(&file).unwrap(), Secrets::new(store.clone(), ""));
         n.migrate();
 
         assert_eq!(store.get(SERVICE, "smb:nas.local").unwrap().as_deref(), Some("hunter2"));
@@ -907,7 +920,7 @@ mod tests {
         assert!(written.contains("\"user\":\"me\"") && written.contains("\"share\":\"music\""), "the rest stays: {written}");
 
         // The next start reads the file without it, and the password from the store.
-        let next = network(Some(file.clone()), hifi_engine::store::load_json(&file).unwrap(), Secrets::new(store.clone()));
+        let next = network(Some(file.clone()), hifi_engine::store::load_json(&file).unwrap(), Secrets::new(store.clone(), ""));
         next.migrate();
         let acc = next.account("nas.local");
         assert_eq!((acc.user.as_str(), acc.password.as_str()), ("me", "hunter2"));
@@ -920,8 +933,8 @@ mod tests {
         let dir = temp_dir("migrate-nowhere");
         let file = dir.join("network.json");
         std::fs::write(&file, OLD_FILE).unwrap();
-        let nowhere = Refusing(MemoryStore::default(), SecretError::Unavailable("no Secret Service".into()));
-        let n = network(Some(file.clone()), hifi_engine::store::load_json(&file).unwrap(), Secrets::new(nowhere));
+        let nowhere = Refusing(MemoryStore::default(), SecretError::NoStore("no Secret Service".into()));
+        let n = network(Some(file.clone()), hifi_engine::store::load_json(&file).unwrap(), Secrets::new(nowhere, ""));
         n.migrate();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), OLD_FILE, "not rewritten: the password would be lost");
         assert_eq!(n.account("NAS.local").password, "hunter2", "known for this run all the same");
@@ -938,7 +951,7 @@ mod tests {
         let store = MemoryStore::default();
         store.set(SERVICE, "smb:nas.local", "hunter2").unwrap();
         store.set(SERVICE, "smb:other", "kept").unwrap();
-        let n = network(Some(file.clone()), Saved { smb: vec![smb("NAS.local", "me", ""), smb("other", "you", "")], dlna: vec![] }, Secrets::new(store.clone()));
+        let n = network(Some(file.clone()), Saved { smb: vec![smb("NAS.local", "me", ""), smb("other", "you", "")], dlna: vec![] }, Secrets::new(store.clone(), ""));
         assert_eq!(n.account("nas.local").password, "hunter2");
 
         n.forget("smb://nas.local").unwrap();
@@ -954,10 +967,20 @@ mod tests {
     fn a_password_the_store_wont_let_go_of_keeps_its_server() {
         let store = MemoryStore::default();
         store.set(SERVICE, "smb:nas", "hunter2").unwrap();
-        let n = network(None, Saved { smb: vec![smb("nas", "me", "")], dlna: vec![] }, Secrets::new(Refusing(store, SecretError::Failed("locked".into()))));
+        let n = network(None, Saved { smb: vec![smb("nas", "me", "")], dlna: vec![] }, Secrets::new(Refusing(store, SecretError::Failed("locked".into())), ""));
         assert!(matches!(n.forget("smb://nas"), Err(UserError::WriteFailed { .. })));
         assert_eq!(n.saved.lock().unwrap().smb.len(), 1, "not shown as forgotten while its password is still kept");
         assert_eq!(n.account("nas").password, "hunter2");
+    }
+
+    #[test]
+    fn a_server_that_cant_be_forgotten_keeps_its_password() {
+        let store = MemoryStore::default();
+        store.set(SERVICE, "smb:nas", "hunter2").unwrap();
+        let n = network(Some(PathBuf::from("/dev/null/network.json")), Saved { smb: vec![smb("nas", "me", "")], dlna: vec![] }, Secrets::new(store.clone(), ""));
+        assert!(matches!(n.forget("smb://nas"), Err(UserError::WriteFailed { .. })));
+        assert_eq!(n.saved.lock().unwrap().smb.len(), 1);
+        assert_eq!(store.get(SERVICE, "smb:nas").unwrap().as_deref(), Some("hunter2"), "put back");
     }
 
     #[test]
