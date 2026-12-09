@@ -90,6 +90,12 @@ impl HttpSource {
     /// (Re)connect, reading from `from` on.
     fn connect(&mut self, from: u64) -> Result<()> {
         self.body = None;
+        // At or past the end: nothing to ask for (some servers answer such a range with 400,
+        // not 416), and a read there is the end, as with a file.
+        if from > 0 && self.len.is_some_and(|l| from >= l) {
+            self.pos = from;
+            return Ok(());
+        }
         let mut url = self.url.clone();
         for _ in 0..=MAX_REDIRECTS {
             let u = Url::parse(&url)?;
@@ -112,7 +118,12 @@ impl HttpSource {
             let status: u16 = status.parse().context("bad HTTP status")?;
             if matches!(status, 301 | 302 | 303 | 307 | 308) {
                 let to = headers.get("location").ok_or_else(|| anyhow!("redirect without a location"))?;
-                url = u.join(to);
+                let next = u.join(to);
+                // Only to the same server or another device of this network.
+                if !super::dlna::allowed(&next, &u) {
+                    bail!("refused a redirect off the local network: {next}");
+                }
+                url = next;
                 continue;
             }
             let length = headers.get("content-length").and_then(|n| n.parse::<u64>().ok());
@@ -128,12 +139,6 @@ impl HttpSource {
                     self.ranges = headers.get("accept-ranges").is_some_and(|a| a.eq_ignore_ascii_case("bytes"));
                     self.len = length.or(self.len);
                     self.pos = 0;
-                }
-                416 if from > 0 && self.len.is_some_and(|l| from >= l) => {
-                    // Asked past the end: nothing left to read.
-                    self.pos = from;
-                    self.body = None;
-                    return Ok(());
                 }
                 s => bail!("the server answered HTTP {s}"),
             }
@@ -288,6 +293,14 @@ mod tests {
             assert_eq!(&b[..], &d[at as usize..at as usize + 100], "at {at}");
         }
         assert_eq!(s.read(&mut buf).unwrap(), 0);
+        // At and past the end: the end, without asking the server.
+        for at in [d.len() as u64, d.len() as u64 + 10] {
+            assert_eq!(s.seek(SeekFrom::Start(at)).unwrap(), at);
+            assert_eq!(s.read(&mut buf).unwrap(), 0);
+        }
+        s.seek(SeekFrom::Start(5)).unwrap();
+        s.read_exact(&mut buf[..5]).unwrap();
+        assert_eq!(&buf[..5], &d[5..10]);
     }
 
     #[test]

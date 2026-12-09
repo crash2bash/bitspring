@@ -29,6 +29,8 @@ type Res<T> = Result<T, UserError>;
 const NEEDS_FILE: [&str; 7] = ["dsf", "dff", "iso", "ape", "wv", "tta", "dts"];
 /// The cache of those copies is kept under this size (oldest go first).
 const CACHE_LIMIT: u64 = 4 << 30;
+/// A file larger than this isn't copied (a whole SACD image is up to about this).
+const FILE_LIMIT: u64 = 3 << 30;
 /// A cover picture larger than this is not fetched.
 const ART_LIMIT: u64 = 8 << 20;
 /// Track details from the media servers kept for the player (by URL).
@@ -463,7 +465,7 @@ fn format_of(t: &dlna::Item) -> Option<String> {
 }
 
 fn khz(rate: u32) -> String {
-    if rate % 1000 == 0 { (rate / 1000).to_string() } else { format!("{:.1}", rate as f64 / 1000.0) }
+    if rate.is_multiple_of(1000) { (rate / 1000).to_string() } else { format!("{:.1}", rate as f64 / 1000.0) }
 }
 
 fn codec_of_mime(m: &str) -> Option<&'static str> {
@@ -658,16 +660,28 @@ fn local_copy(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
     }
     let dir = path.parent().expect("in the cache folder");
     std::fs::create_dir_all(dir)?;
-    let mut src: Box<dyn Read> = if hifi_shares::is_smb_uri(uri) {
+    let (mut src, size): (Box<dyn Read>, Option<u64>) = if hifi_shares::is_smb_uri(uri) {
         let u = SmbUri::parse(uri)?;
-        Box::new(n.shares.open(&n.account(&u.host), &u.share, &u.path).map_err(|e| anyhow::Error::new(smb_error(&u.host, &e)))?)
+        let s = n.shares.open(&n.account(&u.host), &u.share, &u.path).map_err(|e| anyhow::Error::new(smb_error(&u.host, &e)))?;
+        let len = s.len();
+        (Box::new(s), Some(len))
     } else {
-        Box::new(HttpSource::open(uri).map_err(|e| anyhow::Error::new(UserError::NetworkUnreachable { server: host_of(uri), detail: format!("{e:#}") }))?)
+        let s = HttpSource::open(uri).map_err(|e| anyhow::Error::new(UserError::NetworkUnreachable { server: host_of(uri), detail: format!("{e:#}") }))?;
+        let len = s.byte_len();
+        (Box::new(s), len)
     };
+    if size.is_some_and(|l| l > FILE_LIMIT) {
+        anyhow::bail!("the file is too large to play from the network");
+    }
+    // Room for it first, then no more than that: a server can't fill the disk.
+    trim_cache(dir, CACHE_LIMIT.saturating_sub(size.unwrap_or(0)), &path);
     let part = path.with_extension("part");
     let result = (|| {
         let mut out = std::fs::File::create(&part)?;
-        std::io::copy(&mut src, &mut out)?;
+        let copied = std::io::copy(&mut (&mut src).take(FILE_LIMIT + 1), &mut out)?;
+        if copied > FILE_LIMIT {
+            return Err(std::io::Error::other("the file is too large to play from the network"));
+        }
         out.flush()?;
         out.sync_all()?;
         std::fs::rename(&part, &path)

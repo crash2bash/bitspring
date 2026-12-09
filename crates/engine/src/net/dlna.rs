@@ -110,10 +110,12 @@ impl MediaServer {
     pub fn browse(&self, id: &str) -> Result<Vec<Entry>> {
         let mut all = Vec::new();
         let mut start = 0u32;
-        loop {
+        // However the server counts, no more pages than a full folder takes (a server that
+        // answers entries we skip, pictures say, still gets to MAX_ENTRIES).
+        for _ in 0..(MAX_ENTRIES as u32 / PAGE) * 2 + 2 {
             let page = self.browse_page(id, start, PAGE)?;
             all.extend(page.entries);
-            start += page.returned;
+            start = start.saturating_add(page.returned);
             let more = page.total.map_or(page.returned >= PAGE, |t| start < t);
             if page.returned == 0 || !more || all.len() >= MAX_ENTRIES {
                 break;
@@ -135,18 +137,19 @@ pub fn parse_didl(xml: &str, base: &Url) -> Result<Vec<Entry>> {
     let text = |n: roxmltree::Node, name: &str| {
         n.children().find(|c| c.tag_name().name() == name).and_then(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
     };
-    let abs = |u: String| if u.contains("://") { u } else { base.join(&u) };
+    // Only addresses on the server itself, or elsewhere on this network: a DIDL document can't
+    // send us anywhere else (nor to an smb:// or file:// address).
+    let abs = |u: String| Some(if u.contains("://") { u } else { base.join(&u) }).filter(|u| allowed(u, base));
     let mut out = Vec::new();
     for n in doc.root_element().children().filter(|n| n.is_element()) {
         let id = n.attribute("id").unwrap_or("").to_string();
         let title = text(n, "title").unwrap_or_default();
         let class = text(n, "class").unwrap_or_default();
-        let art = text(n, "albumArtURI").map(abs);
+        let art = text(n, "albumArtURI").and_then(abs);
         match n.tag_name().name() {
             "container" => out.push(Entry::Folder(Folder { id, title, children: n.attribute("childCount").and_then(|c| c.parse().ok()), art })),
             "item" if class.starts_with("object.item.audioItem") || class.is_empty() => {
-                let Some(res) = pick_res(n) else { continue };
-                let Some(url) = res.text().map(|t| abs(t.trim().to_string())).filter(|u| u.starts_with("http://")) else { continue };
+                let Some((res, url)) = pick_res(n, |t| abs(t.trim().to_string())) else { continue };
                 let mime = res.attribute("protocolInfo").and_then(|p| p.split(':').nth(2)).map(|m| m.to_ascii_lowercase());
                 // Several artists come as several elements: the album artist has role
                 // AlbumArtist, the performer none (or Performer).
@@ -189,21 +192,28 @@ pub fn parse_didl(xml: &str, base: &Url) -> Result<Vec<Entry>> {
     Ok(out)
 }
 
+/// An http:// address on the server `base` is on, or on another device of this network.
+pub(crate) fn allowed(url: &str, base: &Url) -> bool {
+    let Ok(u) = Url::parse(url) else { return false };
+    url.trim_start().starts_with("http://") && (u.host.eq_ignore_ascii_case(&base.host) || u.host.parse::<IpAddr>().is_ok_and(is_local))
+}
+
 /// The resource to play of an item: the file as it is, not one of the copies a server converts
 /// on the fly (DLNA.ORG_CI=1) to MP3 or L16 for players that can't take the original.
-fn pick_res<'a>(item: roxmltree::Node<'a, 'a>) -> Option<roxmltree::Node<'a, 'a>> {
-    let res: Vec<_> = item.children().filter(|c| c.tag_name().name() == "res").filter(|r| r.text().is_some_and(|t| !t.trim().is_empty())).collect();
-    let info = |r: &roxmltree::Node| r.attribute("protocolInfo").unwrap_or("").to_ascii_lowercase();
-    let http = |r: &&roxmltree::Node| info(r).starts_with("http-get:");
-    let audio = |r: &&roxmltree::Node| info(r).split(':').nth(2).is_some_and(|m| m.starts_with("audio/") || m == "application/ogg" || m == "application/octet-stream");
-    let original = |r: &&roxmltree::Node| !info(r).contains("dlna.org_ci=1");
+/// Only resources `url` takes (an address we may fetch) are considered.
+fn pick_res<'a>(item: roxmltree::Node<'a, 'a>, url: impl Fn(&str) -> Option<String>) -> Option<(roxmltree::Node<'a, 'a>, String)> {
+    let res: Vec<_> = item.children().filter(|c| c.tag_name().name() == "res").filter_map(|r| Some((r, url(r.text()?)?))).collect();
+    let info = |r: &&(roxmltree::Node, String)| r.0.attribute("protocolInfo").unwrap_or("").to_ascii_lowercase();
+    let http = |r: &&(roxmltree::Node, String)| info(r).starts_with("http-get:");
+    let audio = |r: &&(roxmltree::Node, String)| info(r).split(':').nth(2).is_some_and(|m| m.starts_with("audio/") || m == "application/ogg" || m == "application/octet-stream");
+    let original = |r: &&(roxmltree::Node, String)| !info(r).contains("dlna.org_ci=1");
     res.iter()
         .filter(http)
         .filter(audio)
         .find(original)
         .or_else(|| res.iter().filter(http).find(audio))
         .or_else(|| res.iter().find(http))
-        .copied()
+        .cloned()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -352,6 +362,22 @@ pub(crate) mod tests {
         assert_eq!((t.year, t.track_number, t.sample_rate, t.bits, t.channels), (Some(1959), Some(1), Some(96000), Some(24), Some(2)));
         assert_eq!(t.size, Some(61234567));
         assert!((t.duration.unwrap() - 562.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn addresses_off_the_network_are_left_out() {
+        let base = Url::parse("http://10.0.0.2:9000/desc.xml").unwrap();
+        let didl = DIDL.replace("/t/7.flac", "http://203.0.113.9/t/7.flac").replace("/art/4.jpg", "smb://10.0.0.2/x/a.jpg");
+        let e = parse_didl(&didl, &base).unwrap();
+        let Entry::Folder(f) = &e[0] else { panic!() };
+        assert_eq!(f.art, None);
+        // The public original is refused, so the server's own MP3 copy is what plays.
+        let Entry::Track(t) = &e[1] else { panic!() };
+        assert_eq!(t.url, "http://10.0.0.2:9000/t/7.mp3");
+        assert!(allowed("http://nas.local:8200/a.flac", &Url::parse("http://nas.local:8200/d.xml").unwrap()));
+        assert!(allowed("http://192.168.1.4/a.flac", &base));
+        assert!(!allowed("http://example.com/a.flac", &base));
+        assert!(!allowed("https://10.0.0.2/a.flac", &base));
     }
 
     #[test]
