@@ -341,9 +341,8 @@ public sealed class ProcessingTests
     {
         var p = await Player.Loaded();
         var s = p.SettingsPage();
-        // Off unless the listener turns it on: the core, on by itself, is told so at the start.
+        // Off unless the listener turns it on (the start is in AFreshStartTurnsSmoothPauseOff).
         Assert.False(s.Fades);
-        Assert.Equal("false", p.LastSent("set_fades")["on"]!.ToJsonString());
         Assert.False(s.Crossfade);
         Assert.Equal(["2 s", "4 s", "6 s", "8 s", "12 s"], s.CrossfadeChoices);
         Assert.Equal(2, s.CrossfadeIndex);
@@ -385,6 +384,17 @@ public sealed class ProcessingTests
         Assert.DoesNotContain(p.Core.Asked, a => a.Command == "set_fades");
         Assert.Equal(8, again.Crossfade);
         Assert.Equal(8, (double?)p.LastSent("set_crossfade")["secs"]);
+    }
+
+    [Fact]
+    public async Task AFreshStartTurnsSmoothPauseOff()
+    {
+        // Nothing saved: the core, on by itself, is told to leave the fades out.
+        var p = await Player.Loaded();
+        var fresh = new PlayerStore(new PlayerApi(p.Core), new UiSettings(new JsonObject()), Texts.English, InlineDispatcher.Instance);
+        await fresh.LoadAsync();
+        Assert.False(fresh.Fades);
+        Assert.Equal("false", p.LastSent("set_fades")["on"]!.ToJsonString());
     }
 
     [Fact]
