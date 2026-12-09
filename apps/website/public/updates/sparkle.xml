@@ -3,6 +3,16 @@
     <channel>
         <title>BitSpring</title>
         <item>
+            <title>0.29.0</title>
+            <description><![CDATA[<ul><li>Smoother tab changes: the window's backdrop and the album tiles are now drawn on the GPU, so switching tabs no longer stalls.</li><li><b>Restore from backup</b> in the equalizer, under <b>Back up all presets</b>: pick a backup you saved earlier, wherever it is, and its presets come back. They are added beside yours; nothing is overwritten.</li><li><b>Smooth pause and seek</b> now starts off: pause, seek and stop cut the sound at once. Turn it on in <b>Settings</b> if you prefer the short fade. If you had turned it on yourself, it stays on.</li></ul>]]></description>
+            <pubDate>Wed, 09 Dec 2026 12:20:42 +0400</pubDate>
+            <link>https://bitspring.app/</link>
+            <sparkle:version>0.29.0</sparkle:version>
+            <sparkle:shortVersionString>0.29.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/crash2bash/bitspring/releases/download/mac-v0.29.0/BitSpring-mac-swift.app.tar.gz" length="23264491" type="application/octet-stream" sparkle:edSignature="YtLmRSgSQMDxsX0/CEfkIrabksYSfdPAnivBuLrwHsxL16xdgQXHeg62onTF8+CBQVZXS9aRf9ibtNPGIItyAQ=="/>
+        </item>
+        <item>
             <title>0.28.2</title>
             <description><![CDATA[<ul><li>A new look: the desktop app's glass design, now drawn natively on the Mac. Panes of glass over a backdrop made from the playing cover.</li><li>Two layouts in <b>Settings → Appearance → Layout</b>: <b>Large cover</b>, the cover beside the signal card and the queue under it, and <b>Queue beside</b>, the queue in a pane at the side on every tab. Queue beside needs a window at least 1100 points wide; in a narrower window BitSpring uses Large cover until the window is wider again.</li><li>The Library and the Streaming tab fit a narrow window: the search moves to a line of its own.</li><li>The empty equalizer offers headphone profiles, a file to import and text to paste. Headphone profiles open in a window of their own, with a search.</li><li>Library folders, Skip a folder, Add to playlist, the tag editor, the quality report and the other windows are drawn in the app's own look.</li></ul>]]></description>
             <pubDate>Tue, 08 Dec 2026 14:50:26 +0400</pubDate>

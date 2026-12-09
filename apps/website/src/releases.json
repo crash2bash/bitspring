@@ -1,5 +1,38 @@
 [
   {
+    "version": "0.29.0",
+    "tag": "windows-v0.29.0",
+    "name": "BitSpring 0.29.0 for Windows",
+    "date": "2026-12-09T08:37:16Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/windows-v0.29.0",
+    "notes": "- **Restore from backup** in the equalizer, beside **Back up all presets**: pick a backup you saved earlier, wherever it is, and its presets come back. They are added beside yours; nothing is overwritten.\n- **Smooth pause and seek** now starts off: pause, seek and stop cut the sound at once. Turn it on in **Settings** if you prefer the short fade. If you had turned it on yourself, it stays on.\n- From this release on, each platform numbers its own versions, so Windows goes from 0.28.1 to 0.29.0. Windows 0.29.0 and Android 0.29.0 are two different releases.",
+    "platforms": [
+      "Windows"
+    ]
+  },
+  {
+    "version": "0.29.0",
+    "tag": "mac-v0.29.0",
+    "name": "BitSpring 0.29.0 for Mac",
+    "date": "2026-12-09T08:36:50Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/mac-v0.29.0",
+    "notes": "- Smoother tab changes: the window's backdrop and the album tiles are now drawn on the GPU, so switching tabs no longer stalls.\n- **Restore from backup** in the equalizer, under **Back up all presets**: pick a backup you saved earlier, wherever it is, and its presets come back. They are added beside yours; nothing is overwritten.\n- **Smooth pause and seek** now starts off: pause, seek and stop cut the sound at once. Turn it on in **Settings** if you prefer the short fade. If you had turned it on yourself, it stays on.\n- From this release on, each platform numbers its own versions, so the Mac goes from 0.28.2 to 0.29.0. Mac 0.29.0 and Android 0.29.0 are two different releases.",
+    "platforms": [
+      "macOS"
+    ]
+  },
+  {
+    "version": "0.29.0",
+    "tag": "android-v0.29.0",
+    "name": "BitSpring 0.29.0 for Android",
+    "date": "2026-12-09T08:36:29Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/android-v0.29.0",
+    "notes": "- Native DSD over USB. With **Bit-perfect for USB DACs** on, BitSpring can now send DSD files to a USB DAC as they are, without DoP, through its own USB driver, up to the highest rate the DAC takes natively.\n- A new choice in the output sheet, **DSD to the DAC**: PCM, DoP or Native, remembered for each DAC. A DAC you had set to DoP stays on DoP.\n- A one-time listening check before native DSD on a DAC it isn't confirmed for yet. Turn the volume down, play a DSD file, and say what you hear: clean music, noise, one side only, or nothing. Only clean music turns native on. Afterwards the DAC goes back to your own volume.\n- Signal shows **Native DSD**. It calls it bit-perfect only on a DAC that is confirmed, by our own test or by your listening check.\n- A rate the DAC can't take natively, or a DSD file with more than two channels, plays as PCM, not as DoP. Signal says why.\n- **DSD output** in Enhancers can go to the DAC as native DSD too.\n- **Copy DAC report** in the output sheet puts what BitSpring knows about the DAC on the clipboard as text, to paste into a bug report. Nothing is sent anywhere.\n- USB playback holds up better when the phone is busy, for example while converting to DSD.\n- **Back up all presets** and the other equalizer exports now ask where to save the file, for example in Downloads. Before, the backup went into the app's own folder, where the file picker can't reach it.\n- **Restore from backup**, beside it, and **Import → Import from a file** read a backup or an APO or AutoEQ preset from anywhere on the phone. A backup that 0.28 left in the app's folder is offered as **Restore the copy kept in the app**. Restored presets are added beside yours; nothing is overwritten.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.28.2",
     "tag": "v0.28.2",
     "name": "BitSpring 0.28.2 for Mac",
