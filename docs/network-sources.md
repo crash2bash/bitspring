@@ -38,7 +38,10 @@ does from a local file, and so does an AAC file's gapless edit list.
 
 A playlist may hold network tracks (saved from a queue that had them): they count as there while
 their server is one the listener has (saved, announced on the network, or browsed before), and
-never otherwise — an imported playlist can't make the app fetch from anywhere else.
+never otherwise — an imported playlist can't make the app fetch from anywhere else. An M3U, PLS
+or XSPF exported with such tracks (their `smb://` and `http://` addresses as they are) brings
+them back on import while their server is one the listener has; a track on any other server is
+imported as not found, and that server is never asked.
 
 Tags: a media server's track carries the server's tags (title, artist, album, …) and its album
 art; a file on a share carries its own tags, and its folder's cover.jpg / folder.jpg when it has
