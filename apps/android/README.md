@@ -102,7 +102,9 @@ jarsigner -verify app-play-release.aab
 ## F-Droid (reproducible builds)
 
 F-Droid builds the `play` flavor from source with the recipe in `fdroid/app.bitspring.player.yml`
-(the copy we submit to [fdroiddata](https://gitlab.com/fdroid/fdroiddata)), then downloads our
+(the copy we submit to [fdroiddata](https://gitlab.com/fdroid/fdroiddata); its one build entry is
+a template, `commit: COMMIT`, which the workflow below fills in, and which the submission fills
+with the first release signed this way: releases tagged before this setup don't reproduce), then downloads our
 signed APK of the same version (`Binaries:`), copies our signature onto its own build and
 publishes ours only if that signature holds: the two APKs must be the same byte for byte. So F-Droid
 users get the app under our `app.bitspring.player` key, and can update it from 4PDA's and back.

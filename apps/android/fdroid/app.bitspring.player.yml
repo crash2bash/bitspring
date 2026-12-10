@@ -22,18 +22,20 @@ Builds:
     sudo:
       - apt-get update
       - apt-get install -y openjdk-21-jdk-headless
-      - update-java-alternatives -a
+      - update-alternatives --auto java
     gradle:
       - play
     srclibs:
       - rustup@1.29.3
+    scandelete:
+      - apps/apple/BitSpringKit/Tests
     build:
       - bash $$rustup$$/rustup-init.sh -y --default-toolchain none --profile minimal
       - source $HOME/.cargo/env
       - pushd ../../../crates/android
       - rustup toolchain install
-      - popd
       - cargo install cargo-ndk --version 4.1.2 --locked
+      - popd
     ndk: 27.2.12479018
 
 AllowedAPKSigningKeys: 119729abd988f03078fb1800bd0c7f92159983a1650264b22606326d8e573e36

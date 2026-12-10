@@ -10,15 +10,14 @@ on:
   push: # TEMP: remove before the PR
     branches: [feat/fdroid-reproducible]
   pull_request:
+    # The Android app and what reaches its APK from outside it: a new crate in Cargo.lock is
+    # the likeliest way for something machine-dependent to creep in.
     paths:
       - .github/workflows/fdroid.yml
-      - apps/android/fdroid/**
-      - apps/android/app/build.gradle.kts
-      - apps/android/gradle/**
-      - apps/android/version.properties
-      - crates/android/build.rs
-      - crates/android/build.sh
-      - crates/android/rust-toolchain.toml
+      - apps/android/**
+      - crates/android/**
+      - Cargo.lock
+      - Cargo.toml
   release:
     types: [published]
   workflow_dispatch:
@@ -144,15 +143,23 @@ jobs:
           source /etc/profile.d/bsenv.sh
           export PYTHONPATH="$fdroidserver"
           curl -fsSL --retry 3 -o reference.apk "$REFERENCE"
-          python3 - reference.apk "tmp/${APPID}_${VERCODE}.apk" <<'EOF'
-          import sys, tempfile
+          python3 - reference.apk "tmp/${APPID}_${VERCODE}.apk" "metadata/$APPID.yml" <<'EOF'
+          import sys, tempfile, yaml
           from fdroidserver import common
+          reference, built, recipe = sys.argv[1:]
           common.read_config()
+          # F-Droid publishes our APK only under a key the recipe names: an APK signed with the
+          # website's key would reproduce just as well and still be refused.
+          allowed = yaml.safe_load(open(recipe))["AllowedAPKSigningKeys"]
+          allowed = {allowed} if isinstance(allowed, str) else set(allowed)
+          signer = common.apk_signer_fingerprint(reference)
+          if signer not in allowed:
+              sys.exit(f"The reference APK is signed by {signer}, not by the recipe's key {allowed}")
           with tempfile.TemporaryDirectory() as d:
-              result = common.verify_apks(sys.argv[1], sys.argv[2], d)
+              result = common.verify_apks(reference, built, d)
           if result:
               sys.exit(f"F-Droid's build does not match the reference APK:\n{result}")
-          print("F-Droid's build matches the reference APK: F-Droid can publish ours.")
+          print("F-Droid's build matches the reference APK, signed by the recipe's key: F-Droid can publish ours.")
           EOF
 
       - name: Upload
