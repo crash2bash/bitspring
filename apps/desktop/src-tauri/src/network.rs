@@ -100,6 +100,9 @@ impl Metas {
     }
 }
 
+/// A picture: its MIME type and bytes.
+type Picture = (String, Vec<u8>);
+
 pub struct Network {
     file: Option<PathBuf>,
     cache: Option<PathBuf>,
@@ -118,6 +121,9 @@ pub struct Network {
     copying: Mutex<()>,
     /// The last copy that failed, when, and why (cleared when an account changes).
     failed_copy: Mutex<Option<(String, std::time::Instant, UserError)>>,
+    /// The cover given to the last few copies played (None: the file has its own, or there
+    /// was none), so a seek that reopens one doesn't read it whole or ask the server again.
+    copy_covers: Mutex<VecDeque<(PathBuf, Option<Picture>)>>,
 }
 
 pub fn init(app: &AppHandle) {
@@ -136,6 +142,7 @@ pub fn init(app: &AppHandle) {
         art: Mutex::default(),
         copying: Mutex::new(()),
         failed_copy: Mutex::new(None),
+        copy_covers: Mutex::default(),
     };
     n.migrate();
     app.manage(n);
@@ -676,7 +683,7 @@ pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Tra
     if kind.as_deref().is_some_and(|e| NEEDS_FILE.contains(&e)) {
         let path = local_copy(&n, uri)?;
         let (meta, cover) = copy_extras(&n, uri);
-        return open_copy(&path, mode, start_secs, meta, cover);
+        return open_copy(&n, &path, mode, start_secs, meta, cover);
     }
     let mut kind = kind;
     let (source, meta, cover, reopen): (Box<dyn MediaSource>, TrackMeta, Option<CoverFallback>, Reopen) = if hifi_shares::is_smb_uri(uri) {
@@ -709,7 +716,7 @@ pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Tra
             // rip's DTS, an edit list).
             drop(src);
             let path = local_copy(&n, uri)?;
-            return open_copy(&path, mode, start_secs, meta, cover);
+            return open_copy(&n, &path, mode, start_secs, meta, cover);
         }
     };
     hifi_engine::open_seekable_at(source, kind.as_deref(), start_secs, meta, cover, Some(reopen))
@@ -733,9 +740,20 @@ fn copy_extras(n: &Network, uri: &str) -> (TrackMeta, Option<CoverFallback>) {
 
 /// Play the cached copy of a network file. The copy is away from its folder, so a file with no
 /// picture inside takes `cover`'s, as one played from where it is would take its folder's.
-fn open_copy(path: &Path, mode: DsdMode, start_secs: f64, mut meta: TrackMeta, cover: Option<CoverFallback>) -> anyhow::Result<Arc<Track>> {
-    if meta.cover.is_none() && hifi_engine::library::read_cover(path).is_none() {
-        meta.cover = cover.and_then(|f| f());
+/// Found once per copy: a seek far off reopens it, and that stays on this computer.
+fn open_copy(n: &Network, path: &Path, mode: DsdMode, start_secs: f64, mut meta: TrackMeta, cover: Option<CoverFallback>) -> anyhow::Result<Arc<Track>> {
+    if meta.cover.is_none() {
+        let known = n.copy_covers.lock().unwrap().iter().find(|(p, _)| p == path).map(|(_, c)| c.clone());
+        meta.cover = known.unwrap_or_else(|| {
+            let found = if hifi_engine::library::read_cover(path).is_some() { None } else { cover.and_then(|f| f()) };
+            let mut seen = n.copy_covers.lock().unwrap();
+            seen.retain(|(p, _)| p != path);
+            seen.push_back((path.to_path_buf(), found.clone()));
+            while seen.len() > 4 {
+                seen.pop_front();
+            }
+            found
+        });
     }
     hifi_engine::open_file_with(path, mode, start_secs, meta)
 }
@@ -782,12 +800,13 @@ fn picture_of(mut src: HttpSource, url: &str) -> std::io::Result<Option<(String,
     }
     let mut bytes = Vec::new();
     (&mut src).take(ART_LIMIT + 1).read_to_end(&mut bytes)?;
-    if bytes.is_empty() || bytes.len() as u64 > ART_LIMIT {
-        return Ok(None);
-    }
-    // A server that hung up early (and can't be asked for the rest): half a picture isn't one.
+    // A server that hung up early (and can't be asked for the rest): half a picture isn't one,
+    // and nothing at all where it said there would be something isn't "no picture".
     if src.byte_len().is_some_and(|l| l != bytes.len() as u64) {
         return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    if bytes.is_empty() || bytes.len() as u64 > ART_LIMIT {
+        return Ok(None);
     }
     let mime = src.mime().filter(|m| m.starts_with("image/")).map(str::to_string).unwrap_or_else(|| picture_mime(url, &bytes));
     Ok(Some((mime, bytes)))
@@ -927,6 +946,7 @@ mod tests {
             art: Mutex::default(),
             copying: Mutex::new(()),
             failed_copy: Mutex::new(None),
+            copy_covers: Mutex::default(),
         }
     }
 
@@ -1187,6 +1207,10 @@ mod tests {
         let jpeg = |n: usize| [&[0xffu8, 0xd8][..], &vec![7u8; n - 2]].concat();
         let url = serve("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: 5000\r\n\r\n", jpeg(1234));
         assert!(picture_of(HttpSource::open(&url).unwrap(), &url).is_err(), "cut at 1234 of 5000");
+        let url = serve("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: 5000\r\n\r\n", Vec::new());
+        assert!(picture_of(HttpSource::open(&url).unwrap(), &url).is_err(), "cut before the first byte");
+        let url = serve("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: 0\r\n\r\n", Vec::new());
+        assert_eq!(picture_of(HttpSource::open(&url).unwrap(), &url).unwrap(), None, "an empty picture is none");
         let url = serve("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: 5000\r\n\r\n", jpeg(5000));
         let (mime, bytes) = picture_of(HttpSource::open(&url).unwrap(), &url).unwrap().unwrap();
         assert_eq!((mime.as_str(), bytes.len()), ("image/jpeg", 5000));
