@@ -109,6 +109,13 @@ signed APK of the same version (`Binaries:`), copies our signature onto its own 
 publishes ours only if that signature holds: the two APKs must be the same byte for byte. So F-Droid
 users get the app under our `app.bitspring.player` key, and can update it from 4PDA's and back.
 
+**The APK we sign for F-Droid is built on GitHub, not on the Mac.** Two builds on one machine
+come out identical, from any folder, but the Mac's Rust compiler (aarch64-apple-darwin) lays the
+core's code out a little differently from F-Droid's (x86_64 Linux), for the same Android target
+and the same sources. So the `F-Droid build` workflow (`.github/workflows/fdroid.yml`) builds it
+the way F-Droid's server does, in F-Droid's buildserver image with `fdroid build` and this recipe,
+and we sign that file. The key never leaves the Mac.
+
 What keeps the build reproducible, and must stay so:
 
 - **The Rust compiler** is pinned in `crates/android/rust-toolchain.toml`; the recipe installs
@@ -118,27 +125,30 @@ What keeps the build reproducible, and must stay so:
 - **No machine in the library:** `build.sh` remaps Cargo's home to `/cargo`; the workspace's crates
   are named by relative paths. **No git in the APK:** `vcsInfo` is off for release.
 - **Sign without touching the APK's layout:** `apksigner sign --alignment-preserved
-  --v1-signing-enabled false`, on the APK as Gradle wrote it (already aligned for 16 KB pages:
-  no zipalign). apksigner's own re-alignment, or a v1 (JAR) signature, makes a file F-Droid's
-  copy of the signature can't reproduce.
+  --v1-signing-enabled false`, on the APK as it was built (already aligned for 16 KB pages: no
+  zipalign). apksigner's own re-alignment, or a v1 (JAR) signature, makes a file F-Droid's copy
+  of the signature can't reproduce.
 
-The F-Droid APK of a release, from the commit tagged `android-v<version>`:
+The F-Droid APK of a release: push the tag `android-v<version>` (`RELEASING.md`); the workflow
+runs on it (about 15 minutes) and leaves the unsigned APK as the run's `fdroid-build` artifact.
+Then, on the Mac:
 
 ```sh
-./gradlew :app:assemblePlayRelease
+gh run list --workflow fdroid.yml --branch android-v<version> --limit 1   # the run's id
+gh run download <run id> -n fdroid-build -D fdroid-build
 BT=$ANDROID_HOME/build-tools/36.0.0
 $BT/apksigner sign --alignment-preserved --v1-signing-enabled false \
   --ks <keystore> --ks-key-alias <alias> \
-  --out BitSpring-<version>-fdroid.apk app/build/outputs/apk/play/release/app-play-release-unsigned.apk
+  --out BitSpring-<version>-fdroid.apk fdroid-build/**/app.bitspring.player_<versionCode>.apk
 $BT/apksigner verify --print-certs BitSpring-<version>-fdroid.apk
 ```
 
-It goes into the release as `BitSpring-<version>-fdroid.apk` (`RELEASING.md`). Its key is the
+It goes into the release as `BitSpring-<version>-fdroid.apk`. Its key is the
 `app.bitspring.player` one (certificate SHA-256 `119729ab…3e36`, the recipe's
-`AllowedAPKSigningKeys`). The `F-Droid build` workflow (`.github/workflows/fdroid.yml`) then
-builds the release in F-Droid's buildserver image and runs F-Droid's check against it, so a
-mismatch shows up on GitHub before it does on F-Droid. It also runs on pull requests that touch
-the build, and by hand (Actions → F-Droid build → a commit and a reference APK URL).
+`AllowedAPKSigningKeys`). Publishing the release runs the workflow once more: it builds again and
+runs F-Droid's own check against that file, signer included, so a mismatch shows up on GitHub
+before it does on F-Droid. The workflow also builds on pull requests that touch the Android
+build, and by hand (Actions → F-Droid build: a commit, and a reference APK's URL to check).
 
 F-Droid's bot finds a new version by the tag `android-v<version>` and reads its code from
 `version.properties` (`versionCode=`, which the build checks against `version=`), so both lines

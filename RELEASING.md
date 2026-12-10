@@ -68,9 +68,11 @@ gh release create android-v0.29.0 --verify-tag --latest=false --title "BitSpring
 ```
 
 Android's release carries two APKs: `BitSpring-android.apk` (the website's, what people
-install from GitHub) and `BitSpring-<version>-fdroid.apk`, the `play` build signed for F-Droid's
-reproducible-build check (`apps/android/README.md`, F-Droid). The `F-Droid build` workflow then
-checks it as F-Droid will; F-Droid's bot picks the version up from the tag within a day or two.
+install from GitHub) and `BitSpring-<version>-fdroid.apk`, the `play` build for F-Droid's
+reproducible-build check. That one is built by the `F-Droid build` workflow when the tag is pushed,
+and signed on the Mac before the release (`apps/android/README.md`, F-Droid). Publishing the
+release runs the workflow's check against it; F-Droid's bot picks the version up from the tag
+within a day or two.
 
 ## After every release
 

@@ -1,14 +1,20 @@
 # F-Droid builds the play flavor from source and publishes it only if its APK is the one we sign,
-# byte for byte (reproducible builds: it copies our signature onto its build and checks it). This
-# job builds it the way F-Droid's build server does, in F-Droid's own buildserver image with
-# `fdroid build` and the recipe in apps/android/fdroid/, and with a reference APK it runs the same
-# check F-Droid will. On a release, the reference is the release's BitSpring-<version>-fdroid.apk.
+# byte for byte (reproducible builds: it copies our signature onto its build and checks it). Our
+# Mac's Rust compiler lays the core's code out a little differently from F-Droid's Linux one, so
+# the APK we sign for F-Droid is built here, the way F-Droid's build server builds it: in F-Droid's
+# buildserver image, with `fdroid build` and the recipe in apps/android/fdroid/.
+#
+# - A tag android-v<version>: builds the APK to sign (artifact fdroid-build, unsigned).
+# - A release android-v<version>: builds again and runs F-Droid's check against the release's
+#   BitSpring-<version>-fdroid.apk, our signature included.
+# - A pull request that touches the Android build, or by hand: builds (and checks a reference).
 # The job mirrors the "fdroid build" job of fdroiddata's CI (gitlab.com/fdroid/fdroiddata).
 name: F-Droid build
 
 on:
-  push: # TEMP: remove before the PR
-    branches: [feat/fdroid-reproducible]
+  push:
+    branches: [feat/fdroid-reproducible] # TEMP: remove before the PR
+    tags: ['android-v*']
   pull_request:
     # The Android app and what reaches its APK from outside it: a new crate in Cargo.lock is
     # the likeliest way for something machine-dependent to creep in.
