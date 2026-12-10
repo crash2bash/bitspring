@@ -69,6 +69,8 @@ release build of the core takes a few minutes, and each switch to another flavor
 `assembleDebug`, `assembleBenchmark` and `testDebugUnitTest` use the `site` flavor.
 `assembleRelease` builds APKs for all three flavors. Use the AAB for Google Play and the
 `play` APK for F-Droid. The Android build needs no Node.js or npm setup.
+The Rust compiler is the one `crates/android/rust-toolchain.toml` names (rustup installs it on
+the first build); see [F-Droid](#f-droid-reproducible-builds) before changing it.
 `-Prust.profile=debug` builds a quick, unoptimised core.
 
 R8's mapping for each release is `app/build/outputs/mapping/<variant>Release/mapping.txt`
@@ -96,3 +98,46 @@ The bundle: sign it with jarsigner (Play re-signs what it delivers):
 jarsigner -sigalg SHA256withRSA -digestalg SHA-256 -keystore <keystore> app-play-release.aab <alias>
 jarsigner -verify app-play-release.aab
 ```
+
+## F-Droid (reproducible builds)
+
+F-Droid builds the `play` flavor from source with the recipe in `fdroid/app.bitspring.player.yml`
+(the copy we submit to [fdroiddata](https://gitlab.com/fdroid/fdroiddata)), then downloads our
+signed APK of the same version (`Binaries:`), copies our signature onto its own build and
+publishes ours only if that signature holds: the two APKs must be the same byte for byte. So F-Droid
+users get the app under our `app.bitspring.player` key, and can update it from 4PDA's and back.
+
+What keeps the build reproducible, and must stay so:
+
+- **The Rust compiler** is pinned in `crates/android/rust-toolchain.toml`; the recipe installs
+  whatever that file names. Raise it between releases, on purpose.
+- **cargo-ndk 4.1.2** and **NDK 27.2.12479018** (`ndkVersion` in `app/build.gradle.kts`,
+  `build.sh`'s default, the recipe's `ndk:`) change together, recipe included.
+- **No machine in the library:** `build.sh` remaps Cargo's home to `/cargo`; the workspace's crates
+  are named by relative paths. **No git in the APK:** `vcsInfo` is off for release.
+- **Sign without touching the APK's layout:** `apksigner sign --alignment-preserved
+  --v1-signing-enabled false`, on the APK as Gradle wrote it (already aligned for 16 KB pages:
+  no zipalign). apksigner's own re-alignment, or a v1 (JAR) signature, makes a file F-Droid's
+  copy of the signature can't reproduce.
+
+The F-Droid APK of a release, from the commit tagged `android-v<version>`:
+
+```sh
+./gradlew :app:assemblePlayRelease
+BT=$ANDROID_HOME/build-tools/36.0.0
+$BT/apksigner sign --alignment-preserved --v1-signing-enabled false \
+  --ks <keystore> --ks-key-alias <alias> \
+  --out BitSpring-<version>-fdroid.apk app/build/outputs/apk/play/release/app-play-release-unsigned.apk
+$BT/apksigner verify --print-certs BitSpring-<version>-fdroid.apk
+```
+
+It goes into the release as `BitSpring-<version>-fdroid.apk` (`RELEASING.md`). Its key is the
+`app.bitspring.player` one (certificate SHA-256 `119729ab…3e36`, the recipe's
+`AllowedAPKSigningKeys`). The `F-Droid build` workflow (`.github/workflows/fdroid.yml`) then
+builds the release in F-Droid's buildserver image and runs F-Droid's check against it, so a
+mismatch shows up on GitHub before it does on F-Droid. It also runs on pull requests that touch
+the build, and by hand (Actions → F-Droid build → a commit and a reference APK URL).
+
+F-Droid's bot finds a new version by the tag `android-v<version>` and reads its code from
+`version.properties` (`versionCode=`, which the build checks against `version=`), so both lines
+change together.

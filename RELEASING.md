@@ -64,8 +64,13 @@ git push origin android-v0.29.0
 ```
 
 ```bash
-gh release create android-v0.29.0 --verify-tag --latest=false --title "BitSpring 0.29.0 for Android" --notes-file notes.md BitSpring-android.apk
+gh release create android-v0.29.0 --verify-tag --latest=false --title "BitSpring 0.29.0 for Android" --notes-file notes.md BitSpring-android.apk BitSpring-0.29.0-fdroid.apk
 ```
+
+Android's release carries two APKs: `BitSpring-android.apk` (the website's, what people
+install from GitHub) and `BitSpring-<version>-fdroid.apk`, the `play` build signed for F-Droid's
+reproducible-build check (`apps/android/README.md`, F-Droid). The `F-Droid build` workflow then
+checks it as F-Droid will; F-Droid's bot picks the version up from the tag within a day or two.
 
 ## After every release
 
