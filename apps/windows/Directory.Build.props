@@ -23,7 +23,7 @@
       compare it with their own version, and every Tauri version shipped for Windows is below
       0.28.0, where the native app took over.
     -->
-    <BitSpringVersion>0.29.0</BitSpringVersion>
+    <BitSpringVersion>0.30.0</BitSpringVersion>
     <!--
       Which build this is (pass -p:BitSpringChannel=... or build.ps1 -Channel):
         Dev     - the default for every local build: folders of its own (app.bitspring.dev),
