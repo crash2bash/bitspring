@@ -220,7 +220,8 @@ fun Strings.readout(
         // (Native, not confirmed for this DAC yet: the file's bits, but not called bit-perfect.)
         signal.native != null && processing.isEmpty() -> Tone.Ok to t("signal.native")
         processing.isNotEmpty() -> Tone.Dsp to t("signal.processing")
-        native != null && bitPerfectMode -> Tone.Plain to t("lamp.bitPerfectUnverified")
+        // (Not where Android already said it outputs fewer bits than the file has.)
+        native != null && bitPerfectMode && nativeBitsLost(signal, native) == null -> Tone.Plain to t("lamp.bitPerfectUnverified")
         native != null -> Tone.Plain to t("lamp.nativeRate")
         signal.sourceLossy && signal.exclusive -> Tone.Ok to t("lamp.unchanged")
         else -> Tone.Dsp to t("lamp.altered")
@@ -238,7 +239,7 @@ fun Strings.readout(
         if (exact) return sentences(t(if (signal.transport == "Network") "verdict.network" else "verdict.bitPerfect"), noDsdOut)
         if (native != null) return sentences(
             t(native, "rate" to khz(signal.deviceRate)),
-            if (bitPerfectMode) t("verdict.bitPerfectUnverified") else null,
+            if (bitPerfectMode && nativeBitsLost(signal, native) == null) t("verdict.bitPerfectUnverified") else null,
             nativeBitsLost(signal, native)?.let { t("verdict.nativeBits", "bits" to it) },
             if (clipping) t("verdict.clip") else null,
             noDsdOut,

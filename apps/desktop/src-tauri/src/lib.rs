@@ -1099,8 +1099,9 @@ fn default_dsp() -> DspSettings {
 /// wish, not yet what can run: never hand this to the engine or to `set_level` as it is, go
 /// through [`dsp_for`] (a playback) or [`dsp_offline`] (none).
 fn wanted_dsp(state: &AppState, device: &Output) -> DspSettings {
+    // (Everything off, the lossy headroom too: `default_dsp` is what an output starts with.)
     if in_bit_perfect_mode(state, &device_key::of(device)) {
-        return default_dsp();
+        return DspSettings::default();
     }
     let mut dsp = state.dsp.lock().unwrap().get(&device_key::of(device)).cloned().unwrap_or_else(default_dsp);
     let eq = state.eq.lock().unwrap();
@@ -1494,7 +1495,9 @@ fn follow_queue(state: &AppState) {
         let _one = state.play_lock.lock().unwrap();
         took_over(state);
     }
-    let crossfade = state.crossfade_secs.load(Ordering::Relaxed) as f64;
+    // No crossfade into the next track on an output in Bit-perfect mode: gapless, untouched.
+    let in_mode = state.current.lock().unwrap().as_ref().is_some_and(|c| in_bit_perfect_mode(state, &c.key));
+    let crossfade = if in_mode { 0.0 } else { state.crossfade_secs.load(Ordering::Relaxed) as f64 };
     // (A crossfade starts that much before the end.)
     let before = line_up_before(state) + crossfade;
     let Some(want) = wanted_next(state, before) else { return };

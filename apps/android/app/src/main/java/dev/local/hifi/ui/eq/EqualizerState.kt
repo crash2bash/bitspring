@@ -60,8 +60,8 @@ class EqualizerState(
 
     val editId: String? get() = eqs?.let { editIdOf(it, deviceKey) }
     val editing: StoredPreset? get() = eqs?.presets?.find { it.id == editId }
-    /** The preset shown plays on this output. */
-    val heard: Boolean get() = eqs?.let { heardOn(it, deviceKey) } == true
+    /** The preset shown plays on this output (not in its Bit-perfect mode, which passes it by). */
+    val heard: Boolean get() = !player.bitPerfectMode && eqs?.let { heardOn(it, deviceKey) } == true
 
     var draft by mutableStateOf<EqPreset?>(null)
         private set

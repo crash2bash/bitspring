@@ -64,6 +64,7 @@ const PRIVATE_MODULES: [&str; 7] = ["library", "tags", "lyrics", "playlist", "sm
 /// Whether a `log` record from `target` goes into the ring a tester sends us: the engine's
 /// output diagnostics only (android_out, usb_audio, output, decode, dsp, player…), not the
 /// modules in [`PRIVATE_MODULES`], nothing of streaming or the app (logcat still has it all).
+/// So a module that is let in names no file the user plays in what it logs (see `dts`).
 pub fn shareable(target: &str) -> bool {
     let Some(rest) = target.strip_prefix("hifi_engine::") else { return false };
     let module = rest.split("::").next().unwrap_or_default();

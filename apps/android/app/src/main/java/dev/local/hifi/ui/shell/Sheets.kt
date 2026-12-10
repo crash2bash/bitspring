@@ -170,6 +170,10 @@ private fun DsdModeRow(player: PlayerState, device: Device) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     val native = device.nativeDsd
+    // Native goes only over our own driver ("Bit-perfect for USB DACs"): without it a Native
+    // choice stays as it was (shown, and the reason it plays as PCM said), but none is made and
+    // no listening check starts.
+    val nativeOn = native != null && player.exclusive
     val mode = player.dsdModeOf(device.key).let { if (it == "native" && native == null) "pcm" else if (it == "dop" && !offersDop(device)) "pcm" else it }
     val check = player.listening?.takeIf { it.uid == device.uid }
     Text(s.t("dev.dsdMode"), style = Type.bodyLarge, color = c.on, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
@@ -177,12 +181,13 @@ private fun DsdModeRow(player: PlayerState, device: Device) {
         listOf(
             Segment("pcm", s.t("dev.dsdPcm")),
             Segment("dop", "DoP", enabled = offersDop(device)),
-            Segment("native", s.t("dev.dsdNative"), enabled = native != null),
+            Segment("native", s.t("dev.dsdNative"), enabled = nativeOn),
         ),
         selected = if (check != null) "native" else mode,
         onSelect = { m ->
             when {
                 check != null -> {}
+                m == "native" && !nativeOn -> {}
                 m == "native" && native?.confirmed == false -> player.startListeningCheck()
                 else -> player.setDsdMode(m)
             }
@@ -194,6 +199,7 @@ private fun DsdModeRow(player: PlayerState, device: Device) {
     val help = when {
         check != null -> null
         mode == "dop" -> s.t("dev.dopHelp", "device" to label, "max" to device.maxDop)
+        native != null && !player.exclusive -> s.t("dev.nativeNeedsBitPerfect", "device" to label, "setting" to s.t("dev.androidExclusive"))
         mode == "native" && native?.confirmed == true -> s.t("dev.nativeConfirmed", "device" to label, "max" to dsdUpTo(native.rates))
         mode == "native" -> s.t("dev.nativeShouldWork", "device" to label)
         native != null -> s.t(if (native.confirmed) "dev.nativeOfferedConfirmed" else "dev.nativeOffered", "device" to label, "max" to dsdUpTo(native.rates))

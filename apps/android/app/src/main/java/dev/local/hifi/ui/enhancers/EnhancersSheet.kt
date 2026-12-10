@@ -161,12 +161,13 @@ private fun BitPerfectBanner(kept: List<String>, onOff: () -> Unit) {
 }
 
 /** With nothing on, the picked output's path can be bit-perfect as far as the app can tell: our
- *  USB driver, a network player, or Android's own bit-perfect mixer. Elsewhere (the speaker, the
+ *  USB driver, or a network player. Elsewhere (the speaker, the
  *  headphone jack, Bluetooth) Android or the firmware has the last word, so the footer only says
  *  the app sends the file's samples unchanged. */
 private fun pathCanBeExact(player: PlayerState): Boolean {
+    // (Device.bitPerfectCapable says what the transport can be, not that Android gives it.)
     val d = player.device ?: return false
-    return d.network || (d.transport == "Usb" && player.exclusive) || d.bitPerfectCapable && player.exclusive
+    return d.network || (d.transport == "Usb" && player.exclusive)
 }
 
 /** The picked output's name, as the list has it or as it was last seen. */
@@ -190,7 +191,8 @@ private fun Whose(player: PlayerState) {
             color = c.on,
             modifier = Modifier.weight(1f).padding(end = 12.dp),
         )
-        if (others.isNotEmpty()) {
+        // (Not in Bit-perfect mode: what is kept for the output stays as the banner says.)
+        if (others.isNotEmpty() && !player.bitPerfectMode) {
             var open by remember { mutableStateOf(false) }
             Box {
                 // An action, not a setting: it goes back to its prompt after a pick.

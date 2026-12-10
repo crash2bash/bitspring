@@ -961,6 +961,16 @@ class PlayerState(
     fun pickExclusive(on: Boolean) {
         if (on == exclusive) return
         exclusive = on
+        // Bit-perfect mode on a USB DAC is our driver: without it, the mode is off there too.
+        if (!on) {
+            val usb = bitPerfectOutputs.filter { it.startsWith("android:Usb:") }
+            if (usb.isNotEmpty()) {
+                val next = bitPerfectOutputs - usb.toSet()
+                bitPerfectOutputs = next
+                settings.putStringList("bitPerfectOutputs", next)
+                sendBitPerfect(next)
+            }
+        }
         // Native DSD goes only over our own driver: a listening check can't go on without it.
         // (The output switch below restarts what plays: the cancel doesn't too.)
         if (!on) cancelListeningCheck(restart = false)
@@ -1518,15 +1528,28 @@ class PlayerState(
         bitPerfectOutputs = next
         settings.putStringList("bitPerfectOutputs", next)
         val driver = on && d.transport == "Usb" && !exclusive
+        sendBitPerfect(next, then = { if (driver) pickExclusive(true) })
+    }
+
+    /** The outputs in Bit-perfect mode to the engine, in the order changed (the lock is fair: the
+     *  last is the engine's). What plays restarts there if its output came in or left; a restart
+     *  that failed says why, as a processing change does. [then] runs after, on success or not. */
+    private fun sendBitPerfect(next: List<String>, then: () -> Unit = {}) {
         scope.launch {
-            // In the order made (the lock is fair): the last choice is the engine's.
-            val signal = bitPerfectSends.withLock { runCatching { api.setBitPerfectOutputs(next) }.getOrNull() }
-            if (next == bitPerfectOutputs) {
-                val n = now
-                if (signal != null && n != null && !testing) now = n.copy(signal = signal)
+            try {
+                val signal = bitPerfectSends.withLock { api.setBitPerfectOutputs(next) }
+                if (next == bitPerfectOutputs) {
+                    val n = now
+                    if (signal != null && n != null && !testing) now = n.copy(signal = signal)
+                    error = null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = UiError("err.dsp", cause = engineError(e))
             }
             // (After the engine has the mode: the switch to our driver restarts what plays.)
-            if (driver) pickExclusive(true)
+            then()
         }
     }
 
