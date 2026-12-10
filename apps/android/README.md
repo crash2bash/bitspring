@@ -139,7 +139,7 @@ gh run download <run id> -n fdroid-build -D fdroid-build
 BT=$ANDROID_HOME/build-tools/36.0.0
 $BT/apksigner sign --alignment-preserved --v1-signing-enabled false \
   --ks <keystore> --ks-key-alias <alias> \
-  --out BitSpring-<version>-fdroid.apk fdroid-build/**/app.bitspring.player_<versionCode>.apk
+  --out BitSpring-<version>-fdroid.apk fdroid-build/app.bitspring.player_<versionCode>.apk
 $BT/apksigner verify --print-certs BitSpring-<version>-fdroid.apk
 ```
 

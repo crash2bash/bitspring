@@ -20,7 +20,9 @@ on:
     paths:
       - .github/workflows/fdroid.yml
       - apps/android/**
-      - crates/android/**
+      - apps/desktop/src-tauri/src/** # compiled into the core through crates/app-native
+      - apps/desktop/src/lib/locales/** # copied into the APK's assets
+      - crates/**
       - Cargo.lock
       - Cargo.toml
   release:
@@ -104,6 +106,15 @@ jobs:
           open(out, "w").write(text)
           EOF
           echo "VERCODE=$(sed -n 's/^versionCode=//p' apps/android/version.properties)" >> "$GITHUB_ENV"
+          # F-Droid names the release's APK after version= (Binaries: ...%v), so a tag that says
+          # another version would have us sign and check a file F-Droid never looks for.
+          tag=${RELEASE_TAG:-}
+          if [ -z "$tag" ] && [ "$GITHUB_REF_TYPE" = tag ]; then tag=$GITHUB_REF_NAME; fi
+          version=$(sed -n 's/^version=//p' apps/android/version.properties)
+          if [ -n "$tag" ] && [ "$tag" != "android-v$version" ]; then
+            echo "::error::The tag $tag is not android-v$version, the version in apps/android/version.properties"
+            exit 1
+          fi
           cat "$RUNNER_TEMP/fdroiddata/metadata/$APPID.yml"
 
       - name: fdroid build
@@ -167,13 +178,22 @@ jobs:
           print("F-Droid's build matches the reference APK, signed by the recipe's key: F-Droid can publish ours.")
           EOF
 
+      - name: Collect
+        if: always()
+        shell: bash
+        run: |
+          # One folder in the workspace: the upload takes the container's paths from there only.
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "$RUNNER_TEMP"/fdroiddata/tmp/*.apk "$GITHUB_WORKSPACE/out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/fdroiddata/metadata/$APPID.yml" "$GITHUB_WORKSPACE/out/" 2>/dev/null || true
+          source /etc/profile.d/bsenv.sh 2>/dev/null || true
+          cp -R "${home_vagrant:-/home/vagrant}/logs" "$GITHUB_WORKSPACE/out/" 2>/dev/null || true
+          ls -lR "$GITHUB_WORKSPACE/out"
+
       - name: Upload
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: fdroid-build
-          path: |
-            ${{ runner.temp }}/fdroiddata/tmp/*.apk
-            ${{ runner.temp }}/fdroiddata/logs/
-            ${{ runner.temp }}/fdroiddata/metadata/app.bitspring.player.yml
+          path: out/
           if-no-files-found: warn
