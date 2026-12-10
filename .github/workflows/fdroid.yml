@@ -13,7 +13,6 @@ name: F-Droid build
 
 on:
   push:
-    branches: [feat/fdroid-reproducible] # TEMP: remove before the PR
     tags: ['android-v*']
   pull_request:
     # The Android app and what reaches its APK from outside it: a new crate in Cargo.lock is
