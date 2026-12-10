@@ -25,7 +25,10 @@ for another part of the file; only a window of the decoded track is held in memo
 local file. DSD (DSF, DFF), APE, WavPack, TTA and DTS are copied whole into the cache
 first (`<cache>/network`, at most 4 GB, oldest first out; a file over 3 GB doesn't play), then
 play as a local file does — DSD natively or as DoP where the DAC takes it. That first copy takes
-a moment (a DSD128 track is a few hundred MB). A media server that can't send part of a file
+a moment (a DSD128 track is a few hundred MB). A copy is used again while the server gives the
+file's length and last change as they were when it was made (asked once a run); a file changed
+on the server is copied anew. With the server out of reach, the copy there is plays; a sign-in
+changed or a computer forgotten takes its copies with it. A media server that can't send part of a file
 (no Range, or no length) gets the same: the file is copied first, then played from the copy. A file
 the server won't send in parts at all (MiniDLNA answers 406 to a Range on its album art) is asked
 for again whole. An SACD image (.iso) isn't listed on a share: its

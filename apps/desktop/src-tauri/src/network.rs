@@ -114,6 +114,9 @@ pub struct Network {
     shares: Arc<Shares>,
     /// SMB servers announced on the network (mDNS), by host.
     found_smb: Mutex<Vec<(String, String)>>,
+    /// SMB servers the app found itself (Bonjour on iPhone, where this search finds nothing):
+    /// by host, as those above.
+    told_smb: Mutex<Vec<(String, String)>>,
     metas: Mutex<Metas>,
     /// Pictures the UI may ask for: those named by something browsed.
     art: Mutex<HashSet<String>>,
@@ -124,6 +127,12 @@ pub struct Network {
     /// The cover given to the last few copies played (None: the file has its own, or there
     /// was none), so a seek that reopens one doesn't read it whole or ask the server again.
     copy_covers: Mutex<VecDeque<(PathBuf, Option<Picture>)>>,
+    /// The copy of each address found this run to be of the file as the server has it now:
+    /// used again without asking the server (a seek reopens it).
+    checked: Mutex<HashMap<String, PathBuf>>,
+    /// What a media server's answer said a file is, for addresses that don't say (after a
+    /// restart, before the folder is browsed again).
+    told_kind: Mutex<HashMap<String, String>>,
 }
 
 pub fn init(app: &AppHandle) {
@@ -138,11 +147,14 @@ pub fn init(app: &AppHandle) {
         editing: Mutex::new(()),
         shares: Arc::default(),
         found_smb: Mutex::default(),
+        told_smb: Mutex::default(),
         metas: Mutex::default(),
         art: Mutex::default(),
         copying: Mutex::new(()),
         failed_copy: Mutex::new(None),
         copy_covers: Mutex::default(),
+        checked: Mutex::default(),
+        told_kind: Mutex::default(),
     };
     n.migrate();
     app.manage(n);
@@ -188,6 +200,21 @@ impl Network {
         }
     }
 
+    /// The copies in the cache of files on `host`, and what this run knew of them.
+    fn forget_copies(&self, host: &str) {
+        let host = host.to_ascii_lowercase();
+        self.checked.lock().unwrap().retain(|uri, _| uri_host(uri) != host);
+        if let Some(dir) = &self.cache {
+            let prefix = format!("{:08x}-", fnv(&host) as u32);
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                if e.file_name().to_string_lossy().starts_with(&prefix) {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+        self.copy_covers.lock().unwrap().clear();
+    }
+
     /// Passwords a `network.json` from before kept in itself, to the system's store; each one it
     /// kept is cleared here, so the file is written without it.
     fn keep_old_passwords(&self, saved: &mut Saved) {
@@ -222,15 +249,29 @@ impl Network {
             let account = self.account(host)?;
             let key = smb_secret(host);
             self.secrets.delete(&key).map_err(|e| UserError::WriteFailed { detail: e.to_string() })?;
-            self.shares.drop_client(&account);
+            self.shares.drop_host(host, None);
             let forgotten = self.change(|saved| saved.smb.retain(|s| !s.host.eq_ignore_ascii_case(host)));
             if forgotten.is_err() && !account.password.is_empty() {
                 let _ = self.secrets.set(&key, &account.password);
+            }
+            if forgotten.is_ok() {
+                self.forget_copies(host);
             }
             forgotten
         } else {
             self.change(|saved| saved.dlna.retain(|d| d.uid != server))
         }
+    }
+
+    /// The SMB servers announced on the network: found here, or by the app.
+    fn found_smb(&self) -> Vec<(String, String)> {
+        let mut out = self.found_smb.lock().unwrap().clone();
+        for (host, name) in self.told_smb.lock().unwrap().iter() {
+            if !out.iter().any(|(h, _)| h.eq_ignore_ascii_case(host)) {
+                out.push((host.clone(), name.clone()));
+            }
+        }
+        out
     }
 
     fn servers(&self) -> Vec<NetServer> {
@@ -239,7 +280,7 @@ impl Network {
         for s in &saved.smb {
             out.push(NetServer { id: smb_id(&s.host), kind: "smb", name: s.name.clone(), detail: s.host.clone(), saved: true, online: true });
         }
-        for (host, name) in self.found_smb.lock().unwrap().iter() {
+        for (host, name) in &self.found_smb() {
             if !out.iter().any(|s| s.id.eq_ignore_ascii_case(&smb_id(host))) {
                 out.push(NetServer { id: smb_id(host), kind: "smb", name: name.clone(), detail: host.clone(), saved: false, online: true });
             }
@@ -279,7 +320,7 @@ impl Network {
         if hifi_shares::is_smb_uri(uri) {
             let Ok(u) = SmbUri::parse(uri) else { return false };
             self.saved.lock().unwrap().smb.iter().any(|s| s.host.eq_ignore_ascii_case(&u.host))
-                || self.found_smb.lock().unwrap().iter().any(|(h, _)| h.eq_ignore_ascii_case(&u.host))
+                || self.found_smb().iter().any(|(h, _)| h.eq_ignore_ascii_case(&u.host))
         } else if uri.starts_with("http://") {
             let machine = |url: &str| {
                 let h = host_of(url);
@@ -381,6 +422,22 @@ pub async fn network_discover(app: AppHandle) -> Res<Vec<NetServer>> {
     .await
 }
 
+/// An SMB server the app found itself.
+#[derive(Deserialize)]
+pub struct FoundSmb {
+    host: String,
+    name: String,
+}
+
+/// The SMB servers the app found itself (Bonjour on iPhone), the latest search's: known from
+/// now on as those this core finds (listed, a playlist's tracks on them playable).
+#[tauri::command]
+pub fn network_found_smb(app: AppHandle, found: Vec<FoundSmb>) {
+    let mut seen = HashSet::new();
+    let found = found.into_iter().map(|f| (f.host.trim().to_string(), f.name)).filter(|(h, _)| !h.is_empty() && seen.insert(h.to_ascii_lowercase()));
+    *net(&app).told_smb.lock().unwrap() = found.collect();
+}
+
 /// The entries of a folder of `server` (`folder` None: its top).
 #[tauri::command]
 pub async fn network_browse(app: AppHandle, server: String, folder: Option<String>) -> Res<Vec<NetEntry>> {
@@ -413,11 +470,16 @@ pub async fn network_add_smb(app: AppHandle, host: String, user: String, passwor
         n.shares.drop_client(&acc);
         // A share named is tried itself: an account may reach it and still not be let list
         // the shares (IPC$ refused), or the share may be one the list leaves out (hidden).
-        match &share {
-            Some(s) => n.shares.check(&acc, s).map_err(|e| smb_error(&host, &e))?,
-            None => drop(n.shares.shares(&acc).map_err(|e| smb_error(&host, &e))?),
+        let checked = match &share {
+            Some(s) => n.shares.check(&acc, s),
+            None => n.shares.shares(&acc).map(drop),
+        };
+        if let Err(e) = checked {
+            // (Not kept: a wrong password's connection is of no use.)
+            n.shares.drop_client(&acc);
+            return Err(smb_error(&host, &e));
         }
-        let found_name = n.found_smb.lock().unwrap().iter().find(|(h, _)| h.eq_ignore_ascii_case(&host)).map(|(_, name)| name.clone());
+        let found_name = n.found_smb().into_iter().find(|(h, _)| h.eq_ignore_ascii_case(&host)).map(|(_, name)| name);
         let name = name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).or(found_name).unwrap_or_else(|| host.clone());
         // The password to the system's store before the server is saved (an empty one, a guest:
         // none). A system with no store keeps it for this run; a store that refuses (locked)
@@ -441,6 +503,10 @@ pub async fn network_add_smb(app: AppHandle, host: String, user: String, passwor
         }
         saved?;
         *n.failed_copy.lock().unwrap() = None;
+        // Who we were to it before (another password, another user): its connections, and the
+        // copies made with them, go.
+        n.shares.drop_host(&host, Some(&acc));
+        n.forget_copies(&host);
         Ok(n.servers().into_iter().find(|s| s.id == smb_id(&host)).expect("just saved"))
     })
     .await
@@ -647,8 +713,24 @@ fn kind_of(n: &Network, uri: &str) -> Option<String> {
     if let Some(e) = extension(uri).filter(|e| known(e)) {
         return Some(e);
     }
-    let mime = n.metas.lock().unwrap().by_url.get(uri).and_then(|i| i.mime.clone())?;
-    Some(codec_of_mime(&mime)?.to_ascii_lowercase()).map(|e| if e == "pcm" { "wav".into() } else { e })
+    let browsed = n.metas.lock().unwrap().by_url.get(uri).and_then(|i| i.mime.clone());
+    let mime = browsed.or_else(|| n.told_kind.lock().unwrap().get(uri).cloned())?;
+    kind_of_mime(&mime)
+}
+
+fn kind_of_mime(mime: &str) -> Option<String> {
+    Some(codec_of_mime(mime)?.to_ascii_lowercase()).map(|e| if e == "pcm" { "wav".into() } else { e })
+}
+
+/// Remember what the server said `uri` is (when its address doesn't say).
+fn told(n: &Network, uri: &str, mime: Option<&str>) {
+    if let Some(m) = mime.filter(|m| codec_of_mime(m).is_some()) {
+        let mut told = n.told_kind.lock().unwrap();
+        if told.len() >= META_KEEP {
+            told.clear();
+        }
+        told.insert(uri.to_string(), m.to_string());
+    }
 }
 
 /// Whether `uri` must be copied to the cache before it can play.
@@ -661,8 +743,7 @@ pub fn needs_file(uri: &str) -> bool {
 pub fn cached_copy(uri: &str) -> Option<PathBuf> {
     let app = crate::APP.get()?;
     let n = net(app);
-    let p = cache_path(&n, uri)?;
-    p.is_file().then_some(p)
+    n.checked.lock().unwrap().get(uri).filter(|p| p.is_file()).cloned().or_else(|| find_copy(&n, uri))
 }
 
 /// Copy `uri` into the cache now if it needs a file and isn't there yet (blocks meanwhile).
@@ -701,7 +782,16 @@ pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Tra
         let src = HttpSource::open(uri).map_err(|e| anyhow::Error::new(UserError::NetworkUnreachable { server: host_of(uri), detail: format!("{e:#}") }))?;
         let item = n.metas.lock().unwrap().by_url.get(uri).cloned();
         if kind.is_none() {
-            kind = src.mime().and_then(codec_of_mime).map(str::to_ascii_lowercase);
+            // An address that doesn't say what it is (a media server's, after a restart): the
+            // answer does. A kind that needs the whole file goes the way it would have.
+            told(&n, uri, src.mime());
+            kind = src.mime().and_then(kind_of_mime);
+            if kind.as_deref().is_some_and(|e| NEEDS_FILE.contains(&e)) {
+                drop(src);
+                let path = local_copy(&n, uri)?;
+                let (meta, cover) = copy_extras(&n, uri);
+                return open_copy(&n, &path, mode, start_secs, meta, cover);
+            }
         }
         let url = uri.to_string();
         let reopen: Reopen = Arc::new(move || HttpSource::open(&url).ok().map(|s| Box::new(s) as Box<dyn MediaSource>));
@@ -822,7 +912,12 @@ fn fetch_picture(n: &Network, url: &str) -> Res<Option<(String, Vec<u8>)>> {
         }
     } else {
         let unreachable = |detail: String| UserError::NetworkUnreachable { server: host_of(url), detail };
-        let src = HttpSource::open(url).map_err(|e| unreachable(format!("{e:#}")))?;
+        let src = match HttpSource::open(url) {
+            Ok(src) => src,
+            // Gone from the server: none to show, not one to ask for again.
+            Err(e) if matches!(hifi_engine::net::source::http_status(&e), Some(404 | 410)) => return Ok(None),
+            Err(e) => return Err(unreachable(format!("{e:#}"))),
+        };
         picture_of(src, url).map_err(|e| unreachable(e.to_string()))
     }
 }
@@ -831,21 +926,60 @@ fn fetch_picture(n: &Network, url: &str) -> Res<Option<(String, Vec<u8>)>> {
 // The cache of whole copies
 // ---------------------------------------------------------------------------------------------
 
-fn cache_path(n: &Network, uri: &str) -> Option<PathBuf> {
-    let dir = n.cache.as_ref()?;
-    // FNV-1a: a stable name for the address (not a secret, just short).
+/// FNV-1a: a stable short name (not a secret).
+fn fnv(s: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in uri.bytes() {
+    for b in s.bytes() {
         h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
     }
-    let ext = kind_of(n, uri).unwrap_or_else(|| "bin".into());
-    Some(dir.join(format!("{h:016x}.{ext}")))
+    h
 }
 
-/// The whole file in the cache, fetched now if it isn't there.
+/// The server of a network address, as copies are named by it.
+fn uri_host(uri: &str) -> String {
+    host_of(uri).to_ascii_lowercase()
+}
+
+/// The start of the names of `uri`'s copies: its server, then the address.
+fn copy_prefix(uri: &str) -> String {
+    format!("{:08x}-{:016x}-", fnv(&uri_host(uri)) as u32, fnv(uri))
+}
+
+/// The copy of `uri` for the file as `stamp` says it is (its length and when it changed): a
+/// file changed on the server is another copy.
+fn cache_path(n: &Network, uri: &str, stamp: &str) -> Option<PathBuf> {
+    let ext = kind_of(n, uri).unwrap_or_else(|| "bin".into());
+    Some(n.cache.as_ref()?.join(format!("{}{:016x}.{ext}", copy_prefix(uri), fnv(stamp))))
+}
+
+/// The latest copy of `uri` in the cache, of whatever version of the file.
+fn find_copy(n: &Network, uri: &str) -> Option<PathBuf> {
+    let prefix = copy_prefix(uri);
+    std::fs::read_dir(n.cache.as_ref()?)
+        .ok()?
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with(&prefix) && !name.ends_with(".part")
+        })
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .max_by_key(|(t, _)| *t)
+        .map(|(_, p)| p)
+}
+
+/// Used now: the last to be cleared away.
+fn touch(path: &Path) {
+    let _ = std::fs::File::options().append(true).open(path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+}
+
+/// The whole file in the cache, fetched now if it isn't there or has changed on the server.
 fn local_copy(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
-    let path = cache_path(n, uri).ok_or_else(|| anyhow::anyhow!("no cache folder"))?;
     let _one = n.copying.lock().unwrap();
+    // Found to be the file as it is earlier this run: no need to ask the server again.
+    if let Some(p) = n.checked.lock().unwrap().get(uri).filter(|p| p.is_file()).cloned() {
+        touch(&p);
+        return Ok(p);
+    }
     // The same file failing again right after (a start goes through here more than once):
     // its reason, not another download of it.
     if let Some((u, at, why)) = &*n.failed_copy.lock().unwrap()
@@ -854,33 +988,71 @@ fn local_copy(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
     {
         return Err(anyhow::Error::new(why.clone()));
     }
-    let copied = copy_into(n, uri, &path);
+    let copied = copy_into(n, uri);
     *n.failed_copy.lock().unwrap() = copied.as_ref().err().map(|e| (uri.to_string(), std::time::Instant::now(), UserError::of(e)));
     copied
 }
 
-fn copy_into(n: &Network, uri: &str, path: &Path) -> anyhow::Result<PathBuf> {
-    let path = path.to_path_buf();
+fn copy_into(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
+    // The file, its length if said, what it is now (its length and when it last changed); or the
+    // error, and whether the server refused us (a file no longer ours to read).
+    type Opened = (Box<dyn Read>, Option<u64>, String);
+    let opened: Result<Opened, (anyhow::Error, bool)> = if hifi_shares::is_smb_uri(uri) {
+        (|| {
+            let u = SmbUri::parse(uri).map_err(|e| (e, false))?;
+            let acc = n.account(&u.host).map_err(|e| (anyhow::Error::new(e), false))?;
+            let s = n.shares.open(&acc, &u.share, &u.path).map_err(|e| (anyhow::Error::new(smb_error(&u.host, &e)), hifi_shares::refusal(&e).is_some()))?;
+            let (len, stamp) = (s.len(), format!("{}|{}", s.len(), s.modified()));
+            Ok((Box::new(s) as Box<dyn Read>, Some(len), stamp))
+        })()
+    } else {
+        match HttpSource::open(uri) {
+            Ok(s) => {
+                told(n, uri, s.mime());
+                let stamp = format!("{:?}|{}", s.byte_len(), s.modified().unwrap_or(""));
+                let len = s.byte_len();
+                Ok((Box::new(s) as Box<dyn Read>, len, stamp))
+            }
+            Err(e) => {
+                let refused = hifi_engine::net::source::http_status(&e).is_some_and(|s| matches!(s, 401 | 403 | 404 | 410));
+                Err((anyhow::Error::new(UserError::NetworkUnreachable { server: host_of(uri), detail: format!("{e:#}") }), refused))
+            }
+        }
+    };
+    let (mut src, size, stamp) = match opened {
+        Ok(o) => o,
+        Err((e, refused)) => {
+            // The server can't be asked now (gone, its password locked away): the copy there is
+            // still the file as it was. Not one it refused us, or no longer has.
+            return match find_copy(n, uri).filter(|_| !refused) {
+                Some(p) => {
+                    log::info!("network: {e:#}; playing the copy there is");
+                    touch(&p);
+                    Ok(p)
+                }
+                None => Err(e),
+            };
+        }
+    };
+    let path = cache_path(n, uri, &stamp).ok_or_else(|| anyhow::anyhow!("no cache folder"))?;
     if path.is_file() {
-        // Used now: the last to be cleared away.
-        let _ = std::fs::File::options().append(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        touch(&path);
+        n.checked.lock().unwrap().insert(uri.to_string(), path.clone());
         return Ok(path);
     }
     let dir = path.parent().expect("in the cache folder");
     std::fs::create_dir_all(dir)?;
-    let (mut src, size): (Box<dyn Read>, Option<u64>) = if hifi_shares::is_smb_uri(uri) {
-        let u = SmbUri::parse(uri)?;
-        let s = n.shares.open(&n.account(&u.host)?, &u.share, &u.path).map_err(|e| anyhow::Error::new(smb_error(&u.host, &e)))?;
-        let len = s.len();
-        (Box::new(s), Some(len))
-    } else {
-        let s = HttpSource::open(uri).map_err(|e| anyhow::Error::new(UserError::NetworkUnreachable { server: host_of(uri), detail: format!("{e:#}") }))?;
-        let len = s.byte_len();
-        (Box::new(s), len)
-    };
     if size.is_some_and(|l| l > FILE_LIMIT) {
         anyhow::bail!("the file is too large to play from the network");
     }
+    // Copies of the file as it was before: not to be played again.
+    let prefix = copy_prefix(uri);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    n.copy_covers.lock().unwrap().retain(|(p, _)| !p.file_name().is_some_and(|f| f.to_string_lossy().starts_with(&prefix)));
     // Room for it first, then no more than that: a server can't fill the disk.
     trim_cache(dir, CACHE_LIMIT.saturating_sub(size.unwrap_or(FILE_LIMIT)), &path);
     let part = path.with_extension("part");
@@ -903,6 +1075,7 @@ fn copy_into(n: &Network, uri: &str, path: &Path) -> anyhow::Result<PathBuf> {
         return Err(e.into());
     }
     trim_cache(dir, CACHE_LIMIT, &path);
+    n.checked.lock().unwrap().insert(uri.to_string(), path.clone());
     Ok(path)
 }
 
@@ -942,11 +1115,14 @@ mod tests {
             editing: Mutex::new(()),
             shares: Arc::default(),
             found_smb: Mutex::default(),
+            told_smb: Mutex::default(),
             metas: Mutex::default(),
             art: Mutex::default(),
             copying: Mutex::new(()),
             failed_copy: Mutex::new(None),
             copy_covers: Mutex::default(),
+            checked: Mutex::default(),
+            told_kind: Mutex::default(),
         }
     }
 
@@ -1146,6 +1322,11 @@ mod tests {
         assert!(n.knows("smb://nas.local/m/a.flac"));
         assert!(n.knows("smb://10.0.0.9/m/a.flac"));
         assert!(!n.knows("smb://10.0.0.7/m/a.flac"));
+        // Found by the app (Bonjour on iPhone): known as well, and listed once.
+        n.told_smb.lock().unwrap().push(("10.0.0.7".into(), "iMac".into()));
+        assert!(n.knows("smb://10.0.0.7/m/a.flac"));
+        n.told_smb.lock().unwrap().push(("10.0.0.9".into(), "Mac again".into()));
+        assert_eq!(n.servers().iter().filter(|s| s.id == smb_id("10.0.0.9")).count(), 1);
         assert!(n.knows("http://10.0.0.2:9000/MediaItems/1.flac"));
         assert!(!n.knows("http://10.0.0.3:8200/MediaItems/1.flac"));
         assert!(!n.knows("http://evil.example/1.flac"));
@@ -1186,6 +1367,88 @@ mod tests {
         assert_eq!(left, ["a", "d"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
+    /// A server answering each connection with the next of `bodies` (a 404 once they run out),
+    /// saying the type and the time each was changed.
+    fn serve_files(bodies: Vec<(&'static str, &'static str, Vec<u8>)>) -> String {
+        use std::net::TcpListener;
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let mut bodies = bodies.into_iter();
+            for c in l.incoming() {
+                let Ok(mut c) = c else { return };
+                let mut r = std::io::BufReader::new(c.try_clone().unwrap());
+                let mut line = String::new();
+                while std::io::BufRead::read_line(&mut r, &mut line).unwrap_or(0) > 2 {
+                    line.clear();
+                }
+                match bodies.next() {
+                    Some((mime, modified, body)) => {
+                        let head = format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nLast-Modified: {modified}\r\nContent-Length: {}\r\n\r\n", body.len());
+                        let _ = c.write_all(head.as_bytes());
+                        let _ = c.write_all(&body);
+                    }
+                    None => {
+                        let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                    }
+                }
+            }
+        });
+        format!("http://127.0.0.1:{port}/MediaItems/42")
+    }
+
+    #[test]
+    fn a_file_changed_on_the_server_is_copied_again() {
+        let dir = temp_dir("copies");
+        let mut n = network(None, Saved::default(), Secrets::new(MemoryStore::default(), ""));
+        n.cache = Some(dir.clone());
+        let monday = "Mon, 07 Dec 2026 10:00:00 GMT";
+        let url = serve_files(vec![
+            ("audio/x-dsf", monday, b"first".to_vec()),
+            ("audio/x-dsf", monday, b"first".to_vec()),
+            ("audio/x-dsf", "Tue, 08 Dec 2026 10:00:00 GMT", b"retagged".to_vec()),
+        ]);
+        let first = local_copy(&n, &url).unwrap();
+        // No extension in the address: the server's answer said what it is.
+        assert_eq!(first.extension().unwrap(), "dsf");
+        assert_eq!(std::fs::read(&first).unwrap(), b"first");
+        // Checked this run: used again without asking.
+        assert_eq!(local_copy(&n, &url).unwrap(), first);
+        // Next run: asked, the same file, the same copy.
+        n.checked.lock().unwrap().clear();
+        assert_eq!(local_copy(&n, &url).unwrap(), first);
+        // Changed on the server: a new copy, and the old one gone.
+        n.checked.lock().unwrap().clear();
+        let second = local_copy(&n, &url).unwrap();
+        assert_ne!(second, first);
+        assert!(!first.exists());
+        assert_eq!(std::fs::read(&second).unwrap(), b"retagged");
+        // A server that no longer has it: not played from the copy.
+        n.checked.lock().unwrap().clear();
+        *n.failed_copy.lock().unwrap() = None;
+        assert!(local_copy(&n, &url).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_server_gone_quiet_plays_the_copy_there_is() {
+        let dir = temp_dir("offline");
+        let mut n = network(None, Saved::default(), Secrets::new(MemoryStore::default(), ""));
+        n.cache = Some(dir.clone());
+        let url = serve_files(vec![("audio/x-wavpack", "Mon, 07 Dec 2026 10:00:00 GMT", b"wv".to_vec())]);
+        let copy = local_copy(&n, &url).unwrap();
+        n.checked.lock().unwrap().clear();
+        // The same copy under a server that can't be reached at all.
+        let gone = url.replace(&host_of(&url), "127.0.0.1:9");
+        let path = n.cache.as_ref().unwrap().join(format!("{}x.wv", copy_prefix(&gone)));
+        std::fs::copy(&copy, &path).unwrap();
+        assert_eq!(local_copy(&n, &gone).unwrap(), path);
+        // Forgetting the server takes its copies.
+        n.forget_copies(&host_of(&url));
+        assert!(!copy.exists() && path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn half_a_picture_isnt_one() {
         use std::net::TcpListener;
@@ -1214,5 +1477,12 @@ mod tests {
         let url = serve("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: 5000\r\n\r\n", jpeg(5000));
         let (mime, bytes) = picture_of(HttpSource::open(&url).unwrap(), &url).unwrap().unwrap();
         assert_eq!((mime.as_str(), bytes.len()), ("image/jpeg", 5000));
+    }
+
+    #[test]
+    fn a_picture_the_server_no_longer_has_is_none() {
+        let n = network(None, Saved::default(), Secrets::new(MemoryStore::default(), ""));
+        let url = serve_files(Vec::new());
+        assert_eq!(fetch_picture(&n, &url).unwrap(), None);
     }
 }

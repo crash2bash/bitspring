@@ -155,6 +155,8 @@ public final class NetworkStore {
             async let shares = finder?() ?? []
             let list = try? await core
             found = await shares
+            // Known to the core too: a queue or playlist with tracks there is playable.
+            if finder != nil { try? await api.networkFoundSmb(found) }
             if let list { servers = merged(list) } else { servers = merged(servers.filter { !isFound($0) }) }
             searching = false
             searched = true

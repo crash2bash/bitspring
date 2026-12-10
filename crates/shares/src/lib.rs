@@ -57,7 +57,7 @@ impl std::error::Error for Refusal {}
 
 /// What an SMB error amounts to for the listener (`None`: something else went wrong).
 pub fn refusal(e: &anyhow::Error) -> Option<Refusal> {
-    if let Some(r) = e.downcast_ref::<Refusal>() {
+    if let Some(r) = e.chain().find_map(|c| c.downcast_ref::<Refusal>()) {
         return Some(*r);
     }
     e.chain().find_map(|c| c.downcast_ref::<smb::Error>()).and_then(|e| match e {
@@ -112,9 +112,19 @@ impl Shares {
     /// Forget the connection of `acc` (it failed: the next call makes a new one).
     pub fn drop_client(&self, acc: &Account) {
         if let Some(c) = self.clients.lock().unwrap().remove(acc) {
-            std::thread::spawn(move || {
-                let _ = c.close();
-            });
+            close(c);
+        }
+    }
+
+    /// Forget every connection to `host` but `keep`'s: the accounts it had before (another
+    /// password, another user) are no longer who we are to it.
+    pub fn drop_host(&self, host: &str, keep: Option<&Account>) {
+        let mut clients = self.clients.lock().unwrap();
+        let old: Vec<Account> = clients.keys().filter(|a| a.host.eq_ignore_ascii_case(host) && Some(*a) != keep).cloned().collect();
+        for a in old {
+            if let Some(c) = clients.remove(&a) {
+                close(c);
+            }
         }
     }
 
@@ -196,6 +206,7 @@ impl Shares {
     pub fn open(self: &Arc<Self>, acc: &Account, share: &str, path: &str) -> Result<SmbSource> {
         let file = self.with(acc, |c| open_file(c, acc, share, path))?;
         let len = file.end_of_file();
+        let modified = format!("{:?}", file.0.modified());
         Ok(SmbSource {
             shares: self.clone(),
             acc: acc.clone(),
@@ -203,6 +214,7 @@ impl Shares {
             path: path.to_string(),
             file: Some(file),
             len,
+            modified,
             pos: 0,
             buf: Vec::new(),
             buf_at: 0,
@@ -219,6 +231,13 @@ impl Shares {
         src.read_to_end(&mut out)?;
         Ok(out)
     }
+}
+
+/// Close a connection off the caller's thread (a server gone quiet takes its time to say so).
+fn close(c: Arc<Client>) {
+    std::thread::spawn(move || {
+        let _ = c.close();
+    });
 }
 
 fn user_of(acc: &Account) -> &str {
@@ -277,6 +296,8 @@ pub struct SmbSource {
     path: String,
     file: Option<OpenFile>,
     len: u64,
+    /// When the file last changed, as the server said on opening it.
+    modified: String,
     pos: u64,
     buf: Vec<u8>,
     buf_at: u64,
@@ -289,6 +310,11 @@ impl SmbSource {
 
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+
+    /// When the file last changed (as the server keeps it): with its length, which file it is.
+    pub fn modified(&self) -> &str {
+        &self.modified
     }
 
     /// Fill the buffer from `at` on, reopening the file once if the connection broke.

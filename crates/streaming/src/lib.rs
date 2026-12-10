@@ -298,11 +298,27 @@ impl Streaming {
         }
     }
 
-    /// TIDAL's refresh token to the system's store, after a sign-in or a refresh (none given:
-    /// none kept, so an earlier one isn't taken for it).
-    fn keep_tidal(&self, account: &tidal::Account) {
-        let name = token_name(Service::Tidal, &self.saved.lock().unwrap().tidal_key);
+    /// A refresh of the TIDAL sign-in under `key`: its refresh token to the system's store (none
+    /// given: none kept, so an earlier one isn't taken for it) and the account kept, only if
+    /// that sign-in is still the one there is. Signed out (or in again) while the refresh was
+    /// on its way: nothing of it stays.
+    fn refreshed_tidal(&self, key: &str, account: &tidal::Account) {
+        let current = |s: &Saved| s.tidal_key == key && s.tidal.is_some();
+        if key.is_empty() || !current(&self.saved.lock().unwrap()) {
+            return;
+        }
+        let name = token_name(Service::Tidal, key);
         let _ = self.secrets.set(&name, &account.refresh_token);
+        {
+            let mut s = self.saved.lock().unwrap();
+            if !current(&s) {
+                drop(s);
+                let _ = self.secrets.delete(&name);
+                return;
+            }
+            s.tidal = Some(account.clone());
+        }
+        self.save();
     }
 
     /// Writes the file. No token is in it, but for those of an older file the store hasn't taken
@@ -487,31 +503,30 @@ impl Streaming {
     }
 
     /// A TIDAL client with a fresh token (refreshed and saved when it ran out).
-    fn tidal(&self) -> Result<tidal::Client> {
+    fn tidal(&self) -> Result<(tidal::Client, String)> {
         self.read_tokens();
         // (An access token alone, from a sign-in that gave no refresh token, serves while it lasts.)
-        let account = self.saved.lock().unwrap().tidal.clone().filter(|a| !a.refresh_token.is_empty() || !a.access_token.is_empty());
+        let (account, key) = {
+            let s = self.saved.lock().unwrap();
+            (s.tidal.clone().filter(|a| !a.refresh_token.is_empty() || !a.access_token.is_empty()), s.tidal_key.clone())
+        };
         let account = account.ok_or_else(|| anyhow!(UserError::SignInNeeded { service: "TIDAL".into() }))?;
         let (client, refreshed) = tidal::Client::new(account)?;
         if refreshed {
-            self.keep_tidal(&client.account);
-            self.saved.lock().unwrap().tidal = Some(client.account.clone());
-            self.save();
+            self.refreshed_tidal(&key, &client.account);
         }
-        Ok(client)
+        Ok((client, key))
     }
 
     /// Run a TIDAL call; a 401 means the token died early — refresh once and retry.
     fn with_tidal<R>(&self, f: impl Fn(&tidal::Client) -> Result<R>) -> Result<R> {
-        let c = self.tidal()?;
+        let (c, key) = self.tidal()?;
         match f(&c) {
             Err(e) if http::status_of(&e) == Some(401) => {
                 let mut account = c.account.clone();
                 account.expires_at = 0;
                 let (c, _) = tidal::Client::new(account)?;
-                self.keep_tidal(&c.account);
-                self.saved.lock().unwrap().tidal = Some(c.account.clone());
-                self.save();
+                self.refreshed_tidal(&key, &c.account);
                 f(&c)
             }
             r => r,
@@ -733,6 +748,37 @@ mod tests {
         let tidal = saved.tidal.as_ref().unwrap();
         assert_eq!((tidal.refresh_token.as_str(), tidal.access_token.as_str(), tidal.expires_at), ("tidal-refresh", "", 0), "refreshed before use");
         drop(saved);
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    #[test]
+    fn a_refresh_that_lands_after_signing_out_keeps_nothing() {
+        let file = temp_file("refresh-race");
+        std::fs::write(&file, OLD_FILE).unwrap();
+        let store = MemoryStore::default();
+        let s = Streaming::load(file.clone(), Arc::new(Secrets::new(store.clone(), "")));
+        let (_, tk) = keys(&s);
+        let mut refreshed = s.saved.lock().unwrap().tidal.clone().unwrap();
+        refreshed.refresh_token = "after-refresh".into();
+        // Still the sign-in there is: kept.
+        s.refreshed_tidal(&tk, &refreshed);
+        assert_eq!(store.get(SERVICE, &token_name(Service::Tidal, &tk)).unwrap().as_deref(), Some("after-refresh"));
+        // Signed out while it was on its way: not signed in again, nothing in the store.
+        s.logout(Service::Tidal).unwrap();
+        s.refreshed_tidal(&tk, &refreshed);
+        assert!(!s.signed_in(Service::Tidal));
+        assert_eq!(store.get(SERVICE, &token_name(Service::Tidal, &tk)).unwrap(), None);
+        // Signed in as someone else meanwhile: theirs stays as it is.
+        {
+            let mut saved = s.saved.lock().unwrap();
+            let mut other = refreshed.clone();
+            other.refresh_token = "theirs".into();
+            (saved.tidal, saved.tidal_key) = (Some(other), "other".into());
+        }
+        s.refreshed_tidal(&tk, &refreshed);
+        assert_eq!(s.saved.lock().unwrap().tidal.as_ref().unwrap().refresh_token, "theirs");
+        assert_eq!(store.get(SERVICE, &token_name(Service::Tidal, "other")).unwrap(), None);
+        assert_eq!(store.get(SERVICE, &token_name(Service::Tidal, &tk)).unwrap(), None);
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 

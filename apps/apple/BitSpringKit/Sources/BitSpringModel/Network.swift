@@ -176,10 +176,23 @@ extension PlayerApi {
     public func networkAddSmb(host: String, user: String, password: String, name: String?, share: String?) async throws -> NetServer {
         try await backend.call("network_add_smb", AddSmb(host: host, user: user, password: password, name: name, share: share))
     }
+    /// The computers the app found itself (Bonjour), for the core to know them as its own finds:
+    /// a playlist's tracks on them play.
+    public func networkFoundSmb(_ found: [FoundShare]) async throws {
+        try await backend.call("network_found_smb", FoundSmb(found: found.map { .init(host: $0.host, name: $0.name) }))
+    }
     /// A saved server forgotten (its password with it).
     public func networkForget(_ server: String) async throws { try await backend.call("network_forget", ["server": server]) }
     /// A picture an entry named, as a `data:` URL (nil: there is none).
     public func networkArt(_ url: String) async throws -> String? { try await backend.call("network_art", ["url": url]) }
+
+    private struct FoundSmb: Encodable {
+        struct Server: Encodable {
+            let host: String
+            let name: String
+        }
+        let found: [Server]
+    }
 
     private struct AddSmb: Encodable {
         let host: String

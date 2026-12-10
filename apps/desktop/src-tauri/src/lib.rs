@@ -805,6 +805,16 @@ fn start_or_pcm(
 /// (those need PCM). Native the same, through our own USB driver; the engine reads a DSD
 /// track the same way for both (`DsdMode::Dop`), and `PlayOptions::native_dsd` sends it
 /// natively. Returns the mode and, for a PCM fallback, the reason.
+/// Whether `path` is DSD. A network track by its copy in the cache, as [`dsd_mode`] decides:
+/// its address may not say (a media server's has no extension, a WavPack file is DSD only
+/// inside).
+fn is_dsd_track(path: &std::path::Path) -> bool {
+    match path.to_str().filter(|p| network::is_uri(p)) {
+        Some(uri) => network::cached_copy(uri).is_some_and(|copy| dsd::is_dsd_path(&copy)),
+        None => dsd::is_dsd_path(path),
+    }
+}
+
 fn dsd_mode(path: &std::path::Path, device: &Output, exclusive: bool, wire: DsdWire, dsp: &DspSettings) -> (DsdMode, Option<DsdNote>) {
     // A DSD file on the network plays from its copy in the cache (see network::prepare),
     // fetched now if it isn't there yet: a queue moving on to it gets here before opening it,
@@ -2138,7 +2148,7 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
     let dsd_out_wanted = settings.dsd_out.is_some();
     // A DSD file may have to switch between DoP and PCM (the EQ and friends need PCM).
     let mut mode = DsdMode::Pcm;
-    if dsd::is_dsd_path(&cur.path) {
+    if is_dsd_track(&cur.path) {
         let (m, note) = dsd_mode(&cur.path, &device, cur.exclusive, cur.wire, &settings);
         mode = m;
         if (mode == DsdMode::Dop) != cur.track.is_dop() {
@@ -2566,6 +2576,7 @@ macro_rules! with_commands {
             network::network_browse,
             network::network_add_smb,
             network::network_forget,
+            network::network_found_smb,
             network::network_art,
             $($extra)*
         ]

@@ -879,6 +879,13 @@ fn csv_field(s: &str) -> String {
     if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() }
 }
 
+/// An address with a scheme of its own (`smb://…`, `http://…`): already a URL, not a path.
+fn has_scheme(location: &str) -> bool {
+    location.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.len() > 1 && scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    })
+}
+
 fn file_url(path: &str) -> String {
     let p = path.replace('\\', "/");
     let mut out = String::from(if p.starts_with('/') { "file://" } else { "file:///" });
@@ -947,6 +954,8 @@ pub fn export(name: &str, entries: &[Entry], format: Format, dest: Option<&Path>
                 if let Some(loc) = &e.location {
                     let l = match streaming_link(loc) {
                         Some(link) => link,
+                        // A track on the network: its address as it is.
+                        None if has_scheme(loc) => loc.clone(),
                         None => file_url(loc),
                     };
                     s.push_str(&format!("      <location>{}</location>\n", xml_escape(&l)));
@@ -1050,6 +1059,19 @@ mod tests {
         assert_eq!(p.name.as_deref(), Some("Мой"));
         assert_eq!(p.entries.len(), 2);
         assert_eq!(p.entries[0].title.as_deref(), Some("B"));
+    }
+
+    #[test]
+    fn a_network_track_keeps_its_address_in_xspf() {
+        let entries = vec![
+            Entry { location: Some("smb://nas/music/A%20B/01 & x.flac".into()), ..Default::default() },
+            Entry { location: Some("http://192.168.1.5:8200/MediaItems/42.dsf".into()), ..Default::default() },
+            Entry { location: Some("C:\\Music\\x.flac".into()), ..Default::default() },
+        ];
+        let text = export("n", &entries, Format::Xspf, None);
+        assert!(text.contains("<location>smb://nas/music/A%20B/01 &amp; x.flac</location>"), "{text}");
+        assert!(text.contains("<location>http://192.168.1.5:8200/MediaItems/42.dsf</location>"), "{text}");
+        assert!(text.contains("<location>file:///C:/Music/x.flac</location>"), "a drive letter is a path: {text}");
     }
 
     #[test]

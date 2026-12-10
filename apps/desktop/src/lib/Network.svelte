@@ -455,19 +455,21 @@
           </label>
         </div>
         <p class="fine">{t("net.guestHint")}</p>
-        {#if !form.asked}
-          <div class="pair">
-            <label>
-              <span>{t("net.share")}</span>
-              <input type="text" bind:value={form.share} placeholder={t("net.optional")} title={t("net.shareHint")} autocapitalize="off" autocorrect="off" spellcheck="false" />
-              <small>{t("net.shareHint")}</small>
-            </label>
+        <!-- (The share asked for a server that asked too: one that won't list its shares lets
+             one be opened by name.) -->
+        <div class="pair">
+          <label>
+            <span>{t("net.share")}</span>
+            <input type="text" bind:value={form.share} placeholder={t("net.optional")} title={t("net.shareHint")} autocapitalize="off" autocorrect="off" spellcheck="false" />
+            <small>{t("net.shareHint")}</small>
+          </label>
+          {#if !form.asked}
             <label>
               <span>{t("net.name")}</span>
               <input type="text" bind:value={form.name} placeholder={t("net.optional")} />
             </label>
-          </div>
-        {/if}
+          {/if}
+        </div>
         {#if form.error}<p class="err" role="alert">{form.error}</p>{/if}
         <div class="actions">
           <button class="primary" type="submit" disabled={form.busy || !form.host.trim()}>{form.busy ? t("net.checking") : t("net.connect")}</button>

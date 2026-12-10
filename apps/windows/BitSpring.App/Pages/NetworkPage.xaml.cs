@@ -3,6 +3,7 @@ using BitSpring.Model;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.System;
 
@@ -28,6 +29,7 @@ public sealed partial class NetworkPage : Page
             Store.PropertyChanged += OnStoreChanged;
             Network.SetVisible(true);
             SyncSort();
+            ShowRows();
             if (session.Rust is null && session.Options.Open is "network" or "network:signin")
             {
                 _ = LookAsync(session.Options.Open);
@@ -103,11 +105,38 @@ public sealed partial class NetworkPage : Page
         {
             SyncSort();
         }
+        else if (e.PropertyName is nameof(NetworkStore.FolderRows) or nameof(NetworkStore.TrackRows))
+        {
+            ShowRows();
+        }
         else if (e.PropertyName == nameof(NetworkStore.Crumbs))
         {
             // (Another level: from its top.)
-            FolderPane.ChangeView(null, 0, null, true);
+            ScrollerOf(FolderPane)?.ChangeView(null, 0, null, true);
         }
+    }
+
+    /// <summary>The folder's folders, then its tracks: the rows of the one list.</summary>
+    private void ShowRows()
+    {
+        List<object> rows = [.. Network.FolderRows, .. Network.TrackRows];
+        FolderPane.ItemsSource = rows;
+    }
+
+    private static ScrollViewer? ScrollerOf(DependencyObject root)
+    {
+        if (root is ScrollViewer found)
+        {
+            return found;
+        }
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            if (ScrollerOf(VisualTreeHelper.GetChild(root, i)) is { } inside)
+            {
+                return inside;
+            }
+        }
+        return null;
     }
 
     // MARK: The bar
@@ -185,6 +214,11 @@ public sealed partial class NetworkPage : Page
         {
             _ = Network.OpenFolderAsync(folder.Entry);
         }
+        else if (e.ClickedItem is NetTrackItem track)
+        {
+            // (A click picks the track; a double click or Enter plays.)
+            FolderPane.SelectedItem = track;
+        }
     }
 
     private void OnPlay(object sender, RoutedEventArgs e) => _ = Network.PlayAsync(Network.Tracks);
@@ -213,22 +247,35 @@ public sealed partial class NetworkPage : Page
     }
 
     /// <summary>A track plays with the folder's others after it.</summary>
-    private void PlayRow()
+    private void PlayRow(NetTrackItem? row)
     {
-        if (TrackList.SelectedItem is NetTrackItem row)
+        if (row is not null)
         {
             _ = Network.PlayAsync(Network.Tracks, row.Index);
         }
     }
 
-    private void OnTrackPlay(object sender, DoubleTappedRoutedEventArgs e) => PlayRow();
+    /// <summary>The track double-clicked (a folder's row opens on the first click).</summary>
+    private void OnTrackPlay(object sender, DoubleTappedRoutedEventArgs e) => PlayRow((e.OriginalSource as FrameworkElement)?.DataContext as NetTrackItem);
 
     private void OnTrackKey(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.Enter)
+        if (e.Key == VirtualKey.Enter && FolderPane.SelectedItem is NetTrackItem row)
         {
-            PlayRow();
+            PlayRow(row);
             e.Handled = true;
         }
     }
+}
+
+/// <summary>A folder open on the network holds folders, then tracks: each with its own row.</summary>
+public sealed partial class NetEntryTemplates : DataTemplateSelector
+{
+    public DataTemplate? Folder { get; set; }
+
+    public DataTemplate? Track { get; set; }
+
+    protected override DataTemplate? SelectTemplateCore(object item) => item is NetFolderItem ? Folder : Track;
+
+    protected override DataTemplate? SelectTemplateCore(object item, DependencyObject container) => SelectTemplateCore(item);
 }

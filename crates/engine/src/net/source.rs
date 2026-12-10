@@ -64,6 +64,23 @@ impl Body {
     }
 }
 
+/// A server's answer that is neither the file nor a way to it (404, 500…).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HttpStatus(pub u16);
+
+impl std::fmt::Display for HttpStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the server answered HTTP {}", self.0)
+    }
+}
+
+impl std::error::Error for HttpStatus {}
+
+/// The HTTP status behind an error of [`HttpSource::open`], if it was the server's answer.
+pub fn http_status(e: &anyhow::Error) -> Option<u16> {
+    e.chain().find_map(|c| c.downcast_ref::<HttpStatus>()).map(|s| s.0)
+}
+
 /// A file on a server, as the decoder reads it.
 pub struct HttpSource {
     url: String,
@@ -72,12 +89,13 @@ pub struct HttpSource {
     len: Option<u64>,
     ranges: bool,
     mime: Option<String>,
+    modified: Option<String>,
 }
 
 impl HttpSource {
     /// Connect and read the answer's headers (the body follows as the decoder reads).
     pub fn open(url: &str) -> Result<Self> {
-        let mut s = Self { url: url.to_string(), body: None, pos: 0, len: None, ranges: false, mime: None };
+        let mut s = Self { url: url.to_string(), body: None, pos: 0, len: None, ranges: false, mime: None, modified: None };
         s.connect(0).with_context(|| format!("can't open {url}"))?;
         Ok(s)
     }
@@ -85,6 +103,11 @@ impl HttpSource {
     /// The type the server says the file is.
     pub fn mime(&self) -> Option<&str> {
         self.mime.as_deref()
+    }
+
+    /// When the server says the file last changed (its Last-Modified, as it wrote it).
+    pub fn modified(&self) -> Option<&str> {
+        self.modified.as_deref()
     }
 
     /// (Re)connect, reading from `from` on.
@@ -154,10 +177,13 @@ impl HttpSource {
                     self.len = length.or(self.len);
                     self.pos = 0;
                 }
-                s => bail!("the server answered HTTP {s}"),
+                s => return Err(HttpStatus(s).into()),
             }
             if self.mime.is_none() {
                 self.mime = headers.get("content-type").map(|m| m.split(';').next().unwrap_or("").trim().to_ascii_lowercase());
+            }
+            if self.modified.is_none() {
+                self.modified = headers.get("last-modified").map(|m| m.trim().to_string());
             }
             let chunked = headers.get("transfer-encoding").is_some_and(|t| t.eq_ignore_ascii_case("chunked"));
             self.body = Some(Body { r, chunked: chunked.then_some(None), done: false });

@@ -216,6 +216,8 @@ struct FakeNetwork: Sendable {
         case "network_forget":
             forget(string("server") ?? "")
             return Data("null".utf8)
+        case "network_found_smb":
+            return Data("null".utf8)
         case "network_art":
             return try json.encode(art(string("url") ?? ""))
         default:

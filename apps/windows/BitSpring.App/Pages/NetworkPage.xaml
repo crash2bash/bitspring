@@ -5,8 +5,8 @@
   folders, each a step back), Search again and Add a computer by the list. Under it the servers
   (a sign, the name, what it is and where, "Offline"), or the folder open: its picture, title and
   facts with Play, Shuffle, Add to queue when it has tracks (and, in a media server's folder of
-  several, the order of its tracks), then its folders, then its tracks (double-click or Enter
-  plays from there). Backspace goes a level up.
+  several, the order of its tracks), then its folders, then its tracks, in one list (a click on
+  a track picks it; double-click or Enter plays from there). Backspace goes a level up.
 
   Neutral controls (Theme/Neutral.xaml), as Streaming. What changes with the model is bound; the
   sign-in form is made in the code (NetworkSignInDialog.cs).
@@ -18,6 +18,7 @@
     xmlns:controls="using:BitSpring.App.Controls"
     xmlns:local="using:BitSpring.App"
     xmlns:model="using:BitSpring.Model"
+    xmlns:pages="using:BitSpring.App.Pages"
     Background="Transparent"
     FontFamily="{StaticResource BarlowRegular}"
     NavigationCacheMode="Disabled">
@@ -215,6 +216,10 @@
                         TextAlignment="Right" />
                 </Grid>
             </DataTemplate>
+            <pages:NetEntryTemplates
+                x:Key="NetEntryTemplates"
+                Folder="{StaticResource FolderTemplate}"
+                Track="{StaticResource NetTrackTemplate}" />
         </ResourceDictionary>
     </Page.Resources>
 
@@ -332,130 +337,121 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- ===== A folder open ===== -->
-        <ScrollViewer
+        <!--
+          ===== A folder open: its head, then its folders and its tracks in one list that scrolls
+          itself, so only the rows in sight are made (a media server's folder of thousands of
+          albums asks for the pictures of those shown, not of all) =====
+        -->
+        <ListView
             x:Name="FolderPane"
             Grid.Row="2"
+            Padding="0,0,0,16"
+            AutomationProperties.Name="{x:Bind Network.Heading, Mode=OneWay}"
+            DoubleTapped="OnTrackPlay"
+            IsItemClickEnabled="True"
+            ItemClick="OnFolderClick"
+            ItemContainerStyle="{StaticResource RowStyle}"
+            ItemTemplateSelector="{StaticResource NetEntryTemplates}"
+            KeyDown="OnTrackKey"
+            SelectionMode="Single"
             Visibility="{x:Bind local:MoreUi.WhenFolder(Network.IsOpen), Mode=OneWay}">
-            <StackPanel Padding="0,12,0,16" Spacing="8">
-                <Grid ColumnSpacing="24">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid
-                        Width="150"
-                        Height="150"
-                        Background="{StaticResource CardFillBrush}"
-                        CornerRadius="8"
-                        Visibility="{x:Bind Network.HasOpenArt, Mode=OneWay}">
-                        <FontIcon
-                            FontSize="32"
-                            Foreground="{StaticResource MistDimBrush}"
-                            Glyph="&#xE8B7;"
-                            Style="{StaticResource GlyphIcon}" />
-                        <controls:CoverView NetArt="{x:Bind Network.OpenArt, Mode=OneWay}" />
-                        <Border
-                            BorderBrush="{StaticResource CoverEdgeBrush}"
-                            BorderThickness="1"
+            <ListView.Header>
+                <StackPanel Padding="0,12,0,8" Spacing="8">
+                    <Grid ColumnSpacing="24">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid
+                            Width="150"
+                            Height="150"
+                            Background="{StaticResource CardFillBrush}"
                             CornerRadius="8"
-                            IsHitTestVisible="False" />
-                    </Grid>
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock
-                            AutomationProperties.HeadingLevel="Level1"
-                            Style="{StaticResource TrackTitleText}"
-                            Text="{x:Bind Network.Heading, Mode=OneWay}"
-                            TextTrimming="CharacterEllipsis" />
-                        <TextBlock
-                            Margin="0,2,0,0"
-                            FontSize="14.5"
-                            Style="{StaticResource MistText}"
-                            Text="{x:Bind Network.HeadingFacts, Mode=OneWay}" />
-                        <StackPanel
-                            Margin="0,14,0,0"
-                            Orientation="Horizontal"
-                            Spacing="8"
-                            Visibility="{x:Bind Network.HasTracks, Mode=OneWay}">
-                            <Button Click="OnPlay" Style="{StaticResource LightKeyStyle}">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon
-                                        FontSize="13"
-                                        Glyph="&#xF5B0;"
-                                        Style="{StaticResource GlyphIcon}" />
-                                    <TextBlock Text="{x:Bind local:Ui.T(Store.Strings, 'common.play'), Mode=OneWay}" />
-                                </StackPanel>
-                            </Button>
-                            <Button Click="OnShuffle" Style="{StaticResource HeadKeyStyle}">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon
-                                        FontSize="14"
-                                        Glyph="&#xE8B1;"
-                                        Style="{StaticResource GlyphIcon}" />
-                                    <TextBlock Text="{x:Bind local:Ui.T(Store.Strings, 'common.shuffle'), Mode=OneWay}" />
-                                </StackPanel>
-                            </Button>
-                            <Button
-                                Click="OnEnqueue"
-                                Content="{x:Bind local:Ui.T(Store.Strings, 'lib.enqueue'), Mode=OneWay}"
-                                Style="{StaticResource HeadKeyStyle}" />
-                            <!--
-                              A media server's folder of more than one track: the order of its tracks
-                              (the server's own first; no "by quality": its tracks carry no bits or
-                              rate). The entries are FolderSorts.Network's, in its order.
-                            -->
-                            <ComboBox
-                                x:Name="SortBox"
-                                MinWidth="150"
-                                Height="36"
-                                VerticalAlignment="Center"
-                                AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSortLabel'), Mode=OneWay}"
-                                SelectionChanged="OnSortChanged"
-                                ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSortLabel'), Mode=OneWay}"
-                                Visibility="{x:Bind Network.CanSort, Mode=OneWay}">
-                                <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.server'), Mode=OneWay}" />
-                                <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.number'), Mode=OneWay}" />
-                                <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.title'), Mode=OneWay}" />
-                                <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.artist'), Mode=OneWay}" />
-                                <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.album'), Mode=OneWay}" />
-                                <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.year'), Mode=OneWay}" />
-                                <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.duration'), Mode=OneWay}" />
-                            </ComboBox>
+                            Visibility="{x:Bind Network.HasOpenArt, Mode=OneWay}">
+                            <FontIcon
+                                FontSize="32"
+                                Foreground="{StaticResource MistDimBrush}"
+                                Glyph="&#xE8B7;"
+                                Style="{StaticResource GlyphIcon}" />
+                            <controls:CoverView NetArt="{x:Bind Network.OpenArt, Mode=OneWay}" />
+                            <Border
+                                BorderBrush="{StaticResource CoverEdgeBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                IsHitTestVisible="False" />
+                        </Grid>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock
+                                AutomationProperties.HeadingLevel="Level1"
+                                Style="{StaticResource TrackTitleText}"
+                                Text="{x:Bind Network.Heading, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock
+                                Margin="0,2,0,0"
+                                FontSize="14.5"
+                                Style="{StaticResource MistText}"
+                                Text="{x:Bind Network.HeadingFacts, Mode=OneWay}" />
+                            <StackPanel
+                                Margin="0,14,0,0"
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                Visibility="{x:Bind Network.HasTracks, Mode=OneWay}">
+                                <Button Click="OnPlay" Style="{StaticResource LightKeyStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon
+                                            FontSize="13"
+                                            Glyph="&#xF5B0;"
+                                            Style="{StaticResource GlyphIcon}" />
+                                        <TextBlock Text="{x:Bind local:Ui.T(Store.Strings, 'common.play'), Mode=OneWay}" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Click="OnShuffle" Style="{StaticResource HeadKeyStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon
+                                            FontSize="14"
+                                            Glyph="&#xE8B1;"
+                                            Style="{StaticResource GlyphIcon}" />
+                                        <TextBlock Text="{x:Bind local:Ui.T(Store.Strings, 'common.shuffle'), Mode=OneWay}" />
+                                    </StackPanel>
+                                </Button>
+                                <Button
+                                    Click="OnEnqueue"
+                                    Content="{x:Bind local:Ui.T(Store.Strings, 'lib.enqueue'), Mode=OneWay}"
+                                    Style="{StaticResource HeadKeyStyle}" />
+                                <!--
+                                  A media server's folder of more than one track: the order of its tracks
+                                  (the server's own first; no "by quality": its tracks carry no bits or
+                                  rate). The entries are FolderSorts.Network's, in its order.
+                                -->
+                                <ComboBox
+                                    x:Name="SortBox"
+                                    MinWidth="150"
+                                    Height="36"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSortLabel'), Mode=OneWay}"
+                                    SelectionChanged="OnSortChanged"
+                                    ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSortLabel'), Mode=OneWay}"
+                                    Visibility="{x:Bind Network.CanSort, Mode=OneWay}">
+                                    <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.server'), Mode=OneWay}" />
+                                    <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.number'), Mode=OneWay}" />
+                                    <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.title'), Mode=OneWay}" />
+                                    <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.artist'), Mode=OneWay}" />
+                                    <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.album'), Mode=OneWay}" />
+                                    <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.year'), Mode=OneWay}" />
+                                    <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.duration'), Mode=OneWay}" />
+                                </ComboBox>
+                            </StackPanel>
                         </StackPanel>
-                    </StackPanel>
-                </Grid>
-                <TextBlock
-                    Margin="0,10,0,0"
-                    FontSize="14.5"
-                    Style="{StaticResource MistText}"
-                    Text="{x:Bind Network.Nothing, Mode=OneWay}"
-                    TextWrapping="WrapWholeWords"
-                    Visibility="{x:Bind Network.Nothing, Mode=OneWay, Converter={StaticResource TextShown}}" />
-                <ListView
-                    x:Name="FolderList"
-                    Margin="0,8,0,0"
-                    AutomationProperties.Name="{x:Bind Network.Heading, Mode=OneWay}"
-                    IsItemClickEnabled="True"
-                    ItemClick="OnFolderClick"
-                    ItemContainerStyle="{StaticResource RowStyle}"
-                    ItemTemplate="{StaticResource FolderTemplate}"
-                    ItemsSource="{x:Bind Network.FolderRows, Mode=OneWay}"
-                    ScrollViewer.VerticalScrollMode="Disabled"
-                    SelectionMode="None"
-                    Visibility="{x:Bind local:MoreUi.WhenAnyFolder(Network.FolderRows), Mode=OneWay}" />
-                <ListView
-                    x:Name="TrackList"
-                    Margin="0,8,0,0"
-                    AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'lib.tracks'), Mode=OneWay}"
-                    DoubleTapped="OnTrackPlay"
-                    ItemContainerStyle="{StaticResource RowStyle}"
-                    ItemTemplate="{StaticResource NetTrackTemplate}"
-                    ItemsSource="{x:Bind Network.TrackRows, Mode=OneWay}"
-                    KeyDown="OnTrackKey"
-                    ScrollViewer.VerticalScrollMode="Disabled"
-                    SelectionMode="Single"
-                    Visibility="{x:Bind local:MoreUi.WhenAnyNetTrack(Network.TrackRows), Mode=OneWay}" />
-            </StackPanel>
-        </ScrollViewer>
+                    </Grid>
+                    <TextBlock
+                        Margin="0,10,0,0"
+                        FontSize="14.5"
+                        Style="{StaticResource MistText}"
+                        Text="{x:Bind Network.Nothing, Mode=OneWay}"
+                        TextWrapping="WrapWholeWords"
+                        Visibility="{x:Bind Network.Nothing, Mode=OneWay, Converter={StaticResource TextShown}}" />
+                </StackPanel>
+            </ListView.Header>
+        </ListView>
     </Grid>
 </Page>

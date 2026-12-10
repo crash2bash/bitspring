@@ -63,6 +63,9 @@ pub struct Remote {
     running: Mutex<Option<Running>>,
     file: Option<PathBuf>,
     secrets: Arc<Secrets>,
+    /// The token read from a file written before, until the system's store takes it: written
+    /// back into the file meanwhile, or the address would be nowhere after a restart.
+    unmoved: Mutex<Option<String>>,
 }
 
 #[derive(Serialize)]
@@ -81,15 +84,15 @@ impl Remote {
     pub fn load(app: &AppHandle) -> Self {
         let file = app.path().app_data_dir().ok().map(|d| d.join("remote.json"));
         let mut config: Config = file.as_deref().and_then(hifi_engine::store::load_json).unwrap_or_default();
-        let old = !config.token.is_empty();
+        let old = Some(config.token.clone()).filter(|t| !t.is_empty());
         if config.key.is_empty() {
             config.key = new_key();
         }
-        let r = Self { config: Mutex::new(config), running: Mutex::new(None), file, secrets: crate::secrets::shared() };
+        let migrate = old.is_some();
+        let r = Self { config: Mutex::new(config), running: Mutex::new(None), file, secrets: crate::secrets::shared(), unmoved: Mutex::new(old) };
         // A token in a file written before: to the system's store, and the file written again
-        // without it (if the store won't keep it, the file stays as it was).
-        let c = r.config.lock().unwrap().clone();
-        if old && r.secrets.keep(&c.secret(), &c.token) {
+        // without it (with it still, while the store won't take it).
+        if migrate {
             let _ = r.save();
         }
         if r.config.lock().unwrap().enabled {
@@ -103,10 +106,13 @@ impl Remote {
     fn save(&self) -> Result<(), String> {
         let c = self.config.lock().unwrap().clone();
         let kept = c.token.is_empty() || self.secrets.keep(&c.secret(), &c.token);
+        let mut unmoved = self.unmoved.lock().unwrap();
+        let (value, in_file) = written(&c, &mut unmoved, kept);
+        drop(unmoved);
         if let Some(f) = &self.file {
-            hifi_engine::store::save_json(f, &c).map_err(|e| format!("The settings weren't written ({e}): the address before may work again after a restart."))?;
+            hifi_engine::store::save_json(f, &value).map_err(|e| format!("The settings weren't written ({e}): the address before may work again after a restart."))?;
         }
-        if kept { Ok(()) } else { Err("The address lasts until BitSpring quits: the system's keychain didn't keep it.".into()) }
+        if kept || in_file { Ok(()) } else { Err("The address lasts until BitSpring quits: the system's keychain didn't keep it.".into()) }
     }
 
     fn start(&self, app: &AppHandle) -> std::io::Result<()> {
@@ -161,6 +167,23 @@ impl Remote {
         let url = port.filter(|_| c.enabled).map(|p| format!("http://{}:{p}/?t={}", lan_ip(), c.token));
         let qr = url.as_deref().and_then(qr_svg);
         RemoteStatus { enabled: c.enabled, url, qr, error }
+    }
+}
+
+/// What the file holds: the settings, and the token only while it is the one an earlier file
+/// held and the store hasn't taken it (a new one is never written there). Whether it's in.
+fn written(c: &Config, unmoved: &mut Option<String>, kept: bool) -> (Value, bool) {
+    let mut value = serde_json::to_value(c).unwrap_or_else(|_| json!({}));
+    match unmoved.as_deref() {
+        Some(t) if !kept && t == c.token => {
+            value["token"] = t.into();
+            (value, true)
+        }
+        _ => {
+            // Kept now, or no longer the address (a new one): done with.
+            *unmoved = None;
+            (value, false)
+        }
     }
 }
 
@@ -397,6 +420,22 @@ fn locale(code: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_token_stays_in_the_file_until_the_store_takes_it() {
+        let c = Config { enabled: true, token: "a".repeat(32), port: 1, key: "k".into() };
+        let mut unmoved = Some(c.token.clone());
+        let (v, in_file) = written(&c, &mut unmoved, false);
+        assert!(in_file && v["token"] == c.token.as_str() && unmoved.is_some(), "the store refused: still in the file");
+        let (v, in_file) = written(&c, &mut unmoved, true);
+        assert!(!in_file && v.get("token").is_none() && unmoved.is_none(), "kept: out of the file");
+        // A new address the store won't take is never written to the file.
+        let mut unmoved = Some("b".repeat(32));
+        let (v, in_file) = written(&c, &mut unmoved, false);
+        assert!(!in_file && v.get("token").is_none() && unmoved.is_none());
+        let (v, _) = written(&c, &mut None, false);
+        assert!(v.get("token").is_none());
+    }
 
     #[test]
     fn tokens_compare_whole() {

@@ -191,29 +191,30 @@ fn parse_share_enum(stub: &[u8]) -> Result<Vec<ShareInfo>> {
     let level = r.u32()?;
     let _arm = r.u32()?;
     ensure!(level == 1, "the server answered level {level}");
-    if r.u32()? == 0 {
-        return Ok(Vec::new()); // no container
-    }
-    let count = r.u32()? as usize;
-    if r.u32()? == 0 {
-        return Ok(Vec::new()); // no array
-    }
-    let max = r.u32()? as usize;
-    ensure!(count <= max && count <= 10_000, "a share list of {count}");
-    let mut fixed = Vec::with_capacity(count);
-    for _ in 0..count {
-        let name_ptr = r.u32()?;
-        let kind = r.u32()?;
-        let remark_ptr = r.u32()?;
-        fixed.push((name_ptr, kind, remark_ptr));
-    }
-    let mut out = Vec::with_capacity(count);
-    for (name_ptr, kind, remark_ptr) in fixed {
-        let name = if name_ptr != 0 { r.string()? } else { String::new() };
-        if remark_ptr != 0 {
-            r.string()?;
+    // No container, or no array in it: no shares here, but the status at the end still says
+    // whether that is the list or a refusal to give one.
+    let mut out = Vec::new();
+    if r.u32()? != 0 {
+        let count = r.u32()? as usize;
+        if r.u32()? != 0 {
+            let max = r.u32()? as usize;
+            ensure!(count <= max && count <= 10_000, "a share list of {count}");
+            let mut fixed = Vec::with_capacity(count);
+            for _ in 0..count {
+                let name_ptr = r.u32()?;
+                let kind = r.u32()?;
+                let remark_ptr = r.u32()?;
+                fixed.push((name_ptr, kind, remark_ptr));
+            }
+            out.reserve(count);
+            for (name_ptr, kind, remark_ptr) in fixed {
+                let name = if name_ptr != 0 { r.string()? } else { String::new() };
+                if remark_ptr != 0 {
+                    r.string()?;
+                }
+                out.push(ShareInfo { name, kind });
+            }
         }
-        out.push(ShareInfo { name, kind });
     }
     // TotalEntries, ResumeHandle, then the status.
     let _total = r.u32()?;
@@ -221,6 +222,10 @@ fn parse_share_enum(stub: &[u8]) -> Result<Vec<ShareInfo>> {
         r.u32()?;
     }
     let status = r.u32()?;
+    // ERROR_ACCESS_DENIED: let in, but not to see the list. For the listener, a sign-in refused.
+    if status == 5 {
+        return Err(anyhow::Error::new(crate::Refusal::Login).context("the server won't show this account its shares"));
+    }
     ensure!(status == 0, "the server refused the share list (error {status:#x})");
     Ok(out)
 }
@@ -240,6 +245,27 @@ mod tests {
         for u in units {
             s.extend_from_slice(&u.to_le_bytes());
         }
+    }
+
+    /// An answer with no container (or an empty array) and then `status`.
+    fn empty_answer(container: bool, status: u32) -> Vec<u8> {
+        let mut s = Vec::new();
+        let head: &[u32] = if container { &[1, 1, 0x20000, 0, 0] } else { &[1, 1, 0] };
+        for v in head.iter().chain(&[0u32, 0, status]) {
+            s.extend_from_slice(&v.to_le_bytes());
+        }
+        s
+    }
+
+    #[test]
+    fn an_empty_list_still_says_whether_it_was_refused() {
+        assert_eq!(parse_share_enum(&empty_answer(false, 0)).unwrap().len(), 0);
+        assert_eq!(parse_share_enum(&empty_answer(true, 0)).unwrap().len(), 0);
+        for container in [false, true] {
+            let e = parse_share_enum(&empty_answer(container, 5)).unwrap_err();
+            assert_eq!(crate::refusal(&e), Some(crate::Refusal::Login), "{e:#}");
+        }
+        assert!(parse_share_enum(&empty_answer(true, 0x32)).is_err());
     }
 
     #[test]
