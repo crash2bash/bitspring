@@ -95,8 +95,12 @@ public final class Strings: Sendable {
     /// Whether `key` has a translation of its own in this language (not English, not the native table).
     public func has(_ key: String) -> Bool { dict[key] != nil }
 
+    /// The language's own dictionary, then the native words in it (``nativeWords``), then
+    /// English: the shared dictionary's, the native tables'.
     private func lookup(_ key: String) -> JSONValue? {
-        dict[key] ?? english[key] ?? nativeStrings[key].map(JSONValue.string)
+        if let own = dict[key] { return own }
+        if let native = nativeWords[locale.code]?[key] { return .string(native) }
+        return english[key] ?? (nativeStrings[key] ?? nativeWords[UiLocale.english.code]?[key]).map(JSONValue.string)
     }
 
     /// Translate `key`, filling {placeholders}. Numbers go in as given: format them with ``num(_:maxFraction:)``.

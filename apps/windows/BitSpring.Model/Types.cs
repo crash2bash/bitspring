@@ -223,6 +223,8 @@ public sealed record EngineError
     public string? Message { get; set; }
     public string? Service { get; set; }
     public string? Device { get; set; }
+    /// <summary>The media server or computer of a network error (networkLogin, networkUnreachable): a host, a server's id or name.</summary>
+    public string? Server { get; set; }
     public string? Name { get; set; }
     public string? Dsd { get; set; }
     public double? Khz { get; set; }

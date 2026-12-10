@@ -27,6 +27,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -81,12 +82,24 @@ private fun MaterialBar(tabs: List<Tab>, current: Tab, queueCount: Int, onTab: (
 @Composable
 private fun MaterialRail(tabs: List<Tab>, current: Tab, queueCount: Int, onTab: (Tab) -> Unit, modifier: Modifier) {
     val c = LocalTokens.current.colors
-    Column(
-        modifier.fillMaxHeight().width(88.dp).background(c.bar).windowInsetsPadding(WindowInsets.statusBars).selectableGroup(),
-        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-    ) {
-        tabs.forEach { tab -> MaterialItem(tab, tab == current, if (tab == Tab.Queue) queueCount else 0, onTab, Modifier.fillMaxWidth().height(68.dp)) }
+    BoxWithConstraints(modifier.fillMaxHeight().width(88.dp).background(c.bar).windowInsetsPadding(WindowInsets.statusBars)) {
+        // Six tabs on a phone on its side: each a little shorter, so all of them fit.
+        val item = railStep(maxHeight, tabs.size, 68.dp, gap = 4.dp, extra = 0.dp)
+        Column(
+            Modifier.fillMaxSize().selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        ) {
+            tabs.forEach { tab -> MaterialItem(tab, tab == current, if (tab == Tab.Queue) queueCount else 0, onTab, Modifier.fillMaxWidth().height(item)) }
+        }
     }
+}
+
+/** A rail item's length: [full], or less when [count] of them (with [gap] between and [extra]
+ *  besides) would not fit in [room]; never under the 48 dp a finger needs. */
+private fun railStep(room: Dp, count: Int, full: Dp, gap: Dp, extra: Dp): Dp {
+    if (count == 0) return full
+    val fits = (room - extra - gap * (count - 1)) / count
+    return minOf(full, maxOf(48.dp, fits))
 }
 
 @Composable
@@ -106,7 +119,8 @@ private fun MaterialItem(tab: Tab, on: Boolean, count: Int, onTab: (Tab) -> Unit
             Ic(if (on) tab.iconOn else tab.icon, if (on) c.on else c.mist)
             if (count > 0) CountBadge(count, Modifier.align(Alignment.TopCenter).offset(x = 16.dp, y = (-4).dp))
         }
-        Text(s.t(tab.label), style = Type.tab, color = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // (Six tabs on a narrow phone: a long name comes down a size before it is cut.)
+        Text(s.t(tab.label), style = Type.tab, color = label, maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(10.sp, 12.sp), modifier = Modifier.padding(horizontal = 2.dp))
     }
 }
 
@@ -128,12 +142,18 @@ private fun GlassDock(tabs: List<Tab>, current: Tab, queueCount: Int, onTab: (Ta
 @Composable
 private fun GlassRail(tabs: List<Tab>, current: Tab, queueCount: Int, onTab: (Tab) -> Unit, modifier: Modifier) {
     val main = tabs.filter { it != Tab.Queue }
-    Column(
-        modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.statusBars).padding(start = 12.dp, top = 12.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
-    ) {
-        GlassCapsule(main, current, onTab, Modifier.width(72.dp).height(72.dp * main.size + 10.dp), vertical = true)
-        if (Tab.Queue in tabs) QueueCircle(current == Tab.Queue, queueCount, { onTab(Tab.Queue) }, 72.dp)
+    val queue = Tab.Queue in tabs
+    BoxWithConstraints(modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.statusBars).padding(start = 12.dp, top = 12.dp, bottom = 12.dp)) {
+        // The capsule's tabs and the queue's circle a little shorter when they wouldn't fit
+        // (six tabs on a phone on its side); the rail keeps its width.
+        val step = railStep(maxHeight, main.size + if (queue) 1 else 0, 72.dp, gap = 0.dp, extra = 10.dp + if (queue) 10.dp else 0.dp)
+        Column(
+            Modifier.fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+        ) {
+            GlassCapsule(main, current, onTab, Modifier.width(72.dp).height(step * main.size + 10.dp), vertical = true)
+            if (queue) QueueCircle(current == Tab.Queue, queueCount, { onTab(Tab.Queue) }, step, width = 72.dp)
+        }
     }
 }
 
@@ -164,7 +184,7 @@ private fun GlassCapsule(tabs: List<Tab>, current: Tab, onTab: (Tab) -> Unit, mo
                     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                 ) {
                     Ic(if (on) tab.iconOn else tab.icon, if (on) c.on else c.mist)
-                    Text(s.t(tab.label), style = Type.tab.copy(fontSize = 11.sp), color = if (on) c.on else c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 2.dp))
+                    Text(s.t(tab.label), style = Type.tab.copy(fontSize = 11.sp), color = if (on) c.on else c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(9.sp, 11.sp), modifier = Modifier.padding(horizontal = 2.dp))
                 }
             }
         }
@@ -177,11 +197,11 @@ private fun GlassCapsule(tabs: List<Tab>, current: Tab, onTab: (Tab) -> Unit, mo
 
 /** The queue beside the capsule: its own circle, with the count of what is queued. */
 @Composable
-private fun QueueCircle(on: Boolean, count: Int, onClick: () -> Unit, size: Dp) {
+private fun QueueCircle(on: Boolean, count: Int, onClick: () -> Unit, size: Dp, width: Dp = size) {
     val c = LocalTokens.current.colors
     val s = LocalStrings.current
     Box(
-        Modifier.size(size).glass(CircleShape).then(if (on) Modifier.background(Color.White.copy(alpha = 0.16f)) else Modifier)
+        Modifier.size(width, size).glass(CircleShape).then(if (on) Modifier.background(Color.White.copy(alpha = 0.16f)) else Modifier)
             .clip(CircleShape)
             .selectable(selected = on, role = Role.Tab, onClick = onClick)
             .semantics { contentDescription = s.t(Tab.Queue.label) },

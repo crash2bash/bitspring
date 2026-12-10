@@ -24,6 +24,7 @@ mod library;
 mod loudness;
 mod lyrics;
 mod marks;
+mod network;
 /// The door for a native UI (Jetpack Compose, SwiftUI, WinUI 3) in the build without Tauri.
 #[cfg(native_shell)]
 pub mod native;
@@ -35,6 +36,7 @@ mod queue;
 mod remote;
 mod remote_api;
 mod ripcheck;
+mod secrets;
 mod upsampling;
 /// Qobuz and TIDAL: the real thing outside the App Store, a stand-in inside it.
 #[cfg_attr(all(feature = "streaming", not(target_os = "ios")), path = "stream_on.rs")]
@@ -803,7 +805,28 @@ fn start_or_pcm(
 /// (those need PCM). Native the same, through our own USB driver; the engine reads a DSD
 /// track the same way for both (`DsdMode::Dop`), and `PlayOptions::native_dsd` sends it
 /// natively. Returns the mode and, for a PCM fallback, the reason.
+/// Whether `path` is DSD. A network track by its copy in the cache, as [`dsd_mode`] decides:
+/// its address may not say (a media server's has no extension, a WavPack file is DSD only
+/// inside).
+fn is_dsd_track(path: &std::path::Path) -> bool {
+    match path.to_str().filter(|p| network::is_uri(p)) {
+        Some(uri) => network::cached_copy(uri).is_some_and(|copy| dsd::is_dsd_path(&copy)),
+        None => dsd::is_dsd_path(path),
+    }
+}
+
 fn dsd_mode(path: &std::path::Path, device: &Output, exclusive: bool, wire: DsdWire, dsp: &DspSettings) -> (DsdMode, Option<DsdNote>) {
+    // A DSD file on the network plays from its copy in the cache (see network::prepare),
+    // fetched now if it isn't there yet: a queue moving on to it gets here before opening it,
+    // and opening would fetch it anyway.
+    let copy = path.to_str().filter(|p| network::is_uri(p)).and_then(|p| {
+        if wire.dsd() {
+            // (Failing, it fails again with its reason when the track opens.)
+            let _ = network::prepare(p);
+        }
+        network::cached_copy(p)
+    });
+    let path = copy.as_deref().unwrap_or(path);
     if !wire.dsd() || !dsd::is_dsd_path(path) {
         return (DsdMode::Pcm, None);
     }
@@ -836,17 +859,25 @@ fn dsd_mode(path: &std::path::Path, device: &Output, exclusive: bool, wire: DsdW
     (if note.is_none() { DsdMode::Dop } else { DsdMode::Pcm }, note)
 }
 
-/// Open a library file — or a Qobuz/TIDAL track, whose "path" is its id (`qobuz:track:…`).
+/// Open a library file — or a Qobuz/TIDAL track, whose "path" is its id (`qobuz:track:…`), or
+/// a track on a media server or a share (`http://…`, `smb://…`).
 fn open_for(path: &std::path::Path, mode: DsdMode) -> CmdResult<Arc<Track>> {
     open_for_at(path, mode, 0.0)
 }
 
-/// [`open_for`], decoding from `start_secs` on (a stream always starts at its beginning).
+/// [`open_for`], decoding from `start_secs` on (a streaming service's track always starts at
+/// its beginning).
 fn open_for_at(path: &std::path::Path, mode: DsdMode, start_secs: f64) -> CmdResult<Arc<Track>> {
-    match path.to_str().filter(|p| stream::is_uri(p)) {
-        Some(uri) => stream::open(uri).map_err(|e| UserError::of(&e)),
-        None => open_file_at(path, mode, start_secs).map_err(err),
+    match path.to_str() {
+        Some(uri) if stream::is_uri(uri) => stream::open(uri).map_err(|e| UserError::of(&e)),
+        Some(uri) if network::is_uri(uri) => network::open(uri, mode, start_secs).map_err(|e| UserError::of(&e)),
+        _ => open_file_at(path, mode, start_secs).map_err(err),
     }
+}
+
+/// Not a file of this device: a streaming service's track, or one on the network.
+pub(crate) fn is_remote_uri(path: &str) -> bool {
+    stream::is_uri(path) || network::is_uri(path)
 }
 
 /// The OS's preferred UI languages, best first (BCP 47, e.g. "de-DE", "zh-Hant-TW"). The web
@@ -1250,6 +1281,12 @@ async fn play_file(
     }
     let device = find_device(&device_uid)?;
     let file = PathBuf::from(&path);
+    // A file on the network that plays from a copy (DSD and the like): fetched first, so the
+    // DSD mode below is worked out from the file itself.
+    if network::needs_file(&path) {
+        let p = path.clone();
+        tauri::async_runtime::spawn_blocking(move || network::prepare(&p)).await.map_err(err)?.map_err(err)?;
+    }
     let wire = DsdWire::of(dop.unwrap_or(false), native.unwrap_or(false));
     let (dsp, _) = dsp_for(&state, &device, exclusive, wire);
     let (mode, dsd_note) = dsd_mode(&file, &device, exclusive, wire, &dsp);
@@ -2111,7 +2148,7 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
     let dsd_out_wanted = settings.dsd_out.is_some();
     // A DSD file may have to switch between DoP and PCM (the EQ and friends need PCM).
     let mut mode = DsdMode::Pcm;
-    if dsd::is_dsd_path(&cur.path) {
+    if is_dsd_track(&cur.path) {
         let (m, note) = dsd_mode(&cur.path, &device, cur.exclusive, cur.wire, &settings);
         mode = m;
         if (mode == DsdMode::Dop) != cur.track.is_dop() {
@@ -2328,6 +2365,8 @@ fn start_up(app: &tauri::AppHandle) -> std::io::Result<()> {
     }
     // First: whatever breaks from here on leaves a report (on this device only).
     crash::install(app);
+    // Before anything reads a password or a sign-in (the remote, streaming, the network).
+    secrets::init(app.path().app_data_dir().ok().as_deref());
     // (Before the library: its first scan looks the favourite albums up when it ends, and
     // drops what was measured of files that play as something else now.)
     app.manage(marks::Marks::load(app));
@@ -2341,6 +2380,7 @@ fn start_up(app: &tauri::AppHandle) -> std::io::Result<()> {
     app.manage(ripcheck::RipCheck::load(app));
     *app.state::<AppState>().eq.lock().unwrap() = eq::EqStore::load(app);
     stream::init(app);
+    network::init(app);
     let _ = APP.set(app.clone());
     #[cfg(system_media)]
     media::install(app);
@@ -2531,6 +2571,13 @@ macro_rules! with_commands {
             stream::streaming_playlist,
             stream::streaming_import_playlist,
             stream::streaming_find_missing,
+            network::network_servers,
+            network::network_discover,
+            network::network_browse,
+            network::network_add_smb,
+            network::network_forget,
+            network::network_found_smb,
+            network::network_art,
             $($extra)*
         ]
     };

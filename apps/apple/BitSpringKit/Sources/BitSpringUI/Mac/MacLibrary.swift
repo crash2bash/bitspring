@@ -323,9 +323,10 @@ private struct MacSearchField: View {
     }
 }
 
-/// The section's keys: the albums' order (a menu), Hi-res only and Favourites only over the
-/// albums, the artists, the genres and the tracks; Shuffle over the tracks; over the playlists,
-/// New, Import and Paste.
+/// The section's keys: the albums' order (a menu), the order of a folder's tracks (a menu) in
+/// the Folders section, Hi-res only and Favourites only over the albums, the artists, the
+/// genres, the tracks and the folders; Shuffle over the tracks; over the playlists, New, Import
+/// and Paste.
 private struct SectionKeys: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
@@ -357,6 +358,9 @@ private struct SectionKeys: View {
                     .accessibilityLabel(s.t("lib.sortLabel"))
                     .accessibilityValue(s.t("lib.sort.\(library.albumSort.rawValue)"))
                 }
+                if library.view == .folders {
+                    FolderSortKey(selection: $library.folderSort, choices: FolderSort.allCases, ownOrder: "lib.trackSort.name")
+                }
                 if library.view == .tracks {
                     GlassKey(action: { library.shuffle(library.shownTracks, source: PlayedFrom(.tracks)) }) {
                         HStack(spacing: 8) {
@@ -381,6 +385,39 @@ private struct SectionKeys: View {
                 .accessibilityLabel(s.t("fav.only"))
             }
         }
+    }
+}
+
+/// The order of a folder's tracks, as the albums' order is chosen (a menu on glass, the order's
+/// name and its sign): in the Folders section and in a folder on a media server. `ownOrder`
+/// names ``FolderSort/name`` there: "by file name", "as on the server".
+struct FolderSortKey: View {
+    @Binding var selection: FolderSort
+    let choices: [FolderSort]
+    let ownOrder: String
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let label = s.t(selection.labelKey(ownOrder: ownOrder))
+        GlassMenuKey {
+            Picker(s.t("lib.trackSortLabel"), selection: $selection) {
+                ForEach(choices, id: \.self) { sort in
+                    Text(s.t(sort.labelKey(ownOrder: ownOrder))).tag(sort)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 9) {
+                Text(label)
+                    .font(Web.font(.regular, 13.5))
+                    .foregroundStyle(Web.mist)
+                SVGIcon(layers: WebIcon.Mock.order, box: CGSize(width: 16, height: 16), width: 12)
+                    .foregroundStyle(Web.mist)
+            }
+        }
+        .help(s.t("lib.trackSortLabel"))
+        .accessibilityLabel(s.t("lib.trackSortLabel"))
+        .accessibilityValue(label)
     }
 }
 

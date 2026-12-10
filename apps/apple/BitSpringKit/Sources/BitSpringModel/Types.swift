@@ -247,6 +247,8 @@ public struct EngineError: Codable, Sendable, Hashable {
     public var detail: String?
     public var message: String?
     public var service: String?
+    /// The media server or computer a network error is about (`networkLogin`, `networkUnreachable`).
+    public var server: String?
     public var device: String?
     public var name: String?
     public var dsd: String?

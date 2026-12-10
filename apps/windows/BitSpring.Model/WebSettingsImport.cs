@@ -48,6 +48,8 @@ public static class WebSettingsImport
         ("lib.albumSort", Kind.Text, Enum.GetValues<AlbumSort>().Select(v => v.Name()).ToArray()),
         ("lib.trackSort", Kind.Text, Enum.GetValues<TrackSort>().Select(v => v.Name()).ToArray()),
         ("lib.trackAsc", Kind.Bool, null),
+        ("lib.folderSort", Kind.Text, FolderSorts.All.Select(v => v.Name()).ToArray()),
+        ("net.sort", Kind.Text, FolderSorts.Network.Select(v => v.Name()).ToArray()),
         ("lib.hiResOnly", Kind.Bool, null),
         ("lib.favOnly", Kind.Bool, null),
         ("ratings", Kind.Bool, null),

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/engine",
     "crates/streaming",
+    "crates/shares",
     "crates/cli",
     "apps/desktop/src-tauri",
     # The command layer again, without Tauri, for the native phone apps (see crates/tauri-shim).

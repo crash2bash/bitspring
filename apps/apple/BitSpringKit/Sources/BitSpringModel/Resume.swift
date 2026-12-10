@@ -292,6 +292,9 @@ public func spotToKeep(_ q: QueueState, waiting: Waiting?, loaded: String?, ende
 /// (`unreachable`, see ``FileAccess``): not knowing, it stays, and says so if it is played.
 public func stillThere(_ path: String, known: Set<String>, signedIn: Set<String>?, unreachable: [String] = [], exists: (String) -> Bool) -> Bool {
     if let service = serviceOf(path) { return signedIn.map { $0.contains(service) } ?? true }
+    // (A track on the network: whether its server is there can't be told now. Kept; if it isn't,
+    // playing it says so.)
+    if isNetworkPath(path) { return true }
     if known.contains(path) { return true }
     let file = Format.filePath(path)
     if unreachable.contains(where: { FileAccess.covers($0, file) }) { return true }

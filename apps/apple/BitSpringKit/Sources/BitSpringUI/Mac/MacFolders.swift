@@ -27,11 +27,13 @@ struct MacFolderList: View {
             let term = searchTerm(library.query)
             let hits = term.isEmpty ? nil : library.folderHits
             let folders = term.isEmpty ? node?.folders ?? tree.roots : hits?.folders ?? []
-            let tracks = term.isEmpty ? node?.tracks ?? [] : hits?.tracks ?? []
+            // In the order chosen (the files by name, unless another is): the one "Play all" plays.
+            let tracks = library.inFolderOrder(term.isEmpty ? node?.tracks ?? [] : hits?.tracks ?? [])
             let key = ListPlace.folder(node?.path)
             let paths = tracks.map(\.path)
-            // (The search's finds come from anywhere below: whose and from which album say where.)
-            let cells: [TrackCell] = [.number, .title, .artist] + (term.isEmpty ? [] : [.album]) + [.resolution] + (library.anyDynamics ? [.dr] : []) + [.time] + (library.ratingsShown ? [.rating] : []) + [.heart]
+            // (The search's finds come from anywhere below: whose and from which album say where.
+            // The album's cover where the number was, as in the track list.)
+            let cells: [TrackCell] = [.cover, .title, .artist] + (term.isEmpty ? [] : [.album]) + [.resolution] + (library.anyDynamics ? [.dr] : []) + [.time] + (library.ratingsShown ? [.rating] : []) + [.heart]
             let cols = TrackCols(cells, width: width > 0 ? width : outer)
             let now = model.store.now?.path
             let playing = model.store.playing ? Set(now.flatMap { tree.folderOf($0) }?.chain().map(\.path) ?? []) : []

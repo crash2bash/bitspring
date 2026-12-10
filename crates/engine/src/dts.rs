@@ -72,24 +72,38 @@ pub(crate) fn may_hide_dts(rate: u32, channels: usize, bits: Option<u32>, lossy:
 /// decoded by the file's own decoder. `rate`: the PCM's sample rate, which the stream must
 /// have too.
 pub(crate) fn sniff_file(path: &Path, rate: u32) -> Option<Found> {
+    sniff_pcm(rate, |feed| if crate::lossless::is_lossless_extra(path) { crate::lossless::pcm16(path, feed) } else { crate::decode::pcm16(path, feed) })
+        .inspect_err(|e| log::debug!("{}: no PCM to look for DTS in: {e:#}", path.display()))
+        .ok()
+        .flatten()
+}
+
+/// [`sniff_file`] of the PCM `read` hands its feeder, from the start.
+fn sniff_pcm(rate: u32, read: impl FnOnce(&mut dyn FnMut(&[i16]) -> bool) -> Result<()>) -> Result<Option<Found>> {
     let mut s = Sniffer::new();
     let mut verdict = Verdict::Undecided;
     let mut feed = |pcm: &[i16]| {
         verdict = s.feed(pcm);
         verdict == Verdict::Undecided
     };
-    let read = if crate::lossless::is_lossless_extra(path) { crate::lossless::pcm16(path, &mut feed) } else { crate::decode::pcm16(path, &mut feed) };
-    if let Err(e) = read {
-        log::debug!("{}: no PCM to look for DTS in: {e:#}", path.display());
-        return None;
-    }
+    read(&mut feed)?;
     if verdict == Verdict::Undecided {
         verdict = s.end();
     }
-    match verdict {
+    Ok(match verdict {
         Verdict::Dts(packing, header) if header.sample_rate == rate => Some(Found { packing, header }),
         _ => None,
+    })
+}
+
+/// [`sniff_track`] for a file read through `read` (one on a share or a media server).
+pub(crate) fn sniff_track_with(track: &Track, read: impl FnOnce(&mut dyn FnMut(&[i16]) -> bool) -> Result<()>) -> Option<Found> {
+    if !may_hide_dts(track.sample_rate, track.channels, track.bits_per_sample, track.lossy) || track.float {
+        return None;
     }
+    let found = sniff_pcm(track.sample_rate, read).inspect_err(|e| log::debug!("no PCM to look for DTS in: {e:#}")).ok()??;
+    log::info!("DTS in PCM ({:?}, {} ch at {} Hz)", found.packing, found.channels(), found.header.sample_rate);
+    Some(found)
 }
 
 /// A file's PCM as the DTS stream it hides, for a track opened on it: what it decodes to,

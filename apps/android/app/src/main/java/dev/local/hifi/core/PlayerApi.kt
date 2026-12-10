@@ -408,6 +408,36 @@ class PlayerApi(private val backend: Backend) {
     /** Where the sign-in page went (an address starting with the event's `redirect`), or null: closed. */
     suspend fun streamingLoginResult(url: String?): Unit = run("streaming_login_result") { put("url", url) }
 
+    // ---- the network: media servers and shared folders (every build) ----
+
+    /** The servers known now, without looking: saved ones and those found lately. */
+    suspend fun networkServers(): List<NetServer> = call("network_servers")
+
+    /** Looks for media servers and shared folders on the network (about 3 s), then answers as [networkServers]. */
+    suspend fun networkDiscover(): List<NetServer> = call("network_discover")
+
+    /** The entries of [folder] of [server] (null: the server's top). */
+    suspend fun networkBrowse(server: String, folder: String?): List<NetEntry> = call("network_browse") {
+        put("server", server)
+        put("folder", folder)
+    }
+
+    /** A computer with shared folders, checked and saved (an empty [user]: a guest). [share]: for
+     *  a server that doesn't list its shares. */
+    suspend fun networkAddSmb(host: String, user: String, password: String, name: String?, share: String?): NetServer = call("network_add_smb") {
+        put("host", host)
+        put("user", user)
+        put("password", password)
+        put("name", name)
+        put("share", share)
+    }
+
+    /** A saved server (and its password) forgotten. */
+    suspend fun networkForget(server: String): Unit = run("network_forget") { put("server", server) }
+
+    /** The picture an entry named ([NetEntry.art]) as a `data:` URL; null: there is none. */
+    suspend fun networkArt(url: String): String? = call("network_art") { put("url", url) }
+
     private fun JsonObjectBuilder.putSmart(smart: SmartRules?) {
         if (smart == null) put("smart", null as String?)
         else put("smart", json.encodeToJsonElement(SmartRules.serializer(), smart))

@@ -228,14 +228,7 @@ struct TabRoot: View {
     @Environment(\.strings) private var s
 
     var body: some View {
-        NavigationStack(path: tab == .library ? model.libraryPath : .constant([])) {
-            screen
-                .navigationTitle(tab == .player ? "" : s.t(tab.labelKey))
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(tab == .player ? .inline : .large)
-                #endif
-                .modifier(TabChrome(tab: tab))
-        }
+        stack
         // (The library's album pages zoom out of their tiles: the space for it, round the stack.)
         .modifier(ZoomSpace())
         .onGeometry({ LibraryLayout.isWide($0.size) }) { wide in
@@ -246,10 +239,29 @@ struct TabRoot: View {
         }
     }
 
+    /// The tab's navigation: the library's pages, the network's folders, or none.
+    @ViewBuilder private var stack: some View {
+        if tab == .network {
+            NavigationStack(path: model.networkPath) { root }
+        } else {
+            NavigationStack(path: tab == .library ? model.libraryPath : .constant([])) { root }
+        }
+    }
+
+    private var root: some View {
+        screen
+            .navigationTitle(tab == .player ? "" : s.t(tab.labelKey))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(tab == .player ? .inline : .large)
+            #endif
+            .modifier(TabChrome(tab: tab))
+    }
+
     @ViewBuilder private var screen: some View {
         switch tab {
         case .player: PlayerScreen()
         case .library, .streaming: LibraryScreen()
+        case .network: NetworkScreen()
         case .eq: EqualizerScreen()
         case .queue: QueueScreen()
         }

@@ -211,6 +211,10 @@ fn known(tracks: &[TrackInfo]) -> Known<'_> {
 fn available(uri: &str, library: &Known) -> bool {
     if is_stream(uri) {
         crate::stream::ENABLED
+    } else if crate::network::is_uri(uri) {
+        // A DLNA or SMB track saved from the Network section: there while its server is one
+        // the listener has.
+        crate::network::is_known(uri)
     } else if playlist::is_network_path(uri) {
         library.contains(uri)
     } else {
@@ -240,13 +244,18 @@ fn as_entry(e: &PlaylistEntry) -> Entry {
     }
 }
 
-/// Turn parsed entries into playlist entries, finding each in the library.
-fn resolve(entries: &[Entry], tracks: &[TrackInfo], base: Option<&Path>) -> Vec<PlaylistEntry> {
+/// Turn parsed entries into playlist entries, finding each in the library. A track on the
+/// network (`smb://…`, a media server's `http://…`) keeps its address when `known_server` says
+/// its server is one the listener has (`network::is_served`: a media server's own address and
+/// port, not any port of its machine): a playlist exported here comes back whole. One on any other server is left unfound and never asked for: an imported file
+/// doesn't get to send the app anywhere.
+fn resolve(entries: &[Entry], tracks: &[TrackInfo], base: Option<&Path>, known_server: &dyn Fn(&str) -> bool) -> Vec<PlaylistEntry> {
     let index = Index::new(tracks);
     playlist::resolve(entries, &index, base)
         .into_iter()
         .zip(entries)
         .map(|(found, e)| {
+            let on_network = e.location.as_deref().and_then(crate::network::imported_uri).filter(|l| known_server(l));
             let fallback_title = || {
                 e.location
                     .as_deref()
@@ -262,6 +271,7 @@ fn resolve(entries: &[Entry], tracks: &[TrackInfo], base: Option<&Path>) -> Vec<
                 isrc: e.isrc.clone(),
             };
             match found {
+                _ if on_network.is_some() => own(on_network.clone()),
                 Some(Found::Library(i)) => PlaylistEntry { isrc: e.isrc.clone(), ..from_library(&tracks[i]) },
                 Some(Found::File(p)) => own(Some(p)),
                 Some(Found::Stream(uri)) => own(Some(uri)),
@@ -340,7 +350,7 @@ fn add_imported(app: &AppHandle, store: &Playlists, parsed: Vec<playlist::Parsed
         if p.entries.is_empty() {
             continue;
         }
-        let mut entries = resolve(&p.entries, tracks, base);
+        let mut entries = resolve(&p.entries, tracks, base, &crate::network::is_served);
         crate::stream::fill_tags(&mut entries);
         let found = entries.iter().filter(|e| e.uri.is_some()).count();
         let missing = entries.iter().filter(|e| e.uri.is_none()).take(100).map(label).collect();
@@ -610,6 +620,27 @@ pub fn playlist_export(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tracks on a saved computer and a known media server go out in an M3U or XSPF and come
+    /// back as they were; one on a server the listener doesn't have stays unfound.
+    #[test]
+    fn network_tracks_come_back_from_an_exported_playlist() {
+        let entry = |l: &str, title: &str| Entry { location: Some(l.into()), title: Some(title.into()), ..Default::default() };
+        // (As browsing names it: the share's parts encoded.)
+        let smb = &hifi_shares::SmbUri { host: "nas.local".into(), share: "music".into(), path: "A & B/01 Ünï%.flac".into() }.to_uri();
+        let dlna = "http://10.0.0.2:8200/MediaItems/42.dsf";
+        let elsewhere = "http://203.0.113.9/x.flac";
+        let entries = vec![entry(smb, "One"), entry(dlna, "Two"), entry(elsewhere, "Three"), entry("smb://stranger/m/a.flac", "Four")];
+        let known = |uri: &str| uri.starts_with("smb://nas.local/") || uri.starts_with("http://10.0.0.2:");
+        for (format, name) in [(playlist::Format::M3u8, "p.m3u8"), (playlist::Format::Pls, "p.pls"), (playlist::Format::Xspf, "p.xspf")] {
+            let text = playlist::export("Net", &entries, format, None);
+            let parsed = &playlist::parse(text.as_bytes(), name).unwrap()[0];
+            let got = resolve(&parsed.entries, &[], None, &known);
+            let uris: Vec<Option<&str>> = got.iter().map(|e| e.uri.as_deref()).collect();
+            assert_eq!(uris, [Some(smb.as_str()), Some(dlna), None, None], "{name}: {text}");
+            assert_eq!(got[0].title, "One");
+        }
+    }
 
     #[test]
     fn a_track_goes_into_a_playlist_once() {

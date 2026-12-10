@@ -157,6 +157,7 @@ struct MacQueueList: View {
     private func length(_ path: String) -> Double? {
         if let d = model.library.track(path)?.duration, d > 0 { return d }
         if let now = model.store.now, now.path == path, now.duration > 0 { return now.duration }
+        if let d = model.store.details[path]?.duration, d > 0 { return d }
         return nil
     }
 
@@ -165,7 +166,7 @@ struct MacQueueList: View {
         let live = Web.live(store.signal)
         let name = store.label(of: entry.path)
         let previousIsCurrent = entry.position > 0 && store.index == entry.position - 1
-        let artist = model.library.track(entry.path)?.artist
+        let artist = model.library.track(entry.path)?.artist ?? store.details[entry.path]?.artist
         return Hovering { over in
             HStack(spacing: 12) {
                 Text(s.num(entry.position + 1))

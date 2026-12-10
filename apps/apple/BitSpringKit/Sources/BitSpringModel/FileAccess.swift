@@ -130,10 +130,10 @@ public final class FileAccess {
         return out
     }
 
-    /// The file a queue entry reads; nil for a streaming track.
+    /// The file a queue entry reads; nil for a streaming track or one on the network.
     nonisolated static func fileOf(_ path: String) -> String? {
         if path.hasPrefix("/") { return path.contains("#") ? Format.filePath(path) : path }
-        return serviceOf(path) == nil ? Format.filePath(path) : nil
+        return isRemotePath(path) ? nil : Format.filePath(path)
     }
 
     /// A folder as roots are named: without a "/" at the end (but "/" itself).

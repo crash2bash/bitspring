@@ -19,6 +19,7 @@
   import { folderLabel, folderName, isInside, parentOf } from "./folderPlace";
   import { filePath } from "./paths";
   import { FolderTree, commonFolder } from "./folderTree";
+  import { FOLDER_SORTS, folderSortOf } from "./folderSort";
   import type { PlayedFrom } from "./playedFrom";
   import FolderBrowser from "./FolderBrowser.svelte";
   import TrackTable, { type SortKey } from "./TrackTable.svelte";
@@ -82,6 +83,9 @@
   let albumSort = $state<AlbumSort>(load("albumSort", "artist"));
   let trackSort = $state<SortKey>(load("trackSort", "artist"));
   let trackAsc = $state<boolean>(load("trackAsc", true));
+  /** The order of a folder's tracks in the Folders section: its files by name, or as the
+   *  Tracks list sorts. */
+  let folderSort = $state(folderSortOf(load<unknown>("folderSort", "name")));
   let hiResOnly = $state<boolean>(load("hiResOnly", false));
   /** Only what carries the listener's heart: favourite albums in the grids, favourite
    *  tracks in the track list. */
@@ -106,6 +110,7 @@
     save("albumSort", albumSort);
     save("trackSort", trackSort);
     save("trackAsc", trackAsc);
+    save("folderSort", folderSort);
     save("hiResOnly", hiResOnly);
     save("favOnly", favOnly);
     save("folder", folder);
@@ -764,6 +769,15 @@
           {/each}
         </select>
       </label>
+    {:else if view === "folders"}
+      <!-- the order of a folder's own tracks (the folders stay in name order) -->
+      <label class="sort">
+        <select bind:value={folderSort} aria-label={t("lib.trackSortLabel")} title={t("lib.trackSortLabel")}>
+          {#each FOLDER_SORTS as k (k)}
+            <option value={k}>{t(`lib.trackSort.${k}`)}</option>
+          {/each}
+        </select>
+      </label>
     {/if}
 
     {#if view === "tracks"}
@@ -1030,6 +1044,8 @@
           {playing}
           {albums}
           {nothing}
+          sort={folderSort}
+          cover={trackCover}
           onopen={openFolder}
           {onplay}
           {onshuffle}

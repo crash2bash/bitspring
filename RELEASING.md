@@ -34,6 +34,7 @@ pull requests raising the minor at once then meet as a conflict here, before any
 
 | Line | What it brings |
 | --- | --- |
+| 0.30 | Network sources on every app: DLNA/UPnP media servers and SMB shares, browsed and played, saved to playlists; passwords and sign-ins kept by the system's keychain. |
 | 0.29 | Per-platform versions begin. Android: native DSD over BitSpring's own USB driver. Android, Mac, Windows: the equalizer's presets restored from a backup file. |
 
 ## Tags and GitHub releases

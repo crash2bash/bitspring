@@ -408,7 +408,15 @@ struct SortMenu: View {
                         }
                     }
                 }
-            } else if library.view != .playlists && library.view != .folders {
+            } else if library.view == .folders {
+                // Each folder's own tracks (the files by name, or as the track list sorts).
+                Picker(s.t("lib.trackSortLabel"), selection: $library.folderSort) {
+                    ForEach(FolderSort.allCases, id: \.self) { sort in
+                        Text(s.t(sort.labelKey(ownOrder: "lib.trackSort.name"))).tag(sort)
+                    }
+                }
+                .pickerStyle(.inline)
+            } else if library.view != .playlists {
                 Picker(s.t("lib.sortLabel"), selection: $library.albumSort) {
                     ForEach(AlbumSort.allCases, id: \.self) { sort in
                         Text(s.t("lib.sort.\(sort.rawValue)")).tag(sort)

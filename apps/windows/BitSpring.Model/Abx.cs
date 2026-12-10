@@ -194,9 +194,9 @@ public static class Abx
         return Math.Min(1, sum);
     }
 
-    /// <summary>Only files can be tested: not a streaming track (Enhancers.svelte's checks).</summary>
+    /// <summary>Only files can be tested: not a streaming track (Enhancers.svelte's checks), nor one on the network (a media server's, a share's).</summary>
     public static bool IsFile(string? path) =>
-        !string.IsNullOrEmpty(path) && !path.StartsWith("qobuz:", StringComparison.Ordinal) && !path.StartsWith("tidal:", StringComparison.Ordinal);
+        !string.IsNullOrEmpty(path) && !path.StartsWith("qobuz:", StringComparison.Ordinal) && !path.StartsWith("tidal:", StringComparison.Ordinal) && !Network.IsNetworkPath(path);
 
     /// <summary>"Blind test: do I hear it?" is offered: a file plays, and processing that reshapes the sound is on (an equalizer, convolution, crossfeed).</summary>
     public static bool CanTestProcessing(string? path, string? eqName, DspSettings settings) =>

@@ -14,6 +14,17 @@ public final class CoverCache: @unchecked Sendable {
     private let missing = NSLock()
     private var none: Set<String> = []
     private let api: PlayerApi
+    /// The network's pictures being fetched or fetched (their bytes, for the session: a size not
+    /// yet decoded is made from them without asking the server again).
+    private let netLock = NSLock()
+    private var netFetches: [String: Task<NetArt, Never>] = [:]
+
+    /// What the core answered for a network picture.
+    private enum NetArt: Sendable {
+        case picture(Data)
+        case none
+        case failed
+    }
 
     /// A decoded image, as NSCache keeps objects.
     final class Picture: @unchecked Sendable {
@@ -96,6 +107,68 @@ public final class CoverCache: @unchecked Sendable {
     }
 
     static func remoteKey(_ url: URL) -> String { "stream-cover:" + url.absoluteString }
+
+    /// A picture a network entry named (a media server's album art, a share's cover.jpg), at
+    /// `pixels` a side: asked of the core (`network_art`) once at a time, however many rows
+    /// share it (a folder's tracks share its cover); only the thumbnails are kept after, not
+    /// the picture's bytes (a big collection would hold hundreds of MB of them). A picture the
+    /// core hasn't got is not asked for again. Nil: none, or the row went away.
+    @concurrent
+    func loadNetwork(_ art: String, pixels: Int) async -> CGImage? {
+        let id = Self.networkKey(art)
+        if let done = cached(id, pixels: pixels) { return done }
+        guard !hasNone(id) else { return nil }
+        let fetch = netLock.withLock { () -> Task<NetArt, Never> in
+            if let running = netFetches[art] { return running }
+            let api = api
+            let task = Task<NetArt, Never> {
+                do {
+                    guard let url = try await api.networkArt(art), let bytes = Self.dataURLBytes(url) else { return .none }
+                    return .picture(bytes)
+                } catch {
+                    return .failed
+                }
+            }
+            netFetches[art] = task
+            return task
+        }
+        let data: Data
+        let result = await fetch.value
+        // Done: the next row to want it at another size asks again (bytes aren't kept).
+        netLock.withLock { _ = netFetches.removeValue(forKey: art) }
+        switch result {
+        case .picture(let bytes):
+            data = bytes
+        case .none:
+            missing.withLock { _ = none.insert(id) }
+            return nil
+        case .failed:
+            // (Asked again when the row comes back.)
+            return nil
+        }
+        guard !Task.isCancelled, let image = Self.decode(data, pixels: pixels) else { return nil }
+        return keep(image, id: id, pixels: pixels)
+    }
+
+    static func networkKey(_ art: String) -> String { "net-art:" + art }
+
+    /// The bytes of a `data:…;base64,` URL.
+    static func dataURLBytes(_ url: String) -> Data? {
+        guard url.hasPrefix("data:"), let comma = url.firstIndex(of: ","), url[..<comma].hasSuffix(";base64") else { return nil }
+        return Data(base64Encoded: String(url[url.index(after: comma)...]))
+    }
+
+    /// The picture in `data` at most `pixels` a side.
+    static func decode(_ data: Data, pixels: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: pixels,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
 
     private func keep(_ image: CGImage, id: String, pixels: Int) -> CGImage {
         images.setObject(Picture(image), forKey: key(id, pixels), cost: image.bytesPerRow * image.height)

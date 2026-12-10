@@ -48,13 +48,14 @@ export class FolderNode {
     return folderName(this.path);
   }
 
-  /** Every track here and below, in the order shown: the folders first, then the files here. */
-  allTracks(): LibTrack[] {
+  /** Every track here and below, in the order shown: the folders first, then the files here,
+   *  each folder's own put in order by `each` (the order chosen for a folder's tracks). */
+  allTracks(each: (tracks: LibTrack[]) => LibTrack[] = (tracks) => tracks): LibTrack[] {
     const into: LibTrack[] = [];
     const collect = (f: FolderNode) => {
       for (const c of f.folders) collect(c);
       // (One by one: spread into a call, a folder of a hundred thousand files overflows the stack.)
-      for (const t of f.tracks) into.push(t);
+      for (const t of each(f.tracks)) into.push(t);
     };
     collect(this);
     return into;

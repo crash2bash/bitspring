@@ -55,10 +55,11 @@ public sealed partial class MarksStore(PlayerApi api, IUiDispatcher ui)
 
     /// <summary>
     /// A track that can carry a mark: a file, not a streaming service's track (those have that
-    /// service's own favourites) and not a playlist line whose file was never found.
+    /// service's own favourites), not a track on the network (a media server's, a share's: played
+    /// where it is) and not a playlist line whose file was never found.
     /// </summary>
     public static bool Markable(string? path) =>
-        !string.IsNullOrEmpty(path) && !ServiceTrack().IsMatch(path) && !path.StartsWith("missing:", StringComparison.Ordinal);
+        !string.IsNullOrEmpty(path) && !ServiceTrack().IsMatch(path) && !Network.IsNetworkPath(path) && !path.StartsWith("missing:", StringComparison.Ordinal);
 
     /// <summary>
     /// Fetches everything marked: at the start, and when the core says the marks changed without

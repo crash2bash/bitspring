@@ -32,6 +32,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.remember
 import androidx.compose.ui.text.style.TextDecoration
@@ -104,7 +106,7 @@ fun TickBox(on: Boolean) {
 
 /**
  * A one-line text field: the search, a playlist's name. A pill of the toolbar's height;
- * [leading]: an icon before the words; a cross empties it.
+ * [leading]: an icon before the words; a cross empties it. [password]: the words show as dots.
  */
 @Composable
 fun FieldBox(
@@ -121,6 +123,7 @@ fun FieldBox(
     keyboardType: KeyboardType = KeyboardType.Unspecified,
     onFocusLost: (() -> Unit)? = null,
     inputLabel: String? = null,
+    password: Boolean = false,
 ) {
     val t = LocalTokens.current
     val c = t.colors
@@ -139,7 +142,8 @@ fun FieldBox(
                 singleLine = true,
                 textStyle = Type.bodyLarge.copy(color = c.on),
                 cursorBrush = SolidColor(c.on),
-                keyboardOptions = KeyboardOptions(imeAction = imeAction, keyboardType = keyboardType),
+                keyboardOptions = KeyboardOptions(imeAction = imeAction, keyboardType = if (password) KeyboardType.Password else keyboardType),
+                visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
                 keyboardActions = KeyboardActions(onAny = { onAction() }),
                 modifier = Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
                     .then(if (onFocusLost != null) Modifier.leavesFocus(onFocusLost) else Modifier)

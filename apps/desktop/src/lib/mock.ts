@@ -4,7 +4,7 @@
 // BitSpring works with any DAC and any headphones.
 import { isIOS } from "./api";
 import { MOCK_COVERS } from "./mockCovers";
-import type { Album, Device, DeviceEq, DspSettings, EqPreset, EqState, LibTrack, Lyrics, Mark, NowPlaying, Signal, Status, StoredPreset } from "./api";
+import type { Album, Device, DeviceEq, DspSettings, EqPreset, EqState, LibTrack, Lyrics, Mark, NetEntry, NetServer, NowPlaying, Signal, Status, StoredPreset } from "./api";
 
 // ---- library ----------------------------------------------------------------------------------
 /** The engine's name for untagged music (api.ts UNKNOWN_ARTIST; not imported: api.ts imports this file). */
@@ -273,6 +273,77 @@ function mockSTrack(i: number, svc: string, album = mockSAlbum(0, svc)) {
   const titles = ["So What", "Freddie Freeloader", "Blue in Green", "All Blues", "Flamenco Sketches", "Acknowledgement"];
   return { uri: `${svc}:track:${1000 + i}`, service: svc, id: String(1000 + i), title: titles[i % 6], artist: album.artist, album: album.title, albumId: album.id, albumArtist: album.artist, year: album.year, duration: 300 + i * 17, trackNumber: i + 1, discNumber: 1, cover: album.cover, isrc: null, bits: album.bits, rate: album.rate, hiRes: album.hiRes, streamable: true };
 }
+// --- network sources (layout work only) ---
+// A media server with the mock library's albums, a computer that shares them to guests, one
+// found on the network that wants a user name and password (any password for a user name will
+// do), and a media server browsed once that isn't on the network now.
+const NET_MEDIA = "dlna:uuid:mock-minimserver";
+const NET_GUEST = "smb://studio-pc.local";
+const NET_LOCKED_HOST = "192.168.1.30";
+let mockNetServers: NetServer[] = [
+  { id: NET_MEDIA, kind: "dlna", name: "MinimServer", detail: "Synology DS220+", saved: true, online: true },
+  { id: "dlna:uuid:mock-twonky", kind: "dlna", name: "Twonky", detail: "Twonky Server 8.5", saved: true, online: false },
+  { id: NET_GUEST, kind: "smb", name: "Studio PC", detail: "192.168.1.20", saved: true, online: true },
+];
+/** What only a search finds. */
+const mockNetFound: NetServer[] = [
+  { id: "dlna:uuid:mock-jellyfin", kind: "dlna", name: "Jellyfin", detail: "Jellyfin Server 10.9", saved: false, online: true },
+  { id: `smb://${NET_LOCKED_HOST}`, kind: "smb", name: "Music NAS", detail: NET_LOCKED_HOST, saved: false, online: true },
+];
+let mockNetLoggedIn = false;
+/** Pictures named by what was browsed (URL → album id), and tracks played from there. */
+const mockNetArt = new Map<string, string>();
+const mockNetTracks = new Map<string, { title: string; artist: string | null; album: string; year: string | null; albumId: string }>();
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const enc = (s: string) => encodeURIComponent(s);
+
+function mockNetBrowse(server: string, folder: string | null): NetEntry[] {
+  const albumsOf = (artist?: string) => libAlbums.filter((a) => !artist || a.artist === artist);
+  const tracksOf = (a: Album, url: (t: LibTrack, n: number) => string, smb: boolean): NetEntry[] =>
+    a.tracks.map((i, n) => {
+      const t = libTracks[i];
+      const id = url(t, n);
+      const art = a.hasCover ? (smb ? `${id.slice(0, id.lastIndexOf("/"))}/folder.jpg` : `http://192.168.1.10:9790/art/${a.id}.jpg`) : null;
+      if (art) mockNetArt.set(art, a.id);
+      mockNetTracks.set(id, { title: t.title, artist: t.artist, album: a.title, year: a.year, albumId: a.id });
+      const fmt = smb ? t.format.toUpperCase() : t.lossless && t.bits ? `${t.format} ${t.bits}/${t.sampleRate % 1000 ? (t.sampleRate / 1000).toFixed(1) : t.sampleRate / 1000}` : t.format;
+      return smb
+        ? { kind: "track", id, title: `${String(n + 1).padStart(2, "0")} ${t.title}`, format: fmt, art }
+        : { kind: "track", id, title: t.title, artist: t.artist, album: a.title, albumArtist: a.artist, genre: a.genre, year: a.year ? Number(a.year) : null, trackNumber: n + 1, discNumber: 1, duration: t.duration, format: fmt, art };
+    });
+  const folderOf = (id: string, title: string, a?: Album, artUrl?: string): NetEntry => {
+    if (a?.hasCover && artUrl) mockNetArt.set(artUrl, a.id);
+    return { kind: "folder", id, title, art: a?.hasCover ? artUrl : null };
+  };
+  if (server === NET_MEDIA) {
+    const f = folder ?? "0";
+    if (f === "0") return [folderOf("albums", "Albums"), folderOf("artists", "Artists"), folderOf("all", "All tracks")];
+    if (f === "albums") return albumsOf().map((a) => folderOf(`album:${a.id}`, a.title, a, `http://192.168.1.10:9790/art/${a.id}.jpg`));
+    if (f === "artists") return [...new Set(libAlbums.map((a) => a.artist))].map((name) => folderOf(`artist:${name}`, name));
+    if (f.startsWith("artist:")) return albumsOf(f.slice(7)).map((a) => folderOf(`album:${a.id}`, a.title, a, `http://192.168.1.10:9790/art/${a.id}.jpg`));
+    const url = (t: LibTrack) => `http://192.168.1.10:9790/minimserver/*/music/${enc(t.path.split("/").slice(-3).join("/"))}`;
+    if (f.startsWith("album:")) {
+      const a = libAlbums.find((x) => x.id === f.slice(6));
+      return a ? tracksOf(a, url, false) : [];
+    }
+    if (f === "all") return libAlbums.flatMap((a) => tracksOf(a, url, false));
+    return [];
+  }
+  if (server === NET_GUEST || (server === `smb://${NET_LOCKED_HOST}` && mockNetLoggedIn)) {
+    const host = server.slice(6);
+    if (!folder) return [folderOf("Music", "Music"), folderOf("Public", "Public")];
+    const parts = folder.split("/");
+    if (parts[0] !== "Music") return [];
+    if (parts.length === 1) return [...new Set(libAlbums.map((a) => a.artist))].map((name) => folderOf(`Music/${name}`, name));
+    if (parts.length === 2) return albumsOf(parts[1]).map((a) => folderOf(`Music/${a.artist}/${a.title}`, a.title, a, `smb://${host}/Music/${enc(a.artist)}/${enc(a.title)}/folder.jpg`));
+    const a = libAlbums.find((x) => x.artist === parts[1] && x.title === parts[2]);
+    return a ? tracksOf(a, (t, n) => `smb://${host}/Music/${enc(a.artist)}/${enc(a.title)}/${enc(`${String(n + 1).padStart(2, "0")} ${t.title}.${t.format.toLowerCase()}`)}`, true) : [];
+  }
+  if (server === `smb://${NET_LOCKED_HOST}`) throw { code: "networkLogin", server: NET_LOCKED_HOST };
+  if (server === "dlna:uuid:mock-twonky") throw { code: "networkUnreachable", server: "Twonky", detail: "connection timed out" };
+  return [];
+}
+
 function mockSummary(p: (typeof mockLists)[number]) {
   return { id: p.id, name: p.name, count: p.entries.length, duration: p.entries.reduce((s, e) => s + (e.duration ?? 0), 0), updated: p.updated, smart: !!p.smart };
 }
@@ -519,9 +590,12 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
       const np: NowPlaying = {
         path: args.path as string, ...(() => {
           const t = libTracks.find((x) => x.path === args.path);
+          const n = mockNetTracks.get(args.path as string);
           return t
             ? { title: t.title, artist: t.artist, album: t.album, year: t.year, cover: t.hasCover ? mockCover(t.albumId) : null }
-            : { title: "So What", artist: "Miles Davis", album: "Kind of Blue", year: "1959", cover: null };
+            : n
+              ? { title: n.title, artist: n.artist, album: n.album, year: n.year, cover: mockCover(n.albumId) }
+              : { title: "So What", artist: "Miles Davis", album: "Kind of Blue", year: "1959", cover: null };
         })(),
         channels: 2, duration, deviceName: dev.name, signal, rev: ++mockRev,
       };
@@ -800,6 +874,47 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
     }
     case "streaming_find_missing":
       return 1 as T;
+    case "network_servers":
+      return mockNetServers.map((s) => ({ ...s })) as T;
+    case "network_discover": {
+      await pause(1500);
+      for (const f of mockNetFound) if (!mockNetServers.some((s) => s.id === f.id)) mockNetServers.push({ ...f });
+      return mockNetServers.map((s) => ({ ...s })) as T;
+    }
+    case "network_browse": {
+      await pause(250);
+      const server = args.server as string;
+      return mockNetBrowse(server, (args.folder as string | null) ?? null) as T;
+    }
+    case "network_add_smb": {
+      await pause(600);
+      const host = String(args.host).trim().replace(/^smb:\/\//, "").replace(/[/\\]+$/, "");
+      if (!host || /[/\\ ]/.test(host)) throw { code: "other", message: "bad server address" };
+      if (host === NET_LOCKED_HOST) {
+        if (!String(args.user).trim()) throw { code: "networkLogin", server: host };
+        mockNetLoggedIn = true;
+      } else if (host !== "studio-pc.local") {
+        throw { code: "networkUnreachable", server: host, detail: "no answer on port 445" };
+      }
+      const id = `smb://${host.toLowerCase()}`;
+      const known = [...mockNetServers, ...mockNetFound].find((s) => s.id === id);
+      const s: NetServer = { id, kind: "smb", name: (args.name as string | null)?.trim() || known?.name || host, detail: known?.detail ?? host, saved: true, online: true };
+      mockNetServers = [...mockNetServers.filter((x) => x.id !== id), s];
+      return s as T;
+    }
+    case "network_forget": {
+      const id = args.server as string;
+      if (id === `smb://${NET_LOCKED_HOST}`) mockNetLoggedIn = false;
+      // (A computer still announced on the network stays in the list, unsaved; one added by hand goes.)
+      const found = mockNetFound.find((f) => f.id === id);
+      mockNetServers = mockNetServers.flatMap((s) => (s.id !== id ? [s] : found || s.online ? [{ ...s, saved: false }] : []));
+      return undefined as T;
+    }
+    case "network_art": {
+      await pause(120 + Math.random() * 300);
+      const id = mockNetArt.get(args.url as string);
+      return (id ? mockCover(id) : null) as T;
+    }
   }
   throw new Error(`mock: unknown command ${cmd}`);
 }

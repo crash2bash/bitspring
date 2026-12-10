@@ -297,6 +297,40 @@ public sealed class LibraryStoreTests
     }
 
     [Fact]
+    public async Task AFoldersTracksInTheOrderChosen()
+    {
+        var s = await Scene.Loaded();
+        var lib = s.Library;
+        lib.View = LibView.Folders;
+        Assert.Equal(FolderSort.Name, lib.FolderSort);
+        lib.OpenFolder(Path.GetDirectoryName(FakeLibrary.PlayerAlbum[0]));
+        var byName = lib.FolderTracks.Select(t => t.Title).ToList();
+        Assert.Equal(5, byName.Count);
+
+        lib.FolderSort = FolderSort.Title;
+        Assert.Equal("title", s.Settings.String("lib.folderSort", ""));
+        var titles = lib.FolderTracks.Select(t => t.Title).ToList();
+        Assert.Equal(byName.Order(Comparer<string>.Create(TextOrder.English.Compare)), titles);
+        // Play all takes them so.
+        Assert.Equal(lib.FolderTracks.Select(t => t.Path), lib.FolderAllTracks().Select(t => t.Path));
+
+        lib.FolderSort = FolderSort.Duration;
+        var lengths = lib.FolderTracks.Select(t => t.Track.Duration).ToList();
+        Assert.Equal(lengths.OrderDescending(), lengths);
+
+        // A folder of folders: each one's own tracks sorted, the folders in their order.
+        lib.FolderSort = FolderSort.Title;
+        lib.OpenFolder(Path.Join(FakeLibrary.Music, "Ada Marlow"));
+        var ada = lib.Folder!;
+        var each = ada.Folders.SelectMany(f => f.AllTracks().OrderBy(t => t.Title, Comparer<string>.Create(TextOrder.English.Compare))).Select(t => t.Path);
+        Assert.Equal(each, lib.AllTracksOf(ada).Select(t => t.Path));
+
+        // Back to the files by name.
+        lib.FolderSort = FolderSort.Name;
+        Assert.Equal(ada.AllTracks().Select(t => t.Path), lib.AllTracksOf(ada).Select(t => t.Path));
+    }
+
+    [Fact]
     public async Task ShowInFoldersOpensTheAlbumsFolder()
     {
         var s = await Scene.Loaded();

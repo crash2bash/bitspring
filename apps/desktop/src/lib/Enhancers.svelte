@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, deviceLabel, dsdOutNoteText, isAndroid, isIOS, type Crossfeed, type DsdOrder, type DsdOut, type DspSettings, type IrInfo, type LevelMode, type LoudnessStatus, type Signal, type UpsampleFilter, type UpsampleTaps } from "./api";
+  import { api, deviceLabel, dsdOutNoteText, isAndroid, isIOS, isRemoteTrack, type Crossfeed, type DsdOrder, type DsdOut, type DspSettings, type IrInfo, type LevelMode, type LoudnessStatus, type Signal, type UpsampleFilter, type UpsampleTaps } from "./api";
   import { list, num, sentences, t } from "./i18n.svelte";
   import SheetBar from "./SheetBar.svelte";
   import { sheet } from "./sheet";
@@ -63,8 +63,8 @@
   let lossyOn = $derived(settings.headroom || settings.restoreHighs);
 
   // A blind test needs something to compare (processing that reshapes the sound) and a file
-  // to compare it on (the playing track; not a streaming one).
-  let canTest = $derived(!!track && !/^(qobuz|tidal):/.test(track.path) && !!(eqName || settings.convolution || settings.crossfeed));
+  // to compare it on (the playing track; not a streaming one, nor one on the network).
+  let canTest = $derived(!!track && !isRemoteTrack(track.path) && !!(eqName || settings.convolution || settings.crossfeed));
   function blindTest() {
     if (!track) return;
     open = false;
@@ -73,7 +73,7 @@
   // The long filter against the standard one: only while one plays this track (the test
   // takes its rate and filter from what plays), and not while DSD output runs (the test plays
   // PCM: it wouldn't be what is heard).
-  let canTestFilter = $derived(!!track && !/^(qobuz|tidal):/.test(track.path) && !!signal?.upsampleFilter && !signal?.dsdOut);
+  let canTestFilter = $derived(!!track && !isRemoteTrack(track.path) && !!signal?.upsampleFilter && !signal?.dsdOut);
   function filterTest() {
     if (!track) return;
     open = false;

@@ -37,6 +37,9 @@ pub struct WebApp {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Account {
     pub app_id: String,
+    /// Kept by the system's store (`Streaming`), not in the file: read only from a file
+    /// written before.
+    #[serde(default, skip_serializing)]
     pub token: String,
     pub user_id: i64,
     pub user: Option<String>,

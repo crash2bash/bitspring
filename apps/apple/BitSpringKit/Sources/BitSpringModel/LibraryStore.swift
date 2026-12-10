@@ -37,8 +37,8 @@ public enum ListPlace {
 /// The library as Library.svelte keeps it (Android's LibraryState and LibraryNav): its status
 /// (folders, scan progress, counts), the albums and tracks (fetched again only when the
 /// library's revision moves), the lists' settings under the web UI's keys (`lib.view`,
-/// `lib.albumSort`, `lib.trackSort`, `lib.trackAsc`, `lib.hiResOnly`, `lib.favOnly`), the
-/// search, and where the screens are in it (the pages pushed, the album open).
+/// `lib.albumSort`, `lib.trackSort`, `lib.trackAsc`, `lib.folderSort`, `lib.hiResOnly`,
+/// `lib.favOnly`), the search, and where the screens are in it (the pages pushed, the album open).
 ///
 /// The lists are worked out off the main actor, the newest request only, and published whole:
 /// a search keystroke or a change of order over thirty thousand tracks never holds the main
@@ -84,6 +84,15 @@ public final class LibraryStore {
 
     public private(set) var trackSort: TrackSort
     public private(set) var trackAscending: Bool
+
+    /// The order of a folder's own tracks in the Folders section (`lib.folderSort`): its files by
+    /// name, or as the track list sorts. What "Play all" and the queue take too.
+    public var folderSort: FolderSort {
+        didSet {
+            guard folderSort != oldValue else { return }
+            settings.put("lib.folderSort", folderSort.rawValue)
+        }
+    }
 
     public var hiResOnly: Bool {
         didSet {
@@ -230,6 +239,7 @@ public final class LibraryStore {
         albumSort = AlbumSort(rawValue: settings.string("lib.albumSort", "artist")) ?? .artist
         trackSort = TrackSort(rawValue: settings.string("lib.trackSort", "artist")) ?? .artist
         trackAscending = settings.bool("lib.trackAsc", true)
+        folderSort = FolderSort.of(settings.string("lib.folderSort", FolderSort.name.rawValue))
         hiResOnly = settings.bool("lib.hiResOnly", false)
         favOnly = settings.bool("lib.favOnly", false)
         // The track waiting to resume is shown as the library knows it.
@@ -669,9 +679,33 @@ public final class LibraryStore {
 
     /// Everything below a folder, in the order shown, played, shuffled or queued; the cover
     /// leads back to the folder.
-    public func play(folder f: FolderNode) { play(f.allTracks(), source: PlayedFrom(.folder, f.path)) }
-    public func shuffle(folder f: FolderNode) { shuffle(f.allTracks(), source: PlayedFrom(.folder, f.path)) }
-    public func enqueue(folder f: FolderNode) { enqueue(f.allTracks()) }
+    public func play(folder f: FolderNode) { play(inOrder(f), source: PlayedFrom(.folder, f.path)) }
+    public func shuffle(folder f: FolderNode) { shuffle(inOrder(f), source: PlayedFrom(.folder, f.path)) }
+    public func enqueue(folder f: FolderNode) { enqueue(inOrder(f)) }
+
+    /// Everything below a folder as "Play all" plays it: each folder's own tracks in
+    /// ``folderSort``'s order, the folders in theirs.
+    public func inOrder(_ f: FolderNode) -> [LibTrack] {
+        let (sort, order) = (folderSort, order)
+        return f.allTracks { sortFolderTracks($0, sort, order: order) }
+    }
+
+    /// A folder's own tracks (or a search's finds) as the Folders section lists them: in
+    /// ``folderSort``'s order. The last answer is kept: a list drawn again for the same tracks
+    /// isn't sorted again.
+    public func inFolderOrder(_ tracks: [LibTrack]) -> [LibTrack] {
+        if let kept = folderOrderKept, kept.sort == folderSort, kept.locale == order.locale.identifier, kept.tracks == tracks {
+            return kept.sorted
+        }
+        let sorted = sortFolderTracks(tracks, folderSort, order: order)
+        folderOrderKept = (folderSort, order.locale.identifier, tracks, sorted)
+        return sorted
+    }
+
+    @ObservationIgnored private var folderOrderKept: (sort: FolderSort, locale: String, tracks: [LibTrack], sorted: [LibTrack])?
+
+    /// The order of names in the UI language (what the network's folders sort by too).
+    public var textOrder: TextOrder { order }
 
     /// A track of the Folders section tapped: the tracks listed (the open folder's files, or a
     /// search's finds) from that one, the cover leading back to the open folder (from a search

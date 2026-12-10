@@ -121,6 +121,8 @@ extension Strings {
         case "irChannels": return t("error.irChannels", ["channels": num(e.channels ?? 0)])
         case "irTooLong": return t("error.irTooLong", ["seconds": num(e.seconds ?? 0)])
         case "serviceUnreachable": return t("error.serviceUnreachable", ["service": e.service, "detail": e.detail])
+        case "networkLogin": return t("error.networkLogin", ["server": e.server])
+        case "networkUnreachable": return t("error.networkUnreachable", ["server": e.server, "detail": e.detail])
         default: return t("error.\(e.code)", ["detail": e.detail, "service": e.service])
         }
     }

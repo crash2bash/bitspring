@@ -8,10 +8,11 @@ public func serviceOf(_ path: String?) -> String? {
 }
 
 /// A track that can carry a mark: a file, not a streaming service's track (those have that
-/// service's own favourites) and not a playlist line whose file was never found.
+/// service's own favourites), not one on the network (nothing of a file's applies to it) and not
+/// a playlist line whose file was never found.
 public func markable(_ path: String?) -> Bool {
     guard let path, !path.isEmpty else { return false }
-    return serviceOf(path) == nil && !path.hasPrefix("missing:")
+    return !isRemotePath(path) && !path.hasPrefix("missing:")
 }
 
 /// What the listener marked: favourite tracks and albums, and ratings (marks.svelte.ts,

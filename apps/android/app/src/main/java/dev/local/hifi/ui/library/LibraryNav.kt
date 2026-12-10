@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import dev.local.hifi.core.Album
 import dev.local.hifi.core.AlbumGroup
 import dev.local.hifi.core.AlbumSort
+import dev.local.hifi.core.FolderSort
 import dev.local.hifi.core.FolderTree
 import dev.local.hifi.core.LibView
 import dev.local.hifi.core.LibTrack
@@ -40,6 +41,11 @@ class LibraryNav(private val settings: UiSettings) {
     var trackAsc: Boolean
         get() = settings.bool("lib.trackAsc", true)
         set(v) = settings.putBool("lib.trackAsc", v)
+
+    /** The order of a folder's tracks in the Folders section: its files by name, or as the Tracks list sorts. */
+    var folderSort: FolderSort
+        get() = FolderSort.of(settings.string("lib.folderSort", FolderSort.Name.id))
+        set(v) = settings.putString("lib.folderSort", v.id)
     var hiResOnly: Boolean
         get() = settings.bool("lib.hiResOnly", false)
         set(v) = settings.putBool("lib.hiResOnly", v)

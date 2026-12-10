@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import dev.local.hifi.R
 import dev.local.hifi.core.PlayedFrom
 import dev.local.hifi.core.AlbumSort
+import dev.local.hifi.core.FolderSort
 import dev.local.hifi.core.LibView
 import dev.local.hifi.core.LibraryState
 import dev.local.hifi.core.PlayerState
@@ -93,6 +94,7 @@ fun LibraryToolbar(nav: LibraryNav, library: LibraryState, player: PlayerState, 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (view != LibView.Tracks && view != LibView.Playlists && view != LibView.Folders) SortChip(nav)
+                if (view == LibView.Folders) TrackSortChip(nav.folderSort, FolderSort.entries, "lib.trackSort.name", onSelect = { nav.folderSort = it })
                 if (view == LibView.Tracks) {
                     // Everything listed: the whole library, or what the search and the filters leave of it.
                     val shown = nav.tracksShown

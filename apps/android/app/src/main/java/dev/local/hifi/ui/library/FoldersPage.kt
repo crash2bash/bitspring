@@ -51,6 +51,8 @@ import dev.local.hifi.R
 import dev.local.hifi.core.PlayedFrom
 import dev.local.hifi.core.FolderNode
 import dev.local.hifi.core.FolderTree
+import dev.local.hifi.core.IcuOrder
+import dev.local.hifi.core.sortFolderTracks
 import dev.local.hifi.core.LibTrack
 import dev.local.hifi.core.LibraryState
 import dev.local.hifi.core.PlayerState
@@ -78,6 +80,13 @@ import kotlinx.coroutines.launch
 
 /** A search's finds: the folders and the tracks, for the term they were looked for with. */
 private class FolderSearch(val term: String, val hits: Pair<List<FolderNode>, List<LibTrack>>)
+
+/** Everything below [this] as "Play" plays it: each folder's tracks in the order chosen on the toolbar. */
+fun FolderNode.inOrder(nav: LibraryNav, tag: String): List<LibTrack> {
+    val sort = nav.folderSort
+    val order = IcuOrder(tag)
+    return allTracks { sortFolderTracks(it, sort, order) }
+}
 
 /** The folder the Folders section shows: the one kept, if it is still there, else the nearest one above it. */
 fun shownFolder(tree: FolderTree, kept: String?): FolderNode? = tree.nearest(kept)
@@ -119,7 +128,11 @@ fun FoldersPage(nav: LibraryNav, library: LibraryState, player: PlayerState, pic
     }
     val results = found?.takeIf { term.isNotEmpty() }
     val folders: List<FolderNode> = if (term.isNotEmpty()) results?.hits?.first.orEmpty() else node?.folders ?: tree.roots
-    val tracks: List<LibTrack> = if (term.isNotEmpty()) results?.hits?.second.orEmpty() else node?.tracks.orEmpty()
+    val inFolder: List<LibTrack> = if (term.isNotEmpty()) results?.hits?.second.orEmpty() else node?.tracks.orEmpty()
+    // In the order chosen on the toolbar (the files by name, unless another is), the same that "Play" plays them in.
+    val sort = nav.folderSort
+    val tag = s.locale.tag
+    val tracks = remember(inFolder, sort, tag) { sortFolderTracks(inFolder, sort, IcuOrder(tag)) }
     // The toolbar's count says what the list shows (a search's finds, while there is one).
     SideEffect { nav.folderFound = results?.hits?.let { (f, t) -> f.size to t.size } }
 
@@ -130,8 +143,8 @@ fun FoldersPage(nav: LibraryNav, library: LibraryState, player: PlayerState, pic
         if (node != null && term.isEmpty()) {
             item(key = "actions", contentType = "actions") {
                 Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 2.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PillButton(s.t("lib.playAll"), primary = true) { player.playPaths(node.allTracks().map { it.path }, 0, PlayedFrom(PlayedFrom.Kind.Folder, node.path)) }
-                    PillButton(s.t("common.shuffle"), primary = false) { player.playShuffled(node.allTracks().map { it.path }, PlayedFrom(PlayedFrom.Kind.Folder, node.path)) }
+                    PillButton(s.t("lib.playAll"), primary = true) { player.playPaths(node.inOrder(nav, tag).map { it.path }, 0, PlayedFrom(PlayedFrom.Kind.Folder, node.path)) }
+                    PillButton(s.t("common.shuffle"), primary = false) { player.playShuffled(node.inOrder(nav, s.locale.tag).map { it.path }, PlayedFrom(PlayedFrom.Kind.Folder, node.path)) }
                     Text(
                         s.list(s.tn("lib.nTracks", node.trackCount), s.longDuration(node.duration)),
                         style = Type.small,
@@ -179,6 +192,7 @@ fun FoldersPage(nav: LibraryNav, library: LibraryState, player: PlayerState, pic
                 onPlay = { player.playPaths(tracks.map { it.path }, i, (node ?: tree.folderOf(tr.path))?.let { PlayedFrom(PlayedFrom.Kind.Folder, it.path) }) },
                 // Found by a search: the folder it is in, under the title.
                 sub = if (term.isNotEmpty()) tree.folderOf(tr.path)?.name else null,
+                cover = true,
             )
         }
     }
@@ -308,7 +322,8 @@ private fun FolderActions(f: FolderNode, nav: LibraryNav, library: LibraryState,
     var asking by remember(f.path) { mutableStateOf(false) }
     var error by remember(f.path) { mutableStateOf<String?>(null) }
     val close = { nav.folderMenu = null }
-    fun paths() = f.allTracks().map { it.path }
+    val tag = s.locale.tag
+    fun paths() = f.inOrder(nav, tag).map { it.path }
 
     Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         FolderThumb(f, 56)
@@ -321,7 +336,7 @@ private fun FolderActions(f: FolderNode, nav: LibraryNav, library: LibraryState,
     ActionRow(R.drawable.ic_shuffle, s.t("common.shuffle")) { player.playShuffled(paths(), PlayedFrom(PlayedFrom.Kind.Folder, f.path)); close() }
     ActionRow(R.drawable.ic_queue_music, s.t("lib.enqueue")) { player.enqueue(paths()); close() }
     ActionRow(R.drawable.ic_swipe_playlist, s.t("pl.add")) {
-        val tracks = f.allTracks()
+        val tracks = f.inOrder(nav, tag)
         close()
         picker.open(tracks.map(LibTrack::entry), f.name, null)
     }

@@ -8,7 +8,8 @@
 #   PlaybackService.update/progress/clear (media notification), nativeCommand, nativeSetVolume;
 #   MainActivity.pickFolder, nativeFolderPicked, nativeStorageGranted;
 #   Updater.allowed/install (builds with the updater); HiddenSheets.granted/copy;
-#   UsbAudio list/requestPermission/open/descriptors/streaming/hardwareVolume/close, nativeUsbChanged.
+#   UsbAudio list/requestPermission/open/descriptors/streaming/hardwareVolume/close, nativeUsbChanged;
+#   core.Secrets get/set/delete (secrets.rs).
 # Without them a release build drops what only Rust calls (no media notification, no USB DAC)
 # and renames the native callbacks Rust exports as Java_dev_local_hifi_*.
 -keep class dev.local.hifi.PlaybackService { *; }
@@ -18,6 +19,7 @@
 -keep class dev.local.hifi.MainActivity$Companion { *; }
 -keep class dev.local.hifi.UsbAudio { *; }
 -keep class dev.local.hifi.HiddenSheets { *; }
+-keep class dev.local.hifi.core.Secrets { *; }
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }

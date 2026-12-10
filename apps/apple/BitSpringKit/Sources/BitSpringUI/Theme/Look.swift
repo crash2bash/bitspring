@@ -136,6 +136,12 @@ enum DesignIcon {
         Layer(d: circle(5, 12, 1.8), knockout: true), Layer(d: circle(10, 7, 1.8), knockout: true), Layer(d: circle(15, 11, 1.8), knockout: true),
     ]
     static let queue = [Layer(d: "M3.5 5.5h9M3.5 10h9M3.5 14.5h5.5M15.5 8.5v6.2a1.7 1.7 0 11-1.2-1.6")]
+    /// The Network's: two servers in a rack, a light on each.
+    static let network = [
+        Layer(d: box(3.5, 3.5, 13, 5.4, 1.4)), Layer(d: box(3.5, 11.1, 13, 5.4, 1.4)),
+        Layer(d: circle(6.4, 6.2, 0.9), fill: true, stroke: 0), Layer(d: circle(6.4, 13.8, 0.9), fill: true, stroke: 0),
+        Layer(d: "M10 6.2h3.5M10 13.8h3.5"),
+    ]
 
     static func tab(_ tab: AppTab) -> [Layer] {
         switch tab {
@@ -144,6 +150,7 @@ enum DesignIcon {
         case .eq: equalizer
         case .queue: queue
         case .streaming: player
+        case .network: network
         }
     }
 
