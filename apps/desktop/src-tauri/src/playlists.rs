@@ -255,7 +255,7 @@ fn resolve(entries: &[Entry], tracks: &[TrackInfo], base: Option<&Path>, known_s
         .into_iter()
         .zip(entries)
         .map(|(found, e)| {
-            let on_network = e.location.as_deref().map(str::trim).filter(|l| crate::network::is_uri(l) && known_server(l));
+            let on_network = e.location.as_deref().and_then(crate::network::imported_uri).filter(|l| known_server(l));
             let fallback_title = || {
                 e.location
                     .as_deref()
@@ -271,7 +271,7 @@ fn resolve(entries: &[Entry], tracks: &[TrackInfo], base: Option<&Path>, known_s
                 isrc: e.isrc.clone(),
             };
             match found {
-                _ if on_network.is_some() => own(on_network.map(str::to_string)),
+                _ if on_network.is_some() => own(on_network.clone()),
                 Some(Found::Library(i)) => PlaylistEntry { isrc: e.isrc.clone(), ..from_library(&tracks[i]) },
                 Some(Found::File(p)) => own(Some(p)),
                 Some(Found::Stream(uri)) => own(Some(uri)),
@@ -626,7 +626,8 @@ mod tests {
     #[test]
     fn network_tracks_come_back_from_an_exported_playlist() {
         let entry = |l: &str, title: &str| Entry { location: Some(l.into()), title: Some(title.into()), ..Default::default() };
-        let smb = "smb://nas.local/music/A & B/01 Ünï%.flac";
+        // (As browsing names it: the share's parts encoded.)
+        let smb = &hifi_shares::SmbUri { host: "nas.local".into(), share: "music".into(), path: "A & B/01 Ünï%.flac".into() }.to_uri();
         let dlna = "http://10.0.0.2:8200/MediaItems/42.dsf";
         let elsewhere = "http://203.0.113.9/x.flac";
         let entries = vec![entry(smb, "One"), entry(dlna, "Two"), entry(elsewhere, "Three"), entry("smb://stranger/m/a.flac", "Four")];
@@ -636,7 +637,7 @@ mod tests {
             let parsed = &playlist::parse(text.as_bytes(), name).unwrap()[0];
             let got = resolve(&parsed.entries, &[], None, &known);
             let uris: Vec<Option<&str>> = got.iter().map(|e| e.uri.as_deref()).collect();
-            assert_eq!(uris, [Some(smb), Some(dlna), None, None], "{name}: {text}");
+            assert_eq!(uris, [Some(smb.as_str()), Some(dlna), None, None], "{name}: {text}");
             assert_eq!(got[0].title, "One");
         }
     }

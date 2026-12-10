@@ -51,7 +51,7 @@ data class SavedPlace(
 }
 
 @Serializable
-data class SavedLabel(val title: String, val artist: String? = null)
+data class SavedLabel(val title: String, val artist: String? = null, val album: String? = null, val duration: Double? = null)
 
 /**
  * The few numbers that change while music plays, kept apart from the [SavedPlace] they go with

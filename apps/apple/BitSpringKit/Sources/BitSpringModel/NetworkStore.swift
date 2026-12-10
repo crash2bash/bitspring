@@ -153,10 +153,14 @@ public final class NetworkStore {
         return Task {
             async let core = api.networkDiscover()
             async let shares = finder?() ?? []
-            let list = try? await core
+            var list = try? await core
             found = await shares
-            // Known to the core too: a queue or playlist with tracks there is playable.
-            if finder != nil { try? await api.networkFoundSmb(found) }
+            // Known to the core too: a queue or playlist with tracks there is playable. Then
+            // its list again: the one above still had the last search's finds.
+            if finder != nil {
+                try? await api.networkFoundSmb(found)
+                if list != nil { list = (try? await api.networkServers()) ?? list }
+            }
             if let list { servers = merged(list) } else { servers = merged(servers.filter { !isFound($0) }) }
             searching = false
             searched = true

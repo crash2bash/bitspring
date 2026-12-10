@@ -206,6 +206,9 @@ pub struct Streaming {
     unmoved: Mutex<Unmoved>,
     /// TIDAL PKCE verifier of the sign-in under way.
     pending_tidal: Mutex<Option<tidal::Pending>>,
+    /// One change of who is signed in at a time (a sign-in, a sign-out, a refresh's token
+    /// kept): each one's store and file together, never one between another's two.
+    signing: Mutex<()>,
     covers: Mutex<HashMap<String, Arc<Vec<u8>>>>,
 }
 
@@ -218,6 +221,7 @@ impl Streaming {
             secrets,
             unmoved: Mutex::default(),
             pending_tidal: Mutex::new(None),
+            signing: Mutex::new(()),
             covers: Mutex::new(HashMap::new()),
         };
         s.migrate();
@@ -304,6 +308,7 @@ impl Streaming {
     /// on its way: nothing of it stays.
     fn refreshed_tidal(&self, key: &str, account: &tidal::Account) {
         let current = |s: &Saved| s.tidal_key == key && s.tidal.is_some();
+        let _one = self.signing.lock().unwrap();
         if key.is_empty() || !current(&self.saved.lock().unwrap()) {
             return;
         }
@@ -424,6 +429,7 @@ impl Streaming {
                     .or_else(|| http::query_param(redirected, "code"))
                     .ok_or_else(|| anyhow!("Qobuz returned no sign-in code"))?;
                 let account = qobuz::finish_login(&app, &code)?;
+                let _one = self.signing.lock().unwrap();
                 // Under a key of its own (a store that won't keep it: it lasts this run).
                 let key = new_token_key();
                 let _ = self.secrets.set(&token_name(Service::Qobuz, &key), &account.token);
@@ -440,6 +446,7 @@ impl Streaming {
                 let pending = self.pending_tidal.lock().unwrap().take().ok_or_else(|| anyhow!(UserError::SignInCancelled))?;
                 let code = http::query_param(redirected, "code").ok_or_else(|| anyhow!("TIDAL returned no sign-in code"))?;
                 let account = tidal::finish_login(&pending, &code)?;
+                let _one = self.signing.lock().unwrap();
                 let key = new_token_key();
                 let _ = self.secrets.set(&token_name(Service::Tidal, &key), &account.refresh_token);
                 let old = {
@@ -459,6 +466,7 @@ impl Streaming {
     /// Signed out, the token forgotten first: if the system's store won't let go of it (locked),
     /// nothing changes and the error says so.
     pub fn logout(&self, svc: Service) -> Result<()> {
+        let _one = self.signing.lock().unwrap();
         let key = {
             let s = self.saved.lock().unwrap();
             match svc {

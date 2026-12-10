@@ -115,10 +115,12 @@ impl Remote {
         if kept || in_file { Ok(()) } else { Err("The address lasts until BitSpring quits: the system's keychain didn't keep it.".into()) }
     }
 
-    fn start(&self, app: &AppHandle) -> std::io::Result<()> {
+    /// Serve the page. Running, it may still say what didn't work: the address wasn't kept
+    /// (it lasts until BitSpring quits).
+    fn start(&self, app: &AppHandle) -> std::io::Result<Option<String>> {
         let mut running = self.running.lock().unwrap();
         if running.is_some() {
-            return Ok(());
+            return Ok(None);
         }
         let mut c = self.config.lock().unwrap();
         // The address as it was: a new one only when there surely was none (a store that can't
@@ -149,8 +151,7 @@ impl Remote {
         })?;
         *running = Some(Running { port, stop });
         drop(c);
-        let _ = self.save();
-        Ok(())
+        Ok(self.save().err())
     }
 
     fn stop(&self) {
@@ -210,7 +211,7 @@ pub fn remote_status(remote: State<'_, Remote>) -> RemoteStatus {
 pub fn remote_enable(app: AppHandle, remote: State<'_, Remote>, enabled: bool) -> RemoteStatus {
     remote.config.lock().unwrap().enabled = enabled;
     let _ = remote.save();
-    let error = if enabled { remote.start(&app).err().map(|e| e.to_string()) } else { None };
+    let error = if enabled { started(remote.start(&app)) } else { None };
     if !enabled {
         remote.stop();
     }
@@ -232,8 +233,13 @@ pub fn remote_new_address(app: AppHandle, remote: State<'_, Remote>) -> RemoteSt
     let saved = remote.save();
     let _ = remote.secrets.delete(&old);
     let enabled = remote.config.lock().unwrap().enabled;
-    let error = if enabled { remote.start(&app).err().map(|e| e.to_string()) } else { None };
+    let error = if enabled { started(remote.start(&app)) } else { None };
     remote.status(error.or(saved.err()))
+}
+
+/// What to tell the user of a start: why it didn't, or what didn't work though it did.
+fn started(r: std::io::Result<Option<String>>) -> Option<String> {
+    r.unwrap_or_else(|e| Some(e.to_string()))
 }
 
 // ---------------------------------------------------------------------------------------------

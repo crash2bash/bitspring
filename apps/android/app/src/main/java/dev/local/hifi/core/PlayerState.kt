@@ -289,7 +289,7 @@ class PlayerState(
                 path = path,
                 title = t?.title ?: label?.title ?: trackName(path),
                 artist = t?.artist ?: label?.artist,
-                album = t?.album ?: w.album,
+                album = t?.album ?: w.album ?: label?.album,
                 year = t?.year,
                 cover = w.cover,
                 channels = t?.channels ?: 2,
@@ -461,7 +461,7 @@ class PlayerState(
         val w = waiting?.takeIf { spot.index == q.index }
         val track = n?.takeIf { it.path == path && spot.index == q.index }
         val words = HashMap<String, SavedLabel>()
-        for (p in q.paths) labels[p]?.let { words[p] = SavedLabel(it.title, it.artist) }
+        for (p in q.paths) labels[p]?.let { words[p] = SavedLabel(it.title, it.artist, it.album, it.duration) }
         return SavedPlace(
             paths = q.paths,
             straight = q.straight,

@@ -130,6 +130,9 @@ pub struct Network {
     /// The copy of each address found this run to be of the file as the server has it now:
     /// used again without asking the server (a seek reopens it).
     checked: Mutex<HashMap<String, PathBuf>>,
+    /// Counts sign-ins changed and computers forgotten: a copy under way when it moves is not
+    /// kept (it was made as who we were before).
+    copies_era: std::sync::atomic::AtomicU64,
     /// What a media server's answer said a file is, for addresses that don't say (after a
     /// restart, before the folder is browsed again).
     told_kind: Mutex<HashMap<String, String>>,
@@ -154,6 +157,7 @@ pub fn init(app: &AppHandle) {
         failed_copy: Mutex::new(None),
         copy_covers: Mutex::default(),
         checked: Mutex::default(),
+        copies_era: Default::default(),
         told_kind: Mutex::default(),
     };
     n.migrate();
@@ -202,6 +206,8 @@ impl Network {
 
     /// The copies in the cache of files on `host`, and what this run knew of them.
     fn forget_copies(&self, host: &str) {
+        // First: a copy under way now isn't kept.
+        self.copies_era.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let host = host.to_ascii_lowercase();
         self.checked.lock().unwrap().retain(|uri, _| uri_host(uri) != host);
         if let Some(dir) = &self.cache {
@@ -727,6 +733,18 @@ pub fn is_known(uri: &str) -> bool {
     crate::APP.get().is_some_and(|app| net(app).knows(uri))
 }
 
+/// A network address from outside (an imported playlist) as it is kept: an `smb://` one in its
+/// own form with no user name or password in it (`smb://user:pass@nas/…` → `smb://nas/…`); an
+/// `http://` one with any is refused. None: not a network address, or not one to keep.
+pub fn imported_uri(location: &str) -> Option<String> {
+    let l = location.trim();
+    if hifi_shares::is_smb_uri(l) {
+        return SmbUri::parse(l).ok().map(|u| u.to_uri());
+    }
+    let authority = l.strip_prefix("http://")?.split(['/', '?', '#']).next()?;
+    (!authority.is_empty() && !authority.contains('@')).then(|| l.to_string())
+}
+
 /// Whether an address from outside (an imported playlist) may be kept: see `Network::serves`.
 pub fn is_served(uri: &str) -> bool {
     crate::APP.get().is_some_and(|app| net(app).serves(uri))
@@ -961,9 +979,14 @@ fn fnv(s: &str) -> u64 {
     h
 }
 
-/// The server of a network address, as copies are named by it.
+/// The server of a network address, as copies are named by it: as the address names it (an
+/// `smb://` one's decoded, as its computer is saved), in lower case.
 fn uri_host(uri: &str) -> String {
-    host_of(uri).to_ascii_lowercase()
+    match SmbUri::parse(uri) {
+        Ok(u) if hifi_shares::is_smb_uri(uri) => u.host,
+        _ => host_of(uri),
+    }
+    .to_ascii_lowercase()
 }
 
 /// The start of the names of `uri`'s copies: its server, then the address.
@@ -1020,6 +1043,9 @@ fn local_copy(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
 }
 
 fn copy_into(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
+    let era = n.copies_era.load(std::sync::atomic::Ordering::SeqCst);
+    // The sign-in changed (or the computer was forgotten) since this began: not ours to keep.
+    let moved_on = || n.copies_era.load(std::sync::atomic::Ordering::SeqCst) != era;
     // The file, its length if said, what it is now (its length and when it last changed); or the
     // error, and whether the server refused us (a file no longer ours to read).
     type Opened = (Box<dyn Read>, Option<u64>, String);
@@ -1061,7 +1087,7 @@ fn copy_into(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
         }
     };
     let path = cache_path(n, uri, &stamp).ok_or_else(|| anyhow::anyhow!("no cache folder"))?;
-    if path.is_file() {
+    if path.is_file() && !moved_on() {
         touch(&path);
         n.checked.lock().unwrap().insert(uri.to_string(), path.clone());
         return Ok(path);
@@ -1094,6 +1120,9 @@ fn copy_into(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
         }
         out.flush()?;
         out.sync_all()?;
+        if moved_on() {
+            return Err(std::io::Error::other("the sign-in changed while the file was being copied"));
+        }
         std::fs::rename(&part, &path)
     })();
     if let Err(e) = result {
@@ -1101,6 +1130,10 @@ fn copy_into(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
         return Err(e.into());
     }
     trim_cache(dir, CACHE_LIMIT, &path);
+    if moved_on() {
+        let _ = std::fs::remove_file(&path);
+        anyhow::bail!("the sign-in changed while the file was being copied");
+    }
     n.checked.lock().unwrap().insert(uri.to_string(), path.clone());
     Ok(path)
 }
@@ -1148,6 +1181,7 @@ mod tests {
             failed_copy: Mutex::new(None),
             copy_covers: Mutex::default(),
             checked: Mutex::default(),
+            copies_era: Default::default(),
             told_kind: Mutex::default(),
         }
     }
@@ -1460,6 +1494,62 @@ mod tests {
         n.checked.lock().unwrap().clear();
         *n.failed_copy.lock().unwrap() = None;
         assert!(local_copy(&n, &url).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_imported_address_keeps_no_password() {
+        assert_eq!(imported_uri("smb://me:secret@nas.local/music/a%20b.flac").as_deref(), Some("smb://nas.local/music/a%20b.flac"));
+        assert_eq!(imported_uri(" smb://nas.local/music/a b.flac ").as_deref(), Some("smb://nas.local/music/a%20b.flac"));
+        assert_eq!(imported_uri("smb://nas.local/../etc"), None);
+        assert_eq!(imported_uri("http://10.0.0.2:8200/MediaItems/1.flac").as_deref(), Some("http://10.0.0.2:8200/MediaItems/1.flac"));
+        assert_eq!(imported_uri("http://me:secret@10.0.0.2:8200/MediaItems/1.flac"), None);
+        assert_eq!(imported_uri("/Music/a.flac"), None);
+    }
+
+    #[test]
+    fn copies_are_named_by_the_computer_as_it_is_saved() {
+        // A host the address has to encode: the same name for the copy and for forgetting it.
+        let host = "fe80::1%en0";
+        let uri = SmbUri { host: host.into(), share: "m".into(), path: "a.dsf".into() }.to_uri();
+        assert_eq!(uri_host(&uri), host);
+        assert!(copy_prefix(&uri).starts_with(&format!("{:08x}-", fnv(host) as u32)));
+        assert_eq!(uri_host("http://10.0.0.2:8200/x"), "10.0.0.2:8200");
+    }
+
+    #[test]
+    fn a_copy_made_as_who_we_were_before_isnt_kept() {
+        let dir = temp_dir("era");
+        let mut n = network(None, Saved::default(), Secrets::new(MemoryStore::default(), ""));
+        n.cache = Some(dir.clone());
+        // A server slow to send: the sign-in changes meanwhile.
+        let url = {
+            use std::net::TcpListener;
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                let (mut c, _) = l.accept().unwrap();
+                let mut r = std::io::BufReader::new(c.try_clone().unwrap());
+                let mut line = String::new();
+                while std::io::BufRead::read_line(&mut r, &mut line).unwrap_or(0) > 2 {
+                    line.clear();
+                }
+                let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: audio/x-dsf\r\nContent-Length: 4\r\n\r\nab");
+                std::thread::sleep(Duration::from_millis(300));
+                let _ = c.write_all(b"cd");
+            });
+            format!("http://127.0.0.1:{port}/x")
+        };
+        let n = Arc::new(n);
+        let copying = {
+            let (n, url) = (n.clone(), url.clone());
+            std::thread::spawn(move || local_copy(&n, &url))
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        n.forget_copies("127.0.0.1");
+        assert!(copying.join().unwrap().is_err());
+        assert!(n.checked.lock().unwrap().is_empty());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "nothing left in the cache");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

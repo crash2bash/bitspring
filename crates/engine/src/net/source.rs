@@ -167,7 +167,13 @@ impl HttpSource {
             match status {
                 206 => {
                     // "bytes 100-199/1234" (or ".../*").
-                    let total = headers.get("content-range").and_then(|c| c.rsplit('/').next()).and_then(|t| t.trim().parse::<u64>().ok());
+                    let range = headers.get("content-range");
+                    // Where the part starts: read from anywhere else, every byte would be off.
+                    let start = range.and_then(|c| c.trim().strip_prefix("bytes")).and_then(|r| r.trim().split('-').next()).and_then(|a| a.trim().parse::<u64>().ok());
+                    if start != Some(from) {
+                        bail!("the server sent another part of the file than asked ({}, from {from})", range.map_or("no Content-Range", |c| c.as_str()));
+                    }
+                    let total = range.and_then(|c| c.rsplit('/').next()).and_then(|t| t.trim().parse::<u64>().ok());
                     self.ranges = true;
                     self.len = total.or(self.len).or(length.map(|l| l + from));
                     self.pos = from;
@@ -412,6 +418,18 @@ mod tests {
         s.read_exact(&mut b).unwrap();
         assert!(s.seek(SeekFrom::Start(0)).is_err(), "back to the start: asked for again, refused");
         assert!(s.is_seekable(), "still a file that seeks");
+    }
+
+    #[test]
+    fn a_part_from_elsewhere_than_asked_is_an_error() {
+        // Asked from 0, it says from 100: its bytes would all be read as the wrong ones.
+        let url = script(vec!["HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 100-103/200\r\nContent-Length: 4\r\n\r\nabcd"]);
+        assert!(HttpSource::open(&url).is_err());
+        let url = script(vec!["HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/*\r\nContent-Length: 4\r\n\r\nabcd"]);
+        let mut s = HttpSource::open(&url).unwrap();
+        let mut b = [0u8; 4];
+        s.read_exact(&mut b).unwrap();
+        assert_eq!(&b, b"abcd");
     }
 
     #[test]

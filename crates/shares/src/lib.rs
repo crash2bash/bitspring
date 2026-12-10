@@ -420,7 +420,7 @@ impl SmbUri {
         let host = host.rsplit_once('@').map_or(host.clone(), |(_, h)| h.to_string());
         let share = decode(parts.next().unwrap_or(""))?;
         let path: Vec<String> = parts.filter(|p| !p.is_empty()).map(decode).collect::<Result<_>>()?;
-        if host.is_empty() || share.is_empty() || path.iter().any(|p| p == ".." || p == ".") {
+        if host.is_empty() || share.is_empty() || share == "." || share == ".." || path.iter().any(|p| p == ".." || p == ".") {
             bail!("bad smb:// address: {uri}");
         }
         Ok(Self { host, share, path: path.join("/") })
