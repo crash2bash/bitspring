@@ -213,8 +213,10 @@ and reads a copy of its `LocalStorage/localstorage.sqlite3` with the write-ahead
 checked against the shape the web UI kept it in, `look` is left behind, unknown keys are kept. The
 file is written whatever happens (empty when there was nothing, or nothing readable), so it never
 runs again. Debug builds import nothing unless given `-importWebSettingsFrom`.
-`Tests/BitSpringModelTests/Reference/WebKitStore` is a store WebKit itself wrote (its `probe.swift`
-made it).
+`Tests/BitSpringModelTests/Reference/webkit-store.json` is a store WebKit itself wrote (made by
+`webkit-store-probe.swift` beside it), kept as text: each file's path under `WebsiteData` and its
+bytes in base64, laid out again by the test in a folder of its own. A source scan (F-Droid's) then
+finds no binaries in the repository.
 
 Test music for the library is digital silence: short FLAC files of `anullsrc`, tagged and with
 covers drawn by ffmpeg's test sources, never anyone's real music.

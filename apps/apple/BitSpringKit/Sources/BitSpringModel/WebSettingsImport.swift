@@ -6,7 +6,7 @@ import SQLite3
 /// (Android's WebSettingsImport does the same from its WebView).
 ///
 /// Where WebKit keeps them (checked against WebKit's own source and a store WebKit wrote on this
-/// Mac: Tests/BitSpringModelTests/Reference/WebKitStore):
+/// Mac: Tests/BitSpringModelTests/Reference/webkit-store.json):
 ///
 /// - The app's default data store is `<home>/Library/WebKit/<bundle id>/WebsiteData/Default`
 ///   (the website's Mac app: `~/Library/WebKit/dev.local.hifi/…`; the iPhone:

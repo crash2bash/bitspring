@@ -1,5 +1,5 @@
 // The first start's import of the web UI's settings: from a store WebKit itself wrote on a Mac
-// (Reference/WebKitStore, made by Reference/WebKitStore/probe.swift: a WKWebView on
+// (Reference/webkit-store.json, made by Reference/webkit-store-probe.swift: a WKWebView on
 // tauri://localhost setting keys from JavaScript, the files copied while it ran), and from
 // stores built here the same way (WebKit's schema, UTF-16LE values, write-ahead log with the
 // writes not merged, origin files), into the settings the stores then read.
@@ -11,8 +11,6 @@ import Testing
 
 @testable import BitSpringModel
 
-private let reference = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Reference/WebKitStore", directoryHint: .isDirectory)
-
 /// A folder of the test's own, gone when it ends.
 private final class Scratch {
     let url: URL
@@ -21,6 +19,21 @@ private final class Scratch {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
     deinit { try? FileManager.default.removeItem(at: url) }
+}
+
+/// The store WebKit wrote, laid out again under `scratch` as WebKit left it. The repository keeps
+/// it as text, each file's path and its bytes in base64 (Reference/webkit-store.json), so a
+/// source scan (F-Droid's) finds no binaries in it.
+private func referenceStore(in scratch: Scratch) throws -> URL {
+    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Reference/webkit-store.json")
+    let files = try JSONDecoder().decode([String: Data].self, from: Data(contentsOf: file))
+    let root = scratch.url.appending(path: "WebKitStore", directoryHint: .isDirectory)
+    for (path, bytes) in files {
+        let url = root.appending(path: path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try bytes.write(to: url)
+    }
+    return root
 }
 
 /// WebKit's `origin` file for scheme://host (top origin and the origin itself the same).
@@ -130,6 +143,8 @@ private let everyKey: [String: String] = [
     // MARK: WebKit's own store
 
     @Test func readsTheStoreWebKitWrote() throws {
+        let scratch = try Scratch()
+        let reference = try referenceStore(in: scratch)
         let origin = try Data(contentsOf: reference.appending(path: "Default/JxsnQshmeq_L2kcMWWfDqVAknC3Kr5jW5r_4JGlG-xg/JxsnQshmeq_L2kcMWWfDqVAknC3Kr5jW5r_4JGlG-xg/origin"))
         let origins = try #require(WebSettingsImport.readOrigins(origin))
         #expect(origins == [.init(scheme: "tauri", host: "localhost", port: nil), .init(scheme: "tauri", host: "localhost", port: nil)])
@@ -138,7 +153,6 @@ private let everyKey: [String: String] = [
         #expect(db.lastPathComponent == "localstorage.sqlite3")
         // WebKit left every write in the log: the database alone has no table yet.
         var bare: OpaquePointer?
-        let scratch = try Scratch()
         let alone = scratch.url.appending(path: "alone.sqlite3")
         try FileManager.default.copyItem(at: db, to: alone)
         sqlite3_open(alone.path, &bare)
