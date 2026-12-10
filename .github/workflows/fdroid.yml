@@ -24,10 +24,10 @@ on:
   workflow_dispatch:
     inputs:
       commit:
-        description: Commit or tag to build (default: the branch's head)
+        description: "Commit or tag to build (default: the branch head)"
         required: false
       reference:
-        description: URL of a signed APK to check the build against (empty to build only)
+        description: "URL of a signed APK to check the build against (empty: build only)"
         required: false
 
 concurrency:
