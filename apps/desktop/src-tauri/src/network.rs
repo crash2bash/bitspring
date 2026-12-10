@@ -335,6 +335,27 @@ impl Network {
             false
         }
     }
+
+    /// [`knows`](Self::knows), held tighter for an address from outside (an imported playlist):
+    /// a media server's track only at a server's own address and port (the one it announced, or
+    /// one of the tracks browsed from it this run), not any port of its machine; a computer's as
+    /// for `knows` (its share is opened with the account saved for it, as for any).
+    fn serves(&self, uri: &str) -> bool {
+        if !uri.starts_with("http://") {
+            return self.knows(uri);
+        }
+        let origin = |url: &str| {
+            let h = host_of(url).to_ascii_lowercase();
+            // (No port: 80.)
+            let bare = if h.starts_with('[') { !h.contains("]:") } else { !h.contains(':') };
+            if bare { format!("{h}:80") } else { h }
+        };
+        let o = origin(uri);
+        !o.is_empty()
+            && (self.saved.lock().unwrap().dlna.iter().any(|d| origin(&d.location) == o)
+                || dlna::known().iter().any(|s| origin(&s.location) == o)
+                || self.metas.lock().unwrap().by_url.keys().any(|u| origin(u) == o))
+    }
 }
 
 fn smb_id(host: &str) -> String {
@@ -704,6 +725,11 @@ fn name_extension(name: &str) -> Option<String> {
 /// entries count as there only then.
 pub fn is_known(uri: &str) -> bool {
     crate::APP.get().is_some_and(|app| net(app).knows(uri))
+}
+
+/// Whether an address from outside (an imported playlist) may be kept: see `Network::serves`.
+pub fn is_served(uri: &str) -> bool {
+    crate::APP.get().is_some_and(|app| net(app).serves(uri))
 }
 
 /// The file extension a track plays as: its name's, else (a media server's URL often has
@@ -1330,6 +1356,13 @@ mod tests {
         assert!(n.knows("http://10.0.0.2:9000/MediaItems/1.flac"));
         assert!(!n.knows("http://10.0.0.3:8200/MediaItems/1.flac"));
         assert!(!n.knows("http://evil.example/1.flac"));
+        // From an imported playlist: the media server's own port only, not the machine's others.
+        assert!(n.serves("http://10.0.0.2:8200/MediaItems/1.flac"));
+        assert!(!n.serves("http://10.0.0.2:9000/MediaItems/1.flac"));
+        assert!(!n.serves("http://10.0.0.2/admin"));
+        n.metas.lock().unwrap().put(dlna::Item { url: "http://10.0.0.2:10243/WMPNSSv4/1/x.flac".into(), ..Default::default() });
+        assert!(n.serves("http://10.0.0.2:10243/WMPNSSv4/1/y.flac"), "a port its tracks were browsed at");
+        assert!(n.serves("smb://nas.local/m/a.flac") && !n.serves("smb://10.0.0.8/m/a.flac"));
     }
 
     #[test]

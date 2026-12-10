@@ -246,8 +246,8 @@ fn as_entry(e: &PlaylistEntry) -> Entry {
 
 /// Turn parsed entries into playlist entries, finding each in the library. A track on the
 /// network (`smb://…`, a media server's `http://…`) keeps its address when `known_server` says
-/// its server is one the listener has (`network::is_known`): a playlist exported here comes
-/// back whole. One on any other server is left unfound and never asked for: an imported file
+/// its server is one the listener has (`network::is_served`: a media server's own address and
+/// port, not any port of its machine): a playlist exported here comes back whole. One on any other server is left unfound and never asked for: an imported file
 /// doesn't get to send the app anywhere.
 fn resolve(entries: &[Entry], tracks: &[TrackInfo], base: Option<&Path>, known_server: &dyn Fn(&str) -> bool) -> Vec<PlaylistEntry> {
     let index = Index::new(tracks);
@@ -350,7 +350,7 @@ fn add_imported(app: &AppHandle, store: &Playlists, parsed: Vec<playlist::Parsed
         if p.entries.is_empty() {
             continue;
         }
-        let mut entries = resolve(&p.entries, tracks, base, &crate::network::is_known);
+        let mut entries = resolve(&p.entries, tracks, base, &crate::network::is_served);
         crate::stream::fill_tags(&mut entries);
         let found = entries.iter().filter(|e| e.uri.is_some()).count();
         let missing = entries.iter().filter(|e| e.uri.is_none()).take(100).map(label).collect();
