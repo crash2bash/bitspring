@@ -35,6 +35,7 @@ pub mod quality;
 pub mod rate;
 pub mod ripcheck;
 pub mod sacd;
+pub mod secrets;
 pub mod smart;
 pub mod ring;
 pub mod store;
@@ -55,7 +56,7 @@ pub mod android_out;
 pub mod linux_out;
 
 pub use error::UserError;
-pub use decode::{DsdSource, Track, TrackMeta, load_track, open_source, open_stream, open_range_at, open_track, open_track_at};
+pub use decode::{CoverFallback, DsdSource, Reopen, Track, TrackMeta, load_track, open_seekable_at, open_source, open_stream, open_range_at, open_track, open_track_at};
 pub use symphonia::core::formats::probe::Hint;
 pub use symphonia::core::io::MediaSource;
 
@@ -101,5 +102,19 @@ pub fn open_file_at(path: &Path, dsd: dsd::DsdMode, start_secs: f64) -> anyhow::
         dts::open_at(path, start_secs)
     } else {
         decode::open_track_at(path, start_secs)
+    }
+}
+
+/// [`open_file_at`] for a whole file whose tags come (partly) from elsewhere, as a media
+/// server's do: those set in `meta`, the cover included, win over the file's own.
+pub fn open_file_with(path: &Path, dsd: dsd::DsdMode, start_secs: f64, meta: TrackMeta) -> anyhow::Result<Arc<Track>> {
+    if dsd::is_dsd_path(path) {
+        dsd::open_range_at(path, dsd, None, start_secs, meta)
+    } else if lossless::is_lossless_extra(path) {
+        lossless::open_range_at(path, None, start_secs, meta)
+    } else if dts::is_dts_path(path) {
+        dts::open_range_at(path, None, start_secs, meta)
+    } else {
+        decode::open_range_at(path, None, start_secs, meta)
     }
 }

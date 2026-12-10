@@ -16,16 +16,27 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The translations shared by every platform: apps/desktop/src/lib/locales/<code>.json, copied
- * into the assets as they are (the copyLocales task). A value is a string with {named}
- * placeholders, or an object of CLDR plural forms ({ one, few, many, other, … }).
+ * into the assets as they are (the copyLocales task), with this app's own on top of them
+ * (assets/locales-android/<code>.json: the Network tab's words, until the shared files have
+ * them). A value is a string with {named} placeholders, or an object of CLDR plural forms
+ * ({ one, few, many, other, … }).
  */
 class Dictionaries(private val assets: AssetManager) {
     private val loaded = ConcurrentHashMap<String, Map<String, JsonElement>>()
 
     fun of(code: String): Map<String, JsonElement> = loaded.getOrPut(code) {
-        runCatching {
-            assets.open("locales/$code.json").bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonObject }
-        }.getOrDefault(emptyMap())
+        val shared = read("locales/$code.json")
+        val own = read("$OWN/$code.json")
+        if (own.isEmpty()) shared else shared + own
+    }
+
+    private fun read(asset: String): Map<String, JsonElement> = runCatching {
+        assets.open(asset).bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonObject }
+    }.getOrDefault(emptyMap())
+
+    companion object {
+        /** The assets folder of this app's own words. */
+        const val OWN = "locales-android"
     }
 }
 

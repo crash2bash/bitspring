@@ -80,6 +80,11 @@
                     Style="{StaticResource SectionItemStyle}"
                     Text="{x:Bind local:Ui.T(Store.Strings, 'nav.streaming'), Mode=OneWay}"
                     Visibility="{x:Bind Streaming.Available, Mode=OneWay}" />
+                <!-- Media servers and shared folders on the network: in every build. -->
+                <SelectorBarItem
+                    x:Name="NetworkSection"
+                    Style="{StaticResource SectionItemStyle}"
+                    Text="{x:Bind local:Ui.T(Store.Strings, 'nav.network'), Mode=OneWay}" />
                 <SelectorBarItem
                     x:Name="EqualizerSection"
                     Style="{StaticResource SectionItemStyle}"

@@ -581,7 +581,7 @@
                 <TextBlock
                     Style="{StaticResource HeadText}"
                     Text="{x:Bind local:LibraryUi.Word('col.number')}"
-                    TextAlignment="Right" />
+                    TextAlignment="Center" />
                 <TextBlock
                     Grid.Column="1"
                     Style="{StaticResource HeadText}"
@@ -613,14 +613,22 @@
                     TextAlignment="Right" />
             </Grid>
         </DataTemplate>
-        <!-- A file right in the folder (the mock's .trk2): #, title, artist, format, DR, time, the heart (the album's column empty, as the heads have it). -->
+        <!--
+          A file right in the folder (the mock's .trk2): its album's cover, title, artist, format, DR,
+          time, the heart (the album's column empty, as the heads have it). The cover stands in the
+          number's place, as in the Tracks section (4PDA: covers in the lists inside folders): a
+          click on it plays the files listed from there; the current file's is ringed.
+        -->
         <DataTemplate x:Key="FolderTrackTemplate" x:DataType="model:TrackItem">
             <Grid
                 Height="40"
                 Padding="12,0,4,0"
                 Background="{x:Bind local:LibraryUi.RowFill(IsCurrent), Mode=OneWay}"
                 ColumnSpacing="10"
-                CornerRadius="4">
+                CornerRadius="4"
+                PointerCanceled="OnRowPointerExited"
+                PointerEntered="OnRowPointerEntered"
+                PointerExited="OnRowPointerExited">
                 <Grid.ContextFlyout>
                     <MenuFlyout>
                         <MenuFlyoutItem Click="OnFolderFilePlay" Tag="{x:Bind}" Text="{x:Bind local:LibraryUi.Word('common.play')}">
@@ -645,19 +653,50 @@
                     <ColumnDefinition Width="52" />
                     <ColumnDefinition Width="30" />
                 </Grid.ColumnDefinitions>
-                <Rectangle
-                    Width="3"
-                    Height="16"
-                    Margin="-12,0,0,0"
-                    HorizontalAlignment="Left"
-                    Fill="{StaticResource LiveBrush}"
-                    RadiusX="1.5"
-                    RadiusY="1.5"
-                    Visibility="{x:Bind IsCurrent, Mode=OneWay}" />
-                <TextBlock
-                    Foreground="{x:Bind local:Ui.RowNumber(IsCurrent), Mode=OneWay}"
-                    Style="{StaticResource CellText}"
-                    Text="{x:Bind Number}" />
+                <Grid
+                    Width="28"
+                    Height="28"
+                    AutomationProperties.Name="{x:Bind local:LibraryUi.PlayTrackName(Title)}"
+                    CornerRadius="4"
+                    DoubleTapped="OnRowCoverDoubleTapped"
+                    Tag="{x:Bind}"
+                    Tapped="OnFolderCoverTapped"
+                    ToolTipService.ToolTip="{x:Bind local:LibraryUi.PlayTrackName(Title)}">
+                    <controls:CoverView AlbumId="{x:Bind AlbumId}" />
+                    <Grid
+                        x:Name="CoverHover"
+                        Background="#73000000"
+                        IsHitTestVisible="False"
+                        Opacity="0"
+                        Visibility="{x:Bind local:Ui.Hidden(IsCurrent), Mode=OneWay}">
+                        <Grid.OpacityTransition>
+                            <ScalarTransition Duration="0:0:0.083" />
+                        </Grid.OpacityTransition>
+                        <FontIcon
+                            FontSize="10"
+                            Foreground="{StaticResource PorcelainBrush}"
+                            Glyph="&#xF5B0;"
+                            Style="{StaticResource GlyphIcon}" />
+                    </Grid>
+                    <Border
+                        Background="#80000000"
+                        BorderBrush="{StaticResource LiveBrush}"
+                        BorderThickness="1.5"
+                        CornerRadius="4"
+                        IsHitTestVisible="False"
+                        Visibility="{x:Bind IsCurrent, Mode=OneWay}">
+                        <FontIcon
+                            FontSize="10"
+                            Foreground="{StaticResource LiveBrush}"
+                            Glyph="{x:Bind local:LibraryUi.CoverMark(Paused), Mode=OneWay}"
+                            Style="{StaticResource GlyphIcon}" />
+                    </Border>
+                    <Border
+                        BorderBrush="{StaticResource CoverEdgeBrush}"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        IsHitTestVisible="False" />
+                </Grid>
                 <TextBlock
                     Grid.Column="1"
                     VerticalAlignment="Center"
@@ -691,14 +730,17 @@
                 </Button>
             </Grid>
         </DataTemplate>
-        <!-- A file found by a search below the folder: its album too. -->
+        <!-- A file found by a search below the folder: its album too (and its cover, as a file's). -->
         <DataTemplate x:Key="FolderHitTemplate" x:DataType="model:TrackItem">
             <Grid
                 Height="40"
                 Padding="12,0,4,0"
                 Background="{x:Bind local:LibraryUi.RowFill(IsCurrent), Mode=OneWay}"
                 ColumnSpacing="10"
-                CornerRadius="4">
+                CornerRadius="4"
+                PointerCanceled="OnRowPointerExited"
+                PointerEntered="OnRowPointerEntered"
+                PointerExited="OnRowPointerExited">
                 <Grid.ContextFlyout>
                     <MenuFlyout>
                         <MenuFlyoutItem Click="OnFolderFilePlay" Tag="{x:Bind}" Text="{x:Bind local:LibraryUi.Word('common.play')}">
@@ -723,19 +765,50 @@
                     <ColumnDefinition Width="52" />
                     <ColumnDefinition Width="30" />
                 </Grid.ColumnDefinitions>
-                <Rectangle
-                    Width="3"
-                    Height="16"
-                    Margin="-12,0,0,0"
-                    HorizontalAlignment="Left"
-                    Fill="{StaticResource LiveBrush}"
-                    RadiusX="1.5"
-                    RadiusY="1.5"
-                    Visibility="{x:Bind IsCurrent, Mode=OneWay}" />
-                <TextBlock
-                    Foreground="{x:Bind local:Ui.RowNumber(IsCurrent), Mode=OneWay}"
-                    Style="{StaticResource CellText}"
-                    Text="{x:Bind Number}" />
+                <Grid
+                    Width="28"
+                    Height="28"
+                    AutomationProperties.Name="{x:Bind local:LibraryUi.PlayTrackName(Title)}"
+                    CornerRadius="4"
+                    DoubleTapped="OnRowCoverDoubleTapped"
+                    Tag="{x:Bind}"
+                    Tapped="OnFolderCoverTapped"
+                    ToolTipService.ToolTip="{x:Bind local:LibraryUi.PlayTrackName(Title)}">
+                    <controls:CoverView AlbumId="{x:Bind AlbumId}" />
+                    <Grid
+                        x:Name="CoverHover"
+                        Background="#73000000"
+                        IsHitTestVisible="False"
+                        Opacity="0"
+                        Visibility="{x:Bind local:Ui.Hidden(IsCurrent), Mode=OneWay}">
+                        <Grid.OpacityTransition>
+                            <ScalarTransition Duration="0:0:0.083" />
+                        </Grid.OpacityTransition>
+                        <FontIcon
+                            FontSize="10"
+                            Foreground="{StaticResource PorcelainBrush}"
+                            Glyph="&#xF5B0;"
+                            Style="{StaticResource GlyphIcon}" />
+                    </Grid>
+                    <Border
+                        Background="#80000000"
+                        BorderBrush="{StaticResource LiveBrush}"
+                        BorderThickness="1.5"
+                        CornerRadius="4"
+                        IsHitTestVisible="False"
+                        Visibility="{x:Bind IsCurrent, Mode=OneWay}">
+                        <FontIcon
+                            FontSize="10"
+                            Foreground="{StaticResource LiveBrush}"
+                            Glyph="{x:Bind local:LibraryUi.CoverMark(Paused), Mode=OneWay}"
+                            Style="{StaticResource GlyphIcon}" />
+                    </Border>
+                    <Border
+                        BorderBrush="{StaticResource CoverEdgeBrush}"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        IsHitTestVisible="False" />
+                </Grid>
                 <TextBlock
                     Grid.Column="1"
                     VerticalAlignment="Center"
@@ -867,6 +940,25 @@
                     <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.sort.title'), Mode=OneWay}" />
                     <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.sort.year'), Mode=OneWay}" />
                     <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.sort.added'), Mode=OneWay}" />
+                </ComboBox>
+
+                <!-- Folders: the order of each folder's own tracks (FolderSort's, in its order). -->
+                <ComboBox
+                    x:Name="FolderSortBox"
+                    Grid.Column="1"
+                    MinWidth="140"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="{x:Bind local:Ui.T(Library.Strings, 'lib.trackSortLabel'), Mode=OneWay}"
+                    SelectionChanged="OnFolderSortChanged"
+                    ToolTipService.ToolTip="{x:Bind local:Ui.T(Library.Strings, 'lib.trackSortLabel'), Mode=OneWay}">
+                    <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.trackSort.name'), Mode=OneWay}" />
+                    <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.trackSort.number'), Mode=OneWay}" />
+                    <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.trackSort.title'), Mode=OneWay}" />
+                    <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.trackSort.artist'), Mode=OneWay}" />
+                    <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.trackSort.album'), Mode=OneWay}" />
+                    <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.trackSort.year'), Mode=OneWay}" />
+                    <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.trackSort.duration'), Mode=OneWay}" />
+                    <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.trackSort.format'), Mode=OneWay}" />
                 </ComboBox>
 
                 <Button

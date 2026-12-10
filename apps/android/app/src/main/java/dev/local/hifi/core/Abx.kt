@@ -72,8 +72,8 @@ data class AbxRequest(val kind: Kind, val path: String, val title: String) {
 /** The trial counts offered before the first answer. */
 val ABX_TRIALS = listOf(8, 12, 16, 24)
 
-/** A streaming track can't be tested: only files (Enhancers.svelte's `canTest`). */
-fun abxFile(path: String?): Boolean = path != null && path.isNotEmpty() && !Regex("^(qobuz|tidal):").containsMatchIn(path)
+/** A streaming track or one on the network can't be tested: only files (Enhancers.svelte's `canTest`). */
+fun abxFile(path: String?): Boolean = path != null && path.isNotEmpty() && !Regex("^(qobuz|tidal):").containsMatchIn(path) && !isNetworkPath(path)
 
 /** "Blind test: do I hear it?" is offered: a file plays and processing that reshapes the sound is on. */
 fun canTestProcessing(path: String?, eqName: String?, settings: DspSettings): Boolean =

@@ -40,6 +40,7 @@ public sealed class Session
         Eq = new EqStore(api, store, ui);
         Settings = new SettingsStore(store, api, settings, dictionaries, UiLocale.SystemTags(), Version);
         Streaming = new StreamingStore(api, store, settings, ui) { Allowed = options.Channel.HasStreaming() };
+        Network = new NetworkStore(api, store, settings, ui);
         Updates = new UpdateStore(api, store, ui);
         Playlists = new PlaylistStore(api, store, Library, Streaming, ui);
         Lyrics = new LyricsStore(api, store, Settings, settings);
@@ -86,6 +87,9 @@ public sealed class Session
 
     /// <summary>Qobuz and TIDAL: the accounts, what is looked at, the album open.</summary>
     public StreamingStore Streaming { get; }
+
+    /// <summary>The media servers and shared folders on the network (every build has them): the servers, the folder open.</summary>
+    public NetworkStore Network { get; }
 
     /// <summary>The playlists: the list, the one open, the picker that adds to them from anywhere.</summary>
     public PlaylistStore Playlists { get; }
@@ -156,7 +160,7 @@ public sealed class Session
                 var headphones = new DspEntry { Name = "WH-1000XM5", Settings = DspSettings.Defaults };
                 byDevice[FakeBackend.Headphones] = System.Text.Json.JsonSerializer.SerializeToNode(headphones, ModelJson.Default.DspEntry);
             }
-            if (options.Scene != FakeScene.Empty && (options.StartSection == 3 || options.OpenAbx))
+            if (options.Scene != FakeScene.Empty && (options.StartSection == StartOptions.EqualizerSection || options.OpenAbx))
             {
                 // The equalizer as its mock shows it: "Living room" plays on the Q7 (the blind
                 // test's mock has it on too: what is tested).

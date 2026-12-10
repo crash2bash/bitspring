@@ -132,6 +132,20 @@ public sealed partial class LibraryStore
 
     partial void OnFolderPathChanged(string? value) => settings.Put("lib.folder", value ?? "");
 
+    /// <summary>
+    /// The order of each folder's own tracks (<c>lib.folderSort</c>, as on Android): the files by
+    /// name, or as the Tracks list sorts them. The list, Play all, Shuffle, Add to queue and Add to
+    /// playlist all take them in it.
+    /// </summary>
+    [ObservableProperty]
+    public partial FolderSort FolderSort { get; set; }
+
+    partial void OnFolderSortChanged(FolderSort value)
+    {
+        settings.Put("lib.folderSort", value.Name());
+        Recompute();
+    }
+
     /// <summary>The folder shown; null: the list of library folders (several of them).</summary>
     [ObservableProperty]
     public partial FolderNode? Folder { get; private set; }
@@ -140,7 +154,7 @@ public sealed partial class LibraryStore
     [ObservableProperty]
     public partial IReadOnlyList<FolderItem> FolderRows { get; private set; } = [];
 
-    /// <summary>The tracks right in it (or found by the search), in file order.</summary>
+    /// <summary>The tracks right in it (or found by the search), in <see cref="FolderSort"/>'s order.</summary>
     [ObservableProperty]
     public partial IReadOnlyList<TrackItem> FolderTracks { get; private set; } = [];
 
@@ -180,9 +194,12 @@ public sealed partial class LibraryStore
     /// <summary>Every track in the folder shown and below, in the order shown (its Play all, its Shuffle).</summary>
     public IReadOnlyList<TrackItem> FolderAllTracks() => Folder is { } f ? AllTracksOf(f) : [];
 
-    /// <summary>Every track in <paramref name="folder"/> and below, in the order shown.</summary>
-    public IReadOnlyList<TrackItem> AllTracksOf(FolderNode folder) =>
-        [.. folder.AllTracks().Select(t => trackItems.GetValueOrDefault(t.Path)).OfType<TrackItem>()];
+    /// <summary>Every track in <paramref name="folder"/> and below, in the order shown: the folders first, each folder's own tracks in <see cref="FolderSort"/>'s order.</summary>
+    public IReadOnlyList<TrackItem> AllTracksOf(FolderNode folder)
+    {
+        var (sort, order) = (FolderSort, index.Order);
+        return [.. folder.AllTracks(own => FolderSorts.SortFolderTracks(own, sort, order)).Select(t => trackItems.GetValueOrDefault(t.Path)).OfType<TrackItem>()];
+    }
 
     /// <summary>The album page <paramref name="folder"/>'s "Open the album" opens: its one album, if the library has it.</summary>
     public AlbumItem? AlbumOf(FolderNode folder) => folder.AlbumId is { } id ? albumItems.GetValueOrDefault(id) : null;
@@ -226,11 +243,11 @@ public sealed partial class LibraryStore
         }
     }
 
-    private static FolderView MakeFolder(Strings s, FolderTree shown, string? path, string term, IReadOnlyDictionary<string, TrackItem> rows)
+    private static FolderView MakeFolder(Strings s, FolderTree shown, string? path, string term, IReadOnlyDictionary<string, TrackItem> rows, FolderSort sort, TextOrder order)
     {
         var node = shown.Nearest(path);
         IEnumerable<FolderNode> folders;
-        IEnumerable<LibTrack> tracks;
+        IReadOnlyList<LibTrack> tracks;
         if (term.Length > 0)
         {
             (var found, var hits) = shown.Search(node, term);
@@ -243,7 +260,8 @@ public sealed partial class LibraryStore
         }
         // A library folder in the list of them by its whole path (two can share a name); one inside, by its name.
         List<FolderItem> items = [.. folders.Select(f => new FolderItem(f, f.Parent is null && node is null ? f.Path : f.Name, s.FolderFacts(f)))];
-        List<TrackItem> files = [.. tracks.Select(t => rows.GetValueOrDefault(t.Path)).OfType<TrackItem>()];
+        // In the order chosen (the files by name, unless another is), the one Play all plays them in.
+        List<TrackItem> files = [.. FolderSorts.SortFolderTracks(tracks, sort, order).Select(t => rows.GetValueOrDefault(t.Path)).OfType<TrackItem>()];
         return new FolderView(node, items, files, node?.Chain() ?? [], term.Length > 0);
     }
 

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What a backup and a move to a new phone leave out, from Android 12: as backup_rules.xml says. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="secrets.xml" />
+        <exclude domain="root" path="network.json" />
+        <exclude domain="root" path="streaming.json" />
+        <exclude domain="root" path="remote.json" />
+        <exclude domain="root" path="network.json.tmp" />
+        <exclude domain="root" path="streaming.tmp" />
+        <exclude domain="root" path="remote.json.tmp" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="secrets.xml" />
+        <exclude domain="root" path="network.json" />
+        <exclude domain="root" path="streaming.json" />
+        <exclude domain="root" path="remote.json" />
+        <exclude domain="root" path="network.json.tmp" />
+        <exclude domain="root" path="streaming.tmp" />
+        <exclude domain="root" path="remote.json.tmp" />
+    </device-transfer>
+</data-extraction-rules>

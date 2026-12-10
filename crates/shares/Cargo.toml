@@ -1,0 +1,15 @@
+[package]
+name = "hifi-shares"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "SMB shares (Windows file sharing, a NAS, Samba) as a source of music for the BitSpring player"
+
+[dependencies]
+anyhow = "1.0.104"
+hifi-engine = { path = "../engine" }
+log = "0.4.35"
+# A pure-Rust SMB2/3 client (MIT), without its tokio half: the player's threads call it.
+smb = { version = "0.13.0", default-features = false, features = ["multi_threaded", "sign", "encrypt"] }
+# Its share list's types (the same version smb itself uses).
+smb-rpc = "0.13.0"

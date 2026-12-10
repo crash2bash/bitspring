@@ -82,6 +82,10 @@ import dev.local.hifi.ui.library.LocalNowCover
 import dev.local.hifi.ui.library.nowCoverModel
 import dev.local.hifi.core.LibraryState
 import dev.local.hifi.ui.screens.QueueScreen
+import dev.local.hifi.ui.network.NetworkScreen
+import dev.local.hifi.ui.network.NetworkState
+import dev.local.hifi.ui.network.SmbSheet
+import dev.local.hifi.core.isNetworkPath
 import dev.local.hifi.ui.streaming.SignInSheet
 import dev.local.hifi.ui.streaming.StreamingScreen
 import dev.local.hifi.ui.streaming.StreamingState
@@ -107,6 +111,7 @@ class ShellState(private val settings: UiSettings, api: PlayerApi, scope: Corout
     val eq = EqualizerState(api, player, settings, scope)
     val abx = AbxState(api, player, scope)
     val streaming = StreamingState(api, scope, settings, labels, player).also { it.refresh() }
+    val network = NetworkState(api, scope, labels, player, settings)
 
     /** The Streaming tab was open and the build has no services (the web page's `refreshStreaming`). */
     fun leaveStreaming() {
@@ -132,6 +137,11 @@ class ShellState(private val settings: UiSettings, api: PlayerApi, scope: Corout
      */
     fun goToLibrary(kind: LibraryGoto.Kind, now: NowPlaying) {
         settingsOpen = false
+        // A track on the network isn't in the library: back to the Network tab, where it was found.
+        if (kind == LibraryGoto.Kind.Here && isNetworkPath(now.path)) {
+            show(Tab.Network)
+            return
+        }
         val goto = if (kind != LibraryGoto.Kind.Here) kind else when (val place = coverPlace(player.playedFrom, now.path)) {
             CoverPlace.Album -> LibraryGoto.Kind.Album
             CoverPlace.Folder -> LibraryGoto.Kind.Folder
@@ -216,6 +226,8 @@ fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, s
                     AbxSheet(shell.abx)
                     // A streaming service's sign-in page, when the core asks for it.
                     SignInSheet(shell.streaming)
+                    // A computer's address and sign-in (the Network tab's "Add a computer", a share asking).
+                    SmbSheet(shell.network)
                 }
             }
         }
@@ -261,6 +273,7 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
                 Tab.Player -> PlayerScreen(player, settings, landscape, onGoto = goTo)
                 Tab.Library -> LibraryScreen(library, player, shell.library, shell.picker, shell.playlists, shell.toasts, checks)
                 Tab.Streaming -> StreamingScreen(shell.streaming, player, shell.picker)
+                Tab.Network -> NetworkScreen(shell.network, player)
                 Tab.Equalizer -> EqualizerScreen(shell.eq, player, landscape)
                 Tab.Queue -> QueueScreen(player, shell.picker)
             }

@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hifi_engine::net::http;
+use hifi_engine::secrets::Secrets;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -30,8 +31,25 @@ const PAGE: &str = include_str!("remote.html");
 #[derive(Serialize, Deserialize, Default, Clone)]
 struct Config {
     enabled: bool,
+    /// The address's secret, kept by the system's store under [`key`](Self::key): read here only
+    /// from a file written before, never written back.
+    #[serde(default, skip_serializing)]
     token: String,
     port: u16,
+    /// What the token is kept under, made anew with each new address: an old token the store
+    /// couldn't let go of is never read again.
+    #[serde(default)]
+    key: String,
+}
+
+impl Config {
+    fn secret(&self) -> String {
+        format!("remote:{}", self.key)
+    }
+}
+
+fn new_key() -> String {
+    http::random_hex().chars().take(12).collect()
 }
 
 #[derive(Default)]
@@ -40,11 +58,14 @@ struct Running {
     stop: Arc<AtomicBool>,
 }
 
-#[derive(Default)]
 pub struct Remote {
     config: Mutex<Config>,
     running: Mutex<Option<Running>>,
     file: Option<PathBuf>,
+    secrets: Arc<Secrets>,
+    /// The token read from a file written before, until the system's store takes it: written
+    /// back into the file meanwhile, or the address would be nowhere after a restart.
+    unmoved: Mutex<Option<String>>,
 }
 
 #[derive(Serialize)]
@@ -62,26 +83,51 @@ pub struct RemoteStatus {
 impl Remote {
     pub fn load(app: &AppHandle) -> Self {
         let file = app.path().app_data_dir().ok().map(|d| d.join("remote.json"));
-        let config: Config = file.as_deref().and_then(hifi_engine::store::load_json).unwrap_or_default();
-        let r = Self { config: Mutex::new(config), running: Mutex::new(None), file };
+        let mut config: Config = file.as_deref().and_then(hifi_engine::store::load_json).unwrap_or_default();
+        let old = Some(config.token.clone()).filter(|t| !t.is_empty());
+        if config.key.is_empty() {
+            config.key = new_key();
+        }
+        let migrate = old.is_some();
+        let r = Self { config: Mutex::new(config), running: Mutex::new(None), file, secrets: crate::secrets::shared(), unmoved: Mutex::new(old) };
+        // A token in a file written before: to the system's store, and the file written again
+        // without it (with it still, while the store won't take it).
+        if migrate {
+            let _ = r.save();
+        }
         if r.config.lock().unwrap().enabled {
             let _ = r.start(app);
         }
         r
     }
 
-    fn save(&self) {
+    /// The token to the system's store, and the file (with the key, whether the store kept the
+    /// token or not). What didn't work, said for the user.
+    fn save(&self) -> Result<(), String> {
+        let c = self.config.lock().unwrap().clone();
+        let kept = c.token.is_empty() || self.secrets.keep(&c.secret(), &c.token);
+        let mut unmoved = self.unmoved.lock().unwrap();
+        let (value, in_file) = written(&c, &mut unmoved, kept);
+        drop(unmoved);
         if let Some(f) = &self.file {
-            let _ = hifi_engine::store::save_json(f, &*self.config.lock().unwrap());
+            hifi_engine::store::save_json(f, &value).map_err(|e| format!("The settings weren't written ({e}): the address before may work again after a restart."))?;
         }
+        if kept || in_file { Ok(()) } else { Err("The address lasts until BitSpring quits: the system's keychain didn't keep it.".into()) }
     }
 
-    fn start(&self, app: &AppHandle) -> std::io::Result<()> {
+    /// Serve the page. Running, it may still say what didn't work: the address wasn't kept
+    /// (it lasts until BitSpring quits).
+    fn start(&self, app: &AppHandle) -> std::io::Result<Option<String>> {
         let mut running = self.running.lock().unwrap();
         if running.is_some() {
-            return Ok(());
+            return Ok(None);
         }
         let mut c = self.config.lock().unwrap();
+        // The address as it was: a new one only when there surely was none (a store that can't
+        // answer now would otherwise cost every phone its bookmark).
+        if c.token.is_empty() {
+            c.token = self.secrets.find(&c.secret()).map_err(std::io::Error::other)?.unwrap_or_default();
+        }
         if c.token.len() < 32 {
             c.token = http::random_hex();
         }
@@ -105,8 +151,7 @@ impl Remote {
         })?;
         *running = Some(Running { port, stop });
         drop(c);
-        self.save();
-        Ok(())
+        Ok(self.save().err())
     }
 
     fn stop(&self) {
@@ -123,6 +168,23 @@ impl Remote {
         let url = port.filter(|_| c.enabled).map(|p| format!("http://{}:{p}/?t={}", lan_ip(), c.token));
         let qr = url.as_deref().and_then(qr_svg);
         RemoteStatus { enabled: c.enabled, url, qr, error }
+    }
+}
+
+/// What the file holds: the settings, and the token only while it is the one an earlier file
+/// held and the store hasn't taken it (a new one is never written there). Whether it's in.
+fn written(c: &Config, unmoved: &mut Option<String>, kept: bool) -> (Value, bool) {
+    let mut value = serde_json::to_value(c).unwrap_or_else(|_| json!({}));
+    match unmoved.as_deref() {
+        Some(t) if !kept && t == c.token => {
+            value["token"] = t.into();
+            (value, true)
+        }
+        _ => {
+            // Kept now, or no longer the address (a new one): done with.
+            *unmoved = None;
+            (value, false)
+        }
     }
 }
 
@@ -148,8 +210,8 @@ pub fn remote_status(remote: State<'_, Remote>) -> RemoteStatus {
 #[tauri::command]
 pub fn remote_enable(app: AppHandle, remote: State<'_, Remote>, enabled: bool) -> RemoteStatus {
     remote.config.lock().unwrap().enabled = enabled;
-    remote.save();
-    let error = if enabled { remote.start(&app).err().map(|e| e.to_string()) } else { None };
+    let _ = remote.save();
+    let error = if enabled { started(remote.start(&app)) } else { None };
     if !enabled {
         remote.stop();
     }
@@ -160,11 +222,24 @@ pub fn remote_enable(app: AppHandle, remote: State<'_, Remote>, enabled: bool) -
 #[tauri::command]
 pub fn remote_new_address(app: AppHandle, remote: State<'_, Remote>) -> RemoteStatus {
     remote.stop();
-    remote.config.lock().unwrap().token = http::random_hex();
-    remote.save();
+    // Under a new key: the old token isn't read again, even if the store keeps it.
+    let old = {
+        let mut c = remote.config.lock().unwrap();
+        c.token = http::random_hex();
+        let old = c.secret();
+        c.key = new_key();
+        old
+    };
+    let saved = remote.save();
+    let _ = remote.secrets.delete(&old);
     let enabled = remote.config.lock().unwrap().enabled;
-    let error = if enabled { remote.start(&app).err().map(|e| e.to_string()) } else { None };
-    remote.status(error)
+    let error = if enabled { started(remote.start(&app)) } else { None };
+    remote.status(error.or(saved.err()))
+}
+
+/// What to tell the user of a start: why it didn't, or what didn't work though it did.
+fn started(r: std::io::Result<Option<String>>) -> Option<String> {
+    r.unwrap_or_else(|e| Some(e.to_string()))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -351,6 +426,22 @@ fn locale(code: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_token_stays_in_the_file_until_the_store_takes_it() {
+        let c = Config { enabled: true, token: "a".repeat(32), port: 1, key: "k".into() };
+        let mut unmoved = Some(c.token.clone());
+        let (v, in_file) = written(&c, &mut unmoved, false);
+        assert!(in_file && v["token"] == c.token.as_str() && unmoved.is_some(), "the store refused: still in the file");
+        let (v, in_file) = written(&c, &mut unmoved, true);
+        assert!(!in_file && v.get("token").is_none() && unmoved.is_none(), "kept: out of the file");
+        // A new address the store won't take is never written to the file.
+        let mut unmoved = Some("b".repeat(32));
+        let (v, in_file) = written(&c, &mut unmoved, false);
+        assert!(!in_file && v.get("token").is_none() && unmoved.is_none());
+        let (v, _) = written(&c, &mut None, false);
+        assert!(v.get("token").is_none());
+    }
 
     #[test]
     fn tokens_compare_whole() {

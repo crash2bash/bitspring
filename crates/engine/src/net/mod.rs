@@ -8,12 +8,14 @@
 //! ([`Remote`]).
 
 pub mod cast;
+pub mod dlna;
 pub mod encode;
 #[cfg(test)]
 mod fake;
 pub mod http;
 pub mod mdns;
 pub mod player;
+pub mod source;
 pub mod upnp;
 
 use std::net::IpAddr;

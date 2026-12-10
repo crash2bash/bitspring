@@ -1,0 +1,457 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Network (docs/network-sources.md; Network.svelte): media servers (DLNA) and computers' shared
+  folders (SMB) on the network, in every build. The bar: where it is (Network > the server > its
+  folders, each a step back), Search again and Add a computer by the list. Under it the servers
+  (a sign, the name, what it is and where, "Offline"), or the folder open: its picture, title and
+  facts with Play, Shuffle, Add to queue when it has tracks (and, in a media server's folder of
+  several, the order of its tracks), then its folders, then its tracks, in one list (a click on
+  a track picks it; double-click or Enter plays from there). Backspace goes a level up.
+
+  Neutral controls (Theme/Neutral.xaml), as Streaming. What changes with the model is bound; the
+  sign-in form is made in the code (NetworkSignInDialog.cs).
+-->
+<Page
+    x:Class="BitSpring.App.Pages.NetworkPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:BitSpring.App.Controls"
+    xmlns:local="using:BitSpring.App"
+    xmlns:model="using:BitSpring.Model"
+    xmlns:pages="using:BitSpring.App.Pages"
+    Background="Transparent"
+    FontFamily="{StaticResource BarlowRegular}"
+    NavigationCacheMode="Disabled">
+
+    <Page.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="ms-appx:///Theme/Neutral.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <StaticResource x:Key="ContentControlThemeFontFamily" ResourceKey="BarlowRegular" />
+
+            <Style x:Key="RowStyle" TargetType="ListViewItem">
+                <Setter Property="MinHeight" Value="38" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0,1,0,0" />
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            </Style>
+            <Style x:Key="LightKeyStyle" TargetType="Button">
+                <Setter Property="Height" Value="36" />
+                <Setter Property="Padding" Value="16,0" />
+                <Setter Property="FontFamily" Value="{StaticResource BarlowMedium}" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="Background" Value="#EBE8EDEA" />
+                <Setter Property="Foreground" Value="#11181C" />
+                <Setter Property="BorderThickness" Value="0" />
+            </Style>
+            <Style x:Key="HeadKeyStyle" TargetType="Button">
+                <Setter Property="Height" Value="36" />
+                <Setter Property="Padding" Value="14,0" />
+                <Setter Property="FontFamily" Value="{StaticResource BarlowMedium}" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="CornerRadius" Value="4" />
+            </Style>
+
+            <!-- ===== A server: its sign, name, what it is and where, "Offline" ===== -->
+            <DataTemplate x:Key="ServerTemplate" x:DataType="model:NetServerItem">
+                <Grid
+                    Height="60"
+                    Padding="8,0,12,0"
+                    AutomationProperties.Name="{x:Bind local:MoreUi.ServerName(Name, KindName, Detail, Badge)}"
+                    Background="Transparent"
+                    ColumnSpacing="12"
+                    Opacity="{x:Bind local:MoreUi.ServerOpacity(Online)}">
+                    <Grid.ContextFlyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem
+                                Click="OnForget"
+                                IsEnabled="{x:Bind Saved}"
+                                Tag="{x:Bind Server}"
+                                Text="{x:Bind local:LibraryUi.Word('net.forget')}">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE74D;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                        </MenuFlyout>
+                    </Grid.ContextFlyout>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid
+                        Width="44"
+                        Height="44"
+                        Background="{StaticResource CardFillBrush}"
+                        CornerRadius="4">
+                        <FontIcon
+                            FontSize="18"
+                            Foreground="{StaticResource MistBrush}"
+                            Glyph="{x:Bind local:MoreUi.ServerGlyph(IsComputer)}"
+                            Style="{StaticResource GlyphIcon}" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock
+                            FontFamily="{StaticResource BarlowMedium}"
+                            FontSize="14.5"
+                            Style="{StaticResource BodyText}"
+                            Text="{x:Bind Name}"
+                            TextTrimming="CharacterEllipsis" />
+                        <TextBlock
+                            FontSize="13"
+                            Style="{StaticResource MistText}"
+                            Text="{x:Bind local:MoreUi.ServerLine(KindName, Detail)}"
+                            TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <TextBlock
+                        Grid.Column="2"
+                        VerticalAlignment="Center"
+                        FontSize="12.5"
+                        Foreground="{StaticResource MistDimBrush}"
+                        Style="{StaticResource FigureText}"
+                        Text="{x:Bind Badge}" />
+                </Grid>
+            </DataTemplate>
+
+            <!-- ===== A folder: its picture (if it has one), its name, the way in ===== -->
+            <DataTemplate x:Key="FolderTemplate" x:DataType="model:NetFolderItem">
+                <Grid
+                    Height="48"
+                    Padding="8,0,12,0"
+                    AutomationProperties.Name="{x:Bind Title}"
+                    Background="Transparent"
+                    ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid
+                        Width="36"
+                        Height="36"
+                        Background="{StaticResource CardFillBrush}"
+                        CornerRadius="4">
+                        <FontIcon
+                            FontSize="15"
+                            Foreground="{StaticResource MistDimBrush}"
+                            Glyph="&#xE8B7;"
+                            Style="{StaticResource GlyphIcon}" />
+                        <controls:CoverView NetArt="{x:Bind Art}" />
+                    </Grid>
+                    <TextBlock
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        FontSize="14.5"
+                        Style="{StaticResource BodyText}"
+                        Text="{x:Bind Title}"
+                        TextTrimming="CharacterEllipsis" />
+                    <FontIcon
+                        Grid.Column="2"
+                        FontSize="11"
+                        Foreground="{StaticResource MistDimBrush}"
+                        Glyph="{x:Bind local:MoreUi.ForwardGlyph()}"
+                        Style="{StaticResource GlyphIcon}" />
+                </Grid>
+            </DataTemplate>
+
+            <!-- ===== A track: #, title, artist, album, format, time ===== -->
+            <DataTemplate x:Key="NetTrackTemplate" x:DataType="model:NetTrackItem">
+                <Grid
+                    Height="38"
+                    Padding="12,0,12,0"
+                    AutomationProperties.Name="{x:Bind local:MoreUi.LineName(Title, Artist, Badge)}"
+                    ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="28" />
+                        <ColumnDefinition Width="5*" />
+                        <ColumnDefinition Width="3*" />
+                        <ColumnDefinition Width="3*" />
+                        <ColumnDefinition Width="80" />
+                        <ColumnDefinition Width="48" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        Foreground="{StaticResource MistDimBrush}"
+                        Style="{StaticResource FigureText}"
+                        Text="{x:Bind Number}"
+                        TextAlignment="Right" />
+                    <TextBlock
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        FontSize="14.5"
+                        Style="{StaticResource BodyText}"
+                        Text="{x:Bind Title}"
+                        TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        Grid.Column="2"
+                        VerticalAlignment="Center"
+                        FontSize="14"
+                        Style="{StaticResource MistText}"
+                        Text="{x:Bind Artist}"
+                        TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        Grid.Column="3"
+                        VerticalAlignment="Center"
+                        FontSize="14"
+                        Style="{StaticResource MistText}"
+                        Text="{x:Bind Album}"
+                        TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        Grid.Column="4"
+                        VerticalAlignment="Center"
+                        FontSize="12.5"
+                        Foreground="{StaticResource MistDimBrush}"
+                        Style="{StaticResource FigureText}"
+                        Text="{x:Bind Badge}"
+                        TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        Grid.Column="5"
+                        VerticalAlignment="Center"
+                        Foreground="{StaticResource MistBrush}"
+                        Style="{StaticResource FigureText}"
+                        Text="{x:Bind Time}"
+                        TextAlignment="Right" />
+                </Grid>
+            </DataTemplate>
+            <pages:NetEntryTemplates
+                x:Key="NetEntryTemplates"
+                Folder="{StaticResource FolderTemplate}"
+                Track="{StaticResource NetTrackTemplate}" />
+        </ResourceDictionary>
+    </Page.Resources>
+
+    <Grid
+        x:Name="Body"
+        Padding="40,18,32,0"
+        KeyDown="OnBodyKey">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- ===== The bar: where it is, the keys ===== -->
+        <Grid x:Name="Bar" ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <BreadcrumbBar
+                x:Name="Crumbs"
+                MinHeight="40"
+                VerticalAlignment="Center"
+                AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'nav.network'), Mode=OneWay}"
+                FontFamily="{StaticResource CondensedSemiBold}"
+                FontSize="22"
+                ItemClicked="OnCrumbClicked"
+                ItemsSource="{x:Bind Network.Crumbs, Mode=OneWay}">
+                <BreadcrumbBar.Resources>
+                    <StaticResource x:Key="BreadcrumbBarForegroundBrush" ResourceKey="MistBrush" />
+                    <StaticResource x:Key="BreadcrumbBarNormalForegroundBrush" ResourceKey="MistBrush" />
+                    <StaticResource x:Key="BreadcrumbBarHoverForegroundBrush" ResourceKey="PorcelainBrush" />
+                    <StaticResource x:Key="BreadcrumbBarPressedForegroundBrush" ResourceKey="MistDimBrush" />
+                    <StaticResource x:Key="BreadcrumbBarCurrentNormalForegroundBrush" ResourceKey="PorcelainBrush" />
+                    <StaticResource x:Key="BreadcrumbBarCurrentHoverForegroundBrush" ResourceKey="PorcelainBrush" />
+                    <StaticResource x:Key="BreadcrumbBarCurrentPressedForegroundBrush" ResourceKey="PorcelainBrush" />
+                </BreadcrumbBar.Resources>
+            </BreadcrumbBar>
+            <ProgressRing
+                Grid.Column="1"
+                Width="16"
+                Height="16"
+                VerticalAlignment="Center"
+                AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'net.searching'), Mode=OneWay}"
+                Foreground="{StaticResource MistBrush}"
+                IsActive="{x:Bind local:MoreUi.Busy(Network.Searching, Network.Loading), Mode=OneWay}"
+                ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'net.searching'), Mode=OneWay}" />
+            <Button
+                x:Name="SearchKey"
+                Grid.Column="2"
+                Click="OnSearchAgain"
+                IsEnabled="{x:Bind local:MoreUi.Not(Network.Searching), Mode=OneWay}"
+                Style="{StaticResource HeadKeyStyle}"
+                Visibility="{x:Bind local:MoreUi.WhenServerKeys(Network.IsOpen), Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon
+                        FontSize="14"
+                        Glyph="&#xE72C;"
+                        Style="{StaticResource GlyphIcon}" />
+                    <TextBlock Text="{x:Bind local:Ui.T(Store.Strings, 'net.searchAgain'), Mode=OneWay}" />
+                </StackPanel>
+            </Button>
+            <Button
+                x:Name="AddKey"
+                Grid.Column="3"
+                Click="OnAddComputer"
+                Style="{StaticResource HeadKeyStyle}"
+                Visibility="{x:Bind local:MoreUi.WhenServerKeys(Network.IsOpen), Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon
+                        FontSize="14"
+                        Glyph="&#xE710;"
+                        Style="{StaticResource GlyphIcon}" />
+                    <TextBlock Text="{x:Bind local:Ui.T(Store.Strings, 'net.add'), Mode=OneWay}" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <!-- What went wrong (a server off, a folder that couldn't be read). -->
+        <InfoBar
+            Grid.Row="1"
+            Margin="0,8,0,0"
+            CloseButtonClick="OnHideError"
+            IsClosable="True"
+            IsOpen="{x:Bind Network.Error, Mode=OneWay, Converter={StaticResource IsSet}}"
+            Message="{x:Bind Network.Error, Mode=OneWay}"
+            Severity="Error"
+            Visibility="{x:Bind Network.Error, Mode=OneWay, Converter={StaticResource SetShown}}" />
+
+        <!-- ===== The servers ===== -->
+        <ScrollViewer
+            x:Name="ServersPane"
+            Grid.Row="2"
+            Visibility="{x:Bind local:MoreUi.WhenServers(Network.IsOpen), Mode=OneWay}">
+            <StackPanel Padding="0,12,0,16" Spacing="8">
+                <TextBlock
+                    Margin="0,6,0,0"
+                    FontSize="14.5"
+                    Style="{StaticResource MistText}"
+                    Text="{x:Bind Network.Nothing, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Network.Nothing, Mode=OneWay, Converter={StaticResource TextShown}}" />
+                <ListView
+                    x:Name="ServerList"
+                    AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'nav.network'), Mode=OneWay}"
+                    IsItemClickEnabled="True"
+                    ItemClick="OnServerClick"
+                    ItemContainerStyle="{StaticResource RowStyle}"
+                    ItemTemplate="{StaticResource ServerTemplate}"
+                    ItemsSource="{x:Bind Network.ServerRows, Mode=OneWay}"
+                    ScrollViewer.VerticalScrollMode="Disabled"
+                    SelectionMode="None" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <!--
+          ===== A folder open: its head, then its folders and its tracks in one list that scrolls
+          itself, so only the rows in sight are made (a media server's folder of thousands of
+          albums asks for the pictures of those shown, not of all) =====
+        -->
+        <ListView
+            x:Name="FolderPane"
+            Grid.Row="2"
+            Padding="0,0,0,16"
+            AutomationProperties.Name="{x:Bind Network.Heading, Mode=OneWay}"
+            DoubleTapped="OnTrackPlay"
+            IsItemClickEnabled="True"
+            ItemClick="OnFolderClick"
+            ItemContainerStyle="{StaticResource RowStyle}"
+            ItemTemplateSelector="{StaticResource NetEntryTemplates}"
+            KeyDown="OnTrackKey"
+            SelectionMode="Single"
+            Visibility="{x:Bind local:MoreUi.WhenFolder(Network.IsOpen), Mode=OneWay}">
+            <ListView.Header>
+                <StackPanel Padding="0,12,0,8" Spacing="8">
+                    <Grid ColumnSpacing="24">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid
+                            Width="150"
+                            Height="150"
+                            Background="{StaticResource CardFillBrush}"
+                            CornerRadius="8"
+                            Visibility="{x:Bind Network.HasOpenArt, Mode=OneWay}">
+                            <FontIcon
+                                FontSize="32"
+                                Foreground="{StaticResource MistDimBrush}"
+                                Glyph="&#xE8B7;"
+                                Style="{StaticResource GlyphIcon}" />
+                            <controls:CoverView NetArt="{x:Bind Network.OpenArt, Mode=OneWay}" />
+                            <Border
+                                BorderBrush="{StaticResource CoverEdgeBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                IsHitTestVisible="False" />
+                        </Grid>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock
+                                AutomationProperties.HeadingLevel="Level1"
+                                Style="{StaticResource TrackTitleText}"
+                                Text="{x:Bind Network.Heading, Mode=OneWay}"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock
+                                Margin="0,2,0,0"
+                                FontSize="14.5"
+                                Style="{StaticResource MistText}"
+                                Text="{x:Bind Network.HeadingFacts, Mode=OneWay}" />
+                            <StackPanel
+                                Margin="0,14,0,0"
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                Visibility="{x:Bind Network.HasTracks, Mode=OneWay}">
+                                <Button Click="OnPlay" Style="{StaticResource LightKeyStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon
+                                            FontSize="13"
+                                            Glyph="&#xF5B0;"
+                                            Style="{StaticResource GlyphIcon}" />
+                                        <TextBlock Text="{x:Bind local:Ui.T(Store.Strings, 'common.play'), Mode=OneWay}" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Click="OnShuffle" Style="{StaticResource HeadKeyStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon
+                                            FontSize="14"
+                                            Glyph="&#xE8B1;"
+                                            Style="{StaticResource GlyphIcon}" />
+                                        <TextBlock Text="{x:Bind local:Ui.T(Store.Strings, 'common.shuffle'), Mode=OneWay}" />
+                                    </StackPanel>
+                                </Button>
+                                <Button
+                                    Click="OnEnqueue"
+                                    Content="{x:Bind local:Ui.T(Store.Strings, 'lib.enqueue'), Mode=OneWay}"
+                                    Style="{StaticResource HeadKeyStyle}" />
+                                <!--
+                                  A media server's folder of more than one track: the order of its tracks
+                                  (the server's own first; no "by quality": its tracks carry no bits or
+                                  rate). The entries are FolderSorts.Network's, in its order.
+                                -->
+                                <ComboBox
+                                    x:Name="SortBox"
+                                    MinWidth="150"
+                                    Height="36"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSortLabel'), Mode=OneWay}"
+                                    SelectionChanged="OnSortChanged"
+                                    ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSortLabel'), Mode=OneWay}"
+                                    Visibility="{x:Bind Network.CanSort, Mode=OneWay}">
+                                    <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.server'), Mode=OneWay}" />
+                                    <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.number'), Mode=OneWay}" />
+                                    <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.title'), Mode=OneWay}" />
+                                    <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.artist'), Mode=OneWay}" />
+                                    <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.album'), Mode=OneWay}" />
+                                    <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.year'), Mode=OneWay}" />
+                                    <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.duration'), Mode=OneWay}" />
+                                </ComboBox>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock
+                        Margin="0,10,0,0"
+                        FontSize="14.5"
+                        Style="{StaticResource MistText}"
+                        Text="{x:Bind Network.Nothing, Mode=OneWay}"
+                        TextWrapping="WrapWholeWords"
+                        Visibility="{x:Bind Network.Nothing, Mode=OneWay, Converter={StaticResource TextShown}}" />
+                </StackPanel>
+            </ListView.Header>
+        </ListView>
+    </Grid>
+</Page>

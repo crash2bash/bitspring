@@ -68,11 +68,14 @@ class FolderNode internal constructor(
     }
 
     /** Every track here and below, in the order shown: the folders first, then the files here. */
-    fun allTracks(): List<LibTrack> = ArrayList<LibTrack>(trackCount).also { collect(it) }
+    fun allTracks(): List<LibTrack> = allTracks { it }
 
-    private fun collect(into: MutableList<LibTrack>) {
-        for (f in folderList) f.collect(into)
-        into.addAll(trackList)
+    /** Everything below, each folder's own tracks put in order by [each] (the order chosen for a folder's tracks). */
+    fun allTracks(each: (List<LibTrack>) -> List<LibTrack>): List<LibTrack> = ArrayList<LibTrack>(trackCount).also { collect(it, each) }
+
+    private fun collect(into: MutableList<LibTrack>, each: (List<LibTrack>) -> List<LibTrack>) {
+        for (f in folderList) f.collect(into, each)
+        into.addAll(each(trackList))
     }
 
     /** The folders from the top down to this one (this one last). */

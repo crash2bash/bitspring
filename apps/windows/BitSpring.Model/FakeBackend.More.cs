@@ -8,7 +8,8 @@ namespace BitSpring.Model;
 // Apple app's FakePlaylists, FakeChecks, FakeStreaming): playlists as playlists.rs keeps them,
 // smart ones picked by the rules of smart.rs, a verdict for every demo file with its spectrum, a
 // blind test with a hidden X that answers as the core's, a made-up Qobuz and TIDAL catalogue
-// (the design's albums), and the design's lyrics. Nothing goes out: every answer is made here.
+// (the design's albums), and the design's lyrics (the network's media servers and shares are in
+// FakeBackend.Network.cs). Nothing goes out: every answer is made here.
 public sealed partial class FakeBackend
 {
     /// <summary>Where the stand-in's sign-in page sends itself at the end (never opened: the stand-in signs in by itself).</summary>
@@ -87,6 +88,7 @@ public sealed partial class FakeBackend
             "abx_again" => AbxAgain(),
             "abx_stop" => AbxStop(),
             _ when command.StartsWith("streaming_", StringComparison.Ordinal) => StreamingAnswer(command, args),
+            _ when command.StartsWith("network_", StringComparison.Ordinal) => NetworkAnswer(command, args),
             _ when command.StartsWith("update_", StringComparison.Ordinal) => UpdateAnswer(command),
             _ => null,
         };
@@ -103,7 +105,7 @@ public sealed partial class FakeBackend
     private static SmartRules? Rules(JsonElement args) =>
         args.TryGetProperty("smart", out var v) && v.ValueKind == JsonValueKind.Object ? v.Deserialize(Json.SmartRules) : null;
 
-    private static CoreException Refusal(string code, string? detail = null, string? service = null)
+    private static CoreException Refusal(string code, string? detail = null, string? service = null, string? server = null)
     {
         var json = new System.Text.Json.Nodes.JsonObject { ["code"] = code };
         if (detail is not null)
@@ -113,6 +115,10 @@ public sealed partial class FakeBackend
         if (service is not null)
         {
             json["service"] = service;
+        }
+        if (server is not null)
+        {
+            json["server"] = server;
         }
         return CoreException.FromJson(Encoding.UTF8.GetBytes(json.ToJsonString()));
     }

@@ -24,7 +24,11 @@ pub const ENABLED: bool = true;
 
 pub fn init(app: &AppHandle) {
     let path = app.path().app_data_dir().map(|d| d.join("streaming.json")).unwrap_or_else(|_| "streaming.json".into());
-    app.manage(Streaming::load(path));
+    app.manage(Streaming::load(path, crate::secrets::shared()));
+    // The tokens read once, off the UI thread (a keyring may take its time): a sign-in whose
+    // token is gone shows signed out.
+    let app = app.clone();
+    std::thread::spawn(move || svc(&app).read_tokens());
 }
 
 fn svc(app: &AppHandle) -> tauri::State<'_, Streaming> {
@@ -74,8 +78,7 @@ pub fn streaming_set_quality(app: AppHandle, quality: Quality) {
 
 #[tauri::command]
 pub fn streaming_logout(app: AppHandle, service: String) -> Res<()> {
-    svc(&app).logout(parse(&service)?);
-    Ok(())
+    svc(&app).logout(parse(&service)?).map_err(|e| UserError::of(&e))
 }
 
 // --- sign-in -----------------------------------------------------------------------------------

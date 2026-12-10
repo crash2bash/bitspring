@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type SortKey = "number" | "title" | "artist" | "album" | "year" | "duration" | "format" | "dr" | "rating" | "fav";
+  export type { SortKey } from "./trackSort";
 </script>
 
 <script lang="ts">
@@ -11,6 +11,8 @@
   import Stars from "./Stars.svelte";
   import { markable, marks, setFavorite, setRating } from "./marks.svelte";
   import { swipe, swipeBusy, type SwipeOptions, type SwipeSide } from "./swipe";
+  import { seen } from "./seen";
+  import { firstAsc, sortTracks, type SortKey } from "./trackSort";
 
   let {
     tracks,
@@ -27,6 +29,7 @@
     dynamics = {},
     swipeLeft,
     cover,
+    coverSeen,
   }: {
     tracks: LibTrack[];
     currentPath?: string | null;
@@ -53,6 +56,9 @@
      *  it as the number does, and whose head sorts by the number (the Tracks section, where
      *  rows of every album meet). */
     cover?: (t: LibTrack) => string | null;
+    /** A row's cover came into sight (or near it): for covers fetched one by one (a network
+     *  folder's), which `cover` gives once they have come. */
+    coverSeen?: (t: LibTrack) => void;
   } = $props();
 
   const drOf = (t: LibTrack) => dynamics[t.path]?.dr ?? null;
@@ -64,47 +70,10 @@
   );
 
   const collator = $derived(makeCollator());
-  const artistOf = (t: LibTrack) => t.albumArtist ?? t.artist ?? "";
-  /** Empty values (untagged files) sort last, whichever direction. */
-  const filledFirst = (a: string, b: string) => Number(!a) - Number(!b);
-  // Within an artist or album, keep album order (disc, track) as the tie-breaker.
-  const albumOrder = (a: LibTrack, b: LibTrack) =>
-    collator.compare(a.album ?? "", b.album ?? "") ||
-    (a.discNumber ?? 1) - (b.discNumber ?? 1) ||
-    (a.trackNumber ?? 999) - (b.trackNumber ?? 999) ||
-    collator.compare(a.path, b.path);
 
   let sorted = $derived.by(() => {
     if (!sortable) return tracks;
-    const dir = sortAsc ? 1 : -1;
-    const by: Record<SortKey, (a: LibTrack, b: LibTrack) => number> = {
-      number: (a, b) => (a.trackNumber ?? 999) - (b.trackNumber ?? 999),
-      title: (a, b) => collator.compare(a.title, b.title),
-      artist: (a, b) => collator.compare(artistOf(a), artistOf(b)) || collator.compare(a.year ?? "", b.year ?? ""),
-
-      album: (a, b) => collator.compare(a.album ?? "", b.album ?? ""),
-      year: (a, b) => collator.compare(a.year ?? "", b.year ?? ""),
-      duration: (a, b) => a.duration - b.duration,
-      format: (a, b) => (a.bits ?? 0) - (b.bits ?? 0) || a.sampleRate - b.sampleRate,
-      dr: (a, b) => (drOf(a) ?? 0) - (drOf(b) ?? 0),
-      rating: (a, b) => marks.rating(a.path) - marks.rating(b.path),
-      // (Favourites together, in the order of the list they came from.)
-      fav: () => 0,
-    };
-    const value: Partial<Record<SortKey, (t: LibTrack) => string>> = {
-      artist: artistOf,
-      album: (t) => t.album ?? "",
-      year: (t) => t.year ?? "",
-      // (Not measured yet: last, like an empty tag.)
-      dr: (t) => (drOf(t) == null ? "" : "x"),
-      // (No stars, no heart: after the ones that have them.)
-      rating: (t) => (marks.rating(t.path) ? "x" : ""),
-      fav: (t) => (marks.fav(t.path) ? "x" : ""),
-    };
-    const v = value[sortKey];
-    return [...tracks].sort(
-      (a, b) => (v ? filledFirst(v(a), v(b)) : 0) || dir * by[sortKey](a, b) || albumOrder(a, b),
-    );
+    return sortTracks(tracks, sortKey, sortAsc, collator.compare, { dr: drOf, rating: (t) => marks.rating(t.path), fav: (t) => marks.fav(t.path) });
   });
 
   $effect(() => {
@@ -186,7 +155,7 @@
     else {
       sortKey = k;
       // Numbers start from the top: longest, best, most stars.
-      sortAsc = !["duration", "format", "rating"].includes(k);
+      sortAsc = firstAsc(k);
     }
   }
 </script>
@@ -243,7 +212,7 @@
       <tr use:swipe={swipesOf(tr)} class:current={tr.path === currentPath} class:off aria-rowindex={windowed ? i + 2 : undefined} ondblclick={(e) => !off && !inControl(e) && onplay(sorted, i)} onclick={(e) => touch && !off && !inControl(e) && !swipeBusy(e.currentTarget) && onplay(sorted, i)}>
         {#if cover}
           {@const src = cover(tr)}
-          <td class="cover">
+          <td class="cover" use:seen={coverSeen && (() => coverSeen(tr))}>
             {#if tr.path === currentPath}
               <!-- the playing track: its cover darkened under a ring in the signal's colour -->
               <span class="row-cover now">

@@ -35,6 +35,10 @@ for every build type, so it says `enabled` in the website's debug and benchmark 
 those must never fetch or install the published APK. The Kotlin namespace is `dev.local.hifi` in every flavor (the JNI
 names Rust exports depend on it).
 
+The Network tab (media servers and shared folders, `docs/network-sources.md`) is in all three.
+Its words are this app's own for now, in `app/src/main/assets/locales-android/<code>.json`,
+read over the shared `apps/desktop/src/lib/locales` (a key there of the same name gives way).
+
 Build types, for every flavor:
 
 - `debug`: `<package>.native`, named "BitSpring N", so it installs beside a published copy

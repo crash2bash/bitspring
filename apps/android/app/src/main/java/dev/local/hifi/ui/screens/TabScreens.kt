@@ -31,7 +31,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.local.hifi.R
 import dev.local.hifi.core.PlayerState
-import dev.local.hifi.core.PlaylistEntry
 import dev.local.hifi.ui.library.PlaylistPickerState
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.ui.components.Ic
@@ -87,7 +86,7 @@ fun QueueScreen(player: PlayerState, picker: PlaylistPickerState, modifier: Modi
                 // Save the queue to a playlist (the tags come from the library on the engine's side).
                 Box(
                     Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) {
-                        val entries = player.queue.map { p -> PlaylistEntry(uri = p, title = player.labels.labelOf(p), artist = player.labels[p]?.artist) }
+                        val entries = player.queue.map(player.labels::entryOf)
                         picker.open(entries, s.t("tab.queue"), s.tn("lib.nTracks", entries.size))
                     },
                     contentAlignment = Alignment.Center,

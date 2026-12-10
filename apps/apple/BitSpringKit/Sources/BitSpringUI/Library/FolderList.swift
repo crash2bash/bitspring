@@ -63,13 +63,14 @@ private struct FolderRows: View {
     var body: some View {
         let library = model.library
         let folders = term.isEmpty ? node?.folders ?? tree.roots : hits?.folders ?? []
-        let tracks = term.isEmpty ? node?.tracks ?? [] : hits?.tracks ?? []
+        // In the order chosen (the files by name, unless another is): the one "Play all" plays.
+        let tracks = library.inFolderOrder(term.isEmpty ? node?.tracks ?? [] : hits?.tracks ?? [])
         let key = ListPlace.folder(node?.path)
         // (Ranked again for each list shown: another tree or search, and a search's finds coming
         // in later for the same term: the answer's own term and size.)
         let _ = sight.order(
             [FolderList.head] + folders.map(\.path) + tracks.map(\.path),
-            revision: [AnyHashable(term), AnyHashable(ObjectIdentifier(tree)), AnyHashable(hits?.term), AnyHashable(folders.count), AnyHashable(tracks.count)]
+            revision: [AnyHashable(term), AnyHashable(ObjectIdentifier(tree)), AnyHashable(hits?.term), AnyHashable(folders.count), AnyHashable(tracks.count), AnyHashable(library.folderSort)]
         )
         // The folders the playing track is in, by the tree (not by path: a library folder inside
         // another has its own tracks); only while it plays.
@@ -107,7 +108,7 @@ private struct FolderRows: View {
                         .inSight(f.path, sight, key: key, library: library)
                 }
                 ForEach(Array(tracks.enumerated()), id: \.element.path) { i, track in
-                    TrackRow(track: track, inAlbum: false, showsDr: library.anyDynamics, wide: width >= 520) {
+                    TrackRow(track: track, inAlbum: false, showsDr: library.anyDynamics, wide: width >= 520, cover: true) {
                         library.play(inFolders: tracks, from: i)
                     }
                     .inSight(track.path, sight, key: key, library: library)
@@ -384,7 +385,7 @@ struct FolderActions: View {
         }
         Button { library.enqueue(folder: folder) } label: { Label(s.t("lib.enqueue"), systemImage: "text.append") }
         Button {
-            model.playlists.pick(folder.allTracks().map(PlaylistEntry.init(track:)), title: folder.name, subtitle: s.tn("lib.nTracks", Double(folder.trackCount)))
+            model.playlists.pick(library.inOrder(folder).map(PlaylistEntry.init(track:)), title: folder.name, subtitle: s.tn("lib.nTracks", Double(folder.trackCount)))
         } label: { Label(s.t("pl.add"), systemImage: "text.badge.plus") }
         if let id = folder.albumId, let album = library.album(id) {
             Button { library.open(album) } label: { Label(s.t("lib.openAlbum"), systemImage: "square.stack") }

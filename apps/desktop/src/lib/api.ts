@@ -153,6 +153,9 @@ export type EngineError =
   | { code: "copyFailed"; name: string; detail: string }
   | { code: "rendererUnreachable" | "rendererSilent"; device: string }
   | { code: "rendererRefused"; device: string; detail: string }
+  /** An SMB server wants a user name and password, or refused the ones given (`server`: its host). */
+  | { code: "networkLogin"; server: string }
+  | { code: "networkUnreachable"; server: string; detail: string }
   /** No code: the failing part's own words (a corrupt file, an OS error). */
   | { code: "other"; message: string };
 
@@ -713,6 +716,70 @@ export function entryFromStream(t: STrack): PlaylistEntry {
   return { uri: t.uri, title: t.title, artist: t.artist, album: t.album, duration: t.duration || null, isrc: t.isrc };
 }
 
+// --- network sources (DLNA media servers, SMB shares) ---------------------------------------------
+
+/** A media server (UPnP/DLNA) or a computer with shared folders (SMB). */
+export interface NetServer {
+  /** "dlna:<udn>" or "smb://<host>". */
+  id: string;
+  kind: "dlna" | "smb";
+  name: string;
+  /** The model ("Synology DS220+"), or the host's address. */
+  detail: string;
+  /** Kept between runs (an SMB server added by hand, a media server browsed before). */
+  saved: boolean;
+  /** Seen on the network now (a saved media server may not be). */
+  online: boolean;
+}
+
+/** One entry of a server's folder: a folder to open, or a track to play. */
+export interface NetEntry {
+  kind: "folder" | "track";
+  /** A folder: what to browse (`network_browse`'s `folder`). A track: its address, the path
+   *  that goes into the queue (`http://…` on a media server, `smb://…` on a share). */
+  id: string;
+  title: string;
+  artist?: string | null;
+  album?: string | null;
+  albumArtist?: string | null;
+  genre?: string | null;
+  year?: number | null;
+  trackNumber?: number | null;
+  discNumber?: number | null;
+  /** Seconds (media servers say; shares don't). */
+  duration?: number | null;
+  /** "FLAC 24/96", "DSF", "MP3". */
+  format?: string | null;
+  /** A picture to ask `network_art` for. */
+  art?: string | null;
+}
+
+/** A track on the network: a media server's file (http://…) or one on a share (smb://…). */
+export function isNetworkPath(path: string | null | undefined): boolean {
+  return !!path && /^(http|smb):\/\//i.test(path);
+}
+
+/** A track that is no file here (a streaming service's, or one on the network): the tag
+ *  editor, the folder, the heart, the quality and rip checks and the blind test are not for it. */
+export function isRemoteTrack(path: string | null | undefined): boolean {
+  return !!path && (/^(qobuz|tidal):/.test(path) || isNetworkPath(path));
+}
+
+/** A network track in the shape the track table shows (`n`: its place in the folder, for a
+ *  share's file, which has no track number). */
+export function netToLib(e: NetEntry, n: number): LibTrack {
+  const fmt = e.format ?? "";
+  const res = /(\d+)\/(\d+(?:\.\d+)?)/.exec(fmt);
+  const bits = res ? Number(res[1]) : 0;
+  const khz = res ? Number(res[2]) : 0;
+  return {
+    path: e.id, title: e.title, artist: e.artist ?? null, albumArtist: e.albumArtist ?? null, album: e.album ?? null, genre: e.genre ?? null,
+    year: e.year ? String(e.year) : null, trackNumber: e.trackNumber ?? n + 1, discNumber: e.discNumber ?? null, duration: e.duration ?? 0,
+    sampleRate: 0, bits: null, channels: 2, format: fmt, lossless: !/^(MP3|AAC|M4A|OGG|OPUS|VORBIS|WMA)\b/i.test(fmt), hasCover: !!e.art,
+    size: 0, mtime: 0, albumId: "", hiRes: bits > 16 || khz > 48 || /^(DSF|DFF|DSD|ISO)\b/i.test(fmt), tagsEditable: false,
+  };
+}
+
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export const isWindows = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
@@ -924,6 +991,19 @@ export const api = {
   streamingPlaylist: (service: Service, id: string) => call<{ playlist: SPlaylist; tracks: STrack[] }>("streaming_playlist", { service, id }),
   streamingImportPlaylist: (service: Service, id: string) => call<Imported>("streaming_import_playlist", { service, id }),
   streamingFindMissing: (playlistId: string, service: Service) => call<number>("streaming_find_missing", { playlistId, service }),
+  /** Servers known now, without looking: saved ones and those found lately. */
+  networkServers: () => call<NetServer[]>("network_servers"),
+  /** Look for media servers and shared folders on the network (about three seconds). */
+  networkDiscover: () => call<NetServer[]>("network_discover"),
+  /** A folder's entries (no `folder`: the server's top). */
+  networkBrowse: (server: string, folder?: string) => call<NetEntry[]>("network_browse", { server, folder: folder ?? null }),
+  /** Add (or change) an SMB server, checked before it is kept; an empty `user` is a guest. */
+  networkAddSmb: (host: string, user: string, password: string, name?: string, share?: string) =>
+    call<NetServer>("network_add_smb", { host, user, password, name: name || null, share: share || null }),
+  /** Forget a saved server (and its password). */
+  networkForget: (server: string) => call<void>("network_forget", { server }),
+  /** A picture an entry named (its `art`), as a data: URL; null: there is none. */
+  networkArt: (url: string) => call<string | null>("network_art", { url }),
   setPaused: (paused: boolean) => call<void>("set_paused", { paused }),
   seek: (seconds: number) => call<void>("seek", { seconds }),
   stop: () => call<void>("stop"),
@@ -1133,6 +1213,10 @@ export function errorText(e: unknown): string {
         return t(`error.${err.code}`, { service: err.service });
       case "serviceUnreachable":
         return t("error.serviceUnreachable", { service: err.service, detail: err.detail });
+      case "networkLogin":
+        return t("error.networkLogin", { server: err.server });
+      case "networkUnreachable":
+        return t("error.networkUnreachable", { server: err.server, detail: err.detail });
       default:
         return t(`error.${err.code}`);
     }

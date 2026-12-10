@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.os.SystemClock
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
@@ -21,6 +22,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.max
@@ -141,10 +143,12 @@ class FakeBackend(coverDir: File) : Backend {
     }
 
     private fun start(i: Int, at: Double, paused: Boolean) {
-        val t = tracks.indexOfFirst { it.path == queue[i] }.coerceAtLeast(0)
+        val path = queue[i]
+        // (A track of the made-up network plays as the album's track of its number.)
+        val t = tracks.indexOfFirst { it.path == path }.takeIf { it >= 0 } ?: netTrackIndex(path)
         rev++
         index = i
-        now = nowFor(t, rev)
+        now = nowFor(t, rev).copy(path = path)
         this.paused = paused
         setPosition(at)
     }
@@ -178,7 +182,11 @@ class FakeBackend(coverDir: File) : Backend {
     /** One command at a time, as the state here is plain fields. */
     private val lock = Mutex()
 
-    override suspend fun invoke(command: String, argsJson: String): String = lock.withLock { answer(command, argsJson) }
+    override suspend fun invoke(command: String, argsJson: String): String {
+        // A search of the network takes a while; the other commands go on meanwhile.
+        if (command == "network_discover") delay(1500)
+        return lock.withLock { answer(command, argsJson) }
+    }
 
     private fun answer(command: String, argsJson: String): String {
         val args = json.parseToJsonElement(argsJson).jsonObject
@@ -242,6 +250,14 @@ class FakeBackend(coverDir: File) : Backend {
             "loudness_analyze", "loudness_write_tags" -> "null"
             "library_status" -> json.encodeToString(LibraryStatus())
             "library_albums", "library_tracks" -> "[]"
+            "network_servers", "network_discover" -> json.encodeToString(netServers())
+            "network_browse" -> json.encodeToString(netBrowse(args.str("server"), args["folder"]?.jsonPrimitive?.contentOrNull))
+            "network_add_smb" -> json.encodeToString(netAddSmb(args.str("host"), args.str("user"), args.str("password"), args["name"]?.jsonPrimitive?.contentOrNull))
+            "network_forget" -> {
+                netForget(args.str("server"))
+                "null"
+            }
+            "network_art" -> json.encodeToString(netArt)
             else -> throw BackendError("""{"code":"other","message":"$command: not in the stand-in backend"}""")
         }
     }
@@ -268,6 +284,107 @@ class FakeBackend(coverDir: File) : Backend {
     }
 
     private fun JsonObject.str(key: String) = getValue(key).jsonPrimitive.content
+
+    // ---- a made-up network: a media server with the album, a NAS that wants a sign-in, a
+    // saved media server that is off ----
+
+    /** The NAS's user once an account was given (any user name with a password is taken). */
+    private var nasUser: String? = null
+    private var nasName = "NAS"
+    private var jellyfinSaved = true
+
+    private fun netServers(): List<NetServer> = listOfNotNull(
+        NetServer(MINIM, "dlna", "MinimServer", "Synology DS220+", saved = true),
+        NAS.copy(name = nasName, saved = nasUser != null),
+        NetServer(JELLYFIN, "dlna", "Jellyfin", "", saved = true, online = false).takeIf { jellyfinSaved },
+    )
+
+    private fun netForget(server: String) {
+        if (server == NAS.id) {
+            nasUser = null
+            nasName = "NAS"
+        }
+        if (server == JELLYFIN) jellyfinSaved = false
+    }
+
+    /** Every entry's picture: a small one of the album's cover. */
+    private val netArt: String by lazy {
+        val size = 96
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val shader = RadialGradient(
+            size * 0.5f, size * 0.62f, size * 0.73f,
+            intArrayOf(0xFFE6EEFF.toInt(), 0xFF8AA6DC.toInt(), 0xFF2F4D90.toInt(), 0xFF172850.toInt()),
+            floatArrayOf(0f, 0.16f, 0.52f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        Canvas(bitmap).drawRect(0f, 0f, size.toFloat(), size.toFloat(), Paint().apply { this.shader = shader })
+        val out = java.io.ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        bitmap.recycle()
+        "data:image/png;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+    }
+
+    /** The album as the media server lists it: its own addresses, its tags, its art. */
+    private val serverAlbum: List<NetEntry> by lazy {
+        tracks.mapIndexed { i, t ->
+            NetEntry(
+                kind = "track", id = "http://192.168.1.10:9790/minimserver/*/music/strings-in-winter/0${i + 1}.flac",
+                title = t.title, artist = "Halvorsen Quartet", album = "Strings in Winter", year = 2019, trackNumber = i + 1,
+                duration = t.duration, format = if (i == 2) "MP3" else "FLAC 24/192", art = ART_URL,
+            )
+        }
+    }
+
+    /** The album as the NAS's share has it: files, their names, the folder's cover. */
+    private val shareAlbum: List<NetEntry> by lazy {
+        tracks.map { t ->
+            val file = t.path.substringAfterLast('/')
+            NetEntry(
+                kind = "track", id = "smb://192.168.1.20/Music/Halvorsen%20Quartet/Strings%20in%20Winter/" + file.replace(" ", "%20"),
+                title = file.substringBeforeLast('.'), format = file.substringAfterLast('.').uppercase(), art = ART_URL,
+            )
+        }
+    }
+
+    private fun netTrackIndex(path: String): Int =
+        serverAlbum.indexOfFirst { it.id == path }.takeIf { it >= 0 } ?: shareAlbum.indexOfFirst { it.id == path }.coerceAtLeast(0)
+
+    private fun netBrowse(server: String, folder: String?): List<NetEntry> = when (server) {
+        MINIM -> when (folder ?: "0") {
+            "0" -> listOf(NetEntry("folder", "music", "Music"), NetEntry("folder", "video", "Video"))
+            "music" -> listOf(NetEntry("folder", "albums", "Albums"), NetEntry("folder", "artists", "Artists"))
+            "albums" -> listOf(NetEntry("folder", "album-1", "Strings in Winter", artist = "Halvorsen Quartet", art = ART_URL))
+            "album-1" -> serverAlbum
+            else -> emptyList()
+        }
+        NAS.id -> {
+            if (nasUser == null) throw BackendError("""{"code":"networkLogin","server":"${NAS.host}"}""")
+            when (folder.orEmpty()) {
+                "" -> listOf(NetEntry("folder", "Music", "Music"), NetEntry("folder", "Backups", "Backups"))
+                "Music" -> listOf(NetEntry("folder", "Music/Halvorsen Quartet", "Halvorsen Quartet"))
+                "Music/Halvorsen Quartet" -> listOf(NetEntry("folder", "Music/Halvorsen Quartet/Strings in Winter", "Strings in Winter", art = ART_URL))
+                "Music/Halvorsen Quartet/Strings in Winter" -> shareAlbum
+                else -> emptyList()
+            }
+        }
+        else -> throw BackendError("""{"code":"networkUnreachable","server":"Jellyfin","detail":"no answer in 5 s"}""")
+    }
+
+    private fun netAddSmb(host: String, user: String, password: String, name: String?): NetServer {
+        val h = host.trim().removePrefix("smb://")
+        if (!h.equals(NAS.host, ignoreCase = true)) throw BackendError("""{"code":"networkUnreachable","server":"$h","detail":"no answer"}""")
+        if (user.isBlank() || password.isEmpty()) throw BackendError("""{"code":"networkLogin","server":"${NAS.host}"}""")
+        nasUser = user.trim()
+        name?.takeIf { it.isNotBlank() }?.let { nasName = it.trim() }
+        return NAS.copy(name = nasName, saved = true)
+    }
+
+    private companion object {
+        const val MINIM = "dlna:uuid:fake-minimserver"
+        const val JELLYFIN = "dlna:uuid:fake-jellyfin"
+        val NAS = NetServer("smb://192.168.1.20", "smb", "NAS", "192.168.1.20")
+        const val ART_URL = "http://192.168.1.10:9790/minimserver/*/art/strings-in-winter.jpg"
+    }
 
     /** The mock's cover: a pale light low in a deep blue square (radial-gradient in player-looks.html). */
     private fun writeCover(dir: File): String {

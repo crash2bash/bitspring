@@ -193,6 +193,8 @@ public static class Words
                 "irChannels" => s.T("error.irChannels", ("channels", s.Num(e.Channels ?? 0))),
                 "irTooLong" => s.T("error.irTooLong", ("seconds", s.Num(e.Seconds ?? 0))),
                 "serviceUnreachable" => s.T("error.serviceUnreachable", ("service", e.Service), ("detail", e.Detail)),
+                "networkLogin" => s.T("error.networkLogin", ("server", e.Server)),
+                "networkUnreachable" => s.T("error.networkUnreachable", ("server", e.Server), ("detail", e.Detail)),
                 _ => s.T($"error.{e.Code}", ("detail", e.Detail), ("service", e.Service)),
             };
         }

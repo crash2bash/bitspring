@@ -10,8 +10,9 @@ import kotlinx.coroutines.launch
 fun serviceOf(path: String?): String? = path?.let { Regex("^(qobuz|tidal):track:\\d+$").find(it)?.groupValues?.get(1) }
 
 /** A track that can carry a mark: a file, not a streaming service's track (those have that
- *  service's own favourites) and not a playlist line whose file was never found. */
-fun markable(path: String?): Boolean = !path.isNullOrEmpty() && serviceOf(path) == null && !path.startsWith("missing:")
+ *  service's own favourites), not one on the network (browsed, not in the library) and not a
+ *  playlist line whose file was never found. */
+fun markable(path: String?): Boolean = !path.isNullOrEmpty() && serviceOf(path) == null && !isNetworkPath(path) && !path.startsWith("missing:")
 
 /**
  * What the listener marked: favourite tracks and albums, and ratings (marks.svelte.ts). Kept by

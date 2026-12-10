@@ -58,10 +58,16 @@ public sealed partial class FolderNode
     public string? AlbumId { get; private set; }
 
     /// <summary>Every track here and below, in the order shown: the folders first, then the files here.</summary>
-    public List<LibTrack> AllTracks()
+    public List<LibTrack> AllTracks() => AllTracks(t => t);
+
+    /// <summary>
+    /// Everything below, as <see cref="AllTracks()"/>, each folder's own tracks put in order by
+    /// <paramref name="each"/> (the order chosen for a folder's tracks); the folders' order stays.
+    /// </summary>
+    public List<LibTrack> AllTracks(Func<IReadOnlyList<LibTrack>, IReadOnlyList<LibTrack>> each)
     {
         var into = new List<LibTrack>(TrackCount);
-        Collect(into);
+        Collect(into, each);
         return into;
     }
 
@@ -77,13 +83,13 @@ public sealed partial class FolderNode
         return chain;
     }
 
-    private void Collect(List<LibTrack> into)
+    private void Collect(List<LibTrack> into, Func<IReadOnlyList<LibTrack>, IReadOnlyList<LibTrack>> each)
     {
         foreach (var f in folders)
         {
-            f.Collect(into);
+            f.Collect(into, each);
         }
-        into.AddRange(tracks);
+        into.AddRange(each(tracks));
     }
 
     internal FolderNode Child(string path)

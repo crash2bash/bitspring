@@ -148,6 +148,8 @@ data class EngineError(
     val to: Double? = null,
     val channels: Int? = null,
     val seconds: Double? = null,
+    /** networkLogin, networkUnreachable: the media server or computer (its name or address). */
+    val server: String? = null,
 )
 
 @Serializable

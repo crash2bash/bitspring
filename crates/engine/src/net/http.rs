@@ -439,7 +439,7 @@ fn parse_range(r: &str) -> Option<u64> {
 const MAX_LINE: u64 = 8 << 10;
 const MAX_HEADERS: usize = 100;
 
-fn read_line(r: &mut impl BufRead, line: &mut String) -> Result<usize> {
+pub(crate) fn read_line(r: &mut impl BufRead, line: &mut String) -> Result<usize> {
     line.clear();
     let n = r.take(MAX_LINE).read_line(line)?;
     if n as u64 == MAX_LINE && !line.ends_with('\n') {
@@ -448,7 +448,7 @@ fn read_line(r: &mut impl BufRead, line: &mut String) -> Result<usize> {
     Ok(n)
 }
 
-fn read_head(r: &mut impl BufRead) -> Result<(String, String, HashMap<String, String>)> {
+pub(crate) fn read_head(r: &mut impl BufRead) -> Result<(String, String, HashMap<String, String>)> {
     let mut line = String::new();
     read_line(r, &mut line)?;
     let mut parts = line.split_whitespace();
@@ -512,7 +512,7 @@ impl Url {
         }
     }
 
-    fn addr(&self) -> Result<SocketAddr> {
+    pub(crate) fn addr(&self) -> Result<SocketAddr> {
         (self.host.as_str(), self.port).to_socket_addrs()?.next().ok_or_else(|| anyhow!("can't resolve {}", self.host))
     }
 }

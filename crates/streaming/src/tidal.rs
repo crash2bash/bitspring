@@ -40,7 +40,12 @@ fn client() -> (String, String) {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Account {
+    /// Neither token goes into the file (read only from a file written before): the refresh
+    /// token is kept by the system's store (`Streaming`), the access token only for the run
+    /// (the next run starts with a refresh).
+    #[serde(default, skip_serializing)]
     pub access_token: String,
+    #[serde(default, skip_serializing)]
     pub refresh_token: String,
     /// Unix seconds.
     pub expires_at: u64,

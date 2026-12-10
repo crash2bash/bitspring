@@ -86,6 +86,7 @@ public sealed partial class LibraryPage : Page
         Search.Text = Library.Query;
         SyncViews();
         SyncSort();
+        SyncFolderSort();
         SyncGroup();
         MakeHeads();
         ShowFolder();
@@ -286,6 +287,9 @@ public sealed partial class LibraryPage : Page
             case nameof(LibraryStore.AlbumSort):
                 SyncSort();
                 break;
+            case nameof(LibraryStore.FolderSort):
+                SyncFolderSort();
+                break;
             case nameof(LibraryStore.PickedGroup):
                 SyncGroup();
                 break;
@@ -332,6 +336,7 @@ public sealed partial class LibraryPage : Page
         NothingText.Visibility = Ui.Shown(view != LibView.Playlists && Library.Nothing is not null);
 
         Sort.Visibility = Ui.Shown(shelf);
+        FolderSortBox.Visibility = Ui.Shown(view == LibView.Folders);
         ShuffleAll.Visibility = Ui.Shown(view == LibView.Tracks);
         Filters.Visibility = Ui.Shown(view != LibView.Playlists);
         Search.Visibility = Ui.Shown(view != LibView.Playlists);
@@ -354,7 +359,7 @@ public sealed partial class LibraryPage : Page
             return;
         }
         static double Width(FrameworkElement e) => e.Visibility == Visibility.Visible ? e.DesiredSize.Width : 0;
-        double tools = SearchLeast + Math.Max(Width(Sort), Width(ShuffleAll)) + Width(Filters) + Width(Counter) + Tools.ColumnSpacing * 4;
+        double tools = SearchLeast + Math.Max(Math.Max(Width(Sort), Width(FolderSortBox)), Width(ShuffleAll)) + Width(Filters) + Width(Counter) + Tools.ColumnSpacing * 4;
         double sections = Views.ActualWidth + Views.Margin.Left;
         bool under = sections + tools > Bar.ActualWidth;
         if (under == (Grid.GetRow(Tools) == 1))
@@ -412,6 +417,22 @@ public sealed partial class LibraryPage : Page
         if (!syncing && Sort.SelectedIndex >= 0)
         {
             Library.AlbumSort = (AlbumSort)Sort.SelectedIndex;
+        }
+    }
+
+    /// <summary>The Folders section's order of a folder's tracks: the menu's entries are <see cref="FolderSort"/>'s, in its order.</summary>
+    private void SyncFolderSort()
+    {
+        syncing = true;
+        FolderSortBox.SelectedIndex = (int)Library.FolderSort;
+        syncing = false;
+    }
+
+    private void OnFolderSortChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!syncing && FolderSortBox.SelectedIndex >= 0)
+        {
+            Library.FolderSort = (FolderSort)FolderSortBox.SelectedIndex;
         }
     }
 
@@ -872,6 +893,11 @@ public sealed partial class LibraryPage : Page
         {
             rule.Visibility = Ui.Shown(args.ItemIndex > 0);
         }
+        // (A file's row taken for another starts without the pointer's darkening on its cover.)
+        if (args.Phase == 0)
+        {
+            ShowCoverHover(container.ContentTemplateRoot, false);
+        }
     }
 
     private void OnFolderDoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => PlayInFolder(RowOf(e));
@@ -891,6 +917,13 @@ public sealed partial class LibraryPage : Page
     }
 
     private void OnFolderFilePlay(object sender, RoutedEventArgs e) => PlayInFolder((sender as FrameworkElement)?.Tag as TrackItem);
+
+    /// <summary>A click on a file's cover plays the files listed from it (as the Tracks section's).</summary>
+    private void OnFolderCoverTapped(object sender, TappedRoutedEventArgs e)
+    {
+        PlayInFolder((sender as FrameworkElement)?.Tag as TrackItem);
+        e.Handled = true;
+    }
 
     /// <summary>A file of the folder played: the files listed, from that one.</summary>
     private void PlayInFolder(TrackItem? row)

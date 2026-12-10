@@ -134,13 +134,14 @@ struct QueueList: View {
     private func length(_ path: String) -> Double? {
         if let d = model.library.track(path)?.duration, d > 0 { return d }
         if let now = model.store.now, now.path == path, now.duration > 0 { return now.duration }
+        if let d = model.store.details[path]?.duration, d > 0 { return d }
         return nil
     }
 
     private func row(_ entry: Entry, current: Bool, playing: Bool) -> some View {
         let name = model.store.label(of: entry.path)
         // (The web UI's tooltip: "Artist — Title", else the file's path.)
-        let artist = model.library.track(entry.path)?.artist
+        let artist = model.library.track(entry.path)?.artist ?? model.store.details[entry.path]?.artist
         return Button { play(entry) } label: {
             HStack(spacing: 12) {
                 Text(s.num(entry.position + 1))

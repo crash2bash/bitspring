@@ -77,6 +77,15 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<!-- The Network tab: asked once when it first looks for computers with shared folders
+	     (Bonjour, _smb._tcp: ShareFinder.swift) and plays from them or from a media server. No
+	     multicast entitlement: the media servers' own search (SSDP) isn't done on the iPhone. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>BitSpring looks for computers with shared folders on your network and plays music from them and from media servers.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_smb._tcp</string>
+	</array>
 	<!-- Only standard HTTPS: exempt from export compliance (no documents per upload). -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
