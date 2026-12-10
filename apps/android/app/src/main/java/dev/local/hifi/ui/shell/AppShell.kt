@@ -261,7 +261,8 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
         Header(
             deviceName = player.deviceName,
             // (Bit-perfect mode passes the output's processing by: nothing is on, as it plays.)
-            enhancers = if (player.bitPerfectMode) DSP_DEFAULTS to null else player.dsp to player.eqName,
+            // (All off in Bit-perfect mode, the lossy headroom too: the engine passes it all by.)
+            enhancers = if (player.bitPerfectMode) DSP_DEFAULTS.copy(headroom = false) to null else player.dsp to player.eqName,
             onDevice = { shell.sheet = Sheet.Output },
             onEnhancers = { shell.sheet = Sheet.Enhancers },
             onSettings = { shell.settingsOpen = true },

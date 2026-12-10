@@ -1570,8 +1570,10 @@ fn follow_queue(state: &AppState) {
         }
         return;
     }
-    // Crossfade, unless the album just goes on (see `crossfade`).
-    let cross = crossfade > 0.0 && !crossfade::album_goes_on(&p.heard().meta, &track.meta);
+    // Crossfade, unless the album just goes on (see `crossfade`), or the output went into
+    // Bit-perfect mode while the track was being opened.
+    let in_mode = state.current.lock().unwrap().as_ref().is_some_and(|c| in_bit_perfect_mode(state, &c.key));
+    let cross = crossfade > 0.0 && !in_mode && !crossfade::album_goes_on(&p.heard().meta, &track.meta);
     let joined = if cross { p.queue_next_crossfading(track.clone(), crossfade) } else { p.queue_next(track.clone()) };
     if !joined {
         let mut l = state.lined_up.lock().unwrap();

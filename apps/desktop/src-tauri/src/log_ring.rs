@@ -58,8 +58,9 @@ impl LogRing {
 }
 
 /// The engine's modules whose messages name what the user listens to (titles, paths, playlist
-/// and library ids, lyrics, marks) or the app's own files (`store`): never in the ring.
-const PRIVATE_MODULES: [&str; 7] = ["library", "tags", "lyrics", "playlist", "smart", "marks", "store"];
+/// and library ids, lyrics, marks), the app's own files (`store`) or the accounts it keeps
+/// passwords for (`secrets`: an SMB server's name among them): never in the ring.
+const PRIVATE_MODULES: [&str; 8] = ["library", "tags", "lyrics", "playlist", "smart", "marks", "store", "secrets"];
 
 /// Whether a `log` record from `target` goes into the ring a tester sends us: the engine's
 /// output diagnostics only (android_out, usb_audio, output, decode, dsp, player…), not the
@@ -147,6 +148,7 @@ mod tests {
             "hifi_engine::smart",
             "hifi_engine::marks",
             "hifi_engine::store",
+            "hifi_engine::secrets",
             "hifi_engine",
             "hifi_streaming::qobuz",
             "hifi_desktop",
