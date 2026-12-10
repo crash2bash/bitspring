@@ -65,8 +65,15 @@ git push origin android-v0.29.0
 ```
 
 ```bash
-gh release create android-v0.29.0 --verify-tag --latest=false --title "BitSpring 0.29.0 for Android" --notes-file notes.md BitSpring-android.apk
+gh release create android-v0.29.0 --verify-tag --latest=false --title "BitSpring 0.29.0 for Android" --notes-file notes.md BitSpring-android.apk BitSpring-0.29.0-fdroid.apk
 ```
+
+Android's release carries two APKs: `BitSpring-android.apk` (the website's, what people
+install from GitHub) and `BitSpring-<version>-fdroid.apk`, the `play` build for F-Droid's
+reproducible-build check. That one is built by the `F-Droid build` workflow when the tag is pushed,
+and signed on the Mac before the release (`apps/android/README.md`, F-Droid). Publishing the
+release runs the workflow's check against it; F-Droid's bot picks the version up from the tag
+within a day or two.
 
 ## After every release
 

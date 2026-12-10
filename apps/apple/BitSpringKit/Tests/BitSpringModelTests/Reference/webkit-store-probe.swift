@@ -1,6 +1,8 @@
 // Throwaway: how WebKit itself stores localStorage for tauri://localhost. Writes a few keys from
 // JavaScript into (1) this process's own default data store and (2) a data store of its own
 // identifier, copies the files while the web view still runs (WAL not yet merged), then quits.
+// webkit-store.json holds the Default folder of a copy it made: each file's path and its bytes
+// in base64.
 import AppKit
 import WebKit
 

@@ -66,6 +66,15 @@ out="$(cd "$out" && pwd)"
 # From this crate's folder: cargo-ndk finds the workspace and its target folder from there.
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
+# Reproducible: the library must come out the same on any machine, since F-Droid checks its own
+# build of the play flavor against ours, byte for byte. Panic messages carry the source paths of
+# the crates from crates.io, which sit under Cargo's home (/Users/<name>/.cargo here,
+# /home/vagrant/.cargo on F-Droid's build server): they read /cargo/... instead. The workspace's
+# own crates are named by relative paths already. The compiler is the one rust-toolchain.toml in
+# this folder names.
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$cargo_home=/cargo"
+
 # API level 28: the app's minSdk. The 16 KB page alignment comes from build.rs.
 cargo ndk "${target_args[@]}" -P 28 -o "$out" \
   build -p bitspring-android \
