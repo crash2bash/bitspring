@@ -17,15 +17,23 @@ plugins {
 // release changes that file and nothing under apps/desktop (whose version is the Tauri builds').
 // The code is the Tauri CLI's rule for its Android builds (major * 1000000 + minor * 1000 +
 // patch: 0.26.1 is 26001), so this app's builds follow the published ones and can update them.
-val appVersion: String = rootProject.file("version.properties").let { file ->
-    val version = Properties().apply { file.inputStream().use(::load) }.getProperty("version")?.trim()
+val versionFile = rootProject.file("version.properties")
+val versionProperties = Properties().apply { versionFile.inputStream().use(::load) }
+val appVersion: String = versionProperties.getProperty("version")?.trim().let { version ->
     // A wrong number here would ship as a build that can't update an installed copy.
     require(version != null && Regex("""\d+\.\d+\.\d+""").matches(version)) {
-        "${file.path}: expected a line like version=0.27.6, found ${version ?: "none"}"
+        "${versionFile.path}: expected a line like version=0.27.6, found ${version ?: "none"}"
     }
     version
 }
 val appVersionCode: Int = appVersion.split(".").map { it.takeWhile(Char::isDigit).toInt() }.let { (major, minor, patch) -> major * 1_000_000 + minor * 1_000 + patch }
+// The file spells the code out too, for F-Droid's update checker, which reads a version code
+// from a file at each new tag and cannot compute one. It must say what the rule above says.
+versionProperties.getProperty("versionCode")?.trim().let { written ->
+    require(written == appVersionCode.toString()) {
+        "${versionFile.path}: version=$appVersion needs versionCode=$appVersionCode, found ${written ?: "none"}"
+    }
+}
 
 android {
     namespace = "dev.local.hifi"
@@ -82,6 +90,10 @@ android {
         }
         // Unsigned: signing happens after the build, outside Gradle (README.md).
         getByName("release") {
+            // Reproducible (F-Droid checks its own build of the play flavor against the one we
+            // sign): no git commit in META-INF, which a worktree build can't read and a plain
+            // checkout can, so the two would differ in that one file.
+            vcsInfo.include = false
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -94,6 +106,23 @@ android {
             applicationIdSuffix = ".native"
             resValue("string", "app_name", "BitSpring N")
             matchingFallbacks += "release"
+        }
+    }
+
+    // No dependency list encrypted for Google in an APK (F-Droid refuses that blob); the Play
+    // bundle keeps it.
+    dependenciesInfo {
+        includeInApk = false
+    }
+
+    // The NDK the core is built with (crates/android/build.sh, and the F-Droid recipe's `ndk:`),
+    // named so that the libraries' own native parts are stripped by the same llvm-strip on every
+    // machine, whichever NDKs are installed. libbitspring.so comes out of Cargo stripped already
+    // (`strip = true`), and goes in as it is.
+    ndkVersion = "27.2.12479018"
+    packaging {
+        jniLibs {
+            keepDebugSymbols += "**/libbitspring.so"
         }
     }
 

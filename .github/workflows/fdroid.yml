@@ -1,0 +1,167 @@
+# F-Droid builds the play flavor from source and publishes it only if its APK is the one we sign,
+# byte for byte (reproducible builds: it copies our signature onto its build and checks it). This
+# job builds it the way F-Droid's build server does, in F-Droid's own buildserver image with
+# `fdroid build` and the recipe in apps/android/fdroid/, and with a reference APK it runs the same
+# check F-Droid will. On a release, the reference is the release's BitSpring-<version>-fdroid.apk.
+# The job mirrors the "fdroid build" job of fdroiddata's CI (gitlab.com/fdroid/fdroiddata).
+name: F-Droid build
+
+on:
+  push: # TEMP: remove before the PR
+    branches: [feat/fdroid-reproducible]
+  pull_request:
+    paths:
+      - .github/workflows/fdroid.yml
+      - apps/android/fdroid/**
+      - apps/android/app/build.gradle.kts
+      - apps/android/gradle/**
+      - apps/android/version.properties
+      - crates/android/build.rs
+      - crates/android/build.sh
+      - crates/android/rust-toolchain.toml
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit or tag to build (default: the branch's head)
+        required: false
+      reference:
+        description: URL of a signed APK to check the build against (empty to build only)
+        required: false
+
+concurrency:
+  group: fdroid-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'android-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    container:
+      image: registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie
+    env:
+      ANDROID_HOME: /opt/android-sdk
+      APPID: app.bitspring.player
+      # fdroidserver at the commit fdroiddata's CI pins as its root of trust, then fast-forwarded
+      FDROIDSERVER_COMMIT: a35fdfddd9c66823987a410566a6101186e39c84
+      COMMIT: ${{ inputs.commit || github.event.pull_request.head.sha || github.event.release.tag_name || github.sha }}
+      REFERENCE: ${{ inputs.reference }}
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Checkout (the recipe and version.properties)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COMMIT }}
+          path: bitspring
+
+      - name: fdroidserver and fdroiddata
+        shell: bash
+        run: |
+          set -euxo pipefail
+          # A release's reference: its BitSpring-<version>-fdroid.apk (tag android-v<version>).
+          if [ -n "$RELEASE_TAG" ]; then
+            echo "REFERENCE=https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/BitSpring-${RELEASE_TAG#android-v}-fdroid.apk" >> "$GITHUB_ENV"
+          fi
+          apt-get update
+          apt-get install -y --no-install-recommends git sudo python3-yaml
+          source /etc/profile.d/bsenv.sh
+          sdkmanager "platform-tools" "build-tools;31.0.0"
+          rm -rf "$fdroidserver"
+          git clone --shallow-since=2026-07-13 https://gitlab.com/fdroid/fdroidserver.git "$fdroidserver"
+          git -C "$fdroidserver" config transfer.fsckObjects true
+          git -C "$fdroidserver" checkout -B master "$FDROIDSERVER_COMMIT"
+          git -C "$fdroidserver" pull origin master --ff-only
+          git -C "$home_vagrant/gradlew-fdroid" pull
+          git clone --depth 1 https://gitlab.com/fdroid/fdroiddata.git "$RUNNER_TEMP/fdroiddata"
+
+      - name: Recipe
+        shell: bash
+        working-directory: bitspring
+        run: |
+          set -euxo pipefail
+          sha=$(git rev-parse HEAD)
+          python3 - "$sha" "$RUNNER_TEMP/fdroiddata/metadata/$APPID.yml" <<'EOF'
+          import re, sys, yaml
+          sha, out = sys.argv[1:]
+          props = dict(re.findall(r"^(\w+)=(.*)$", open("apps/android/version.properties").read(), re.M))
+          text = open("apps/android/fdroid/app.bitspring.player.yml").read()
+          # One build: this commit, at the version it carries. The check against a reference is
+          # the next step's, so `fdroid build` doesn't fetch one itself.
+          build = yaml.safe_load(text)["Builds"][-1]
+          text = re.sub(r"(?m)^Binaries:.*\n", "", text)
+          text = text.replace(f"versionName: {build['versionName']}", f"versionName: {props['version']}", 1)
+          text = text.replace(f"versionCode: {build['versionCode']}", f"versionCode: {props['versionCode']}", 1)
+          text = text.replace(f"commit: {build['commit']}", f"commit: {sha}", 1)
+          open(out, "w").write(text)
+          EOF
+          echo "VERCODE=$(sed -n 's/^versionCode=//p' apps/android/version.properties)" >> "$GITHUB_ENV"
+          cat "$RUNNER_TEMP/fdroiddata/metadata/$APPID.yml"
+
+      - name: fdroid build
+        shell: bash
+        working-directory: ${{ runner.temp }}/fdroiddata
+        run: |
+          set -euxo pipefail
+          source /etc/profile.d/bsenv.sh
+          export PATH="$fdroidserver:$PATH" PYTHONPATH="$fdroidserver:$fdroidserver/examples" PYTHONUNBUFFERED=true
+          apt-get install -y openjdk-21-jdk-headless
+          update-alternatives --set java /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+          for d in logs tmp unsigned build "$home_vagrant/.android" "$home_vagrant/.gradle" "$home_vagrant/metadata"; do
+            mkdir -p "$d"
+            chown -R vagrant "$d"
+          done
+          ln -s "$PWD/tmp" "$home_vagrant/tmp"
+          ln -s "$PWD/srclibs" "$home_vagrant/srclibs"
+          cp -R build "$home_vagrant/build"
+          cp "metadata/$APPID.yml" "$home_vagrant/metadata/"
+          chown -R vagrant "$home_vagrant" "$PWD"
+          fdroid="sudo --preserve-env --user vagrant
+            env PATH=$fdroidserver:$(sudo --user vagrant -i printenv PATH)
+            env PYTHONPATH=$fdroidserver:$fdroidserver/examples
+            env PYTHONUNBUFFERED=true
+            env HOME=$home_vagrant
+            fdroid"
+          cd "$home_vagrant"
+          ln -s "$RUNNER_TEMP/fdroiddata" fdroiddata
+          $fdroid fetchsrclibs "$APPID:$VERCODE" --verbose
+          rm fdroiddata
+          # `--on-server` runs the recipe's sudo lines, then uninstalls sudo
+          (unset CI; $fdroid build --verbose --test --refresh-scanner --on-server --no-tarball "$APPID:$VERCODE")
+          ls -l "$RUNNER_TEMP/fdroiddata/tmp/"
+          test -f "$RUNNER_TEMP/fdroiddata/tmp/${APPID}_${VERCODE}.apk"
+
+      - name: Check against the reference APK
+        if: env.REFERENCE != ''
+        shell: bash
+        working-directory: ${{ runner.temp }}/fdroiddata
+        run: |
+          set -euxo pipefail
+          source /etc/profile.d/bsenv.sh
+          export PYTHONPATH="$fdroidserver"
+          curl -fsSL --retry 3 -o reference.apk "$REFERENCE"
+          python3 - reference.apk "tmp/${APPID}_${VERCODE}.apk" <<'EOF'
+          import sys, tempfile
+          from fdroidserver import common
+          common.read_config()
+          with tempfile.TemporaryDirectory() as d:
+              result = common.verify_apks(sys.argv[1], sys.argv[2], d)
+          if result:
+              sys.exit(f"F-Droid's build does not match the reference APK:\n{result}")
+          print("F-Droid's build matches the reference APK: F-Droid can publish ours.")
+          EOF
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fdroid-build
+          path: |
+            ${{ runner.temp }}/fdroiddata/tmp/*.apk
+            ${{ runner.temp }}/fdroiddata/logs/
+            ${{ runner.temp }}/fdroiddata/metadata/app.bitspring.player.yml
+          if-no-files-found: warn

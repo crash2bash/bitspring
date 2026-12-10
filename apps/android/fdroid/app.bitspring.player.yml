@@ -1,0 +1,45 @@
+Categories:
+  - Local Media Player
+  - Multimedia
+License: GPL-3.0-only
+AuthorName: Oleksandr Hurov
+WebSite: https://bitspring.app/
+SourceCode: https://github.com/crash2bash/bitspring
+IssueTracker: https://github.com/crash2bash/bitspring/issues
+Changelog: https://github.com/crash2bash/bitspring/releases
+
+AutoName: BitSpring
+
+RepoType: git
+Repo: https://github.com/crash2bash/bitspring.git
+Binaries: https://github.com/crash2bash/bitspring/releases/download/android-v%v/BitSpring-%v-fdroid.apk
+
+Builds:
+  - versionName: 0.29.0
+    versionCode: 29000
+    commit: COMMIT
+    subdir: apps/android/app
+    sudo:
+      - apt-get update
+      - apt-get install -y openjdk-21-jdk-headless
+      - update-java-alternatives -a
+    gradle:
+      - play
+    srclibs:
+      - rustup@1.29.3
+    build:
+      - bash $$rustup$$/rustup-init.sh -y --default-toolchain none --profile minimal
+      - source $HOME/.cargo/env
+      - pushd ../../../crates/android
+      - rustup toolchain install
+      - popd
+      - cargo install cargo-ndk --version 4.1.2 --locked
+    ndk: 27.2.12479018
+
+AllowedAPKSigningKeys: 119729abd988f03078fb1800bd0c7f92159983a1650264b22606326d8e573e36
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^android-v[0-9.]+$
+UpdateCheckData: apps/android/version.properties|versionCode=(\d+)|.|version=([\d.]+)
+CurrentVersion: 0.29.0
+CurrentVersionCode: 29000
