@@ -3,6 +3,16 @@
     <channel>
         <title>BitSpring</title>
         <item>
+            <title>0.30.0</title>
+            <description><![CDATA[<ul><li><b>Network</b>: play music straight from media servers (DLNA/UPnP, such as MiniDLNA, Jellyfin or the one built into most NAS boxes) and from shared folders (SMB) on your network, without copying it into the library first. Media servers show up by themselves; computers that announce their shared folders do too, and any other is added by its address. Folders and tracks appear as the server arranges them, and play, queue and go into playlists like your own files.</li><li>A shared folder that needs a password asks once and keeps it. A playlist with tracks from the network keeps them while their server is one you've added, also after exporting it and importing it again.</li><li>DSD, APE, WavPack, TTA and DTS files from the network are first copied whole to a cache on this device (up to 3 GB) and then play exactly as local files do, bit-perfect included. Other formats play as they arrive, and seeking works.</li><li><b>Sort tracks</b> in Folders: by file name as before, or by track number, title, artist, album, year, length or quality. Play all, Shuffle and Add to queue follow the order you chose. A media server's folders have the same menu, starting with <b>As on the server</b>.</li><li>A folder's tracks show their album cover in the list, as the Tracks list does.</li><li>Passwords and sign-ins are now kept by the system (Keychain, Credential Manager, Secret Service or the Android Keystore), not in BitSpring's settings files. The ones you already have move there by themselves at the first start.</li></ul>]]></description>
+            <pubDate>Thu, 10 Dec 2026 17:50:58 +0400</pubDate>
+            <link>https://bitspring.app/</link>
+            <sparkle:version>0.30.0</sparkle:version>
+            <sparkle:shortVersionString>0.30.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.0/BitSpring-mac-swift.app.tar.gz" length="26191961" type="application/octet-stream" sparkle:edSignature="M90AMM+kqBQaAivL036xS4SYIXv8rkQRx+6NJGzmAVML43wF04r9hN3iW1hAyPqHXi9RPOTbyZ/HoVGu27zHBA=="/>
+        </item>
+        <item>
             <title>0.29.0</title>
             <description><![CDATA[<ul><li>Smoother tab changes: the window's backdrop and the album tiles are now drawn on the GPU, so switching tabs no longer stalls.</li><li><b>Restore from backup</b> in the equalizer, under <b>Back up all presets</b>: pick a backup you saved earlier, wherever it is, and its presets come back. They are added beside yours; nothing is overwritten.</li><li><b>Smooth pause and seek</b> now starts off: pause, seek and stop cut the sound at once. Turn it on in <b>Settings</b> if you prefer the short fade. If you had turned it on yourself, it stays on.</li></ul>]]></description>
             <pubDate>Wed, 09 Dec 2026 12:20:42 +0400</pubDate>
