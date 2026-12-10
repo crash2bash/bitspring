@@ -1,22 +1,22 @@
 {
-  "version": "0.29.0",
-  "notes": "## What's new\n- Restore from backup in the equalizer, beside Back up all presets: pick a backup you saved earlier, wherever it is, and its presets come back. They are added beside yours; nothing is overwritten.\n- Smooth pause and seek now starts off: pause, seek and stop cut the sound at once. Turn it on in Settings if you prefer the short fade. If you had turned it on yourself, it stays on.\n",
-  "pub_date": "2026-12-09T08:35:40Z",
+  "version": "0.30.0",
+  "notes": "## What's new\n- Network: play music straight from media servers (DLNA/UPnP, such as MiniDLNA, Jellyfin or the one built into most NAS boxes) and from shared folders (SMB) on your network, without copying it into the library first. Media servers show up by themselves; computers that announce their shared folders do too, and any other is added by its address. Folders and tracks appear as the server arranges them, and play, queue and go into playlists like your own files.\n- A shared folder that needs a password asks once and keeps it. A playlist with tracks from the network keeps them while their server is one you've added, also after exporting it and importing it again.\n- DSD, APE, WavPack, TTA and DTS files from the network are first copied whole to a cache on this device (up to 3 GB) and then play exactly as local files do, bit-perfect included. Other formats play as they arrive, and seeking works.\n- Sort tracks in Folders: by file name as before, or by track number, title, artist, album, year, length or quality. Play all, Shuffle and Add to queue follow the order you chose. A media server's folders have the same menu, starting with As on the server.\n- A folder's tracks show their album cover in the list, as the Tracks list does.\n- Passwords and sign-ins are now kept by the system (Keychain, Credential Manager, Secret Service or the Android Keystore), not in BitSpring's settings files. The ones you already have move there by themselves at the first start.\n- The phone remote's address is kept by the system too: phones you've paired keep working after the update.\n",
+  "pub_date": "2026-12-10T12:44:34Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dFBhNkw0QnQyODFIY28wNTdoNVJreDAyU2Iyd3lNUW5icGRrbXZLNGV0RkY2K1dkalY2MVQ1UUxyMUpzS29UQnAxM2QyR2paa2lhaFcvbjd2WDBvL1FFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODA1MzM2CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4yOS4wCmd2YXZvd25tYldyQ3lVS0VVNmM5bEcxK3BnNVRNS1ZUWkVqQmtkL0Rkc0tYM0E2QVZKQ2FFa0F2WitlR3FCYUthcVovdVpOTjlpaElXNmpwVUNrVkRRPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.29.0/BitSpring-windows-setup.exe",
-      "changed_in": "0.29.0"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEE5bGRwWmpoSFVkdUJlU3NzOVJQTDZxNWlGQlZDaHRmU2g0Q3Jsakt0ZHczbnZ6QVk1c0xUQWlCK09CeGdwM2U4RFgyRzFSdzNwSjIxc1pJNExxS2d3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2OTA2NjY3CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC4wCmNwdk1BSFJaaXdpNHozRmN4cFYweGtyZzFTdC9UWU9YaHYyQS9JaHZpdS8xZmVPRCtMYTJiQTIwN1U0TS9TdEZzMnhSdW0xUXRJK2JKSWFqWDZmNUFRPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.0/BitSpring-windows-setup.exe",
+      "changed_in": "0.30.0"
     },
     "windows-native-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dFBhNkw0QnQyODFIY28wNTdoNVJreDAyU2Iyd3lNUW5icGRrbXZLNGV0RkY2K1dkalY2MVQ1UUxyMUpzS29UQnAxM2QyR2paa2lhaFcvbjd2WDBvL1FFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODA1MzM2CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4yOS4wCmd2YXZvd25tYldyQ3lVS0VVNmM5bEcxK3BnNVRNS1ZUWkVqQmtkL0Rkc0tYM0E2QVZKQ2FFa0F2WitlR3FCYUthcVovdVpOTjlpaElXNmpwVUNrVkRRPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.29.0/BitSpring-windows-setup.exe",
-      "changed_in": "0.29.0"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEE5bGRwWmpoSFVkdUJlU3NzOVJQTDZxNWlGQlZDaHRmU2g0Q3Jsakt0ZHczbnZ6QVk1c0xUQWlCK09CeGdwM2U4RFgyRzFSdzNwSjIxc1pJNExxS2d3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2OTA2NjY3CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC4wCmNwdk1BSFJaaXdpNHozRmN4cFYweGtyZzFTdC9UWU9YaHYyQS9JaHZpdS8xZmVPRCtMYTJiQTIwN1U0TS9TdEZzMnhSdW0xUXRJK2JKSWFqWDZmNUFRPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.0/BitSpring-windows-setup.exe",
+      "changed_in": "0.30.0"
     },
     "windows": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dFBhNkw0QnQyODFIY28wNTdoNVJreDAyU2Iyd3lNUW5icGRrbXZLNGV0RkY2K1dkalY2MVQ1UUxyMUpzS29UQnAxM2QyR2paa2lhaFcvbjd2WDBvL1FFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODA1MzM2CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4yOS4wCmd2YXZvd25tYldyQ3lVS0VVNmM5bEcxK3BnNVRNS1ZUWkVqQmtkL0Rkc0tYM0E2QVZKQ2FFa0F2WitlR3FCYUthcVovdVpOTjlpaElXNmpwVUNrVkRRPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.29.0/BitSpring-windows-setup.exe",
-      "changed_in": "0.29.0"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEE5bGRwWmpoSFVkdUJlU3NzOVJQTDZxNWlGQlZDaHRmU2g0Q3Jsakt0ZHczbnZ6QVk1c0xUQWlCK09CeGdwM2U4RFgyRzFSdzNwSjIxc1pJNExxS2d3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2OTA2NjY3CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC4wCmNwdk1BSFJaaXdpNHozRmN4cFYweGtyZzFTdC9UWU9YaHYyQS9JaHZpdS8xZmVPRCtMYTJiQTIwN1U0TS9TdEZzMnhSdW0xUXRJK2JKSWFqWDZmNUFRPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.0/BitSpring-windows-setup.exe",
+      "changed_in": "0.30.0"
     }
   }
 }
