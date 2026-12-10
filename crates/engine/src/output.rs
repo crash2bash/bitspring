@@ -119,11 +119,15 @@ pub struct PlayOptions {
     /// app sets it only for a DAC the listener chose Native for, at a rate it carries
     /// natively, so where it is set a DoP plan means native.
     pub native_dsd: bool,
+    /// The listener put this output in Bit-perfect mode (the app passes its processing by):
+    /// Android's own outputs try the track's own rate as `native_rate::Mode::Always` does,
+    /// whatever the native-rate setting is. Android only; every other output ignores it.
+    pub bit_perfect_mode: bool,
 }
 
 impl Default for PlayOptions {
     fn default() -> Self {
-        Self { exclusive: true, dsp: DspSettings::default(), start_at: 0.0, start_paused: false, fades: true, native_dsd: false }
+        Self { exclusive: true, dsp: DspSettings::default(), start_at: 0.0, start_paused: false, fades: true, native_dsd: false, bit_perfect_mode: false }
     }
 }
 
@@ -1468,7 +1472,7 @@ impl Drop for Playback {
 pub(crate) fn render_offline(track: Arc<Track>, dsp: &DspSettings) -> Result<Vec<f32>> {
     let rate = track.sample_rate as f64;
     let ch = track.channels;
-    let opts = PlayOptions { exclusive: true, dsp: dsp.clone(), start_at: 0.0, start_paused: false, fades: false, native_dsd: false };
+    let opts = PlayOptions { exclusive: true, dsp: dsp.clone(), start_at: 0.0, start_paused: false, fades: false, native_dsd: false, bit_perfect_mode: false };
     let plan = Plan {
         target: rate,
         start_frame: 0,

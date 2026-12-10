@@ -40,8 +40,8 @@ class NativeRateTest {
 
     @Test
     fun untouchedSamplesAtTheFilesRateGetTheirOwnVerdict() {
-        assertEquals("verdict.nativeConfirmed", nativeRateVerdict(native(true), processed = false, exact = false, cut = false))
-        assertEquals("verdict.nativeUnconfirmed", nativeRateVerdict(native(false), processed = false, exact = false, cut = false))
+        assertEquals("verdict.nativeRateConfirmed", nativeRateVerdict(native(true), processed = false, exact = false, cut = false))
+        assertEquals("verdict.nativeRateUnconfirmed", nativeRateVerdict(native(false), processed = false, exact = false, cut = false))
     }
 
     @Test
@@ -66,7 +66,7 @@ class NativeRateTest {
 
     @Test
     fun fewerBitsOutThanTheFileHasAreSaid() {
-        val v = "verdict.nativeConfirmed"
+        val v = "verdict.nativeRateConfirmed"
         // A 24-bit file on a 16-bit stream: its lowest bits are lost.
         assertEquals(16, nativeBitsLost(native(true).copy(dacBits = 16), v))
         // As many bits out as the file has: nothing to add.

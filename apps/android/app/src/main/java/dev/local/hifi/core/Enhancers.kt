@@ -168,6 +168,38 @@ fun nativeRateMode(saved: String): String = saved.takeIf { it in NATIVE_RATE_MOD
 fun offersNativeRate(device: Device?): Boolean =
     device != null && !device.network && (device.transport == "BuiltIn" || device.transport.startsWith("Other"))
 
+/**
+ * What Bit-perfect mode does on an output, or why it can't be had there. [Usb]: our own driver
+ * ("Bit-perfect for USB DACs") with no processing. [Wired]: the headphone jack, a line out or a
+ * dock, which Android plays itself: no processing and the file's own rate, for a hi-fi player's
+ * firmware to pass to its DAC. [Network]: no processing (the player at the other end does the
+ * rest). The others can't: the [Speaker] (a phone's runs at its mixer's rate whatever plays),
+ * [Bluetooth] (re-encoded on the way), [Hdmi] (the sink's own rate), [None] (no output, or one
+ * the app doesn't know).
+ */
+enum class BitPerfectOffer { Usb, Wired, Network, Speaker, Bluetooth, Hdmi, None;
+    val possible: Boolean get() = this == Usb || this == Wired || this == Network
+}
+
+/** [BitPerfectOffer] for [device]. Android's built-in outputs are named "Speaker" and
+ *  "Headphones" by the engine (android_out.rs `classify`); a line out or a dock is "Other(n)". */
+fun bitPerfectOffer(device: Device?): BitPerfectOffer = when {
+    device == null -> BitPerfectOffer.None
+    device.network -> BitPerfectOffer.Network
+    device.transport == "Usb" -> BitPerfectOffer.Usb
+    device.transport == "Bluetooth" -> BitPerfectOffer.Bluetooth
+    device.transport == "Hdmi" -> BitPerfectOffer.Hdmi
+    device.transport == "BuiltIn" && device.name.trim() == "Speaker" -> BitPerfectOffer.Speaker
+    device.transport == "BuiltIn" || device.transport.startsWith("Other") -> BitPerfectOffer.Wired
+    else -> BitPerfectOffer.None
+}
+
+/** Android before 14 can't say at what rate an output runs: turning Bit-perfect mode on for a
+ *  wired output there asks first whether this is a hi-fi player (an ordinary phone resamples). */
+const val HARDWARE_RATE_SDK = 34
+
+fun asksBeforeBitPerfect(offer: BitPerfectOffer, sdk: Int): Boolean = offer == BitPerfectOffer.Wired && sdk < HARDWARE_RATE_SDK
+
 /** The outputs on this phone, and the network players, in the list's order. */
 fun splitOutputs(devices: List<Device>): Pair<List<Device>, List<Device>> = devices.partition { !it.network }
 

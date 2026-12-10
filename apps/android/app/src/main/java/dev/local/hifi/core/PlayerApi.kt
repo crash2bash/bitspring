@@ -88,6 +88,12 @@ class PlayerApi(private val backend: Backend) {
      *  that pass such a stream through ("off" | "auto" | "always", see [NATIVE_RATE_MODES]).
      *  Takes effect from the next track that starts (native only). */
     suspend fun setNativeRate(mode: String): Unit = run("set_native_rate") { put("mode", mode) }
+    /** The outputs (settings keys) in Bit-perfect mode, all of them: no processing and no EQ
+     *  there, whatever is kept for them, and Android's own outputs at the file's own rate. What
+     *  plays restarts in place if its output came in or left: its new signal path, else null. */
+    suspend fun setBitPerfectOutputs(keys: List<String>): Signal? = call("set_bit_perfect_outputs") {
+        putJsonArray("keys") { keys.forEach { add(it) } }
+    }
     /** Android: the app, the device and the logger's last lines, as one text for a tester to
      *  send us (native only). */
     suspend fun outputLog(): String = call("output_log")

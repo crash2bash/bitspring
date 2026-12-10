@@ -178,6 +178,11 @@ struct AppState {
     /// output. Kept in memory only: the UI saves the settings and sends them at start-up.
     dsp: Mutex<std::collections::HashMap<String, DspSettings>>,
     eq: Mutex<eq::EqStore>,
+    /// The outputs (settings keys) the listener put in Bit-perfect mode: they play with no
+    /// processing and no EQ, whatever is kept for them (kept as it is, for when the mode is
+    /// off again), and Android's own outputs at the track's own rate (see `PlayOptions`).
+    /// Kept in memory only: the UI saves the choice and sends it at start-up.
+    bit_perfect: Mutex<std::collections::HashSet<String>>,
     /// The last impulse response loaded (path, response), so settings changes don't reload it.
     ir: Mutex<Option<(String, Arc<ImpulseResponse>)>>,
     queue: Mutex<Queue>,
@@ -1094,11 +1099,20 @@ fn default_dsp() -> DspSettings {
 /// wish, not yet what can run: never hand this to the engine or to `set_level` as it is, go
 /// through [`dsp_for`] (a playback) or [`dsp_offline`] (none).
 fn wanted_dsp(state: &AppState, device: &Output) -> DspSettings {
+    if in_bit_perfect_mode(state, &device_key::of(device)) {
+        return default_dsp();
+    }
     let mut dsp = state.dsp.lock().unwrap().get(&device_key::of(device)).cloned().unwrap_or_else(default_dsp);
     let eq = state.eq.lock().unwrap();
     dsp.eq = eq.effective(&device_key::of(device));
     dsp.eq_bypass = eq.bypass;
     dsp
+}
+
+/// The output with settings key `key` is in the listener's Bit-perfect mode: its processing and
+/// EQ are passed by (see `AppState::bit_perfect`).
+fn in_bit_perfect_mode(state: &AppState, key: &str) -> bool {
+    state.bit_perfect.lock().unwrap().contains(key)
 }
 
 /// The processing for one playback on `device`, `exclusive` as asked and `wire` the device's
@@ -1174,6 +1188,7 @@ fn begin(
         start_paused,
         fades: !state.fades_off.load(Ordering::Relaxed),
         native_dsd: wire == DsdWire::Native,
+        bit_perfect_mode: in_bit_perfect_mode(state, &device_key::of(device)),
     };
     let (track, mut signal, dsd_note) = start_or_pcm(state, device, &file, track, opts, dsd_out_note, dsd_note)?;
     signal.dsd_note = dsd_note.clone();
@@ -2102,6 +2117,30 @@ async fn set_dsp(
     Ok(DspResult { signal, convolution: ir_dto })
 }
 
+/// The outputs in the listener's Bit-perfect mode, by settings key (all of them: those not
+/// named leave it). An output in it plays with no processing and no EQ, whatever is kept for
+/// it, and on Android's own outputs (speaker, wired, line out) at the track's own rate where
+/// Android takes it (`native_rate::Mode::Always` for it, whatever `set_native_rate` says).
+/// What plays restarts in place if its output came in or left. Returns the new signal path
+/// then, else None.
+#[tauri::command]
+fn set_bit_perfect_outputs(app: tauri::AppHandle, keys: Vec<String>) -> CmdResult<Option<SignalDto>> {
+    use tauri::Manager;
+    let state = app.state::<AppState>();
+    let next: std::collections::HashSet<String> = keys.into_iter().collect();
+    let _one = state.play_lock.lock().unwrap();
+    let before = std::mem::replace(&mut *state.bit_perfect.lock().unwrap(), next.clone());
+    let Some(key) = state.current.lock().unwrap().as_ref().map(|c| c.key.clone()) else {
+        return Ok(None);
+    };
+    if before.contains(&key) == next.contains(&key) {
+        return Ok(None);
+    }
+    // What was lined up carries a gain from the old settings: it is opened again.
+    state.lined_up.lock().unwrap().clear();
+    restart_locked(&state, None)
+}
+
 /// The settings key of the output `uid`. On Android that takes the device itself; one that
 /// has just gone away is known still if it is what plays. Failing that, the uid: settings kept
 /// under it are never read (a playback looks its device's key up), and no error spoils the
@@ -2190,6 +2229,7 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
         start_paused: paused,
         fades: !state.fades_off.load(Ordering::Relaxed),
         native_dsd: cur.wire == DsdWire::Native,
+        bit_perfect_mode: in_bit_perfect_mode(state, &cur.key),
     };
     let (track, mut signal, note) = start_or_pcm(state, &device, &cur.path, cur.track.clone(), opts, dsd_out_note, cur.dsd_note.clone())?;
     cur.track = track;
@@ -2303,9 +2343,10 @@ fn apply_eq(state: &AppState) -> CmdResult<Option<SignalDto>> {
     let Some(key) = state.current.lock().unwrap().as_ref().map(|c| c.key.clone()) else {
         return Ok(None);
     };
+    let passed_by = in_bit_perfect_mode(state, &key);
     let (want, bypass) = {
         let s = state.eq.lock().unwrap();
-        (s.effective(&key), s.bypass)
+        (if passed_by { None } else { s.effective(&key) }, s.bypass)
     };
     {
         let mut player = state.player.lock().unwrap();
@@ -2502,6 +2543,7 @@ macro_rules! with_commands {
             set_fades,
             set_crossfade,
             set_dsp,
+            set_bit_perfect_outputs,
             eq::eq_state,
             eq::eq_save,
             eq::eq_delete,

@@ -2494,7 +2494,8 @@ impl Player {
     fn try_native(device: &Device, info: &DeviceInfo, android_id: i32, track: &Arc<Track>, opts: &PlayOptions) -> NativeTry {
         let name = info.name.trim();
         let rate = track.sample_rate;
-        let mode = Mode::from_u8(NATIVE_MODE.load(Ordering::Acquire));
+        // (Bit-perfect mode: Always, which still falls back where Android reports another rate.)
+        let mode = if opts.bit_perfect_mode { Mode::Always } else { Mode::from_u8(NATIVE_MODE.load(Ordering::Acquire)) };
         let sdk = sdk();
         let dop = output::wire_dsd_rate(track, opts).is_some();
         let upsampling = matches!(opts.dsp.upsample, Upsample::UpTo(_));

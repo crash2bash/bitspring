@@ -141,6 +141,10 @@ fn the_simple_queries_answer_as_api_ts_says() {
 
     // The native-rate mode is Android's; elsewhere it is taken and does nothing.
     assert!(ok("set_native_rate", json!({ "mode": "auto" })).is_null());
+
+    // Bit-perfect mode by settings key, for every app: with nothing playing, nothing restarts.
+    assert!(ok("set_bit_perfect_outputs", json!({ "keys": ["coreaudio:Some DAC"] })).is_null());
+    assert!(ok("set_bit_perfect_outputs", json!({ "keys": [] })).is_null());
 }
 
 #[test]

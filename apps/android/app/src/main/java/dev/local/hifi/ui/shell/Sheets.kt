@@ -9,8 +9,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import dev.local.hifi.R
 import dev.local.hifi.core.offersDop
-import dev.local.hifi.core.NATIVE_RATE_MODES
-import dev.local.hifi.core.offersNativeRate
+import dev.local.hifi.core.bitPerfectOffer
+import dev.local.hifi.core.asksBeforeBitPerfect
 import dev.local.hifi.ui.components.Segment
 import dev.local.hifi.ui.components.SegmentedRow
 import dev.local.hifi.ui.components.Ic
@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import android.content.ClipData
+import android.os.Build
 import androidx.annotation.DrawableRes
 import android.content.ClipboardManager
 import androidx.compose.foundation.background
@@ -57,8 +58,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
 import dev.local.hifi.core.Device
-import dev.local.hifi.ui.components.Segment
-import dev.local.hifi.ui.components.SegmentedRow
 import dev.local.hifi.ui.library.PillButton
 import kotlinx.coroutines.launch
 import dev.local.hifi.core.OutputVolume
@@ -140,13 +139,13 @@ fun OutputSheetContent(player: PlayerState, onPicked: () -> Unit) {
         if (network.isEmpty()) Text(s.t("dev.networkSearching"), style = Type.small, color = c.mistDim)
         network.forEach { d -> DeviceRow(d, d.uid == selected) { player.pickDevice(d.uid); onPicked() } }
     }
+    if (current != null) BitPerfectRow(player, current)
     if (current != null) OutputVolumeRow(player, current)
     if (current?.network == true) {
         Text(s.t("dev.networkHelp"), style = Type.small, color = c.mist, modifier = Modifier.padding(top = 12.dp))
     } else {
         SwitchRow(s.t("dev.androidExclusive"), s.t("dev.androidExclusiveHelp"), null, player.exclusive, padded = false, onChange = player::pickExclusive)
         player.usbNoAccess?.let { UsbNoAccessNotice(it, player::askUsbAgain, Modifier.padding(top = 4.dp)) }
-        if (offersNativeRate(current)) NativeRateChoice(player)
     }
     // By settings key: on Android the uid changes each time the DAC is plugged in, the key doesn't.
     if (current != null && (offersDop(current) || current.nativeDsd != null)) DsdModeRow(player, current)
@@ -293,24 +292,48 @@ private fun DacReportRow(player: PlayerState, device: Device) {
 }
 
 /**
- * "Track's own rate on the built-in DAC": Off / Auto / Always, for an output Android plays on
- * itself (the speaker, the headphone jack, a line out). A pick restarts what plays there.
+ * Bit-perfect mode for the picked output, one switch: no processing (EQ, upsampling and the rest
+ * passed by, kept for when it is off again), on a USB DAC our own driver, on the headphone jack
+ * or a line out the file's own rate. Where it can't be had, why, and what can. Turned on for a
+ * wired output on Android before 14 it asks first whether this is a hi-fi player: only such a
+ * player's firmware passes the file's rate to its DAC, and that Android can't tell the app.
  */
 @Composable
-private fun NativeRateChoice(player: PlayerState) {
+private fun BitPerfectRow(player: PlayerState, device: Device) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
-    Column(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
-        Text(s.t("dev.nativeRate"), style = Type.bodyLarge, color = c.on)
-        Text(s.t("dev.nativeRateHelp"), style = Type.body, color = c.mist, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
-        SegmentedRow(
-            segments = NATIVE_RATE_MODES.map { Segment(it, s.t("dev.nativeRate.$it")) },
-            selected = player.nativeRate,
-            onSelect = player::pickNativeRate,
-            modifier = Modifier.fillMaxWidth(),
-            height = 44.dp,
-            shrink = true,
-        )
+    val offer = bitPerfectOffer(device)
+    val on = player.bitPerfectMode
+    var asking by remember(device.key) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        if (offer.possible) {
+            SwitchRow(s.t("bp.title"), s.t("bp.help.${offer.name.lowercase()}"), null, on || asking, padded = false) { want ->
+                when {
+                    !want -> {
+                        asking = false
+                        player.setBitPerfectMode(false)
+                    }
+                    asksBeforeBitPerfect(offer, Build.VERSION.SDK_INT) -> asking = true
+                    else -> player.setBitPerfectMode(true)
+                }
+            }
+        } else {
+            Text(s.t("bp.title"), style = Type.bodyLarge, color = c.mist)
+            Text(s.t("bp.no.${offer.name.lowercase()}"), style = Type.body, color = c.mist, modifier = Modifier.padding(top = 2.dp, bottom = 8.dp))
+        }
+        if (asking && !on) {
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(16.dp)).background(c.control).padding(14.dp)) {
+                Text(s.t("bp.askTitle"), style = Type.bodyLarge, color = c.on)
+                Text(s.t("bp.ask", "version" to Build.VERSION.RELEASE), style = Type.small, color = c.mist, modifier = Modifier.padding(top = 4.dp))
+                FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton(s.t("bp.askYes"), primary = true) {
+                        asking = false
+                        player.setBitPerfectMode(true)
+                    }
+                    PillButton(s.t("pl.cancel"), primary = false) { asking = false }
+                }
+            }
+        }
     }
 }
 

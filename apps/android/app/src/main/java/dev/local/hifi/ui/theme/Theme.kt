@@ -85,6 +85,7 @@ fun toneColor(tone: Tone): Color {
         Tone.Dsp -> liveColors(tokens.look, SignalState.Processed).text
         Tone.Alarm -> tokens.colors.alarm
         Tone.Off -> tokens.colors.mistDim
+        Tone.Plain -> tokens.colors.on
     }
 }
 
@@ -96,6 +97,7 @@ fun toneDot(tone: Tone): Color {
         Tone.Dsp -> Palette.Violet
         Tone.Alarm -> tokens.colors.alarm
         Tone.Off -> tokens.colors.outline
+        Tone.Plain -> tokens.colors.on
     }
 }
 

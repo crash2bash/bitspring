@@ -338,6 +338,8 @@ class PlayerState(
         scope.launch {
             try {
                 nativeRateSends.withLock { runCatching { api.setNativeRate(nativeRate) } }
+                // The outputs in Bit-perfect mode too: a track can't start with their processing.
+                bitPerfectSends.withLock { runCatching { api.setBitPerfectOutputs(bitPerfectOutputs) } }
             } finally {
                 nativeRateSent.complete(Unit)
             }
@@ -1488,6 +1490,48 @@ class PlayerState(
             }
         }
     }
+
+    // ---- Bit-perfect mode, per output ------------------------------------------------------
+
+    /**
+     * The outputs (settings keys) in Bit-perfect mode, saved as `bitPerfectOutputs`. The engine
+     * passes their processing and EQ by while they are in it, and keeps them as they are, for
+     * when the mode is off again; Android's own outputs then play at the file's own rate
+     * wherever Android takes it (see [bitPerfectOffer]).
+     */
+    var bitPerfectOutputs by mutableStateOf(settings.stringList("bitPerfectOutputs"))
+        private set
+
+    /** The picked output is in Bit-perfect mode. */
+    val bitPerfectMode: Boolean get() = selectedKey in bitPerfectOutputs
+
+    /**
+     * Bit-perfect mode on or off for the picked output, where it can be had ([bitPerfectOffer]).
+     * On a USB DAC it turns "Bit-perfect for USB DACs" on as well (off leaves it be). What plays
+     * there goes on in place without its processing, or with it again.
+     */
+    fun setBitPerfectMode(on: Boolean) {
+        val d = device ?: return
+        if (on && !bitPerfectOffer(d).possible) return
+        val next = if (on) bitPerfectOutputs.filter { it != d.key } + d.key else bitPerfectOutputs.filter { it != d.key }
+        if (next == bitPerfectOutputs) return
+        bitPerfectOutputs = next
+        settings.putStringList("bitPerfectOutputs", next)
+        val driver = on && d.transport == "Usb" && !exclusive
+        scope.launch {
+            // In the order made (the lock is fair): the last choice is the engine's.
+            val signal = bitPerfectSends.withLock { runCatching { api.setBitPerfectOutputs(next) }.getOrNull() }
+            if (next == bitPerfectOutputs) {
+                val n = now
+                if (signal != null && n != null && !testing) now = n.copy(signal = signal)
+            }
+            // (After the engine has the mode: the switch to our driver restarts what plays.)
+            if (driver) pickExclusive(true)
+        }
+    }
+
+    /** Bit-perfect mode's sends to the engine, one at a time in the order made. */
+    private val bitPerfectSends = Mutex()
 
     /** Native-rate sends to the engine, one at a time in the order made. */
     private val nativeRateSends = Mutex()

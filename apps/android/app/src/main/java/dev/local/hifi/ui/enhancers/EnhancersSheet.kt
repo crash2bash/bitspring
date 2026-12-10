@@ -22,6 +22,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -100,6 +103,11 @@ fun EnhancersSheet(visible: Boolean, player: PlayerState, onClose: () -> Unit, o
             val settings = player.dsp
             val set = { next: DspSettings -> player.changeDsp(next) }
             Whose(player)
+            // Bit-perfect mode passes all of it by: only that, what is kept for when it is off,
+            // and the way out. Nothing here can be changed until then.
+            val bypassed = player.bitPerfectMode
+            if (bypassed) BitPerfectBanner(activeProcessing(settings, player.eqName)) { player.setBitPerfectMode(false) }
+            if (!bypassed) Column {
             // What plays now, for the blind tests (not the channel test's tones).
             val track = player.now?.takeIf { !player.testing }
             val test = { kind: AbxRequest.Kind ->
@@ -133,9 +141,32 @@ fun EnhancersSheet(visible: Boolean, player: PlayerState, onClose: () -> Unit, o
                     Help(s.t("enh.abxHelp"))
                 }
             }
-            Footer(settings, player.eqName)
+            }
+            if (!bypassed) Footer(settings, player.eqName, pathCanBeExact(player))
         }
     }
+}
+
+/** What the processing panel says while Bit-perfect mode is on for its output, and the way out. */
+@Composable
+private fun BitPerfectBanner(kept: List<String>, onOff: () -> Unit) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(16.dp)).background(c.control).padding(14.dp)) {
+        Text(s.t("bp.bypassed"), style = Type.bodyLarge, color = c.on)
+        val help = if (kept.isEmpty()) s.t("bp.bypassedNothing") else s.t("bp.bypassedKept", "what" to s.list(*kept.map { s.t(it) }.toTypedArray()))
+        Text(help, style = Type.small, color = c.mist, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
+        PillButton(s.t("bp.turnOff"), primary = false, onClick = onOff)
+    }
+}
+
+/** With nothing on, the picked output's path can be bit-perfect as far as the app can tell: our
+ *  USB driver, a network player, or Android's own bit-perfect mixer. Elsewhere (the speaker, the
+ *  headphone jack, Bluetooth) Android or the firmware has the last word, so the footer only says
+ *  the app sends the file's samples unchanged. */
+private fun pathCanBeExact(player: PlayerState): Boolean {
+    val d = player.device ?: return false
+    return d.network || (d.transport == "Usb" && player.exclusive) || d.bitPerfectCapable && player.exclusive
 }
 
 /** The picked output's name, as the list has it or as it was last seen. */
@@ -368,11 +399,11 @@ private fun Measure(text: String, action: String?, onAction: () -> Unit) {
 /** The last line: bit-perfect in brass, or what breaks it in violet (the lossy corrections and
  *  the headroom don't, and needn't be turned off to get it back). */
 @Composable
-private fun Footer(settings: DspSettings, eqName: String?) {
+private fun Footer(settings: DspSettings, eqName: String?, exact: Boolean) {
     val s = LocalStrings.current
     val on = activeProcessing(settings, eqName)
-    val tone = if (on.isEmpty()) Tone.Ok else Tone.Dsp
-    val key = footerKey(settings, eqName)
+    val tone = if (on.isNotEmpty()) Tone.Dsp else if (exact) Tone.Ok else Tone.Plain
+    val key = footerKey(settings, eqName).let { if (on.isEmpty() && !exact) "${it}Shared" else it }
     val text = if (on.isEmpty()) s.t(key) else s.t(key, "what" to s.list(*on.map { s.t(it) }.toTypedArray()))
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 20.dp)) {
         Dot(toneDot(tone), Modifier.padding(top = 6.dp))

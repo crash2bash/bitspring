@@ -49,6 +49,7 @@ import dev.local.hifi.core.Labels
 import dev.local.hifi.ui.library.QualitySheet
 import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.PlayerState
+import dev.local.hifi.core.DSP_DEFAULTS
 import dev.local.hifi.ui.library.PlaylistsState
 import kotlinx.coroutines.CoroutineScope
 import dev.local.hifi.core.UiSettings
@@ -259,7 +260,8 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
     val header = @Composable {
         Header(
             deviceName = player.deviceName,
-            enhancers = player.dsp to player.eqName,
+            // (Bit-perfect mode passes the output's processing by: nothing is on, as it plays.)
+            enhancers = if (player.bitPerfectMode) DSP_DEFAULTS to null else player.dsp to player.eqName,
             onDevice = { shell.sheet = Sheet.Output },
             onEnhancers = { shell.sheet = Sheet.Enhancers },
             onSettings = { shell.settingsOpen = true },
@@ -270,7 +272,7 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
     val content = @Composable { m: Modifier ->
         Box(m) {
             when (shell.tab) {
-                Tab.Player -> PlayerScreen(player, settings, landscape, onGoto = goTo)
+                Tab.Player -> PlayerScreen(player, settings, landscape, onGoto = goTo, onOutput = { shell.sheet = Sheet.Output })
                 Tab.Library -> LibraryScreen(library, player, shell.library, shell.picker, shell.playlists, shell.toasts, checks)
                 Tab.Streaming -> StreamingScreen(shell.streaming, player, shell.picker)
                 Tab.Network -> NetworkScreen(shell.network, player)
