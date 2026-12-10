@@ -21,7 +21,7 @@ Builds:
     subdir: apps/android/app
     sudo:
       - apt-get update
-      - apt-get install -y openjdk-21-jdk-headless
+      - apt-get install -y build-essential openjdk-21-jdk-headless
       - update-alternatives --auto java
     gradle:
       - play
