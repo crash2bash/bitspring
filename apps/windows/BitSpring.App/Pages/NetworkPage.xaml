@@ -4,8 +4,9 @@
   folders (SMB) on the network, in every build. The bar: where it is (Network > the server > its
   folders, each a step back), Search again and Add a computer by the list. Under it the servers
   (a sign, the name, what it is and where, "Offline"), or the folder open: its picture, title and
-  facts with Play, Shuffle, Add to queue when it has tracks, then its folders, then its tracks
-  (double-click or Enter plays from there). Backspace goes a level up.
+  facts with Play, Shuffle, Add to queue when it has tracks (and, in a media server's folder of
+  several, the order of its tracks), then its folders, then its tracks (double-click or Enter
+  plays from there). Backspace goes a level up.
 
   Neutral controls (Theme/Neutral.xaml), as Streaming. What changes with the model is bound; the
   sign-in form is made in the code (NetworkSignInDialog.cs).
@@ -398,6 +399,28 @@
                                 Click="OnEnqueue"
                                 Content="{x:Bind local:Ui.T(Store.Strings, 'lib.enqueue'), Mode=OneWay}"
                                 Style="{StaticResource HeadKeyStyle}" />
+                            <!--
+                              A media server's folder of more than one track: the order of its tracks
+                              (the server's own first; no "by quality": its tracks carry no bits or
+                              rate). The entries are FolderSorts.Network's, in its order.
+                            -->
+                            <ComboBox
+                                x:Name="SortBox"
+                                MinWidth="150"
+                                Height="36"
+                                VerticalAlignment="Center"
+                                AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSortLabel'), Mode=OneWay}"
+                                SelectionChanged="OnSortChanged"
+                                ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSortLabel'), Mode=OneWay}"
+                                Visibility="{x:Bind Network.CanSort, Mode=OneWay}">
+                                <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.server'), Mode=OneWay}" />
+                                <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.number'), Mode=OneWay}" />
+                                <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.title'), Mode=OneWay}" />
+                                <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.artist'), Mode=OneWay}" />
+                                <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.album'), Mode=OneWay}" />
+                                <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.year'), Mode=OneWay}" />
+                                <ComboBoxItem Content="{x:Bind local:Ui.T(Store.Strings, 'lib.trackSort.duration'), Mode=OneWay}" />
+                            </ComboBox>
                         </StackPanel>
                     </StackPanel>
                 </Grid>

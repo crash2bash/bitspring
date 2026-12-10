@@ -81,6 +81,7 @@ public sealed partial class LibraryStore : ObservableObject
         AlbumSort = LibraryWire.Parse(settings.String("lib.albumSort", "artist"), AlbumSort.Artist);
         TrackSort = LibraryWire.Parse(settings.String("lib.trackSort", "artist"), TrackSort.Artist);
         TrackAscending = settings.Bool("lib.trackAsc", true);
+        FolderSort = FolderSorts.Of(settings.String("lib.folderSort", "name"));
         HiResOnly = settings.Bool("lib.hiResOnly", false);
         FavOnly = settings.Bool("lib.favOnly", false);
         // (The folder open last time: the next visit opens where the last one left, as on Android and the Mac.)
@@ -489,12 +490,12 @@ public sealed partial class LibraryStore : ObservableObject
         var view = View;
         var filter = new LibFilter(HiResOnly, FavOnly, Library.SearchTerm(Query));
         var (idx, items, rows, known, dr) = (index, albumItems, trackItems, marks, drByPath);
-        var (sort, trackSort, ascending, group) = (AlbumSort, TrackSort, TrackAscending, Group);
+        var (sort, trackSort, ascending, group, folderSort) = (AlbumSort, TrackSort, TrackAscending, Group, FolderSort);
         var folders = Status?.Folders ?? [];
         var whole = tree;
         string? folderPath = FolderPath;
         Lists? made = null;
-        await Background(() => made = MakeLists(s, view, filter, idx, items, rows, known, dr, sort, trackSort, ascending, group, folders, whole, folderPath)).ConfigureAwait(false);
+        await Background(() => made = MakeLists(s, view, filter, idx, items, rows, known, dr, sort, trackSort, ascending, group, folders, whole, folderPath, folderSort)).ConfigureAwait(false);
         await ui.Resume();
         if (mine != lists || made is null)
         {
@@ -522,7 +523,7 @@ public sealed partial class LibraryStore : ObservableObject
         IReadOnlyDictionary<string, AlbumItem> items, IReadOnlyDictionary<string, TrackItem> rows,
         MarkSnapshot known, IReadOnlyDictionary<string, double> dr,
         AlbumSort sort, TrackSort trackSort, bool ascending, string? group,
-        IReadOnlyList<string> folders, FolderTree whole, string? folderPath)
+        IReadOnlyList<string> folders, FolderTree whole, string? folderPath, FolderSort folderSort)
     {
         List<AlbumItem> Albums(IEnumerable<Album> list) => [.. list.Select(a => items.GetValueOrDefault(a.Id)).OfType<AlbumItem>()];
         string? NothingFor(int count, string emptyFav) =>
@@ -564,7 +565,7 @@ public sealed partial class LibraryStore : ObservableObject
                 var shown = filter.HiResOnly || filter.FavOnly
                     ? FolderTree.Build(Library.VisibleTracks(idx, filter with { Term = "" }, known).Select(r => r.Track), folders, idx.Order, id => items.TryGetValue(id, out var a) && a.Album.HasCover)
                     : whole;
-                var folder = MakeFolder(s, shown, folderPath, filter.Term, rows);
+                var folder = MakeFolder(s, shown, folderPath, filter.Term, rows, folderSort, idx.Order);
                 int count = folder.Rows.Count + folder.Tracks.Count;
                 return new Lists([], [], null, [], folder, NothingFor(count, "fav.noTracks"));
             }

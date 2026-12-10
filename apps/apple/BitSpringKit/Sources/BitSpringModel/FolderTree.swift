@@ -64,15 +64,21 @@ public final class FolderNode: @unchecked Sendable, Identifiable {
 
     /// Every track here and below, in the order shown: the folders first, then the files here.
     public func allTracks() -> [LibTrack] {
+        allTracks { $0 }
+    }
+
+    /// Everything below, each folder's own tracks put in order by `each` (the order chosen for a
+    /// folder's tracks); the folders still first, in name order.
+    public func allTracks(_ each: ([LibTrack]) -> [LibTrack]) -> [LibTrack] {
         var out: [LibTrack] = []
         out.reserveCapacity(trackCount)
-        collect(&out)
+        collect(&out, each)
         return out
     }
 
-    private func collect(_ into: inout [LibTrack]) {
-        for f in folders { f.collect(&into) }
-        into.append(contentsOf: tracks)
+    private func collect(_ into: inout [LibTrack], _ each: ([LibTrack]) -> [LibTrack]) {
+        for f in folders { f.collect(&into, each) }
+        into.append(contentsOf: each(tracks))
     }
 
     /// The folders from the top down to this one (this one last).

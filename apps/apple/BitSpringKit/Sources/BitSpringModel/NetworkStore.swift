@@ -91,8 +91,19 @@ public final class NetworkStore {
     /// What the server said to the form.
     public var formError: EngineError?
 
+    /// The order of a folder's tracks on a media server (`net.sort`): the server's own, or as
+    /// the track list sorts. A share's files are listed by name, with no tags to sort by: they
+    /// keep theirs.
+    public var sort: FolderSort {
+        didSet {
+            guard sort != oldValue else { return }
+            settings.put("net.sort", sort.rawValue)
+        }
+    }
+
     public let player: PlayerStore
     @ObservationIgnored private let api: PlayerApi
+    @ObservationIgnored private let settings: UiSettings
     /// Computers looking for which the core can't (the iPhone: its mDNS needs Apple's multicast
     /// entitlement, Bonjour doesn't): those found, merged into the list.
     @ObservationIgnored private let findShares: (@Sendable () async -> [FoundShare])?
@@ -104,9 +115,13 @@ public final class NetworkStore {
     @ObservationIgnored private var forms = 0
     @ObservationIgnored private var loaded = false
 
-    public init(api: PlayerApi, player: PlayerStore, findShares: (@Sendable () async -> [FoundShare])? = nil) {
+    public init(api: PlayerApi, settings: UiSettings, player: PlayerStore, findShares: (@Sendable () async -> [FoundShare])? = nil) {
         self.api = api
+        self.settings = settings
         self.player = player
+        // (No format order here: a media server sends no bits or rate.)
+        let kept = FolderSort.of(settings.string("net.sort", FolderSort.name.rawValue))
+        sort = FolderSort.network.contains(kept) ? kept : .name
         self.findShares = findShares
     }
 
@@ -167,6 +182,7 @@ public final class NetworkStore {
     @discardableResult
     public func forget(_ server: NetServer) -> Task<Void, Never> {
         listings = listings.filter { !$0.key.hasPrefix(server.id + "\n") }
+        sortedKept = sortedKept.filter { !$0.key.hasPrefix(server.id + "\n") }
         if place?.server.id == server.id { close() }
         servers.removeAll { $0.id == server.id && !isFound($0) }
         return Task {
@@ -262,6 +278,30 @@ public final class NetworkStore {
         browsing = task
         return task
     }
+
+    /// Whether the open server's folders offer ``sort``: a media server's, with more than one
+    /// track in `entries` (a share's are files by name, already in order).
+    public func sortable(_ entries: [NetEntry]?) -> Bool {
+        guard let place, !place.server.isShare, let entries else { return false }
+        return entries.lazy.filter { !$0.isFolder }.prefix(2).count > 1
+    }
+
+    /// A folder's `entries` as listed: the folders first, as the server has them, then the
+    /// tracks in ``sort``'s order (a share's in theirs). What Play and the queue take too. The
+    /// last answer for each folder is kept: a list drawn again isn't sorted again. `depth`: the
+    /// step of the way in the entries are of (nil: the open folder).
+    public func shown(_ entries: [NetEntry], depth: Int? = nil, order: TextOrder) -> [NetEntry] {
+        guard let place, !place.server.isShare, sort != .name else { return entries }
+        let key = depth.map(place.key(depth:)) ?? place.key
+        if let kept = sortedKept[key], kept.sort == sort, kept.locale == order.locale.identifier, kept.entries == entries {
+            return kept.sorted
+        }
+        let sorted = entries.filter(\.isFolder) + sortNetTracks(entries.filter { !$0.isFolder }, sort, order: order)
+        sortedKept[key] = (sort, order.locale.identifier, entries, sorted)
+        return sorted
+    }
+
+    @ObservationIgnored private var sortedKept: [String: (sort: FolderSort, locale: String, entries: [NetEntry], sorted: [NetEntry])] = [:]
 
     // MARK: Playing
 

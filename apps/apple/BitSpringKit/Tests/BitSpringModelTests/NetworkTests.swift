@@ -16,7 +16,7 @@ private func makeNetwork(findShares: (@Sendable () async -> [FoundShare])? = nil
     let settings = UiSettings(values: [:])
     let player = PlayerStore(api: api, settings: settings, platform: .mac)
     await player.load().value
-    return (NetworkStore(api: api, player: player, findShares: findShares), player)
+    return (NetworkStore(api: api, settings: settings, player: player, findShares: findShares), player)
 }
 
 @MainActor
@@ -83,6 +83,50 @@ private func settle(_ network: NetworkStore, _ act: () -> Void) async {
         #expect(network.place?.atTop == true)
         network.close()
         #expect(network.place == nil)
+    }
+
+    @Test func aMediaServersTracksInTheOrderChosen() async throws {
+        let settings = UiSettings(values: ["net.sort": .string("title")])
+        let backend = FakeBackend(scene: .network, platform: .mac)
+        backend.quick = true
+        let api = PlayerApi(backend: backend)
+        let player = PlayerStore(api: api, settings: settings, platform: .mac)
+        await player.load().value
+        let network = NetworkStore(api: api, settings: settings, player: player)
+        #expect(network.sort == .title)
+        await network.open().value
+        let order = TextOrder(locale: Locale(identifier: "en"))
+
+        let server = try #require(network.servers.first { $0.id == FakeNetwork.mediaServer })
+        await settle(network) { network.open(server) }
+        try await walk(network, into: "Music")
+        try await walk(network, into: "Albums")
+        try await walk(network, into: "Nordlys")
+        let listed = try #require(network.entries)
+        #expect(network.sortable(listed))
+        let shown = network.shown(listed, order: order)
+        #expect(shown.map(\.title) == ["Aurora Road", "Fjord Song", "Kveld", "Nordlys", "Polar Drift", "The Long Light"])
+        // Play takes them as shown.
+        await network.playAll(shown).value
+        #expect(player.queue == shown.map(\.id))
+
+        // The server's own order: as listed; kept for the next start.
+        network.sort = .name
+        #expect(network.shown(listed, order: order) == listed)
+        #expect(settings.string("net.sort", "") == "name")
+
+        // A share's files are by name, with no tags: no choice there.
+        network.sort = .title
+        network.close()
+        let nas = try #require(network.servers.first { $0.id == "smb://nas.local" })
+        await settle(network) { network.open(nas) }
+        try await walk(network, into: "Music")
+        try await walk(network, into: "Kari Lunde Trio")
+        try await walk(network, into: "Nordlys (2021)")
+        let files = try #require(network.entries)
+        #expect(files.count > 1)
+        #expect(!network.sortable(files))
+        #expect(network.shown(files, order: order) == files)
     }
 
     @Test func aComputerThatWantsALogin() async throws {

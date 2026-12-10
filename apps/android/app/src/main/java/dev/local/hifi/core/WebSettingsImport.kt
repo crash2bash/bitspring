@@ -54,6 +54,8 @@ object WebSettingsImport {
         "lib.albumSort" to Kind.Text,
         "lib.trackSort" to Kind.Text,
         "lib.trackAsc" to Kind.Bool,
+        "lib.folderSort" to Kind.Text,
+        "net.sort" to Kind.Text,
         "lib.hiResOnly" to Kind.Bool,
         "lib.favOnly" to Kind.Bool,
         "ratings" to Kind.Bool,

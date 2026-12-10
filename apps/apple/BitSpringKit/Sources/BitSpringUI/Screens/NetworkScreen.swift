@@ -164,15 +164,21 @@ private struct NetFolderPage: View {
         let network = model.network
         let place = network.place
         let open = place.map { depth == $0.steps.count - 1 } ?? false
-        let entries = network.entries(depth: depth)
+        // A media server's tracks in the order chosen (its own, unless another is): the one Play
+        // all plays.
+        let entries = network.entries(depth: depth).map { network.shown($0, depth: depth, order: model.library.textOrder) }
         let tracks = entries?.filter { !$0.isFolder } ?? []
         List {
             if let entries {
                 if !tracks.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text(s.tn("lib.nTracks", Double(tracks.count)))
-                            .font(Look.font(.regular, 13.5, .footnote))
-                            .foregroundStyle(Palette.mist)
+                        HStack(spacing: 8) {
+                            Text(s.tn("lib.nTracks", Double(tracks.count)))
+                                .font(Look.font(.regular, 13.5, .footnote))
+                                .foregroundStyle(Palette.mist)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if network.sortable(entries) { NetSortMenu() }
+                        }
                         LibraryDetailKeys(
                             play: { network.playAll(entries) },
                             shuffle: { network.shuffle(entries) },
@@ -244,6 +250,40 @@ private struct NetFolderPage: View {
             .fixedSize(horizontal: false, vertical: true)
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
+    }
+}
+
+/// The order of a media server's tracks (`net.sort`): its own ("as on the server"), or as the
+/// track list sorts; a menu with the order's name, at the end of the folder's facts.
+private struct NetSortMenu: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        @Bindable var network = model.network
+        let label = s.t(network.sort.labelKey(ownOrder: "lib.trackSort.server"))
+        Menu {
+            Picker(s.t("lib.trackSortLabel"), selection: $network.sort) {
+                ForEach(FolderSort.network, id: \.self) { sort in
+                    Text(s.t(sort.labelKey(ownOrder: "lib.trackSort.server"))).tag(sort)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 4) {
+                Text(label)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .font(Look.font(.medium, 13.5, .footnote))
+            .foregroundStyle(Palette.on)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .accessibilityLabel(s.t("lib.trackSortLabel"))
+        .accessibilityValue(label)
     }
 }
 

@@ -7,9 +7,10 @@
   import { tick, untrack } from "svelte";
   import { framed, onScrollOrResize, pitchOf, rowsInSight } from "./inSight";
   import { coverUrl, entryFromTrack, errorText, isAndroid, longDuration, resolution, type Album, type LibTrack } from "./api";
-  import { list, t, tn } from "./i18n.svelte";
+  import { collator as makeCollator, list, t, tn } from "./i18n.svelte";
   import { folderLabel } from "./folderPlace";
   import type { FolderNode, FolderTree } from "./folderTree";
+  import { sortFolderTracks, type FolderSort } from "./folderSort";
   import type { PlayedFrom } from "./playedFrom";
   import TrackTable from "./TrackTable.svelte";
   import AddToPlaylist from "./AddToPlaylist.svelte";
@@ -26,6 +27,8 @@
     playing = false,
     albums,
     nothing,
+    sort = "name",
+    cover,
     onopen,
     onplay,
     onshuffle,
@@ -47,6 +50,10 @@
     albums: Album[];
     /** What an empty list says. */
     nothing: string;
+    /** The order of a folder's own tracks, in the list and in what Play and the menu take. */
+    sort?: FolderSort;
+    /** A track row's album cover (its URL; null: none), in the number's place. */
+    cover?: (t: LibTrack) => string | null;
     /** Go to the folder at this path (null: where the section starts). */
     onopen: (path: string | null) => void;
     onplay: (paths: string[], start: number, from: PlayedFrom) => void;
@@ -59,8 +66,15 @@
 
   const fromFolder = (path: string): PlayedFrom => ({ kind: "folder", value: path });
 
+  const collator = $derived(makeCollator());
+  /** A folder's own tracks (or a search's finds) in the order chosen on the toolbar. */
+  const inOrder = (tracks: LibTrack[]) => sortFolderTracks(tracks, sort, collator.compare);
+  /** Everything here and below as Play plays it: the folders as shown, each one's tracks in
+   *  the order chosen. */
+  const allOf = (f: FolderNode) => f.allTracks(inOrder);
+
   let folders = $derived(found ? found.folders : (node?.folders ?? tree.roots));
-  let tracks = $derived(found ? found.tracks : (node?.tracks ?? []));
+  let tracks = $derived(inOrder(found ? found.tracks : (node?.tracks ?? [])));
   /** The folders the playing track is in, by the tree (not by path: a library folder inside
    *  another has its own tracks). */
   let playingChain = $derived(new Set(currentPath ? (tree.folderOf(currentPath)?.chain() ?? []) : []));
@@ -198,8 +212,8 @@
     </nav>
     {#if !query}
       <div class="head">
-        <button class="primary" onclick={() => onplay(node.allTracks().map((x) => x.path), 0, fromFolder(node.path))}>{t("lib.playAll")}</button>
-        <button class="ghost" onclick={() => onshuffle(node.allTracks().map((x) => x.path), fromFolder(node.path))}>{t("common.shuffle")}</button>
+        <button class="primary" onclick={() => onplay(allOf(node).map((x) => x.path), 0, fromFolder(node.path))}>{t("lib.playAll")}</button>
+        <button class="ghost" onclick={() => onshuffle(allOf(node).map((x) => x.path), fromFolder(node.path))}>{t("common.shuffle")}</button>
         <p class="facts">{list([tn("lib.nTracks", node.trackCount), longDuration(node.duration)])}</p>
         <!-- the open folder's own actions (with one library folder, the top one is never a row) -->
         <button class="more" onclick={(e) => fromButton(node, e)} aria-label={t("lib.folderActions")} title={t("lib.folderActions")} aria-haspopup="menu">
@@ -250,7 +264,8 @@
       {tracks}
       {currentPath}
       sortable={false}
-      columns={query ? ["number", "title", "artist", "album", "duration", "format"] : ["number", "title", "duration", "format"]}
+      columns={[...(cover ? [] : (["number"] as const)), ...(query ? (["title", "artist", "album", "duration", "format"] as const) : (["title", "duration", "format"] as const))]}
+      {cover}
       onplay={(shown, i) => onplay(shown.map((x) => x.path), i, fromFolder((node ?? tree.folderOf(shown[i].path))?.path ?? ""))}
       swipeLeft={(tr) => playlistSwipe(() => entryFromTrack(tr))}
     >
@@ -273,10 +288,10 @@
         <span class="fx">{list([facts(f), longDuration(f.duration)])}</span>
       </span>
     </div>
-    <button role="menuitem" onclick={() => act((g) => onplay(g.allTracks().map((x) => x.path), 0, fromFolder(g.path)))}>{t("common.play")}</button>
-    <button role="menuitem" onclick={() => act((g) => onshuffle(g.allTracks().map((x) => x.path), fromFolder(g.path)))}>{t("common.shuffle")}</button>
-    <button role="menuitem" onclick={() => act((g) => onenqueue(g.allTracks().map((x) => x.path)))}>{t("lib.enqueue")}</button>
-    <button role="menuitem" onclick={() => act((g) => pickPlaylist(g.allTracks().map(entryFromTrack), g.name))}>{t("pl.add")}</button>
+    <button role="menuitem" onclick={() => act((g) => onplay(allOf(g).map((x) => x.path), 0, fromFolder(g.path)))}>{t("common.play")}</button>
+    <button role="menuitem" onclick={() => act((g) => onshuffle(allOf(g).map((x) => x.path), fromFolder(g.path)))}>{t("common.shuffle")}</button>
+    <button role="menuitem" onclick={() => act((g) => onenqueue(allOf(g).map((x) => x.path)))}>{t("lib.enqueue")}</button>
+    <button role="menuitem" onclick={() => act((g) => pickPlaylist(allOf(g).map(entryFromTrack), g.name))}>{t("pl.add")}</button>
     {#if menuAlbum}
       <button role="menuitem" onclick={() => {
         const a = menuAlbum;

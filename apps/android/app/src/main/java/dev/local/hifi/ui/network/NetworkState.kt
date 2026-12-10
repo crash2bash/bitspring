@@ -5,11 +5,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.local.hifi.core.EngineError
+import dev.local.hifi.core.FolderSort
 import dev.local.hifi.core.Labels
 import dev.local.hifi.core.NetEntry
 import dev.local.hifi.core.NetServer
 import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.PlayerState
+import dev.local.hifi.core.UiSettings
 import dev.local.hifi.core.engineError
 import dev.local.hifi.core.foldersFirst
 import dev.local.hifi.core.label
@@ -49,7 +51,13 @@ class NetworkState(
     private val scope: CoroutineScope,
     private val labels: Labels,
     private val player: PlayerState,
+    private val settings: UiSettings,
 ) {
+    /** The order of a folder's tracks on a media server: the server's own, or as the Tracks list sorts. */
+    var sort: FolderSort
+        get() = FolderSort.of(settings.string("net.sort", FolderSort.Name.id)).takeIf { it in FolderSort.network } ?: FolderSort.Name
+        set(v) = settings.putString("net.sort", v.id)
+
     var servers by mutableStateOf<List<NetServer>>(emptyList())
         private set
     /** A search of the network runs (about 3 s). */

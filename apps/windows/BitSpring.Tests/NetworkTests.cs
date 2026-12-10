@@ -15,7 +15,7 @@ public sealed class NetworkTests
     private static async Task<(World W, NetworkStore Net)> Opened(FakeScene scene = FakeScene.BitPerfect, Strings? strings = null)
     {
         var w = await World.Loaded(scene, strings);
-        var net = new NetworkStore(w.Api, w.Player, InlineDispatcher.Instance);
+        var net = new NetworkStore(w.Api, w.Player, w.Settings, InlineDispatcher.Instance);
         return (w, net);
     }
 
@@ -114,6 +114,59 @@ public sealed class NetworkTests
         Assert.Equal(["Network"], net.Crumbs);
         Assert.Empty(net.FolderRows);
         Assert.Equal(browsed, w.Count("network_browse"));
+    }
+
+    [Fact]
+    public async Task AMediaServersTracksInTheOrderChosen()
+    {
+        var (w, net) = await Opened();
+        net.SetVisible(true);
+        Assert.Equal(FolderSort.Name, net.Sort);
+        await net.OpenServerAsync(ServerNamed(net, "MinimServer [Living room NAS]"));
+        Assert.False(net.CanSort);
+        await net.OpenFolderAsync(net.FolderRows[0].Entry);
+        await net.OpenFolderAsync(net.FolderRows.Single(f => f.Title == "Glasshouse").Entry);
+        // The server's own order first.
+        Assert.True(net.CanSort);
+        Assert.Equal(["Panes", "Glasshouse", "Glass Garden", "Morning Frost"], net.TrackRows.Select(r => r.Title));
+
+        net.Sort = FolderSort.Title;
+        Assert.Equal("title", w.Settings.String("net.sort", ""));
+        Assert.Equal(["Glass Garden", "Glasshouse", "Morning Frost", "Panes"], net.TrackRows.Select(r => r.Title));
+        // Each row says its own number; Play takes the rows as shown, from the one picked.
+        Assert.Equal(["3", "2", "4", "1"], net.TrackRows.Select(r => r.Number));
+        await net.PlayAsync(net.Tracks, net.TrackRows[1].Index);
+        var queue = w.Last("set_queue").GetProperty("paths").EnumerateArray().Select(p => p.GetString()!).ToList();
+        Assert.Equal(net.TrackRows.Select(r => r.Entry.Id), queue);
+        Assert.Equal(1, w.Last("set_queue").GetProperty("index").GetInt32());
+
+        net.Sort = FolderSort.Name;
+        Assert.Equal(["Panes", "Glasshouse", "Glass Garden", "Morning Frost"], net.TrackRows.Select(r => r.Title));
+        // Back at the servers: nothing to sort.
+        net.GoTo(0);
+        Assert.False(net.CanSort);
+    }
+
+    [Fact]
+    public async Task AShareKeepsItsFilesByName()
+    {
+        var (w, net) = await Opened();
+        w.Settings.Put("net.sort", "title");
+        net = new NetworkStore(w.Api, w.Player, w.Settings, InlineDispatcher.Instance);
+        Assert.Equal(FolderSort.Title, net.Sort);
+        net.SetVisible(true);
+        await net.OpenServerAsync(ServerNamed(net, "Living room NAS"));
+        await net.OpenFolderAsync(net.FolderRows[0].Entry);
+        await net.OpenFolderAsync(net.FolderRows.Single(f => f.Title == "Ada Marlow").Entry);
+        await net.OpenFolderAsync(net.FolderRows.Single().Entry);
+        Assert.Equal(4, net.TrackRows.Count);
+        // (No tags to sort by: the order chosen is the media servers'.)
+        Assert.False(net.CanSort);
+        Assert.Equal("01 Driftwood", net.TrackRows[0].Title);
+
+        // By quality, which a media server can't have: its own order.
+        w.Settings.Put("net.sort", "format");
+        Assert.Equal(FolderSort.Name, new NetworkStore(w.Api, w.Player, w.Settings, InlineDispatcher.Instance).Sort);
     }
 
     [Fact]

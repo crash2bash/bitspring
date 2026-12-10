@@ -70,6 +70,7 @@ public sealed partial class NetworkStore : ObservableObject
 
     private readonly PlayerApi api;
     private readonly PlayerStore player;
+    private readonly UiSettings settings;
     private readonly IUiDispatcher ui;
     private readonly List<Level> levels = [];
     private readonly ConcurrentDictionary<string, Task<string?>> art = new();
@@ -80,11 +81,16 @@ public sealed partial class NetworkStore : ObservableObject
     private int request;
     private bool listed;
 
-    public NetworkStore(PlayerApi api, PlayerStore player, IUiDispatcher ui)
+    /// <summary>The section over <paramref name="api"/>, playing through <paramref name="player"/>, the order of a folder's tracks kept in <paramref name="settings"/> (<c>net.sort</c>).</summary>
+    public NetworkStore(PlayerApi api, PlayerStore player, UiSettings settings, IUiDispatcher ui)
     {
         this.api = api;
         this.player = player;
+        this.settings = settings;
         this.ui = ui;
+        // (An order a media server can't have, by quality, is its own.)
+        var kept = FolderSorts.Of(settings.String("net.sort", "name"));
+        Sort = FolderSorts.Network.Contains(kept) ? kept : FolderSort.Name;
         player.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(PlayerStore.Strings))
@@ -158,6 +164,19 @@ public sealed partial class NetworkStore : ObservableObject
     /// <summary>The folder shown has tracks: Play, Shuffle and Add to queue are offered.</summary>
     [ObservableProperty]
     public partial bool HasTracks { get; private set; }
+
+    /// <summary>
+    /// The order of a media server's folder's tracks (<c>net.sort</c>, as on Android): the
+    /// server's own (<see cref="FolderSort.Name"/>), or as the Tracks list sorts them, by the tags
+    /// the server sent (<see cref="FolderSorts.Network"/>: no Format). The rows, Play, Shuffle and
+    /// Add to queue take them in it. A computer's shares list their files by name: no choice there.
+    /// </summary>
+    [ObservableProperty]
+    public partial FolderSort Sort { get; set; }
+
+    /// <summary>The order can be chosen: a media server's folder with more than one track.</summary>
+    [ObservableProperty]
+    public partial bool CanSort { get; private set; }
 
     /// <summary>What the section says when it shows nothing (no servers, an empty folder); null when it shows something.</summary>
     [ObservableProperty]
@@ -385,6 +404,12 @@ public sealed partial class NetworkStore : ObservableObject
 
     partial void OnOpenChanged(NetServer? value) => Words();
 
+    partial void OnSortChanged(FolderSort value)
+    {
+        settings.Put("net.sort", value.Name());
+        Words();
+    }
+
     // MARK: Signing in to a computer
 
     /// <summary>"Add a computer": the form, empty.</summary>
@@ -522,7 +547,11 @@ public sealed partial class NetworkStore : ObservableObject
             Heading = level.Title;
             var entries = level.Entries ?? [];
             var folders = entries.Where(e => e.IsFolder).ToList();
-            var tracks = entries.Where(e => e.IsTrack).ToList();
+            var served = entries.Where(e => e.IsTrack).ToList();
+            // A media server's tracks in the order chosen (its own, unless another is); a share's
+            // are files by name, with no tags to sort by.
+            var sort = Open.IsComputer ? FolderSort.Name : Sort;
+            var tracks = FolderSorts.SortNetTracks(served, sort, TextOrder.Of(s));
             FolderRows = [.. folders.Select(f => new NetFolderItem(f))];
             TrackRows = [.. tracks.Select((t, i) => new NetTrackItem(
                 t,
@@ -531,6 +560,7 @@ public sealed partial class NetworkStore : ObservableObject
                 t.Duration is double d && d > 0 ? Format.Clock(d) : "",
                 t.Format ?? ""))];
             HasTracks = tracks.Count > 0;
+            CanSort = !Open.IsComputer && tracks.Count > 1;
             OpenArt = level.Art ?? tracks.FirstOrDefault(t => t.Art is not null)?.Art;
             if (level.Entries is not null)
             {
@@ -545,6 +575,7 @@ public sealed partial class NetworkStore : ObservableObject
             FolderRows = [];
             TrackRows = [];
             HasTracks = false;
+            CanSort = false;
             OpenArt = null;
             Nothing = Servers.Count == 0 && !Searching && listed ? s.T("net.none") : null;
         }

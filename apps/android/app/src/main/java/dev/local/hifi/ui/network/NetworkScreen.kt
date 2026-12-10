@@ -69,6 +69,10 @@ import dev.local.hifi.ui.components.QuietLink
 import dev.local.hifi.ui.components.sheetColor
 import dev.local.hifi.ui.library.NetworkArt
 import dev.local.hifi.ui.library.PillButton
+import dev.local.hifi.ui.library.TrackSortChip
+import dev.local.hifi.core.FolderSort
+import dev.local.hifi.core.IcuOrder
+import dev.local.hifi.core.sortNetTracks
 import dev.local.hifi.ui.library.TRACK_ROW_HEIGHT
 import dev.local.hifi.ui.shell.LocalTabEvents
 import dev.local.hifi.ui.shell.OnTabReselected
@@ -222,7 +226,12 @@ private fun Folder(state: NetworkState, server: NetServer, player: PlayerState, 
     val level = state.level ?: return
     val entries = level.entries
     val folders = entries.orEmpty().filter { it.folder }
-    val tracks = entries.orEmpty().filter { !it.folder }
+    val listed = entries.orEmpty().filter { !it.folder }
+    // A media server's tracks in the order chosen (its own, unless another is). A share's are
+    // files by name, with no tags to sort by: no choice there.
+    val sort = if (server.smb) FolderSort.Name else state.sort
+    val tag = s.locale.tag
+    val tracks = remember(listed, sort, tag) { sortNetTracks(listed, sort, IcuOrder(tag)) }
     // Tracks of several albums (a server's "All tracks", a mixed folder) show their pictures;
     // one album's show their numbers, its picture being on the folder that led here.
     val covers = remember(tracks) { tracks.mapNotNullTo(HashSet()) { it.art }.size > 1 }
@@ -250,6 +259,7 @@ private fun Folder(state: NetworkState, server: NetServer, player: PlayerState, 
                     PillButton(s.t("lib.playAll"), primary = true) { state.play(tracks, 0) }
                     PillButton(s.t("common.shuffle"), primary = false) { state.shuffle(tracks) }
                     PillButton(s.t("lib.enqueue"), primary = false) { state.enqueue(tracks) }
+                    if (!server.smb && tracks.size > 1) TrackSortChip(sort, FolderSort.network, "lib.trackSort.server", onSelect = { state.sort = it })
                 }
             }
         }

@@ -27,6 +27,7 @@ public sealed partial class NetworkPage : Page
             Network.PropertyChanged += OnNetworkChanged;
             Store.PropertyChanged += OnStoreChanged;
             Network.SetVisible(true);
+            SyncSort();
             if (session.Rust is null && session.Options.Open is "network" or "network:signin")
             {
                 _ = LookAsync(session.Options.Open);
@@ -97,6 +98,10 @@ public sealed partial class NetworkPage : Page
         if (e.PropertyName == nameof(NetworkStore.SignIn) && Network.SignIn is not null)
         {
             AskSignIn();
+        }
+        else if (e.PropertyName == nameof(NetworkStore.Sort))
+        {
+            SyncSort();
         }
         else if (e.PropertyName == nameof(NetworkStore.Crumbs))
         {
@@ -187,6 +192,25 @@ public sealed partial class NetworkPage : Page
     private void OnShuffle(object sender, RoutedEventArgs e) => _ = Network.ShuffleAsync(Network.Tracks);
 
     private void OnEnqueue(object sender, RoutedEventArgs e) => _ = Network.EnqueueAsync(Network.Tracks);
+
+    private bool syncing;
+
+    /// <summary>The order of a media server's folder's tracks: the menu's entries are <see cref="FolderSorts.Network"/>, in its order.</summary>
+    private void SyncSort()
+    {
+        syncing = true;
+        SortBox.SelectedIndex = Math.Max(0, FolderSorts.Network.ToList().IndexOf(Network.Sort));
+        syncing = false;
+    }
+
+    /// <summary>Another order picked: the rows, Play and the queue follow it (the store sorts them).</summary>
+    private void OnSortChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!syncing && SortBox.SelectedIndex >= 0 && SortBox.SelectedIndex < FolderSorts.Network.Count)
+        {
+            Network.Sort = FolderSorts.Network[SortBox.SelectedIndex];
+        }
+    }
 
     /// <summary>A track plays with the folder's others after it.</summary>
     private void PlayRow()

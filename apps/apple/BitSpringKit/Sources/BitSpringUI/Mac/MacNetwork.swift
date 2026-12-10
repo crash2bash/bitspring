@@ -185,7 +185,9 @@ private struct MacNetFolder: View {
 
     var body: some View {
         let network = model.network
-        let entries = network.entries
+        // A media server's tracks in the order chosen (its own, unless another is): the one Play
+        // all plays.
+        let entries = network.entries.map { network.shown($0, order: model.library.textOrder) }
         let folders = entries?.filter(\.isFolder) ?? []
         let tracks = entries?.filter { !$0.isFolder } ?? []
         let paths = tracks.map(\.id)
@@ -265,7 +267,8 @@ private struct MacNetFolder: View {
         .accessibilityLabel(place.title)
     }
 
-    /// The way back (to the step above, or the servers), the path, the folder's keys.
+    /// The way back (to the step above, or the servers), the path, the order of a media
+    /// server's tracks, the folder's keys.
     private func bar(entries: [NetEntry]?, playable: Bool) -> some View {
         let network = model.network
         let above = place.steps.count > 1 ? place.steps[place.steps.count - 2].title : s.t("nav.network")
@@ -279,6 +282,10 @@ private struct MacNetFolder: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if playable, let entries {
+                if network.sortable(entries) {
+                    @Bindable var bound = network
+                    FolderSortKey(selection: $bound.sort, choices: FolderSort.network, ownOrder: "lib.trackSort.server")
+                }
                 HStack(spacing: 10) {
                     PlayCapsule(height: 34, label: s.t("lib.playAll")) { network.playAll(entries) }
                     GlassKey(action: { network.shuffle(entries) }) {

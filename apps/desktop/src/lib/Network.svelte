@@ -78,7 +78,8 @@
   import { onMount, tick, untrack } from "svelte";
   import { errorText, longDuration, netToLib, type EngineError } from "./api";
   import { remember } from "./labels.svelte";
-  import { list, t, tn } from "./i18n.svelte";
+  import { collator as makeCollator, list, t, tn } from "./i18n.svelte";
+  import { NET_SORTS, folderSortOf, sortNetTracks } from "./folderSort";
   import TrackTable from "./TrackTable.svelte";
   import PopMenu from "./PopMenu.svelte";
   import { hold } from "./hold";
@@ -113,9 +114,33 @@
     kept.open = open;
   });
 
+  // ---- the order of a folder's tracks on a media server: the server's own, or as the Tracks
+  // list sorts (kept between launches). A share's are files by name, with no tags to sort by.
+  const SORT_KEY = "net.sort";
+  function loadSort() {
+    try {
+      // (Quality is no choice here: a server sends no bits or rate.)
+      const sort = folderSortOf(JSON.parse(localStorage.getItem(SORT_KEY) ?? "null"));
+      return NET_SORTS.includes(sort) ? sort : folderSortOf(null);
+    } catch {
+      return folderSortOf(null);
+    }
+  }
+  let sort = $state(loadSort());
+  $effect(() => {
+    try {
+      localStorage.setItem(SORT_KEY, JSON.stringify(sort));
+    } catch {}
+  });
+  const collator = $derived(makeCollator());
+
   const level = $derived(open ? open.levels[open.levels.length - 1] : null);
   const folders = $derived(level ? level.entries.filter((e) => e.kind === "folder") : []);
-  const tracks = $derived(level ? level.entries.filter((e) => e.kind === "track") : []);
+  /** The folder's tracks as the server listed them. */
+  const listed = $derived(level ? level.entries.filter((e) => e.kind === "track") : []);
+  const sortable = $derived(open?.server.kind === "dlna");
+  /** In the order chosen (the server's, unless another is): as shown, played and queued. */
+  const tracks = $derived(sortNetTracks(listed, sortable ? sort : "name", collator.compare));
   const rows = $derived(tracks.map(netToLib));
   const artOf = $derived(new Map(tracks.map((e) => [e.id, e.art ?? null])));
   /** The tracks' own pictures, when they differ (a media server's "All tracks"): then each row
@@ -465,6 +490,13 @@
                 <button class="primary" onclick={() => play(0)}>{t("lib.playAll")}</button>
                 <button class="ghost" onclick={shuffle}>{t("common.shuffle")}</button>
                 <button class="ghost" onclick={enqueue}>{t("lib.enqueue")}</button>
+                {#if sortable && tracks.length > 1}
+                  <select class="sort" bind:value={sort} aria-label={t("lib.trackSortLabel")} title={t("lib.trackSortLabel")}>
+                    {#each NET_SORTS as k (k)}
+                      <option value={k}>{t(k === "name" ? "lib.trackSort.server" : `lib.trackSort.${k}`)}</option>
+                    {/each}
+                  </select>
+                {/if}
               </div>
             </div>
           </div>
@@ -746,6 +778,11 @@
   }
   .ghost:disabled {
     opacity: 0.6;
+  }
+  /* the order of the tracks: as tall as the buttons beside it */
+  .sort {
+    padding: 8px 12px;
+    border-color: var(--slate-500);
   }
   .more {
     flex: none;

@@ -111,7 +111,7 @@ class ShellState(private val settings: UiSettings, api: PlayerApi, scope: Corout
     val eq = EqualizerState(api, player, settings, scope)
     val abx = AbxState(api, player, scope)
     val streaming = StreamingState(api, scope, settings, labels, player).also { it.refresh() }
-    val network = NetworkState(api, scope, labels, player)
+    val network = NetworkState(api, scope, labels, player, settings)
 
     /** The Streaming tab was open and the build has no services (the web page's `refreshStreaming`). */
     fun leaveStreaming() {

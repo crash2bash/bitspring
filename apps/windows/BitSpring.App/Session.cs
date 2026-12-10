@@ -40,7 +40,7 @@ public sealed class Session
         Eq = new EqStore(api, store, ui);
         Settings = new SettingsStore(store, api, settings, dictionaries, UiLocale.SystemTags(), Version);
         Streaming = new StreamingStore(api, store, settings, ui) { Allowed = options.Channel.HasStreaming() };
-        Network = new NetworkStore(api, store, ui);
+        Network = new NetworkStore(api, store, settings, ui);
         Updates = new UpdateStore(api, store, ui);
         Playlists = new PlaylistStore(api, store, Library, Streaming, ui);
         Lyrics = new LyricsStore(api, store, Settings, settings);

@@ -223,6 +223,8 @@ public enum WebSettingsImport {
         "lib.albumSort": .text(AlbumSort.allCases.map(\.rawValue)),
         "lib.trackSort": .text(TrackSort.allCases.map(\.rawValue)),
         "lib.trackAsc": .bool,
+        "lib.folderSort": .text(FolderSort.allCases.map(\.rawValue)),
+        "net.sort": .text(FolderSort.network.map(\.rawValue)),
         "lib.hiResOnly": .bool,
         "lib.favOnly": .bool,
         "ratings": .bool,

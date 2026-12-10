@@ -152,7 +152,7 @@ public final class AppModel {
         let findShares: (@Sendable () async -> [FoundShare])? = platform == .iPhone && !(backend is FakeBackend)
             ? { @Sendable in await ShareFinder.find() }
             : nil
-        network = NetworkStore(api: api, player: store, findShares: findShares)
+        network = NetworkStore(api: api, settings: settings, player: store, findShares: findShares)
         lyrics = LyricsStore(api: api)
         checks = AlbumChecks(api: api, library: library)
         abx = AbxStore(api: api, player: store)
