@@ -49,7 +49,7 @@ class FakeBackend(coverDir: File) : Backend {
 
     private val q7 get() = Device(
         uid = "android:usb:1",
-        key = "android:usb:FiiO Q7",
+        key = "android:Usb:FiiO Q7",
         name = dacName,
         transport = "Usb",
         channels = 2,

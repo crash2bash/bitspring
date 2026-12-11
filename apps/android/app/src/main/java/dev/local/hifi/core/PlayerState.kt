@@ -1512,8 +1512,13 @@ class PlayerState(
     var bitPerfectOutputs by mutableStateOf(settings.stringList("bitPerfectOutputs"))
         private set
 
+    /** The output picked, while it is listed: a network player not found yet has none. Bit-perfect
+     *  mode goes by it, as the output sheet's switch does, not by [device] (which falls back to
+     *  the system's default meanwhile: a switch shown there would act on another output). */
+    val picked: Device? get() = devices.find { it.uid == selected }
+
     /** The picked output is in Bit-perfect mode. */
-    val bitPerfectMode: Boolean get() = selectedKey in bitPerfectOutputs
+    val bitPerfectMode: Boolean get() = picked?.let { it.key in bitPerfectOutputs } == true
 
     /**
      * Bit-perfect mode on or off for the picked output, where it can be had ([bitPerfectOffer]).
@@ -1521,7 +1526,7 @@ class PlayerState(
      * there goes on in place without its processing, or with it again.
      */
     fun setBitPerfectMode(on: Boolean) {
-        val d = device ?: return
+        val d = picked ?: return
         if (on && !bitPerfectOffer(d).possible) return
         val next = if (on) bitPerfectOutputs.filter { it != d.key } + d.key else bitPerfectOutputs.filter { it != d.key }
         if (next == bitPerfectOutputs) return

@@ -131,7 +131,7 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
     // The way to Bit-perfect mode, under the verdict: something plays, not bit-perfect, on an
     // output that can have the mode and isn't in it.
     val offerMode = now != null && !testing && !bitPerfectMode && player.signal != SignalState.BitPerfect &&
-        bitPerfectOffer(player.device).possible
+        bitPerfectOffer(player.picked).possible
     val lyricsOn = shown != null && !testing
     // The faces are the pager's pages, in Face's order: Lyrics only while there are words to wait for.
     val pages = if (lyricsOn) 3 else 2
