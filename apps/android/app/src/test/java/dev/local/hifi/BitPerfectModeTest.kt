@@ -93,6 +93,9 @@ class BitPerfectModeTest {
         }
         // A volume on our side too.
         assertFalse(nativeUntouched(native(), playing.copy(volumeDb = -6.0)))
+        // Two tracks mixed in a crossfade: the halo, as the lamp says crossfade.
+        assertFalse(nativeUntouched(native(), playing.copy(crossfading = true)))
+        assertEquals(SignalState.Processed, signalState(native(), playing.copy(crossfading = true)))
         // Not the native path at all: Android's mixer, as before.
         assertFalse(nativeUntouched(native { copy(nativeRate = null) }, playing))
         assertEquals(SignalState.Processed, signalState(native { copy(nativeRate = null) }, playing))

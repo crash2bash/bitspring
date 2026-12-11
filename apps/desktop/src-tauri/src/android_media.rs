@@ -46,7 +46,8 @@ pub(crate) fn with_env<R>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::
 
 /// `log` to logcat, tag "BitSpring": the app's and the engine's messages from Info up
 /// (Debug for the USB driver), other crates' from Warn up. The engine's output diagnostics
-/// also go to [`RING`] ([`log_ring::shareable`]): nothing there names what the user listens to.
+/// also go to [`RING`] ([`log_ring::shareable`]), without URLs and paths ([`log_ring::scrub`]):
+/// nothing there names what the user listens to.
 struct Logcat;
 
 /// What the logger wrote last of the engine's output diagnostics, with the time and level: the
@@ -103,7 +104,7 @@ fn remember(level: log::Level, text: &str) {
         log::Level::Debug => 'D',
         log::Level::Trace => 'V',
     };
-    let line = format!("{} {letter} {text}", log_ring::clock(now));
+    let line = format!("{} {letter} {}", log_ring::clock(now), log_ring::scrub(text));
     RING.lock().unwrap_or_else(|e| e.into_inner()).push(line);
 }
 

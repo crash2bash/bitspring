@@ -1182,14 +1182,16 @@ fn begin(
         dsp.dsd_out = None;
         dsd_out_note = None;
     }
+    let bit_perfect_mode = in_bit_perfect_mode(state, &device_key::of(device));
     let opts = PlayOptions {
         exclusive,
         dsp,
         start_at,
         start_paused,
-        fades: !state.fades_off.load(Ordering::Relaxed),
+        // (Bit-perfect mode changes no sample, a seek's included.)
+        fades: !state.fades_off.load(Ordering::Relaxed) && !bit_perfect_mode,
         native_dsd: wire == DsdWire::Native,
-        bit_perfect_mode: in_bit_perfect_mode(state, &device_key::of(device)),
+        bit_perfect_mode,
     };
     let (track, mut signal, dsd_note) = start_or_pcm(state, device, &file, track, opts, dsd_out_note, dsd_note)?;
     signal.dsd_note = dsd_note.clone();
@@ -1547,6 +1549,13 @@ fn follow_queue(state: &AppState) {
         }
     };
     let _one = state.play_lock.lock().unwrap();
+    // Bit-perfect mode may have come while it was opened: the restart that brought it dropped
+    // what was lined up, not a track still opening. No gain in the mode, whatever it had.
+    // (Not found again here: a network player can take seconds to answer, under the lock.)
+    let in_mode = state.current.lock().unwrap().as_ref().is_some_and(|c| in_bit_perfect_mode(state, &c.key));
+    if in_mode {
+        set_level(&DspSettings::default(), std::path::Path::new(&want.path), &track);
+    }
     let player = state.player.lock().unwrap();
     let Some(p) = player.as_ref() else { return };
     // Still the same situation as when we looked (the DSD mode included)?
@@ -1572,7 +1581,6 @@ fn follow_queue(state: &AppState) {
     }
     // Crossfade, unless the album just goes on (see `crossfade`), or the output went into
     // Bit-perfect mode while the track was being opened.
-    let in_mode = state.current.lock().unwrap().as_ref().is_some_and(|c| in_bit_perfect_mode(state, &c.key));
     let cross = crossfade > 0.0 && !in_mode && !crossfade::album_goes_on(&p.heard().meta, &track.meta);
     let joined = if cross { p.queue_next_crossfading(track.clone(), crossfade) } else { p.queue_next(track.clone()) };
     if !joined {
@@ -2008,11 +2016,15 @@ fn stop(state: State<'_, AppState>, generation: Option<u64>) {
 
 /// The short fades at pause, seek, stop and a change of track, on or off. Takes hold on what
 /// plays now, without a restart. Never touches a track playing through: bit-perfect stays.
+/// (Never on an output in Bit-perfect mode: a seek there changes no sample either.)
 #[tauri::command]
 fn set_fades(state: State<'_, AppState>, on: bool) {
+    // (In turn with a start: the player it reaches is the one `current` describes.)
+    let _one = state.play_lock.lock().unwrap();
     state.fades_off.store(!on, Ordering::Relaxed);
+    let in_mode = state.current.lock().unwrap().as_ref().is_some_and(|c| in_bit_perfect_mode(&state, &c.key));
     if let Some(p) = state.player.lock().unwrap().as_ref() {
-        p.set_fades(on);
+        p.set_fades(on && !in_mode);
     }
 }
 
@@ -2134,6 +2146,9 @@ fn set_bit_perfect_outputs(app: tauri::AppHandle, keys: Vec<String>) -> CmdResul
     let state = app.state::<AppState>();
     let next: std::collections::HashSet<String> = keys.into_iter().collect();
     let _one = state.play_lock.lock().unwrap();
+    // The player may have moved on to a lined-up track that `current` doesn't show yet: the
+    // restart below must start that one, where it plays, not the one before it.
+    took_over(&state);
     let before = std::mem::replace(&mut *state.bit_perfect.lock().unwrap(), next.clone());
     let Some(key) = state.current.lock().unwrap().as_ref().map(|c| c.key.clone()) else {
         return Ok(None);
@@ -2227,14 +2242,15 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
         next.refused = false;
         next.encode = dsd_out_wanted && !next.track.is_dop() && !pcm_only(&next.dsd_note);
     }
+    let bit_perfect_mode = in_bit_perfect_mode(state, &cur.key);
     let opts = PlayOptions {
         exclusive: cur.exclusive,
         dsp: settings,
         start_at: pos,
         start_paused: paused,
-        fades: !state.fades_off.load(Ordering::Relaxed),
+        fades: !state.fades_off.load(Ordering::Relaxed) && !bit_perfect_mode,
         native_dsd: cur.wire == DsdWire::Native,
-        bit_perfect_mode: in_bit_perfect_mode(state, &cur.key),
+        bit_perfect_mode,
     };
     let (track, mut signal, note) = start_or_pcm(state, &device, &cur.path, cur.track.clone(), opts, dsd_out_note, cur.dsd_note.clone())?;
     cur.track = track;

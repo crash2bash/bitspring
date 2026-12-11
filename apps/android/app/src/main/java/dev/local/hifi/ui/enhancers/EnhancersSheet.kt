@@ -167,7 +167,11 @@ private fun BitPerfectBanner(kept: List<String>, onOff: () -> Unit) {
 private fun pathCanBeExact(player: PlayerState): Boolean {
     // (Device.bitPerfectCapable says what the transport can be, not that Android gives it.)
     val d = player.device ?: return false
-    return d.network || (d.transport == "Usb" && player.exclusive)
+    if (d.network) return true
+    // Our driver asked for, and had while something plays there: a DAC whose access was refused
+    // plays through Android's mixer instead. (What played on another DAC says nothing of it.)
+    val live = player.now?.takeIf { it.deviceName == d.name }?.signal
+    return d.transport == "Usb" && player.exclusive && (live == null || live.transport != "Usb" || live.exclusive)
 }
 
 /** The picked output's name, as the list has it or as it was last seen. */

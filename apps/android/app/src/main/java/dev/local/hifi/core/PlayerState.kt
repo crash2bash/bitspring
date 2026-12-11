@@ -963,7 +963,7 @@ class PlayerState(
         exclusive = on
         // Bit-perfect mode on a USB DAC is our driver: without it, the mode is off there too.
         if (!on) {
-            val usb = bitPerfectOutputs.filter { it.startsWith("android:Usb:") }
+            val usb = bitPerfectOutputs.filter(::isUsbKey)
             if (usb.isNotEmpty()) {
                 val next = bitPerfectOutputs - usb.toSet()
                 bitPerfectOutputs = next
@@ -1509,8 +1509,16 @@ class PlayerState(
      * when the mode is off again; Android's own outputs then play at the file's own rate
      * wherever Android takes it (see [bitPerfectOffer]).
      */
-    var bitPerfectOutputs by mutableStateOf(settings.stringList("bitPerfectOutputs"))
+    var bitPerfectOutputs by mutableStateOf(
+        // (A USB DAC's mode is our driver: one saved without it, the app stopped between the
+        // two, is off, and stays off when the driver is turned on again.)
+        settings.stringList("bitPerfectOutputs").let { saved ->
+            saved.filter { exclusive || !isUsbKey(it) }.also { if (it != saved) settings.putStringList("bitPerfectOutputs", it) }
+        },
+    )
         private set
+
+    private fun isUsbKey(key: String) = key.startsWith("android:Usb:")
 
     /** The output picked, while it is listed: a network player not found yet has none. Bit-perfect
      *  mode goes by it, as the output sheet's switch does, not by [device] (which falls back to
@@ -1533,7 +1541,8 @@ class PlayerState(
         bitPerfectOutputs = next
         settings.putStringList("bitPerfectOutputs", next)
         val driver = on && d.transport == "Usb" && !exclusive
-        sendBitPerfect(next, then = { if (driver) pickExclusive(true) })
+        // (Not if the mode left it meanwhile: the driver turned off again took it out.)
+        sendBitPerfect(next, then = { if (driver && d.key in bitPerfectOutputs) pickExclusive(true) })
     }
 
     /** The outputs in Bit-perfect mode to the engine, in the order changed (the lock is fair: the
@@ -1542,10 +1551,14 @@ class PlayerState(
     private fun sendBitPerfect(next: List<String>, then: () -> Unit = {}) {
         scope.launch {
             try {
-                val signal = bitPerfectSends.withLock { api.setBitPerfectOutputs(next) }
+                val restarted = bitPerfectSends.withLock { api.setBitPerfectOutputs(next) } != null
                 if (next == bitPerfectOutputs) {
+                    // The signal as the engine has it after the restart, for the track shown if
+                    // that is the one it restarted (one that began meanwhile has its own rev:
+                    // the next poll brings it, with this signal).
+                    val fresh = if (restarted) api.nowPlaying() else null
                     val n = now
-                    if (signal != null && n != null && !testing) now = n.copy(signal = signal)
+                    if (fresh != null && n != null && fresh.rev == n.rev && !testing) now = n.copy(signal = fresh.signal)
                     error = null
                 }
             } catch (e: CancellationException) {

@@ -53,7 +53,8 @@ fun signalState(now: NowPlaying?, status: Status): SignalState = when {
 /**
  * What plays goes out at the file's own rate through Android's own audio ([Signal.nativeRate])
  * and nothing on our side changes its samples: none of the readout's processing steps (keep the
- * two in step), no volume, no lossy source, no bits cut on the way in. The lamp is then plain.
+ * two in step), no volume, no lossy source, no bits cut on the way in, no crossfade. The lamp
+ * is then plain.
  */
 fun nativeUntouched(now: NowPlaying, status: Status): Boolean {
     val s = now.signal
@@ -62,7 +63,7 @@ fun nativeUntouched(now: NowPlaying, status: Status): Boolean {
         !(s.dsdRate != null && !s.dop) && s.downmix == null && !s.resampled && s.eq == null &&
         s.convolution == null && s.crossfeed == null && s.headroomDb == null && s.restoreFromHz == null &&
         (if (live) status.level == null else true) && !(s.levelBasis != null && s.levelDb != null) &&
-        s.dsdOut == null && status.volumeDb == null
+        s.dsdOut == null && status.volumeDb == null && !status.crossfading
 }
 
 /** Whether what plays goes through Android's mixer: any shared access, the file's own rate
@@ -268,7 +269,8 @@ fun Strings.readout(
         restoredTitle != null -> t("signal.resumeHint")
         signal == null -> t("verdict.empty")
         testing -> t("verdict.test")
-        status.crossfading -> sentences(t("verdict.crossfade"), if (exact) t("verdict.crossfadeAfter") else steady())
+        // (Not the file's own rate's "unchanged": two tracks are mixed now.)
+        status.crossfading -> sentences(t("verdict.crossfade"), if (exact) t("verdict.crossfadeAfter") else if (native != null) null else steady())
         else -> steady()
     }
 
