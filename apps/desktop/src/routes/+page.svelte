@@ -260,8 +260,11 @@
   $effect(() => {
     if (inSettings) return backCloses(() => (screen = behindSettings));
   });
-  /** Pause, seek and stop fade over a few milliseconds instead of clicking. */
-  let fades = $state<boolean>(load("fades", true));
+  /** Pause, seek and stop fade over a few milliseconds instead of clicking. Off unless the
+   *  listener turns them on, as in the native apps: a bit-perfect player changes no sample it
+   *  isn't asked to. Only a choice made in Settings was ever saved, so whoever chose keeps it.
+   *  (The core's own default stays on: the start below tells it when they are off.) */
+  let fades = $state<boolean>(load("fades", false));
   function setFades(on: boolean) {
     fades = on;
     save("fades", on);
