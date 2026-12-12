@@ -264,8 +264,8 @@
   "enh.losslessNote": "이 설정은 무손실 파일에는 적용되지 않으며, 무손실 파일은 이전처럼 재생됩니다.",
   "enh.footerLossy": "무손실 파일은 bit-perfect로, MP3와 AAC는 보정을 거쳐 DAC에 전달됩니다.",
   "enh.footerPure": "켜진 처리가 없음: 신호가 bit-perfect로 DAC에 전달됩니다.",
-  "enh.footerPureShared": "켜진 처리가 없습니다: 앱이 파일의 샘플을 그대로 보냅니다.",
-  "enh.footerLossyShared": "무손실 파일은 그대로 앱에서 나가고, MP3와 AAC는 보정되어 나갑니다.",
+  "enh.footerPureShared": "켜진 처리가 없습니다.",
+  "enh.footerLossyShared": "무손실 파일은 처리 없이, MP3와 AAC는 보정됩니다.",
   "enh.footerOn": "bit-perfect가 해제된 이유: {what}. 이를 끄면 무손실 파일이 다시 손대지 않은 그대로 DAC에 전달됩니다.",
 
   "dev.choose": "출력 선택",

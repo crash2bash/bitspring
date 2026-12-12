@@ -264,8 +264,8 @@
   "enh.losslessNote": "これらの設定はロスレスファイルには影響せず、これまでどおり再生されます。",
   "enh.footerLossy": "ロスレスファイルはbit-perfectで、MP3とAACは補正をかけてDACへ送ります。",
   "enh.footerPure": "処理は何もオンになっていません：信号はbit-perfectでDACへ届きます。",
-  "enh.footerPureShared": "処理はオフです：アプリはファイルのサンプルをそのまま送ります。",
-  "enh.footerLossyShared": "ロスレスファイルはそのままアプリから出力され、MP3 と AAC は補正付きです。",
+  "enh.footerPureShared": "処理はオフです。",
+  "enh.footerLossyShared": "ロスレスファイルは処理なし、MP3 と AAC は補正付きです。",
   "enh.footerOn": "bit-perfectがオフになっている理由：{what}。これをオフにすると、ロスレスファイルは再び手つかずのままDACへ届きます。",
 
   "dev.choose": "出力先を選択",

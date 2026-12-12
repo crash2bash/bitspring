@@ -89,6 +89,11 @@ fn stale_android_uid(key: &str) -> bool {
     key.strip_prefix("android:").is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// `text` reads as the store's file: what loading it at a start takes, not sets aside.
+pub fn file_reads(text: &str) -> bool {
+    serde_json::from_str::<EqFile>(text).is_ok()
+}
+
 impl EqStore {
     pub fn load(app: &AppHandle) -> Self {
         let path = app.path().app_data_dir().ok().map(|d| d.join("eq.json"));

@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.local.hifi.BuildConfig
 import dev.local.hifi.R
+import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.SettingsBackup
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.ui.components.Ic
@@ -50,7 +51,7 @@ import java.time.LocalDate
  * bring them back from one, which replaces the current ones and starts the app again.
  */
 @Composable
-fun ColumnScope.BackupRows() {
+fun ColumnScope.BackupRows(player: PlayerState) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     val ctx = LocalContext.current.applicationContext
@@ -71,9 +72,11 @@ fun ColumnScope.BackupRows() {
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             try {
-                val name = withContext(Dispatchers.IO) {
-                    write(ctx, uri, SettingsBackup.pack(ctx.dataDir, BuildConfig.VERSION_NAME))
-                }
+                val text = withContext(Dispatchers.IO) { SettingsBackup.pack(ctx.dataDir, BuildConfig.VERSION_NAME) }
+                // (Checked as a restore will check it: a backup that couldn't be restored isn't one.)
+                val back = withContext(Dispatchers.IO) { SettingsBackup.read(text) }
+                if (back == null || !player.backupReads(back)) throw IOException("the settings don't read back")
+                val name = withContext(Dispatchers.IO) { write(ctx, uri, text) }
                 say("settings.backupSaved", name)
             } catch (e: CancellationException) {
                 throw e
@@ -88,7 +91,8 @@ fun ColumnScope.BackupRows() {
             try {
                 // (Read and checked off the main thread: a backup can be large.)
                 val (text, backup) = withContext(Dispatchers.IO) { readText(ctx, uri).let { it to SettingsBackup.read(it) } }
-                if (backup == null || backup.isEmpty) {
+                // (And by the core's own readers: a playlist it wouldn't read would leave none.)
+                if (backup == null || backup.isEmpty || !player.backupReads(backup)) {
                     say("settings.backupNotOne")
                 } else {
                     note = null

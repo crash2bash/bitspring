@@ -1520,6 +1520,16 @@ class PlayerState(
 
     private fun isUsbKey(key: String) = key.startsWith("android:Usb:")
 
+    /** Every file of [backup] reads as the core reads its own ([SettingsBackup.read] checks their
+     *  shape only): one that wouldn't is set aside at the next start, its settings gone. */
+    suspend fun backupReads(backup: SettingsBackup.Backup): Boolean = withContext(Dispatchers.IO) {
+        // (Off the main thread: a store can be megabytes of JSON to write out. The UI's own
+        // settings are no store of the core's.)
+        backup.files.all { (name, e) ->
+            e == null || name !in SettingsBackup.CORE_STORES || runCatching { api.storeReads(name, e.toString()) }.getOrDefault(false)
+        }
+    }
+
     /** The output picked, while it is listed: a network player not found yet has none. Bit-perfect
      *  mode goes by it, as the output sheet's switch does, not by [device] (which falls back to
      *  the system's default meanwhile: a switch shown there would act on another output). */
@@ -1541,17 +1551,20 @@ class PlayerState(
         bitPerfectOutputs = next
         settings.putStringList("bitPerfectOutputs", next)
         val driver = on && d.transport == "Usb" && !exclusive
-        // (Not if the mode left it meanwhile: the driver turned off again took it out.)
-        sendBitPerfect(next, then = { if (driver && d.key in bitPerfectOutputs) pickExclusive(true) })
+        // (Not if the mode left it meanwhile: the driver turned off again took it out. What plays
+        // restarts once, on the driver, not on Android's mixer first.)
+        // (The engine's own restart is left out only where the driver's will happen: see switchOutput.)
+        sendBitPerfect(next, restart = !(driver && canRestartQueueTrack), then = { if (driver && d.key in bitPerfectOutputs) pickExclusive(true) })
     }
 
     /** The outputs in Bit-perfect mode to the engine, in the order changed (the lock is fair: the
      *  last is the engine's). What plays restarts there if its output came in or left; a restart
-     *  that failed says why, as a processing change does. [then] runs after, on success or not. */
-    private fun sendBitPerfect(next: List<String>, then: () -> Unit = {}) {
+     *  that failed says why, as a processing change does. [then] runs after, on success or not;
+     *  [restart] false leaves the restart to it. */
+    private fun sendBitPerfect(next: List<String>, restart: Boolean = true, then: () -> Unit = {}) {
         scope.launch {
             try {
-                val restarted = bitPerfectSends.withLock { api.setBitPerfectOutputs(next) } != null
+                val restarted = bitPerfectSends.withLock { api.setBitPerfectOutputs(next, restart) } != null
                 if (next == bitPerfectOutputs) {
                     // The signal as the engine has it after the restart, for the track shown if
                     // that is the one it restarted (one that began meanwhile has its own rev:

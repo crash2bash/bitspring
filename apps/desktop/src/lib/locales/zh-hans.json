@@ -264,8 +264,8 @@
   "enh.losslessNote": "这些设置不影响无损文件，它们照常播放。",
   "enh.footerLossy": "无损文件以 bit-perfect 送往 DAC，MP3 和 AAC 则经过修正。",
   "enh.footerPure": "未开启任何处理：信号以 bit-perfect 送往 DAC。",
-  "enh.footerPureShared": "未开启任何处理：应用原样发送文件的采样。",
-  "enh.footerLossyShared": "无损文件原样离开应用，MP3 和 AAC 会经过校正。",
+  "enh.footerPureShared": "未开启任何处理。",
+  "enh.footerLossyShared": "无损文件不做处理，MP3 和 AAC 会经过校正。",
   "enh.footerOn": "bit-perfect 已关闭，原因：{what}。关掉之后，无损文件会重新原封不动地送往 DAC。",
 
   "dev.choose": "选择输出",

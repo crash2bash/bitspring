@@ -264,8 +264,8 @@
   "enh.losslessNote": "Te ustawienia nie dotyczą plików bezstratnych; grają tak jak wcześniej.",
   "enh.footerLossy": "Pliki bezstratne trafiają do przetwornika bit-perfect, MP3 i AAC z poprawkami.",
   "enh.footerPure": "Żadne przetwarzanie nie jest włączone: sygnał trafia do przetwornika bit-perfect.",
-  "enh.footerPureShared": "Przetwarzanie wyłączone: aplikacja wysyła próbki pliku bez zmian.",
-  "enh.footerLossyShared": "Pliki bezstratne opuszczają aplikację bez zmian, MP3 i AAC z poprawkami.",
+  "enh.footerPureShared": "Przetwarzanie wyłączone.",
+  "enh.footerLossyShared": "Pliki bezstratne bez przetwarzania, MP3 i AAC z poprawkami.",
   "enh.footerOn": "Bit-perfect jest wyłączony z powodu: {what}. Bez tego pliki bezstratne znów trafiają do przetwornika nietknięte.",
 
   "dev.choose": "Wybierz wyjście",

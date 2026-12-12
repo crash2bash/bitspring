@@ -239,6 +239,8 @@ struct LinedUp {
     /// The player can't join it on (another rate or kind): it starts anew when the current
     /// track ends — already decoded, at least.
     refused: bool,
+    /// Its output was in Bit-perfect mode when it was opened: its gain is set for that mode.
+    bit_perfect: bool,
 }
 
 /// What the window shows of the player, short of the position and the levels. The window asks
@@ -1509,10 +1511,10 @@ fn follow_queue(state: &AppState) {
         .unwrap()
         .iter()
         .find(|l| l.index == want.index && l.path == want.path && l.wire == want.wire)
-        .map(|l| (l.track.clone(), l.refused, l.dsd_note.clone(), l.encode));
-    let (track, dsd_note, encode) = match known {
-        Some((_, true, _, _)) => return,
-        Some((track, false, note, encode)) => (track, note, encode),
+        .map(|l| (l.track.clone(), l.refused, l.dsd_note.clone(), l.encode, l.bit_perfect));
+    let (track, dsd_note, encode, opened_in_mode) = match known {
+        Some((_, true, _, _, _)) => return,
+        Some((track, false, note, encode, bit_perfect)) => (track, note, encode, bit_perfect),
         None => {
             let key = (want.index, want.path.clone());
             if state.line_up_failed.lock().unwrap().as_ref() == Some(&key) {
@@ -1522,7 +1524,12 @@ fn follow_queue(state: &AppState) {
             let file = PathBuf::from(&want.path);
             let Ok(device) = find_device(&want.device_uid) else { return };
             // (Resolved as for the playback it joins on to: its gain is set by these.)
+            // (The mode on both sides of the settings it chose: one change between makes them stale.)
+            let bit_perfect = in_bit_perfect_mode(state, &device_key::of(&device));
             let (dsp, _) = dsp_for(state, &device, want.exclusive, want.wire);
+            if in_bit_perfect_mode(state, &device_key::of(&device)) != bit_perfect {
+                return;
+            }
             let (mode, dsd_note) = dsd_mode(&file, &device, want.exclusive, want.wire, &dsp);
             let track = match open_for(&file, mode) {
                 Ok(t) => t,
@@ -1544,17 +1551,21 @@ fn follow_queue(state: &AppState) {
                 wire: want.wire,
                 encode,
                 refused: false,
+                bit_perfect,
             });
-            (track, dsd_note, encode)
+            (track, dsd_note, encode, bit_perfect)
         }
     };
     let _one = state.play_lock.lock().unwrap();
-    // Bit-perfect mode may have come while it was opened: the restart that brought it dropped
-    // what was lined up, not a track still opening. No gain in the mode, whatever it had.
-    // (Not found again here: a network player can take seconds to answer, under the lock.)
+    // Bit-perfect mode may have come or gone while it was opened: the restart that brought the
+    // change dropped what was lined up, not a track still opening. Its gain is then the other
+    // mode's (none in the mode, the levelling out of it): it is let go and opened again at the
+    // next look. (Not given its gain here: the output's settings would have to be found again,
+    // and a network player can take seconds to answer, under the lock.)
     let in_mode = state.current.lock().unwrap().as_ref().is_some_and(|c| in_bit_perfect_mode(state, &c.key));
-    if in_mode {
-        set_level(&DspSettings::default(), std::path::Path::new(&want.path), &track);
+    if in_mode != opened_in_mode {
+        state.lined_up.lock().unwrap().retain(|e| !(e.index == want.index && e.path == want.path));
+        return;
     }
     let player = state.player.lock().unwrap();
     let Some(p) = player.as_ref() else { return };
@@ -2139,9 +2150,10 @@ async fn set_dsp(
 /// it, and on Android's own outputs (speaker, wired, line out) at the track's own rate where
 /// Android takes it (`native_rate::Mode::Always` for it, whatever `set_native_rate` says).
 /// What plays restarts in place if its output came in or left. Returns the new signal path
-/// then, else None.
+/// then, else None. `restart: false` leaves that restart to the caller, who is about to restart
+/// it anyway (Android: switching a USB DAC onto our own driver as its mode comes on).
 #[tauri::command]
-fn set_bit_perfect_outputs(app: tauri::AppHandle, keys: Vec<String>) -> CmdResult<Option<SignalDto>> {
+fn set_bit_perfect_outputs(app: tauri::AppHandle, keys: Vec<String>, restart: Option<bool>) -> CmdResult<Option<SignalDto>> {
     use tauri::Manager;
     let state = app.state::<AppState>();
     let next: std::collections::HashSet<String> = keys.into_iter().collect();
@@ -2156,9 +2168,28 @@ fn set_bit_perfect_outputs(app: tauri::AppHandle, keys: Vec<String>) -> CmdResul
     if before.contains(&key) == next.contains(&key) {
         return Ok(None);
     }
+    // The caller restarts it: what was lined up stays while the old player goes on (it may
+    // already be playing into it, and `took_over` must find it). Its gain is the old mode's:
+    // `follow_queue` lets it go by its `bit_perfect`, and the restart drops it.
+    if restart == Some(false) {
+        return Ok(None);
+    }
     // What was lined up carries a gain from the old settings: it is opened again.
     state.lined_up.lock().unwrap().clear();
     restart_locked(&state, None)
+}
+
+/// Whether `text` reads as the store `name` ("eq.json", "playlists.json") does at a start, by
+/// the reader that loads it: a settings backup's file (Android) is checked so before it replaces
+/// a working one (a file that doesn't read is set aside, and the settings it held are gone).
+/// Any other name: true, not a store of the core's.
+#[tauri::command]
+fn store_reads(name: String, text: String) -> bool {
+    match name.as_str() {
+        "eq.json" => eq::file_reads(&text),
+        "playlists.json" => playlists::file_reads(&text),
+        _ => true,
+    }
 }
 
 /// The settings key of the output `uid`. On Android that takes the device itself; one that
@@ -2565,6 +2596,7 @@ macro_rules! with_commands {
             set_crossfade,
             set_dsp,
             set_bit_perfect_outputs,
+            store_reads,
             eq::eq_state,
             eq::eq_save,
             eq::eq_delete,
@@ -2714,6 +2746,22 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A backup's store is taken only as its reader takes it: a playlist missing what the
+    /// store keeps of it, or an EQ preset's bands that aren't a list, would be set aside.
+    #[test]
+    fn a_store_is_checked_by_its_own_reader() {
+        let ok = |n: &str, t: &str| store_reads(n.into(), t.into());
+        assert!(ok("playlists.json", r#"[{"id":"p1","name":"Road","created":1,"updated":2,"entries":[{"uri":"/a.flac","title":"A"}]}]"#));
+        assert!(ok("playlists.json", "[]"));
+        assert!(!ok("playlists.json", r#"[{"id":"p1","name":"Road","entries":[]}]"#));
+        assert!(!ok("playlists.json", "{}"));
+        assert!(ok("eq.json", r#"{"presets":[{"id":"x","name":"Flat","bands":[]}]}"#));
+        assert!(ok("eq.json", "{}"));
+        assert!(!ok("eq.json", r#"{"presets":[{"id":"x","name":"Flat","bands":"none"}]}"#));
+        assert!(!ok("eq.json", r#"{"presets":[{"name":"No id"}]}"#));
+        assert!(ok("ui-settings.json", "anything"));
+    }
 
     /// An output the UI has sent nothing for plays as the UI shows a new one: the two headroom
     /// switches on, nothing that changes the signal (bit-perfect where the source allows).

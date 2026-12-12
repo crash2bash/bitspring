@@ -264,8 +264,8 @@
   "enh.losslessNote": "Lossless files aren't affected by these settings; they play as before.",
   "enh.footerLossy": "Lossless files go to the DAC bit-perfect, MP3 and AAC with corrections.",
   "enh.footerPure": "No processing is on: the signal goes to the DAC bit-perfect.",
-  "enh.footerPureShared": "No processing is on: the app sends the file's samples unchanged.",
-  "enh.footerLossyShared": "Lossless files leave the app unchanged, MP3 and AAC with corrections.",
+  "enh.footerPureShared": "No processing is on.",
+  "enh.footerLossyShared": "Lossless files get no processing, MP3 and AAC get corrections.",
   "enh.footerOn": "Bit-perfect is off because of: {what}. With that off, lossless files go to the DAC untouched again.",
 
   "dev.choose": "Choose an output",

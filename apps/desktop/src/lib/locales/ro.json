@@ -264,8 +264,8 @@
   "enh.losslessNote": "Fișierele fără pierderi nu sunt afectate de aceste setări; se redau ca înainte.",
   "enh.footerLossy": "Fișierele fără pierderi ajung la DAC bit-perfect, iar MP3 și AAC, cu corecții.",
   "enh.footerPure": "Nicio procesare nu e activă: semnalul ajunge la DAC bit-perfect.",
-  "enh.footerPureShared": "Nicio procesare pornită: aplicația trimite eșantioanele fișierului neschimbate.",
-  "enh.footerLossyShared": "Fișierele lossless ies din aplicație neschimbate, MP3 și AAC cu corecții.",
+  "enh.footerPureShared": "Nicio procesare pornită.",
+  "enh.footerLossyShared": "Fișierele lossless fără procesare, MP3 și AAC cu corecții.",
   "enh.footerOn": "Redarea bit-perfect este dezactivată din cauza: {what}. Fără asta, fișierele fără pierderi ajung din nou neatinse la DAC.",
 
   "dev.choose": "Alege o ieșire",

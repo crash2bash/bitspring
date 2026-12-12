@@ -145,6 +145,11 @@ fn the_simple_queries_answer_as_api_ts_says() {
     // Bit-perfect mode by settings key, for every app: with nothing playing, nothing restarts.
     assert!(ok("set_bit_perfect_outputs", json!({ "keys": ["coreaudio:Some DAC"] })).is_null());
     assert!(ok("set_bit_perfect_outputs", json!({ "keys": [] })).is_null());
+    assert!(ok("set_bit_perfect_outputs", json!({ "keys": [], "restart": false })).is_null());
+
+    // A settings backup's store, checked by the core's own reader before it is put in place.
+    assert_eq!(ok("store_reads", json!({ "name": "playlists.json", "text": "[]" })), json!(true));
+    assert_eq!(ok("store_reads", json!({ "name": "playlists.json", "text": "{}" })), json!(false));
 }
 
 #[test]

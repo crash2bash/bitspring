@@ -264,8 +264,8 @@
   "enh.losslessNote": "Nämä asetukset eivät vaikuta häviöttömiin tiedostoihin; ne soivat kuten ennenkin.",
   "enh.footerLossy": "Häviöttömät tiedostot menevät DAC:lle bit-perfectinä, MP3 ja AAC korjauksin.",
   "enh.footerPure": "Mikään käsittely ei ole päällä: signaali menee DAC:lle bit-perfectinä.",
-  "enh.footerPureShared": "Mitään käsittelyä ei ole päällä: sovellus lähettää tiedoston näytteet muuttamattomina.",
-  "enh.footerLossyShared": "Häviöttömät tiedostot lähtevät sovelluksesta muuttamattomina, MP3 ja AAC korjauksin.",
+  "enh.footerPureShared": "Mitään käsittelyä ei ole päällä.",
+  "enh.footerLossyShared": "Häviöttömät tiedostot ilman käsittelyä, MP3 ja AAC korjauksin.",
   "enh.footerOn": "Bit-perfect on pois päältä, koska käytössä on: {what}. Ilman sitä häviöttömät tiedostot menevät taas koskemattomina DAC:lle.",
 
   "dev.choose": "Valitse lähtö",

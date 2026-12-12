@@ -47,6 +47,7 @@ object SettingsBackup {
     private fun JsonObject.has(key: String, kind: (JsonElement) -> Boolean) = get(key)?.let(kind) == true
     private val isString: (JsonElement) -> Boolean = { (it as? JsonPrimitive)?.isString == true }
     private val isList: (JsonElement) -> Boolean = { it is JsonArray }
+    private val isNumber: (JsonElement) -> Boolean = { (it as? JsonPrimitive)?.let { p -> !p.isString && p.content.toLongOrNull() != null } == true }
 
     private val FILES = mapOf(
         UiSettings.FILE_NAME to Store("files/${UiSettings.FILE_NAME}") { it is JsonObject },
@@ -56,11 +57,18 @@ object SettingsBackup {
                 p is JsonArray && p.all { it is JsonObject && it.has("id", isString) && it.has("name", isString) }
             }
         },
-        // Playlists: a list of them, each with an id, a name and its entries.
+        // Playlists: a list of them, each with an id, a name, when made and changed, its entries.
+        // (The whole is checked by the core's own reader too: PlayerState.backupReads.)
         "playlists.json" to Store("playlists.json") { e ->
-            e is JsonArray && e.all { it is JsonObject && it.has("id", isString) && it.has("name", isString) && it.has("entries", isList) }
+            e is JsonArray && e.all {
+                it is JsonObject && it.has("id", isString) && it.has("name", isString) &&
+                    it.has("created", isNumber) && it.has("updated", isNumber) && it.has("entries", isList)
+            }
         },
     )
+
+    /** The files of a backup that the core reads itself (checked by its readers: PlayerState.backupReads). */
+    val CORE_STORES = setOf("eq.json", "playlists.json")
 
     /** Of the library's index, only its folder lists (the tracks are skipped as they are read). */
     @Serializable
@@ -82,6 +90,8 @@ object SettingsBackup {
      * backup that leaves something out mustn't be taken for a whole one.
      */
     fun pack(dataDir: File, version: String): String {
+        // (Before any is read: a store far too big mustn't be held whole to find that out.)
+        if (FILES.values.sumOf { File(dataDir, it.at).length() } > MAX_BYTES) throw IOException("the settings are too big for one file")
         val files = LinkedHashMap<String, JsonElement>()
         for ((name, store) in FILES) {
             val e = readJson(File(dataDir, store.at))
@@ -139,25 +149,60 @@ object SettingsBackup {
     /**
      * At start, before anything reads the settings: the backup [stage] left, put in place (a file
      * it had none of goes). The library's folder lists wait for the engine ([LIBRARY_RESTORE]).
-     * A staged file that can't be read is let go: the settings stay as they were. True when
-     * settings were restored.
+     * All of it or none: every file is written beside its place first, and only when all are
+     * there do they take their places (a full storage leaves the settings as they were, not half
+     * restored). The staged file goes either way: one that can't be read or put in place is let
+     * go, not tried again over what the user changes after. True when settings were restored;
+     * throws when they couldn't be.
      */
     fun applyStaged(dataDir: File): Boolean {
         val staged = File(dataDir, STAGED)
         if (!staged.exists()) return false
-        val backup = runCatching { read(staged.readText()) }.getOrNull()
-        if (backup != null) {
-            for ((name, value) in backup.files) {
-                val file = File(dataDir, FILES.getValue(name).at)
-                if (value == null) file.delete() else writeAtomically(file, value.toString())
-            }
+        try {
+            val backup = runCatching { read(staged.readText()) }.getOrNull() ?: return false
+            // Each file's place and what goes there (null: it goes).
+            val writes = LinkedHashMap<File, String?>()
+            for ((name, value) in backup.files) writes[File(dataDir, FILES.getValue(name).at)] = value?.toString()
             backup.folders?.let { folders ->
                 val lists = mapOf("folders" to JsonArray(folders.map(::JsonPrimitive)), "skipped" to JsonArray(backup.skipped.map(::JsonPrimitive)))
-                writeAtomically(File(dataDir, LIBRARY_RESTORE), JsonObject(lists).toString())
+                writes[File(dataDir, LIBRARY_RESTORE)] = JsonObject(lists).toString()
             }
+            // The new files written beside their places; then each file there now moved aside
+            // (kept until the end), then the new ones put in place. Anything failing on the way
+            // puts back what was there.
+            val ready = ArrayList<Pair<File, File>>()
+            val aside = ArrayList<Pair<File, File>>()
+            val placed = ArrayList<File>()
+            try {
+                for ((file, text) in writes) {
+                    if (text == null) continue
+                    file.parentFile?.mkdirs()
+                    val tmp = File(file.parentFile, file.name + ".restore-tmp")
+                    ready += tmp to file
+                    tmp.writeText(text)
+                }
+                for (file in writes.keys) {
+                    if (!file.exists()) continue
+                    val old = File(file.parentFile, file.name + ".restore-old")
+                    old.delete()
+                    if (!file.renameTo(old)) throw IOException("can't move ${file.name} aside")
+                    aside += old to file
+                }
+                for ((tmp, file) in ready) {
+                    if (!tmp.renameTo(file)) throw IOException("can't put ${file.name} in place")
+                    placed += file
+                }
+            } catch (e: Exception) {
+                ready.forEach { it.first.delete() }
+                placed.forEach { it.delete() }
+                aside.forEach { (old, file) -> old.renameTo(file) }
+                throw e
+            }
+            aside.forEach { it.first.delete() }
+            return true
+        } finally {
+            staged.delete()
         }
-        staged.delete()
-        return backup != null
     }
 
     /** A folder on one of Android's storages ("/storage/emulated/0/Music", a card's), not

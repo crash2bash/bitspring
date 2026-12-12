@@ -264,8 +264,8 @@
   "enh.losslessNote": "A veszteségmentes fájlokat ezek a beállítások nem érintik, ugyanúgy szólnak, mint eddig.",
   "enh.footerLossy": "A veszteségmentes fájlok bit-perfect módon jutnak a DAC-hoz, az MP3 és az AAC korrekciókkal.",
   "enh.footerPure": "Nincs bekapcsolt feldolgozás: a jel bit-perfect módon jut a DAC-hoz.",
-  "enh.footerPureShared": "Nincs bekapcsolt feldolgozás: az alkalmazás változatlanul küldi a fájl mintáit.",
-  "enh.footerLossyShared": "A veszteségmentes fájlok változatlanul hagyják el az alkalmazást, az MP3 és AAC javításokkal.",
+  "enh.footerPureShared": "Nincs bekapcsolt feldolgozás.",
+  "enh.footerLossyShared": "Veszteségmentes fájlok feldolgozás nélkül, az MP3 és AAC javításokkal.",
   "enh.footerOn": "A bit-perfect ki van kapcsolva ezek miatt: {what}. Enélkül a veszteségmentes fájlok ismét érintetlenül jutnak a DAC-hoz.",
 
   "dev.choose": "Válassz kimenetet",

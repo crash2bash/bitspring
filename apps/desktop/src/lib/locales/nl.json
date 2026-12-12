@@ -264,8 +264,8 @@
   "enh.losslessNote": "Deze instellingen hebben geen invloed op verliesvrije bestanden; die spelen zoals voorheen.",
   "enh.footerLossy": "Verliesvrije bestanden gaan bit-perfect naar de DAC, MP3 en AAC met correcties.",
   "enh.footerPure": "Geen bewerking actief: het signaal gaat bit-perfect naar de DAC.",
-  "enh.footerPureShared": "Geen bewerking aan: de app geeft de samples van het bestand ongewijzigd door.",
-  "enh.footerLossyShared": "Lossless bestanden verlaten de app ongewijzigd, MP3 en AAC met correcties.",
+  "enh.footerPureShared": "Geen bewerking aan.",
+  "enh.footerLossyShared": "Lossless bestanden zonder bewerking, MP3 en AAC met correcties.",
   "enh.footerOn": "Bit-perfect staat uit vanwege: {what}. Zonder dat gaan verliesvrije bestanden weer onaangetast naar de DAC.",
 
   "dev.choose": "Kies een uitvoer",
