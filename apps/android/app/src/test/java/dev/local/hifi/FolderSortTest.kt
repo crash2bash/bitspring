@@ -91,9 +91,23 @@ class FolderSortTest {
     }
 
     @Test
-    fun theNetworkHasNoFormatOrder() {
-        // (A media server's entries carry "FLAC" or "MP3", no bits or rate to order by.)
+    fun theNetworkHasNoFormatOrAddedOrder() {
+        // (A media server's entries carry "FLAC" or "MP3", no bits or rate to order by, and no file time.)
         assertFalse(FolderSort.Format in FolderSort.network)
-        assertEquals(FolderSort.entries.size - 1, FolderSort.network.size)
+        assertFalse(FolderSort.Added in FolderSort.network)
+        assertEquals(FolderSort.entries.size - 2, FolderSort.network.size)
+    }
+
+    @Test
+    fun addedPutsTheNewestFilesFirst() {
+        // 4PDA (KoltsOFF_KF): "by date added, the latest first". Same time: the folder's own order.
+        val files = listOf(
+            t("a.flac", "old").copy(mtime = 100),
+            t("b.flac", "newest").copy(mtime = 300),
+            t("c.flac", "same 1").copy(mtime = 200),
+            t("d.flac", "same 2").copy(mtime = 200),
+        )
+        assertEquals(listOf("newest", "same 1", "same 2", "old"), titles(FolderSort.Added, files))
+        assertEquals(FolderSort.Added, FolderSort.of("added"))
     }
 }
