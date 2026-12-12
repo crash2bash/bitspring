@@ -20,6 +20,10 @@ export interface Device {
   bitPerfectCapable: boolean;
   /** Highest DSD the device could take as DoP (64, 128, 256…), if any. */
   maxDop: number | null;
+  /** Native DSD the device takes (Linux: a DSD format its kernel driver offers; Android: our
+   *  own USB driver): the DSD rates in Hz, and whether it is confirmed (bit-perfect). Null: none.
+   *  (Missing from an older engine: none.) */
+  nativeDsd?: { confirmed: boolean; rates: number[] } | null;
   /** A network player (UPnP/DLNA): streamed to over the network. */
   network: boolean;
   /** A network player's maker and model. */
@@ -70,6 +74,11 @@ export interface Signal {
   dop: boolean;
   /** Why DoP was asked for but this file plays as PCM. */
   dsdNote: DsdNote | null;
+  /** The DSD goes out natively, not as DoP: its layout ("DSD_U32_BE"), the wire's frame rate
+   *  and word bits, and whether that layout is confirmed on this DAC. */
+  native?: { layout: string; frameRate: number; bits: number; confirmed: boolean } | null;
+  /** Native DSD is the DSD mode asked for on this device: `dsdNote` says why it isn't used. */
+  dsdNative?: boolean;
   /** The source's channels as the engine names them: "Stereo", "Mono", "5.1", "10 ch". */
   layout: string;
   /** A multichannel source folded down to the device's speakers (gainDb keeps it from clipping). */
@@ -108,7 +117,9 @@ export type DsdOutNote =
   | { kind: "volume" }
   | { kind: "network" }
   | { kind: "rate"; device: string; dsd: string; khz: number }
-  | { kind: "refused"; device: string; dsd: string; khz: number };
+  | { kind: "refused"; device: string; dsd: string; khz: number }
+  | { kind: "nativeRate"; device: string; dsd: string }
+  | { kind: "nativeRefused"; device: string; dsd: string };
 
 /** Why a DSD file plays as PCM although DoP was asked for (worded by dsdNoteText). */
 export type DsdNote =
@@ -117,7 +128,9 @@ export type DsdNote =
   | { kind: "dsp" }
   | { kind: "level" }
   | { kind: "rate"; device: string; khz: number; dsd: string }
-  | { kind: "channels"; channels: number };
+  | { kind: "channels"; channels: number }
+  | { kind: "nativeRate"; device: string; dsd: string }
+  | { kind: "nativeRefused"; device: string; dsd: string; remembered: boolean };
 
 /** The queue stopped at a track it couldn't play. */
 export interface AdvanceError {
@@ -874,8 +887,11 @@ export const api = {
   updateInstall: () => call<void>("update_install"),
   updateProgress: () => call<[number, number]>("update_progress"),
   expandPaths: (paths: string[]) => call<{ path: string; title: string | null; artist: string | null }[]>("expand_paths", { paths }),
-  playFile: (path: string, deviceUid: string, exclusive: boolean, startAt = 0, dop = false, index: number | null = null, paused = false) =>
-    call<NowPlaying>("play_file", { path, deviceUid, exclusive, startAt, dop, index, paused }),
+  /** The DSD mode changed for an output while what plays didn't restart: the queue's next DSD
+   *  track goes out the new way. */
+  setDsdWire: (deviceUid: string, dop: boolean, native: boolean) => call<void>("set_dsd_wire", { deviceUid, dop, native }),
+  playFile: (path: string, deviceUid: string, exclusive: boolean, startAt = 0, dop = false, index: number | null = null, paused = false, native = false) =>
+    call<NowPlaying>("play_file", { path, deviceUid, exclusive, startAt, dop, index, paused, native }),
   setQueue: (paths: string[], index: number | null, rev: number) => call<void>("set_queue", { paths, index, rev }),
   /** How the shuffle and repeat keys stand: the backend goes by them when a track ends. */
   setPlayModes: (shuffle: boolean, repeat: Repeat) => call<void>("set_play_modes", { shuffle, repeat }),
@@ -1147,15 +1163,21 @@ export function layoutName(layout: string): string {
 }
 
 /** Why DoP isn't used, in the UI language. */
-export function dsdNoteText(n: DsdNote): string {
+export function dsdNoteText(n: DsdNote, native = false): string {
+  // Native DSD asked for: the same reasons, said of native DSD, not of DoP.
+  if (native && n.kind === "exclusive") return t("dsd.nativeExclusive");
+  if (native && n.kind === "channels") return t("dsd.nativeChannels", { n: num(n.channels) });
   if (n.kind === "rate") return t("dsd.rate", { device: deviceLabel(n.device), rate: num(n.khz), dsd: n.dsd });
   if (n.kind === "channels") return t("dsd.channels", { n: num(n.channels) });
+  if (n.kind === "nativeRate") return t("dsd.nativeRate", { device: deviceLabel(n.device), dsd: n.dsd });
+  if (n.kind === "nativeRefused") return t(n.remembered ? "dsd.nativeRefusedKept" : "dsd.nativeRefused", { device: deviceLabel(n.device), dsd: n.dsd });
   return t(`dsd.${n.kind}`);
 }
 
 /** Why DSD output doesn't run, in the UI language. */
 export function dsdOutNoteText(n: DsdOutNote): string {
   if (n.kind === "rate" || n.kind === "refused") return t(`dsdOutNote.${n.kind}`, { device: deviceLabel(n.device), rate: num(n.khz), dsd: n.dsd });
+  if (n.kind === "nativeRate" || n.kind === "nativeRefused") return t(`dsdOutNote.${n.kind}`, { device: deviceLabel(n.device), dsd: n.dsd });
   return t(`dsdOutNote.${n.kind}`);
 }
 

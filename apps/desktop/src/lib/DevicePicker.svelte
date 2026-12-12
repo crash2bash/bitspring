@@ -9,6 +9,7 @@
     selected = $bindable(),
     exclusive = $bindable(),
     dopDevices = $bindable(),
+    nativeDevices = $bindable(),
     playing = null,
     dsdEncoded = false,
     onrefresh,
@@ -19,6 +20,8 @@
     exclusive: boolean;
     /** The settings keys of the devices DoP is switched on for. */
     dopDevices: string[];
+    /** The settings keys of the devices native DSD is chosen for (never also in dopDevices). */
+    nativeDevices: string[];
     /** What the picked output runs at for the loaded track ("96 kHz", "DSD256"), which the
      *  list's own rate (read when the list was) doesn't follow. Null: nothing is loaded. */
     playing?: string | null;
@@ -94,6 +97,26 @@
     if (!current) return;
     const key = current.key;
     dopDevices = on ? [...dopDevices.filter((k) => k !== key), key] : dopDevices.filter((k) => k !== key);
+    // DoP chosen where Native isn't offered (any more): a saved Native choice goes.
+    if (on) nativeDevices = nativeDevices.filter((k) => k !== key);
+  }
+
+  // Native DSD: offered here only where it is confirmed on the DAC (on Linux, a DSD format
+  // its kernel driver offers). One DSD mode per device: PCM, DoP or native.
+  let nativeOffer = $derived(current?.nativeDsd?.confirmed ? current.nativeDsd : null);
+  let dsdMode = $derived(
+    current && nativeOffer && nativeDevices.includes(current.key) ? "native" : dop && current?.maxDop ? "dop" : "pcm",
+  );
+  function setDsdMode(mode: "pcm" | "dop" | "native") {
+    if (!current) return;
+    const key = current.key;
+    nativeDevices = mode === "native" ? [...nativeDevices.filter((k) => k !== key), key] : nativeDevices.filter((k) => k !== key);
+    dopDevices = mode === "dop" ? [...dopDevices.filter((k) => k !== key), key] : dopDevices.filter((k) => k !== key);
+  }
+  /** "DSD256": the highest DSD rate (Hz) by its usual name (a 48 kHz family rate by its own multiple). */
+  function dsdUpTo(rates: number[]): string {
+    const hz = Math.max(...rates);
+    return `DSD${hz / (hz % 44_100 === 0 ? 44_100 : 48_000)}`;
   }
 
   function maxRate(d: Device) {
@@ -185,7 +208,28 @@
       </label>
       {/if}
 
-      {#if current?.maxDop}
+      {#if current && nativeOffer}
+        <div class="option mode" role="radiogroup" aria-label={t("dev.dsdMode")}>
+          <span>
+            <strong>{t("dev.dsdMode")}</strong>
+            <span class="segments">
+              {#each [["pcm", t("dev.dsdPcm")], ["dop", "DoP"], ["native", t("dev.dsdNative")]] as [mode, label] (mode)}
+                <button
+                  role="radio"
+                  aria-checked={dsdMode === mode}
+                  class:on={dsdMode === mode}
+                  disabled={mode === "dop" && !current.maxDop}
+                  onclick={() => setDsdMode(mode as "pcm" | "dop" | "native")}>{label}</button>
+              {/each}
+            </span>
+            <small>
+              {#if dsdMode === "native"}{t("dev.nativeConfirmed", { device: deviceLabel(current.name), max: dsdUpTo(nativeOffer.rates) })}
+              {:else if dsdMode === "dop"}{t("dev.dopHelp", { device: deviceLabel(current.name), max: current.maxDop ?? "" })}
+              {:else}{t("dev.nativeOfferedConfirmed", { device: deviceLabel(current.name), max: dsdUpTo(nativeOffer.rates) })}{/if}
+            </small>
+          </span>
+        </div>
+      {:else if current?.maxDop}
         <label class="option">
           <input type="checkbox" checked={dop} onchange={(e) => setDop(e.currentTarget.checked)} />
           <span>
@@ -354,6 +398,41 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+  .option.mode {
+    cursor: default;
+  }
+  .option.mode > span {
+    flex: 1;
+  }
+  .option .segments {
+    flex-direction: row;
+    gap: 0;
+    margin: 6px 0 4px;
+    border: 1px solid var(--slate-600);
+    border-radius: var(--r-md);
+    overflow: hidden;
+  }
+  .segments button {
+    flex: 1;
+    padding: 6px 8px;
+    border: 0;
+    background: transparent;
+    color: var(--mist);
+    font: inherit;
+    font-size: var(--t-xs);
+    cursor: pointer;
+  }
+  .segments button + button {
+    border-inline-start: 1px solid var(--slate-600);
+  }
+  .segments button.on {
+    background: var(--slate-600);
+    color: var(--porcelain);
+  }
+  .segments button:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   small {
     color: var(--mist);

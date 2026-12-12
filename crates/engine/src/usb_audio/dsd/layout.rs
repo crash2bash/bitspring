@@ -134,6 +134,25 @@ impl DsdLayout {
         (frame * channels + c) * b + i
     }
 
+    /// ALSA's native DSD sample formats, by the names alsa-lib gives them, as layouts.
+    ///
+    /// alsa-lib documents each as DSD bits packed into a 1-, 2- or 4-byte unsigned word, the
+    /// oldest bit in the word's MSB, the word stored in the format's endianness. So the oldest
+    /// byte is the word's high byte: first in memory for `_BE`, last for `_LE`. Bits always go
+    /// oldest-in-MSB through the API: a DAC that wants them reversed is the kernel's business.
+    pub const ALSA: [(&'static str, Self); 5] = [
+        ("DSD_U32_BE", Self::U32_BE),
+        ("DSD_U32_LE", Self::U32_LE),
+        ("DSD_U16_BE", Self::U16_BE),
+        ("DSD_U16_LE", Self::U16_LE),
+        ("DSD_U8", Self::U8),
+    ];
+
+    /// The layout of ALSA format `name` ("DSD_U32_BE"…), if it is a native DSD format.
+    pub fn from_alsa(name: &str) -> Option<Self> {
+        Self::ALSA.iter().find(|(n, _)| *n == name).map(|&(_, l)| l)
+    }
+
     /// The name the report uses ("DSD_U32_BE", "DSD_U8 bit-reversed").
     pub fn name(self) -> String {
         let order = match (self.word, self.bytes) {
@@ -365,6 +384,68 @@ mod tests {
         assert_eq!(p.begin(&mut data), 2);
         p.put(&mut data, 1, 5, 0xABCD);
         assert_eq!(&data[20..24], [0x69, 0x69, 0xAB, 0xCD]);
+    }
+
+    /// ALSA's DSD formats, packed through our layouts, against ALSA's own definition of each
+    /// written out independently: a word holds the DSD bytes as an unsigned integer, the oldest
+    /// in its MSB (bit for bit too: the oldest bit is the MSB of the oldest byte), stored in
+    /// the format's endianness, channels interleaved word by word.
+    #[test]
+    fn alsa_formats_pack_as_alsa_defines_them() {
+        // Per channel, a DSD bit stream whose bytes are all different, its first bit (the
+        // oldest) set and the rest of the first byte clear: 0x80, then 0x01, 0x02…
+        let stream = |c: u8, len: usize| -> Vec<u8> { (0..len).map(|i| if i == 0 { 0x80 } else { 0x40 * c + i as u8 }).collect() };
+        for (name, layout) in DsdLayout::ALSA {
+            let width = layout.subslot_bytes();
+            assert_eq!(width, if name == "DSD_U8" { 1 } else if name.starts_with("DSD_U16") { 2 } else { 4 }, "{name}");
+            assert_eq!(DsdLayout::from_alsa(name), Some(layout));
+            for frames in [1, 2, 5] {
+                let bytes = frames * width; // per channel
+                let (l, r) = (stream(1, bytes), stream(2, bytes));
+                // Ours: payloads (16 bits, oldest in the MSB) through the packer. With 1-byte
+                // words an odd count leaves a byte carried: compare what went out.
+                let mut p = NativePacker::new(layout, 2);
+                let mut data = vec![0u8; frames * 2 * width];
+                let n = p.begin(&mut data);
+                let payload = |s: &[u8], i: usize| u16::from_be_bytes([s[2 * i], s.get(2 * i + 1).copied().unwrap_or(0)]);
+                for i in 0..n {
+                    p.put(&mut data, i, 0, payload(&l, i));
+                    p.put(&mut data, i, 1, payload(&r, i));
+                }
+                // ALSA's: each word as an integer, then stored.
+                let mut want = Vec::new();
+                for f in 0..frames {
+                    for s in [&l, &r] {
+                        let word = s[f * width..(f + 1) * width].iter().fold(0u32, |w, &b| (w << 8) | u32::from(b));
+                        let stored = match name {
+                            "DSD_U8" => vec![word as u8],
+                            "DSD_U16_BE" => (word as u16).to_be_bytes().to_vec(),
+                            "DSD_U16_LE" => (word as u16).to_le_bytes().to_vec(),
+                            "DSD_U32_BE" => word.to_be_bytes().to_vec(),
+                            "DSD_U32_LE" => word.to_le_bytes().to_vec(),
+                            _ => unreachable!(),
+                        };
+                        want.extend(stored);
+                    }
+                }
+                assert_eq!(data, want, "{name}, {frames} frames");
+            }
+        }
+        // The oldest bit in the MSB, the oldest byte where the endianness says: by hand.
+        let one = |layout: DsdLayout| {
+            let mut p = NativePacker::new(layout, 1);
+            let mut data = vec![0u8; layout.subslot_bytes().max(2)];
+            p.begin(&mut data);
+            p.put(&mut data, 0, 0, 0x8001);
+            data
+        };
+        assert_eq!(one(DsdLayout::U32_BE)[..2], [0x80, 0x01]);
+        assert_eq!(one(DsdLayout::U32_LE)[2..], [0x01, 0x80]);
+        assert_eq!(one(DsdLayout::U16_BE), [0x80, 0x01]);
+        assert_eq!(one(DsdLayout::U16_LE), [0x01, 0x80]);
+        assert_eq!(one(DsdLayout::U8), [0x80, 0x01]);
+        assert_eq!(DsdLayout::from_alsa("S32_LE"), None);
+        assert!(DsdLayout::ALSA.iter().all(|(_, l)| l.bits == BitOrder::OldestMsb && l.idle() == IDLE));
     }
 
     /// A reset drops the carry: the next transfer starts idle.

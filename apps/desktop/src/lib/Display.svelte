@@ -73,8 +73,11 @@
       steps.push(t(`step.level.${trackLevel.basis}${trackLevel.basis === "unknown" ? "" : limited}`, { db }));
     }
     // The last thing done: everything above works on PCM, which is then encoded to DSD.
-    if (signal.dsdOut)
-      steps.push(t(signal.dsdOutOrder === 5 ? "step.pcmToDsd5" : "step.pcmToDsd7", { dsd: `DSD${signal.dsdOut}`, rate: khz(signal.deviceRate) }));
+    if (signal.dsdOut) {
+      const dsd = `DSD${signal.dsdOut}`;
+      if (signal.native) steps.push(t(signal.dsdOutOrder === 5 ? "step.pcmToNative5" : "step.pcmToNative7", { dsd, rate: khz(signal.native.frameRate) }));
+      else steps.push(t(signal.dsdOutOrder === 5 ? "step.pcmToDsd5" : "step.pcmToDsd7", { dsd, rate: khz(signal.deviceRate) }));
+    }
     // The player's own volume, for a DAC with none: the last thing done to the samples.
     if (status.volumeDb !== null) steps.push(t("step.volume", { db: status.volumeDb <= -120 ? "−∞" : num(status.volumeDb) }));
     return steps;
@@ -100,8 +103,10 @@
 
   let clipping = $derived(status.peakDb !== null && status.peakDb > -0.1);
 
-  /** What reaches the DAC as DSD in DoP: a DSD file as it is, or PCM encoded to DSD. */
+  /** What reaches the DAC as DSD, in DoP or natively: a DSD file as it is, or PCM encoded to DSD. */
   let dsdShown = $derived(signal?.dop && signal.dsdRate ? dsdName(signal.dsdRate) : signal?.dsdOut ? `DSD${signal.dsdOut}` : null);
+  /** How that DSD goes: "DoP", or "native". */
+  let dsdWire = $derived(signal?.native ? t("unit.native") : "DoP");
 
   let lamp = $derived.by(() => {
     if (error) return { tone: "alarm", text: t("lamp.error") };
@@ -125,11 +130,17 @@
     return steady();
   });
 
+  /** A native wire as the verdict names it: "DSD_U32_BE, 88.2 kHz". */
+  function nativeWire(n: NonNullable<NowPlaying["signal"]["native"]>): string {
+    return `${n.layout}, ${khz(n.frameRate)} ${t("unit.khz")}`;
+  }
+
   /** What the path does to the signal outside a crossfade. */
   function steady(): string {
     if (!signal || !links) return t("verdict.empty");
     // Only a DSD file can go bit-perfect as DoP; PCM encoded to DSD is processing.
-    if (exact && signal.dop) return t("verdict.dop");
+    if (exact && signal.dop) return signal.native ? t("verdict.native", { wire: nativeWire(signal.native) }) : t("verdict.dop");
+    if (signal.native && !signal.native.confirmed && signal.dop && signal.dsdRate !== null) return t("verdict.nativeUnconfirmed", { wire: nativeWire(signal.native) });
     // DSD output was chosen and PCM plays: said after whatever else is said, bit-perfect or not.
     const noDsdOut = signal.dsdOutNote && t("verdict.noDsdOut", { reason: dsdOutNoteText(signal.dsdOutNote) });
     // iOS may scale the samples by the system volume (unless the DAC takes the volume itself).
@@ -144,7 +155,7 @@
     return sentences([
       t(processing.length ? "verdict.processed" : "verdict.changed", { reasons }),
       clipping && t("verdict.clip"),
-      signal.dsdNote && t("verdict.noDop", { reason: dsdNoteText(signal.dsdNote) }),
+      signal.dsdNote && t(signal.dsdNative ? "verdict.noNative" : "verdict.noDop", { reason: dsdNoteText(signal.dsdNote, signal.dsdNative) }),
       noDsdOut,
     ]);
   }
@@ -265,9 +276,9 @@
   let rates = $derived.by(() => {
     if (!signal || testing) return null;
     const from = signal.dsdRate !== null ? dsdName(signal.dsdRate) : signal.sourceBits === null ? khz(signal.sourceRate) : `${khz(signal.sourceRate)}/${signal.sourceBits}`;
-    const to = dsdShown ? `${dsdShown} DoP` : `${khz(signal.deviceRate)}/${signal.dacBits}`;
+    const to = dsdShown ? `${dsdShown} ${dsdWire}` : `${khz(signal.deviceRate)}/${signal.dacBits}`;
     // (a DSD file as DoP: "DSF DSD64 DoP", not "DSD64 → DSD64 DoP")
-    const same = to === from || to === `${from} DoP`;
+    const same = to === from || to === `${from} ${dsdWire}`;
     return [format, same ? to : `${from} → ${to}`].filter(Boolean).join(" ");
   });
 </script>
@@ -299,7 +310,7 @@
            Windows' shared mixer, where only the stream handed to the system is known. -->
       {#if signal && !isIOS && !((isAndroid || isWindows) && !signal.exclusive) && !["Bluetooth", "AirPlay", "Virtual", "Aggregate"].includes(signal.transport)}<p class="at-dac">{t("signal.atDac")}</p>{/if}
       {#if dsdShown}
-        <span class="value num">{dsdShown}</span><span class="unit">DoP</span>
+        <span class="value num">{dsdShown}</span><span class="unit">{dsdWire}</span>
       {:else}
         <span class="value num">{signal ? khz(signal.deviceRate) : "– –"}</span><span class="unit">{t("unit.khz")}</span>
         <span class="value num bits">{signal?.dacBits ?? "– –"}</span><span class="unit">{t("unit.bit")}</span>

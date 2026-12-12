@@ -73,6 +73,12 @@
    *  DSD goes to them as DoP, not PCM. */
   let dopDevices = $state<string[]>(load("dopDevices", []));
   let dop = $derived(dopDevices.includes(selectedKey));
+  /** Devices the user chose native DSD for (by settings key): DSD goes to them as it is, in the
+   *  DSD format their driver offers. Never also in `dopDevices`. */
+  let nativeDevices = $state<string[]>(load("nativeDevices", []));
+  /** Native only where the output offers it now (confirmed): a saved choice for an output that
+   *  no longer does plays as DoP or PCM, as the picker shows it. */
+  let native = $derived(nativeDevices.includes(selectedKey) && !!devices.find((d) => d.uid === selected)?.nativeDsd?.confirmed);
 
   let queue = $state<string[]>([]);
   let index = $state(-1);
@@ -420,7 +426,7 @@
     testing = false;
     try {
       await api.setQueue($state.snapshot(queue), i, knownRev);
-      now = await api.playFile(queue[i], selected, exclusive, startAt, dop, i, paused);
+      now = await api.playFile(queue[i], selected, exclusive, startAt, dop, i, paused, native);
       knownRev = now.rev;
       index = i;
       error = null;
@@ -846,19 +852,23 @@
     if (status.active && !testing && index >= 0) playIndex(index, status.position, status.paused);
   }
 
-  // DoP switched for the current device: only a DSD track needs to restart, or any track while
+  // The DSD mode (DoP, native) switched for the current device: only a DSD track needs to restart, or any track while
   // DSD output is chosen (it goes as DoP too). Not on a switch of output, which restarts the
   // track itself once that output's settings are in.
-  let lastDop = untrack(() => dop);
+  let lastDop = untrack(() => `${dop}/${native}`);
   let lastDopDevice = untrack(() => selected);
   $effect(() => {
     save("dopDevices", dopDevices);
+    save("nativeDevices", nativeDevices);
     const sameDevice = selected === lastDopDevice;
     lastDopDevice = selected;
-    if (dop !== lastDop) {
-      lastDop = dop;
+    const mode = `${dop}/${native}`;
+    if (mode !== lastDop) {
+      lastDop = mode;
       if (sameDevice && untrack(() => status.active && !testing && index >= 0 && (now?.signal.dsdRate !== null || dsp.dsdOut !== null)))
         playIndex(index, untrack(() => status.position), untrack(() => status.paused));
+      // Nothing restarts (a PCM track): the queue's next DSD track still goes the new way.
+      else if (sameDevice && selected) void api.setDsdWire(selected, dop, native).catch(() => {});
     }
   });
 
@@ -1095,7 +1105,7 @@
     </nav>
     <div class="controls">
       <Enhancers settings={dsp} {eqName} {ir} track={now && !testing ? { path: now.path, title: now.title } : null} signal={now && !testing ? now.signal : null} load={status.load} stepped={filterStepped} {dsdStepped} device={dspDeviceName} others={dspOthers} onchange={(s) => applyDsp(s)} oncopy={copyDspFrom} onopeneq={() => (screen = "eq")} />
-      <DevicePicker {devices} bind:selected bind:exclusive bind:dopDevices playing={liveRate} dsdEncoded={!!now?.signal.dsdOut} onrefresh={() => refreshDevices(true)} onchanneltest={channelTest} />
+      <DevicePicker {devices} bind:selected bind:exclusive bind:dopDevices bind:nativeDevices playing={liveRate} dsdEncoded={!!now?.signal.dsdOut} onrefresh={() => refreshDevices(true)} onchanneltest={channelTest} />
       <RemoteButton />
       <button class="trigger gear" class:open={screen === "settings"} onclick={toggleSettings} aria-pressed={screen === "settings"} aria-label={t("settings.label")} title={t("settings.label")}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
@@ -1341,7 +1351,7 @@
       <!-- (Nothing reaches the DAC while the output has an error: no signal label then.) -->
       {#if !status.error}
       <span class="mini-sig" class:ok={exact}>
-        <i aria-hidden="true"></i>{t(exact ? "signal.bitPerfect" : "signal.processing")}{t("list.sep")}{#if now.signal.dop && now.signal.dsdRate}{dsdName(now.signal.dsdRate)} DoP{:else if now.signal.dsdOut}DSD{now.signal.dsdOut} DoP{:else}{khz(now.signal.deviceRate)} {t("unit.khz")}{/if}
+        <i aria-hidden="true"></i>{t(exact ? "signal.bitPerfect" : "signal.processing")}{t("list.sep")}{#if now.signal.dop && now.signal.dsdRate}{dsdName(now.signal.dsdRate)} {now.signal.native ? t("unit.native") : "DoP"}{:else if now.signal.dsdOut}DSD{now.signal.dsdOut} {now.signal.native ? t("unit.native") : "DoP"}{:else}{khz(now.signal.deviceRate)} {t("unit.khz")}{/if}
       </span>
       {/if}
       <div class="mini-keys" dir="ltr">
