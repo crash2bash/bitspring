@@ -149,22 +149,39 @@ fn storage_skips(fixed: &[String]) -> Vec<PathBuf> {
 }
 
 /// Android: the added folders of `folders` that the phone's own (`fixed`) don't already scan: not
-/// one of them, and not inside a storage they scan whole unless in one of its [`SYSTEM_FOLDERS`]
-/// or in a folder the user `skipped` (a storage skipped, its Music added: the scan reaches Music
-/// only as a folder of its own).
+/// one of them, and not inside a storage they scan whole unless the walk from its root doesn't
+/// get there: through one of its [`SYSTEM_FOLDERS`], a folder the user `skipped` (a storage
+/// skipped, its Music added: Music is reached only as a folder of its own) or a hidden one.
+/// A phone's own folder the phone no longer lists (a card taken out) goes with it: the user never
+/// added it.
 fn uncovered(folders: &[String], fixed: &[String], skipped: &[String]) -> Vec<String> {
     let skips = storage_skips(fixed);
     folders
         .iter()
         .filter(|f| {
             let p = Path::new(f.as_str());
-            let reached = fixed.iter().any(|r| !r.contains("/Android/") && p.starts_with(r))
-                && !skips.iter().any(|s| p.starts_with(s))
+            let reached = fixed.iter().any(|r| {
+                !r.contains("/Android/")
+                    && p.strip_prefix(r).is_ok_and(|rest| !rest.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')))
+            }) && !skips.iter().any(|s| p.starts_with(s))
                 && !skipped.iter().any(|s| p.starts_with(s));
-            !fixed.contains(f) && !reached
+            !fixed.contains(f) && !reached && !phone_own(f)
         })
         .cloned()
         .collect()
+}
+
+/// Android: a folder [`phone_music_dirs`] gives rather than the user: a storage's root
+/// ("/storage/emulated/0", "/storage/1234-ABCD") or an app's own Music folder under it.
+fn phone_own(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/storage/") else { return false };
+    let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
+    let root = match parts.as_slice() {
+        ["emulated", user, ..] if user.chars().all(|c| c.is_ascii_digit()) => 2,
+        ["emulated", ..] => return false,
+        _ => 1,
+    };
+    parts.len() == root || (path.contains("/Android/data/") && path.ends_with("/files/Music"))
 }
 
 /// Android: the phone's own folders `dirs` (as [`phone_music_dirs`] lists them now) in place of
@@ -278,24 +295,25 @@ impl Library {
             g.all_files = crate::android_media::sees_all_files();
         }
         // The restored lists are the saved ones from now on (the index of tracks stays).
-        if let (Some(_), Some(p)) = (&restored, &restore) {
-            lib.save(app);
+        // (Not written: the next start takes them again.)
+        if let (Some(_), Some(p)) = (&restored, &restore)
+            && lib.save(app)
+        {
             let _ = std::fs::remove_file(p);
         }
         lib.rescan(app.clone());
         lib
     }
 
-    /// Write the index now: the folder lists must outlive a quit in the middle of a scan.
-    fn save(&self, app: &AppHandle) {
+    /// Write the index now: the folder lists must outlive a quit in the middle of a scan. Whether
+    /// it was written.
+    fn save(&self, app: &AppHandle) -> bool {
         let saved = {
             let g = self.0.lock().unwrap();
             Persisted { folders: g.folders.clone(), tracks: (*g.tracks).clone(), bookmarks: g.bookmarks.clone(), skipped: g.skipped.clone() }
         };
-        if let Some(p) = index_path(app) {
-            // Best effort: a failed write only means the next launch starts from an older index.
-            let _ = hifi_engine::store::save_json(&p, &saved);
-        }
+        // Best effort: a failed write only means the next launch starts from an older index.
+        index_path(app).is_some_and(|p| hifi_engine::store::save_json(&p, &saved).is_ok())
     }
 
     /// The folder lists changed: keep them, then make the library match.
@@ -593,6 +611,12 @@ mod tests {
             uncovered(&folders, &fixed, &[]),
             ["/storage/emulated/0/Recordings/Live", "/storage/emulated/0/Android/media/org.telegram.messenger", "/storage/9999-0000/Music"]
         );
+        // A card taken out: its root goes (the phone gave it), what the user added on it stays.
+        let gone = vec!["/storage/9999-0000".to_string(), "/storage/9999-0000/Android/data/x/files/Music".to_string()];
+        assert!(uncovered(&gone, &fixed, &[]).is_empty());
+        // A hidden folder added by hand: the walk from the root doesn't go into it.
+        let hidden = vec!["/storage/emulated/0/.collection/Albums".to_string()];
+        assert_eq!(uncovered(&hidden, &fixed, &[]), hidden);
         // "/storage/emulated/0Music" is not inside "/storage/emulated/0".
         assert_eq!(uncovered(&["/storage/emulated/0Music".to_string()], &fixed, &[]), ["/storage/emulated/0Music"]);
         // The storage skipped and its Music added: Music is scanned as a folder of its own.

@@ -96,6 +96,12 @@ class SettingsBackupTest {
         assertNull(SettingsBackup.read("""{"format":"bitspring-settings","version":1,"files":{"playlists.json":{"lists":[]}}}"""))
         assertNull(SettingsBackup.read("""{"format":"bitspring-settings","version":1,"files":{"ui-settings.json":[]}}"""))
         assertNull(SettingsBackup.read("""{"format":"bitspring-settings","version":1,"library":{"folders":[1]}}"""))
+        // A playlist or a preset its reader can't take.
+        assertNull(SettingsBackup.read("""{"format":"bitspring-settings","version":1,"files":{"playlists.json":[{}]}}"""))
+        assertNull(SettingsBackup.read("""{"format":"bitspring-settings","version":1,"files":{"eq.json":{"presets":[{"id":"a"}]}}}"""))
+        // Only folders on the phone's storages are taken.
+        val lists = SettingsBackup.read("""{"format":"bitspring-settings","version":1,"library":{"folders":["/","Music","/storage/emulated/0/Music","/storage/emulated/0/../.."]}}""")!!
+        assertEquals(listOf("/storage/emulated/0/Music"), lists.folders)
         // Files it doesn't know are left out (a newer app's, or put in by hand).
         val b = SettingsBackup.read("""{"format":"bitspring-settings","version":1,"files":{"network.json":{"smb":[]},"eq.json":{"presets":[]}}}""")
         assertNotNull(b)

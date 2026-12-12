@@ -86,8 +86,8 @@ fun ColumnScope.BackupRows() {
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             try {
-                val text = withContext(Dispatchers.IO) { readText(ctx, uri) }
-                val backup = SettingsBackup.read(text)
+                // (Read and checked off the main thread: a backup can be large.)
+                val (text, backup) = withContext(Dispatchers.IO) { readText(ctx, uri).let { it to SettingsBackup.read(it) } }
                 if (backup == null || backup.isEmpty) {
                     say("settings.backupNotOne")
                 } else {

@@ -1,10 +1,13 @@
 package dev.local.hifi.core
 
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.io.IOException
@@ -37,16 +40,31 @@ object SettingsBackup {
      *  in place of its own (library.rs `Restore`), the index of tracks left as it is. */
     const val LIBRARY_RESTORE = "library-restore.json"
 
-    /** A file a backup holds whole: where it is kept, and whether it is a list (else an object). */
-    private class Store(val at: String, val list: Boolean) {
-        fun fits(e: JsonElement) = if (list) e is JsonArray else e is JsonObject
-    }
+    /** A file a backup holds whole: where it is kept, and what its reader needs of it ([fits]:
+     *  a part that doesn't fit would be set aside by the engine, after the good file it replaced). */
+    private class Store(val at: String, val fits: (JsonElement) -> Boolean)
+
+    private fun JsonObject.has(key: String, kind: (JsonElement) -> Boolean) = get(key)?.let(kind) == true
+    private val isString: (JsonElement) -> Boolean = { (it as? JsonPrimitive)?.isString == true }
+    private val isList: (JsonElement) -> Boolean = { it is JsonArray }
 
     private val FILES = mapOf(
-        UiSettings.FILE_NAME to Store("files/${UiSettings.FILE_NAME}", list = false),
-        "eq.json" to Store("eq.json", list = false),
-        "playlists.json" to Store("playlists.json", list = true),
+        UiSettings.FILE_NAME to Store("files/${UiSettings.FILE_NAME}") { it is JsonObject },
+        // EqFile: its presets, each with an id and a name.
+        "eq.json" to Store("eq.json") { e ->
+            e is JsonObject && (e["presets"] ?: JsonArray(emptyList())).let { p ->
+                p is JsonArray && p.all { it is JsonObject && it.has("id", isString) && it.has("name", isString) }
+            }
+        },
+        // Playlists: a list of them, each with an id, a name and its entries.
+        "playlists.json" to Store("playlists.json") { e ->
+            e is JsonArray && e.all { it is JsonObject && it.has("id", isString) && it.has("name", isString) && it.has("entries", isList) }
+        },
     )
+
+    /** Of the library's index, only its folder lists (the tracks are skipped as they are read). */
+    @Serializable
+    private class Lists(val folders: List<String> = emptyList(), val skipped: List<String> = emptyList())
     private const val LIBRARY = "library.json"
 
     /**
@@ -70,7 +88,7 @@ object SettingsBackup {
             if (e != null && !store.fits(e)) throw IOException("$name is not what it should be")
             files[name] = e ?: JsonNull
         }
-        val library = readJson(File(dataDir, LIBRARY))?.let { it as? JsonObject ?: throw IOException("$LIBRARY is not what it should be") }
+        val library = readLists(File(dataDir, LIBRARY))
         val out = linkedMapOf<String, JsonElement>(
             "format" to JsonPrimitive(FORMAT),
             "version" to JsonPrimitive(VERSION),
@@ -78,8 +96,8 @@ object SettingsBackup {
             "files" to JsonObject(files),
             "library" to JsonObject(
                 mapOf(
-                    "folders" to (library?.get("folders") as? JsonArray ?: JsonArray(emptyList())),
-                    "skipped" to (library?.get("skipped") as? JsonArray ?: JsonArray(emptyList())),
+                    "folders" to JsonArray(library?.folders.orEmpty().map(::JsonPrimitive)),
+                    "skipped" to JsonArray(library?.skipped.orEmpty().map(::JsonPrimitive)),
                 ),
             ),
         )
@@ -109,7 +127,8 @@ object SettingsBackup {
         return Backup(
             app = (o["app"] as? JsonPrimitive)?.content.orEmpty(),
             files = files,
-            folders = library?.let { strings(it["folders"]) ?: return null },
+            // (Only folders on the phone's storages: a hand-edited "/" would be walked at every start.)
+            folders = library?.let { strings(it["folders"])?.filter(::onStorage) ?: return null },
             skipped = library?.let { strings(it["skipped"] ?: JsonArray(emptyList())) ?: return null }.orEmpty(),
         )
     }
@@ -139,6 +158,19 @@ object SettingsBackup {
         }
         staged.delete()
         return backup != null
+    }
+
+    /** A folder on one of Android's storages ("/storage/emulated/0/Music", a card's), not
+     *  their parent nor anything elsewhere. */
+    fun onStorage(path: String): Boolean = volumeOf(path) != null && ".." !in folderParts(path)
+
+    /** The index's folder lists; null when there is no index. Read as a stream: the tracks of a
+     *  large library are never held. Throws when it is there and can't be read. */
+    @OptIn(ExperimentalSerializationApi::class)
+    private fun readLists(file: File): Lists? {
+        if (!file.exists()) return null
+        return runCatching { file.inputStream().buffered().use { PlayerApi.json.decodeFromStream<Lists>(it) } }
+            .getOrElse { throw IOException("${file.name} can't be read: ${it.message}") }
     }
 
     /** A file's JSON; null when there is no such file. Throws when it is there and can't be read. */
