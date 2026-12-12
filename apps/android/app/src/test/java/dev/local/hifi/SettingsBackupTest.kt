@@ -9,11 +9,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 /** 4PDA (vinitsa): every setting in one file, and back on another phone or after a reinstall. */
 class SettingsBackupTest {
@@ -48,7 +50,8 @@ class SettingsBackupTest {
         val text = SettingsBackup.pack(phone(), "0.30.2")
         // A new phone: its own library index, no EQ yet.
         val fresh = tmp.newFolder()
-        File(fresh, "library.json").writeText("""{"folders":["/storage/emulated/0"],"tracks":[{"path":"/y.flac"}],"bookmarks":{}}""")
+        val index = """{"folders":["/storage/emulated/0"],"tracks":[{"path":"/y.flac"}],"bookmarks":{}}"""
+        File(fresh, "library.json").writeText(index)
         SettingsBackup.stage(fresh, text)
         assertFalse(File(fresh, "eq.json").exists())
 
@@ -58,19 +61,30 @@ class SettingsBackupTest {
         assertTrue("\"glass\"" in File(fresh, "files/ui-settings.json").readText())
         // (The playlists are a list, not an object.)
         assertTrue("\"Road\"" in File(fresh, "playlists.json").readText())
-        val lib = PlayerApi.json.parseToJsonElement(File(fresh, "library.json").readText()).jsonObject
-        assertEquals(2, lib["folders"]!!.jsonArray.size)
-        assertEquals("/storage/emulated/0/Podcasts", lib["skipped"]!!.jsonArray[0].jsonPrimitive.content)
-        // The phone's own index stays: the scan brings it up to date.
-        assertEquals("/y.flac", lib["tracks"]!!.jsonArray[0].jsonObject["path"]!!.jsonPrimitive.content)
+        // The folder lists wait for the engine; the phone's own index isn't touched.
+        assertEquals(index, File(fresh, "library.json").readText())
+        val lists = PlayerApi.json.parseToJsonElement(File(fresh, SettingsBackup.LIBRARY_RESTORE).readText()).jsonObject
+        assertEquals(2, lists["folders"]!!.jsonArray.size)
+        assertEquals("/storage/emulated/0/Podcasts", lists["skipped"]!!.jsonArray[0].jsonPrimitive.content)
         // Once only.
         assertFalse(SettingsBackup.applyStaged(fresh))
     }
 
     @Test
-    fun aLibraryWithNoIndexGetsAnEmptyOne() {
-        val lib = SettingsBackup.library(null, listOf("/m"), emptyList())
-        assertEquals(0, lib["tracks"]!!.jsonArray.size)
+    fun whatTheBackedUpPhoneHadNoneOfGoes() {
+        // Saved on a phone that never made a playlist, restored on one with playlists.
+        val src = phone().also { File(it, "playlists.json").delete() }
+        val text = SettingsBackup.pack(src, "0.30.2")
+        val dest = phone()
+        SettingsBackup.stage(dest, text)
+        SettingsBackup.applyStaged(dest)
+        assertFalse(File(dest, "playlists.json").exists())
+    }
+
+    @Test
+    fun aStoreThatCantBeReadFailsTheBackup() {
+        val d = phone().also { File(it, "eq.json").writeText("{broken") }
+        assertThrows(IOException::class.java) { SettingsBackup.pack(d, "0.30.2") }
     }
 
     @Test
@@ -78,10 +92,15 @@ class SettingsBackupTest {
         assertNull(SettingsBackup.read("""{"format":"hifi-eq","presets":[]}"""))
         assertNull(SettingsBackup.read("not json"))
         assertNull(SettingsBackup.read("""{"format":"bitspring-settings","version":99,"files":{}}"""))
+        // A part of the wrong shape: nothing of it is taken.
+        assertNull(SettingsBackup.read("""{"format":"bitspring-settings","version":1,"files":{"playlists.json":{"lists":[]}}}"""))
+        assertNull(SettingsBackup.read("""{"format":"bitspring-settings","version":1,"files":{"ui-settings.json":[]}}"""))
+        assertNull(SettingsBackup.read("""{"format":"bitspring-settings","version":1,"library":{"folders":[1]}}"""))
         // Files it doesn't know are left out (a newer app's, or put in by hand).
         val b = SettingsBackup.read("""{"format":"bitspring-settings","version":1,"files":{"network.json":{"smb":[]},"eq.json":{"presets":[]}}}""")
         assertNotNull(b)
         assertEquals(setOf("eq.json"), b!!.files.keys)
+        assertNull(b.folders)
         assertTrue(SettingsBackup.read("""{"format":"bitspring-settings","version":1}""")!!.isEmpty)
     }
 
@@ -93,5 +112,6 @@ class SettingsBackupTest {
         assertFalse(SettingsBackup.applyStaged(d))
         assertEquals(before, File(d, "eq.json").readText())
         assertFalse(File(d, SettingsBackup.STAGED).exists())
+        assertFalse(File(d, SettingsBackup.LIBRARY_RESTORE).exists())
     }
 }

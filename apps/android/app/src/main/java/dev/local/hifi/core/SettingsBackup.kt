@@ -2,10 +2,12 @@ package dev.local.hifi.core
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import java.io.File
+import java.io.IOException
 
 /**
  * All of the user's settings as one file they keep where they like (4PDA: an update or a move to
@@ -25,28 +27,50 @@ object SettingsBackup {
     const val FORMAT = "bitspring-settings"
     const val VERSION = 1
 
+    /** Bigger than a backup is let be: the same bound on saving it and on reading it back. */
+    const val MAX_BYTES = 16L shl 20
+
     /** Waits beside the settings for the next start ([applyStaged]). */
     const val STAGED = "settings-restore.json"
 
-    /** The files a backup holds whole, by their name in the backup, and where each is kept. */
+    /** Beside the library's index: the backup's folder lists, for the engine's next load to take
+     *  in place of its own (library.rs `Restore`), the index of tracks left as it is. */
+    const val LIBRARY_RESTORE = "library-restore.json"
+
+    /** A file a backup holds whole: where it is kept, and whether it is a list (else an object). */
+    private class Store(val at: String, val list: Boolean) {
+        fun fits(e: JsonElement) = if (list) e is JsonArray else e is JsonObject
+    }
+
     private val FILES = mapOf(
-        UiSettings.FILE_NAME to "files/${UiSettings.FILE_NAME}",
-        "eq.json" to "eq.json",
-        "playlists.json" to "playlists.json",
+        UiSettings.FILE_NAME to Store("files/${UiSettings.FILE_NAME}", list = false),
+        "eq.json" to Store("eq.json", list = false),
+        "playlists.json" to Store("playlists.json", list = true),
     )
     private const val LIBRARY = "library.json"
 
-    /** What a backup file holds, read: [files] by name, the library's [folders] and [skipped]. */
-    class Backup(val app: String, val files: Map<String, JsonElement>, val folders: List<String>, val skipped: List<String>) {
+    /**
+     * What a backup file holds, read: [files] by name (null: there was none, so none after a
+     * restore either), and the library's [folders] and [skipped] (null: the backup has none).
+     */
+    class Backup(val app: String, val files: Map<String, JsonElement?>, val folders: List<String>?, val skipped: List<String>) {
         /** Nothing in it (a file of this format with no settings). */
-        val isEmpty: Boolean get() = files.isEmpty() && folders.isEmpty() && skipped.isEmpty()
+        val isEmpty: Boolean get() = files.values.all { it == null } && folders == null
     }
 
-    /** The backup of what is in [dataDir] (the app's data folder) now, by [version] of the app. */
+    /**
+     * The backup of what is in [dataDir] (the app's data folder) now, by [version] of the app.
+     * Throws when a file that is there can't be read, or the whole is too big to read back: a
+     * backup that leaves something out mustn't be taken for a whole one.
+     */
     fun pack(dataDir: File, version: String): String {
         val files = LinkedHashMap<String, JsonElement>()
-        for ((name, at) in FILES) readJson(File(dataDir, at))?.let { files[name] = it }
-        val library = readJson(File(dataDir, LIBRARY)) as? JsonObject
+        for ((name, store) in FILES) {
+            val e = readJson(File(dataDir, store.at))
+            if (e != null && !store.fits(e)) throw IOException("$name is not what it should be")
+            files[name] = e ?: JsonNull
+        }
+        val library = readJson(File(dataDir, LIBRARY))?.let { it as? JsonObject ?: throw IOException("$LIBRARY is not what it should be") }
         val out = linkedMapOf<String, JsonElement>(
             "format" to JsonPrimitive(FORMAT),
             "version" to JsonPrimitive(VERSION),
@@ -59,26 +83,34 @@ object SettingsBackup {
                 ),
             ),
         )
-        return JsonObject(out).toString()
+        val text = JsonObject(out).toString()
+        if (text.toByteArray().size > MAX_BYTES) throw IOException("the settings are too big for one file")
+        return text
     }
 
-    /** [text] as a backup; null when it is not one (another file picked, or a newer format). */
+    /** [text] as a backup; null when it is not one (another file picked, a newer format, or a
+     *  part of it not what it should be: nothing of such a file is put in place). */
     fun read(text: String): Backup? {
         val o = runCatching { PlayerApi.json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
         if ((o["format"] as? JsonPrimitive)?.content != FORMAT) return null
         val version = (o["version"] as? JsonPrimitive)?.content?.toIntOrNull() ?: return null
         if (version > VERSION) return null
-        val files = (o["files"] as? JsonObject).orEmpty()
-            .filterKeys { it in FILES }
-            // (The playlists are a list, the others objects.)
-            .filterValues { it is JsonObject || it is JsonArray }
-            .toMap()
-        val library = o["library"] as? JsonObject
+        val files = LinkedHashMap<String, JsonElement?>()
+        // (Files it doesn't know are left out: a newer app's, or put in by hand.)
+        for ((name, e) in (o["files"] as? JsonObject).orEmpty()) {
+            val store = FILES[name] ?: continue
+            files[name] = when {
+                e is JsonNull -> null
+                store.fits(e) -> e
+                else -> return null
+            }
+        }
+        val library = o["library"]?.let { it as? JsonObject ?: return null }
         return Backup(
             app = (o["app"] as? JsonPrimitive)?.content.orEmpty(),
             files = files,
-            folders = strings(library?.get("folders")),
-            skipped = strings(library?.get("skipped")),
+            folders = library?.let { strings(it["folders"]) ?: return null },
+            skipped = library?.let { strings(it["skipped"] ?: JsonArray(emptyList())) ?: return null }.orEmpty(),
         )
     }
 
@@ -86,39 +118,39 @@ object SettingsBackup {
     fun stage(dataDir: File, text: String) = writeAtomically(File(dataDir, STAGED), text)
 
     /**
-     * At start, before anything reads the settings: the backup [stage] left, put in place. The
-     * library keeps its index of the tracks; its folders become the backup's. A staged file that
-     * can't be read is let go: the settings stay as they were. True when settings were restored.
+     * At start, before anything reads the settings: the backup [stage] left, put in place (a file
+     * it had none of goes). The library's folder lists wait for the engine ([LIBRARY_RESTORE]).
+     * A staged file that can't be read is let go: the settings stay as they were. True when
+     * settings were restored.
      */
     fun applyStaged(dataDir: File): Boolean {
         val staged = File(dataDir, STAGED)
         if (!staged.exists()) return false
         val backup = runCatching { read(staged.readText()) }.getOrNull()
         if (backup != null) {
-            for ((name, value) in backup.files) writeAtomically(File(dataDir, FILES.getValue(name)), value.toString())
-            val file = File(dataDir, LIBRARY)
-            writeAtomically(file, library(readJson(file) as? JsonObject, backup.folders, backup.skipped).toString())
+            for ((name, value) in backup.files) {
+                val file = File(dataDir, FILES.getValue(name).at)
+                if (value == null) file.delete() else writeAtomically(file, value.toString())
+            }
+            backup.folders?.let { folders ->
+                val lists = mapOf("folders" to JsonArray(folders.map(::JsonPrimitive)), "skipped" to JsonArray(backup.skipped.map(::JsonPrimitive)))
+                writeAtomically(File(dataDir, LIBRARY_RESTORE), JsonObject(lists).toString())
+            }
         }
         staged.delete()
         return backup != null
     }
 
-    /** [current] (the saved library, null: none) with [folders] and [skipped] in place of its own. */
-    fun library(current: JsonObject?, folders: List<String>, skipped: List<String>): JsonObject {
-        val out = LinkedHashMap(current.orEmpty())
-        out["folders"] = JsonArray(folders.map(::JsonPrimitive))
-        out["skipped"] = JsonArray(skipped.map(::JsonPrimitive))
-        // (The engine's index needs its list of tracks: none yet, the scan finds them.)
-        if (out["tracks"] !is JsonArray) out["tracks"] = JsonArray(emptyList())
-        return JsonObject(out)
+    /** A file's JSON; null when there is no such file. Throws when it is there and can't be read. */
+    private fun readJson(file: File): JsonElement? {
+        if (!file.exists()) return null
+        val text = file.readText()
+        return runCatching { PlayerApi.json.parseToJsonElement(text) }.getOrElse { throw IOException("${file.name} can't be read: ${it.message}") }
     }
 
-    /** A file's JSON: an object or a list (the playlists); null when it is missing or unreadable. */
-    private fun readJson(file: File): JsonElement? =
-        runCatching { PlayerApi.json.parseToJsonElement(file.readText()) }.getOrNull()?.takeIf { it is JsonObject || it is JsonArray }
-
-    private fun strings(e: JsonElement?): List<String> =
-        (e as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content } ?: emptyList()
+    /** A list of strings; null when [e] is anything else. */
+    private fun strings(e: JsonElement?): List<String>? =
+        (e as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: return null }
 
     private fun writeAtomically(file: File, text: String) {
         file.parentFile?.mkdirs()
@@ -126,7 +158,7 @@ object SettingsBackup {
         tmp.writeText(text)
         if (!tmp.renameTo(file)) {
             tmp.delete()
-            error("can't write ${file.name}")
+            throw IOException("can't write ${file.name}")
         }
     }
 }

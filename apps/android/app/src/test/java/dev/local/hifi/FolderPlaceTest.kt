@@ -108,6 +108,9 @@ class FolderPlaceTest {
         assertNull(pickable(root, "$root/Download/cd.flac"))
         // A folder added below them is asked for as it is.
         assertEquals("$root/Music/Rips", pickable("$root/Music/Rips", "$root/Music/Rips/a/cd.flac"))
+        // Once Music is given, or in the app's own folder, there is nothing more to ask for.
+        assertNull(sheetFolder(listOf(tr("$root/Music/Rips/cd.flac", 45 * 60.0)), hidden, listOf("$root/Music")))
+        assertNull(sheetFolder(listOf(tr("$root/Android/data/app.bitspring.player/files/Music/cd.flac", 45 * 60.0)), hidden))
         assertTrue(isStorageRoot(root))
         assertFalse(isStorageRoot("$root/Music"))
     }

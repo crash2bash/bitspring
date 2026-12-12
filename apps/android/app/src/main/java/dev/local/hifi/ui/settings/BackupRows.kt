@@ -44,9 +44,6 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.LocalDate
 
-/** Bigger than any backup: a file this size was picked by mistake. */
-private const val MAX_BACKUP = 16L shl 20
-
 /**
  * The settings group's rows for [SettingsBackup]: save them all to a file (the system's save
  * dialog, where the user chooses: a backup inside the app's folders would go with the app), and
@@ -190,7 +187,7 @@ private fun readText(ctx: Context, uri: Uri): String {
             val n = it.read(buf)
             if (n < 0) break
             out.write(buf, 0, n)
-            if (out.size() > MAX_BACKUP) throw IOException("the file is too big for a settings backup")
+            if (out.size() > SettingsBackup.MAX_BYTES) throw IOException("the file is too big for a settings backup")
         }
         out.toString(Charsets.UTF_8.name())
     }
