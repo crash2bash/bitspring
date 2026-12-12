@@ -169,9 +169,13 @@ fn updater_class<'a>(env: &mut jni::JNIEnv<'a>, ctx: &JObject) -> jni::errors::R
 /// [`pick_folder`] and skips what shouldn't be in the library.
 ///
 /// The storages are found from the app's own folders on them (`getExternalFilesDirs`, one per
-/// mounted storage, on every Android version we run on): ".../Android/data/<app>/files" less
-/// everything from "/Android/".
+/// storage it may write to, on every Android version we run on): ".../Android/data/<app>/files"
+/// less everything from "/Android/". On Android 11 and later, also every mounted volume
+/// [`StorageManager`](mounted_volumes) lists: a USB drive gets no app folder, but all-files
+/// access reads it.
 pub fn music_dirs() -> Vec<String> {
+    // (Asked apart: a failure there loses the USB drives, not the phone's own storages.)
+    let volumes = with_env(mounted_volumes).unwrap_or_default();
     with_env(|env, ctx| {
         let mut out = Vec::new();
         let path = |env: &mut JNIEnv, f: &JObject| -> jni::errors::Result<Option<String>> {
@@ -192,6 +196,11 @@ pub fn music_dirs() -> Vec<String> {
                 out.push(root);
             }
         }
+        for v in volumes {
+            if !out.contains(&v) {
+                out.push(v);
+            }
+        }
         let music = env.get_static_field("android/os/Environment", "DIRECTORY_MUSIC", "Ljava/lang/String;")?.l()?;
         let own = env.call_method(ctx, "getExternalFilesDir", "(Ljava/lang/String;)Ljava/io/File;", &[JValue::Object(&music)])?.l()?;
         if let Some(own) = path(env, &own)? {
@@ -200,6 +209,43 @@ pub fn music_dirs() -> Vec<String> {
         Ok(out)
     })
     .unwrap_or_default()
+}
+
+/// Android 11 and later: the roots of the volumes mounted just now (internal storage, cards, USB
+/// drives), from `StorageManager.getStorageVolumes`. Empty before 11, where `getDirectory` isn't
+/// there and a USB drive can't be read by path anyway.
+fn mounted_volumes(env: &mut JNIEnv, ctx: &JObject) -> jni::errors::Result<Vec<String>> {
+    let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
+    if sdk < 30 {
+        return Ok(Vec::new());
+    }
+    let name = env.new_string("storage")?;
+    let sm = env.call_method(ctx, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&name)])?.l()?;
+    if sm.is_null() {
+        return Ok(Vec::new());
+    }
+    let list = env.call_method(&sm, "getStorageVolumes", "()Ljava/util/List;", &[])?.l()?;
+    let mut out = Vec::new();
+    for i in 0..env.call_method(&list, "size", "()I", &[])?.i()? {
+        let v = env.call_method(&list, "get", "(I)Ljava/lang/Object;", &[JValue::Int(i)])?.l()?;
+        let state = env.call_method(&v, "getState", "()Ljava/lang/String;", &[])?.l()?;
+        let state: String = env.get_string(&state.into())?.into();
+        // Environment.MEDIA_MOUNTED, MEDIA_MOUNTED_READ_ONLY.
+        if state != "mounted" && state != "mounted_ro" {
+            continue;
+        }
+        let dir = env.call_method(&v, "getDirectory", "()Ljava/io/File;", &[])?.l()?;
+        if dir.is_null() {
+            continue;
+        }
+        let p = env.call_method(&dir, "getAbsolutePath", "()Ljava/lang/String;", &[])?.l()?;
+        let p: String = env.get_string(&p.into())?.into();
+        // Only what the library can take as a storage ("/storage/…"; not "/mnt/media_rw/…").
+        if p.starts_with("/storage/") && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    Ok(out)
 }
 
 /// The root of the storage an app folder on it is in: "/storage/1234-ABCD/Android/data/x/files"
