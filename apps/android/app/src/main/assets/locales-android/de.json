@@ -33,5 +33,14 @@
   "net.refused": "{server} hat diesen Benutzernamen und dieses Passwort nicht akzeptiert.",
   "error.networkLogin": "{server} verlangt Benutzername und Passwort",
   "error.networkUnreachable": "{server} ist nicht erreichbar: {detail}",
+  "settings.backup": "Sicherung",
+  "settings.backupSave": "Einstellungen in Datei speichern",
+  "settings.backupSaveHelp": "Aussehen, Sprache, Verarbeitung je Ausgang, EQ-Presets, Playlists und Mediathek-Ordner. Passwörter und Anmeldungen bleiben auf dem Telefon.",
+  "settings.backupRestore": "Einstellungen aus Datei wiederherstellen",
+  "settings.backupSaved": "Gespeichert: {name}",
+  "settings.backupNotOne": "Diese Datei ist keine Einstellungssicherung von BitSpring.",
+  "settings.backupConfirm": "Aktuelle Einstellungen durch die von BitSpring {version} gespeicherten ersetzen? Die App startet neu.",
+  "settings.backupRestoreNow": "Wiederherstellen",
+  "settings.backupFailed": "Hat nicht geklappt: {detail}",
   "lib.wholeStorage": "Alle Ordner"
 }

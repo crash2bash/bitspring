@@ -33,5 +33,14 @@
   "net.refused": "{server}이(가) 이 사용자 이름과 암호를 받아들이지 않았습니다.",
   "error.networkLogin": "{server}에서 사용자 이름과 암호를 요구합니다",
   "error.networkUnreachable": "{server}에 연결하지 못했습니다: {detail}",
+  "settings.backup": "백업",
+  "settings.backupSave": "설정을 파일로 저장",
+  "settings.backupSaveHelp": "모양, 언어, 출력별 처리, 이퀄라이저 프리셋, 재생목록, 보관함 폴더. 비밀번호와 로그인 정보는 휴대폰에 남습니다.",
+  "settings.backupRestore": "파일에서 설정 복원",
+  "settings.backupSaved": "저장됨: {name}",
+  "settings.backupNotOne": "이 파일은 BitSpring 설정 백업이 아닙니다.",
+  "settings.backupConfirm": "현재 설정을 BitSpring {version}에서 저장한 설정으로 바꿀까요? 앱이 다시 시작됩니다.",
+  "settings.backupRestoreNow": "복원",
+  "settings.backupFailed": "실패했습니다: {detail}",
   "lib.wholeStorage": "모든 폴더"
 }

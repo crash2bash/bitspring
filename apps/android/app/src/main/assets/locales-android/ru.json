@@ -33,5 +33,14 @@
   "net.refused": "{server} не принял это имя пользователя и пароль.",
   "error.networkLogin": "{server} просит имя пользователя и пароль",
   "error.networkUnreachable": "нет связи с {server}: {detail}",
+  "settings.backup": "Резервная копия",
+  "settings.backupSave": "Сохранить настройки в файл",
+  "settings.backupSaveHelp": "Вид, язык, обработка для каждого выхода, пресеты эквалайзера, плейлисты и папки медиатеки. Пароли и входы в аккаунты остаются на телефоне.",
+  "settings.backupRestore": "Восстановить настройки из файла",
+  "settings.backupSaved": "Сохранено: {name}",
+  "settings.backupNotOne": "Это не резервная копия настроек BitSpring.",
+  "settings.backupConfirm": "Заменить текущие настройки сохранёнными в BitSpring {version}? Приложение перезапустится.",
+  "settings.backupRestoreNow": "Восстановить",
+  "settings.backupFailed": "Не получилось: {detail}",
   "lib.wholeStorage": "Все папки"
 }

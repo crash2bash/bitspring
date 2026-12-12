@@ -33,5 +33,14 @@
   "net.refused": "{server} n’a pas accepté ce nom d’utilisateur et ce mot de passe.",
   "error.networkLogin": "{server} demande un nom d’utilisateur et un mot de passe",
   "error.networkUnreachable": "impossible de joindre {server} : {detail}",
+  "settings.backup": "Sauvegarde",
+  "settings.backupSave": "Enregistrer les réglages dans un fichier",
+  "settings.backupSaveHelp": "Apparence, langue, traitement de chaque sortie, préréglages d'égaliseur, playlists et dossiers de la bibliothèque. Les mots de passe et connexions restent sur le téléphone.",
+  "settings.backupRestore": "Restaurer les réglages depuis un fichier",
+  "settings.backupSaved": "Enregistré : {name}",
+  "settings.backupNotOne": "Ce fichier n'est pas une sauvegarde des réglages de BitSpring.",
+  "settings.backupConfirm": "Remplacer les réglages actuels par ceux enregistrés par BitSpring {version} ? L'app redémarre.",
+  "settings.backupRestoreNow": "Restaurer",
+  "settings.backupFailed": "Échec : {detail}",
   "lib.wholeStorage": "Tous les dossiers"
 }

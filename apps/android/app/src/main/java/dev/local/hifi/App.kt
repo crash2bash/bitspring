@@ -9,6 +9,7 @@ import dev.local.hifi.core.FakeBackend
 import dev.local.hifi.core.Native
 import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.RustBackend
+import dev.local.hifi.core.SettingsBackup
 import dev.local.hifi.core.UiSettings
 import dev.local.hifi.core.WebImportTries
 import dev.local.hifi.core.WebSettingsImport
@@ -53,6 +54,10 @@ class App : Application(), SingletonImageLoader.Factory {
         // Before anything else of the app can run: loading Native loads libbitspring.so, which
         // also holds the native methods of MainActivity, PlaybackService and UsbAudio, and the
         // service, the USB receiver or the notification's keys may be what started the process.
+        // A backup the user restored ([SettingsBackup]): in place before the core and the
+        // screens read their settings.
+        runCatching { SettingsBackup.applyStaged(dataDir) }.onSuccess { if (it) Log.i(TAG, "settings restored from a backup") }
+            .onFailure { Log.e(TAG, "settings backup not restored: $it") }
         val backend = RustBackend()
         // What the library's first scan, which the core starts, will see (MainActivity.onResume).
         AllFilesAccess.granted.value = AllFilesAccess.readsAll(this)

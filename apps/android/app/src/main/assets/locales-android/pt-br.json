@@ -33,5 +33,14 @@
   "net.refused": "{server} não aceitou este usuário e esta senha.",
   "error.networkLogin": "{server} pede usuário e senha",
   "error.networkUnreachable": "não foi possível acessar {server}: {detail}",
+  "settings.backup": "Backup",
+  "settings.backupSave": "Salvar configurações em um arquivo",
+  "settings.backupSaveHelp": "Aparência, idioma, processamento de cada saída, predefinições do equalizador, playlists e pastas da biblioteca. Senhas e logins ficam no telefone.",
+  "settings.backupRestore": "Restaurar configurações de um arquivo",
+  "settings.backupSaved": "Salvo: {name}",
+  "settings.backupNotOne": "Este arquivo não é um backup de configurações do BitSpring.",
+  "settings.backupConfirm": "Substituir as configurações atuais pelas salvas no BitSpring {version}? O app reinicia.",
+  "settings.backupRestoreNow": "Restaurar",
+  "settings.backupFailed": "Não deu certo: {detail}",
   "lib.wholeStorage": "Todas as pastas"
 }

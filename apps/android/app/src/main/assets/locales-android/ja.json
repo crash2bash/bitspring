@@ -33,5 +33,14 @@
   "net.refused": "{server}はこのユーザー名とパスワードを受け付けませんでした。",
   "error.networkLogin": "{server}がユーザー名とパスワードを求めています",
   "error.networkUnreachable": "{server}に接続できませんでした：{detail}",
+  "settings.backup": "バックアップ",
+  "settings.backupSave": "設定をファイルに保存",
+  "settings.backupSaveHelp": "外観、言語、出力ごとの処理、イコライザーのプリセット、プレイリスト、ライブラリのフォルダ。パスワードとログイン情報はスマートフォンに残ります。",
+  "settings.backupRestore": "ファイルから設定を復元",
+  "settings.backupSaved": "保存しました：{name}",
+  "settings.backupNotOne": "このファイルは BitSpring の設定のバックアップではありません。",
+  "settings.backupConfirm": "現在の設定を BitSpring {version} で保存した設定に置き換えますか？アプリが再起動します。",
+  "settings.backupRestoreNow": "復元",
+  "settings.backupFailed": "できませんでした：{detail}",
   "lib.wholeStorage": "すべてのフォルダ"
 }

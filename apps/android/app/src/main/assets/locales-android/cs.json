@@ -33,5 +33,14 @@
   "net.refused": "{server} nepřijal toto uživatelské jméno a heslo.",
   "error.networkLogin": "{server} vyžaduje uživatelské jméno a heslo",
   "error.networkUnreachable": "nepodařilo se spojit s {server}: {detail}",
+  "settings.backup": "Záloha",
+  "settings.backupSave": "Uložit nastavení do souboru",
+  "settings.backupSaveHelp": "Vzhled, jazyk, zpracování pro každý výstup, předvolby ekvalizéru, playlisty a složky knihovny. Hesla a přihlášení zůstávají v telefonu.",
+  "settings.backupRestore": "Obnovit nastavení ze souboru",
+  "settings.backupSaved": "Uloženo: {name}",
+  "settings.backupNotOne": "Tento soubor není záloha nastavení BitSpring.",
+  "settings.backupConfirm": "Nahradit současné nastavení tím, které uložil BitSpring {version}? Aplikace se znovu spustí.",
+  "settings.backupRestoreNow": "Obnovit",
+  "settings.backupFailed": "Nepovedlo se: {detail}",
   "lib.wholeStorage": "Všechny složky"
 }

@@ -33,5 +33,14 @@
   "net.refused": "{server} nem fogadta el ezt a felhasználónevet és jelszót.",
   "error.networkLogin": "{server} felhasználónevet és jelszót kér",
   "error.networkUnreachable": "{server} nem érhető el: {detail}",
+  "settings.backup": "Biztonsági mentés",
+  "settings.backupSave": "Beállítások mentése fájlba",
+  "settings.backupSaveHelp": "Megjelenés, nyelv, kimenetenkénti feldolgozás, hangszínszabályzó-beállítások, lejátszási listák és könyvtármappák. A jelszavak és bejelentkezések a telefonon maradnak.",
+  "settings.backupRestore": "Beállítások visszaállítása fájlból",
+  "settings.backupSaved": "Mentve: {name}",
+  "settings.backupNotOne": "Ez a fájl nem a BitSpring beállításainak mentése.",
+  "settings.backupConfirm": "Lecseréled a mostani beállításokat a BitSpring {version} által mentettekre? Az alkalmazás újraindul.",
+  "settings.backupRestoreNow": "Visszaállítás",
+  "settings.backupFailed": "Nem sikerült: {detail}",
   "lib.wholeStorage": "Minden mappa"
 }

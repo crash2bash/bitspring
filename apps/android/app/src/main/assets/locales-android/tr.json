@@ -33,5 +33,14 @@
   "net.refused": "{server} bu kullanıcı adını ve parolayı kabul etmedi.",
   "error.networkLogin": "{server} kullanıcı adı ve parola istiyor",
   "error.networkUnreachable": "{server} sunucusuna ulaşılamadı: {detail}",
+  "settings.backup": "Yedek",
+  "settings.backupSave": "Ayarları bir dosyaya kaydet",
+  "settings.backupSaveHelp": "Görünüm, dil, her çıkışın işlenmesi, ekolayzer ön ayarları, çalma listeleri ve kitaplık klasörleri. Parolalar ve oturumlar telefonda kalır.",
+  "settings.backupRestore": "Ayarları bir dosyadan geri yükle",
+  "settings.backupSaved": "Kaydedildi: {name}",
+  "settings.backupNotOne": "Bu dosya bir BitSpring ayar yedeği değil.",
+  "settings.backupConfirm": "Mevcut ayarlar BitSpring {version} ile kaydedilenlerle değiştirilsin mi? Uygulama yeniden başlar.",
+  "settings.backupRestoreNow": "Geri yükle",
+  "settings.backupFailed": "Olmadı: {detail}",
   "lib.wholeStorage": "Tüm klasörler"
 }
