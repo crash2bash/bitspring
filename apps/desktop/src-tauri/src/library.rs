@@ -67,6 +67,9 @@ pub struct LibraryStatus {
     /// Android: library folders whose CUE sheets Android hides until the user gives the app
     /// the folder in the system's picker (`library_allow_folder`).
     hidden: Vec<String>,
+    /// Android: the folders the user gave the app in the system's picker, whose sheets it reads
+    /// (an album there needs no more asking, though the storage around it is in `hidden`).
+    granted: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -118,6 +121,88 @@ fn phone_music_dirs(_app: &AppHandle) -> Vec<String> {
 #[cfg(desktop)]
 fn phone_music_dirs(_app: &AppHandle) -> Vec<String> {
     Vec::new()
+}
+
+/// Android: the folders at the top of a storage that hold the phone's own sounds and apps' data,
+/// not music: left out of the whole storage the library scans. Added by hand (as a folder of
+/// its own, or one inside them: the app's own Music folder), they are scanned as any other.
+/// (MIUI: Xiaomi's recorder and call recordings, themes.)
+pub const SYSTEM_FOLDERS: [&str; 6] = ["Android", "Ringtones", "Notifications", "Alarms", "Recordings", "MIUI"];
+
+/// [`SYSTEM_FOLDERS`] in each storage of `fixed` (a phone's own folders): those that are a
+/// storage's root, not the app's own folder under Android/data, less any of them the user added
+/// to the library `folders` itself. Nothing elsewhere.
+fn system_skips(fixed: &[String], folders: &[String]) -> Vec<PathBuf> {
+    if !cfg!(target_os = "android") {
+        return Vec::new();
+    }
+    // (One the user added itself is scanned: a root on the skip list would be left out whole.)
+    storage_skips(fixed).into_iter().filter(|s| !folders.iter().any(|f| Path::new(f) == s)).collect()
+}
+
+fn storage_skips(fixed: &[String]) -> Vec<PathBuf> {
+    fixed
+        .iter()
+        .filter(|f| !f.contains("/Android/"))
+        .flat_map(|root| SYSTEM_FOLDERS.iter().map(move |s| Path::new(root).join(s)))
+        .collect()
+}
+
+/// Android: the added folders of `folders` that the phone's own (`fixed`) don't already scan: not
+/// one of them, and not inside a storage they scan whole unless the walk from its root doesn't
+/// get there: through one of its [`SYSTEM_FOLDERS`], a folder the user `skipped` (a storage
+/// skipped, its Music added: Music is reached only as a folder of its own) or a hidden one.
+/// A phone's own folder the phone no longer lists (a card taken out) goes with it: the user never
+/// added it.
+fn uncovered(folders: &[String], fixed: &[String], skipped: &[String]) -> Vec<String> {
+    let skips = storage_skips(fixed);
+    folders
+        .iter()
+        .filter(|f| {
+            let p = Path::new(f.as_str());
+            let reached = fixed.iter().any(|r| {
+                !r.contains("/Android/")
+                    && p.strip_prefix(r).is_ok_and(|rest| !rest.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')))
+            }) && !skips.iter().any(|s| p.starts_with(s))
+                && !skipped.iter().any(|s| p.starts_with(s));
+            !fixed.contains(f) && !reached && !phone_own(f)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Android: a folder [`phone_music_dirs`] gives rather than the user: a storage's root
+/// ("/storage/emulated/0", "/storage/1234-ABCD") or an app's own Music folder under it.
+fn phone_own(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/storage/") else { return false };
+    let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
+    let root = match parts.as_slice() {
+        ["emulated", user, ..] if user.chars().all(|c| c.is_ascii_digit()) => 2,
+        ["emulated", ..] => return false,
+        _ => 1,
+    };
+    parts.len() == root || (path.contains("/Android/data/") && path.ends_with("/files/Music"))
+}
+
+/// Android: the phone's own folders `dirs` (as [`phone_music_dirs`] lists them now) in place of
+/// the ones before, with the folders the user added after them. Each launch, and before each
+/// scan: a card put in meanwhile is found by a rescan.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn take_phone_dirs(g: &mut Inner, dirs: Vec<String>) {
+    // (Up to 0.30 only the shared Music folder was the phone's own: what was added elsewhere on
+    // a storage is in the library now anyway.)
+    let added = uncovered(&g.folders, &dirs, &g.skipped);
+    g.fixed = dirs.clone();
+    g.folders = dirs.into_iter().chain(added).collect();
+}
+
+/// Beside the index: the folder lists of a settings backup being restored (the Android app's
+/// SettingsBackup.kt writes it, the next load takes it in place of the saved ones).
+#[derive(Deserialize)]
+struct Restore {
+    folders: Vec<String>,
+    #[serde(default)]
+    skipped: Vec<String>,
 }
 
 /// Where a phone saves exported playlists: the folder the user reaches from outside the app
@@ -172,25 +257,32 @@ impl Library {
             g.bookmarks = saved.bookmarks;
             reopen_folders(&mut g);
         }
+        let restore = index_path(app).map(|p| p.with_file_name("library-restore.json"));
+        let restored = restore.as_deref().and_then(hifi_engine::store::load_json::<Restore>);
+        if let Some(r) = &restored {
+            let mut g = lib.0.lock().unwrap();
+            g.folders = r.folders.clone();
+            g.skipped = r.skipped.clone();
+        }
         // A phone has folders of its own that are always in the library. On iPhone that is all
         // there is: the app's folder (Files → On My iPhone → BitSpring, or Finder file sharing),
-        // the only one the sandbox lets us keep. On Android: the shared Music folder plus the
-        // app's own, and after them whatever folders the user added.
+        // the only one the sandbox lets us keep. On Android: every storage the phone has
+        // mounted, whole (less SYSTEM_FOLDERS), plus the app's own folder, and after them
+        // whatever folders the user added.
         if cfg!(mobile) {
             let dirs = phone_music_dirs(app);
             if !dirs.is_empty() {
                 let mut g = lib.0.lock().unwrap();
-                let added: Vec<String> = if cfg!(target_os = "android") {
-                    g.folders.iter().filter(|f| !dirs.contains(f)).cloned().collect()
+                if cfg!(target_os = "android") {
+                    take_phone_dirs(&mut g, dirs);
                 } else {
-                    Vec::new()
-                };
-                #[cfg(target_os = "ios")]
-                for s in g.skipped.iter_mut() {
-                    *s = crate::folders::rebase(s, Path::new(&dirs[0]));
+                    #[cfg(target_os = "ios")]
+                    for s in g.skipped.iter_mut() {
+                        *s = crate::folders::rebase(s, Path::new(&dirs[0]));
+                    }
+                    g.fixed = dirs.clone();
+                    g.folders = dirs;
                 }
-                g.fixed = dirs.clone();
-                g.folders = dirs.into_iter().chain(added).collect();
             }
         }
         #[cfg(target_os = "android")]
@@ -202,20 +294,26 @@ impl Library {
             g.granted = crate::android_media::granted_folders();
             g.all_files = crate::android_media::sees_all_files();
         }
+        // The restored lists are the saved ones from now on (the index of tracks stays).
+        // (Not written: the next start takes them again.)
+        if let (Some(_), Some(p)) = (&restored, &restore)
+            && lib.save(app)
+        {
+            let _ = std::fs::remove_file(p);
+        }
         lib.rescan(app.clone());
         lib
     }
 
-    /// Write the index now: the folder lists must outlive a quit in the middle of a scan.
-    fn save(&self, app: &AppHandle) {
+    /// Write the index now: the folder lists must outlive a quit in the middle of a scan. Whether
+    /// it was written.
+    fn save(&self, app: &AppHandle) -> bool {
         let saved = {
             let g = self.0.lock().unwrap();
             Persisted { folders: g.folders.clone(), tracks: (*g.tracks).clone(), bookmarks: g.bookmarks.clone(), skipped: g.skipped.clone() }
         };
-        if let Some(p) = index_path(app) {
-            // Best effort: a failed write only means the next launch starts from an older index.
-            let _ = hifi_engine::store::save_json(&p, &saved);
-        }
+        // Best effort: a failed write only means the next launch starts from an older index.
+        index_path(app).is_some_and(|p| hifi_engine::store::save_json(&p, &saved).is_ok())
     }
 
     /// The folder lists changed: keep them, then make the library match.
@@ -248,10 +346,20 @@ impl Library {
         std::thread::spawn(move || {
             let covers = covers_dir(&app);
             loop {
+                #[cfg(target_os = "android")]
+                {
+                    let dirs = phone_music_dirs(&app);
+                    let mut g = lib.0.lock().unwrap();
+                    if !dirs.is_empty() && dirs != g.fixed {
+                        take_phone_dirs(&mut g, dirs);
+                    }
+                }
                 let (folders, skipped, previous) = {
                     let g = lib.0.lock().unwrap();
                     let paths = |v: &[String]| v.iter().map(PathBuf::from).collect::<Vec<_>>();
-                    (paths(&g.folders), paths(&g.skipped), g.tracks.clone())
+                    let mut skipped = paths(&g.skipped);
+                    skipped.extend(system_skips(&g.fixed, &g.folders));
+                    (paths(&g.folders), skipped, g.tracks.clone())
                 };
                 #[cfg(target_os = "android")]
                 lib.copy_hidden_sheets(&app, &folders, &skipped);
@@ -384,6 +492,7 @@ impl Library {
             failed: g.failed.len(),
             revision: g.revision,
             hidden,
+            granted: if g.all_files { Vec::new() } else { g.granted.clone() },
         }
     }
 
@@ -469,6 +578,66 @@ fn shrink_cover(bytes: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const OWN: &str = "/storage/emulated/0/Android/data/app.bitspring.player/files/Music";
+
+    #[test]
+    fn a_phone_scans_each_storage_whole_less_its_system_folders() {
+        let fixed = vec!["/storage/emulated/0".to_string(), "/storage/1234-ABCD".to_string(), OWN.to_string()];
+        let skips = storage_skips(&fixed);
+        assert!(skips.contains(&PathBuf::from("/storage/emulated/0/Android")));
+        assert!(skips.contains(&PathBuf::from("/storage/1234-ABCD/Recordings")));
+        // (Nothing below the app's own folder: it is scanned whole.)
+        assert!(!skips.iter().any(|s| s.starts_with(OWN)));
+        assert_eq!(skips.len(), 2 * SYSTEM_FOLDERS.len());
+    }
+
+    #[test]
+    fn folders_added_on_a_storage_give_way_to_it() {
+        let fixed = vec!["/storage/emulated/0".to_string(), OWN.to_string()];
+        let added = [
+            // Up to 0.30 one of the phone's own; others the user added: all inside the storage now.
+            "/storage/emulated/0/Music",
+            "/storage/emulated/0/Download/Albums",
+            // A system folder added by hand (a recorder's, a messenger's) stays added.
+            "/storage/emulated/0/Recordings/Live",
+            "/storage/emulated/0/Android/media/org.telegram.messenger",
+            // A storage the phone doesn't list now (a card taken out) stays too.
+            "/storage/9999-0000/Music",
+            OWN,
+        ];
+        let folders: Vec<String> = fixed.iter().map(|s| s.to_string()).chain(added.iter().map(|s| s.to_string())).collect();
+        assert_eq!(
+            uncovered(&folders, &fixed, &[]),
+            ["/storage/emulated/0/Recordings/Live", "/storage/emulated/0/Android/media/org.telegram.messenger", "/storage/9999-0000/Music"]
+        );
+        // A card taken out: its root goes (the phone gave it), what the user added on it stays.
+        let gone = vec!["/storage/9999-0000".to_string(), "/storage/9999-0000/Android/data/x/files/Music".to_string()];
+        assert!(uncovered(&gone, &fixed, &[]).is_empty());
+        // A hidden folder added by hand: the walk from the root doesn't go into it.
+        let hidden = vec!["/storage/emulated/0/.collection/Albums".to_string()];
+        assert_eq!(uncovered(&hidden, &fixed, &[]), hidden);
+        // "/storage/emulated/0Music" is not inside "/storage/emulated/0".
+        assert_eq!(uncovered(&["/storage/emulated/0Music".to_string()], &fixed, &[]), ["/storage/emulated/0Music"]);
+        // The storage skipped and its Music added: Music is scanned as a folder of its own.
+        let music = vec!["/storage/emulated/0/Music".to_string()];
+        assert_eq!(uncovered(&music, &fixed, &["/storage/emulated/0".to_string()]), music);
+    }
+
+    #[test]
+    fn a_system_folder_added_itself_is_scanned() {
+        let fixed = vec!["/storage/emulated/0".to_string(), OWN.to_string()];
+        let added = vec!["/storage/emulated/0/Recordings".to_string()];
+        let skips = system_skips(&fixed, &added);
+        if cfg!(target_os = "android") {
+            assert!(!skips.contains(&PathBuf::from("/storage/emulated/0/Recordings")));
+            assert!(skips.contains(&PathBuf::from("/storage/emulated/0/Ringtones")));
+        } else {
+            assert!(skips.is_empty());
+        }
+        // (What the filter takes out, on any platform.)
+        assert!(storage_skips(&fixed).contains(&PathBuf::from("/storage/emulated/0/Recordings")));
+    }
 
     fn jpeg(w: u32, h: u32) -> Vec<u8> {
         let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x % 256) as u8, (y % 256) as u8, 128]));

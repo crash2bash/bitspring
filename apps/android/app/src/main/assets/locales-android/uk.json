@@ -32,5 +32,15 @@
   "net.connecting": "Під’єднуємо…",
   "net.refused": "{server} не прийняв це ім’я користувача й пароль.",
   "error.networkLogin": "{server} просить ім’я користувача й пароль",
-  "error.networkUnreachable": "немає зв’язку з {server}: {detail}"
+  "error.networkUnreachable": "немає зв’язку з {server}: {detail}",
+  "settings.backup": "Резервна копія",
+  "settings.backupSave": "Зберегти налаштування у файл",
+  "settings.backupSaveHelp": "Вигляд, мова, обробка для кожного виходу, пресети еквалайзера, плейлисти й теки медіатеки. Паролі та входи в акаунти лишаються на телефоні.",
+  "settings.backupRestore": "Відновити налаштування з файлу",
+  "settings.backupSaved": "Збережено: {name}",
+  "settings.backupNotOne": "Це не резервна копія налаштувань BitSpring.",
+  "settings.backupConfirm": "Замінити поточні налаштування збереженими в BitSpring {version}? Застосунок перезапуститься.",
+  "settings.backupRestoreNow": "Відновити",
+  "settings.backupFailed": "Не вдалося: {detail}",
+  "lib.wholeStorage": "Усі теки"
 }

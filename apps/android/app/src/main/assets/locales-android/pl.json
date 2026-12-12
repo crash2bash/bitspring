@@ -32,5 +32,15 @@
   "net.connecting": "Łączenie…",
   "net.refused": "{server} nie przyjął tej nazwy użytkownika i hasła.",
   "error.networkLogin": "{server} wymaga nazwy użytkownika i hasła",
-  "error.networkUnreachable": "nie udało się połączyć z {server}: {detail}"
+  "error.networkUnreachable": "nie udało się połączyć z {server}: {detail}",
+  "settings.backup": "Kopia zapasowa",
+  "settings.backupSave": "Zapisz ustawienia do pliku",
+  "settings.backupSaveHelp": "Wygląd, język, przetwarzanie dla każdego wyjścia, presety korektora, playlisty i foldery biblioteki. Hasła i logowania zostają w telefonie.",
+  "settings.backupRestore": "Przywróć ustawienia z pliku",
+  "settings.backupSaved": "Zapisano: {name}",
+  "settings.backupNotOne": "Ten plik nie jest kopią ustawień BitSpring.",
+  "settings.backupConfirm": "Zastąpić obecne ustawienia zapisanymi w BitSpring {version}? Aplikacja uruchomi się ponownie.",
+  "settings.backupRestoreNow": "Przywróć",
+  "settings.backupFailed": "Nie udało się: {detail}",
+  "lib.wholeStorage": "Wszystkie foldery"
 }

@@ -32,5 +32,15 @@
   "net.connecting": "Connecting…",
   "net.refused": "{server} didn't accept this user name and password.",
   "error.networkLogin": "{server} wants a user name and password",
-  "error.networkUnreachable": "couldn't reach {server}: {detail}"
+  "error.networkUnreachable": "couldn't reach {server}: {detail}",
+  "settings.backup": "Backup",
+  "settings.backupSave": "Save settings to a file",
+  "settings.backupSaveHelp": "The look, language, processing of each output, EQ presets, playlists and library folders. Passwords and sign-ins stay on the phone.",
+  "settings.backupRestore": "Restore settings from a file",
+  "settings.backupSaved": "Saved: {name}",
+  "settings.backupNotOne": "This file is not a BitSpring settings backup.",
+  "settings.backupConfirm": "Replace the current settings with the ones saved by BitSpring {version}? The app starts again.",
+  "settings.backupRestoreNow": "Restore",
+  "settings.backupFailed": "Couldn't do it: {detail}",
+  "lib.wholeStorage": "All folders"
 }

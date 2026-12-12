@@ -32,5 +32,15 @@
   "net.connecting": "Yhdistetään…",
   "net.refused": "{server} ei hyväksynyt tätä käyttäjätunnusta ja salasanaa.",
   "error.networkLogin": "{server} pyytää käyttäjätunnusta ja salasanaa",
-  "error.networkUnreachable": "{server} ei vastannut: {detail}"
+  "error.networkUnreachable": "{server} ei vastannut: {detail}",
+  "settings.backup": "Varmuuskopio",
+  "settings.backupSave": "Tallenna asetukset tiedostoon",
+  "settings.backupSaveHelp": "Ulkoasu, kieli, kunkin ulostulon käsittely, taajuuskorjaimen esiasetukset, soittolistat ja kirjaston kansiot. Salasanat ja kirjautumiset jäävät puhelimeen.",
+  "settings.backupRestore": "Palauta asetukset tiedostosta",
+  "settings.backupSaved": "Tallennettu: {name}",
+  "settings.backupNotOne": "Tämä tiedosto ei ole BitSpringin asetusten varmuuskopio.",
+  "settings.backupConfirm": "Korvataanko nykyiset asetukset BitSpring {version}:n tallentamilla? Sovellus käynnistyy uudelleen.",
+  "settings.backupRestoreNow": "Palauta",
+  "settings.backupFailed": "Ei onnistunut: {detail}",
+  "lib.wholeStorage": "Kaikki kansiot"
 }

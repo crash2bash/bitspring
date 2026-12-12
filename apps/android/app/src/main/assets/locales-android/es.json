@@ -32,5 +32,15 @@
   "net.connecting": "Conectando…",
   "net.refused": "{server} no aceptó este usuario y esta contraseña.",
   "error.networkLogin": "{server} pide usuario y contraseña",
-  "error.networkUnreachable": "no se pudo conectar con {server}: {detail}"
+  "error.networkUnreachable": "no se pudo conectar con {server}: {detail}",
+  "settings.backup": "Copia de seguridad",
+  "settings.backupSave": "Guardar los ajustes en un archivo",
+  "settings.backupSaveHelp": "Aspecto, idioma, procesado de cada salida, preajustes del ecualizador, listas y carpetas de la biblioteca. Las contraseñas y los inicios de sesión se quedan en el teléfono.",
+  "settings.backupRestore": "Restaurar los ajustes desde un archivo",
+  "settings.backupSaved": "Guardado: {name}",
+  "settings.backupNotOne": "Este archivo no es una copia de los ajustes de BitSpring.",
+  "settings.backupConfirm": "¿Sustituir los ajustes actuales por los guardados con BitSpring {version}? La app se reinicia.",
+  "settings.backupRestoreNow": "Restaurar",
+  "settings.backupFailed": "No se pudo: {detail}",
+  "lib.wholeStorage": "Todas las carpetas"
 }

@@ -32,5 +32,15 @@
   "net.connecting": "Ansluter …",
   "net.refused": "{server} godtog inte användarnamnet och lösenordet.",
   "error.networkLogin": "{server} vill ha användarnamn och lösenord",
-  "error.networkUnreachable": "kunde inte nå {server}: {detail}"
+  "error.networkUnreachable": "kunde inte nå {server}: {detail}",
+  "settings.backup": "Säkerhetskopia",
+  "settings.backupSave": "Spara inställningar till en fil",
+  "settings.backupSaveHelp": "Utseende, språk, bearbetning för varje utgång, EQ-förinställningar, spellistor och biblioteksmappar. Lösenord och inloggningar stannar på telefonen.",
+  "settings.backupRestore": "Återställ inställningar från en fil",
+  "settings.backupSaved": "Sparad: {name}",
+  "settings.backupNotOne": "Den här filen är ingen säkerhetskopia av BitSprings inställningar.",
+  "settings.backupConfirm": "Ersätta nuvarande inställningar med de som sparades av BitSpring {version}? Appen startar om.",
+  "settings.backupRestoreNow": "Återställ",
+  "settings.backupFailed": "Det gick inte: {detail}",
+  "lib.wholeStorage": "Alla mappar"
 }

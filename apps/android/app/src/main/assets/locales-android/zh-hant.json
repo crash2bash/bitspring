@@ -32,5 +32,15 @@
   "net.connecting": "正在連線…",
   "net.refused": "{server} 不接受此使用者名稱和密碼。",
   "error.networkLogin": "{server} 需要使用者名稱和密碼",
-  "error.networkUnreachable": "無法連線至 {server}：{detail}"
+  "error.networkUnreachable": "無法連線至 {server}：{detail}",
+  "settings.backup": "備份",
+  "settings.backupSave": "將設定儲存到檔案",
+  "settings.backupSaveHelp": "外觀、語言、每個輸出的處理、等化器預設、播放清單和資料庫資料夾。密碼和登入資訊會留在手機上。",
+  "settings.backupRestore": "從檔案還原設定",
+  "settings.backupSaved": "已儲存：{name}",
+  "settings.backupNotOne": "這個檔案不是 BitSpring 的設定備份。",
+  "settings.backupConfirm": "要以 BitSpring {version} 儲存的設定取代目前的設定嗎？應用程式會重新啟動。",
+  "settings.backupRestoreNow": "還原",
+  "settings.backupFailed": "無法完成：{detail}",
+  "lib.wholeStorage": "所有資料夾"
 }

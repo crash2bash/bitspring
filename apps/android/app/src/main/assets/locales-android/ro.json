@@ -32,5 +32,15 @@
   "net.connecting": "Se conectează…",
   "net.refused": "{server} nu a acceptat acest nume de utilizator și această parolă.",
   "error.networkLogin": "{server} cere un nume de utilizator și o parolă",
-  "error.networkUnreachable": "nu s-a putut contacta {server}: {detail}"
+  "error.networkUnreachable": "nu s-a putut contacta {server}: {detail}",
+  "settings.backup": "Copie de rezervă",
+  "settings.backupSave": "Salvează setările într-un fișier",
+  "settings.backupSaveHelp": "Aspect, limbă, procesare pentru fiecare ieșire, presetări de egalizator, playlisturi și dosare din bibliotecă. Parolele și autentificările rămân pe telefon.",
+  "settings.backupRestore": "Restaurează setările dintr-un fișier",
+  "settings.backupSaved": "Salvat: {name}",
+  "settings.backupNotOne": "Acest fișier nu este o copie a setărilor BitSpring.",
+  "settings.backupConfirm": "Înlocuiești setările actuale cu cele salvate de BitSpring {version}? Aplicația repornește.",
+  "settings.backupRestoreNow": "Restaurează",
+  "settings.backupFailed": "Nu a reușit: {detail}",
+  "lib.wholeStorage": "Toate dosarele"
 }

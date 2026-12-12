@@ -32,5 +32,15 @@
   "net.connecting": "Connessione…",
   "net.refused": "{server} non ha accettato questo nome utente e questa password.",
   "error.networkLogin": "{server} chiede nome utente e password",
-  "error.networkUnreachable": "impossibile raggiungere {server}: {detail}"
+  "error.networkUnreachable": "impossibile raggiungere {server}: {detail}",
+  "settings.backup": "Backup",
+  "settings.backupSave": "Salva le impostazioni in un file",
+  "settings.backupSaveHelp": "Aspetto, lingua, elaborazione di ogni uscita, preset dell'equalizzatore, playlist e cartelle della libreria. Password e accessi restano sul telefono.",
+  "settings.backupRestore": "Ripristina le impostazioni da un file",
+  "settings.backupSaved": "Salvato: {name}",
+  "settings.backupNotOne": "Questo file non è un backup delle impostazioni di BitSpring.",
+  "settings.backupConfirm": "Sostituire le impostazioni attuali con quelle salvate da BitSpring {version}? L'app si riavvia.",
+  "settings.backupRestoreNow": "Ripristina",
+  "settings.backupFailed": "Non è riuscito: {detail}",
+  "lib.wholeStorage": "Tutte le cartelle"
 }

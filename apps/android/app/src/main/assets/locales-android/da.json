@@ -32,5 +32,15 @@
   "net.connecting": "Forbinder …",
   "net.refused": "{server} godtog ikke dette brugernavn og denne adgangskode.",
   "error.networkLogin": "{server} beder om brugernavn og adgangskode",
-  "error.networkUnreachable": "kunne ikke nå {server}: {detail}"
+  "error.networkUnreachable": "kunne ikke nå {server}: {detail}",
+  "settings.backup": "Sikkerhedskopi",
+  "settings.backupSave": "Gem indstillinger i en fil",
+  "settings.backupSaveHelp": "Udseende, sprog, behandling for hver udgang, EQ-forindstillinger, playlister og biblioteksmapper. Adgangskoder og logins bliver på telefonen.",
+  "settings.backupRestore": "Gendan indstillinger fra en fil",
+  "settings.backupSaved": "Gemt: {name}",
+  "settings.backupNotOne": "Denne fil er ikke en sikkerhedskopi af BitSprings indstillinger.",
+  "settings.backupConfirm": "Erstat de nuværende indstillinger med dem, BitSpring {version} gemte? Appen starter igen.",
+  "settings.backupRestoreNow": "Gendan",
+  "settings.backupFailed": "Det lykkedes ikke: {detail}",
+  "lib.wholeStorage": "Alle mapper"
 }

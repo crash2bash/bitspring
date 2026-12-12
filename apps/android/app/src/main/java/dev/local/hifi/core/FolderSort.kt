@@ -6,9 +6,10 @@ import java.util.IdentityHashMap
  * The orders of a folder's tracks: in the Folders section ("lib.folderSort") and in a folder on
  * the network ("net.sort"). [Name] is the folder's own order: the files by name in the Folders
  * section, the server's order on a media server (which may be "recently added", or an album's
- * track order), the files by name on a share. The others are the Tracks list's, the same way up
- * as its column headers start ([nextTrackSort]): text and numbers from the first, length and
- * format from the largest.
+ * track order), the files by name on a share. [Added]: the newest files first, by the time the
+ * file last changed (as the albums' "recently added"); not on the network, whose tracks carry
+ * none. The others are the Tracks list's, the same way up as its column headers start
+ * ([nextTrackSort]): text and numbers from the first, length and format from the largest.
  */
 enum class FolderSort(val id: String, val track: TrackSort?) {
     Name("name", null),
@@ -18,13 +19,15 @@ enum class FolderSort(val id: String, val track: TrackSort?) {
     Album("album", TrackSort.Album),
     Year("year", TrackSort.Year),
     Duration("duration", TrackSort.Duration),
-    Format("format", TrackSort.Format);
+    Format("format", TrackSort.Format),
+    Added("added", null);
 
     companion object {
         fun of(id: String?): FolderSort = entries.find { it.id == id } ?: Name
 
-        /** A media server's tracks carry no bits or rate (only "FLAC", "MP3"): no Format order there. */
-        val network: List<FolderSort> = entries - Format
+        /** A media server's tracks carry no bits or rate (only "FLAC", "MP3") and no file time: no
+         *  Format or Added order there. */
+        val network: List<FolderSort> = entries - Format - Added
     }
 }
 
@@ -33,8 +36,10 @@ enum class FolderSort(val id: String, val track: TrackSort?) {
  * they are; the others sort as the Tracks list does, untagged tracks last, ties in album order.
  */
 fun sortFolderTracks(tracks: List<LibTrack>, sort: FolderSort, order: TextOrder): List<LibTrack> {
-    val by = sort.track ?: return tracks
     if (tracks.size < 2) return tracks
+    // (Stable: files of the same time keep the folder's own order.)
+    if (sort == FolderSort.Added) return tracks.sortedByDescending { it.mtime }
+    val by = sort.track ?: return tracks
     // A folder is mostly one album, maybe of several discs: its numbers go disc by disc (the
     // Tracks list's number column doesn't: there it is the number alone). Untagged ones keep their place, last.
     if (sort == FolderSort.Number) {
@@ -52,7 +57,7 @@ fun sortFolderTracks(tracks: List<LibTrack>, sort: FolderSort, order: TextOrder)
 
 /** A folder's tracks on a media server ([tracks]: in the server's order) in [sort]'s, by the tags the server sent. */
 fun sortNetTracks(tracks: List<NetEntry>, sort: FolderSort, order: TextOrder): List<NetEntry> {
-    if (sort.track == null || tracks.size < 2) return tracks
+    if (sort.track == null || sort == FolderSort.Added || tracks.size < 2) return tracks
     val of = IdentityHashMap<LibTrack, NetEntry>(tracks.size)
     val labels = tracks.map { e -> e.label().also { of[it] = e } }
     return sortFolderTracks(labels, sort, order).map { of.getValue(it) }

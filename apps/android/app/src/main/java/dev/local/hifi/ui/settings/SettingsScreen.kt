@@ -165,6 +165,7 @@ private fun MainPage(settings: UiSettings, player: PlayerState, updates: Updates
             Group(s.t("settings.network")) {
                 SwitchRow(s.t("lyrics.setting"), s.t("lyrics.settingHelp"), null, settings.lyricsOnline) { settings.lyricsOnline = it }
             }
+            Group(s.t("settings.backup")) { BackupRows() }
             Group(s.t("settings.about")) { About(updates) }
         }
     }

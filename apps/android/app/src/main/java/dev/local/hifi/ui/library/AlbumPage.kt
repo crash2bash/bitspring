@@ -98,7 +98,7 @@ fun AlbumPage(album: Album, library: LibraryState, player: PlayerState, nav: Lib
     val status = library.status
     val folder = remember(paths, status?.folders) { status?.let { albumFolder(paths, it.folders) } }
     val place = remember(paths) { commonFolder(paths) }
-    val sheets = remember(tracks, status?.hidden) { status?.let { sheetFolder(tracks, it.hidden) } }
+    val sheets = remember(tracks, status?.hidden, status?.granted) { status?.let { sheetFolder(tracks, it.hidden, it.granted) } }
     var sheetError by remember(album.id) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     // Each album opens at its top.

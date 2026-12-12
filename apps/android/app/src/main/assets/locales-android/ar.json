@@ -32,5 +32,15 @@
   "net.connecting": "جارٍ الاتصال…",
   "net.refused": "لم يقبل {server} اسم المستخدم وكلمة المرور هذين.",
   "error.networkLogin": "يطلب {server} اسم مستخدم وكلمة مرور",
-  "error.networkUnreachable": "تعذّر الوصول إلى {server}: {detail}"
+  "error.networkUnreachable": "تعذّر الوصول إلى {server}: {detail}",
+  "settings.backup": "نسخة احتياطية",
+  "settings.backupSave": "حفظ الإعدادات في ملف",
+  "settings.backupSaveHelp": "المظهر واللغة ومعالجة كل مخرج وإعدادات المعادل المسبقة وقوائم التشغيل ومجلدات المكتبة. تبقى كلمات المرور وتسجيلات الدخول على الهاتف.",
+  "settings.backupRestore": "استعادة الإعدادات من ملف",
+  "settings.backupSaved": "تم الحفظ: {name}",
+  "settings.backupNotOne": "هذا الملف ليس نسخة احتياطية لإعدادات BitSpring.",
+  "settings.backupConfirm": "استبدال الإعدادات الحالية بالتي حفظها BitSpring {version}؟ سيُعاد تشغيل التطبيق.",
+  "settings.backupRestoreNow": "استعادة",
+  "settings.backupFailed": "تعذّر ذلك: {detail}",
+  "lib.wholeStorage": "كل المجلدات"
 }

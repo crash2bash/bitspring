@@ -32,5 +32,15 @@
   "net.connecting": "正在连接…",
   "net.refused": "{server} 未接受此用户名和密码。",
   "error.networkLogin": "{server} 需要用户名和密码",
-  "error.networkUnreachable": "无法连接 {server}：{detail}"
+  "error.networkUnreachable": "无法连接 {server}：{detail}",
+  "settings.backup": "备份",
+  "settings.backupSave": "将设置保存到文件",
+  "settings.backupSaveHelp": "外观、语言、每个输出的处理、均衡器预设、播放列表和资料库文件夹。密码和登录信息保留在手机上。",
+  "settings.backupRestore": "从文件恢复设置",
+  "settings.backupSaved": "已保存：{name}",
+  "settings.backupNotOne": "此文件不是 BitSpring 的设置备份。",
+  "settings.backupConfirm": "用 BitSpring {version} 保存的设置替换当前设置？应用将重新启动。",
+  "settings.backupRestoreNow": "恢复",
+  "settings.backupFailed": "未能完成：{detail}",
+  "lib.wholeStorage": "所有文件夹"
 }

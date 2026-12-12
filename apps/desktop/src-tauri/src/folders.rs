@@ -66,9 +66,22 @@ pub fn roots(tracks: &[TrackInfo], folders: &[String]) -> Vec<Subfolder> {
 }
 
 /// Skipped folders no library folder holds any more (their folder was removed): forgotten,
-/// so the list doesn't keep rules that do nothing.
+/// so the list doesn't keep rules that do nothing. Not those on a card or USB drive that is
+/// out just now: its folder is back in the library when it is.
 pub fn drop_orphans(skipped: &mut Vec<String>, folders: &[String]) {
-    skipped.retain(|s| folders.iter().any(|f| Path::new(s).starts_with(f)));
+    drop_orphans_with(skipped, folders, |root| Path::new(root).exists());
+}
+
+fn drop_orphans_with(skipped: &mut Vec<String>, folders: &[String], mounted: impl Fn(&str) -> bool) {
+    skipped.retain(|s| folders.iter().any(|f| Path::new(s).starts_with(f)) || volume_root(s).is_some_and(|r| !mounted(r)));
+}
+
+/// "/storage/1234-ABCD/Music" → "/storage/1234-ABCD": a removable storage's root (not the
+/// phone's own, "/storage/emulated/…", which is never out).
+fn volume_root(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix("/storage/")?;
+    let name = rest.split('/').next().filter(|n| !n.is_empty() && *n != "emulated" && *n != "self")?;
+    Some(&path[.."/storage/".len() + name.len()])
 }
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -155,6 +168,18 @@ pub fn rebase_keys<V>(map: &mut std::collections::HashMap<String, V>, documents:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn skips_on_a_storage_that_is_out_are_kept() {
+        let mut skipped = vec![
+            "/storage/1234-ABCD/Podcasts".to_string(),
+            "/storage/emulated/0/Old".to_string(),
+            "/storage/5678-EF00/Ringtones".to_string(),
+        ];
+        // The card 1234-ABCD is out; 5678-EF00 is in, and its folder was removed.
+        super::drop_orphans_with(&mut skipped, &["/storage/emulated/0/Music".to_string()], |r| r != "/storage/1234-ABCD");
+        assert_eq!(skipped, ["/storage/1234-ABCD/Podcasts"]);
+    }
+
     use super::*;
 
     fn t(path: &str) -> TrackInfo {

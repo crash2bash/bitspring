@@ -34,7 +34,14 @@ fun TrackSortChip(selected: FolderSort, choices: List<FolderSort>, ownOrder: Str
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     var open by remember { mutableStateOf(false) }
-    fun label(k: FolderSort) = s.t(if (k == FolderSort.Name) ownOrder else "lib.trackSort.${k.id}")
+    fun label(k: FolderSort) = s.t(
+        when (k) {
+            FolderSort.Name -> ownOrder
+            // ("recently added", as the albums' order says it)
+            FolderSort.Added -> "lib.sort.added"
+            else -> "lib.trackSort.${k.id}"
+        },
+    )
     Box(modifier) {
         ToolChip(onClick = { open = true }, label = s.t("lib.trackSortLabel")) {
             ChipText(label(selected), false)

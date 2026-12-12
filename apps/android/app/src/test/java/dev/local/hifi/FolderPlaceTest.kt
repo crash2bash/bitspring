@@ -9,7 +9,9 @@ import dev.local.hifi.core.folderLabel
 import dev.local.hifi.core.folderName
 import dev.local.hifi.core.homeOf
 import dev.local.hifi.core.isInside
+import dev.local.hifi.core.isStorageRoot
 import dev.local.hifi.core.parentOf
+import dev.local.hifi.core.pickable
 import dev.local.hifi.core.removableCount
 import dev.local.hifi.core.sheetFolder
 import dev.local.hifi.core.volumeOf
@@ -89,5 +91,27 @@ class FolderPlaceTest {
         assertEquals(2, removableCount(status))
         assertEquals(music, homeOf("$music/Podcasts/Old", status.folders))
         assertEquals("Podcasts / Old", below("$music/Podcasts/Old", music))
+    }
+
+    @Test
+    fun thePickerIsAskedForAFolderBelowAStoragesRoot() {
+        val root = "/storage/emulated/0"
+        // The library scans the whole storage; the picker gives a folder in it, not the root.
+        val hidden = listOf(root, "/storage/1234-ABCD")
+        assertEquals("$root/Music", sheetFolder(listOf(tr("$root/Music/Rips/cd.flac", 45 * 60.0)), hidden))
+        assertEquals("/storage/1234-ABCD/Rips", sheetFolder(listOf(tr("/storage/1234-ABCD/Rips/cd.flac", 45 * 60.0)), hidden))
+        // Nor Download itself: the folder in it.
+        assertEquals("$root/Download/CD", pickable(root, "$root/Download/CD/cd.flac"))
+        assertEquals("$root/Download/CD", pickable("$root/Download", "$root/Download/CD/x/cd.flac"))
+        // Right in the root or in Download: nothing the picker gives.
+        assertNull(pickable(root, "$root/cd.flac"))
+        assertNull(pickable(root, "$root/Download/cd.flac"))
+        // A folder added below them is asked for as it is.
+        assertEquals("$root/Music/Rips", pickable("$root/Music/Rips", "$root/Music/Rips/a/cd.flac"))
+        // Once Music is given, or in the app's own folder, there is nothing more to ask for.
+        assertNull(sheetFolder(listOf(tr("$root/Music/Rips/cd.flac", 45 * 60.0)), hidden, listOf("$root/Music")))
+        assertNull(sheetFolder(listOf(tr("$root/Android/data/app.bitspring.player/files/Music/cd.flac", 45 * 60.0)), hidden))
+        assertTrue(isStorageRoot(root))
+        assertFalse(isStorageRoot("$root/Music"))
     }
 }

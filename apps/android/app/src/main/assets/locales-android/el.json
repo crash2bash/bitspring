@@ -32,5 +32,15 @@
   "net.connecting": "Σύνδεση…",
   "net.refused": "{server}: το όνομα χρήστη και ο κωδικός δεν έγιναν δεκτά.",
   "error.networkLogin": "{server}: απαιτούνται όνομα χρήστη και κωδικός",
-  "error.networkUnreachable": "δεν ήταν δυνατή η επικοινωνία με {server}: {detail}"
+  "error.networkUnreachable": "δεν ήταν δυνατή η επικοινωνία με {server}: {detail}",
+  "settings.backup": "Αντίγραφο ασφαλείας",
+  "settings.backupSave": "Αποθήκευση ρυθμίσεων σε αρχείο",
+  "settings.backupSaveHelp": "Εμφάνιση, γλώσσα, επεξεργασία κάθε εξόδου, προεπιλογές ισοσταθμιστή, λίστες αναπαραγωγής και φάκελοι βιβλιοθήκης. Οι κωδικοί και οι συνδέσεις μένουν στο τηλέφωνο.",
+  "settings.backupRestore": "Επαναφορά ρυθμίσεων από αρχείο",
+  "settings.backupSaved": "Αποθηκεύτηκε: {name}",
+  "settings.backupNotOne": "Αυτό το αρχείο δεν είναι αντίγραφο ρυθμίσεων του BitSpring.",
+  "settings.backupConfirm": "Αντικατάσταση των τωρινών ρυθμίσεων με αυτές που αποθήκευσε το BitSpring {version}; Η εφαρμογή ξεκινά ξανά.",
+  "settings.backupRestoreNow": "Επαναφορά",
+  "settings.backupFailed": "Δεν έγινε: {detail}",
+  "lib.wholeStorage": "Όλοι οι φάκελοι"
 }

@@ -89,6 +89,13 @@ class PlaybackService : Service() {
     /** A DAC's volume going away waits this long before the keys go back to Android's own
      *  volume: between two tracks it goes and comes straight back. */
     private const val LOCAL_AFTER_MS = 1500L
+    /** The wake lock is let go this long after our USB stream stops or the music pauses: a
+     *  track that can't join on to the one before (a lossy one with the lossy enhancers on,
+     *  another rate) stops the stream and starts a new one, and in between, with the screen
+     *  off, Android would put the CPU to sleep until something woke it (seconds to a minute
+     *  of silence on a 4PDA tester's Redmi). Opening the next track can take a few seconds on
+     *  a slow phone and card. */
+    private const val WAKE_RELEASE_AFTER_MS = 10_000L
 
     /** Music, as the session and the route of Android's media volume see it. */
     private val MEDIA: AudioAttributes = AudioAttributes.Builder()
@@ -580,20 +587,35 @@ class PlaybackService : Service() {
      * wake lock for us, but with our driver nothing does, and with the screen off Android may let
      * the CPU sleep between our wake-ups (dropouts) or suspend altogether. Held only while a
      * stream on our driver runs and the playback isn't paused or finished (the queue thread
-     * reports both through [progress]); let go on pause, stop, a stream error (it pauses),
-     * [clear] and the service's end. Not on a timeout: it follows those events instead.
+     * reports both through [progress]); let go [WAKE_RELEASE_AFTER_MS] after a pause, a stop or
+     * a stream error (it pauses), at once on [clear], [end] and the service's end (`now`). Not
+     * on a timeout while it plays: it follows those events instead.
      */
     @SuppressLint("WakelockTimeout")
-    private fun syncWakeLock(ctx: Context) {
+    private fun syncWakeLock(ctx: Context, now: Boolean = false) {
       val want = playing && usbStreams > 0
       val held = wakeLock?.isHeld == true
-      if (want && !held) {
-        val lock = wakeLock ?: ctx.applicationContext.getSystemService(PowerManager::class.java)
-          .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BitSpring:usb-playback")
-          .also { it.setReferenceCounted(false); wakeLock = it }
-        lock.acquire()
-        Log.i("BitSpring", "wake lock: held while our USB driver plays")
-      } else if (!want && held) {
+      if (want) {
+        // Back before the delayed release ran (the next track's stream): kept, never let go.
+        main.removeCallbacks(releaseWakeLock)
+        if (!held) {
+          val lock = wakeLock ?: ctx.applicationContext.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BitSpring:usb-playback")
+            .also { it.setReferenceCounted(false); wakeLock = it }
+          lock.acquire()
+          Log.i("BitSpring", "wake lock: held while our USB driver plays")
+        }
+      } else if (held) {
+        main.removeCallbacks(releaseWakeLock)
+        // (While it waits the lock is still held, so the delay itself runs: uptime goes on.)
+        if (now) releaseWakeLock.run() else main.postDelayed(releaseWakeLock, WAKE_RELEASE_AFTER_MS)
+      }
+    }
+
+    /** Let the wake lock go, unless our USB driver plays again by now (see [syncWakeLock]). */
+    private val releaseWakeLock = Runnable {
+      if (playing && usbStreams > 0) return@Runnable
+      if (wakeLock?.isHeld == true) {
         wakeLock?.release()
         Log.i("BitSpring", "wake lock: let go")
       }
@@ -640,7 +662,7 @@ class PlaybackService : Service() {
     private fun teardown(ctx: Context) {
       live = false
       playing = false
-      syncWakeLock(ctx)
+      syncWakeLock(ctx, now = true)
       main.removeCallbacks(toLocal)
       // (One still starting is stopped by its onStartCommand, once it is foreground as owed.)
       if (!starting) ctx.stopService(Intent(ctx, PlaybackService::class.java))
@@ -749,6 +771,7 @@ class PlaybackService : Service() {
   override fun onDestroy() {
     if (running === this) running = null
     // (Normally let go already: clear() stops the service.)
+    main.removeCallbacks(releaseWakeLock)
     wakeLock?.let {
       if (it.isHeld) {
         it.release()

@@ -222,6 +222,8 @@ data class LibraryStatus(
     val revision: Long = 0,
     /** Library folders whose CUE sheets Android hides until the folder is given in the picker. */
     val hidden: List<String> = emptyList(),
+    /** Android: the folders given in the system's picker: their sheets are read ([sheetFolder]). */
+    val granted: List<String> = emptyList(),
 )
 
 @Serializable
