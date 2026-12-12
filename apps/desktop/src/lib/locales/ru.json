@@ -264,8 +264,8 @@
   "enh.losslessNote": "Lossless-файлов эти настройки не касаются — они идут как раньше.",
   "enh.footerLossy": "Lossless-файлы идут в DAC bit-perfect, MP3 и AAC — с исправлениями.",
   "enh.footerPure": "Обработка выключена: сигнал идёт в DAC bit-perfect.",
-  "enh.footerPureShared": "Обработка выключена: приложение отдаёт сэмплы файла без изменений.",
-  "enh.footerLossyShared": "Lossless-файлы уходят из приложения без изменений, MP3 и AAC — с исправлениями.",
+  "enh.footerPureShared": "Обработка выключена.",
+  "enh.footerLossyShared": "Lossless-файлы без обработки, MP3 и AAC — с исправлениями.",
   "enh.footerOn": "Bit-perfect отключён из-за: {what}. Без этого lossless-файлы снова идут в DAC нетронутыми.",
 
   "dev.choose": "Выберите выход",

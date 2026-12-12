@@ -264,8 +264,8 @@
   "enh.losslessNote": "Verlustfreie Dateien betreffen diese Einstellungen nicht; sie laufen wie bisher.",
   "enh.footerLossy": "Verlustfreie Dateien gehen bit-perfect an den DAC, MP3 und AAC mit Korrekturen.",
   "enh.footerPure": "Keine Bearbeitung aktiv: Das Signal geht bit-perfect an den DAC.",
-  "enh.footerPureShared": "Keine Verarbeitung an: Die App gibt die Samples der Datei unverändert weiter.",
-  "enh.footerLossyShared": "Verlustfreie Dateien verlassen die App unverändert, MP3 und AAC mit Korrekturen.",
+  "enh.footerPureShared": "Keine Verarbeitung an.",
+  "enh.footerLossyShared": "Verlustfreie Dateien ohne Verarbeitung, MP3 und AAC mit Korrekturen.",
   "enh.footerOn": "Bit-perfect ist aus wegen: {what}. Ohne das gehen verlustfreie Dateien wieder unberührt an den DAC.",
 
   "dev.choose": "Ausgang wählen",

@@ -264,8 +264,8 @@
   "enh.losslessNote": "Tapsfrie filer påvirkes ikke av disse innstillingene; de spilles som før.",
   "enh.footerLossy": "Tapsfrie filer går bit-perfect til DAC-en, MP3 og AAC med korrigeringer.",
   "enh.footerPure": "Ingen behandling er på: signalet går bit-perfect til DAC-en.",
-  "enh.footerPureShared": "Ingen behandling er på: appen sender filens sampler uendret.",
-  "enh.footerLossyShared": "Tapsfrie filer forlater appen uendret, MP3 og AAC med korrigeringer.",
+  "enh.footerPureShared": "Ingen behandling er på.",
+  "enh.footerLossyShared": "Tapsfrie filer uten behandling, MP3 og AAC med korrigeringer.",
   "enh.footerOn": "Bit-perfect er slått av på grunn av: {what}. Uten det går tapsfrie filer urørt til DAC-en igjen.",
 
   "dev.choose": "Velg en utgang",

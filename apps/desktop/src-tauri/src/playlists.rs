@@ -103,6 +103,11 @@ fn store_path(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_data_dir().ok()?.join("playlists.json"))
 }
 
+/// `text` reads as the store's file: what loading it at a start takes, not sets aside.
+pub fn file_reads(text: &str) -> bool {
+    serde_json::from_str::<Vec<Playlist>>(text).is_ok()
+}
+
 impl Playlists {
     fn with<R>(&self, app: &AppHandle, f: impl FnOnce(&mut Vec<Playlist>) -> R) -> R {
         let mut g = self.0.lock().unwrap();

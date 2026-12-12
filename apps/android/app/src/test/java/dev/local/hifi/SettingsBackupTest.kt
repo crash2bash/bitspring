@@ -25,7 +25,7 @@ class SettingsBackupTest {
         File(d, "files").mkdirs()
         File(d, "files/ui-settings.json").writeText("""{"look":"glass","language":"ru","dspByDevice":{"usb:1":{"settings":{"headroom":true}}}}""")
         File(d, "eq.json").writeText("""{"presets":[{"id":"a","name":"HD 600"}]}""")
-        File(d, "playlists.json").writeText("""[{"id":"p1","name":"Road","entries":[]}]""")
+        File(d, "playlists.json").writeText("""[{"id":"p1","name":"Road","created":1,"updated":2,"entries":[]}]""")
         File(d, "library.json").writeText("""{"folders":["/storage/emulated/0","/storage/1234-ABCD/Hi-Res"],"tracks":[{"path":"/x.flac"}],"skipped":["/storage/emulated/0/Podcasts"]}""")
         // Not in a backup: what holds sign-ins, and what the app measured.
         File(d, "network.json").writeText("""{"smb":[{"host":"nas"}]}""")
@@ -98,6 +98,7 @@ class SettingsBackupTest {
         assertNull(SettingsBackup.read("""{"format":"bitspring-settings","version":1,"library":{"folders":[1]}}"""))
         // A playlist or a preset its reader can't take.
         assertNull(SettingsBackup.read("""{"format":"bitspring-settings","version":1,"files":{"playlists.json":[{}]}}"""))
+        assertNull(SettingsBackup.read("""{"format":"bitspring-settings","version":1,"files":{"playlists.json":[{"id":"p","name":"N","entries":[]}]}}"""))
         assertNull(SettingsBackup.read("""{"format":"bitspring-settings","version":1,"files":{"eq.json":{"presets":[{"id":"a"}]}}}"""))
         // Only folders on the phone's storages are taken.
         val lists = SettingsBackup.read("""{"format":"bitspring-settings","version":1,"library":{"folders":["/","Music","/storage/emulated/0/Music","/storage/emulated/0/../.."]}}""")!!
@@ -108,6 +109,51 @@ class SettingsBackupTest {
         assertEquals(setOf("eq.json"), b!!.files.keys)
         assertNull(b.folders)
         assertTrue(SettingsBackup.read("""{"format":"bitspring-settings","version":1}""")!!.isEmpty)
+    }
+
+    @Test
+    fun aRestoreThatCantBeWrittenWholeChangesNothing() {
+        val text = SettingsBackup.pack(phone().also { File(it, "eq.json").writeText("""{"presets":[{"id":"b","name":"HE-1"}]}""") }, "0.30.2")
+        val d = phone()
+        val eq = File(d, "eq.json").readText()
+        val playlists = File(d, "playlists.json").readText()
+        SettingsBackup.stage(d, text)
+        // The playlists can't be written (as on a full storage): the EQ, written before them, isn't put in place either.
+        File(d, "playlists.json.restore-tmp").mkdirs()
+        assertThrows(IOException::class.java) { SettingsBackup.applyStaged(d) }
+        assertEquals(eq, File(d, "eq.json").readText())
+        assertEquals(playlists, File(d, "playlists.json").readText())
+        assertFalse(File(d, "eq.json.restore-tmp").exists())
+        assertFalse(File(d, SettingsBackup.LIBRARY_RESTORE).exists())
+        // Not tried again at the next start, over what is changed meanwhile.
+        assertFalse(File(d, SettingsBackup.STAGED).exists())
+    }
+
+    @Test
+    fun aRestoreThatStopsHalfWayInPlacePutsBackWhatWasThere() {
+        val text = SettingsBackup.pack(phone().also { File(it, "eq.json").writeText("""{"presets":[{"id":"b","name":"HE-1"}]}""") }, "0.30.2")
+        val d = phone()
+        val ui = File(d, "files/ui-settings.json").readText()
+        val eq = File(d, "eq.json").readText()
+        val playlists = File(d, "playlists.json").readText()
+        SettingsBackup.stage(d, text)
+        // The settings and the EQ go aside, then the playlists can't: what went aside comes back.
+        File(d, "playlists.json.restore-old/x").mkdirs()
+        assertThrows(IOException::class.java) { SettingsBackup.applyStaged(d) }
+        assertEquals(ui, File(d, "files/ui-settings.json").readText())
+        assertEquals(eq, File(d, "eq.json").readText())
+        assertEquals(playlists, File(d, "playlists.json").readText())
+        assertFalse(File(d, "eq.json.restore-tmp").exists())
+        assertFalse(File(d, "eq.json.restore-old").exists())
+        assertFalse(File(d, SettingsBackup.LIBRARY_RESTORE).exists())
+    }
+
+    @Test
+    fun settingsTooBigAreRefusedBeforeTheyAreRead() {
+        val d = phone()
+        java.io.RandomAccessFile(File(d, "playlists.json"), "rw").use { it.setLength(SettingsBackup.MAX_BYTES + 1) }
+        val e = assertThrows(IOException::class.java) { SettingsBackup.pack(d, "0.30.2") }
+        assertTrue("too big" in e.message.orEmpty())
     }
 
     @Test

@@ -264,8 +264,8 @@
   "enh.losslessNote": "Tabsfri filer påvirkes ikke af disse indstillinger; de afspilles som før.",
   "enh.footerLossy": "Tabsfri filer går bit-perfect til DAC'en, MP3 og AAC med korrektioner.",
   "enh.footerPure": "Ingen behandling er slået til: signalet går bit-perfect til DAC'en.",
-  "enh.footerPureShared": "Ingen behandling er slået til: appen sender filens samples uændret.",
-  "enh.footerLossyShared": "Tabsfri filer forlader appen uændret, MP3 og AAC med rettelser.",
+  "enh.footerPureShared": "Ingen behandling er slået til.",
+  "enh.footerLossyShared": "Tabsfri filer uden behandling, MP3 og AAC med rettelser.",
   "enh.footerOn": "Bit-perfect er slået fra på grund af: {what}. Uden det går tabsfri filer igen urørt til DAC'en.",
 
   "dev.choose": "Vælg en udgang",

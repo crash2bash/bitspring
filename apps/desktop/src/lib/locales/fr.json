@@ -264,8 +264,8 @@
   "enh.losslessNote": "Ces réglages ne concernent pas les fichiers sans perte : ils sont lus comme avant.",
   "enh.footerLossy": "Les fichiers sans perte partent vers le DAC en bit-perfect, le MP3 et l’AAC avec corrections.",
   "enh.footerPure": "Aucun traitement actif : le signal part vers le DAC en bit-perfect.",
-  "enh.footerPureShared": "Aucun traitement activé : l'application transmet les échantillons du fichier sans modification.",
-  "enh.footerLossyShared": "Les fichiers sans perte quittent l'application sans modification, MP3 et AAC avec des corrections.",
+  "enh.footerPureShared": "Aucun traitement activé.",
+  "enh.footerLossyShared": "Fichiers sans perte sans traitement, MP3 et AAC avec des corrections.",
   "enh.footerOn": "Le bit-perfect est désactivé à cause de : {what}. Sans cela, les fichiers sans perte repartent intacts vers le DAC.",
 
   "dev.choose": "Choisir une sortie",

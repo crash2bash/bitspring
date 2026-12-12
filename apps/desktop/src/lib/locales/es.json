@@ -264,8 +264,8 @@
   "enh.losslessNote": "Estos ajustes no afectan a los archivos sin pérdida; se reproducen como antes.",
   "enh.footerLossy": "Los archivos sin pérdida llegan al DAC bit-perfect; MP3 y AAC, con correcciones.",
   "enh.footerPure": "Ningún procesamiento activo: la señal llega al DAC bit-perfect.",
-  "enh.footerPureShared": "No hay procesamiento activado: la app envía las muestras del archivo sin cambios.",
-  "enh.footerLossyShared": "Los archivos sin pérdida salen de la app sin cambios; MP3 y AAC, con correcciones.",
+  "enh.footerPureShared": "No hay procesamiento activado.",
+  "enh.footerLossyShared": "Archivos sin pérdida sin procesamiento; MP3 y AAC, con correcciones.",
   "enh.footerOn": "El bit-perfect está desactivado por: {what}. Sin eso, los archivos sin pérdida vuelven a llegar intactos al DAC.",
 
   "dev.choose": "Elige una salida",

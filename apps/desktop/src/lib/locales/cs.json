@@ -264,8 +264,8 @@
   "enh.losslessNote": "Bezeztrátových souborů se tato nastavení netýkají; hrají jako dřív.",
   "enh.footerLossy": "Bezeztrátové soubory jdou do převodníku bit-perfect, MP3 a AAC s korekcemi.",
   "enh.footerPure": "Žádné zpracování není zapnuté: signál jde do převodníku bit-perfect.",
-  "enh.footerPureShared": "Žádné zpracování není zapnuté: aplikace posílá vzorky souboru beze změny.",
-  "enh.footerLossyShared": "Bezeztrátové soubory opouštějí aplikaci beze změny, MP3 a AAC s opravami.",
+  "enh.footerPureShared": "Žádné zpracování není zapnuté.",
+  "enh.footerLossyShared": "Bezeztrátové soubory bez zpracování, MP3 a AAC s opravami.",
   "enh.footerOn": "Bit-perfect je vypnutý kvůli: {what}. Bez toho jdou bezeztrátové soubory do převodníku zase nedotčené.",
 
   "dev.choose": "Vyberte výstup",

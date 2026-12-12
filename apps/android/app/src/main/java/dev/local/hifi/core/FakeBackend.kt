@@ -246,6 +246,7 @@ class FakeBackend(coverDir: File) : Backend {
             // Taken and forgotten: the stand-in has no processing, no library, no output volume.
             "set_dsp" -> """{"signal":null,"convolution":null}"""
             "set_fades", "set_crossfade", "set_native_rate", "set_bit_perfect_outputs", "output_volume", "cover_path" -> "null"
+            "store_reads" -> "true"
             "eq_state" -> json.encodeToString(EqState())
             "loudness_status" -> json.encodeToString(LoudnessStatus())
             "loudness_analyze", "loudness_write_tags" -> "null"

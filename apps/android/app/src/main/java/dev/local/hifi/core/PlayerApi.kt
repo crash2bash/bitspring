@@ -91,8 +91,16 @@ class PlayerApi(private val backend: Backend) {
     /** The outputs (settings keys) in Bit-perfect mode, all of them: no processing and no EQ
      *  there, whatever is kept for them, and Android's own outputs at the file's own rate. What
      *  plays restarts in place if its output came in or left: its new signal path, else null. */
-    suspend fun setBitPerfectOutputs(keys: List<String>): Signal? = call("set_bit_perfect_outputs") {
+    /** [restart] false: what plays isn't restarted for it (the caller is about to restart it). */
+    suspend fun setBitPerfectOutputs(keys: List<String>, restart: Boolean = true): Signal? = call("set_bit_perfect_outputs") {
         putJsonArray("keys") { keys.forEach { add(it) } }
+        put("restart", restart)
+    }
+    /** [text] reads as the core's store [name] ("eq.json", "playlists.json") does at a start, by
+     *  that store's own reader (a settings backup's file, before it replaces a working one). */
+    suspend fun storeReads(name: String, text: String): Boolean = call("store_reads") {
+        put("name", name)
+        put("text", text)
     }
     /** Android: the app, the device and the logger's last lines, as one text for a tester to
      *  send us (native only). */
