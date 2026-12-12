@@ -235,6 +235,9 @@ class PlayerState(
         }
     }
 
+    /** The output log to send us ([PlayerApi.outputLog]); empty when the core couldn't answer. */
+    suspend fun outputLog(): String = runCatching { api.outputLog() }.getOrDefault("")
+
     // ---- processing, per output ----------------------------------------------------------------
 
     /** Each output's processing, by settings key. An output without an entry has the defaults. */
@@ -326,8 +329,21 @@ class PlayerState(
 
     /** What the page did once, at its start: the outputs and the picked one's processing (with a
      *  step down the backend took while no screen saw it), fades and crossfade, the marks, the
-     *  play modes, and from then on the engine's events. */
+     *  play modes, and from then on the engine's events. (And Android's native-rate choice,
+     *  which the page never had.) */
     fun load() {
+        // First, before anything can start a track: the engine opens Android's output by it.
+        // (In turn with the choices made after it: see [pickNativeRate].) A track or the channel
+        // test waits for it ([nativeRateSent]); a failure leaves the engine's default.
+        scope.launch {
+            try {
+                nativeRateSends.withLock { runCatching { api.setNativeRate(nativeRate) } }
+                // The outputs in Bit-perfect mode too: a track can't start with their processing.
+                bitPerfectSends.withLock { runCatching { api.setBitPerfectOutputs(bitPerfectOutputs) } }
+            } finally {
+                nativeRateSent.complete(Unit)
+            }
+        }
         scope.launch {
             refreshDevices()
             // The EQ of an earlier version needs the device list too; nothing here waits for it.
@@ -612,6 +628,8 @@ class PlayerState(
     // ---- playing -----------------------------------------------------------------------------
 
     private suspend fun playIndexNow(i: Int, startAt: Double = 0.0, paused: Boolean = false) {
+        // (At the start: not before the engine has the native-rate choice, see [load].)
+        nativeRateSent.await()
         if (i < 0 || i >= q.paths.size || selected.isEmpty()) return
         val path = q.paths[i]
         val from = q.index
@@ -943,6 +961,16 @@ class PlayerState(
     fun pickExclusive(on: Boolean) {
         if (on == exclusive) return
         exclusive = on
+        // Bit-perfect mode on a USB DAC is our driver: without it, the mode is off there too.
+        if (!on) {
+            val usb = bitPerfectOutputs.filter(::isUsbKey)
+            if (usb.isNotEmpty()) {
+                val next = bitPerfectOutputs - usb.toSet()
+                bitPerfectOutputs = next
+                settings.putStringList("bitPerfectOutputs", next)
+                sendBitPerfect(next)
+            }
+        }
         // Native DSD goes only over our own driver: a listening check can't go on without it.
         // (The output switch below restarts what plays: the cancel doesn't too.)
         if (!on) cancelListeningCheck(restart = false)
@@ -1384,6 +1412,7 @@ class PlayerState(
         if (uid.isEmpty()) return
         scope.launch {
             try {
+                nativeRateSent.await()
                 val signal = api.channelTest(uid)
                 testing = true
                 error = null
@@ -1439,6 +1468,120 @@ class PlayerState(
         settings.putDouble("crossfade", secs)
         quietly { api.setCrossfade(secs) }
     }
+
+    /** "Track's own rate on the built-in DAC": "off" | "auto" | "always" ([NATIVE_RATE_MODES]),
+     *  saved as `nativeRate`. "auto" by default: it changes nothing where Android can't confirm
+     *  the output runs at the file's rate. */
+    var nativeRate by mutableStateOf(nativeRateMode(settings.string("nativeRate", "auto")))
+        private set
+
+    /** Another native-rate choice: the engine takes it for the next track it opens, so what
+     *  plays on an output the setting is for starts again where it was (as [pickExclusive] does),
+     *  once the engine has it. */
+    fun pickNativeRate(mode: String) {
+        if (mode == nativeRate || mode !in NATIVE_RATE_MODES) return
+        nativeRate = mode
+        settings.putString("nativeRate", mode)
+        val restart = canRestartQueueTrack && offersNativeRate(device)
+        val i = q.index
+        val rev = now?.rev
+        val path = now?.path
+        val out = selected
+        val mine = ++nativeRateChoices
+        scope.launch {
+            // The engine gets the choices in the order they were made (the lock is fair), so
+            // the last one stays.
+            nativeRateSends.withLock { runCatching { api.setNativeRate(mode) } }
+            // Only the latest choice restarts, and only the playback it was made on, on the
+            // same output, as it is now.
+            val same = q.index == i && now?.rev == rev && now?.path == path && selected == out
+            if (restart && mine == nativeRateChoices && same && canRestartQueueTrack) {
+                playIndexNow(i, status.position, status.paused)
+            }
+        }
+    }
+
+    // ---- Bit-perfect mode, per output ------------------------------------------------------
+
+    /**
+     * The outputs (settings keys) in Bit-perfect mode, saved as `bitPerfectOutputs`. The engine
+     * passes their processing and EQ by while they are in it, and keeps them as they are, for
+     * when the mode is off again; Android's own outputs then play at the file's own rate
+     * wherever Android takes it (see [bitPerfectOffer]).
+     */
+    var bitPerfectOutputs by mutableStateOf(
+        // (A USB DAC's mode is our driver: one saved without it, the app stopped between the
+        // two, is off, and stays off when the driver is turned on again.)
+        settings.stringList("bitPerfectOutputs").let { saved ->
+            saved.filter { exclusive || !isUsbKey(it) }.also { if (it != saved) settings.putStringList("bitPerfectOutputs", it) }
+        },
+    )
+        private set
+
+    private fun isUsbKey(key: String) = key.startsWith("android:Usb:")
+
+    /** The output picked, while it is listed: a network player not found yet has none. Bit-perfect
+     *  mode goes by it, as the output sheet's switch does, not by [device] (which falls back to
+     *  the system's default meanwhile: a switch shown there would act on another output). */
+    val picked: Device? get() = devices.find { it.uid == selected }
+
+    /** The picked output is in Bit-perfect mode. */
+    val bitPerfectMode: Boolean get() = picked?.let { it.key in bitPerfectOutputs } == true
+
+    /**
+     * Bit-perfect mode on or off for the picked output, where it can be had ([bitPerfectOffer]).
+     * On a USB DAC it turns "Bit-perfect for USB DACs" on as well (off leaves it be). What plays
+     * there goes on in place without its processing, or with it again.
+     */
+    fun setBitPerfectMode(on: Boolean) {
+        val d = picked ?: return
+        if (on && !bitPerfectOffer(d).possible) return
+        val next = if (on) bitPerfectOutputs.filter { it != d.key } + d.key else bitPerfectOutputs.filter { it != d.key }
+        if (next == bitPerfectOutputs) return
+        bitPerfectOutputs = next
+        settings.putStringList("bitPerfectOutputs", next)
+        val driver = on && d.transport == "Usb" && !exclusive
+        // (Not if the mode left it meanwhile: the driver turned off again took it out.)
+        sendBitPerfect(next, then = { if (driver && d.key in bitPerfectOutputs) pickExclusive(true) })
+    }
+
+    /** The outputs in Bit-perfect mode to the engine, in the order changed (the lock is fair: the
+     *  last is the engine's). What plays restarts there if its output came in or left; a restart
+     *  that failed says why, as a processing change does. [then] runs after, on success or not. */
+    private fun sendBitPerfect(next: List<String>, then: () -> Unit = {}) {
+        scope.launch {
+            try {
+                val restarted = bitPerfectSends.withLock { api.setBitPerfectOutputs(next) } != null
+                if (next == bitPerfectOutputs) {
+                    // The signal as the engine has it after the restart, for the track shown if
+                    // that is the one it restarted (one that began meanwhile has its own rev:
+                    // the next poll brings it, with this signal).
+                    val fresh = if (restarted) api.nowPlaying() else null
+                    val n = now
+                    if (fresh != null && n != null && fresh.rev == n.rev && !testing) now = n.copy(signal = fresh.signal)
+                    error = null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = UiError("err.dsp", cause = engineError(e))
+            }
+            // (After the engine has the mode: the switch to our driver restarts what plays.)
+            then()
+        }
+    }
+
+    /** Bit-perfect mode's sends to the engine, one at a time in the order made. */
+    private val bitPerfectSends = Mutex()
+
+    /** Native-rate sends to the engine, one at a time in the order made. */
+    private val nativeRateSends = Mutex()
+
+    /** The first native-rate send at the start ([load]) is over, whatever came of it. */
+    private val nativeRateSent = CompletableDeferred<Unit>()
+
+    /** Bumped on every native-rate choice: only the latest one restarts the track. */
+    private var nativeRateChoices = 0
 
     // ---- the phone remote ----------------------------------------------------------------------
 

@@ -5,11 +5,12 @@
 //! - the music folders, the system's folder picker for adding more, and the moment storage
 //!   permission is granted (library rescan);
 //! - the `log` messages, to logcat under the tag `BitSpring` (`adb logcat -s BitSpring`).
+//!   The last of them stay in memory too: [`output_log`] hands them to a tester without adb.
 //!
 //! Same shape as `apple_media.rs` and `windows_media.rs`, so `lib.rs` drives both the same way.
 
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{jdouble, jint};
@@ -17,6 +18,7 @@ use jni::{JNIEnv, JavaVM};
 use tauri::{AppHandle, Manager};
 
 use crate::AppState;
+use crate::log_ring::{self, LogRing};
 
 const SERVICE: &str = "dev.local.hifi.PlaybackService";
 
@@ -43,8 +45,15 @@ pub(crate) fn with_env<R>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::
 }
 
 /// `log` to logcat, tag "BitSpring": the app's and the engine's messages from Info up
-/// (Debug for the USB driver), other crates' from Warn up.
+/// (Debug for the USB driver), other crates' from Warn up. The engine's output diagnostics
+/// also go to [`RING`] ([`log_ring::shareable`]), without URLs and paths ([`log_ring::scrub`]):
+/// nothing there names what the user listens to.
 struct Logcat;
+
+/// What the logger wrote last of the engine's output diagnostics, with the time and level: the
+/// output log a tester sends us.
+/// About 2000 lines of a session with a USB DAC is a few plug-ins and track changes.
+static RING: Mutex<LogRing> = Mutex::new(LogRing::new(2000, 300_000));
 
 #[link(name = "log")]
 unsafe extern "C" {
@@ -72,6 +81,9 @@ impl log::Log for Logcat {
             log::Level::Trace => 2,
         };
         let text = if r.target().starts_with("hifi") { r.args().to_string() } else { format!("{}: {}", r.target(), r.args()) };
+        if log_ring::shareable(r.target()) {
+            remember(r.level(), &text);
+        }
         let Ok(text) = std::ffi::CString::new(text.replace('\0', " ")) else { return };
         // SAFETY: both are NUL-terminated strings that live through the call.
         unsafe { __android_log_write(prio, c"BitSpring".as_ptr(), text.as_ptr()) };
@@ -81,6 +93,45 @@ impl log::Log for Logcat {
 }
 
 static LOGCAT: Logcat = Logcat;
+
+/// One line into [`RING`]: "13:05:09.042 I text". Made before the lock is taken.
+fn remember(level: log::Level, text: &str) {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    let letter = match level {
+        log::Level::Error => 'E',
+        log::Level::Warn => 'W',
+        log::Level::Info => 'I',
+        log::Level::Debug => 'D',
+        log::Level::Trace => 'V',
+    };
+    let line = format!("{} {letter} {}", log_ring::clock(now), log_ring::scrub(text));
+    RING.lock().unwrap_or_else(|e| e.into_inner()).push(line);
+}
+
+/// The output log: which app and device this is, then the logger's last lines, oldest first.
+/// What a tester sends us when the sound isn't right and there is no adb at hand.
+pub fn output_log(version: &str) -> String {
+    // (Before the ring's lock: a JNI failure logs, and that takes the lock.)
+    let device = with_env(|env, _| {
+        let mut build = |class: &str, field: &str| -> jni::errors::Result<String> {
+            let v = env.get_static_field(class, field, "Ljava/lang/String;")?.l()?;
+            Ok(if v.is_null() { "?".into() } else { env.get_string(&v.into())?.into() })
+        };
+        let maker = build("android/os/Build", "MANUFACTURER")?;
+        let model = build("android/os/Build", "MODEL")?;
+        let device = build("android/os/Build", "DEVICE")?;
+        let firmware = build("android/os/Build", "DISPLAY")?;
+        let release = build("android/os/Build$VERSION", "RELEASE")?;
+        let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
+        Ok(format!("Device: {maker} {model} ({device})\nAndroid: {release} (SDK {sdk})\nFirmware: {firmware}"))
+    })
+    .unwrap_or_else(|| "Device: unknown (Android didn't say)".into());
+    let (count, lines) = {
+        let ring = RING.lock().unwrap_or_else(|e| e.into_inner());
+        (ring.len(), ring.text())
+    };
+    format!("BitSpring output log\nApp: {version}\n{device}\nLines: {count} (the last ones; times are UTC)\n\n{lines}")
+}
 
 /// Send `log` messages to logcat. First thing at start-up; once is enough.
 pub fn init_logging() {

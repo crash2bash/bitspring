@@ -44,6 +44,8 @@ import dev.local.hifi.core.artistLabel
 import dev.local.hifi.core.UiSettings
 import dev.local.hifi.core.errorLine
 import dev.local.hifi.core.readout
+import dev.local.hifi.core.SignalState
+import dev.local.hifi.core.bitPerfectOffer
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.ui.components.Ic
 import dev.local.hifi.ui.components.Stars
@@ -106,7 +108,7 @@ fun UiSettings.pickFace(f: Face) {
 
 /** The Player tab: what plays, how it reaches the DAC, and the keys. */
 @Composable
-fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, modifier: Modifier = Modifier, onGoto: (LibraryGoto.Kind) -> Unit = {}) {
+fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, modifier: Modifier = Modifier, onGoto: (LibraryGoto.Kind) -> Unit = {}, onOutput: () -> Unit = {}) {
     CountCompositions("PlayerScreen")
     val s = LocalStrings.current
     // What the engine plays, for the signal; what is shown, for the rest: the same track, or the
@@ -122,9 +124,14 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
     // for the whole screen.
     val status = player.steadyStatus
     val restoredTitle = if (now == null && !testing) shown?.title else null
-    val readout = remember(now, status, player.deviceName, error, testing, restoredTitle, s) {
-        s.readout(now, status, player.deviceName, error?.let { s.errorLine(it) }, testing, restoredTitle)
+    val bitPerfectMode = player.bitPerfectMode
+    val readout = remember(now, status, player.deviceName, error, testing, restoredTitle, s, bitPerfectMode) {
+        s.readout(now, status, player.deviceName, error?.let { s.errorLine(it) }, testing, restoredTitle, bitPerfectMode)
     }
+    // The way to Bit-perfect mode, under the verdict: something plays, not bit-perfect, on an
+    // output that can have the mode and isn't in it.
+    val offerMode = now != null && !testing && !bitPerfectMode && player.signal != SignalState.BitPerfect &&
+        bitPerfectOffer(player.picked).possible
     val lyricsOn = shown != null && !testing
     // The faces are the pager's pages, in Face's order: Lyrics only while there are words to wait for.
     val pages = if (lyricsOn) 3 else 2
@@ -148,7 +155,8 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
                 Face.Signal -> BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     val room = minOf(maxWidth, maxHeight) - 1.dp // a pixel short: rounding must not make it scroll
                     Column(Modifier.fillMaxWidth().fadeWhereMore(rememberScrollState())) {
-                        SignalCard(readout, player.playing, player::meter, Modifier.padding(vertical = SHADOW_ROOM).heightIn(min = room - SHADOW_ROOM * 2), notice = player.usbNoAccess?.let { name -> { UsbNoAccessNotice(name, player::askUsbAgain) } })
+                        SignalCard(readout, player.playing, player::meter, Modifier.padding(vertical = SHADOW_ROOM).heightIn(min = room - SHADOW_ROOM * 2), notice = player.usbNoAccess?.let { name -> { UsbNoAccessNotice(name, player::askUsbAgain) } }
+                            ?: if (offerMode) ({ BitPerfectModeLink(onOutput) }) else null)
                     }
                 }
                 // (The test's stand-in has no album: its initial on the slate square, no link.)

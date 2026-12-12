@@ -110,6 +110,12 @@ data class Signal(
     val dsdOut: Int? = null,
     val dsdOutOrder: Int? = null,
     val dsdOutNote: DsdOutNote? = null,
+    /** Android, through its own audio (not our USB driver): the file's samples go out at the
+     *  file's own rate, for a DAC whose firmware passes such a stream through. "confirmed":
+     *  Android said its output runs at that rate (Android 14 and later); "unconfirmed": it can't
+     *  say (the "Always" setting). Null: the usual path (Android's mixer, our resampler). Never
+     *  bit-perfect: what the firmware does after Android the app can't see. */
+    val nativeRate: String? = null,
     val bitPerfect: Boolean,
 )
 

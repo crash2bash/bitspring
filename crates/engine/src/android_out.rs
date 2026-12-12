@@ -19,14 +19,22 @@
 //!   one at the track's rate in the DAC's own integer format, open an AAudio stream in exactly
 //!   that format, and Android passes our samples through untouched (no volume, no resampling).
 //!   This is also what carries DoP.
+//! - **Native rate** (speaker, wired headphones, line out, dock): a plain AAudio stream at the
+//!   track's own rate in 24 bits, which hi-fi phones and players pass to their DAC at that rate.
+//!   Kept only where Android confirms the output runs at the track's rate (Android 14+), or,
+//!   in the user's "Always" mode, also where it can't say. See [`crate::native_rate`]; the
+//!   stream is opened raw ([`aaudio`]) for the getters that prove it. Anything else falls back
+//!   to the mixer path below, as before.
 //! - **Everything else** (speaker, wired, Bluetooth, older Android): the Android mixer, at its
 //!   own rate; we resample to it ourselves rather than leave it to Android.
+
+mod aaudio;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 use std::os::fd::{FromRawFd, OwnedFd};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -41,6 +49,8 @@ use ndk::audio::{
 use crate::UserError;
 use crate::decode::Track;
 use crate::native_feed::NativeFeed;
+use crate::dsp::Upsample;
+use crate::native_rate::{self, Asked, Decision, Format, Got, Hardware, Mode, NativeRate};
 use crate::output::{self, NativeWire, OutBuf, OutFormat, PlayOptions, Playback, SignalPath, SoftVolume, StreamFormat, Transport};
 use crate::player::{OutputVolume, VolumeKind};
 use crate::rate::RateRange;
@@ -87,6 +97,38 @@ fn with_env<R>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<R>) 
 
 fn sdk_int(env: &mut JNIEnv) -> jni::errors::Result<i32> {
     env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()
+}
+
+/// The Android SDK level, asked once (0 while JNI fails: asked again next time).
+fn sdk() -> i32 {
+    static SDK: OnceLock<i32> = OnceLock::new();
+    if let Some(&v) = SDK.get() {
+        return v;
+    }
+    match with_env(|env, _| sdk_int(env)) {
+        Ok(v) => *SDK.get_or_init(|| v),
+        Err(e) => {
+            log::warn!("Native rate: reading the SDK level: {e:#}");
+            0
+        }
+    }
+}
+
+/// "Maker Model" of the phone or player (Build.MANUFACTURER, Build.MODEL), for the log.
+fn device_model(env: &mut JNIEnv) -> String {
+    static MODEL: OnceLock<String> = OnceLock::new();
+    MODEL
+        .get_or_init(|| {
+            let field = |env: &mut JNIEnv, name: &str| -> String {
+                let Ok(v) = env.get_static_field("android/os/Build", name, "Ljava/lang/String;").and_then(|v| v.l()) else {
+                    return String::new();
+                };
+                java_string(env, v).unwrap_or_default()
+            };
+            let (maker, model) = (field(env, "MANUFACTURER"), field(env, "MODEL"));
+            format!("{maker} {model}").trim().to_string()
+        })
+        .clone()
 }
 
 fn audio_manager<'a>(env: &mut JNIEnv<'a>, context: &JObject) -> jni::errors::Result<JObject<'a>> {
@@ -872,16 +914,96 @@ fn give_back_orphans(usb: &[UsbEntry]) -> HashSet<i32> {
     given_back
 }
 
+/// An AudioFormat.ENCODING_* value as the log says it.
+fn encoding_name(e: i32) -> String {
+    match e {
+        1 => "DEFAULT".into(),
+        ENCODING_PCM_16BIT => "PCM_16BIT".into(),
+        3 => "PCM_8BIT".into(),
+        ENCODING_PCM_FLOAT => "PCM_FLOAT".into(),
+        5 => "AC3".into(),
+        6 => "E_AC3".into(),
+        7 => "DTS".into(),
+        8 => "DTS_HD".into(),
+        13 => "IEC61937".into(),
+        14 => "DOLBY_TRUEHD".into(),
+        ENCODING_PCM_24BIT_PACKED => "PCM_24BIT_PACKED".into(),
+        ENCODING_PCM_32BIT => "PCM_32BIT".into(),
+        n => format!("encoding {n}"),
+    }
+}
+
+/// One output device as the output log describes it: what Android says it can take (an empty
+/// list means "anything").
+fn describe_device(env: &mut JNIEnv, d: &JObject, id: i32, kind: i32, listed: bool) -> jni::errors::Result<String> {
+    env.with_local_frame(8, |env| {
+        let name_obj = env.call_method(d, "getProductName", "()Ljava/lang/CharSequence;", &[])?.l()?;
+        let name = java_string(env, name_obj)?;
+        let rates_obj = env.call_method(d, "getSampleRates", "()[I", &[])?.l()?;
+        let rates = int_array(env, rates_obj)?;
+        let enc_obj = env.call_method(d, "getEncodings", "()[I", &[])?.l()?;
+        let encodings = int_array(env, enc_obj)?;
+        let counts_obj = env.call_method(d, "getChannelCounts", "()[I", &[])?.l()?;
+        let counts = int_array(env, counts_obj)?;
+        let list = |v: &[i32]| if v.is_empty() { "any".to_string() } else { v.iter().map(i32::to_string).collect::<Vec<_>>().join(" ") };
+        let encodings = if encodings.is_empty() {
+            "any".to_string()
+        } else {
+            encodings.iter().map(|&e| encoding_name(e)).collect::<Vec<_>>().join(" ")
+        };
+        Ok(format!(
+            "Android output: id {id}, type {kind}{}, \"{}\", rates {}, encodings {encodings}, channels {}",
+            if listed { "" } else { " (not listed)" },
+            name.trim(),
+            list(&rates),
+            list(&counts),
+        ))
+    })
+}
+
+/// Write Android's outputs to the log, when they changed since the last time: the picker
+/// lists them every few seconds.
+fn log_outputs(env: &mut JNIEnv, mixer: u32, lines: &[String]) {
+    static LAST: Mutex<String> = Mutex::new(String::new());
+    let sdk = sdk_int(env).unwrap_or(0);
+    let mut text = format!(
+        "Android outputs: {}, {} (SDK {sdk}), mixer {mixer} Hz",
+        device_model(env),
+        native_rate::android_version(sdk)
+    );
+    for l in lines {
+        text.push('\n');
+        text.push_str(l);
+    }
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    if *last != text {
+        for l in text.lines() {
+            log::info!("{l}");
+        }
+        *last = text;
+    }
+}
+
 /// Android's outputs, and its mixer's rate.
 fn android_outputs() -> Result<(Vec<Raw>, u32)> {
     with_env(|env, ctx| {
         let am = audio_manager(env, ctx)?;
         let mixer = mixer_rate(env, &am)?;
         let mut out = Vec::new();
+        let mut described = Vec::new();
         for d in device_objects(env, &am)? {
             let id = env.call_method(&d, "getId", "()I", &[])?.i()?;
             let kind = env.call_method(&d, "getType", "()I", &[])?.i()?;
-            let Some((transport, builtin, prio)) = classify(kind) else { continue };
+            let classified = classify(kind);
+            match describe_device(env, &d, id, kind, classified.is_some()) {
+                Ok(line) => described.push(line),
+                Err(e) => {
+                    // (Only the log's line is lost: the listing goes on.)
+                    let _ = env.exception_clear();
+                    described.push(format!("Android output: id {id}, type {kind}: {e}"));
+                }
+            }
+            let Some((transport, builtin, prio)) = classified else { continue };
             let name_obj = env.call_method(&d, "getProductName", "()Ljava/lang/CharSequence;", &[])?.l()?;
             let product = java_string(env, name_obj)?;
             let counts_obj = env.call_method(&d, "getChannelCounts", "()[I", &[])?.l()?;
@@ -894,6 +1016,7 @@ fn android_outputs() -> Result<(Vec<Raw>, u32)> {
             let name = builtin.map(str::to_string).unwrap_or(product);
             out.push(Raw { id, transport, name, channels, prio, bit_perfect });
         }
+        log_outputs(env, mixer, &described);
         Ok((out, mixer))
     })
 }
@@ -1059,6 +1182,8 @@ struct IoContext {
 enum Out {
     /// An AAudio stream on Android's output `android_id`.
     Android { stream: AudioStream, android_id: i32, bit_perfect: bool },
+    /// A native-rate stream on one of Android's own outputs (see [`crate::native_rate`]).
+    Native(aaudio::Stream),
     /// Our own driver.
     Usb(UsbOut),
 }
@@ -2291,7 +2416,222 @@ pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeSetVolume(_env:
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Native rate on Android's own outputs
+// ---------------------------------------------------------------------------------------------
+
+/// The user's native-rate mode ([`Mode::to_u8`]); Auto until the app says.
+static NATIVE_MODE: AtomicU8 = AtomicU8::new(1);
+/// Outputs and rates found not native (or float only) in this run.
+static NATIVE_CACHE: LazyLock<Mutex<native_rate::Cache>> = LazyLock::new(Default::default);
+
+fn native_cache() -> std::sync::MutexGuard<'static, native_rate::Cache> {
+    NATIVE_CACHE.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Set the native-rate mode: "off", "auto" or "always" (anything else is auto). The next
+/// playback goes by it; the app restarts what plays. A change forgets what earlier tries
+/// found, so the new mode gets a fresh look.
+pub fn set_native_rate(mode: &str) {
+    let m = Mode::parse(mode);
+    let old = Mode::from_u8(NATIVE_MODE.swap(m.to_u8(), Ordering::AcqRel));
+    if old != m {
+        native_cache().clear();
+    }
+    log::info!("Native rate: mode {}", m.name());
+}
+
+/// How a native-rate try ended.
+enum NativeTry {
+    Playing(Box<Player>),
+    /// Play through the mixer path. `hardware`: the output's real configuration, if a stream
+    /// opened and Android reported it.
+    Mixer { hardware: Option<Hardware> },
+}
+
+/// The native stream's data callback: the same rendering as the mixer path's. `io` holds the
+/// IoContext's address, set before the stream starts.
+fn native_data(io: Arc<AtomicUsize>) -> aaudio::DataFn {
+    Box::new(move |data, frames| {
+        let addr = io.load(Ordering::Acquire);
+        if addr == 0 {
+            // (Never: the stream starts only after the address is in.)
+            return;
+        }
+        // SAFETY: `io` is boxed and outlives the stream (the player's field order); AAudio
+        // hands a buffer of `frames` frames in the stream's format, checked to be ours.
+        let io = unsafe { &*(addr as *const IoContext) };
+        let len = frames.max(0) as usize * io.channels * io.format.bytes();
+        let bytes = unsafe { std::slice::from_raw_parts_mut(data as *mut u8, len) };
+        io.playback.shared().render(&mut [OutBuf { data: bytes, channels: io.channels, format: io.format }]);
+    })
+}
+
+/// The native stream's error callback: note the failure and pause (the player reports it);
+/// never stop or close the stream from here.
+fn native_error(io: Arc<AtomicUsize>, failure: Arc<Mutex<Option<UserError>>>) -> aaudio::ErrorFn {
+    Box::new(move |code| {
+        let text = aaudio::result_text(code);
+        log::warn!("Native rate: the stream failed: {text}");
+        let e = if code == ndk_sys::AAUDIO_ERROR_DISCONNECTED {
+            UserError::DeviceUnplugged
+        } else {
+            UserError::OutputFailed { detail: text }
+        };
+        *failure.lock().unwrap_or_else(|p| p.into_inner()) = Some(e);
+        let addr = io.load(Ordering::Acquire);
+        if addr != 0 {
+            // SAFETY: as in `native_data`.
+            unsafe { &*(addr as *const IoContext) }.playback.set_paused(true);
+        }
+    })
+}
+
 impl Player {
+    /// Play at the track's own rate on one of Android's own outputs, where the mode and the
+    /// output allow and Android goes along (see [`crate::native_rate`]). Whatever goes wrong
+    /// only sends the playback to the mixer path, as before: logged, never an error.
+    fn try_native(device: &Device, info: &DeviceInfo, android_id: i32, track: &Arc<Track>, opts: &PlayOptions) -> NativeTry {
+        let name = info.name.trim();
+        let rate = track.sample_rate;
+        // (Bit-perfect mode: Always, which still falls back where Android reports another rate.)
+        let mode = if opts.bit_perfect_mode { Mode::Always } else { Mode::from_u8(NATIVE_MODE.load(Ordering::Acquire)) };
+        let sdk = sdk();
+        let dop = output::wire_dsd_rate(track, opts).is_some();
+        let upsampling = matches!(opts.dsp.upsample, Upsample::UpTo(_));
+        let allowed = native_rate::eligible(info.transport, !info.bit_perfect.is_empty(), dop, upsampling, rate)
+            .and_then(|()| native_rate::should_try(mode, sdk, aaudio::can_report_hardware(sdk)));
+        if let Err(why) = allowed {
+            log::info!("Native rate: not tried on {name} (id {android_id}): {why}");
+            return NativeTry::Mixer { hardware: None };
+        }
+        let Some(mut format) = native_cache().first_format(android_id, rate) else {
+            log::info!("Native rate: not tried on {name} (id {android_id}): found not native at {rate} Hz before");
+            return NativeTry::Mixer { hardware: None };
+        };
+        let mixer_note = if info.mixer_rate != rate {
+            format!("the mixer path: we resample to {} Hz ourselves", info.mixer_rate)
+        } else {
+            "the mixer path, as before".to_string()
+        };
+
+        let io_addr = Arc::new(AtomicUsize::new(0));
+        let failure = Arc::new(Mutex::new(None));
+        let mut seen: Option<Hardware> = None;
+        let (stream, confirmed, hardware) = loop {
+            log::info!(
+                "Native rate: {name} (id {android_id}): asked {rate} Hz {} (mode {}, SDK {sdk})",
+                native_rate::format_name(format.aaudio()),
+                mode.name()
+            );
+            let config = aaudio::Config { device_id: android_id, rate, channels: 2, format: format.aaudio() };
+            let opened = aaudio::open(&config, native_data(io_addr.clone()), native_error(io_addr.clone(), failure.clone()));
+            // The device id is only a request: on another output, what the stream and its
+            // hardware report say nothing of this one (nothing learned, nothing seen). (0 is
+            // AAUDIO_UNSPECIFIED: Android didn't say, which isn't a different output.)
+            if let Some(routed) = opened.as_ref().ok().map(|s| s.device_id()).filter(|&d| d > 0 && d != android_id) {
+                log::info!("Native rate: Android routed the stream to device {routed}, not {android_id}");
+                log::info!("Native rate: fallback: not the output asked for ({mixer_note})");
+                return NativeTry::Mixer { hardware: seen };
+            }
+            let hardware = opened.as_ref().ok().and_then(|s| s.hardware(sdk));
+            seen = hardware.or(seen);
+            let got = match &opened {
+                Ok(s) => {
+                    let g = Got { rate: s.sample_rate(), format: s.format() };
+                    log::info!(
+                        "Native rate: got {} Hz {} {} ch; hardware {}",
+                        g.rate,
+                        native_rate::format_name(g.format),
+                        s.channel_count(),
+                        native_rate::hardware_text(hardware, sdk)
+                    );
+                    Ok(g)
+                }
+                Err(e) => {
+                    log::info!("Native rate: the stream didn't open: {e}");
+                    Err(e.clone())
+                }
+            };
+            let decision = native_rate::decide(&Asked { mode, sdk, rate, format }, got, hardware);
+            native_cache().learn(android_id, rate, format, opened.is_ok(), &decision);
+            match (decision, opened) {
+                (Decision::Keep { confirmed }, Ok(stream)) => break (stream, confirmed, hardware),
+                (Decision::TryFloat(why), _) => {
+                    log::info!("Native rate: {why}; trying float");
+                    format = Format::Float;
+                }
+                (Decision::NotNative(why) | Decision::Fallback(why), _) => {
+                    log::info!("Native rate: fallback: {why} ({mixer_note})");
+                    return NativeTry::Mixer { hardware: seen };
+                }
+                // (Never: only a stream that opened is kept.)
+                (Decision::Keep { .. }, Err(e)) => {
+                    log::info!("Native rate: fallback: {e} ({mixer_note})");
+                    return NativeTry::Mixer { hardware: seen };
+                }
+            }
+        };
+        if confirmed {
+            log::info!("Native rate: kept, confirmed by Android");
+        } else if sdk < native_rate::HARDWARE_SDK {
+            log::info!("Native rate: kept unconfirmed ({} doesn't report the hardware rate; mode {})", native_rate::android_version(sdk), mode.name());
+        } else {
+            log::info!("Native rate: kept unconfirmed (Android didn't report the hardware rate; mode {})", mode.name());
+        }
+
+        let fallback = |why: String| {
+            log::info!("Native rate: fallback: {why} ({mixer_note})");
+            NativeTry::Mixer { hardware: seen }
+        };
+        // The device runs at the track's rate: plan for exactly that, shared (upsampling and
+        // processing then work as they do anywhere, at that rate).
+        let opts_eff = PlayOptions { exclusive: false, ..opts.clone() };
+        let plan = match output::plan(track, &opts_eff, &[RateRange::exact(rate as f64)], &info.name, false, &crate::channels::default_layout(2)) {
+            Ok(p) => p,
+            Err(e) => return fallback(format!("planning: {e:#}")),
+        };
+        if (plan.target - rate as f64).abs() >= 0.5 {
+            return fallback(format!("the plan wants {} Hz", plan.target));
+        }
+        let out_format = format.out_format();
+        let playback = match Playback::new(track.clone(), &opts_eff, &plan, rate as f64) {
+            Ok(p) => p,
+            Err(e) => return fallback(format!("setting up the playback: {e:#}")),
+        };
+        let channels = 2usize;
+        let io = Box::new(IoContext { playback, format: out_format, channels });
+        io_addr.store(&*io as *const IoContext as usize, Ordering::Release);
+        let (bits, float) = native_rate::physical_bits(hardware, format);
+        let physical = StreamFormat {
+            sample_rate: rate as f64,
+            bits,
+            float,
+            channels: hardware.map_or(channels as u32, |h| if h.channels > 0 { h.channels } else { channels as u32 }),
+            non_mixable: false,
+        };
+        let mut path = output::signal_path(track, &opts_eff, &plan, rate as f64, Some(physical), out_format, false, info.transport);
+        path.native_rate = Some(NativeRate { confirmed });
+        // Integers go to Android, but nothing proves its mixer stays out of the way: shown as
+        // through the HAL, not "integer, direct".
+        path.integer_mode = false;
+        if let Err(e) = stream.request_start() {
+            // The stream closes (no callback after that) before the state it would read.
+            drop(stream);
+            drop(io);
+            return fallback(format!("starting the stream: {e}"));
+        }
+        NativeTry::Playing(Box::new(Player {
+            device: device.clone(),
+            out: Out::Native(stream),
+            io,
+            failure,
+            unplugged: Arc::new(AtomicBool::new(false)),
+            released: false,
+            path,
+        }))
+    }
+
     pub fn start(device: Device, track: Arc<Track>, opts: &PlayOptions) -> Result<Self> {
         let info = device.info()?;
         let mut claimed = false;
@@ -2333,6 +2673,10 @@ impl Player {
             let dsd = output::wire_dsd_rate(&track, opts).map_or_else(|| "DSD".to_string(), crate::dsd::dsd_name);
             return Err(UserError::NativeRefused { device: info.name.trim().to_string(), dsd, remembered: false }.into());
         }
+        let seen = match Self::try_native(&device, &info, android_id, &track, opts) {
+            NativeTry::Playing(p) => return Ok(*p),
+            NativeTry::Mixer { hardware } => hardware,
+        };
         let dop_ok = !opts.native_dsd && output::wire_dsd_rate(&track, opts).is_some_and(|r| android_dop(&info, r));
         let bit_perfect_on = opts.exclusive && !info.bit_perfect.is_empty();
         let mut bp_rates: Vec<u32> = info.bit_perfect.iter().map(|b| b.rate).collect();
@@ -2434,6 +2778,20 @@ impl Player {
             }
             bail!(UserError::OtherFormat { device: info.name.trim().to_string(), khz: got as f64 / 1000.0 });
         }
+        log::info!(
+            "Android mixer: {} (id {android_id}): {rate} Hz {} for a {} Hz track ({}){}",
+            info.name.trim(),
+            native_rate::format_name(aaudio_format),
+            track.sample_rate,
+            if bit_perfect {
+                "bit-perfect"
+            } else if rate != track.sample_rate {
+                "we resample"
+            } else {
+                "same rate"
+            },
+            seen.map_or(String::new(), |h| format!("; hardware {} (as the native try saw it)", h.describe())),
+        );
         let physical = StreamFormat {
             sample_rate: rate as f64,
             bits,
@@ -2532,6 +2890,10 @@ impl Drop for Player {
                     clear_bit_perfect(*android_id);
                 }
                 // Then the stream closes (its field drops first), then `io` joins the render thread.
+            }
+            Out::Native(stream) => {
+                // Then it closes, as above, before `io` drops.
+                stream.request_stop();
             }
             Out::Usb(u) => {
                 let volume_gone = {

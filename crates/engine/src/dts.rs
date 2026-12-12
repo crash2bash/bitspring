@@ -73,7 +73,7 @@ pub(crate) fn may_hide_dts(rate: u32, channels: usize, bits: Option<u32>, lossy:
 /// have too.
 pub(crate) fn sniff_file(path: &Path, rate: u32) -> Option<Found> {
     sniff_pcm(rate, |feed| if crate::lossless::is_lossless_extra(path) { crate::lossless::pcm16(path, feed) } else { crate::decode::pcm16(path, feed) })
-        .inspect_err(|e| log::debug!("{}: no PCM to look for DTS in: {e:#}", path.display()))
+        .inspect_err(|e| log::debug!("no PCM to look for DTS in: {e:#}"))
         .ok()
         .flatten()
 }
@@ -113,7 +113,8 @@ pub(crate) fn sniff_track(path: &Path, track: &Track) -> Option<Found> {
         return None;
     }
     let found = sniff_file(path, track.sample_rate)?;
-    log::info!("{}: DTS in PCM ({:?}, {} ch at {} Hz)", path.display(), found.packing, found.channels(), found.header.sample_rate);
+    // (No path: this goes into the output log a tester sends, see log_ring.)
+    log::info!("DTS in PCM ({:?}, {} ch at {} Hz)", found.packing, found.channels(), found.header.sample_rate);
     Some(found)
 }
 

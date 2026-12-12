@@ -22,6 +22,7 @@ pub mod lyrics;
 pub mod lossless;
 pub mod marks;
 mod memory;
+pub mod native_rate;
 pub mod net;
 pub mod opus;
 pub mod output;

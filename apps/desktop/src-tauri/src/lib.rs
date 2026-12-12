@@ -21,6 +21,9 @@ mod eq;
 mod folders;
 mod headphone_hint;
 mod library;
+/// The logger's last lines, for the output log a tester sends (Android; tested everywhere).
+#[cfg(any(target_os = "android", test))]
+mod log_ring;
 mod loudness;
 mod lyrics;
 mod marks;
@@ -175,6 +178,11 @@ struct AppState {
     /// output. Kept in memory only: the UI saves the settings and sends them at start-up.
     dsp: Mutex<std::collections::HashMap<String, DspSettings>>,
     eq: Mutex<eq::EqStore>,
+    /// The outputs (settings keys) the listener put in Bit-perfect mode: they play with no
+    /// processing and no EQ, whatever is kept for them (kept as it is, for when the mode is
+    /// off again), and Android's own outputs at the track's own rate (see `PlayOptions`).
+    /// Kept in memory only: the UI saves the choice and sends it at start-up.
+    bit_perfect: Mutex<std::collections::HashSet<String>>,
     /// The last impulse response loaded (path, response), so settings changes don't reload it.
     ir: Mutex<Option<(String, Arc<ImpulseResponse>)>>,
     queue: Mutex<Queue>,
@@ -448,6 +456,10 @@ struct SignalDto {
     /// (not why DoP isn't).
     dsd_native: bool,
     bit_perfect: bool,
+    /// Android: the track plays at its own rate through Android's own output (never called
+    /// bit-perfect): "confirmed" when Android reported the output runs at that rate,
+    /// "unconfirmed" when kept without that (the "Always" mode). None elsewhere.
+    native_rate: Option<&'static str>,
 }
 
 /// What native DSD a device offers. Only DACs it is offered on have one: "should work" when not
@@ -527,6 +539,7 @@ impl From<&SignalPath> for SignalDto {
             }),
             dsd_native: false,
             bit_perfect: p.bit_perfect,
+            native_rate: p.native_rate.map(|n| if n.confirmed { "confirmed" } else { "unconfirmed" }),
         }
     }
 }
@@ -1086,11 +1099,21 @@ fn default_dsp() -> DspSettings {
 /// wish, not yet what can run: never hand this to the engine or to `set_level` as it is, go
 /// through [`dsp_for`] (a playback) or [`dsp_offline`] (none).
 fn wanted_dsp(state: &AppState, device: &Output) -> DspSettings {
+    // (Everything off, the lossy headroom too: `default_dsp` is what an output starts with.)
+    if in_bit_perfect_mode(state, &device_key::of(device)) {
+        return DspSettings::default();
+    }
     let mut dsp = state.dsp.lock().unwrap().get(&device_key::of(device)).cloned().unwrap_or_else(default_dsp);
     let eq = state.eq.lock().unwrap();
     dsp.eq = eq.effective(&device_key::of(device));
     dsp.eq_bypass = eq.bypass;
     dsp
+}
+
+/// The output with settings key `key` is in the listener's Bit-perfect mode: its processing and
+/// EQ are passed by (see `AppState::bit_perfect`).
+fn in_bit_perfect_mode(state: &AppState, key: &str) -> bool {
+    state.bit_perfect.lock().unwrap().contains(key)
 }
 
 /// The processing for one playback on `device`, `exclusive` as asked and `wire` the device's
@@ -1159,13 +1182,16 @@ fn begin(
         dsp.dsd_out = None;
         dsd_out_note = None;
     }
+    let bit_perfect_mode = in_bit_perfect_mode(state, &device_key::of(device));
     let opts = PlayOptions {
         exclusive,
         dsp,
         start_at,
         start_paused,
-        fades: !state.fades_off.load(Ordering::Relaxed),
+        // (Bit-perfect mode changes no sample, a seek's included.)
+        fades: !state.fades_off.load(Ordering::Relaxed) && !bit_perfect_mode,
         native_dsd: wire == DsdWire::Native,
+        bit_perfect_mode,
     };
     let (track, mut signal, dsd_note) = start_or_pcm(state, device, &file, track, opts, dsd_out_note, dsd_note)?;
     signal.dsd_note = dsd_note.clone();
@@ -1471,7 +1497,9 @@ fn follow_queue(state: &AppState) {
         let _one = state.play_lock.lock().unwrap();
         took_over(state);
     }
-    let crossfade = state.crossfade_secs.load(Ordering::Relaxed) as f64;
+    // No crossfade into the next track on an output in Bit-perfect mode: gapless, untouched.
+    let in_mode = state.current.lock().unwrap().as_ref().is_some_and(|c| in_bit_perfect_mode(state, &c.key));
+    let crossfade = if in_mode { 0.0 } else { state.crossfade_secs.load(Ordering::Relaxed) as f64 };
     // (A crossfade starts that much before the end.)
     let before = line_up_before(state) + crossfade;
     let Some(want) = wanted_next(state, before) else { return };
@@ -1521,6 +1549,13 @@ fn follow_queue(state: &AppState) {
         }
     };
     let _one = state.play_lock.lock().unwrap();
+    // Bit-perfect mode may have come while it was opened: the restart that brought it dropped
+    // what was lined up, not a track still opening. No gain in the mode, whatever it had.
+    // (Not found again here: a network player can take seconds to answer, under the lock.)
+    let in_mode = state.current.lock().unwrap().as_ref().is_some_and(|c| in_bit_perfect_mode(state, &c.key));
+    if in_mode {
+        set_level(&DspSettings::default(), std::path::Path::new(&want.path), &track);
+    }
     let player = state.player.lock().unwrap();
     let Some(p) = player.as_ref() else { return };
     // Still the same situation as when we looked (the DSD mode included)?
@@ -1544,8 +1579,9 @@ fn follow_queue(state: &AppState) {
         }
         return;
     }
-    // Crossfade, unless the album just goes on (see `crossfade`).
-    let cross = crossfade > 0.0 && !crossfade::album_goes_on(&p.heard().meta, &track.meta);
+    // Crossfade, unless the album just goes on (see `crossfade`), or the output went into
+    // Bit-perfect mode while the track was being opened.
+    let cross = crossfade > 0.0 && !in_mode && !crossfade::album_goes_on(&p.heard().meta, &track.meta);
     let joined = if cross { p.queue_next_crossfading(track.clone(), crossfade) } else { p.queue_next(track.clone()) };
     if !joined {
         let mut l = state.lined_up.lock().unwrap();
@@ -1980,11 +2016,15 @@ fn stop(state: State<'_, AppState>, generation: Option<u64>) {
 
 /// The short fades at pause, seek, stop and a change of track, on or off. Takes hold on what
 /// plays now, without a restart. Never touches a track playing through: bit-perfect stays.
+/// (Never on an output in Bit-perfect mode: a seek there changes no sample either.)
 #[tauri::command]
 fn set_fades(state: State<'_, AppState>, on: bool) {
+    // (In turn with a start: the player it reaches is the one `current` describes.)
+    let _one = state.play_lock.lock().unwrap();
     state.fades_off.store(!on, Ordering::Relaxed);
+    let in_mode = state.current.lock().unwrap().as_ref().is_some_and(|c| in_bit_perfect_mode(&state, &c.key));
     if let Some(p) = state.player.lock().unwrap().as_ref() {
-        p.set_fades(on);
+        p.set_fades(on && !in_mode);
     }
 }
 
@@ -2094,6 +2134,33 @@ async fn set_dsp(
     Ok(DspResult { signal, convolution: ir_dto })
 }
 
+/// The outputs in the listener's Bit-perfect mode, by settings key (all of them: those not
+/// named leave it). An output in it plays with no processing and no EQ, whatever is kept for
+/// it, and on Android's own outputs (speaker, wired, line out) at the track's own rate where
+/// Android takes it (`native_rate::Mode::Always` for it, whatever `set_native_rate` says).
+/// What plays restarts in place if its output came in or left. Returns the new signal path
+/// then, else None.
+#[tauri::command]
+fn set_bit_perfect_outputs(app: tauri::AppHandle, keys: Vec<String>) -> CmdResult<Option<SignalDto>> {
+    use tauri::Manager;
+    let state = app.state::<AppState>();
+    let next: std::collections::HashSet<String> = keys.into_iter().collect();
+    let _one = state.play_lock.lock().unwrap();
+    // The player may have moved on to a lined-up track that `current` doesn't show yet: the
+    // restart below must start that one, where it plays, not the one before it.
+    took_over(&state);
+    let before = std::mem::replace(&mut *state.bit_perfect.lock().unwrap(), next.clone());
+    let Some(key) = state.current.lock().unwrap().as_ref().map(|c| c.key.clone()) else {
+        return Ok(None);
+    };
+    if before.contains(&key) == next.contains(&key) {
+        return Ok(None);
+    }
+    // What was lined up carries a gain from the old settings: it is opened again.
+    state.lined_up.lock().unwrap().clear();
+    restart_locked(&state, None)
+}
+
 /// The settings key of the output `uid`. On Android that takes the device itself; one that
 /// has just gone away is known still if it is what plays. Failing that, the uid: settings kept
 /// under it are never read (a playback looks its device's key up), and no error spoils the
@@ -2175,13 +2242,15 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
         next.refused = false;
         next.encode = dsd_out_wanted && !next.track.is_dop() && !pcm_only(&next.dsd_note);
     }
+    let bit_perfect_mode = in_bit_perfect_mode(state, &cur.key);
     let opts = PlayOptions {
         exclusive: cur.exclusive,
         dsp: settings,
         start_at: pos,
         start_paused: paused,
-        fades: !state.fades_off.load(Ordering::Relaxed),
+        fades: !state.fades_off.load(Ordering::Relaxed) && !bit_perfect_mode,
         native_dsd: cur.wire == DsdWire::Native,
+        bit_perfect_mode,
     };
     let (track, mut signal, note) = start_or_pcm(state, &device, &cur.path, cur.track.clone(), opts, dsd_out_note, cur.dsd_note.clone())?;
     cur.track = track;
@@ -2295,9 +2364,10 @@ fn apply_eq(state: &AppState) -> CmdResult<Option<SignalDto>> {
     let Some(key) = state.current.lock().unwrap().as_ref().map(|c| c.key.clone()) else {
         return Ok(None);
     };
+    let passed_by = in_bit_perfect_mode(state, &key);
     let (want, bypass) = {
         let s = state.eq.lock().unwrap();
-        (s.effective(&key), s.bypass)
+        (if passed_by { None } else { s.effective(&key) }, s.bypass)
     };
     {
         let mut player = state.player.lock().unwrap();
@@ -2494,6 +2564,7 @@ macro_rules! with_commands {
             set_fades,
             set_crossfade,
             set_dsp,
+            set_bit_perfect_outputs,
             eq::eq_state,
             eq::eq_save,
             eq::eq_delete,

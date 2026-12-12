@@ -119,11 +119,15 @@ pub struct PlayOptions {
     /// app sets it only for a DAC the listener chose Native for, at a rate it carries
     /// natively, so where it is set a DoP plan means native.
     pub native_dsd: bool,
+    /// The listener put this output in Bit-perfect mode (the app passes its processing by):
+    /// Android's own outputs try the track's own rate as `native_rate::Mode::Always` does,
+    /// whatever the native-rate setting is. Android only; every other output ignores it.
+    pub bit_perfect_mode: bool,
 }
 
 impl Default for PlayOptions {
     fn default() -> Self {
-        Self { exclusive: true, dsp: DspSettings::default(), start_at: 0.0, start_paused: false, fades: true, native_dsd: false }
+        Self { exclusive: true, dsp: DspSettings::default(), start_at: 0.0, start_paused: false, fades: true, native_dsd: false, bit_perfect_mode: false }
     }
 }
 
@@ -184,6 +188,10 @@ pub struct SignalPath {
     /// The gain this track plays at (volume levelling, peak headroom), when one applies.
     pub level: Option<Level>,
     pub bit_perfect: bool,
+    /// Android: the track plays at its own rate through Android's output (see
+    /// [`crate::native_rate`]), confirmed by Android or kept on trust. Never bit-perfect or
+    /// exclusive: what the firmware does after Android the app can't see. None elsewhere.
+    pub native_rate: Option<crate::native_rate::NativeRate>,
     /// The sample format we write (for a following track's bit-perfect check).
     out: OutFormat,
     /// Bit-perfect apart from the source's bit depth (rate, access, transport, no processing).
@@ -625,6 +633,8 @@ pub(crate) fn signal_path(
         // access (the backend checked). Only a DSD track's own bits are bit-perfect: PCM
         // encoded to DSD is a new signal.
         bit_perfect: (plan.dop && plan.encode.is_none() && track.is_dop() && transport.can_be_bit_perfect()) || pcm_clean && bits_ok,
+        // (The Android backend sets it on its native-rate path.)
+        native_rate: None,
         out,
         pcm_clean,
         leveled,
@@ -1462,7 +1472,7 @@ impl Drop for Playback {
 pub(crate) fn render_offline(track: Arc<Track>, dsp: &DspSettings) -> Result<Vec<f32>> {
     let rate = track.sample_rate as f64;
     let ch = track.channels;
-    let opts = PlayOptions { exclusive: true, dsp: dsp.clone(), start_at: 0.0, start_paused: false, fades: false, native_dsd: false };
+    let opts = PlayOptions { exclusive: true, dsp: dsp.clone(), start_at: 0.0, start_paused: false, fades: false, native_dsd: false, bit_perfect_mode: false };
     let plan = Plan {
         target: rate,
         start_frame: 0,

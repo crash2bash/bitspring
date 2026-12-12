@@ -2,8 +2,10 @@ package dev.local.hifi.core
 
 import dev.local.hifi.i18n.Strings
 
-/** What the signal lamp says: the file reaches the DAC untouched, it is processed, it failed, or nothing plays. */
-enum class Tone { Ok, Dsp, Alarm, Off }
+/** What the signal lamp says: the file reaches the DAC untouched, it is processed, it failed, or
+ *  nothing plays. [Plain]: the app sends the file's own samples at its own rate, and what happens
+ *  after Android is out of its sight (the native-rate path): neither brass nor violet. */
+enum class Tone { Ok, Dsp, Alarm, Off, Plain }
 
 /** One link of the File → Engine → DAC → Headphones chain: a reason when it alters the signal. */
 data class ChainLink(val altered: String?)
@@ -43,7 +45,59 @@ enum class SignalState { None, BitPerfect, Processed }
 fun signalState(now: NowPlaying?, status: Status): SignalState = when {
     now == null -> SignalState.None
     signalNow(now, status).bitPerfect && status.volumeDb == null -> SignalState.BitPerfect
+    // (The file's own samples at its own rate through Android: no halo, as the lamp is plain.)
+    nativeUntouched(now, status) -> SignalState.None
     else -> SignalState.Processed
+}
+
+/**
+ * What plays goes out at the file's own rate through Android's own audio ([Signal.nativeRate])
+ * and nothing on our side changes its samples: none of the readout's processing steps (keep the
+ * two in step), no volume, no lossy source, no bits cut on the way in, no crossfade. The lamp
+ * is then plain.
+ */
+fun nativeUntouched(now: NowPlaying, status: Status): Boolean {
+    val s = now.signal
+    val live = status.active && now.rev == status.nowRev
+    return s.nativeRate != null && !s.sourceLossy && !signalNow(now, status).sourceTruncated &&
+        !(s.dsdRate != null && !s.dop) && s.downmix == null && !s.resampled && s.eq == null &&
+        s.convolution == null && s.crossfeed == null && s.headroomDb == null && s.restoreFromHz == null &&
+        (if (live) status.level == null else true) && !(s.levelBasis != null && s.levelDb != null) &&
+        s.dsdOut == null && status.volumeDb == null && !status.crossfading
+}
+
+/** Whether what plays goes through Android's mixer: any shared access, the file's own rate
+ *  ([Signal.nativeRate]) too, as that is still a shared Android stream. */
+fun throughMixer(signal: Signal): Boolean = !signal.exclusive
+
+/**
+ * The verdict key of a track that goes out at its own rate through Android's own audio
+ * ([Signal.nativeRate]) with its samples untouched: "verdict.nativeRateConfirmed" where Android said
+ * its output runs at that rate, else "verdict.nativeRateUnconfirmed". The lamp then says "Native
+ * rate" in plain, or "Bit-perfect · unverified" in Bit-perfect mode, never brass "Bit-perfect":
+ * what the firmware does after Android the app can't see. Null: the
+ * usual words, as the path isn't native, or something changes the samples ([processed]: the
+ * engine's steps or a volume; [cut]: bits cut on the way in; a lossy source, whose decoded
+ * samples are rounded to our grid), or it is bit-perfect after all.
+ */
+fun nativeRateVerdict(signal: Signal?, processed: Boolean, exact: Boolean, cut: Boolean): String? = when {
+    signal?.nativeRate == null || signal.sourceLossy || processed || exact || cut -> null
+    signal.nativeRate == "confirmed" -> "verdict.nativeRateConfirmed"
+    else -> "verdict.nativeRateUnconfirmed"
+}
+
+/**
+ * The bits Android outputs where that is fewer than the file has, said after the native verdict
+ * ("verdict.nativeBits"): a 24-bit file on a 16-bit stream loses its lowest bits. A 32-bit file
+ * counts as 24, as the native verdict only stands where none of its bits are cut on the way in
+ * (a float file, or 24-bit audio padded out to 32). Null: nothing to add, as there is no native
+ * verdict ([native] null), the output is float or its bits aren't known, or it has as many.
+ */
+fun nativeBitsLost(signal: Signal?, native: String?): Int? {
+    if (native == null || signal == null || signal.dacFloat) return null
+    val out = signal.dacBits ?: return null
+    val file = signal.sourceBits?.coerceAtMost(24) ?: return null
+    return out.takeIf { it < file }
 }
 
 /** Whether the path is bit-perfect and the source loses bits on the way in, as it stands now. */
@@ -89,6 +143,9 @@ fun Strings.readout(
     playerError: String? = null,
     testing: Boolean = false,
     restoredTitle: String? = null,
+    /** The output what plays on is in Bit-perfect mode: its native-rate lamp says so, with what
+     *  the app can't check. */
+    bitPerfectMode: Boolean = false,
 ): Readout {
     val signal = now?.signal
     // (A DTS-CD is what the engine says, not its FLAC or WAV.)
@@ -136,7 +193,8 @@ fun Strings.readout(
     val bits = now?.let { signalNow(it, status) }
     val exact = bits?.bitPerfect == true && status.volumeDb == null
     val decode = if (bits?.sourceTruncated == true) truncation(signal) else null
-    val toDac = signal?.let { list(*processing.toTypedArray(), if (!it.exclusive) osMixer() else null).ifEmpty { null } }
+    val toDac = signal?.let { list(*processing.toTypedArray(), if (throughMixer(it)) osMixer() else null).ifEmpty { null } }
+    val native = nativeRateVerdict(signal, processing.isNotEmpty(), exact, decode != null)
     val out = when (signal?.transport) {
         "Bluetooth" -> t("step.bluetooth")
         "AirPlay" -> t("step.airplay")
@@ -163,6 +221,9 @@ fun Strings.readout(
         // (Native, not confirmed for this DAC yet: the file's bits, but not called bit-perfect.)
         signal.native != null && processing.isEmpty() -> Tone.Ok to t("signal.native")
         processing.isNotEmpty() -> Tone.Dsp to t("signal.processing")
+        // (Not where Android already said it outputs fewer bits than the file has.)
+        native != null && bitPerfectMode && nativeBitsLost(signal, native) == null -> Tone.Plain to t("lamp.bitPerfectUnverified")
+        native != null -> Tone.Plain to t("lamp.nativeRate")
         signal.sourceLossy && signal.exclusive -> Tone.Ok to t("lamp.unchanged")
         else -> Tone.Dsp to t("lamp.altered")
     }
@@ -177,9 +238,22 @@ fun Strings.readout(
         if (exact && signal.dop) return t("verdict.dop")
         val noDsdOut = signal.dsdOutNote?.let { t("verdict.noDsdOut", "reason" to dsdOutNoteText(it)) }
         if (exact) return sentences(t(if (signal.transport == "Network") "verdict.network" else "verdict.bitPerfect"), noDsdOut)
+        if (native != null) return sentences(
+            t(native, "rate" to khz(signal.deviceRate)),
+            if (bitPerfectMode && nativeBitsLost(signal, native) == null) t("verdict.bitPerfectUnverified") else null,
+            nativeBitsLost(signal, native)?.let { t("verdict.nativeBits", "bits" to it) },
+            if (clipping) t("verdict.clip") else null,
+            noDsdOut,
+        )
         val reasons = list(decode, toDac, out)
+        // Bit-perfect mode on an output Android plays itself, and this track went through its
+        // mixer all the same (Android said it runs the output at another rate, or the stream
+        // couldn't be had): said first, before why.
+        val missed = if (bitPerfectMode && signal.nativeRate == null && throughMixer(signal) &&
+            (signal.transport == "BuiltIn" || signal.transport.startsWith("Other"))) t("verdict.bitPerfectMissed") else null
         if (reasons.isEmpty() && signal.sourceLossy) return sentences(t("verdict.lossy"), noDsdOut)
         return sentences(
+            missed,
             t(if (processing.isNotEmpty()) "verdict.processed" else "verdict.changed", "reasons" to reasons),
             if (clipping) t("verdict.clip") else null,
             signal.dsdNote?.let {
@@ -195,7 +269,8 @@ fun Strings.readout(
         restoredTitle != null -> t("signal.resumeHint")
         signal == null -> t("verdict.empty")
         testing -> t("verdict.test")
-        status.crossfading -> sentences(t("verdict.crossfade"), if (exact) t("verdict.crossfadeAfter") else steady())
+        // (Not the file's own rate's "unchanged": two tracks are mixed now.)
+        status.crossfading -> sentences(t("verdict.crossfade"), if (exact) t("verdict.crossfadeAfter") else if (native != null) null else steady())
         else -> steady()
     }
 

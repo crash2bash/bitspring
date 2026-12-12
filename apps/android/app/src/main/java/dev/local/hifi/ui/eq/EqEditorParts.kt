@@ -108,7 +108,7 @@ fun EditorHead(state: EqualizerState, player: PlayerState, modifier: Modifier = 
     val context = LocalContext.current
     Column(modifier.fillMaxWidth().padding(top = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            EqSwitch(state.heard, enabled = state.device.isNotEmpty(), label = s.t("eq.switch")) { state.toggleOn() }
+            EqSwitch(state.bound, enabled = state.device.isNotEmpty(), label = s.t("eq.switch")) { state.toggleOn() }
             Text(
                 s.t("enh.forDevice", "device" to s.deviceLabel(player.eqDeviceName())),
                 style = Type.small,

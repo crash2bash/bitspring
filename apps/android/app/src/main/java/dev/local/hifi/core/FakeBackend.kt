@@ -49,7 +49,7 @@ class FakeBackend(coverDir: File) : Backend {
 
     private val q7 get() = Device(
         uid = "android:usb:1",
-        key = "android:usb:FiiO Q7",
+        key = "android:Usb:FiiO Q7",
         name = dacName,
         transport = "Usb",
         channels = 2,
@@ -195,6 +195,7 @@ class FakeBackend(coverDir: File) : Backend {
             "now_playing" -> json.encodeToString(now)
             "list_devices" -> json.encodeToString(listOf(q7, speaker))
             "system_locales" -> "[]"
+            "output_log" -> "\"BitSpring output log\\nThe stand-in backend keeps none.\\n\""
             "meter" -> json.encodeToString(meter())
             "set_queue" -> {
                 queue = args.getValue("paths").jsonArray.map { it.jsonPrimitive.content }
@@ -244,7 +245,7 @@ class FakeBackend(coverDir: File) : Backend {
             }
             // Taken and forgotten: the stand-in has no processing, no library, no output volume.
             "set_dsp" -> """{"signal":null,"convolution":null}"""
-            "set_fades", "set_crossfade", "output_volume", "cover_path" -> "null"
+            "set_fades", "set_crossfade", "set_native_rate", "set_bit_perfect_outputs", "output_volume", "cover_path" -> "null"
             "eq_state" -> json.encodeToString(EqState())
             "loudness_status" -> json.encodeToString(LoudnessStatus())
             "loudness_analyze", "loudness_write_tags" -> "null"

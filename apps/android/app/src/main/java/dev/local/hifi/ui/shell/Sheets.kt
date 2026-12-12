@@ -1,5 +1,6 @@
 package dev.local.hifi.ui.shell
 
+import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -8,6 +9,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import dev.local.hifi.R
 import dev.local.hifi.core.offersDop
+import dev.local.hifi.core.bitPerfectOffer
+import dev.local.hifi.core.asksBeforeBitPerfect
+import dev.local.hifi.ui.components.Segment
+import dev.local.hifi.ui.components.SegmentedRow
 import dev.local.hifi.ui.components.Ic
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -43,15 +48,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import android.content.ClipData
+import android.os.Build
+import androidx.annotation.DrawableRes
 import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
 import dev.local.hifi.core.Device
-import dev.local.hifi.ui.components.Segment
-import dev.local.hifi.ui.components.SegmentedRow
 import dev.local.hifi.ui.library.PillButton
 import kotlinx.coroutines.launch
 import dev.local.hifi.core.OutputVolume
@@ -105,8 +111,9 @@ fun AppSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
 /**
  * The outputs to play to (DevicePicker.svelte): the list, read again while the sheet is open
  * (network players answer a few seconds after a search), the one picked with the signal's dot,
- * its volume when it has one of its own, Android's "Bit-perfect for USB DACs" switch, DSD over
- * DoP for a DAC that says how far it carries it, and the left/right channel check.
+ * its volume when it has one of its own, Android's "Bit-perfect for USB DACs" switch, the
+ * track's own rate on a built-in DAC, how DSD goes to a DAC (PCM, DoP or native) and its report,
+ * the left/right channel check, and the output log to send us.
  */
 @Composable
 fun OutputSheetContent(player: PlayerState, onPicked: () -> Unit) {
@@ -132,6 +139,7 @@ fun OutputSheetContent(player: PlayerState, onPicked: () -> Unit) {
         if (network.isEmpty()) Text(s.t("dev.networkSearching"), style = Type.small, color = c.mistDim)
         network.forEach { d -> DeviceRow(d, d.uid == selected) { player.pickDevice(d.uid); onPicked() } }
     }
+    if (current != null) BitPerfectRow(player, current)
     if (current != null) OutputVolumeRow(player, current)
     if (current?.network == true) {
         Text(s.t("dev.networkHelp"), style = Type.small, color = c.mist, modifier = Modifier.padding(top = 12.dp))
@@ -142,10 +150,13 @@ fun OutputSheetContent(player: PlayerState, onPicked: () -> Unit) {
     // By settings key: on Android the uid changes each time the DAC is plugged in, the key doesn't.
     if (current != null && (offersDop(current) || current.nativeDsd != null)) DsdModeRow(player, current)
     if (current != null && current.transport == "Usb" && player.exclusive) DacReportRow(player, current)
-    ChannelTestRow(enabled = current != null) {
+    // "Check left and right channels": a low tone on the left, then a high one on the right. The
+    // sheet closes, and the player shows the test while it plays.
+    ToolRow(R.drawable.ic_headphones, s.t("dev.test"), s.t("dev.testHelp"), enabled = current != null) {
         onPicked()
         player.channelTest(s.t("test.title"), s.t("test.subtitle"))
     }
+    OutputLogRow(player)
 }
 
 /**
@@ -286,23 +297,98 @@ private fun DacReportRow(player: PlayerState, device: Device) {
     }
 }
 
-/** "Check left and right channels": a low tone on the left, then a high one on the right. The
- *  sheet closes, and the player shows the test while it plays. */
+/**
+ * Bit-perfect mode for the picked output, one switch: no processing (EQ, upsampling and the rest
+ * passed by, kept for when it is off again), on a USB DAC our own driver, on the headphone jack
+ * or a line out the file's own rate. Where it can't be had, why, and what can. Turned on for a
+ * wired output on Android before 14 it asks first whether this is a hi-fi player: only such a
+ * player's firmware passes the file's rate to its DAC, and that Android can't tell the app.
+ */
 @Composable
-private fun ChannelTestRow(enabled: Boolean, onTest: () -> Unit) {
+private fun BitPerfectRow(player: PlayerState, device: Device) {
     val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    val offer = bitPerfectOffer(device)
+    val on = player.bitPerfectMode
+    var asking by remember(device.key) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        if (offer.possible) {
+            SwitchRow(s.t("bp.title"), s.t("bp.help.${offer.name.lowercase()}"), null, on || asking, padded = false) { want ->
+                when {
+                    !want -> {
+                        asking = false
+                        player.setBitPerfectMode(false)
+                    }
+                    asksBeforeBitPerfect(offer, Build.VERSION.SDK_INT) -> asking = true
+                    else -> player.setBitPerfectMode(true)
+                }
+            }
+        } else {
+            Text(s.t("bp.title"), style = Type.bodyLarge, color = c.mist)
+            Text(s.t("bp.no.${offer.name.lowercase()}"), style = Type.body, color = c.mist, modifier = Modifier.padding(top = 2.dp, bottom = 8.dp))
+        }
+        if (asking && !on) {
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(16.dp)).background(c.control).padding(14.dp)) {
+                Text(s.t("bp.askTitle"), style = Type.bodyLarge, color = c.on)
+                Text(s.t("bp.ask", "version" to Build.VERSION.RELEASE), style = Type.small, color = c.mist, modifier = Modifier.padding(top = 4.dp))
+                FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton(s.t("bp.askYes"), primary = true) {
+                        asking = false
+                        player.setBitPerfectMode(true)
+                    }
+                    PillButton(s.t("pl.cancel"), primary = false) { asking = false }
+                }
+            }
+        }
+    }
+}
+
+/** "Output log": what the app asked Android for and what it got, to the share sheet, for a
+ *  tester without adb to send us. The sheet stays open behind it. */
+@Composable
+private fun OutputLogRow(player: PlayerState) {
+    val s = LocalStrings.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    // A send that failed says so in the row (the app's toasts show under the sheet) till the next tap.
+    var failed by remember { mutableStateOf(false) }
+    ToolRow(R.drawable.ic_lyrics, s.t("dev.log"), s.t(if (failed) "dev.logFailed" else "dev.logHelp"), enabled = !busy) {
+        busy = true
+        failed = false
+        scope.launch {
+            try {
+                val text = player.outputLog()
+                // (Empty: the core couldn't answer.)
+                if (text.isNotEmpty()) shareOutputLog(context, text, s.t("dev.log")) else failed = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // (No room in the cache, no app to share to…)
+                Log.w("BitSpring", "output log: couldn't send it", e)
+                failed = true
+            } finally {
+                busy = false
+            }
+        }
+    }
+}
+
+/** A row that does something when tapped: an icon, a title and a line of help. */
+@Composable
+private fun ToolRow(@DrawableRes icon: Int, title: String, help: String, enabled: Boolean, onClick: () -> Unit) {
     val c = LocalTokens.current.colors
     Row(
         Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(16.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onTest)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .alpha(if (enabled) 1f else 0.45f)
             .padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ic(R.drawable.ic_headphones, c.on, size = 24.dp)
+        Ic(icon, c.on, size = 24.dp)
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
-            Text(s.t("dev.test"), style = Type.bodyLarge, color = c.on)
-            Text(s.t("dev.testHelp"), style = Type.body, color = c.mist, modifier = Modifier.padding(top = 2.dp))
+            Text(title, style = Type.bodyLarge, color = c.on)
+            Text(help, style = Type.body, color = c.mist, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }

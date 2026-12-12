@@ -98,6 +98,10 @@ fn config() -> ClientConfig {
             timeout: Some(Duration::from_secs(8)),
             // A guest share on a home NAS doesn't sign.
             allow_unsigned_guest_access: true,
+            // An SMB2 negotiate right away, not an SMB1 one first: a server that speaks SMB 2.0.2
+            // at most (an old QNAP) answers SMB1 with 2.0.2, not the wildcard smb-rs expects, and
+            // the connection fails. Every server that speaks SMB2 takes an SMB2 negotiate.
+            smb2_only_negotiate: true,
             ..Default::default()
         },
         ..Default::default()
@@ -546,5 +550,29 @@ mod tests {
         let mut v = vec!["Track 10.flac", "track 2.flac", "Track 1.flac", "cover.jpg", "Track 02b.flac"];
         v.sort_by(|a, b| natural_cmp(a, b));
         assert_eq!(v, ["cover.jpg", "Track 1.flac", "track 2.flac", "Track 02b.flac", "Track 10.flac"]);
+    }
+
+    /// A server that speaks SMB 2.0.2 at most (an old NAS, such as a QNAP TS-220): run Samba with
+    /// `server max protocol = SMB2_02`, a guest share `music` and `smb ports = 4455`, then
+    /// `SMB202_HOST=127.0.0.1 cargo test -p hifi-shares -- --ignored smb202`.
+    #[test]
+    #[ignore]
+    fn smb202() {
+        let host = std::env::var("SMB202_HOST").unwrap();
+        let mut cfg = config();
+        cfg.connection.port = Some(4455);
+        let acc = Account::guest(&host);
+        // The client itself first: `Shares::with` would retry on a client of its own, on port 445.
+        let client = Arc::new(Client::new(cfg));
+        Shares::connect_share(&client, &acc, "music").unwrap();
+        let shares = Arc::new(Shares::default());
+        shares.clients.lock().unwrap().insert(acc.clone(), client.clone());
+        // Still that client after each call: a retry would have gone to port 445, to another server.
+        let same = || assert!(Arc::ptr_eq(&shares.client(&acc), &client), "reconnected past port 4455");
+        let list = shares.list(&acc, "music", "").unwrap();
+        same();
+        assert!(list.iter().any(|e| e.name == "a.txt"), "{:?}", list.iter().map(|e| &e.name).collect::<Vec<_>>());
+        assert_eq!(shares.read_all(&acc, "music", "a.txt", 100).unwrap(), b"hello");
+        same();
     }
 }

@@ -60,8 +60,10 @@ class EqualizerState(
 
     val editId: String? get() = eqs?.let { editIdOf(it, deviceKey) }
     val editing: StoredPreset? get() = eqs?.presets?.find { it.id == editId }
-    /** The preset shown plays on this output. */
-    val heard: Boolean get() = eqs?.let { heardOn(it, deviceKey) } == true
+    /** The preset shown is this output's: the EQ switch, kept through its Bit-perfect mode. */
+    val bound: Boolean get() = eqs?.let { heardOn(it, deviceKey) } == true
+    /** The preset shown plays on this output (not in its Bit-perfect mode, which passes it by). */
+    val heard: Boolean get() = !player.bitPerfectMode && bound
 
     var draft by mutableStateOf<EqPreset?>(null)
         private set
@@ -301,7 +303,7 @@ class EqualizerState(
     fun toggleOn() {
         val id = editId ?: return
         if (eqs == null) return
-        val on = heard
+        val on = bound
         run { api.eqBindDevice(device, if (on) DeviceEq.Off else DeviceEq.preset(id)) }
     }
 
