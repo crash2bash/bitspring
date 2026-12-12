@@ -32,5 +32,6 @@
   "net.connecting": "Csatlakozás…",
   "net.refused": "{server} nem fogadta el ezt a felhasználónevet és jelszót.",
   "error.networkLogin": "{server} felhasználónevet és jelszót kér",
-  "error.networkUnreachable": "{server} nem érhető el: {detail}"
+  "error.networkUnreachable": "{server} nem érhető el: {detail}",
+  "lib.wholeStorage": "Minden mappa"
 }

@@ -32,5 +32,6 @@
   "net.connecting": "Connecting…",
   "net.refused": "{server} didn't accept this user name and password.",
   "error.networkLogin": "{server} wants a user name and password",
-  "error.networkUnreachable": "couldn't reach {server}: {detail}"
+  "error.networkUnreachable": "couldn't reach {server}: {detail}",
+  "lib.wholeStorage": "All folders"
 }

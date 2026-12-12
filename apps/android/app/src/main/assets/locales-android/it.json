@@ -32,5 +32,6 @@
   "net.connecting": "Connessione…",
   "net.refused": "{server} non ha accettato questo nome utente e questa password.",
   "error.networkLogin": "{server} chiede nome utente e password",
-  "error.networkUnreachable": "impossibile raggiungere {server}: {detail}"
+  "error.networkUnreachable": "impossibile raggiungere {server}: {detail}",
+  "lib.wholeStorage": "Tutte le cartelle"
 }

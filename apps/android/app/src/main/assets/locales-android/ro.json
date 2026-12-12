@@ -32,5 +32,6 @@
   "net.connecting": "Se conectează…",
   "net.refused": "{server} nu a acceptat acest nume de utilizator și această parolă.",
   "error.networkLogin": "{server} cere un nume de utilizator și o parolă",
-  "error.networkUnreachable": "nu s-a putut contacta {server}: {detail}"
+  "error.networkUnreachable": "nu s-a putut contacta {server}: {detail}",
+  "lib.wholeStorage": "Toate dosarele"
 }

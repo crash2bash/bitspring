@@ -32,5 +32,6 @@
   "net.connecting": "Під’єднуємо…",
   "net.refused": "{server} не прийняв це ім’я користувача й пароль.",
   "error.networkLogin": "{server} просить ім’я користувача й пароль",
-  "error.networkUnreachable": "немає зв’язку з {server}: {detail}"
+  "error.networkUnreachable": "немає зв’язку з {server}: {detail}",
+  "lib.wholeStorage": "Усі теки"
 }

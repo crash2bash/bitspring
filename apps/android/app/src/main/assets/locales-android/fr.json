@@ -32,5 +32,6 @@
   "net.connecting": "Connexion…",
   "net.refused": "{server} n’a pas accepté ce nom d’utilisateur et ce mot de passe.",
   "error.networkLogin": "{server} demande un nom d’utilisateur et un mot de passe",
-  "error.networkUnreachable": "impossible de joindre {server} : {detail}"
+  "error.networkUnreachable": "impossible de joindre {server} : {detail}",
+  "lib.wholeStorage": "Tous les dossiers"
 }

@@ -32,5 +32,6 @@
   "net.connecting": "Verbinden…",
   "net.refused": "{server} heeft deze gebruikersnaam en dit wachtwoord niet geaccepteerd.",
   "error.networkLogin": "{server} vraagt om een gebruikersnaam en wachtwoord",
-  "error.networkUnreachable": "kan {server} niet bereiken: {detail}"
+  "error.networkUnreachable": "kan {server} niet bereiken: {detail}",
+  "lib.wholeStorage": "Alle mappen"
 }

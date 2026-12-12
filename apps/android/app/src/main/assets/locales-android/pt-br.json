@@ -32,5 +32,6 @@
   "net.connecting": "Conectando…",
   "net.refused": "{server} não aceitou este usuário e esta senha.",
   "error.networkLogin": "{server} pede usuário e senha",
-  "error.networkUnreachable": "não foi possível acessar {server}: {detail}"
+  "error.networkUnreachable": "não foi possível acessar {server}: {detail}",
+  "lib.wholeStorage": "Todas as pastas"
 }

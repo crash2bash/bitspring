@@ -32,5 +32,6 @@
   "net.connecting": "接続中…",
   "net.refused": "{server}はこのユーザー名とパスワードを受け付けませんでした。",
   "error.networkLogin": "{server}がユーザー名とパスワードを求めています",
-  "error.networkUnreachable": "{server}に接続できませんでした：{detail}"
+  "error.networkUnreachable": "{server}に接続できませんでした：{detail}",
+  "lib.wholeStorage": "すべてのフォルダ"
 }

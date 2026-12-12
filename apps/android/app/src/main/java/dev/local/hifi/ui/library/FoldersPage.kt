@@ -1,5 +1,7 @@
 package dev.local.hifi.ui.library
 
+import dev.local.hifi.core.volumeOf
+import dev.local.hifi.core.isStorageRoot
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -230,7 +232,7 @@ private fun PathBar(tree: FolderTree, node: FolderNode, nav: LibraryNav) {
                 val last = i == chain.lastIndex
                 if (i > 0) Ic(R.drawable.ic_chevron_right, c.mistDim, Modifier.padding(horizontal = 2.dp), size = 16.dp)
                 Text(
-                    f.name,
+                    s.folderTitle(f),
                     style = if (last) Type.label.copy(fontWeight = FontWeight.SemiBold) else Type.label,
                     color = if (last) c.on else c.mist,
                     maxLines = 1,
@@ -328,7 +330,7 @@ private fun FolderActions(f: FolderNode, nav: LibraryNav, library: LibraryState,
     Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         FolderThumb(f, 56)
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Text(f.name, style = Type.section, color = c.on, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(s.folderTitle(f), style = Type.section, color = c.on, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Text(s.list(folderFacts(s, f), s.longDuration(f.duration)), style = Type.small, color = c.mist, modifier = Modifier.padding(top = 2.dp))
         }
     }
@@ -338,7 +340,7 @@ private fun FolderActions(f: FolderNode, nav: LibraryNav, library: LibraryState,
     ActionRow(R.drawable.ic_swipe_playlist, s.t("pl.add")) {
         val tracks = f.inOrder(nav, tag)
         close()
-        picker.open(tracks.map(LibTrack::entry), f.name, null)
+        picker.open(tracks.map(LibTrack::entry), s.folderTitle(f), null)
     }
     val album = f.albumId?.let { id -> library.albums.find { it.id == id } }
     if (album != null) ActionRow(R.drawable.ic_album, s.t("lib.openAlbum")) { close(); nav.openAlbum(album) }
@@ -380,3 +382,7 @@ private fun ActionRow(icon: Int, label: String, tint: androidx.compose.ui.graphi
         Text(label, style = Type.bodyLarge, color = tint ?: c.on, modifier = Modifier.padding(start = 16.dp))
     }
 }
+
+/** A folder's name; a whole storage (the library scans each whole) by the storage's: "Internal storage", not "0". */
+private fun Strings.folderTitle(f: FolderNode): String =
+    if (isStorageRoot(f.path)) volumeOf(f.path)?.let { volumeLabel(it.internal) } ?: f.name else f.name

@@ -32,5 +32,6 @@
   "net.connecting": "جارٍ الاتصال…",
   "net.refused": "لم يقبل {server} اسم المستخدم وكلمة المرور هذين.",
   "error.networkLogin": "يطلب {server} اسم مستخدم وكلمة مرور",
-  "error.networkUnreachable": "تعذّر الوصول إلى {server}: {detail}"
+  "error.networkUnreachable": "تعذّر الوصول إلى {server}: {detail}",
+  "lib.wholeStorage": "كل المجلدات"
 }

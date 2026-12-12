@@ -32,5 +32,6 @@
   "net.connecting": "Bağlanıyor…",
   "net.refused": "{server} bu kullanıcı adını ve parolayı kabul etmedi.",
   "error.networkLogin": "{server} kullanıcı adı ve parola istiyor",
-  "error.networkUnreachable": "{server} sunucusuna ulaşılamadı: {detail}"
+  "error.networkUnreachable": "{server} sunucusuna ulaşılamadı: {detail}",
+  "lib.wholeStorage": "Tüm klasörler"
 }

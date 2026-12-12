@@ -32,5 +32,6 @@
   "net.connecting": "Подключаем…",
   "net.refused": "{server} не принял это имя пользователя и пароль.",
   "error.networkLogin": "{server} просит имя пользователя и пароль",
-  "error.networkUnreachable": "нет связи с {server}: {detail}"
+  "error.networkUnreachable": "нет связи с {server}: {detail}",
+  "lib.wholeStorage": "Все папки"
 }

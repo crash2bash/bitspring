@@ -32,5 +32,6 @@
   "net.connecting": "Ansluter …",
   "net.refused": "{server} godtog inte användarnamnet och lösenordet.",
   "error.networkLogin": "{server} vill ha användarnamn och lösenord",
-  "error.networkUnreachable": "kunde inte nå {server}: {detail}"
+  "error.networkUnreachable": "kunde inte nå {server}: {detail}",
+  "lib.wholeStorage": "Alla mappar"
 }

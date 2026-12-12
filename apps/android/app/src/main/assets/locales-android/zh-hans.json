@@ -32,5 +32,6 @@
   "net.connecting": "正在连接…",
   "net.refused": "{server} 未接受此用户名和密码。",
   "error.networkLogin": "{server} 需要用户名和密码",
-  "error.networkUnreachable": "无法连接 {server}：{detail}"
+  "error.networkUnreachable": "无法连接 {server}：{detail}",
+  "lib.wholeStorage": "所有文件夹"
 }

@@ -32,5 +32,6 @@
   "net.connecting": "Verbinde …",
   "net.refused": "{server} hat diesen Benutzernamen und dieses Passwort nicht akzeptiert.",
   "error.networkLogin": "{server} verlangt Benutzername und Passwort",
-  "error.networkUnreachable": "{server} ist nicht erreichbar: {detail}"
+  "error.networkUnreachable": "{server} ist nicht erreichbar: {detail}",
+  "lib.wholeStorage": "Alle Ordner"
 }

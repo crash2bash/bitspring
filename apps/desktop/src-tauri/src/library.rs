@@ -120,6 +120,44 @@ fn phone_music_dirs(_app: &AppHandle) -> Vec<String> {
     Vec::new()
 }
 
+/// Android: the folders at the top of a storage that hold the phone's own sounds and apps' data,
+/// not music: left out of the whole storage the library scans. Added by hand (as a folder of
+/// its own, or one inside them: the app's own Music folder), they are scanned as any other.
+/// (MIUI: Xiaomi's recorder and call recordings, themes.)
+pub const SYSTEM_FOLDERS: [&str; 6] = ["Android", "Ringtones", "Notifications", "Alarms", "Recordings", "MIUI"];
+
+/// [`SYSTEM_FOLDERS`] in each storage of `fixed` (a phone's own folders): those that are a
+/// storage's root, not the app's own folder under Android/data. Nothing elsewhere.
+fn system_skips(fixed: &[String]) -> Vec<PathBuf> {
+    if !cfg!(target_os = "android") {
+        return Vec::new();
+    }
+    storage_skips(fixed)
+}
+
+fn storage_skips(fixed: &[String]) -> Vec<PathBuf> {
+    fixed
+        .iter()
+        .filter(|f| !f.contains("/Android/"))
+        .flat_map(|root| SYSTEM_FOLDERS.iter().map(move |s| Path::new(root).join(s)))
+        .collect()
+}
+
+/// Android: the added folders of `folders` that the phone's own (`fixed`) don't already scan: not
+/// one of them, and not inside a storage they scan whole unless in one of its [`SYSTEM_FOLDERS`].
+fn uncovered(folders: &[String], fixed: &[String]) -> Vec<String> {
+    let skips = storage_skips(fixed);
+    folders
+        .iter()
+        .filter(|f| {
+            let p = Path::new(f.as_str());
+            !fixed.contains(f)
+                && !(fixed.iter().any(|r| !r.contains("/Android/") && p.starts_with(r)) && !skips.iter().any(|s| p.starts_with(s)))
+        })
+        .cloned()
+        .collect()
+}
+
 /// Where a phone saves exported playlists: the folder the user reaches from outside the app
 /// (iPhone: Files → BitSpring; Android: the app's own Music folder). Desktop: Downloads.
 pub fn export_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -174,14 +212,17 @@ impl Library {
         }
         // A phone has folders of its own that are always in the library. On iPhone that is all
         // there is: the app's folder (Files → On My iPhone → BitSpring, or Finder file sharing),
-        // the only one the sandbox lets us keep. On Android: the shared Music folder plus the
-        // app's own, and after them whatever folders the user added.
+        // the only one the sandbox lets us keep. On Android: every storage the phone has
+        // mounted, whole (less SYSTEM_FOLDERS), plus the app's own folder, and after them
+        // whatever folders the user added.
         if cfg!(mobile) {
             let dirs = phone_music_dirs(app);
             if !dirs.is_empty() {
                 let mut g = lib.0.lock().unwrap();
                 let added: Vec<String> = if cfg!(target_os = "android") {
-                    g.folders.iter().filter(|f| !dirs.contains(f)).cloned().collect()
+                    // (Up to 0.30 only the shared Music folder was the phone's own: what was
+                    // added elsewhere on a storage is in the library now anyway.)
+                    uncovered(&g.folders, &dirs)
                 } else {
                     Vec::new()
                 };
@@ -251,7 +292,9 @@ impl Library {
                 let (folders, skipped, previous) = {
                     let g = lib.0.lock().unwrap();
                     let paths = |v: &[String]| v.iter().map(PathBuf::from).collect::<Vec<_>>();
-                    (paths(&g.folders), paths(&g.skipped), g.tracks.clone())
+                    let mut skipped = paths(&g.skipped);
+                    skipped.extend(system_skips(&g.fixed));
+                    (paths(&g.folders), skipped, g.tracks.clone())
                 };
                 #[cfg(target_os = "android")]
                 lib.copy_hidden_sheets(&app, &folders, &skipped);
@@ -469,6 +512,42 @@ fn shrink_cover(bytes: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const OWN: &str = "/storage/emulated/0/Android/data/app.bitspring.player/files/Music";
+
+    #[test]
+    fn a_phone_scans_each_storage_whole_less_its_system_folders() {
+        let fixed = vec!["/storage/emulated/0".to_string(), "/storage/1234-ABCD".to_string(), OWN.to_string()];
+        let skips = storage_skips(&fixed);
+        assert!(skips.contains(&PathBuf::from("/storage/emulated/0/Android")));
+        assert!(skips.contains(&PathBuf::from("/storage/1234-ABCD/Recordings")));
+        // (Nothing below the app's own folder: it is scanned whole.)
+        assert!(!skips.iter().any(|s| s.starts_with(OWN)));
+        assert_eq!(skips.len(), 2 * SYSTEM_FOLDERS.len());
+    }
+
+    #[test]
+    fn folders_added_on_a_storage_give_way_to_it() {
+        let fixed = vec!["/storage/emulated/0".to_string(), OWN.to_string()];
+        let added = [
+            // Up to 0.30 one of the phone's own; others the user added: all inside the storage now.
+            "/storage/emulated/0/Music",
+            "/storage/emulated/0/Download/Albums",
+            // A system folder added by hand (a recorder's, a messenger's) stays added.
+            "/storage/emulated/0/Recordings/Live",
+            "/storage/emulated/0/Android/media/org.telegram.messenger",
+            // A storage the phone doesn't list now (a card taken out) stays too.
+            "/storage/9999-0000/Music",
+            OWN,
+        ];
+        let folders: Vec<String> = fixed.iter().map(|s| s.to_string()).chain(added.iter().map(|s| s.to_string())).collect();
+        assert_eq!(
+            uncovered(&folders, &fixed),
+            ["/storage/emulated/0/Recordings/Live", "/storage/emulated/0/Android/media/org.telegram.messenger", "/storage/9999-0000/Music"]
+        );
+        // "/storage/emulated/0Music" is not inside "/storage/emulated/0".
+        assert_eq!(uncovered(&["/storage/emulated/0Music".to_string()], &fixed), ["/storage/emulated/0Music"]);
+    }
 
     fn jpeg(w: u32, h: u32) -> Vec<u8> {
         let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x % 256) as u8, (y % 256) as u8, 128]));

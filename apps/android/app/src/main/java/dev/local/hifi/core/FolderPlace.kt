@@ -62,8 +62,30 @@ fun albumFolder(paths: List<String>, libraryFolders: List<String>): String? {
 fun sheetFolder(tracks: List<LibTrack>, hidden: List<String>): String? {
     if (tracks.size != 1 || tracks[0].duration < 20 * 60) return null
     val path = tracks[0].path
-    return hidden.filter { isInside(path, it) }.minByOrNull { it.length }
+    val outer = hidden.filter { isInside(path, it) }.minByOrNull { it.length } ?: return null
+    return pickable(outer, path)
 }
+
+/**
+ * The folder to ask the system's picker for, for [path] in library folder [folder]: the folder
+ * itself, unless it is one the picker won't give (Android 11 and later): a storage's root (the
+ * library scans each whole) or its Download folder. Then the folder below them that [path] is
+ * in ("Internal storage / Music"); null if [path] lies right in one of them.
+ */
+fun pickable(folder: String, path: String): String? {
+    val v = volumeOf(folder) ?: return folder
+    val inside = volumeOf(path)?.inside ?: return folder
+    // (The levels below the storage's root that the folder to ask for has.)
+    var depth = maxOf(v.inside.size, 1)
+    if ((v.inside.firstOrNull() ?: inside.firstOrNull()) == "Download") depth = maxOf(depth, 2)
+    if (depth == v.inside.size) return folder
+    // The path's last part is the file.
+    if (inside.size - 1 < depth) return null
+    return "/storage/${v.key}/" + inside.take(depth).joinToString("/")
+}
+
+/** A storage's root ("Internal storage", a card): the picker won't give it (see [pickable]). */
+fun isStorageRoot(path: String): Boolean = volumeOf(path)?.inside?.isEmpty() == true
 
 /** A library folder skipped inside another: the nearest library folder that holds it. */
 fun homeOf(skipped: String, folders: List<String>): String? =

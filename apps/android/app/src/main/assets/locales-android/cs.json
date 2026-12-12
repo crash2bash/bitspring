@@ -32,5 +32,6 @@
   "net.connecting": "Připojuji…",
   "net.refused": "{server} nepřijal toto uživatelské jméno a heslo.",
   "error.networkLogin": "{server} vyžaduje uživatelské jméno a heslo",
-  "error.networkUnreachable": "nepodařilo se spojit s {server}: {detail}"
+  "error.networkUnreachable": "nepodařilo se spojit s {server}: {detail}",
+  "lib.wholeStorage": "Všechny složky"
 }

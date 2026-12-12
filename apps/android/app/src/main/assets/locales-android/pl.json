@@ -32,5 +32,6 @@
   "net.connecting": "Łączenie…",
   "net.refused": "{server} nie przyjął tej nazwy użytkownika i hasła.",
   "error.networkLogin": "{server} wymaga nazwy użytkownika i hasła",
-  "error.networkUnreachable": "nie udało się połączyć z {server}: {detail}"
+  "error.networkUnreachable": "nie udało się połączyć z {server}: {detail}",
+  "lib.wholeStorage": "Wszystkie foldery"
 }

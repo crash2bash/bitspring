@@ -162,32 +162,51 @@ fn updater_class<'a>(env: &mut jni::JNIEnv<'a>, ctx: &JObject) -> jni::errors::R
     Ok(JClass::from(class))
 }
 
-/// The folders the library always scans: the shared Music folder (needs the audio permission)
-/// and the app's own one under Android/data (always readable, reachable over USB). The user
-/// adds more with [`pick_folder`].
+/// The folders the library always scans: the whole of every storage the phone has mounted
+/// (internal, then each card or USB drive: what Android lets us read of it, music only without
+/// "All files access"), less `library::SYSTEM_FOLDERS`, and last the app's own Music folder under
+/// Android/data (always readable, reachable over USB). The user adds more with
+/// [`pick_folder`] and skips what shouldn't be in the library.
+///
+/// The storages are found from the app's own folders on them (`getExternalFilesDirs`, one per
+/// mounted storage, on every Android version we run on): ".../Android/data/<app>/files" less
+/// everything from "/Android/".
 pub fn music_dirs() -> Vec<String> {
     with_env(|env, ctx| {
         let mut out = Vec::new();
-        let music = env.get_static_field("android/os/Environment", "DIRECTORY_MUSIC", "Ljava/lang/String;")?.l()?;
-        let public = env
-            .call_static_method(
-                "android/os/Environment",
-                "getExternalStoragePublicDirectory",
-                "(Ljava/lang/String;)Ljava/io/File;",
-                &[JValue::Object(&music)],
-            )?
-            .l()?;
-        let own = env.call_method(ctx, "getExternalFilesDir", "(Ljava/lang/String;)Ljava/io/File;", &[JValue::Object(&music)])?.l()?;
-        for f in [public, own] {
+        let path = |env: &mut JNIEnv, f: &JObject| -> jni::errors::Result<Option<String>> {
             if f.is_null() {
-                continue;
+                return Ok(None);
             }
-            let p = env.call_method(&f, "getAbsolutePath", "()Ljava/lang/String;", &[])?.l()?;
-            out.push(env.get_string(&p.into())?.into());
+            let p = env.call_method(f, "getAbsolutePath", "()Ljava/lang/String;", &[])?.l()?;
+            Ok(Some(env.get_string(&p.into())?.into()))
+        };
+        let dirs = env.call_method(ctx, "getExternalFilesDirs", "(Ljava/lang/String;)[Ljava/io/File;", &[JValue::Object(&JObject::null())])?.l()?;
+        let dirs = jni::objects::JObjectArray::from(dirs);
+        for i in 0..env.get_array_length(&dirs)? {
+            // (A storage that is mounted but not readable just now is null.)
+            let f = env.get_object_array_element(&dirs, i)?;
+            if let Some(root) = path(env, &f)?.as_deref().and_then(storage_of)
+                && !out.contains(&root)
+            {
+                out.push(root);
+            }
+        }
+        let music = env.get_static_field("android/os/Environment", "DIRECTORY_MUSIC", "Ljava/lang/String;")?.l()?;
+        let own = env.call_method(ctx, "getExternalFilesDir", "(Ljava/lang/String;)Ljava/io/File;", &[JValue::Object(&music)])?.l()?;
+        if let Some(own) = path(env, &own)? {
+            out.push(own);
         }
         Ok(out)
     })
     .unwrap_or_default()
+}
+
+/// The root of the storage an app folder on it is in: "/storage/1234-ABCD/Android/data/x/files"
+/// → "/storage/1234-ABCD".
+fn storage_of(app_dir: &str) -> Option<String> {
+    let cut = app_dir.find("/Android/")?;
+    (cut > 0).then(|| app_dir[..cut].to_string())
 }
 
 /// Whether the app reads every file of shared storage by path, not only the ones Android takes

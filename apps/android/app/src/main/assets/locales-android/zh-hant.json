@@ -32,5 +32,6 @@
   "net.connecting": "正在連線…",
   "net.refused": "{server} 不接受此使用者名稱和密碼。",
   "error.networkLogin": "{server} 需要使用者名稱和密碼",
-  "error.networkUnreachable": "無法連線至 {server}：{detail}"
+  "error.networkUnreachable": "無法連線至 {server}：{detail}",
+  "lib.wholeStorage": "所有資料夾"
 }

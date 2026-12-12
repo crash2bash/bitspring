@@ -32,5 +32,6 @@
   "net.connecting": "Forbinder …",
   "net.refused": "{server} godtog ikke dette brugernavn og denne adgangskode.",
   "error.networkLogin": "{server} beder om brugernavn og adgangskode",
-  "error.networkUnreachable": "kunne ikke nå {server}: {detail}"
+  "error.networkUnreachable": "kunne ikke nå {server}: {detail}",
+  "lib.wholeStorage": "Alle mapper"
 }

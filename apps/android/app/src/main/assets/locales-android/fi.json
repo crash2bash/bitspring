@@ -32,5 +32,6 @@
   "net.connecting": "Yhdistetään…",
   "net.refused": "{server} ei hyväksynyt tätä käyttäjätunnusta ja salasanaa.",
   "error.networkLogin": "{server} pyytää käyttäjätunnusta ja salasanaa",
-  "error.networkUnreachable": "{server} ei vastannut: {detail}"
+  "error.networkUnreachable": "{server} ei vastannut: {detail}",
+  "lib.wholeStorage": "Kaikki kansiot"
 }

@@ -46,9 +46,11 @@ import dev.local.hifi.core.below
 import dev.local.hifi.core.engineError
 import dev.local.hifi.core.errorText
 import dev.local.hifi.core.folderGroups
+import dev.local.hifi.core.isStorageRoot
 import dev.local.hifi.core.folderName
 import dev.local.hifi.core.removableCount
 import dev.local.hifi.i18n.LocalStrings
+import dev.local.hifi.i18n.Strings
 import dev.local.hifi.ui.components.ChipText
 import dev.local.hifi.ui.components.Ic
 import dev.local.hifi.ui.components.QuietLink
@@ -140,7 +142,7 @@ fun FoldersSheet(library: LibraryState) {
                     Text(label, style = Type.caption, color = c.mist, modifier = Modifier.padding(top = 12.dp))
                 }
                 g.rows.forEach { r ->
-                    FolderItem(r, held[r.path], onRun = ::run, onEnter = { enter(r.path, folderName(r.path)) })
+                    FolderItem(r, held[r.path], onRun = ::run, onEnter = { enter(r.path, s.rowName(r)) })
                     HorizontalDivider(color = c.outline.copy(alpha = 0.6f))
                 }
             }
@@ -155,6 +157,14 @@ fun FoldersSheet(library: LibraryState) {
     }
 }
 
+/** A row's name: the app's own folder for what it is, a whole storage (the group above names
+ *  which) as "All folders", any other by its own name. */
+private fun Strings.rowName(r: FolderRow): String = when {
+    r.own -> t("lib.ownFolder")
+    isStorageRoot(r.path) -> t("lib.wholeStorage")
+    else -> folderName(r.path)
+}
+
 /** A library folder: its name, what it holds and where it is, its action, the folders skipped in it. */
 @Composable
 private fun FolderItem(r: FolderRow, info: LibrarySubfolder?, onRun: (suspend PlayerApi.() -> LibraryStatus?) -> Unit, onEnter: () -> Unit) {
@@ -163,7 +173,7 @@ private fun FolderItem(r: FolderRow, info: LibrarySubfolder?, onRun: (suspend Pl
     // A build that asks for every file: that one switch (the card on top) covers the CUE sheets
     // and the DSD files, so neither the folder's own link nor the own folder's hint is shown.
     val allFiles = rememberAllFilesOffered()
-    val name = if (r.own) s.t("lib.ownFolder") else folderName(r.path)
+    val name = s.rowName(r)
     val where = r.volume?.inside?.dropLast(1)?.joinToString(" / ") ?: r.path.substringBeforeLast('/')
     val facts = s.list(
         // An empty folder of the app's own says what it is for, not "0 tracks".
@@ -174,7 +184,8 @@ private fun FolderItem(r: FolderRow, info: LibrarySubfolder?, onRun: (suspend Pl
         },
         // (Its help says Android hides DSD elsewhere: where all files can be allowed, the card says so.)
         when {
-            !r.own -> where
+            // (A whole storage: nowhere more to say.)
+            !r.own -> where.ifEmpty { null }
             allFiles -> r.volume?.inside?.joinToString("/") ?: r.path
             else -> s.t("lib.ownFolderHelp", "path" to (r.volume?.inside?.joinToString("/") ?: r.path))
         },
@@ -210,8 +221,10 @@ private fun FolderItem(r: FolderRow, info: LibrarySubfolder?, onRun: (suspend Pl
         } else if (!r.off && canSkipInside) {
             QuietLink(s.t("lib.skipFolder"), onClick = onEnter, modifier = Modifier.padding(bottom = 4.dp))
         }
-        // Android: why albums ripped to one file play whole here, and the way to fix it.
-        if (r.hidden && !allFiles) {
+        // Android: why albums ripped to one file play whole here, and the way to fix it. (Not
+        // on a whole storage, which the picker won't give: there an album's page asks for its
+        // folder, and the All files card is first in the sheet.)
+        if (r.hidden && !allFiles && !isStorageRoot(r.path)) {
             FlowRow(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(s.t("lib.sheetsHidden"), style = Type.body, color = c.mist, modifier = Modifier.padding(top = 10.dp))
                 QuietLink(s.t("lib.allowAccess"), onClick = { onRun { libraryAllowFolder(r.path) } })

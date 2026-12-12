@@ -32,5 +32,6 @@
   "net.connecting": "Σύνδεση…",
   "net.refused": "{server}: το όνομα χρήστη και ο κωδικός δεν έγιναν δεκτά.",
   "error.networkLogin": "{server}: απαιτούνται όνομα χρήστη και κωδικός",
-  "error.networkUnreachable": "δεν ήταν δυνατή η επικοινωνία με {server}: {detail}"
+  "error.networkUnreachable": "δεν ήταν δυνατή η επικοινωνία με {server}: {detail}",
+  "lib.wholeStorage": "Όλοι οι φάκελοι"
 }
