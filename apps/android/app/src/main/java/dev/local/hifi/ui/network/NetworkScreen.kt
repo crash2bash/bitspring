@@ -347,8 +347,9 @@ private fun Folder(state: NetworkState, server: NetServer, player: PlayerState, 
                 else if (entries != null && entries.isEmpty()) Text(s.t("net.empty"), style = Type.body, color = c.mist, modifier = Modifier.padding(vertical = 16.dp))
             }
         }
+        val pinnedHere = state.pinnedHere()
         items(folders, key = { "f:" + it.id }, contentType = { "folder" }) { f ->
-            FolderRow(f, pinned = state.pinned(f) == true, onPin = { state.togglePin(f) }) { state.openFolder(f) }
+            FolderRow(f, pinned = f.id in pinnedHere, onPin = { state.togglePin(f) }) { state.openFolder(f) }
         }
         itemsIndexed(tracks, key = { i, tr -> "t$i:" + tr.id }, contentType = { _, _ -> "track" }) { i, tr ->
             TrackRow(tr, covers, tr.id == current, player.playing) { state.play(tracks, i) }

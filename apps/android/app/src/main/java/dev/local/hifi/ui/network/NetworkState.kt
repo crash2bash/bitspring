@@ -148,6 +148,9 @@ class NetworkState(
     /** Whether the open folder ([entry] null) or one listed in it is pinned; null: it can't be (a server's top). */
     fun pinned(entry: NetEntry? = null): Boolean? = pinOf(entry)?.let { p -> pins.any { it.isOf(p.server, p.folder) } }
 
+    /** The folders of the open server that are pinned, by id: for its rows, read once. */
+    fun pinnedHere(): Set<String> = server?.let { s -> pins.filter { it.server == s.id }.mapTo(HashSet()) { it.folder } }.orEmpty()
+
     /** Pin the open folder ([entry] null) or one listed in it, or unpin it. */
     fun togglePin(entry: NetEntry? = null) {
         val p = pinOf(entry) ?: return
@@ -258,9 +261,12 @@ class NetworkState(
         form = SmbForm()
     }
 
-    /** A computer's user name and password, to give or change: the form with its address and name. */
+    /** A computer's user name and password, to give or change: the form with its address and name,
+     *  and the share of the folder open on it (a pinned one, restored on another phone, comes without
+     *  its server's saved share: one that hides its list of shares needs it named). */
     fun signIn(s: NetServer) {
-        form = SmbForm(host = s.host, name = s.name.takeIf { it != s.host }.orEmpty(), server = s)
+        val share = path.getOrNull(1)?.folder?.takeIf { server?.id == s.id }?.substringBefore('/').orEmpty()
+        form = SmbForm(host = s.host, name = s.name.takeIf { it != s.host }.orEmpty(), share = share, server = s)
     }
 
     fun editForm(change: SmbForm.() -> SmbForm) {

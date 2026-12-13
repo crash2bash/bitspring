@@ -30,6 +30,9 @@ class NetPinsTest {
             """[{"server":"smb://nas.local","kind":"smb","serverName":"QNAP","path":[]}, 42, {"server":"x"}, ${Json.encodeToString(NetPin.serializer(), jazz)}]""",
         )
         assertEquals(listOf(jazz), netPins(stored))
+        // The same folder twice: once, where it first was.
+        val twice = Json.encodeToJsonElement(listOf(hires, jazz, hires.copy(serverName = "NAS")))
+        assertEquals(listOf(hires, jazz), netPins(twice))
         assertEquals(emptyList<NetPin>(), netPins(null))
         assertEquals(emptyList<NetPin>(), netPins(JsonPrimitive("hires")))
     }

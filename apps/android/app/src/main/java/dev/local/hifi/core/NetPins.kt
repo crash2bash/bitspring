@@ -26,9 +26,13 @@ data class NetPin(val server: String, val kind: String, val serverName: String, 
     fun isOf(server: String, folder: String?) = this.server == server && this.folder == folder
 }
 
-/** The pins as stored; one that can't be read (or leads nowhere) is left out. */
+/** The pins as stored; one that can't be read (or leads nowhere) is left out, and a folder pinned
+ *  twice (a hand-edited or merged file) is listed once, where it first was. */
 fun netPins(stored: kotlinx.serialization.json.JsonElement?): List<NetPin> =
-    (stored as? JsonArray)?.mapNotNull { runCatching { Json.decodeFromJsonElement<NetPin>(it) }.getOrNull()?.takeIf { p -> p.path.isNotEmpty() } }.orEmpty()
+    (stored as? JsonArray)
+        ?.mapNotNull { runCatching { Json.decodeFromJsonElement<NetPin>(it) }.getOrNull()?.takeIf { p -> p.path.isNotEmpty() } }
+        ?.distinctBy { it.server to it.folder }
+        .orEmpty()
 
 /** [pins] with [pin] added at the end (once: pinned again, a folder keeps its place). */
 fun withPin(pins: List<NetPin>, pin: NetPin): List<NetPin> = if (pins.any { it.isOf(pin.server, pin.folder) }) pins else pins + pin
