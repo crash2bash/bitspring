@@ -80,6 +80,32 @@ public sealed partial class PlayerApi(IBackend backend)
     /// <summary>Crossfades between tracks of different albums, <paramref name="secs"/> long; 0 = off.</summary>
     public Task SetCrossfadeAsync(double secs) => Run("set_crossfade", Args(w => w.WriteNumber("secs", secs)));
 
+    /// <summary>
+    /// The outputs (settings keys) in Bit-perfect mode, all of them: no processing, no EQ, no
+    /// crossfade and no fades there, whatever is kept for them (kept as it is, for when the mode
+    /// is off again). What plays restarts in place if its output came in or left: its new signal
+    /// path, else null. <paramref name="restart"/> false: what plays isn't restarted for it (the
+    /// caller is about to restart it).
+    /// </summary>
+    public Task<Signal?> SetBitPerfectOutputsAsync(IReadOnlyList<string> keys, bool restart = true) =>
+        Ask("set_bit_perfect_outputs", Args(w =>
+        {
+            WriteStrings(w, "keys", keys);
+            w.WriteBoolean("restart", restart);
+        }), Json.Signal);
+
+    /// <summary>
+    /// <paramref name="text"/> reads as the core's store <paramref name="name"/> ("eq.json",
+    /// "playlists.json") does at a start, by that store's own reader: a settings backup's file,
+    /// before it replaces a working one. Any other name: true.
+    /// </summary>
+    public Task<bool> StoreReadsAsync(string name, string text) =>
+        Ask("store_reads", Args(w =>
+        {
+            w.WriteString("name", name);
+            w.WriteString("text", text);
+        }), Json.Boolean);
+
     public Task SetPausedAsync(bool paused) => Run("set_paused", Args(w => w.WriteBoolean("paused", paused)));
 
     public Task SeekAsync(double seconds) => Run("seek", Args(w => w.WriteNumber("seconds", seconds)));

@@ -117,6 +117,7 @@ public sealed partial class PlayerStore
     /// </summary>
     public async Task ChannelTestAsync()
     {
+        await BitPerfectSentAsync();
         if (Selected.Length == 0)
         {
             return;

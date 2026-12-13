@@ -5,7 +5,8 @@
   and cards (the toolkit's SettingsCard and SettingsExpander), each with its icon, its name and
   help, and its control on the right. Playback (smooth pause and seek; crossfade, opening to its
   length), Appearance (the language, star ratings), Network (lyrics from the internet; the
-  phone remote, opening to its code and address), About (the version). Switches neutral.
+  phone remote, opening to its code and address), Backup (the settings saved to a file and
+  restored from one), About (the version). Switches neutral.
 -->
 <Page
     x:Class="BitSpring.App.Pages.SettingsPage"
@@ -237,6 +238,44 @@
                         </Grid>
                     </toolkit:SettingsExpander.ItemsFooter>
                 </toolkit:SettingsExpander>
+
+                <!--
+                  ===== Backup ===== (Android's BackupRows.kt): every setting saved to a file the
+                  listener picks, and brought back from one. A file read asks first (it replaces
+                  the settings, and the app starts again); the line under the two says what the
+                  last save or read came to.
+                -->
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SectionHeadText}"
+                    Text="{x:Bind local:Ui.T(Store.Strings, 'settings.backup'), Mode=OneWay}" />
+                <toolkit:SettingsCard
+                    x:Name="BackupSaveCard"
+                    Click="OnBackupSave"
+                    Description="{x:Bind local:Ui.T(Store.Strings, 'settings.backupSaveHelp'), Mode=OneWay}"
+                    Header="{x:Bind local:Ui.T(Store.Strings, 'settings.backupSave'), Mode=OneWay}"
+                    IsClickEnabled="True">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE74E;" Style="{StaticResource CardIcon}" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                </toolkit:SettingsCard>
+                <toolkit:SettingsCard
+                    x:Name="BackupRestoreCard"
+                    Click="OnBackupRestore"
+                    Header="{x:Bind local:Ui.T(Store.Strings, 'settings.backupRestore'), Mode=OneWay}"
+                    IsClickEnabled="True">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE777;" Style="{StaticResource CardIcon}" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                </toolkit:SettingsCard>
+                <TextBlock
+                    x:Name="BackupNoteText"
+                    Margin="2,4,0,0"
+                    AutomationProperties.LiveSetting="Polite"
+                    Style="{StaticResource HelpText}"
+                    Text="{x:Bind Settings.BackupNote, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Settings.BackupNote, Mode=OneWay, Converter={StaticResource TextShown}}" />
 
                 <!-- ===== About ===== -->
                 <TextBlock

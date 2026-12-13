@@ -5,7 +5,8 @@ namespace BitSpring.Model;
 
 /// <summary>
 /// The Settings page (Settings.svelte): playback (fades, crossfade and its length), the language
-/// and star ratings, lyrics from the internet and the phone remote, and the version. What the
+/// and star ratings, lyrics from the internet and the phone remote, the settings' backup
+/// (SettingsStore.Backup.cs), and the version. What the
 /// core takes goes to it through the player; the rest is kept in the UI settings under the web
 /// page's keys (<c>language</c>, <c>ratings</c>, <c>lyricsOnline</c>). A language picked shows at
 /// once: the store's <see cref="PlayerStore.Strings"/> change.
@@ -137,6 +138,7 @@ public sealed partial class SettingsStore : ObservableObject
         RemoteHelp = s.Sentences(s.T("remote.help"), RemoteError);
         RemoteCode = Remote is { Enabled: true } r ? QrCode.Read(r.Qr) : null;
         VersionLine = s.T("upd.version", ("version", Version));
+        RefreshBackup(s);
     }
 
     private static double Nearest(double secs) => CrossfadeLengths.MinBy(n => Math.Abs(n - secs));

@@ -71,6 +71,9 @@ public sealed partial class NowPlayingPage : Page
 
     public SettingsStore Settings => session.Settings;
 
+    /// <summary>The signal card's "Bit-perfect": the output panel, where its switch is.</summary>
+    private void OnBitPerfectLink(object sender, RoutedEventArgs e) => session.OpenOutput();
+
     private void OnLyricsKey(object sender, RoutedEventArgs e) => Lyrics.Toggle();
 
     /// <summary>"Add to playlist": the track on show.</summary>

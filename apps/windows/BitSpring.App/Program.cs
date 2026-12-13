@@ -7,7 +7,8 @@ namespace BitSpring.App;
 /// The app's entry (the XAML compiler's own is turned off: DISABLE_XAML_GENERATED_MAIN in the
 /// project). Before anything starts it settles which BitSpring this is (<see cref="SingleInstance"/>):
 /// a second start of the same build hands its command line to the one running and ends here,
-/// without a window; the first goes on to the XAML compiler's start-up, unchanged.
+/// without a window; the first goes on to the XAML compiler's start-up, unchanged. A start again
+/// (<c>--after=</c>: a restore of the settings) first waits for the app it replaces to close.
 /// </summary>
 public static partial class Program
 {
@@ -18,7 +19,12 @@ public static partial class Program
     private static int Main(string[] args)
     {
         WinRT.ComWrappersSupport.InitializeComWrappers();
-        if (SingleInstance.KeyFor(StartOptions.Parse(args, App.Build)) is { } key)
+        var options = StartOptions.Parse(args, App.Build);
+        if (options.After is { } closing)
+        {
+            WaitForExit(closing);
+        }
+        if (SingleInstance.KeyFor(options) is { } key)
         {
             var instance = AppInstance.FindOrRegisterForKey(key);
             if (!instance.IsCurrent)
@@ -32,6 +38,29 @@ public static partial class Program
         XamlGeneratedProgram.XamlGeneratedMain();
         return 0;
     }
+
+    /// <summary>
+    /// The app that started this one again (a restore of the settings) closing: waited for, as
+    /// long as it takes to put its place and settings on the disk and shut the core down, so
+    /// that this start is the app, not a second start handed over to it, and its core doesn't
+    /// meet the old one in the same folders. One that has gone already, or never ends, is waited
+    /// for no longer.
+    /// </summary>
+    private static void WaitForExit(int processId)
+    {
+        try
+        {
+            using var closing = System.Diagnostics.Process.GetProcessById(processId);
+            _ = closing.WaitForExit(RestartWaitMs);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // Gone already (or not ours to wait for): on with the start.
+        }
+    }
+
+    /// <summary>How long a start again (<see cref="StartOptions.After"/>) waits for the app closing.</summary>
+    private const int RestartWaitMs = 30_000;
 
     /// <summary>
     /// Hands this start's activation (its command line) to <paramref name="running"/>, as the

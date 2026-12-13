@@ -36,6 +36,15 @@ public sealed partial class OutputView : UserControl
 
     private void OnExclusiveToggled(object sender, RoutedEventArgs e) => Store.PickExclusive(ExclusiveSwitch.IsOn);
 
+    /// <summary>Bit-perfect mode on or off for the output played on (on, for one of this computer's: exclusive access too).</summary>
+    private void OnBitPerfectToggled(object sender, RoutedEventArgs e)
+    {
+        if (BitPerfectSwitch.IsOn != Output.BitPerfect)
+        {
+            Output.SetBitPerfect(BitPerfectSwitch.IsOn);
+        }
+    }
+
     private void OnDopToggled(object sender, RoutedEventArgs e)
     {
         if (DopSwitch.IsOn != Output.Dop)

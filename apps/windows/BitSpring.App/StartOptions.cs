@@ -72,6 +72,13 @@ public sealed record StartOptions
     /// </summary>
     public (string Task, string Folder, string? Values)? DebugTask { get; init; }
 
+    /// <summary>
+    /// The process this start waits for before anything (<c>--after=&lt;pid&gt;</c>): the app that
+    /// started it again to restore its settings (<see cref="SingleInstance.RestartArguments"/>),
+    /// closing. Till it has gone, this start would be handed over to it.
+    /// </summary>
+    public int? After { get; init; }
+
     /// <summary>Files and folders to queue at the start.</summary>
     public IReadOnlyList<string> Paths { get; init; } = [];
 
@@ -192,6 +199,9 @@ public sealed record StartOptions
                     break;
                 case "--core":
                     options = options with { Core = CoreChoice.Real };
+                    break;
+                case "--after" when int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid) && pid > 0:
+                    options = options with { After = pid };
                     break;
                 case "--background":
                     options = options with { Background = true };

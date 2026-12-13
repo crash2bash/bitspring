@@ -3,6 +3,7 @@ using BitSpring.Model;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.Windows.Storage.Pickers;
 
 namespace BitSpring.App.Pages;
 
@@ -10,7 +11,8 @@ namespace BitSpring.App.Pages;
 /// The settings page over its model (<see cref="SettingsStore"/>). The lists (the languages, the
 /// crossfade's lengths) are kept in step with the model here: their words when the language
 /// changes, their choice when the setting does. Escape, the back arrow, Alt+← and the mouse's
-/// back key all return to the section the page was opened over.
+/// back key all return to the section the page was opened over. The backup's files are picked
+/// with the system's save and open dialogs, here; what is in them is the model's.
 /// </summary>
 public sealed partial class SettingsPage : Page
 {
@@ -136,6 +138,74 @@ public sealed partial class SettingsPage : Page
         if (RemoteSwitch.IsOn != Settings.RemoteOn)
         {
             _ = Settings.SetRemoteAsync(RemoteSwitch.IsOn);
+        }
+    }
+
+    // MARK: Backup
+
+    /// <summary>Every setting to a file: the system's save dialog names it ("BitSpring settings 2026-12-13.json").</summary>
+    private async void OnBackupSave(object sender, RoutedEventArgs e)
+    {
+        var picker = new FileSavePicker(session.Window)
+        {
+            SuggestedFileName = SettingsStore.BackupFileName(DateTime.Now),
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+        };
+        picker.FileTypeChoices.Add("JSON", [".json"]);
+        var file = await picker.PickSaveFileAsync();
+        if (file is null)
+        {
+            return;
+        }
+        string path = file.Path;
+        await Settings.SaveBackupAsync(async text =>
+        {
+            await File.WriteAllTextAsync(path, text);
+            return Path.GetFileName(path);
+        });
+    }
+
+    /// <summary>
+    /// A backup file to restore, from the system's open dialog: read (only up to the bound a
+    /// backup can be), checked, then asked about. The yes stages it and the app starts again.
+    /// </summary>
+    private async void OnBackupRestore(object sender, RoutedEventArgs e)
+    {
+        var picker = new FileOpenPicker(session.Window) { ViewMode = PickerViewMode.List, SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+        picker.FileTypeChoices.Add("JSON", [".json"]);
+        var file = await picker.PickSingleFileAsync();
+        if (file is null)
+        {
+            return;
+        }
+        string path = file.Path;
+        await Settings.OpenBackupAsync(async () =>
+        {
+            await using var input = File.OpenRead(path);
+            return await SettingsBackup.ReadTextAsync(input);
+        });
+        if (Settings.BackupQuestion is not { } question || XamlRoot is null)
+        {
+            return;
+        }
+        var s = Store.Strings;
+        var ask = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            FlowDirection = Ui.FlowOf(s),
+            Title = s.T("settings.backupRestore"),
+            Content = new TextBlock { Text = question, TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = s.T("settings.backupRestoreNow"),
+            CloseButtonText = s.T("pl.cancel"),
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await ask.ShowAsync() == ContentDialogResult.Primary)
+        {
+            await Settings.ConfirmRestoreAsync();
+        }
+        else
+        {
+            Settings.CancelRestore();
         }
     }
 

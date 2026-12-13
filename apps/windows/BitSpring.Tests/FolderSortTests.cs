@@ -45,7 +45,7 @@ public sealed class FolderSortTests
         Assert.Equal(FolderSort.Name, FolderSorts.Of("gone"));
         Assert.Equal(FolderSort.Name, FolderSorts.Of("1"));
         Assert.Equal(FolderSort.Year, FolderSorts.Of("year"));
-        Assert.Equal(["name", "number", "title", "artist", "album", "year", "duration", "format"], FolderSorts.All.Select(s => s.Name()));
+        Assert.Equal(["name", "number", "title", "artist", "album", "year", "duration", "format", "added"], FolderSorts.All.Select(s => s.Name()));
     }
 
     [Fact]
@@ -114,15 +114,36 @@ public sealed class FolderSortTests
     }
 
     [Fact]
-    public void TheNetworkHasNoFormatOrder()
+    public void TheNetworkHasNoFormatOrAddedOrder()
     {
-        // (A media server's entries carry "FLAC" or "MP3", no bits or rate to order by.)
+        // (A media server's entries carry "FLAC" or "MP3", no bits or rate to order by, and no file time.)
         Assert.DoesNotContain(FolderSort.Format, FolderSorts.Network);
-        Assert.Equal(FolderSorts.All.Count - 1, FolderSorts.Network.Count);
+        Assert.DoesNotContain(FolderSort.Added, FolderSorts.Network);
+        Assert.Equal(FolderSorts.All.Count - 2, FolderSorts.Network.Count);
         // Its own order is the server's, not the files'.
         Assert.Equal("lib.trackSort.server", FolderSort.Name.LabelKey(server: true));
         Assert.Equal("lib.trackSort.name", FolderSort.Name.LabelKey(server: false));
         Assert.Equal("lib.trackSort.duration", FolderSort.Duration.LabelKey(server: true));
+    }
+
+    [Fact]
+    public void AddedPutsTheNewestFilesFirst()
+    {
+        // 4PDA (KoltsOFF_KF): "by date added, the latest first". Same time: the folder's own order.
+        LibTrack[] files =
+        [
+            T("a.flac", "old") with { Mtime = 100 },
+            T("b.flac", "newest") with { Mtime = 300 },
+            T("c.flac", "same 1") with { Mtime = 200 },
+            T("d.flac", "same 2") with { Mtime = 200 },
+        ];
+        Assert.Equal(["newest", "same 1", "same 2", "old"], Titles(FolderSort.Added, files));
+        Assert.Equal(FolderSort.Added, FolderSorts.Of("added"));
+        // Worded as the albums' order is.
+        Assert.Equal("lib.sort.added", FolderSort.Added.LabelKey(server: false));
+        // A media server's entries have no file time: they stay in the server's order.
+        NetEntry[] listed = [new() { Kind = "track", Id = "http://nas/1", Title = "a" }, new() { Kind = "track", Id = "http://nas/2", Title = "b" }];
+        Assert.Same(listed, FolderSorts.SortNetTracks(listed, FolderSort.Added, Order));
     }
 
     [Fact]

@@ -4,8 +4,9 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace BitSpring.Model;
 
 /// <summary>
-/// The lower half of the output panel (DevicePicker.svelte): the picked output's volume where
-/// the core has one to show, DSD over DoP for a DAC that can take it, and the channel check. The
+/// The lower half of the output panel (DevicePicker.svelte): Bit-perfect mode for the picked
+/// output (or why it can't be had there), its volume where the core has one to show, DSD over
+/// DoP for a DAC that can take it, and the channel check. The
 /// volume is read every second while the panel is open (a network player's once: it answers
 /// slowly), and a move of the slider goes out once it rests for a moment.
 /// </summary>
@@ -62,6 +63,22 @@ public sealed partial class OutputPanel : ObservableObject
     [ObservableProperty]
     public partial string DopHelp { get; private set; } = "";
 
+    /// <summary>Bit-perfect mode's block: for the output picked, while it is listed (or for none at all, to say why).</summary>
+    [ObservableProperty]
+    public partial bool BitPerfectShown { get; private set; }
+
+    /// <summary>The mode can be had on the picked output: the switch, else only why not.</summary>
+    [ObservableProperty]
+    public partial bool BitPerfectPossible { get; private set; }
+
+    /// <summary>The picked output is in the mode.</summary>
+    [ObservableProperty]
+    public partial bool BitPerfect { get; private set; }
+
+    /// <summary>What the switch does there, or why there is none (<see cref="BitPerfectMode.TextKey"/>).</summary>
+    [ObservableProperty]
+    public partial string BitPerfectHelp { get; private set; } = "";
+
     /// <summary>The channel check needs an output.</summary>
     [ObservableProperty]
     public partial bool CanTest { get; private set; }
@@ -69,7 +86,7 @@ public sealed partial class OutputPanel : ObservableObject
     private void OnPlayerChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(PlayerStore.Strings) or nameof(PlayerStore.Device) or nameof(PlayerStore.Selected)
-            or nameof(PlayerStore.Devices) or nameof(PlayerStore.Dop) or nameof(PlayerStore.Now))
+            or nameof(PlayerStore.Devices) or nameof(PlayerStore.Dop) or nameof(PlayerStore.Now) or nameof(PlayerStore.BitPerfectModeOn))
         {
             Refresh();
         }
@@ -110,6 +127,13 @@ public sealed partial class OutputPanel : ObservableObject
         Dop = player.Dop;
         DopHelp = device is { MaxDop: int max } ? s.T("dev.dopHelp", ("device", s.DeviceLabel(device.Name)), ("max", max.ToString(System.Globalization.CultureInfo.InvariantCulture))) : "";
         CanTest = player.Selected.Length > 0;
+        // (A network player not found yet has no block: the switch would act on another output.)
+        var picked = player.Picked;
+        var offer = BitPerfectMode.Offer(picked);
+        BitPerfectShown = picked is not null || player.Devices.Count == 0;
+        BitPerfectPossible = offer.Possible();
+        BitPerfect = player.BitPerfectModeOn;
+        BitPerfectHelp = s.T(offer.TextKey());
     }
 
     /// <summary>The panel opened (the volume is read now and then) or closed.</summary>
@@ -215,6 +239,9 @@ public sealed partial class OutputPanel : ObservableObject
     }
 
     public void SetDop(bool on) => player.SetDop(on);
+
+    /// <summary>Bit-perfect mode on or off for the picked output (on turns exclusive access on too, on this computer's outputs).</summary>
+    public void SetBitPerfect(bool on) => player.SetBitPerfectMode(on);
 
     /// <summary>Plays the channel check on the picked output.</summary>
     public Task ChannelTestAsync() => player.ChannelTestAsync();

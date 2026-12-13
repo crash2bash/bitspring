@@ -46,6 +46,16 @@ public sealed partial class EnhancersPanel : ObservableObject
     [ObservableProperty]
     public partial bool HasOthers { get; private set; }
 
+    /// <summary>
+    /// The output is in Bit-perfect mode, which passes all of this by: the panel says only that,
+    /// what is kept for when it is off (<see cref="BypassedHelp"/>), and the way out.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool Bypassed { get; private set; }
+
+    [ObservableProperty]
+    public partial string BypassedHelp { get; private set; } = "";
+
     [ObservableProperty]
     public partial IReadOnlyList<string> UpsampleChoices { get; private set; } = [];
 
@@ -174,7 +184,7 @@ public sealed partial class EnhancersPanel : ObservableObject
         if (e.PropertyName is nameof(PlayerStore.Strings) or nameof(PlayerStore.Dsp) or nameof(PlayerStore.Device)
             or nameof(PlayerStore.Selected) or nameof(PlayerStore.Devices) or nameof(PlayerStore.EqName) or nameof(PlayerStore.Ir)
             or nameof(PlayerStore.FilterStepped) or nameof(PlayerStore.DsdStepped) or nameof(PlayerStore.Now)
-            or nameof(PlayerStore.Status) or nameof(PlayerStore.Testing))
+            or nameof(PlayerStore.Status) or nameof(PlayerStore.Testing) or nameof(PlayerStore.BitPerfectModeOn))
         {
             Refresh();
         }
@@ -197,7 +207,10 @@ public sealed partial class EnhancersPanel : ObservableObject
         {
             Others = others;
         }
-        HasOthers = others.Count > 0;
+        Bypassed = player.BitPerfectModeOn;
+        BypassedHelp = Bypassed ? BitPerfectMode.BypassedHelp(s, d, player.EqName) : "";
+        // (Not in Bit-perfect mode: what is kept for the output stays as the banner says.)
+        HasOthers = others.Count > 0 && !Bypassed;
 
         upsampleValues = Enhancers.UpsampleChoices(player.Device, d.UpsampleKhz);
         Set(UpsampleChoices, [.. upsampleValues.Select(v => v is double khz ? s.T("enh.upTo", ("rate", s.Num(khz))) : s.T("enh.offShort"))], v => UpsampleChoices = v);
@@ -315,6 +328,9 @@ public sealed partial class EnhancersPanel : ObservableObject
     public Task SetHeadroom(bool on) => Apply(Settings with { Headroom = on });
 
     public Task SetRestoreHighs(bool on) => Apply(Settings with { RestoreHighs = on });
+
+    /// <summary>The banner's way out: Bit-perfect mode off for the output, its processing back.</summary>
+    public void TurnBitPerfectOff() => player.SetBitPerfectMode(false);
 
     /// <summary>Another output's processing (not its EQ), for the picked one.</summary>
     public Task CopyFrom(string key) => player.CopyDspAsync(key);
