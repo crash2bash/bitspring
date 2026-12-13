@@ -195,10 +195,13 @@ pub fn read(text: &str) -> Option<Backup> {
 }
 
 /// A folder this computer has: a whole path (Linux: from "/"), not a root, with no ".." in it,
-/// that is there now or is on a drive that is out (see [`DRIVES`]).
+/// that is there now or is on a drive that is out (see [`DRIVES`]). On Windows only a drive's
+/// (`D:\Music`): a share's or a device path (`\\host\…`, `\\?\UNC\…`) is never even looked at,
+/// since looking would have Windows send that computer the user's credentials.
 fn here(path: &str) -> bool {
     let p = Path::new(path);
-    let named = p.is_absolute() && p.parent().is_some() && !p.components().any(|c| c == Component::ParentDir);
+    let foreign = p.components().any(|c| matches!(c, Component::Prefix(x) if !matches!(x.kind(), std::path::Prefix::Disk(_))));
+    let named = !foreign && p.is_absolute() && p.parent().is_some() && !p.components().any(|c| c == Component::ParentDir);
     named && (p.exists() || DRIVES.iter().any(|d| p.starts_with(d) && p != Path::new(d)))
 }
 
