@@ -10,9 +10,9 @@
     "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.0/BitSpring-windows-setup.exe"
   },
   "android": {
-    "version": "0.30.0",
-    "tag": "android-v0.30.0",
-    "url": "https://github.com/crash2bash/bitspring/releases/download/android-v0.30.0/BitSpring-android.apk"
+    "version": "0.30.2",
+    "tag": "android-v0.30.2",
+    "url": "https://github.com/crash2bash/bitspring/releases/download/android-v0.30.2/BitSpring-android.apk"
   },
   "linuxFile": {
     "version": "0.30.0",
