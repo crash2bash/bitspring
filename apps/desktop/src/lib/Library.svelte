@@ -19,7 +19,7 @@
   import { folderLabel, folderName, isInside, parentOf } from "./folderPlace";
   import { filePath } from "./paths";
   import { FolderTree, commonFolder } from "./folderTree";
-  import { FOLDER_SORTS, folderSortOf } from "./folderSort";
+  import { FOLDER_SORTS, folderSortLabel, folderSortOf } from "./folderSort";
   import type { PlayedFrom } from "./playedFrom";
   import FolderBrowser from "./FolderBrowser.svelte";
   import TrackTable, { type SortKey } from "./TrackTable.svelte";
@@ -774,7 +774,7 @@
       <label class="sort">
         <select bind:value={folderSort} aria-label={t("lib.trackSortLabel")} title={t("lib.trackSortLabel")}>
           {#each FOLDER_SORTS as k (k)}
-            <option value={k}>{t(`lib.trackSort.${k}`)}</option>
+            <option value={k}>{t(folderSortLabel(k))}</option>
           {/each}
         </select>
       </label>

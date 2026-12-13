@@ -41,6 +41,7 @@
   import { coverPlace, type PlayedFrom } from "$lib/playedFrom";
   import PopMenu from "$lib/PopMenu.svelte";
   import { hold } from "$lib/hold";
+  import { bitPerfectOffer, bitPerfectPossible, keptWithoutExclusive, modeNeedsExclusive, offersModeHint, savedBitPerfect, withBitPerfect } from "$lib/bitPerfect";
 
   // --- persisted preferences (per machine) ---
   function load<T>(key: string, fallback: T): T {
@@ -69,6 +70,82 @@
     return devices.find((d) => d.uid === uid)?.key ?? uid;
   }
   let selectedKey = $derived(keyOf(selected));
+  // ---- Bit-perfect mode, per output (bitPerfect.ts) ----
+  /** The outputs (settings keys) in Bit-perfect mode, saved as `bitPerfectOutputs`. The core
+   *  passes their processing, EQ, crossfade and fades by while they are in it, and keeps them as
+   *  they are, for when the mode is off again. (On a Mac or PC an output that needs Exclusive
+   *  access, saved in the mode without it, the app stopped between the two, is out of it.) */
+  let bitPerfectOutputs = $state<string[]>(
+    untrack(() => {
+      const saved = savedBitPerfect(load<unknown>("bitPerfectOutputs", []));
+      const kept = exclusive ? saved : keptWithoutExclusive(saved, isLinux, isNetworkUid);
+      if (kept.length !== saved.length) save("bitPerfectOutputs", kept);
+      return kept;
+    }),
+  );
+  /** The output picked, while it is listed: a network player not found yet has none. The mode
+   *  goes by it, as the switch where outputs are picked does (not by a stand-in meanwhile). */
+  let picked = $derived(devices.find((d) => d.uid === selected) ?? null);
+  /** What the mode does on the picked output, or why it can't be had there. */
+  let bpOffer = $derived(bitPerfectOffer(picked));
+  /** The picked output is in Bit-perfect mode. */
+  let bitPerfectMode = $derived(!!picked && bitPerfectOutputs.includes(picked.key));
+  /** The mode's sends to the core, one after another in the order made: a track starts only
+   *  after the last of them (see `playIndex`), so never with processing the mode passes by. */
+  let bitPerfectSends: Promise<unknown> = Promise.resolve();
+  /** The outputs in the mode to the core; what plays restarts there if its output came in or
+   *  left (unless `restart` is false: the caller restarts it), and shows its new signal path. A
+   *  restart that failed says why, as a processing change does. `then` runs after, either way. */
+  function sendBitPerfect(next: string[], restart = true, then?: () => void) {
+    const sent = bitPerfectSends.then(() => api.setBitPerfectOutputs(next, restart));
+    bitPerfectSends = sent.catch(() => {});
+    sent
+      .then(
+        (signal) => {
+          // (Only the latest choice speaks: the core has the one after it by now, or soon.)
+          if (next.length !== bitPerfectOutputs.length || next.some((k) => !bitPerfectOutputs.includes(k))) return;
+          // (A restart that went well is the news: an earlier one's failure is over.)
+          if (!signal) return;
+          if (now && !testing) {
+            now = { ...now, signal };
+            sweepKey++;
+          }
+          error = null;
+        },
+        (e) => (error = t("err.dsp", { error: errorText(e) })),
+      )
+      .finally(() => then?.());
+  }
+  /**
+   * Bit-perfect mode on or off for the picked output, where it can be had. On a Mac or PC it
+   * turns Exclusive access on as well (off leaves it be): what plays there restarts once, on the
+   * output taken for the app, not first in shared mode. Elsewhere what plays goes on in place
+   * without its processing, or with it again.
+   */
+  function setBitPerfectMode(on: boolean) {
+    const d = picked;
+    if (!d) return;
+    const offer = bitPerfectOffer(d);
+    if ((on && !bitPerfectPossible(offer)) || bitPerfectOutputs.includes(d.key) === on) return;
+    const next = withBitPerfect(bitPerfectOutputs, d.key, on);
+    bitPerfectOutputs = next;
+    save("bitPerfectOutputs", next);
+    const take = on && modeNeedsExclusive(offer, isLinux) && !exclusive;
+    const playing = status.active && !testing && index >= 0;
+    // (Not if the mode left it meanwhile: Exclusive access turned off again took it out.)
+    sendBitPerfect(next, !(take && playing), () => {
+      if (take && bitPerfectOutputs.includes(d.key)) exclusive = true;
+    });
+  }
+  /** Exclusive access off (a Mac or PC): the outputs that need it leave the mode. The switch of
+   *  access restarts what plays, after this reaches the core. */
+  function leaveWithoutExclusive() {
+    const next = keptWithoutExclusive(bitPerfectOutputs, isLinux, isNetworkUid);
+    if (next.length === bitPerfectOutputs.length) return;
+    bitPerfectOutputs = next;
+    save("bitPerfectOutputs", next);
+    sendBitPerfect(next, false);
+  }
   /** Devices the user switched DoP on for (by settings key, which is the UID but on Android):
    *  DSD goes to them as DoP, not PCM. */
   let dopDevices = $state<string[]>(load("dopDevices", []));
@@ -383,6 +460,15 @@
     hadTrack = has;
   });
   let deviceName = $derived(devices.find((d) => d.uid === selected)?.name ?? "DAC");
+  /** The output picker is open (the signal's way to Bit-perfect mode opens it too). */
+  let pickerOpen = $state(false);
+  /** The way to Bit-perfect mode under the signal's verdict: something plays, not bit-perfect, on
+   *  an output that can have the mode and isn't in it. */
+  let modeHint = $derived(offersModeHint({ playing: !!now, testing, exact, inMode: bitPerfectMode, offer: bpOffer }));
+  function openBitPerfect() {
+    // (After this click has gone by: the picker closes on a click outside it.)
+    setTimeout(() => (pickerOpen = true));
+  }
 
   async function refreshDevices(search = isNetworkUid(selected)) {
     try {
@@ -419,6 +505,8 @@
     loading = true;
     testing = false;
     try {
+      // Not before the core has the outputs in Bit-perfect mode (see `sendBitPerfect`).
+      await bitPerfectSends;
       await api.setQueue($state.snapshot(queue), i, knownRev);
       now = await api.playFile(queue[i], selected, exclusive, startAt, dop, i, paused);
       knownRev = now.rev;
@@ -643,6 +731,7 @@
 
   async function channelTest() {
     try {
+      await bitPerfectSends;
       const signal = await api.channelTest(selected);
       testing = true;
       error = null;
@@ -827,7 +916,10 @@
       lastOutput = key;
       const moved = selected !== lastSelected;
       lastSelected = selected;
-      untrack(() => switchOutput(selected, moved));
+      untrack(() => {
+        if (!exclusive) leaveWithoutExclusive();
+        switchOutput(selected, moved);
+      });
     }
   });
   /** Bumped on every switch of output: only the latest one goes on to restart the track. */
@@ -916,6 +1008,9 @@
   }
 
   onMount(() => {
+    // First, before anything can start a track: the outputs in Bit-perfect mode (a track can't
+    // start with their processing). A failure leaves the core's default, none.
+    sendBitPerfect($state.snapshot(bitPerfectOutputs));
     // Restore last session's processing (also loads and validates the impulse response): the
     // devices first, so the picked output and whose settings to send are known (and the
     // earlier versions' settings have become its own), and with a step down the backend took
@@ -1094,8 +1189,8 @@
       <button class:sel={screen === "eq"} aria-current={screen === "eq" ? "page" : undefined} data-label={t("nav.eq")} onclick={() => openTab("eq")}>{t("nav.eq")}</button>
     </nav>
     <div class="controls">
-      <Enhancers settings={dsp} {eqName} {ir} track={now && !testing ? { path: now.path, title: now.title } : null} signal={now && !testing ? now.signal : null} load={status.load} stepped={filterStepped} {dsdStepped} device={dspDeviceName} others={dspOthers} onchange={(s) => applyDsp(s)} oncopy={copyDspFrom} onopeneq={() => (screen = "eq")} />
-      <DevicePicker {devices} bind:selected bind:exclusive bind:dopDevices playing={liveRate} dsdEncoded={!!now?.signal.dsdOut} onrefresh={() => refreshDevices(true)} onchanneltest={channelTest} />
+      <Enhancers settings={dsp} bypassed={bitPerfectMode} onbypassoff={() => setBitPerfectMode(false)} {eqName} {ir} track={now && !testing ? { path: now.path, title: now.title } : null} signal={now && !testing ? now.signal : null} load={status.load} stepped={filterStepped} {dsdStepped} device={dspDeviceName} others={dspOthers} onchange={(s) => applyDsp(s)} oncopy={copyDspFrom} onopeneq={() => (screen = "eq")} />
+      <DevicePicker {devices} bind:selected bind:exclusive bind:dopDevices bind:open={pickerOpen} bitPerfect={{ offer: bpOffer, on: bitPerfectMode }} onbitperfect={setBitPerfectMode} playing={liveRate} dsdEncoded={!!now?.signal.dsdOut} onrefresh={() => refreshDevices(true)} onchanneltest={channelTest} />
       <RemoteButton />
       <button class="trigger gear" class:open={screen === "settings"} onclick={toggleSettings} aria-pressed={screen === "settings"} aria-label={t("settings.label")} title={t("settings.label")}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
@@ -1202,7 +1297,7 @@
       {#if face === "lyrics" && now}
         <LyricsView {now} {status} onseek={(s) => api.seek(s)} />
       {:else if face === "signal"}
-        <Display {now} {status} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} {sweepKey} part="readout" onseek={(s) => api.seek(s)} />
+        <Display {now} {status} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} {sweepKey} part="readout" {modeHint} onmode={openBitPerfect} onseek={(s) => api.seek(s)} />
       {:else if now && !testing}
         <button class="cover" onclick={() => goToLibrary("here")} use:hold={(x, y) => (gotoMenu = { x, y })} title={t("np.openSource")} aria-haspopup="menu">
           {#if now.cover}
@@ -1299,7 +1394,7 @@
       </div>
     {/if}
 
-    <Display {now} {status} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} {sweepKey} onseek={(s) => api.seek(s)} />
+    <Display {now} {status} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} {sweepKey} {modeHint} onmode={openBitPerfect} onseek={(s) => api.seek(s)} />
 
     {@render transport()}
   </main>

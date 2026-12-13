@@ -40,6 +40,7 @@ mod remote;
 mod remote_api;
 mod ripcheck;
 mod secrets;
+mod settings_backup;
 mod upsampling;
 /// Qobuz and TIDAL: the real thing outside the App Store, a stand-in inside it.
 #[cfg_attr(all(feature = "streaming", not(target_os = "ios")), path = "stream_on.rs")]
@@ -2597,6 +2598,10 @@ macro_rules! with_commands {
             set_dsp,
             set_bit_perfect_outputs,
             store_reads,
+            settings_backup::settings_backup_save,
+            settings_backup::settings_backup_open,
+            settings_backup::settings_backup_restore,
+            settings_backup::settings_backup_take_ui,
             eq::eq_state,
             eq::eq_save,
             eq::eq_delete,
@@ -2700,6 +2705,10 @@ pub fn run() {
     builder
         .manage(AppState::default())
         .setup(|app| {
+            // A settings backup the listener chose to restore, put in place before anything
+            // loads the settings it replaces (Linux; the phones' apps restore their own).
+            #[cfg(desktop)]
+            settings_backup::apply_at_start(app.handle());
             start_up(app.handle())?;
             // Android: the main window is made here rather than from the config (see
             // tauri.android.conf.json), so a streaming sign-in can run in it.

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { i18n, LOCALES, t } from "./i18n.svelte";
   import { checkUpdates, updates } from "./updates.svelte";
-  import { inTauri } from "./api";
+  import { api, errorText, inTauri, isAndroid, isIOS } from "./api";
+  import { packUi } from "./uiBackup";
   import { hasRemote, loadRemote, newAddress, remote, setRemote } from "./remote.svelte";
   import { look, LOOKS } from "./look.svelte";
   import { lyricsPrefs } from "./lyricsPrefs.svelte";
@@ -53,6 +54,78 @@
       remote.fresh = false;
     };
   });
+
+  // ---- Backup: every setting to a file, and back (settings_backup.rs, uiBackup.ts) ----------
+  /** What the last save or read said: a name saved to, or why it failed (kept as a key and its
+   *  one value, so it is shown in the language of the moment). */
+  let backupNote = $state<{ key: string; value: string } | null>(null);
+  /** A backup read and waiting for the listener's yes: where it is and the version that saved it. */
+  let backupPending = $state<{ path: string; version: string } | null>(null);
+  let backupBusy = $state(false);
+  /** The phones' apps have backups of their own (the page there is no longer what ships). */
+  const hasBackup = !isIOS && !isAndroid;
+
+  async function saveBackup() {
+    backupNote = null;
+    backupPending = null;
+    try {
+      // (The system's save dialog, where the listener chooses: a backup inside the app's own
+      // folders would go with the app.)
+      const today = new Date().toISOString().slice(0, 10);
+      let path: string | null = `BitSpring settings ${today}.json`;
+      if (inTauri) {
+        const { save } = await import("@tauri-apps/plugin-dialog");
+        path = await save({ defaultPath: path, filters: [{ name: "JSON", extensions: ["json"] }] });
+      }
+      if (!path) return;
+      backupBusy = true;
+      const name = await api.settingsBackupSave(path, packUi(localStorage));
+      backupNote = { key: "settings.backupSaved", value: name };
+    } catch (e) {
+      backupNote = { key: "settings.backupFailed", value: errorText(e) };
+    } finally {
+      backupBusy = false;
+    }
+  }
+
+  async function openBackup() {
+    backupNote = null;
+    backupPending = null;
+    try {
+      let path: string | null = "/home/me/BitSpring settings.json";
+      if (inTauri) {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        // (Any file: one sent over a messenger or kept in the cloud may have lost its ".json".)
+        const picked = await open({ multiple: false });
+        path = typeof picked === "string" ? picked : null;
+      }
+      if (!path) return;
+      backupBusy = true;
+      const info = await api.settingsBackupOpen(path);
+      if (info) backupPending = { path, version: info.app };
+      else backupNote = { key: "settings.backupNotOne", value: "" };
+    } catch (e) {
+      backupNote = { key: "settings.backupFailed", value: errorText(e) };
+    } finally {
+      backupBusy = false;
+    }
+  }
+
+  /** The chosen backup in place of the current settings: at the next start, which follows at once. */
+  async function restoreBackup() {
+    const p = backupPending;
+    if (!p) return;
+    backupBusy = true;
+    try {
+      await api.settingsBackupRestore(p.path);
+      // (In the app it doesn't come back: it starts again. The browser's stand-in does.)
+      if (!inTauri) location.reload();
+    } catch (e) {
+      backupPending = null;
+      backupNote = { key: "settings.backupFailed", value: errorText(e) };
+      backupBusy = false;
+    }
+  }
 
   function onKey(e: KeyboardEvent) {
     if (e.key !== "Escape" || e.defaultPrevented) return;
@@ -200,6 +273,42 @@
         {/if}
       </div>
     </section>
+
+    {#if hasBackup}
+      <section aria-labelledby="set-backup">
+        <h2 id="set-backup">{t("settings.backup")}</h2>
+        <div class="rows">
+          <!-- Each row's name is its action: the save dialog, the open dialog. -->
+          <div class="row">
+            <div class="what">
+              <button class="quiet action" onclick={saveBackup} disabled={backupBusy}>{t("settings.backupSave")}</button>
+              <p class="help">{t("settings.backupSaveHelp")}</p>
+            </div>
+          </div>
+          <div class="row">
+            <div class="what">
+              <button class="quiet action" onclick={openBackup} disabled={backupBusy || !!backupPending}>{t("settings.backupRestore")}</button>
+              {#if backupPending}
+                <p class="help confirm">{t("settings.backupConfirm", { version: backupPending.version || "?" })}</p>
+                <div class="confirm-keys">
+                  <button class="quiet primary" onclick={restoreBackup} disabled={backupBusy}>{t("settings.backupRestoreNow")}</button>
+                  <button class="quiet" onclick={() => (backupPending = null)} disabled={backupBusy}>{t("pl.cancel")}</button>
+                </div>
+              {/if}
+              {#if backupNote}
+                <p class="help" class:err={backupNote.key !== "settings.backupSaved"}>
+                  {backupNote.key === "settings.backupSaved"
+                    ? t(backupNote.key, { name: backupNote.value })
+                    : backupNote.key === "settings.backupFailed"
+                      ? t(backupNote.key, { detail: backupNote.value })
+                      : t(backupNote.key)}
+                </p>
+              {/if}
+            </div>
+          </div>
+        </div>
+      </section>
+    {/if}
 
     <section aria-labelledby="set-about">
       <h2 id="set-about">{t("settings.about")}</h2>
@@ -464,6 +573,24 @@
   }
   .quiet:disabled {
     color: var(--mist);
+  }
+  /* A row's name that is its action: as wide as its words, the help under it. */
+  .quiet.action {
+    font-weight: 600;
+    white-space: normal;
+    text-align: start;
+  }
+  .quiet.primary:not(:disabled) {
+    border-color: var(--porcelain);
+  }
+  .confirm {
+    color: var(--porcelain);
+  }
+  .confirm-keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 10px;
   }
 
   /* The phone remote's way in: the code to scan, and the same address in words. */

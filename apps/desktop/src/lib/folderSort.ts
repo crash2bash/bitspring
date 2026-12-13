@@ -1,21 +1,32 @@
 // The orders of a folder's tracks: in the library's Folders section ("lib.folderSort") and in
 // a folder on a media server ("net.sort"). "name" is the folder's own order: the files by name
 // in the Folders section, the server's order on a media server (which may be "recently added",
-// or an album's track order). The others are the Tracks list's (trackSort.ts), the same way up
-// as its column heads start: text and numbers from the first, length and quality from the top.
+// or an album's track order). "added": the newest files first, by the time the file last changed
+// (as the albums' "recently added"); not on the network, whose tracks carry no file time. The
+// others are the Tracks list's (trackSort.ts), the same way up as its column heads start: text
+// and numbers from the first, length and quality from the top.
 // (The Android app's FolderSort.kt, the same rules.)
 
 import type { LibTrack, NetEntry } from "./api";
 import type { TextCompare } from "./folderTree.ts";
 import { firstAsc, sortTracks } from "./trackSort.ts";
 
-export type FolderSort = "name" | "number" | "title" | "artist" | "album" | "year" | "duration" | "format";
+export type FolderSort = "name" | "number" | "title" | "artist" | "album" | "year" | "duration" | "format" | "added";
 
 /** The choices, in the menu's order. */
-export const FOLDER_SORTS: readonly FolderSort[] = ["name", "number", "title", "artist", "album", "year", "duration", "format"];
+export const FOLDER_SORTS: readonly FolderSort[] = ["name", "number", "title", "artist", "album", "year", "duration", "format", "added"];
 
-/** A media server's tracks carry no bits or rate (only "FLAC", "MP3"): no order by quality there. */
-export const NET_SORTS: readonly FolderSort[] = FOLDER_SORTS.filter((k) => k !== "format");
+/** A media server's tracks carry no bits or rate (only "FLAC", "MP3") and no file time: no order
+ *  by quality or by when added there. */
+export const NET_SORTS: readonly FolderSort[] = FOLDER_SORTS.filter((k) => k !== "format" && k !== "added");
+
+/** The menu's label (its locale key) for `sort`; `ownOrder` names "name" where it is something
+ *  else than the files by name (a media server's own order). */
+export function folderSortLabel(sort: FolderSort, ownOrder = "lib.trackSort.name"): string {
+  if (sort === "name") return ownOrder;
+  // ("recently added", as the albums' order says it)
+  return sort === "added" ? "lib.sort.added" : `lib.trackSort.${sort}`;
+}
 
 /** The order kept under a setting: the folder's own for anything else (none yet, one gone). */
 export function folderSortOf(id: unknown): FolderSort {
@@ -29,6 +40,8 @@ export function folderSortOf(id: unknown): FolderSort {
  */
 export function sortFolderTracks(tracks: LibTrack[], sort: FolderSort, compare: TextCompare): LibTrack[] {
   if (sort === "name" || tracks.length < 2) return tracks;
+  // (Array.prototype.sort is stable: files of the same time keep the folder's own order.)
+  if (sort === "added") return [...tracks].sort((a, b) => b.mtime - a.mtime);
   // A folder is mostly one album, maybe of several discs: its numbers go disc by disc (the
   // Tracks list's number column doesn't: there it is the number alone). Untagged ones keep
   // their place, last.
@@ -44,7 +57,7 @@ export function sortFolderTracks(tracks: LibTrack[], sort: FolderSort, compare: 
 /** A folder's tracks on a media server (`tracks`: in the server's order) in `sort`'s, by the
  *  tags the server sent. The entries themselves come back (what Play and the queue take). */
 export function sortNetTracks(tracks: NetEntry[], sort: FolderSort, compare: TextCompare): NetEntry[] {
-  if (sort === "name" || tracks.length < 2) return tracks;
+  if (sort === "name" || sort === "added" || tracks.length < 2) return tracks;
   const of = new Map<LibTrack, NetEntry>();
   const rows = tracks.map((e) => {
     const row = netTrack(e);

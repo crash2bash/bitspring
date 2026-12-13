@@ -50,7 +50,7 @@ const libAlbums: Album[] = LIB.map(([artist, title, year, genre, format, rate, b
       path: `${libRoot}/${artist}/${title}/${String(n + 1).padStart(2, "0")} ${name}.${format.toLowerCase()}`,
       title: name, artist: artist === UNKNOWN_ARTIST ? null : artist, albumArtist: null, album: title, genre, year,
       trackNumber: n + 1, discNumber: null, duration: 27 + n * 7 + ai * 31, sampleRate: rate, bits, channels: 2, format,
-      lossless: format !== "MP3", hasCover: !!color, size: 0, mtime: 1700000000 + ai * 1000, albumId: id,
+      lossless: format !== "MP3", hasCover: !!color, size: 0, mtime: 1700000000 + ai * 1000 + n * 60, albumId: id,
       hiRes: format !== "MP3" && (rate > 48000 || (bits ?? 0) > 16),
       tagsEditable: bits !== 1 && !/^(DSF|DFF)$/i.test(format),
     });
@@ -114,8 +114,12 @@ const devices: Device[] = [
 const DSP_DEFAULTS: DspSettings = { upsampleKhz: null, upsampleFilter: null, upsampleTaps: 65536, crossfeed: null, convolution: null, headroom: true, restoreHighs: false, level: null, peakHeadroom: true, dsdOut: null, dsdOrder: 7 };
 const dspByKey: Record<string, DspSettings> = {};
 function dspOf(dev: Device | null): DspSettings {
+  // (Like the backend: an output in Bit-perfect mode plays with none of what is kept for it.)
+  if (dev && bitPerfectKeys.has(dev.key)) return { ...DSP_DEFAULTS, headroom: false, peakHeadroom: false };
   return (dev && dspByKey[dev.key]) || DSP_DEFAULTS;
 }
+/** The outputs (settings keys) in Bit-perfect mode, as the page last sent them. */
+let bitPerfectKeys = new Set<string>();
 /** The pretend library analysis: when it started (null: not running) and how much was done before. */
 let measuring: number | null = null;
 let measured = 0;
@@ -180,6 +184,7 @@ function eqBind(uid: string | null | undefined, b: DeviceEq) {
   eq.devices[key] = b;
 }
 function eqOn(): string | null {
+  if (lastDevice && bitPerfectKeys.has(lastDevice.key)) return null;
   const s = eqSnapshot();
   return s.presets.find((p) => p.id === s.effectiveId)?.name ?? null;
 }
@@ -696,6 +701,22 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
     case "set_fades":
     case "set_crossfade":
       return undefined as T;
+    case "set_bit_perfect_outputs": {
+      // Like the backend: what plays restarts only if its output came in or left.
+      const before = bitPerfectKeys;
+      bitPerfectKeys = new Set(args.keys as string[]);
+      const key = lastDevice?.key;
+      const moved = duration > 0 && !!key && before.has(key) !== bitPerfectKeys.has(key) && args.restart !== false;
+      return (moved && lastDevice ? mockSignal(lastDevice, lastExclusive, lastPath, lastDop) : null) as T;
+    }
+    // Settings → Backup: a pretend file, saved and read back.
+    case "settings_backup_save":
+      return String(args.path).split("/").pop() as T;
+    case "settings_backup_open":
+      return (/settings/i.test(String(args.path)) ? { app: "0.30.2" } : null) as T;
+    case "settings_backup_restore":
+    case "settings_backup_take_ui":
+      return null as T;
     case "set_dsp": {
       // Like the backend: kept for that output; what plays restarts only if it plays there.
       const key = devices.find((d) => d.uid === args.deviceUid)?.key ?? (args.deviceUid as string);
