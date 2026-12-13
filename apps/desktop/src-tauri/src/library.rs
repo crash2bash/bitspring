@@ -126,8 +126,10 @@ fn phone_music_dirs(_app: &AppHandle) -> Vec<String> {
 /// Android: the folders at the top of a storage that hold the phone's own sounds and apps' data,
 /// not music: left out of the whole storage the library scans. Added by hand (as a folder of
 /// its own, or one inside them: the app's own Music folder), they are scanned as any other.
-/// (MIUI: Xiaomi's recorder and call recordings, themes.)
-pub const SYSTEM_FOLDERS: [&str; 6] = ["Android", "Ringtones", "Notifications", "Alarms", "Recordings", "MIUI"];
+/// (MIUI: Xiaomi's recorder and call recordings, themes. NTGenerate…: the notification sounds and
+/// ringtones a Nothing phone makes, which Android's media index lists as music.)
+pub const SYSTEM_FOLDERS: [&str; 8] =
+    ["Android", "Ringtones", "Notifications", "Alarms", "Recordings", "MIUI", "NTGenerateNotification", "NTGenerateRingtone"];
 
 /// [`SYSTEM_FOLDERS`] in each storage of `fixed` (a phone's own folders): those that are a
 /// storage's root, not the app's own folder under Android/data, less any of them the user added
@@ -587,6 +589,9 @@ mod tests {
         let skips = storage_skips(&fixed);
         assert!(skips.contains(&PathBuf::from("/storage/emulated/0/Android")));
         assert!(skips.contains(&PathBuf::from("/storage/1234-ABCD/Recordings")));
+        // A Nothing phone's generated sounds.
+        assert!(skips.contains(&PathBuf::from("/storage/emulated/0/NTGenerateNotification")));
+        assert!(skips.contains(&PathBuf::from("/storage/emulated/0/NTGenerateRingtone")));
         // (Nothing below the app's own folder: it is scanned whole.)
         assert!(!skips.iter().any(|s| s.starts_with(OWN)));
         assert_eq!(skips.len(), 2 * SYSTEM_FOLDERS.len());
