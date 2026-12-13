@@ -10,6 +10,7 @@ import dev.local.hifi.core.LibView.Playlists
 import dev.local.hifi.core.LibView.Tracks
 import dev.local.hifi.core.libTabs
 import dev.local.hifi.core.moved
+import dev.local.hifi.core.openView
 import dev.local.hifi.core.rowTabs
 import dev.local.hifi.core.storedTabs
 import dev.local.hifi.core.withShown
@@ -72,5 +73,18 @@ class LibTabsTest {
         assertEquals(listOf(Albums, Folders, Genres, Playlists), rowTabs(tabs, Folders))
         // An album's artist opened from the Albums tab: Artists is there, in its place, while it is open.
         assertEquals(listOf(Albums, Artists, Folders, Genres, Playlists), rowTabs(tabs, Artists))
+    }
+
+    @Test
+    fun theLibraryOpensOnATabOfTheRow() {
+        val tabs = libTabs(listOf("folders", "-albums"))
+        // Nothing picked yet: the first tab shown.
+        assertEquals(Folders, openView(tabs, null, null))
+        assertEquals(Genres, openView(tabs, Genres, null))
+        // The tab picked last, hidden since: the first shown again; picked again once it shows.
+        assertEquals(Folders, openView(tabs, Albums, null))
+        assertEquals(Albums, openView(withShown(tabs, Albums, true), Albums, null))
+        // A hidden section reached this run stays open whatever is changed meanwhile.
+        assertEquals(Albums, openView(moved(tabs, Genres, -1), Genres, Albums))
     }
 }

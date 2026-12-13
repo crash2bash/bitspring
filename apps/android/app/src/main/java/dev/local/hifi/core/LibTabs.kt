@@ -48,14 +48,15 @@ fun moved(tabs: List<LibTab>, view: LibView, by: Int): List<LibTab> {
     return tabs.toMutableList().apply { add(to, removeAt(from)) }
 }
 
-/** The library's tabs, as set; setting them moves the library off a tab now hidden, to the first shown. */
+/**
+ * The section the library is on: [hiddenOpen], a section whose tab is hidden that it went to this
+ * run (from an album or the player), else [picked], the tab last picked while it is shown, else
+ * the first tab shown. Only a shown tab is kept between runs: the next one opens on the row.
+ */
+fun openView(tabs: List<LibTab>, picked: LibView?, hiddenOpen: LibView?): LibView =
+    hiddenOpen ?: picked?.takeIf { v -> tabs.any { it.view == v && it.shown } } ?: tabs.first { it.shown }.view
+
+/** The library's tabs, as set. (A tab hidden while the library is on it: see `LibraryNav.view`.) */
 var UiSettings.libraryTabs: List<LibTab>
     get() = libTabs(stringList("lib.tabs"))
-    set(tabs) {
-        putStringList("lib.tabs", storedTabs(tabs))
-        val view = LibView.entries.find { it.id == string("lib.view", "") }
-        if (view != null && tabs.none { it.view == view && it.shown }) putString("lib.view", tabs.first { it.shown }.view.id)
-    }
-
-/** The tab the library opens on before one was picked: the first shown. */
-fun UiSettings.firstTab(): LibView = libraryTabs.first { it.shown }.view
+    set(tabs) = putStringList("lib.tabs", storedTabs(tabs))

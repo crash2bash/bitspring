@@ -17,9 +17,9 @@ import dev.local.hifi.core.LibraryGoto
 import dev.local.hifi.core.LibraryIndex
 import dev.local.hifi.core.TrackSort
 import dev.local.hifi.core.UiSettings
-import dev.local.hifi.core.firstTab
 import dev.local.hifi.core.LibTab
 import dev.local.hifi.core.libraryTabs
+import dev.local.hifi.core.openView
 import dev.local.hifi.ui.components.SwipeGroup
 
 /**
@@ -32,10 +32,20 @@ class LibraryNav(private val settings: UiSettings) {
     /** The album open (its id), if any. */
     var album by mutableStateOf<String?>(null)
 
-    /** The section open: the one last picked, else the first tab shown (see [libraryTabs]). */
+    /** The section open (see [openView]): a tab picked is kept between runs while it is shown. */
     var view: LibView
-        get() = settings.string("lib.view", "").let { id -> LibView.entries.find { it.id == id } } ?: settings.firstTab()
-        set(v) = settings.putString("lib.view", v.id)
+        get() = openView(settings.libraryTabs, LibView.entries.find { it.id == settings.string("lib.view", "") }, hiddenOpen)
+        set(v) {
+            if (settings.libraryTabs.any { it.view == v && it.shown }) {
+                hiddenOpen = null
+                settings.putString("lib.view", v.id)
+            } else {
+                hiddenOpen = v
+            }
+        }
+
+    /** A section whose tab is hidden, open this run (see [view]). */
+    private var hiddenOpen by mutableStateOf<LibView?>(null)
 
     /** The tabs in the listener's order, each shown or hidden (Settings → Library tabs). */
     val tabs: List<LibTab> get() = settings.libraryTabs
