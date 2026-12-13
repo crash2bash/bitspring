@@ -49,43 +49,54 @@ struct MacEnhancersPopover: View {
                         .padding(.bottom, 10)
                 }
                 PopWhose()
-                PopRule()
-                PopUpsampling(settings: settings, set: set)
-                PopRule()
-                PopDsd(settings: settings, set: set)
-                PopRule()
-                VStack(alignment: .leading, spacing: 0) {
-                    PopHeading(s.t("enh.crossfeed"))
-                    PopSeg(label: s.t("enh.crossfeed"), choices: EnhancerOptions.crossfeeds, selection: settings.crossfeed, name: { $0.map { s.t("enh.cf.\($0)") } ?? s.t("enh.offShort") }) { v in set { $0.crossfeed = v } }
-                        .padding(.top, 9)
-                        .help(s.t("enh.crossfeedHelp"))
+                // Bit-perfect mode passes all of it by: only that, what is kept for when it is
+                // off, and the way out. Nothing here can be changed until then.
+                if store.bitPerfectMode {
+                    PopBitPerfectBanner()
+                } else {
+                    processing
                 }
-                PopRule()
-                PopSwitchLine(title: s.t("enh.peak"), help: s.t("enh.peakHelp"), isOn: settings.peakHeadroom) { on in set { $0.peakHeadroom = on } }
-                PopRule()
-                PopLevelling(settings: settings, set: set)
-                PopRule()
-                VStack(alignment: .leading, spacing: 12) {
-                    PopHeading(s.t("enh.lossy"))
-                    PopSwitchLine(title: s.t("enh.headroom"), help: s.t("enh.headroomHelp"), isOn: settings.headroom) { on in set { $0.headroom = on } }
-                    PopSwitchLine(title: s.t("enh.restore"), help: s.t("enh.restoreHelp"), isOn: settings.restoreHighs) { on in set { $0.restoreHighs = on } }
-                    PopHint(s.t("enh.losslessNote"))
-                }
-                PopRule()
-                PopEqualizerLine()
-                if let now = store.testing ? nil : store.now, canTestProcessing(path: now.path, eqName: store.eqName, settings: settings) {
-                    PopRule()
-                    VStack(alignment: .leading, spacing: 6) {
-                        PopKey(s.t("enh.abx")) {
-                            model.blindTest(.processing)
-                            popovers?.open = nil
-                        }
-                        PopHint(s.t("enh.abxHelp"))
-                    }
-                }
-                PopFoot(settings: settings)
             }
         }
+    }
+
+    @ViewBuilder private var processing: some View {
+        let store = model.store
+        PopRule()
+        PopUpsampling(settings: settings, set: set)
+        PopRule()
+        PopDsd(settings: settings, set: set)
+        PopRule()
+        VStack(alignment: .leading, spacing: 0) {
+            PopHeading(s.t("enh.crossfeed"))
+            PopSeg(label: s.t("enh.crossfeed"), choices: EnhancerOptions.crossfeeds, selection: settings.crossfeed, name: { $0.map { s.t("enh.cf.\($0)") } ?? s.t("enh.offShort") }) { v in set { $0.crossfeed = v } }
+                .padding(.top, 9)
+                .help(s.t("enh.crossfeedHelp"))
+        }
+        PopRule()
+        PopSwitchLine(title: s.t("enh.peak"), help: s.t("enh.peakHelp"), isOn: settings.peakHeadroom) { on in set { $0.peakHeadroom = on } }
+        PopRule()
+        PopLevelling(settings: settings, set: set)
+        PopRule()
+        VStack(alignment: .leading, spacing: 12) {
+            PopHeading(s.t("enh.lossy"))
+            PopSwitchLine(title: s.t("enh.headroom"), help: s.t("enh.headroomHelp"), isOn: settings.headroom) { on in set { $0.headroom = on } }
+            PopSwitchLine(title: s.t("enh.restore"), help: s.t("enh.restoreHelp"), isOn: settings.restoreHighs) { on in set { $0.restoreHighs = on } }
+            PopHint(s.t("enh.losslessNote"))
+        }
+        PopRule()
+        PopEqualizerLine()
+        if let now = store.testing ? nil : store.now, canTestProcessing(path: now.path, eqName: store.eqName, settings: settings) {
+            PopRule()
+            VStack(alignment: .leading, spacing: 6) {
+                PopKey(s.t("enh.abx")) {
+                    model.blindTest(.processing)
+                    popovers?.open = nil
+                }
+                PopHint(s.t("enh.abxHelp"))
+            }
+        }
+        PopFoot(settings: settings)
     }
 
     /// Change the settings and send them: a track playing on the output continues with them.
@@ -104,6 +115,28 @@ struct MacEnhancersPopover: View {
     }
 }
 
+/// What the popover says while Bit-perfect mode is on for its output (Android's
+/// BitPerfectBanner): all of it passed by, what is kept for when it is off, the way out.
+private struct PopBitPerfectBanner: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let store = model.store
+        let kept = activeProcessing(store.dsp, eqName: store.eqName)
+        VStack(alignment: .leading, spacing: 4) {
+            PopHeading(s.t("bp.bypassed"))
+            PopHint(kept.isEmpty ? s.t("bp.bypassedNothing") : s.t("bp.bypassedKept", ["what": s.enhancerList(kept)]))
+            PopKey(s.t("bp.turnOff")) { store.setBitPerfectMode(false) }
+                .padding(.top, 8)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.05)))
+        .padding(.top, 14)
+    }
+}
+
 /// "For FiiO Q7", what that means, and the other outputs' settings to copy.
 private struct PopWhose: View {
     @Environment(AppModel.self) private var model
@@ -119,7 +152,8 @@ private struct PopWhose: View {
                     PopHeading(s.t("enh.forDevice", ["device": s.deviceLabel(device)]))
                 }
                 Spacer(minLength: 0)
-                if !others.isEmpty {
+                // (Not while Bit-perfect mode passes them by: nothing here changes until it is off.)
+                if !others.isEmpty && !store.bitPerfectMode {
                     Menu {
                         ForEach(others) { o in
                             Button(s.deviceLabel(o.name ?? earlier)) { model.store.copyDsp(from: o.key) }
@@ -506,6 +540,10 @@ struct MacOutputPopover: View {
                     }
                 }
                 .padding(.top, 6)
+                if let current {
+                    PopRule()
+                    MacBitPerfectLine(device: current)
+                }
                 if let current, current.network {
                     PopRule()
                     MacNetworkVolume(uid: current.uid)
@@ -588,6 +626,30 @@ struct MacOutputPopover: View {
         let upTo = device.rates.max().map { s.t("dev.upTo", ["rate": s.khz($0)]) }
         let kind: [String?] = device.network ? [device.model, device.protocol, upTo] : [s.transportLabel(device.transport), upTo, device.maxDop.map { "DSD\($0)" }]
         return s.list(kind + [device.bitPerfectCapable ? nil : s.t("dev.noBitPerfect")])
+    }
+}
+
+/// Bit-perfect mode for the output picked (Android's BitPerfectRow): a switch with what it does
+/// there, or why this output can't have it. On a Mac's own output it takes exclusive access with
+/// it; exclusive access off takes it away again (``PlayerStore/setBitPerfectMode(_:)``).
+private struct MacBitPerfectLine: View {
+    let device: Device
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let offer = bitPerfectOffer(device, platform: .mac)
+        if offer.possible {
+            PopSwitchLine(title: s.t("bp.title"), help: s.t(offer.textKey), isOn: model.store.bitPerfectMode) { model.store.setBitPerfectMode($0) }
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(s.t("bp.title"))
+                    .font(Web.font(.displaySemibold, 16))
+                    .foregroundStyle(Web.mist)
+                PopHint(s.t(offer.textKey))
+            }
+            .accessibilityElement(children: .combine)
+        }
     }
 }
 

@@ -53,6 +53,10 @@ struct SettingsSheet: View {
                 } header: {
                     header("settings.network")
                 }
+                // All the settings to a file, and back (none in the stand-in, which keeps none).
+                if model.dataFolder != nil {
+                    BackupSection()
+                }
                 Section {
                     LabeledContent {
                         Text(model.version).font(BrandType.bodyLarge).foregroundStyle(Palette.mist)

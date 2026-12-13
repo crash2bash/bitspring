@@ -82,7 +82,10 @@ struct MiniPlayer: View {
 
                 // The keys keep their tape direction in right-to-left languages.
                 HStack(spacing: 2) {
-                    SignalPlayKey(playing: store.playing, enabled: !store.loading, signal: store.signal, side: compact ? 32 : 38, icon: compact ? 11 : 13) { store.togglePause() }
+                    // (The accessory's row is 44 high, the design's pane 56: its ring is smaller,
+                    // so the progress line along the foot passes clear under it.)
+                    let ring: CGFloat = placement == .inset ? 38 : (compact ? 32 : 34)
+                    SignalPlayKey(playing: store.playing, enabled: !store.loading, signal: store.signal, side: ring, icon: ring >= 38 ? 13 : (compact ? 11 : 12)) { store.togglePause() }
                         .frame(width: 44, height: 44)
                         .accessibilityLabel(s.t(store.playing ? "common.pause" : "common.play"))
                         .help(keyHint(s.t(store.playing ? "common.pause" : "common.play"), s.t("keys.space")))
@@ -102,7 +105,6 @@ struct MiniPlayer: View {
             .overlay(alignment: .bottom) {
                 Progress(store: store, color: live.live)
                     .padding(.horizontal, placement == .accessory ? (compact ? 16 : 22) : 20)
-                    .padding(.bottom, placement == .accessory ? 1 : 0)
             }
             .clipShape(Capsule())
             .modifier(InsetGlass(active: placement == .inset))

@@ -5,9 +5,10 @@ namespace BitSpring.Model;
 // The orders of a folder's tracks (Android's FolderSort.kt): in the Folders section
 // (lib.folderSort) and in a folder of a media server (net.sort). Name is the folder's own order:
 // the files by name in the Folders section, the server's order on a media server (which may be
-// "recently added", or an album's track order). The others are the Tracks list's, the same way
-// up as its column heads start (Library.NextTrackSort): text and numbers from the first, length
-// and format from the largest.
+// "recently added", or an album's track order). Added: the newest files first, by the time the
+// file last changed (as the albums' "recently added"); not on the network, whose tracks carry
+// none. The others are the Tracks list's, the same way up as its column heads start
+// (Library.NextTrackSort): text and numbers from the first, length and format from the largest.
 
 /// <summary>The orders of a folder's tracks, in the order the menu offers them.</summary>
 public enum FolderSort
@@ -20,6 +21,7 @@ public enum FolderSort
     Year,
     Duration,
     Format,
+    Added,
 }
 
 /// <summary>The folder orders' words and the sorting itself: plain functions, for the UI thread, the background and the tests.</summary>
@@ -28,8 +30,8 @@ public static class FolderSorts
     /// <summary>Every order, as the Folders section offers them.</summary>
     public static readonly IReadOnlyList<FolderSort> All = Enum.GetValues<FolderSort>();
 
-    /// <summary>A media server's: no Format (its tracks carry no bits or rate, only "FLAC", "MP3").</summary>
-    public static readonly IReadOnlyList<FolderSort> Network = [.. All.Where(s => s != FolderSort.Format)];
+    /// <summary>A media server's: no Format (its tracks carry no bits or rate, only "FLAC", "MP3") and no Added (no file time).</summary>
+    public static readonly IReadOnlyList<FolderSort> Network = [.. All.Where(s => s is not (FolderSort.Format or FolderSort.Added))];
 
     /// <summary>The settings' word: "name", "number", ... (the other apps' ids).</summary>
     public static string Name(this FolderSort sort) => sort.ToString().ToLowerInvariant();
@@ -50,17 +52,27 @@ public static class FolderSorts
         _ => null,
     };
 
-    /// <summary>The menu's words for it (<c>lib.trackSort.*</c>): the folder's own order is "by file name", or on a media server "as on the server".</summary>
-    public static string LabelKey(this FolderSort sort, bool server) =>
-        sort == FolderSort.Name ? (server ? "lib.trackSort.server" : "lib.trackSort.name") : $"lib.trackSort.{sort.Name()}";
+    /// <summary>The menu's words for it (<c>lib.trackSort.*</c>): the folder's own order is "by file name", or on a media server "as on the server"; Added is "recently added", as the albums' order says it.</summary>
+    public static string LabelKey(this FolderSort sort, bool server) => sort switch
+    {
+        FolderSort.Name => server ? "lib.trackSort.server" : "lib.trackSort.name",
+        FolderSort.Added => "lib.sort.added",
+        _ => $"lib.trackSort.{sort.Name()}",
+    };
 
     /// <summary>
     /// A folder's <paramref name="tracks"/> (in the folder's own order) in <paramref name="sort"/>'s:
-    /// <see cref="FolderSort.Name"/> leaves them as they are (the same list); the others sort as
-    /// the Tracks list does, untagged tracks last, ties in album order.
+    /// <see cref="FolderSort.Name"/> leaves them as they are (the same list); <see cref="FolderSort.Added"/>
+    /// puts the newest files first; the others sort as the Tracks list does, untagged tracks last,
+    /// ties in album order.
     /// </summary>
     public static IReadOnlyList<LibTrack> SortFolderTracks(IReadOnlyList<LibTrack> tracks, FolderSort sort, TextOrder order)
     {
+        // (Stable: files of the same time keep the folder's own order.)
+        if (sort == FolderSort.Added && tracks.Count >= 2)
+        {
+            return [.. tracks.OrderByDescending(t => t.Mtime)];
+        }
         if (sort.Track() is not { } by || tracks.Count < 2)
         {
             return tracks;
@@ -82,7 +94,7 @@ public static class FolderSorts
     /// <summary>A folder's tracks on a media server (<paramref name="tracks"/>: in the server's order) in <paramref name="sort"/>'s, by the tags the server sent.</summary>
     public static IReadOnlyList<NetEntry> SortNetTracks(IReadOnlyList<NetEntry> tracks, FolderSort sort, TextOrder order)
     {
-        if (sort.Track() is null || tracks.Count < 2)
+        if (sort.Track() is null || sort == FolderSort.Added || tracks.Count < 2)
         {
             return tracks;
         }

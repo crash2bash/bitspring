@@ -8,6 +8,8 @@
 
   let {
     settings,
+    bypassed = false,
+    onbypassoff,
     eqName,
     ir,
     track = null,
@@ -23,6 +25,10 @@
   }: {
     /** The picked output's settings: every output has its own. */
     settings: DspSettings;
+    /** The picked output is in Bit-perfect mode: all of it is passed by there. */
+    bypassed?: boolean;
+    /** Bit-perfect mode off for the picked output. */
+    onbypassoff: () => void;
     /** The EQ preset playing on the picked output (null = off). */
     eqName: string | null;
     ir: IrInfo | null;
@@ -202,9 +208,9 @@
 <svelte:window onclick={onWindowClick} onkeydown={(e) => e.key === "Escape" && (open = false)} />
 
 <div class="enh" bind:this={root}>
-  <button class="trigger" class:on={active.length > 0} onclick={() => (open = !open)} aria-expanded={open} aria-haspopup="dialog">
+  <button class="trigger" class:on={active.length > 0 && !bypassed} onclick={() => (open = !open)} aria-expanded={open} aria-haspopup="dialog">
     <span>{t("enh.button")}</span>
-    <span class="state">{active.length ? list(active) : t(lossyOn ? "enh.lossyOnly" : "enh.off")}</span>
+    <span class="state">{bypassed ? t("bp.title") : active.length ? list(active) : t(lossyOn ? "enh.lossyOnly" : "enh.off")}</span>
   </button>
 
   {#if open}
@@ -214,7 +220,8 @@
       <div class="whose">
         <div class="whose-row">
           {#if device}<span class="whose-name">{t("enh.forDevice", { device: deviceLabel(device) })}</span>{/if}
-          {#if others.length}
+          <!-- (Not in Bit-perfect mode: what is kept for the output stays as the banner says.) -->
+          {#if others.length && !bypassed}
             <select
               class="copy"
               aria-label={t("enh.copyFrom")}
@@ -236,6 +243,15 @@
         <p class="help">{t("enh.perDevice")}</p>
       </div>
 
+      <!-- Bit-perfect mode passes all of it by: only that, what is kept for when it is off, and
+           the way out. Nothing here can be changed until then. -->
+      {#if bypassed}
+        <div class="bypassed" role="status">
+          <p class="bp-title">{t("bp.bypassed")}</p>
+          <p class="help">{active.length ? t("bp.bypassedKept", { what: list(active) }) : t("bp.bypassedNothing")}</p>
+          <button class="quiet" onclick={onbypassoff}>{t("bp.turnOff")}</button>
+        </div>
+      {:else}
       <fieldset>
         <legend>{t("enh.upsampling")}</legend>
         <div class="seg" role="radiogroup" aria-label={t("enh.upsampling")} use:liquidPill={settings.upsampleKhz}>
@@ -449,6 +465,7 @@
           {t("enh.footerOn", { what: list(active) })}
         {/if}
       </p>
+      {/if}
     </div>
   {/if}
 </div>
@@ -773,6 +790,32 @@
     .knob::after {
       transition: none;
     }
+  }
+
+  /* Bit-perfect mode's notice, in place of the settings it passes by. */
+  .bypassed {
+    margin: 14px 0 4px;
+    padding: 14px;
+    border-radius: var(--r-md);
+    background: var(--slate-800);
+  }
+  .bp-title {
+    margin: 0;
+    font-weight: 600;
+    color: var(--brass);
+  }
+  .bypassed .quiet {
+    margin-top: 12px;
+    padding: 6px 12px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--slate-500);
+    font-size: var(--t-sm);
+  }
+  .bypassed .quiet:hover {
+    border-color: var(--mist);
+  }
+  :global(html[data-look="glass"]) .bypassed .quiet {
+    border-radius: 999px;
   }
 
   .footer {

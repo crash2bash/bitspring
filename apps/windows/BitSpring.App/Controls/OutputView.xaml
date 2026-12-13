@@ -3,7 +3,8 @@
   The output panel, in the flyout under the output key (DevicePicker.svelte; the mock's
   #output): the outputs (looked for again every few seconds while it is open, network players
   included), the volume where the core has one to show, exclusive access, DSD over DoP for a
-  DAC that takes it, and the left and right channel check. Switches drawn neutral.
+  DAC that takes it, Bit-perfect mode, and the left and right channel check. Switches drawn
+  neutral.
 -->
 <UserControl
     x:Class="BitSpring.App.Controls.OutputView"
@@ -212,6 +213,34 @@
                         IsOn="{x:Bind Output.Dop, Mode=OneWay}"
                         Style="{StaticResource BareToggleSwitch}"
                         Toggled="OnDopToggled" />
+                </Grid>
+            </StackPanel>
+
+            <!--
+              Bit-perfect mode for the output played on (Android's BitPerfectModeLink): one switch
+              that passes all processing by on it. Where it can't be (Bluetooth, a virtual or
+              combined output, no output at all), the reason in its place, and no switch.
+            -->
+            <StackPanel Margin="10,0" Visibility="{x:Bind local:Ui.Shown(Output.BitPerfectShown), Mode=OneWay}">
+                <Rectangle Margin="-18,12" Style="{StaticResource OutputRule}" />
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="3">
+                        <TextBlock Style="{StaticResource OptionText}" Text="{x:Bind local:Ui.T(Store.Strings, 'bp.title'), Mode=OneWay}" />
+                        <TextBlock Style="{StaticResource HelpText}" Text="{x:Bind Output.BitPerfectHelp, Mode=OneWay}" />
+                    </StackPanel>
+                    <ToggleSwitch
+                        x:Name="BitPerfectSwitch"
+                        Grid.Column="1"
+                        AutomationProperties.HelpText="{x:Bind Output.BitPerfectHelp, Mode=OneWay}"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'bp.title'), Mode=OneWay}"
+                        IsOn="{x:Bind Output.BitPerfect, Mode=OneWay}"
+                        Style="{StaticResource BareToggleSwitch}"
+                        Toggled="OnBitPerfectToggled"
+                        Visibility="{x:Bind local:Ui.Shown(Output.BitPerfectPossible), Mode=OneWay}" />
                 </Grid>
             </StackPanel>
 

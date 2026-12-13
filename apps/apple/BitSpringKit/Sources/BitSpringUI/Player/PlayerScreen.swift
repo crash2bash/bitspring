@@ -354,16 +354,19 @@ private struct SignalFace: View {
         sweep.combine(model.store.now?.rev)
         sweep.combine(model.store.now?.signal)
         let key = sweep.finalize()
+        // The way to Bit-perfect mode, under the verdict: something plays, not bit-perfect, on an
+        // output that can have the mode and isn't in it.
+        let hint = model.store.offersBitPerfectMode ? AnyView(BitPerfectModeLink { model.sheet = .output }) : nil
         return ViewThatFits(in: .vertical) {
             if !metrics.compact {
-                SignalCard(readout: readout, parts: 3, sweep: key, metrics: metrics)
+                SignalCard(readout: readout, parts: 3, sweep: key, metrics: metrics, hint: hint)
                 SignalCard(readout: readout, parts: 2, sweep: key, metrics: metrics)
                 SignalCard(readout: readout, parts: 1, sweep: key, metrics: metrics)
             }
             SignalCard(readout: readout, parts: 0, sweep: key, metrics: metrics)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
-                SignalCard(readout: readout, parts: metrics.compact ? 0 : 3, sweep: key, metrics: metrics)
+                SignalCard(readout: readout, parts: metrics.compact ? 0 : 3, sweep: key, metrics: metrics, hint: hint)
             }
             .scrollIndicators(.hidden)
         }

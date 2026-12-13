@@ -32,6 +32,7 @@
     device,
     deviceName: knownName = null,
     convolution,
+    bitPerfect = false,
     pick = null,
     onpickopened,
     onsignal,
@@ -45,6 +46,8 @@
     /** Its name as last seen, for when it isn't in the list now. */
     deviceName?: string | null;
     convolution: IrInfo | null;
+    /** The output is in Bit-perfect mode: the core passes its EQ by (kept for when it is off). */
+    bitPerfect?: boolean;
     /** Open the headphone picker with this typed in its search (the model the headphone hint found
      *  in the output's name); `onpickopened` says it's open, so the caller can let go of it. */
     pick?: string | null;
@@ -115,7 +118,11 @@
   let editing = $derived(eqs?.presets.find((p) => p.id === editId) ?? null);
   // (No binding but the earlier versions' switch on: the moment before the start-up adoption,
   // when the backend still plays the shared preset everywhere.)
-  let heard = $derived(!!eqs && !!editing && (binding ? binding.mode === "preset" : !eqs.perDevice && eqs.enabled));
+  /** The preset shown is this output's: its EQ switch, kept through its Bit-perfect mode. */
+  let bound = $derived(!!eqs && !!editing && (binding ? binding.mode === "preset" : !eqs.perDevice && eqs.enabled));
+  /** The preset shown plays on this output: not in its Bit-perfect mode, which passes it by (so
+   *  Compare, which bypasses what plays, has nothing to compare then). */
+  let heard = $derived(bound && !bitPerfect);
   /** The uid to hand the backend for this output; null when there is no output at all. */
   let target = $derived(device || null);
 
@@ -291,7 +298,7 @@
   /** This output's EQ on (the preset the editor shows) or off. */
   async function toggleOn() {
     if (!eqs || !editId) return;
-    await run(() => api.eqBindDevice(device, heard ? { mode: "off" } : { mode: "preset", id: editId! }));
+    await run(() => api.eqBindDevice(device, bound ? { mode: "off" } : { mode: "preset", id: editId! }));
   }
 
   // ---- import / export ----------------------------------------------------------------------
@@ -512,7 +519,7 @@
     {:else if draft}
       <div class="head">
         <label class="switch">
-          <input type="checkbox" role="switch" checked={heard} disabled={!device} aria-describedby={deviceName ? "eq-whose" : undefined} onchange={toggleOn} />
+          <input type="checkbox" role="switch" checked={bound} disabled={!device} aria-describedby={deviceName ? "eq-whose" : undefined} onchange={toggleOn} />
           <span class="knob" aria-hidden="true"></span>
           <span class="sr">{t("eq.switch")}</span>
         </label>
@@ -570,8 +577,8 @@
       <div class="modes">
         <button
           class="compare"
-          class:on={eqs?.bypass}
-          aria-pressed={eqs?.bypass}
+          class:on={eqs?.bypass && heard}
+          aria-pressed={!!eqs?.bypass && heard}
           disabled={!heard}
           title={t("eq.compareHelp")}
           onclick={() => run(() => api.eqSetBypass(!eqs!.bypass))}
@@ -586,7 +593,9 @@
           {/each}
         </div>
         <p class="status" class:bypassing={eqs?.bypass && heard} class:off={!heard} role="status">
-          {#if !heard}
+          {#if bound && bitPerfect}
+            {t("bp.bypassed")}
+          {:else if !heard}
             {t("eq.offForDevice", { device: deviceLabel(deviceName) })}
           {:else if eqs?.bypass}
             {t("eq.comparing")}

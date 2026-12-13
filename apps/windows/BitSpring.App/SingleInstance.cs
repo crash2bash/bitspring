@@ -37,6 +37,25 @@ public static class SingleInstance
     /// <summary>Whether a second start brings the running app's window forward: not when it runs out of sight.</summary>
     public static bool BringsForward(StartOptions running) => !running.Background;
 
+    /// <summary>
+    /// The command line that starts this build again (a restore of the settings, put in place
+    /// before the core reads anything): this start's own options, so that it runs as this one did
+    /// (its folders, out of sight or not), without its files (queued already: the queue is kept)
+    /// or what it opened for a look; and <c>--after=</c> this process, which the new one waits
+    /// for (till this one has gone, the new one would be handed over to it and end).
+    /// </summary>
+    public static string[] RestartArguments(IReadOnlyList<string> started, int processId) =>
+    [
+        .. started.Where(a => a.StartsWith("--", StringComparison.Ordinal) && !IsOneOff(a)),
+        "--after=" + processId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    ];
+
+    private static bool IsOneOff(string arg)
+    {
+        string name = arg.Contains('=', StringComparison.Ordinal) ? arg[..arg.IndexOf('=', StringComparison.Ordinal)] : arg;
+        return name is "--after" or "--open" or "--scroll" or "--section" or "--view" or "--snapshot" or "--snapshot-xaml";
+    }
+
     private static bool IsProgram(string arg) =>
         Path.GetFileName(arg).Equals("BitSpring.exe", StringComparison.OrdinalIgnoreCase)
         || (Environment.ProcessPath is { } self && arg.Equals(self, StringComparison.OrdinalIgnoreCase));

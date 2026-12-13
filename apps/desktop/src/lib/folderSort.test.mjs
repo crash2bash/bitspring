@@ -2,7 +2,7 @@
 // FolderSortTest (4PDA: "sort the tracks of a folder"). Run: npm test
 import assert from "node:assert/strict";
 import test from "node:test";
-import { FOLDER_SORTS, NET_SORTS, folderSortOf, sortFolderTracks, sortNetTracks } from "./folderSort.ts";
+import { FOLDER_SORTS, NET_SORTS, folderSortLabel, folderSortOf, sortFolderTracks, sortNetTracks } from "./folderSort.ts";
 import { FolderTree } from "./folderTree.ts";
 
 // As the app's own: case doesn't count, runs of digits compare as numbers.
@@ -87,11 +87,32 @@ test("a media server's tracks by their tags", () => {
   assert.deepEqual(new Set(sortNetTracks(twins, "title", compare).map((x) => x.id)), new Set(["http://nas/x", "http://nas/y"]));
 });
 
-test("the network has no order by quality", () => {
-  // (A media server's entries carry "FLAC" or "MP3", no bits or rate to order by.)
+test("the network has no order by quality or by when added", () => {
+  // (A media server's entries carry "FLAC" or "MP3", no bits or rate to order by, and no file time.)
   assert.ok(!NET_SORTS.includes("format"));
-  assert.equal(NET_SORTS.length, FOLDER_SORTS.length - 1);
+  assert.ok(!NET_SORTS.includes("added"));
+  assert.equal(NET_SORTS.length, FOLDER_SORTS.length - 2);
   assert.equal(NET_SORTS[0], "name");
+  // (And should one be kept for it: the server's own order.)
+  const listed = [{ kind: "track", id: "http://nas/1", title: "a" }, { kind: "track", id: "http://nas/2", title: "b" }];
+  assert.equal(sortNetTracks(listed, "added", compare), listed);
+});
+
+test("added puts the newest files first", () => {
+  // 4PDA (KoltsOFF_KF): "by date added, the latest first". Same time: the folder's own order.
+  const files = [
+    { ...t("a.flac", "old"), mtime: 100 },
+    { ...t("b.flac", "newest"), mtime: 300 },
+    { ...t("c.flac", "same 1"), mtime: 200 },
+    { ...t("d.flac", "same 2"), mtime: 200 },
+  ];
+  assert.deepEqual(titles("added", files), ["newest", "same 1", "same 2", "old"]);
+  assert.equal(folderSortOf("added"), "added");
+  // Its label is the albums' "recently added"; the others the Tracks list's.
+  assert.equal(folderSortLabel("added"), "lib.sort.added");
+  assert.equal(folderSortLabel("year"), "lib.trackSort.year");
+  assert.equal(folderSortLabel("name"), "lib.trackSort.name");
+  assert.equal(folderSortLabel("name", "lib.trackSort.server"), "lib.trackSort.server");
 });
 
 test("play all: each folder's own tracks in the order chosen, the subfolders as shown", () => {

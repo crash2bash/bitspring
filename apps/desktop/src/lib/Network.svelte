@@ -79,7 +79,7 @@
   import { errorText, longDuration, netToLib, type EngineError } from "./api";
   import { remember } from "./labels.svelte";
   import { collator as makeCollator, list, t, tn } from "./i18n.svelte";
-  import { NET_SORTS, folderSortOf, sortNetTracks } from "./folderSort";
+  import { NET_SORTS, folderSortLabel, folderSortOf, sortNetTracks } from "./folderSort";
   import TrackTable from "./TrackTable.svelte";
   import PopMenu from "./PopMenu.svelte";
   import { hold } from "./hold";
@@ -495,7 +495,7 @@
                 {#if sortable && tracks.length > 1}
                   <select class="sort" bind:value={sort} aria-label={t("lib.trackSortLabel")} title={t("lib.trackSortLabel")}>
                     {#each NET_SORTS as k (k)}
-                      <option value={k}>{t(k === "name" ? "lib.trackSort.server" : `lib.trackSort.${k}`)}</option>
+                      <option value={k}>{t(folderSortLabel(k, "lib.trackSort.server"))}</option>
                     {/each}
                   </select>
                 {/if}

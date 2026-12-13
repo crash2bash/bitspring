@@ -147,8 +147,8 @@ struct MacShell: View {
             case .eq: MacEqualizer()
             }
         }
-        // A new screen fades in growing from a hair smaller as the last fades out blurring a
-        // little, never sliding (``MacScreenChange``).
+        // A new screen fades in as the last fades out blurring a little, never sliding
+        // (``MacScreenChange``).
         .id(onPlayer ? AppTab.player : model.tab)
         .transition(MacScreenChange(reduceMotion: reduceMotion))
         .animation(MacMotion.or(Motion.content, reduceMotion), value: onPlayer ? AppTab.player : model.tab)

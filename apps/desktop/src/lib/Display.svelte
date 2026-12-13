@@ -13,6 +13,8 @@
     deviceName,
     sweepKey = 0,
     part = "all",
+    modeHint = false,
+    onmode,
     onseek,
     onopen,
   }: {
@@ -27,6 +29,10 @@
      *  keeps it under the title). "strip": one line, the lamp and the rates, that opens the
      *  readout (`onopen`); no meters, so nothing ticks. */
     part?: "all" | "readout" | "strip";
+    /** Under the verdict, the way to Bit-perfect mode (`onmode`): the signal isn't bit-perfect
+     *  and the output can have the mode. */
+    modeHint?: boolean;
+    onmode?: () => void;
     onseek: (seconds: number) => void;
     onopen?: () => void;
   } = $props();
@@ -353,6 +359,10 @@
   {/if}
 
   <p class="verdict {lamp.tone}">{verdict}</p>
+  {#if modeHint && onmode && !error}
+    <!-- (Where the mode is turned on: the output's panel.) -->
+    <p class="mode-hint">{t("bp.signalHint")} <button class="mode-link" onclick={onmode}>{t("bp.title")}</button></p>
+  {/if}
 
   {#if part === "all"}
     <Scrub position={status.position} duration={status.duration || now?.duration || 0} disabled={!signal || testing} {onseek} />
@@ -583,6 +593,25 @@
   }
   .verdict.alarm {
     color: var(--alarm);
+  }
+  /* The way to Bit-perfect mode: quiet, under the verdict, and the link to the switch. */
+  .mode-hint {
+    margin: 6px 0 0;
+    font-size: var(--t-xs);
+    color: var(--mist);
+    max-width: 80ch;
+  }
+  .mode-link {
+    padding: 0;
+    font: inherit;
+    font-weight: 600;
+    color: var(--porcelain);
+    text-decoration: underline;
+    text-decoration-color: var(--slate-500);
+    text-underline-offset: 3px;
+  }
+  .mode-link:hover {
+    text-decoration-color: var(--porcelain);
   }
 
   /* --- the strip (a phone's cover and lyrics views): the lamp, the rates, a way up --- */

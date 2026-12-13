@@ -890,6 +890,22 @@ export const api = {
   setFades: (on: boolean) => call<void>("set_fades", { on }),
   /** Crossfades between tracks of different albums, `secs` long; 0 = off. */
   setCrossfade: (secs: number) => call<void>("set_crossfade", { secs }),
+  /** The outputs (settings keys) in Bit-perfect mode, all of them: no processing, no EQ, no
+   *  crossfade or fades there, whatever is kept for them. What plays restarts in place if its
+   *  output came in or left: its new signal path, else null. `restart` false: what plays isn't
+   *  restarted for it (the caller is about to restart it). */
+  setBitPerfectOutputs: (keys: string[], restart = true) => call<Signal | null>("set_bit_perfect_outputs", { keys, restart }),
+  /** Every setting to the file `path` (the save dialog's): the core's stores and the page's own
+   *  `ui` (see uiBackup.ts). The name it was saved under. */
+  /** Whether Settings → Backup is offered here (not on Windows: the native app has its own). */
+  settingsBackupAvailable: () => call<boolean>("settings_backup_available"),
+  settingsBackupSave: (path: string, ui: unknown) => call<string>("settings_backup_save", { path, ui }),
+  /** The file `path` read as a settings backup: the version of the app that saved it, or null
+   *  when it is not one (another file, a newer format, a part the core couldn't read). */
+  settingsBackupOpen: (path: string) => call<{ app: string } | null>("settings_backup_open", { path }),
+  /** Put the backup in `path` in place of the current settings at the next start, and start the
+   *  app again (it doesn't come back, but with an error). */
+  settingsBackupRestore: (path: string) => call<void>("settings_backup_restore", { path }),
   eqState: () => call<EqState>("eq_state"),
   /** Take over the EQ of an earlier version, once (later calls do nothing): its one preset goes to
    *  output `deviceUid`, the one picked when it was set up, and every other output starts without. */

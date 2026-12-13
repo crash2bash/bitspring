@@ -43,6 +43,7 @@ namespace BitSpring.Model;
 [JsonSerializable(typeof(LoudnessStatus))]
 [JsonSerializable(typeof(RemoteStatus))]
 [JsonSerializable(typeof(double))]
+[JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(List<PlaylistSummary>))]
 [JsonSerializable(typeof(PlaylistSummary))]
 [JsonSerializable(typeof(PlaylistDetail))]
@@ -67,4 +68,5 @@ namespace BitSpring.Model;
 [JsonSerializable(typeof(List<NetEntry>))]
 [JsonSerializable(typeof(UpdateCheck))]
 [JsonSerializable(typeof(List<long>))]
+[JsonSerializable(typeof(LibraryLists))]
 public sealed partial class ModelJson : JsonSerializerContext;

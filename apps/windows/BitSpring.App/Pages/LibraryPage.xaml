@@ -959,6 +959,8 @@
                     <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.trackSort.year'), Mode=OneWay}" />
                     <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.trackSort.duration'), Mode=OneWay}" />
                     <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.trackSort.format'), Mode=OneWay}" />
+                    <!-- Added: the newest files first, worded as the albums' "recently added". -->
+                    <ComboBoxItem Content="{x:Bind local:Ui.T(Library.Strings, 'lib.sort.added'), Mode=OneWay}" />
                 </ComboBox>
 
                 <Button

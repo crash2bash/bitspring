@@ -71,8 +71,12 @@ public final class EqStore {
     /// else the one chosen last anywhere.
     public var editId: String? { eqs.flatMap { EqMath.editId($0, key: deviceKey) } }
     public var editing: StoredPreset? { eqs?.preset(editId) }
-    /// The preset shown plays on this output.
-    public var heard: Bool { eqs.map { EqMath.heard($0, key: deviceKey) } ?? false }
+    /// The preset shown is this output's: the EQ switch, kept through its Bit-perfect mode.
+    public var bound: Bool { eqs.map { EqMath.heard($0, key: deviceKey) } ?? false }
+    /// The preset shown plays on this output (not in its Bit-perfect mode, which passes it by).
+    public var heard: Bool { !player.bitPerfectMode && bound }
+    /// The preset shown is this output's, passed by its Bit-perfect mode.
+    public var bypassedByMode: Bool { player.bitPerfectMode && bound }
     /// Compare is on (and only means something while the preset is heard).
     public var bypass: Bool { eqs?.bypass ?? false }
 
@@ -358,7 +362,7 @@ public final class EqStore {
     public func toggleOn() -> Task<Void, Never> {
         guard eqs != nil, let id = editId, !device.isEmpty else { return Task {} }
         let device = device
-        let binding: DeviceEq = heard ? .off : .preset(id)
+        let binding: DeviceEq = bound ? .off : .preset(id)
         return run { try await $0.eqBindDevice(device, binding) }
     }
 

@@ -133,6 +133,9 @@ public sealed partial class MainWindow : Window
             session.Library.Goto(where);
         };
         session.ShowPlayer += () => Sections.SelectedItem = PlayerSection;
+        session.ShowOutput += () => OutputFlyout.ShowAt(OutputKey);
+        // A restore of the settings is staged: the app starts again to put it in place.
+        session.Settings.RestartAsked += StartAgain;
         session.ShowLibrary += () => Sections.SelectedItem = LibrarySection;
         session.SettingsLeft += CloseSettings;
         OutputPanel.Done += () => OutputFlyout.Hide();
@@ -692,6 +695,42 @@ public sealed partial class MainWindow : Window
                 return;
         }
         e.Handled = true;
+    }
+
+    /// <summary>
+    /// The settings' restore is staged (Settings → Backup): this build starts again, with this
+    /// start's options and told to wait for this process (<see cref="SingleInstance.RestartArguments"/>),
+    /// and this window closes, which puts the place and the settings on the disk and shuts the
+    /// core down (<see cref="Session.Shutdown"/>); the new start then puts the backup in place
+    /// before anything reads it. The same in the installer's build and the Store's (a process
+    /// started from a packaged app is of its package too). If the new start can't be made, the
+    /// app stays, and the page says the restore waits for the next start.
+    /// </summary>
+    private void StartAgain()
+    {
+        if (closed)
+        {
+            return;
+        }
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("no program path"))
+            {
+                UseShellExecute = false,
+                WorkingDirectory = AppContext.BaseDirectory,
+            };
+            foreach (string arg in SingleInstance.RestartArguments(Environment.GetCommandLineArgs()[1..], Environment.ProcessId))
+            {
+                start.ArgumentList.Add(arg);
+            }
+            using var started = System.Diagnostics.Process.Start(start);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            session.Settings.RestoreWaits();
+            return;
+        }
+        Close();
     }
 }
 

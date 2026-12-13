@@ -9,9 +9,7 @@ import SwiftUI
 
 /// The Mac's own sizes of motion (the timings are all ``Motion``'s).
 enum MacMotion {
-    /// A screen coming in under the header's tabs grows from this to its size.
-    static let screenScale: CGFloat = 0.985
-    /// …and the one going out blurs this far as it fades.
+    /// A screen going out under the header's tabs blurs this far as it fades.
     static let screenBlur: CGFloat = 4
     /// A new cover grows from this to its size as it fades in over the last.
     static let coverScale: CGFloat = 0.97
@@ -142,16 +140,18 @@ struct MacPlayGlyphView: View {
 
 // MARK: - Screens and pages
 
-/// One screen giving way to the next under the header's tabs: the new one fades in growing from
-/// a hair smaller, the old one fades out blurring a little; nothing slides. Under Reduce Motion,
-/// a plain cross-fade.
+/// One screen giving way to the next under the header's tabs: the new one fades in, the old one
+/// fades out blurring a little; nothing slides. Under Reduce Motion, a plain cross-fade.
+///
+/// (The new one no longer grows from a hair smaller: scaled, a page's scroll view was nudged
+/// sideways a fraction of a point at a time and could be left a point or so off, the first letters
+/// of its lines cut off at its edge.)
 struct MacScreenChange: Transition {
     let reduceMotion: Bool
 
     func body(content: Content, phase: TransitionPhase) -> some View {
         content
             .opacity(phase.isIdentity ? 1 : 0)
-            .scaleEffect(phase == .willAppear && !reduceMotion ? MacMotion.screenScale : 1)
             .blur(radius: phase == .didDisappear && !reduceMotion ? MacMotion.screenBlur : 0)
     }
 }

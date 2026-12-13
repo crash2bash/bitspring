@@ -20,6 +20,7 @@ struct MacInstrument: View {
     let narrow: Bool
     /// What closes the card (the Queue beside layout's seek bar), 12 under the sentence.
     var foot: AnyView?
+    @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -64,6 +65,13 @@ struct MacInstrument: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 11)
+            // The way to Bit-perfect mode, under the verdict: something plays, not bit-perfect,
+            // on an output that can have the mode and isn't in it.
+            if model.store.offersBitPerfectMode {
+                MacBitPerfectHint()
+                    .padding(.top, 12)
+                    .transition(.opacity)
+            }
             if let foot {
                 foot.padding(.top, 12)
             }
@@ -71,6 +79,7 @@ struct MacInstrument: View {
         .animation(Motion.signal, value: readout.tone)
         .animation(Motion.content, value: readout.lamp)
         .animation(Motion.content, value: readout.verdict)
+        .animation(Motion.content, value: model.store.offersBitPerfectMode)
         .padding(EdgeInsets(top: 14, leading: 18, bottom: 16, trailing: 18))
         .padding(1)
         .glassPane(RoundedRectangle(cornerRadius: 22, style: .circular), .readout)
@@ -300,6 +309,27 @@ private struct MacCable: View {
                 try? await Task.sleep(for: .milliseconds(16))
                 withAnimation(Motion.content.delay(Double(index) * MacMotion.chainStep)) { lit = true }
             }
+    }
+}
+/// Under the verdict (Android's BitPerfectModeLink): what Bit-perfect mode would do here, and the
+/// way to it, the output's popover, where it is turned on.
+private struct MacBitPerfectHint: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+    @Environment(\.macPopovers) private var popovers
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            PopHint(s.t("bp.signalHint"))
+            GlassKey(height: 30, padding: 12, action: open) {
+                Text(s.t("bp.title")).font(Web.font(.medium, 13)).foregroundStyle(Web.porcelain)
+            }
+            .fixedSize()
+        }
+    }
+
+    private func open() {
+        if let popovers { popovers.open = .output } else { model.sheet = .output }
     }
 }
 #endif

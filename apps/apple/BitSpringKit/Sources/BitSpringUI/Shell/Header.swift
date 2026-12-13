@@ -52,7 +52,7 @@ struct HeaderItems: ToolbarContent {
     private var enhancers: some ToolbarContent {
         ToolbarItem(placement: Self.placement) {
             let store = model.store
-            let state = s.enhancerList(triggerStateKeys(store.dsp, eqName: store.eqName))
+            let state = s.enhancerList(store.enhancerStateKeys)
             Button { model.sheet = .enhancers } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 9) {
                     Text(s.t("enh.button"))

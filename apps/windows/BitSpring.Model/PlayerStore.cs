@@ -147,6 +147,7 @@ public sealed partial class PlayerStore : ObservableObject
         };
         Selected = settings.String("device", "");
         Exclusive = settings.Bool("exclusive", true);
+        LoadBitPerfect();
         dopDevices = [.. settings.StringList("dopDevices")];
         dspByDevice = settings.Decoded("dspByDevice", ModelJson.Default.DictionaryStringDspEntry) ?? [];
         Fades = settings.Bool("fades", false);
@@ -460,6 +461,7 @@ public sealed partial class PlayerStore : ObservableObject
         Device = Devices.FirstOrDefault(d => d.Uid == Selected) ?? Devices.FirstOrDefault(d => d.IsDefault) ?? Devices.FirstOrDefault();
         DeviceName = live?.DeviceName ?? Device?.Name ?? "";
         SignalState = Signals.StateOf(Now, Status);
+        RefreshBitPerfect();
         Playing = Status.HasLiveSignal && !Status.Paused;
         CanNext = q.Index < q.Paths.Count - 1 || (Repeat == RepeatMode.All && q.Paths.Count > 0);
         // (The track waiting to resume can carry the heart too: marks go by the file.)
@@ -486,7 +488,9 @@ public sealed partial class PlayerStore : ObservableObject
         Readout = Readout.Of(Now, Status, DeviceName, s, Error is { } e ? s.ErrorLine(e) : null);
         Dsp = DspOf(SelectedKey);
         EqName = EqState?.PresetName(SelectedKey);
-        EnhancersSummary = Enhancers.Summary(s, Dsp, EqName);
+        // (Bit-perfect mode passes the output's processing by, the lossy headroom too: nothing is
+        // on, as it plays.)
+        EnhancersSummary = BitPerfectModeOn ? Enhancers.Summary(s, DspSettings.Defaults with { Headroom = false }, null) : Enhancers.Summary(s, Dsp, EqName);
         OutputName = DeviceName.Length == 0 ? s.T("dev.choose") : s.DeviceLabel(DeviceName);
         string? nominal = Device is { NominalRate: > 0 } d ? $"{s.Khz(d.NominalRate)} {s.T("unit.khz")}" : null;
         OutputRate = Status.Finished ? null : s.LiveRate(live) ?? nominal;
@@ -598,6 +602,9 @@ public sealed partial class PlayerStore : ObservableObject
     /// </summary>
     public async Task LoadAsync()
     {
+        // First, before anything can start a track: the outputs in Bit-perfect mode, whose
+        // processing a track mustn't start with (a track and the check wait for it).
+        SendBitPerfectAtStart();
         if (!Fades)
         {
             Quietly(api.SetFadesAsync(false));
@@ -940,6 +947,8 @@ public sealed partial class PlayerStore : ObservableObject
 
     private async Task PlayIndexNowAsync(int i, double startAt = 0, bool paused = false)
     {
+        // (At the start: not before the core has the outputs in Bit-perfect mode, see LoadAsync.)
+        await BitPerfectSentAsync();
         if (i < 0 || i >= q.Paths.Count || Selected.Length == 0)
         {
             return;
@@ -1397,6 +1406,14 @@ public sealed partial class PlayerStore : ObservableObject
             return;
         }
         Exclusive = on;
+        // Bit-perfect mode on this computer's outputs is exclusive access: without it, the mode
+        // is off there too. The switch (and its one restart of what plays) waits for the core to
+        // have the mode off; the setting is kept at once.
+        if (!on && LeaveBitPerfectWithoutExclusive(() => OutputChanged()))
+        {
+            settings.Put("exclusive", Exclusive);
+            return;
+        }
         OutputChanged();
     }
 

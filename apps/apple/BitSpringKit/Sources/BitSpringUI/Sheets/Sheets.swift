@@ -162,6 +162,29 @@ struct OutputSheet: View {
                         Text(s.t("dev.network")).font(BrandType.section).foregroundStyle(Palette.mist).textCase(nil)
                     }
                 }
+                // Bit-perfect mode for the output picked (Android's BitPerfectRow): a switch with
+                // what it does there, or why this output can't have it.
+                if let current {
+                    let offer = bitPerfectOffer(current, platform: model.platform)
+                    Section {
+                        if offer.possible {
+                            Toggle(isOn: Binding(get: { store.bitPerfectMode }, set: { store.setBitPerfectMode($0) })) {
+                                option(s.t("bp.title"), s.t(offer.textKey))
+                            }
+                            .toggleStyle(.switch)
+                            .tint(Palette.porcelain)
+                            .frame(minHeight: 44)
+                            .modifier(OutputRowGround())
+                        } else {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(s.t("bp.title")).font(BrandType.bodyLarge).foregroundStyle(Palette.mist)
+                                Text(s.t(offer.textKey)).font(BrandType.body).foregroundStyle(Palette.mist)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .modifier(OutputRowGround())
+                        }
+                    }
+                }
                 if let current, current.network {
                     Section {
                         NetworkVolume(uid: current.uid)

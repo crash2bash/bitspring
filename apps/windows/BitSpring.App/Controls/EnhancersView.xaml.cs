@@ -226,6 +226,9 @@ public sealed partial class EnhancersView : UserControl
         }
     }
 
+    /// <summary>Bit-perfect mode off for this output: its processing comes back.</summary>
+    private void OnBitPerfectOff(object sender, RoutedEventArgs e) => Panel.TurnBitPerfectOff();
+
     private void OnHeadroomToggled(object sender, RoutedEventArgs e)
     {
         if (HeadroomSwitch.IsOn != Panel.Headroom)

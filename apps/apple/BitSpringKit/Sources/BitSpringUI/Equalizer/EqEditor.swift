@@ -15,7 +15,7 @@ struct EditorHead: View {
         let eq = model.eq
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Toggle(isOn: Binding(get: { eq.heard }, set: { _ in eq.toggleOn() })) {
+                Toggle(isOn: Binding(get: { eq.bound }, set: { _ in eq.toggleOn() })) {
                     Text(s.t("eq.switch"))
                 }
                 .labelsHidden()
@@ -305,6 +305,8 @@ struct EditorModes: View {
     }
 
     private func status(_ eq: EqStore, _ phase: EqPhase) -> String {
+        // (On, but Bit-perfect mode passes it by: that, not "off".)
+        if eq.bypassedByMode { return s.t("bp.bypassed") }
         if !eq.heard { return s.t("eq.offForDevice", ["device": s.deviceLabel(eq.deviceName ?? "")]) }
         if eq.bypass { return s.t("eq.comparing") }
         return s.t("eq.phaseHelp.\(phase.rawValue)")

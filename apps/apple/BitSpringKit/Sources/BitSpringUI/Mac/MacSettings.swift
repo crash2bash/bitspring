@@ -55,6 +55,11 @@ struct MacSettingsSheet: View {
                                 MacRemote().padding(.top, 14)
                             }
                         }
+                        // All the settings to a file, and back (none in the stand-in, which keeps none).
+                        if model.dataFolder != nil {
+                            PopRule()
+                            MacBackup()
+                        }
                         PopRule()
                         MacAbout().id("about")
                     }
@@ -385,6 +390,39 @@ private struct MacRemote: View {
             .animation(Motion.content, value: on)
             .animation(Motion.content, value: r.error)
         }
+    }
+}
+
+/// All the settings to a file (Android's Settings › Backup), and back: a restore starts the
+/// app again to put them in place (``SettingsBackupFlow``).
+private struct MacBackup: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+    @State private var flow = SettingsBackupFlow()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionTitle(s.t("settings.backup"))
+            PopHint(s.t("settings.backupSaveHelp"))
+            HStack(spacing: 10) {
+                PopKey(s.t("settings.backupSave")) { flow.save(model) }
+                PopKey(s.t("settings.backupRestore")) {
+                    flow.note = nil
+                    flow.opening = true
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 10)
+            .disabled(flow.busy)
+            if let note = flow.note {
+                PopHint(note.text(s), color: note.failed ? Web.alarm : Web.mist)
+                    .textSelection(.enabled)
+                    .padding(.top, 10)
+                    .transition(.popPart)
+            }
+        }
+        .animation(Motion.content, value: flow.note)
+        .modifier(BackupPanels(flow: flow))
     }
 }
 

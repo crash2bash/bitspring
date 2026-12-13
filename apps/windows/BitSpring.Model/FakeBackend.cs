@@ -129,6 +129,8 @@ public sealed partial class FakeBackend : IBackend
     private long since;
     private RepeatMode repeat = RepeatMode.Off;
     private readonly Dictionary<string, DspSettings> dsp = [];
+    /// <summary>The outputs (settings keys) in Bit-perfect mode: their processing and EQ are passed by, kept as they are.</summary>
+    private HashSet<string> bitPerfect = [];
     private readonly Dictionary<string, Mark> marks = [];
     private readonly Dictionary<string, AlbumMark> albumMarks = [];
     private long marksRev = 1;
@@ -375,6 +377,10 @@ public sealed partial class FakeBackend : IBackend
                 return Null;
             case "set_fades" or "set_crossfade":
                 return Null;
+            case "set_bit_perfect_outputs":
+                return SetBitPerfect(args);
+            case "store_reads":
+                return JsonSerializer.SerializeToUtf8Bytes(StoreReads(args.GetProperty("name").GetString() ?? "", args.GetProperty("text").GetString() ?? ""), Json.Boolean);
             case "output_volume":
                 return JsonSerializer.SerializeToUtf8Bytes(volumes.GetValueOrDefault(args.GetProperty("uid").GetString() ?? ""), Json.OutputVolume);
             case "set_output_volume":
@@ -544,14 +550,16 @@ public sealed partial class FakeBackend : IBackend
     private Signal SignalOf(Track track)
     {
         var output = DeviceList.First(d => d.Uid == device);
-        var settings = dsp.GetValueOrDefault(device) ?? DspSettings.Defaults;
+        // (Bit-perfect mode: everything off, as the core plays it, whatever is kept.)
+        bool mode = bitPerfect.Contains(output.Key);
+        var settings = mode ? DspSettings.Defaults with { Headroom = false } : dsp.GetValueOrDefault(device) ?? DspSettings.Defaults;
         double rate = !exclusive ? output.NominalRate
             : settings.UpsampleKhz is double khz ? FamilyRate(track.Rate, khz * 1000)
             : track.Rate;
         bool resampled = rate != track.Rate;
         int? dsdOut = exclusive ? settings.DsdOut : null;
         // The EQ that plays on the output (none during the channel check, which goes past it).
-        var eqPreset = track == test ? null : eq.State.Preset(eq.State.PlayingId(output.Key))?.Preset;
+        var eqPreset = track == test || mode ? null : eq.State.Preset(eq.State.PlayingId(output.Key))?.Preset;
         string? convolution = settings.Convolution is { } ir ? System.IO.Path.GetFileName(ir) : null;
         bool processed = resampled || dsdOut is not null || settings.Crossfeed is not null || eqPreset is not null || convolution is not null;
         return new Signal
@@ -719,6 +727,65 @@ public sealed partial class FakeBackend : IBackend
         dsp[uid] = settings;
         // What plays there continues with the new chain: its new signal path, as the core answers.
         return uid == device && active ? new DspResult { Signal = SignalOf(Current), Convolution = ir } : new DspResult { Convolution = ir };
+    }
+
+    /// <summary>
+    /// The outputs in Bit-perfect mode, all of them, as the core takes them: what plays restarts
+    /// in place (its new signal path answered) if its output came in or left, unless
+    /// <c>restart</c> is false.
+    /// </summary>
+    private byte[] SetBitPerfect(JsonElement args)
+    {
+        var next = args.GetProperty("keys").EnumerateArray().Select(k => k.GetString() ?? "").ToHashSet(StringComparer.Ordinal);
+        bool restart = !args.TryGetProperty("restart", out var r) || r.ValueKind != JsonValueKind.False;
+        string key = DeviceList.First(d => d.Uid == device).Key;
+        bool moved = bitPerfect.Contains(key) != next.Contains(key);
+        bitPerfect = next;
+        if (!moved || !restart || !active || test is not null)
+        {
+            return Null;
+        }
+        nowRev++;
+        return JsonSerializer.SerializeToUtf8Bytes(SignalOf(Current), Json.Signal);
+    }
+
+    /// <summary>The outputs in Bit-perfect mode as last sent (by settings key).</summary>
+    public IReadOnlyCollection<string> BitPerfectOutputs
+    {
+        get
+        {
+            lock (gate)
+            {
+                return [.. bitPerfect];
+            }
+        }
+    }
+
+    /// <summary>
+    /// <c>store_reads</c>, as the core's readers take a store: the EQ's file an object (its presets
+    /// a list, each with an id and a name), the playlists a list of them, each with an id, a name,
+    /// when made and changed, and its entries. Any other name: true.
+    /// </summary>
+    private static bool StoreReads(string name, string text)
+    {
+        JsonNode? node;
+        try
+        {
+            node = JsonNode.Parse(text);
+        }
+        catch (JsonException)
+        {
+            return name is not ("eq.json" or "playlists.json");
+        }
+        static bool Has(JsonNode? o, string key, JsonValueKind kind) => o is JsonObject obj && obj[key] is { } v && v.GetValueKind() == kind;
+        return name switch
+        {
+            "eq.json" => node is JsonObject eq && (eq["presets"] is null || eq["presets"] is JsonArray presets
+                && presets.All(p => Has(p, "id", JsonValueKind.String) && Has(p, "name", JsonValueKind.String) && (p!["bands"] is null || p["bands"] is JsonArray))),
+            "playlists.json" => node is JsonArray lists && lists.All(p => Has(p, "id", JsonValueKind.String) && Has(p, "name", JsonValueKind.String)
+                && Has(p, "created", JsonValueKind.Number) && Has(p, "updated", JsonValueKind.Number) && Has(p, "entries", JsonValueKind.Array)),
+            _ => true,
+        };
     }
 
     private byte[] MarkFavorite(JsonElement args)

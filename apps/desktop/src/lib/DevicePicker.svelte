@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { api, deviceLabel, isAndroid, isIOS, khz, transportLabel, type Device, type OutputVolume } from "./api";
+  import { bitPerfectHelp, bitPerfectPossible, type BitPerfectOffer } from "./bitPerfect";
   import { list, t } from "./i18n.svelte";
   import SheetBar from "./SheetBar.svelte";
   import { sheet } from "./sheet";
@@ -9,6 +11,9 @@
     selected = $bindable(),
     exclusive = $bindable(),
     dopDevices = $bindable(),
+    open = $bindable(false),
+    bitPerfect,
+    onbitperfect,
     playing = null,
     dsdEncoded = false,
     onrefresh,
@@ -19,6 +24,12 @@
     exclusive: boolean;
     /** The settings keys of the devices DoP is switched on for. */
     dopDevices: string[];
+    /** The panel is open (the signal's way to Bit-perfect mode opens it from outside). */
+    open?: boolean;
+    /** Bit-perfect mode on the picked output: what it does there or why it can't be, and
+     *  whether it is on. */
+    bitPerfect: { offer: BitPerfectOffer; on: boolean };
+    onbitperfect: (on: boolean) => void;
     /** What the picked output runs at for the loaded track ("96 kHz", "DSD256"), which the
      *  list's own rate (read when the list was) doesn't follow. Null: nothing is loaded. */
     playing?: string | null;
@@ -28,7 +39,6 @@
     onchanneltest: () => void;
   } = $props();
 
-  let open = $state(false);
   let root: HTMLElement;
   let current = $derived(devices.find((d) => d.uid === selected));
 
@@ -37,8 +47,11 @@
 
   function toggle() {
     open = !open;
-    if (open) onrefresh();
   }
+  // Opened, by its button or from outside: the list as it is now.
+  $effect(() => {
+    if (open) untrack(onrefresh);
+  });
 
   // Network players answer a few seconds after a search: keep the list current while open.
   $effect(() => {
@@ -164,6 +177,27 @@
           <span class="num">{volume.level}</span>
         </label>
       {/if}
+      <!-- Bit-perfect mode for the picked output, one switch: no processing (kept for when it is
+           off again). Where it can't be had, why. -->
+      {#if current}
+        {#if bitPerfectPossible(bitPerfect.offer)}
+          <label class="option">
+            <input type="checkbox" role="switch" checked={bitPerfect.on} onchange={(e) => onbitperfect(e.currentTarget.checked)} />
+            <span>
+              <strong>{t("bp.title")}</strong>
+              <small>{t(bitPerfectHelp(bitPerfect.offer))}</small>
+            </span>
+          </label>
+        {:else}
+          <div class="option unavailable">
+            <span>
+              <strong>{t("bp.title")}</strong>
+              <small>{t(bitPerfectHelp(bitPerfect.offer))}</small>
+            </span>
+          </div>
+        {/if}
+      {/if}
+
       {#if current?.network}
         <p class="note">{t("dev.networkHelp")}</p>
       {:else if isIOS}
@@ -348,6 +382,12 @@
   .option input {
     accent-color: var(--porcelain);
     margin-top: 3px;
+  }
+  .option.unavailable {
+    cursor: default;
+  }
+  .option.unavailable strong {
+    color: var(--mist);
   }
   .option span,
   .test {

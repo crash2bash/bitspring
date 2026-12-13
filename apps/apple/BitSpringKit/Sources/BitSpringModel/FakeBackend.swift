@@ -298,6 +298,10 @@ public final class FakeBackend: Backend {
         /// `set_fades` and `set_crossfade` as sent, in order, for tests.
         var fadesSent: [Bool] = []
         var crossfadeSent: [Double] = []
+        /// The outputs in Bit-perfect mode (settings keys), and every `set_bit_perfect_outputs`
+        /// as sent, in order, for tests.
+        var bitPerfect: [String] = []
+        var bitPerfectSent: [(keys: [String], restart: Bool)] = []
         var loudness = LoudnessStatus()
         var remote = RemoteStatus(enabled: false)
         var crash: String?
@@ -572,6 +576,8 @@ public final class FakeBackend: Backend {
     /// `set_fades` and `set_crossfade` as sent, in order, for tests.
     public var fadesSent: [Bool] { state.withLock { $0.fadesSent } }
     public var crossfadeSent: [Double] { state.withLock { $0.crossfadeSent } }
+    /// Every `set_bit_perfect_outputs` so far, in order, for tests.
+    public var bitPerfectSent: [(keys: [String], restart: Bool)] { state.withLock { $0.bitPerfectSent } }
     /// The channel tests started, for tests.
     public var channelTests: Int { state.withLock { $0.channelTests } }
     /// The EQ state as the stand-in keeps it, and how many saves were written, for tests.
@@ -834,6 +840,15 @@ public final class FakeBackend: Backend {
         state.withLock { s in Dictionary(s.queue.compactMap { uri in s.streaming.track(uri).map { (uri, $0.title) } }) { a, _ in a } }
     }
 
+    /// Bit-perfect mode's chain: nothing of the output's processing, not even a lossy file's
+    /// headroom.
+    private static let unprocessed: DspSettings = {
+        var none = DspSettings.defaults
+        none.headroom = false
+        none.peakHeadroom = false
+        return none
+    }()
+
     private func start(_ i: Int, at: Double, paused: Bool, _ s: inout State) {
         let t = track(s.queue[i], s)
         s.rev += 1
@@ -842,8 +857,13 @@ public final class FakeBackend: Backend {
         let id = s.shelf.all.tracks.first { $0.path == t.path }?.albumId
         let cover = s.streaming.track(t.path).map { $0.cover } ?? id.map { s.shelf.all.coverFile($0).map { URL(filePath: $0).absoluteString } } ?? Self.coverDataURL
         s.now = Self.nowPlaying(t, device: devices[0], rev: s.rev, cover: tracks.contains { $0.path == t.path } ? albumCover : cover)
-        if let dsp = s.dsp[devices[0].uid] { s.now!.signal = processed(t.signal, dsp) }
-        s.now!.signal = Self.withEq(s.now!.signal, s.eq.state, key: devices[0].key, web: options.content == .web)
+        if s.bitPerfect.contains(devices[0].key) {
+            // (Bit-perfect mode: none of the output's processing, no EQ.)
+            s.now!.signal = processed(t.signal, Self.unprocessed)
+        } else {
+            if let dsp = s.dsp[devices[0].uid] { s.now!.signal = processed(t.signal, dsp) }
+            s.now!.signal = Self.withEq(s.now!.signal, s.eq.state, key: devices[0].key, web: options.content == .web)
+        }
         s.paused = paused
         s.error = nil
         s.advanceError = nil
@@ -1021,8 +1041,11 @@ public final class FakeBackend: Backend {
             // A track playing on that output continues with the new chain.
             var answer = DspResult(signal: nil, convolution: nil)
             if uid == devices[0].uid, var now = s.now, s.index != nil {
-                let base = track(now.path, s).signal
-                now.signal = Self.withEq(processed(Self.sceneBase(base, scene: scene, path: now.path, tracks: tracks), settings), s.eq.state, key: devices[0].key, web: options.content == .web)
+                let base = Self.sceneBase(track(now.path, s).signal, scene: scene, path: now.path, tracks: tracks)
+                // (In Bit-perfect mode the settings are kept for later; what plays stays untouched.)
+                now.signal = s.bitPerfect.contains(devices[0].key)
+                    ? processed(base, Self.unprocessed)
+                    : Self.withEq(processed(base, settings), s.eq.state, key: devices[0].key, web: options.content == .web)
                 s.now = now
                 answer.signal = now.signal
                 s.filterStep = nil
@@ -1036,6 +1059,32 @@ public final class FakeBackend: Backend {
         case "set_crossfade":
             if case .number(let secs) = args["secs"] { s.crossfadeSent.append(secs) }
             return Data("null".utf8)
+        case "set_bit_perfect_outputs":
+            guard case .array(let items) = args["keys"] else { throw CoreError.other("set_bit_perfect_outputs: arguments") }
+            let keys = items.compactMap { if case .string(let k) = $0 { k } else { nil } }
+            let restart = if case .bool(false) = args["restart"] { false } else { true }
+            s.bitPerfectSent.append((keys, restart))
+            let key = devices[0].key
+            let changed = s.bitPerfect.contains(key) != keys.contains(key)
+            s.bitPerfect = keys
+            // What plays there restarts in place, with its processing or without it.
+            guard changed, restart, let now = s.now, let i = s.index, !now.path.isEmpty else { return Data("null".utf8) }
+            let (rev, at, paused) = (now.rev, position(s), s.paused)
+            start(i, at: at, paused: paused, &s)
+            s.now!.rev = rev
+            s.rev = rev
+            return try json.encode(s.now!.signal)
+        case "store_reads":
+            // As the core's readers take them: the playlists a list, the EQ an object (eq.rs,
+            // playlists.rs `file_reads`); anything else is no store of the core's.
+            guard case .string(let name) = args["name"], case .string(let text) = args["text"] else { throw CoreError.other("store_reads: arguments") }
+            let value = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+            let reads: Bool = switch (name, value) {
+            case ("playlists.json", .array?), ("eq.json", .object?): true
+            case ("playlists.json", _), ("eq.json", _): false
+            default: true
+            }
+            return try json.encode(reads)
         case "channel_test":
             // A test tone at a rate the output runs at, past every processing.
             s.channelTests += 1

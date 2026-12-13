@@ -3,6 +3,9 @@ import BitSpringModel
 import BitSpringUI
 import Foundation
 import os
+#if os(macOS)
+import AppKit
+#endif
 
 /// How the app starts, for both app targets: on the stand-in core when launched with
 /// `-demo <scene>` (screenshots and checks: plays nothing, keeps its settings in memory), else
@@ -35,6 +38,8 @@ import os
 /// - `-output <name>`: the output to play on, by its name (or uid) as the list has it. On the
 ///   Mac `-open` needs it: with no such output, nothing plays (whatever output happens to be
 ///   picked may be someone's DAC).
+/// - `-restoreAfter <pid>` (the Mac, passed by the app itself when it starts again to restore
+///   a settings backup): the backup is put in place once that process has quit.
 /// Debug builds, for checks on the real core (they log what they did as "BitSpring check:"):
 /// - `-checkAlbum <title>`: that album's page open and its quality checked (the command only:
 ///   nothing is played); `-report <track title>` then opens that track's report.
@@ -143,6 +148,48 @@ enum AppStart {
         }
     }
 
+    /// The backup the user chose to restore (``SettingsBackup/stage(dataDir:text:)``), put in
+    /// place. On the Mac the app that staged it started this one and is quitting: its last
+    /// writes (the settings, the place in the queue) land first, and the restore after them, not
+    /// under them. It is waited for by its pid (`-restoreAfter <pid>`, which it passes), and by
+    /// any other copy of this app still running, in case the argument didn't come through.
+    ///
+    /// Still running after 20 s (a slow quit, or another copy the user has open): this start
+    /// ends here, the backup left staged and the other copy brought forward. It would write its
+    /// own settings and library over the restored ones, and two cores must not share one data
+    /// folder; the next start, once the other copy has quit, puts the backup in place.
+    static func restoreBackup(into data: URL) {
+        guard FileManager.default.fileExists(atPath: data.appending(path: SettingsBackup.staged).path) else { return }
+        #if os(macOS)
+        let me = getpid()
+        let after = pid_t(UserDefaults.standard.integer(forKey: "restoreAfter"))
+        let start = Date()
+        func running() -> Bool {
+            // (A sandboxed app may not signal another: "not permitted" says it is still there.)
+            if after > 0 && after != me && (kill(after, 0) == 0 || errno == EPERM) { return true }
+            guard let id = Bundle.main.bundleIdentifier else { return false }
+            return NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { $0.processIdentifier != me && !$0.isTerminated }
+        }
+        while running(), Date().timeIntervalSince(start) < 20 {
+            usleep(100_000)
+        }
+        if running() {
+            NSLog("BitSpring: another copy is still running: the settings backup waits for the next start")
+            if let id = Bundle.main.bundleIdentifier {
+                NSRunningApplication.runningApplications(withBundleIdentifier: id).first { $0.processIdentifier != me }?.activate()
+            }
+            exit(0)
+        }
+        #endif
+        do {
+            if try SettingsBackup.applyStaged(dataDir: data, folders: .current) {
+                NSLog("BitSpring: settings restored from a backup")
+            }
+        } catch {
+            NSLog("BitSpring: settings backup not restored: %@", String(describing: error))
+        }
+    }
+
     static func start() -> Started {
         let defaults = UserDefaults.standard
         if let name = defaults.string(forKey: "demo") {
@@ -173,6 +220,10 @@ enum AppStart {
             return .ready(model, nil)
         }
         let folders = CoreFolders.standard(bundleIdentifier: foldersIdentifier)
+        // A settings backup being restored (Settings › Backup): in place before the core and
+        // the screens read anything (and before the web UI's settings are looked for: a
+        // restored ui-settings.json is the app's own).
+        restoreBackup(into: folders.data)
         let settingsFile = folders.data.appending(path: UiSettings.fileName)
         importWebSettings(into: settingsFile)
         do {
@@ -182,6 +233,7 @@ enum AppStart {
             // Where listening stopped, beside the settings: the next start comes back to it.
             let resume = ResumeStore(dir: folders.data)
             let model = AppModel(backend: backend, settings: settings, dictionaries: Dictionaries.locate(), version: version, resume: resume)
+            model.dataFolder = folders.data
             #if os(iOS)
             // A picked impulse response is the picker's copy, gone soon: kept in the core's folder.
             model.irFolder = folders.data.appending(path: "impulse-responses", directoryHint: .isDirectory)

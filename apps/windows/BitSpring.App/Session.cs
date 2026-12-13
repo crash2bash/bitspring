@@ -29,7 +29,7 @@ public sealed class Session
 
     private readonly UiSettings settings;
 
-    private Session(IBackend backend, RustBackend? rust, PlayerStore store, PlayerApi api, UiSettings settings, Dictionaries dictionaries, StartOptions options, nint hwnd, IUiDispatcher ui)
+    private Session(IBackend backend, RustBackend? rust, PlayerStore store, PlayerApi api, UiSettings settings, Dictionaries dictionaries, StartOptions options, nint hwnd, IUiDispatcher ui, string? dataFolder)
     {
         Backend = backend;
         Rust = rust;
@@ -38,11 +38,13 @@ public sealed class Session
         Enhancers = new EnhancersPanel(store, ui);
         Output = new OutputPanel(store, ui);
         Eq = new EqStore(api, store, ui);
-        Settings = new SettingsStore(store, api, settings, dictionaries, UiLocale.SystemTags(), Version);
         Streaming = new StreamingStore(api, store, settings, ui) { Allowed = options.Channel.HasStreaming() };
         Network = new NetworkStore(api, store, settings, ui);
         Updates = new UpdateStore(api, store, ui);
-        Playlists = new PlaylistStore(api, store, Library, Streaming, ui);
+        var playlists = new PlaylistStore(api, store, Library, Streaming, ui);
+        Playlists = playlists;
+        // (After the playlists: a backup waits for their writes on the way.)
+        Settings = new SettingsStore(store, api, settings, dictionaries, UiLocale.SystemTags(), Version) { DataFolder = dataFolder, BeforeBackup = playlists.FlushAsync };
         Lyrics = new LyricsStore(api, store, Settings, settings);
         Abx = new AbxStore(api, store, ui);
         Meters = new LevelMeters(api);
@@ -138,12 +140,30 @@ public sealed class Session
         if (options.Core == CoreChoice.Real)
         {
             var folders = CoreFolders.Standard(options.Folders);
+            // A restore of the settings left by the last run (Settings → Backup): put in place
+            // before the core and the UI settings read anything. (Never by a snapshot's look.)
+            string? restoreFailed = null;
+            if (options.Snapshot is null)
+            {
+                try
+                {
+                    _ = SettingsBackup.ApplyStaged(folders.Data);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    restoreFailed = e.Message;
+                }
+            }
             var rust = RustBackend.Start(folders, Version, options.Channel, hwnd);
             // (A snapshot's start options, --open=folder: and the like, mustn't stay as the user's settings.)
             var settings = options.Snapshot is null ? UiSettings.InFolder(folders.Data) : UiSettings.ReadFromFolder(folders.Data);
             var api = new PlayerApi(rust);
             var store = new PlayerStore(api, settings, StringsFor(options, settings, dictionaries), ui, new ResumeStore(folders.Data));
-            session = new Session(rust, rust, store, api, settings, dictionaries, options, hwnd, ui);
+            session = new Session(rust, rust, store, api, settings, dictionaries, options, hwnd, ui, options.Snapshot is null ? folders.Data : null);
+            if (restoreFailed is not null)
+            {
+                session.Settings.RestoreFailed(restoreFailed);
+            }
         }
         else
         {
@@ -174,7 +194,7 @@ public sealed class Session
                 store.AdoptQueue(fake.SampleQueue, fake.StartIndex);
             }
             store.RememberDurations(fake.SampleDurations);
-            session = new Session(fake, null, store, api, settings, dictionaries, options, hwnd, ui);
+            session = new Session(fake, null, store, api, settings, dictionaries, options, hwnd, ui, dataFolder: null);
         }
         Current = session;
         return session;
@@ -323,6 +343,11 @@ public sealed class Session
     public event Action? ShowPlayer;
 
     public void OpenPlayer() => ShowPlayer?.Invoke();
+
+    /// <summary>The output panel was asked for (the signal card's way to Bit-perfect mode): the window opens it under its key.</summary>
+    public event Action? ShowOutput;
+
+    public void OpenOutput() => ShowOutput?.Invoke();
 
     /// <summary>What the headphone profiles are to open with, asked for and not yet opened (the hint's model, or --open=headphones).</summary>
     private string? headphones;

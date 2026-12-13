@@ -88,10 +88,28 @@ private func titles(_ sort: FolderSort, _ tracks: [LibTrack] = folder) -> [Strin
         #expect(sortNetTracks(twice, .title, order: order).map(\.title) == ["a", "b"])
     }
 
-    @Test func theNetworkHasNoFormatOrder() {
-        // (A media server's entries carry "FLAC" or "MP3", no bits or rate to order by.)
+    @Test func theNetworkHasNoFormatOrAddedOrder() {
+        // (A media server's entries carry "FLAC" or "MP3", no bits or rate to order by, and no file time.)
         #expect(!FolderSort.network.contains(.format))
-        #expect(FolderSort.network.count == FolderSort.allCases.count - 1)
+        #expect(!FolderSort.network.contains(.added))
+        #expect(FolderSort.network.count == FolderSort.allCases.count - 2)
+        // (And a kept one is passed by, should it come: the server's order stays.)
+        let listed = [NetEntry(kind: "track", id: "http://nas/b", title: "b"), NetEntry(kind: "track", id: "http://nas/a", title: "a")]
+        #expect(sortNetTracks(listed, .added, order: order) == listed)
+    }
+
+    @Test func addedPutsTheNewestFilesFirst() {
+        // 4PDA (KoltsOFF_KF): "by date added, the latest first". Same time: the folder's own order.
+        func dated(_ file: String, _ title: String, _ mtime: Int64) -> LibTrack {
+            var x = t(file, title)
+            x.mtime = mtime
+            return x
+        }
+        let files = [dated("a.flac", "old", 100), dated("b.flac", "newest", 300), dated("c.flac", "same 1", 200), dated("d.flac", "same 2", 200)]
+        #expect(titles(.added, files) == ["newest", "same 1", "same 2", "old"])
+        #expect(FolderSort.of("added") == .added)
+        // Named as the albums' order names it.
+        #expect(FolderSort.added.labelKey(ownOrder: "lib.trackSort.name") == "lib.sort.added")
     }
 
     @Test func playAllTakesEachFoldersTracksInTheOrderChosen() throws {

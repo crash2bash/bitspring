@@ -556,6 +556,30 @@
                             Style="{StaticResource BodyText}"
                             TextTrimming="None"
                             TextWrapping="Wrap" />
+                        <!--
+                          Where the signal is touched on an output that can be bit-perfect: one
+                          switch turns all of it off, in the output panel (Android's
+                          BitPerfectModeLink). Never while the signal is bit-perfect already.
+                        -->
+                        <StackPanel
+                            Margin="0,8,0,0"
+                            Spacing="2"
+                            Visibility="{x:Bind local:Ui.Shown(Store.OffersBitPerfectMode), Mode=OneWay}">
+                            <TextBlock
+                                FontSize="12.5"
+                                Style="{StaticResource MistText}"
+                                Text="{x:Bind local:Ui.T(Store.Strings, 'bp.signalHint'), Mode=OneWay}"
+                                TextTrimming="None"
+                                TextWrapping="WrapWholeWords" />
+                            <HyperlinkButton
+                                Margin="-4,0,0,0"
+                                Padding="4,1"
+                                AutomationProperties.HelpText="{x:Bind local:Ui.T(Store.Strings, 'bp.signalHint'), Mode=OneWay}"
+                                Click="OnBitPerfectLink"
+                                Content="{x:Bind local:Ui.T(Store.Strings, 'bp.title'), Mode=OneWay}"
+                                FontSize="13.5"
+                                Foreground="{StaticResource PorcelainBrush}" />
+                        </StackPanel>
                     </StackPanel>
                 </Border>
 
