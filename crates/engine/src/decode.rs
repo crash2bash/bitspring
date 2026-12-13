@@ -1598,6 +1598,20 @@ pub fn open_stream(source: Box<dyn MediaSource>, hint: Hint, expected_secs: Opti
 /// the file afresh from its start, for what a local file is read for besides decoding: an
 /// MP4 edit list (gapless AAC), DTS hidden in a CD rip's PCM.
 pub fn open_seekable_at(source: Box<dyn MediaSource>, ext: Option<&str>, start_secs: f64, meta: TrackMeta, cover: Option<CoverFallback>, reopen: Option<Reopen>) -> Result<Arc<Track>> {
+    open_seekable_range_at(source, ext, None, start_secs, meta, cover, reopen)
+}
+
+/// [`open_seekable_at`] for part of the file (a CUE track of an image on a share): `start_secs`
+/// counts from the start of `range`, as [`open_range_at`]'s does.
+pub fn open_seekable_range_at(
+    source: Box<dyn MediaSource>,
+    ext: Option<&str>,
+    range: Option<Range>,
+    start_secs: f64,
+    meta: TrackMeta,
+    cover: Option<CoverFallback>,
+    reopen: Option<Reopen>,
+) -> Result<Arc<Track>> {
     let mut hint = Hint::new();
     if let Some(e) = ext {
         hint.with_extension(e);
@@ -1607,7 +1621,7 @@ pub fn open_seekable_at(source: Box<dyn MediaSource>, ext: Option<&str>, start_s
         let len = s.byte_len()?;
         mp4_edit_in(s, len)
     });
-    open_stream_trimmed(source, hint, None, meta, Local::File { path: None, edit, start_secs, range: None, cover: cover.map(CoverSlot::new), reopen })
+    open_stream_trimmed(source, hint, None, meta, Local::File { path: None, edit, start_secs, range, cover: cover.map(CoverSlot::new), reopen })
 }
 
 /// Opens a file elsewhere afresh, from its start (None: it can't be now).
@@ -2079,6 +2093,29 @@ pub(crate) mod tests {
         assert_eq!(t.frames(), 44_100);
         assert_eq!(t.sample(0, 0), value(4 * 44_100));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_cue_track_of_an_image_elsewhere_is_its_part_of_it() {
+        // An image on a share: read through its source, not as a file of this device.
+        let path = std::env::temp_dir().join(format!("hifi-cue-src-{}.wav", std::process::id()));
+        ramp_wav(&path, 44_100, 44_100 * 5);
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let open = |range, at| {
+            let t = open_seekable_range_at(Box::new(std::io::Cursor::new(bytes.clone())), Some("wav"), Some(range), at, TrackMeta::default(), None, None).unwrap();
+            assert!(t.wait_for(usize::MAX, Duration::from_secs(10)));
+            t
+        };
+        let t = open(Range { start: 150, end: Some(225) }, 0.0);
+        assert_eq!(t.frames(), 44_100);
+        assert_eq!((t.sample(0, 0), t.sample(44_099, 0)), (value(2 * 44_100), value(3 * 44_100 - 1)));
+        // A restart half a second in counts from the track's start.
+        let t = open(Range { start: 150, end: Some(225) }, 0.5);
+        assert_eq!((t.held_from(), t.sample(22_050, 0)), (22_050, value(2 * 44_100 + 22_050)));
+        // The last track runs to the end of the file.
+        let t = open(Range { start: 300, end: None }, 0.0);
+        assert_eq!((t.frames(), t.sample(0, 0)), (44_100, value(4 * 44_100)));
     }
 
     /// The decoder stays a window ahead of the reader and frees what is well behind it, so a
