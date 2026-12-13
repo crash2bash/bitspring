@@ -34,9 +34,10 @@ public enum BitPerfectOffer: String, Sendable, CaseIterable {
 /// name (crates/engine/src/output.rs): on the Mac what Core Audio says of the device
 /// (coreaudio.rs `transport_from_raw`), on the iPhone the route's port (ios_out.rs
 /// `current_route`). iOS names a USB DAC's port after the jack the DAC declares, so a DAC comes up
-/// as "Usb", as the headphones ("BuiltIn", but not named "Speaker") or as a line out ("Other(0)"):
-/// all of them are the wired outputs the core asks the file's own rate of. The speaker is the
-/// one "BuiltIn" output the engine names "Speaker".
+/// as "Usb" or as the headphones ("BuiltIn", but not named "Speaker"): wired outputs the core asks
+/// the file's own rate of. The speaker is the one "BuiltIn" output the engine names "Speaker".
+/// Not "Other(0)": the engine puts every port it doesn't know there, a line out but CarPlay too
+/// (the car's own rate, not wired), so nothing there is promised.
 public func bitPerfectOffer(_ device: Device?, platform: Platform = .current) -> BitPerfectOffer {
     guard let device else { return .none }
     if device.network { return .network }
@@ -53,7 +54,7 @@ public func bitPerfectOffer(_ device: Device?, platform: Platform = .current) ->
     case .iPhone:
         if device.transport == "Hdmi" { return .hdmi }
         if device.transport == "BuiltIn" && device.name.trimmingCharacters(in: .whitespacesAndNewlines) == "Speaker" { return .phoneSpeaker }
-        if device.transport == "Usb" || device.transport == "BuiltIn" || device.transport.hasPrefix("Other") { return .phone }
+        if device.transport == "Usb" || device.transport == "BuiltIn" { return .phone }
         return .none
     }
 }

@@ -58,6 +58,8 @@ final class SettingsBackupFlow {
         let version = model.version
         Task {
             defer { busy = false }
+            // A setting changed a moment ago is written on a queue of its own: on disk first.
+            await model.settings.flush()
             do {
                 // (Off the main actor: the playlists and the library can be megabytes of JSON.)
                 let (text, back) = try await Task.detached {

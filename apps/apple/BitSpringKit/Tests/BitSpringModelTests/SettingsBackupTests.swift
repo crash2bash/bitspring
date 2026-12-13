@@ -118,6 +118,11 @@ private func mac() -> URL {
         // Only folders as a computer or a phone names them.
         let lists = try #require(SettingsBackup.read(#"{"format":"bitspring-settings","version":1,"library":{"folders":["/","Music","/Users/me/Music","/Users/me/../..","/a/./b"]}}"#))
         #expect(lists.folders == ["/Users/me/Music"])
+        // A wrong closing bracket, or something after the end: the member scanner would pass
+        // over either.
+        #expect(SettingsBackup.read(#"{"format":"bitspring-settings","version":1,"files":{"eq.json":{"presets":[]}}]"#) == nil)
+        #expect(SettingsBackup.read(#"{"format":"bitspring-settings","version":1,"files":{"eq.json":{"presets":[]}}} {"#) == nil)
+        #expect(SettingsBackup.read(#"{"format":"bitspring-settings","version":1,"files":{"eq.json":{"presets":[}}}"#) == nil)
         // Files it doesn't know are left out (a newer app's, or put in by hand).
         let b = try #require(SettingsBackup.read(#"{"format":"bitspring-settings","version":1,"files":{"network.json":{"smb":[]},"eq.json":{"presets":[]}}}"#))
         #expect(Set(b.files.keys) == ["eq.json"])
@@ -217,6 +222,34 @@ private func mac() -> URL {
         #expect(try restoredLists(android, into: d, .mac) == nil)
         // The settings come all the same.
         #expect(text(d, "ui-settings.json") == #"{"language":"de"}"#)
+    }
+
+    @Test func anotherSystemsFoldersLeaveTheListsAsTheyAre() throws {
+        // Windows names its folders by drive: not one of them is a Mac's or an iPhone's.
+        let windows = #"{"format":"bitspring-settings","version":1,"app":"0.30.2","files":{},"library":{"folders":["D:\\Music"],"skipped":["D:\\Music\\Podcasts"]}}"#
+        let backup = try #require(SettingsBackup.read(windows))
+        #expect(backup.folders == [] && backup.named == 1)
+        #expect(try restoredLists(windows, into: folder(), .mac, here: ["/Users/me/Music"]) == nil)
+        #expect(try restoredLists(windows, into: folder(), .any) == nil)
+        #expect(try restoredLists(windows, into: folder(), .phone) == nil)
+        // Android's storages: folders as a Mac names them, but none here.
+        let android = #"{"format":"bitspring-settings","version":1,"app":"0.30.2","files":{},"library":{"folders":["/storage/emulated/0/Music"],"skipped":[]}}"#
+        #expect(try restoredLists(android, into: folder(), .mac) == nil)
+        // A library that was empty empties this one's.
+        let empty = #"{"format":"bitspring-settings","version":1,"app":"0.30.2","files":{},"library":{"folders":[],"skipped":[]}}"#
+        #expect(try restoredLists(empty, into: folder(), .mac) == ["folders": [], "skipped": []])
+        #expect(try restoredLists(empty, into: folder(), .phone) == ["folders": [], "skipped": []])
+    }
+
+    @Test func settingsTheBackupHadNoneOfAreEmptiedNotRemoved() throws {
+        // With no ui-settings.json the next start would take itself for a first one, and take
+        // the web UI's old settings over.
+        let d = mac()
+        let backup = #"{"format":"bitspring-settings","version":1,"app":"0.30.2","files":{"ui-settings.json":null,"eq.json":null}}"#
+        try SettingsBackup.stage(dataDir: d, text: backup)
+        #expect(try SettingsBackup.applyStaged(dataDir: d, folders: .any))
+        #expect(text(d, "ui-settings.json") == "{}")
+        #expect(!exists(d, "eq.json"))
     }
 
     @Test func theSandboxedMacTakesOnlyFoldersItHasOpened() throws {

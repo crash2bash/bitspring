@@ -46,10 +46,12 @@ private func macStore(_ scene: DemoScene = .bitPerfect, settings: UiSettings = U
     }
 
     @Test func anIPhonesUsbDacCanHaveItItsSpeakerCant() {
-        // iOS names a USB DAC's port after its jack: USB, the headphones, a line out.
+        // iOS names a USB DAC's port after its jack: USB, the headphones.
         #expect(bitPerfectOffer(device("Usb", "FiiO Q7"), platform: .iPhone) == .phone)
         #expect(bitPerfectOffer(device("BuiltIn", "FiiO Q7"), platform: .iPhone) == .phone)
-        #expect(bitPerfectOffer(device("Other(0)", "USB-C to 3.5mm"), platform: .iPhone) == .phone)
+        // Every port the engine doesn't know, CarPlay as well as a line out: nothing promised.
+        #expect(bitPerfectOffer(device("Other(0)", "CarPlay"), platform: .iPhone) == .none)
+        #expect(bitPerfectOffer(device("Other(0)", "Line Out"), platform: .iPhone) == .none)
         // The engine names the speaker "Speaker" (ios_out.rs current_route).
         #expect(bitPerfectOffer(device("BuiltIn", "Speaker", capable: false), platform: .iPhone) == .phoneSpeaker)
         #expect(bitPerfectOffer(device("BuiltIn", " Speaker "), platform: .iPhone) == .phoneSpeaker)

@@ -61,6 +61,18 @@ public enum SettingsBackup {
         public let files: [String: String?]
         public let folders: [String]?
         public let skipped: [String]
+        /// How many folders the backup's list named, those of another system (`D:\Music`, a
+        /// relative path) counted: a list that named some, none of them usable here, leaves this
+        /// device's lists as they are; only a list that was empty empties them.
+        public let named: Int
+
+        public init(app: String, files: [String: String?], folders: [String]?, skipped: [String], named: Int? = nil) {
+            self.app = app
+            self.files = files
+            self.folders = folders
+            self.skipped = skipped
+            self.named = named ?? folders?.count ?? 0
+        }
 
         /// Nothing in it (a file of this format with no settings).
         public var isEmpty: Bool { files.values.allSatisfy { $0 == nil } && folders == nil }
@@ -110,6 +122,9 @@ public enum SettingsBackup {
     /// part of it not what it should be: nothing of such a file is put in place).
     public static func read(_ text: String) -> Backup? {
         let data = Data(text.utf8)
+        // The whole of it JSON first: the member scanner below keeps the members' own bytes, but
+        // doesn't check what it passes over (a wrong closing bracket, something after the end).
+        guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { return nil }
         guard let top = try? JSONMembers.read(["format", "version", "app", "files", "library"], from: data) else { return nil }
         guard case .string(let f)? = value(top["format"]), f == format else { return nil }
         guard case .number(let v)? = value(top["version"]), v == v.rounded(), v <= Double(Self.version) else { return nil }
@@ -129,12 +144,14 @@ public enum SettingsBackup {
             }
         }
         var folders: [String]?
+        var named = 0
         var skipped: [String] = []
         if let raw = top["library"] {
             guard case .object(let lib)? = value(raw), let all = strings(lib["folders"]) else { return nil }
             // (Only folders as a computer or a phone names them: a hand-edited "/" or "Music"
             // would be walked at every start, or mean nothing.)
             folders = all.filter(isFolder)
+            named = all.count
             if let s = lib["skipped"] {
                 guard let list = strings(s) else { return nil }
                 skipped = list
@@ -142,7 +159,7 @@ public enum SettingsBackup {
         }
         var app = ""
         if case .string(let a)? = value(top["app"]) { app = a }
-        return Backup(app: app, files: files, folders: folders, skipped: skipped)
+        return Backup(app: app, files: files, folders: folders, skipped: skipped, named: named)
     }
 
     /// The text of the backup file at `url`, refused when it is bigger than a backup is let be
@@ -215,7 +232,11 @@ public enum SettingsBackup {
         // Each file's place and what goes there (nil: it goes).
         var writes: [(file: URL, text: String?)] = []
         for name in fileNames {
-            if let text = backup.files[name] { writes.append((dataDir.appending(path: name), text)) }
+            guard let text = backup.files[name] else { continue }
+            // The app's own settings are never taken away, only emptied: with no file, the next
+            // start would take itself for a first one and take the web UI's old settings over
+            // (AppStart.importWebSettings).
+            writes.append((dataDir.appending(path: name), name == uiSettings ? text ?? "{}" : text))
         }
         if let lists = lists(backup, rule: rule, dataDir: dataDir, exists: exists) {
             writes.append((dataDir.appending(path: libraryRestore), "{\"folders\":\(quoted(lists.folders)),\"skipped\":\(quoted(lists.skipped))}"))
@@ -257,13 +278,17 @@ public enum SettingsBackup {
     /// The folder lists this device takes from `backup` (see ``FolderRule``); nil: its own stay.
     static func lists(_ backup: Backup, rule: FolderRule, dataDir: URL, exists: (String) -> Bool) -> (folders: [String], skipped: [String])? {
         guard let folders = backup.folders else { return nil }
+        // Folders named, none of them as this system names one (a Windows backup's `D:\Music`):
+        // not an empty library, so the lists stay.
+        if backup.named > 0 && folders.isEmpty { return nil }
         let kept: [String]
         switch rule {
         case .any:
             return (folders, backup.skipped)
         case .phone:
-            // (The core puts the app's own folder in their place.)
-            guard folders.contains(where: isPhoneFolder) else { return nil }
+            // (The core puts the app's own folder in their place. An empty list empties the
+            // skipped ones too.)
+            guard folders.isEmpty || folders.contains(where: isPhoneFolder) else { return nil }
             return ([], backup.skipped.filter(isPhoneFolder))
         case .mac:
             kept = folders.filter { exists($0) || $0.hasPrefix("/Volumes/") }
