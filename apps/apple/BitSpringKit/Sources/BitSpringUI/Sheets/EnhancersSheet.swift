@@ -36,6 +36,12 @@ struct EnhancersSheet: View {
                     .padding(.horizontal, 4)
                     .accessibilityElement(children: .combine)
                 }
+                // Bit-perfect mode passes all of it by: only that, what is kept for when it is
+                // off, and the way out. Nothing here can be changed until then.
+                if model.store.bitPerfectMode {
+                    WhoseCard(settings: settings)
+                    BitPerfectCard()
+                } else {
                 CardColumns(columns: wide ? 2 : 1, split: 4) {
                     WhoseCard(settings: settings)
                     UpsamplingCard(settings: settings, set: set).id("upsampling")
@@ -66,6 +72,7 @@ struct EnhancersSheet: View {
                         .id("abx")
                     }
                     Footer(settings: settings)
+                }
                 }
                 }
                 .padding(16)
@@ -107,6 +114,22 @@ struct EnhancersSheet: View {
     }
 }
 
+/// What the sheet says while Bit-perfect mode is on for its output (Android's BitPerfectBanner):
+/// all of it passed by, what is kept for when it is off, the way out.
+private struct BitPerfectCard: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let store = model.store
+        let kept = activeProcessing(store.dsp, eqName: store.eqName)
+        SettingsCard(title: s.t("bp.bypassed")) {
+            HelpText(kept.isEmpty ? s.t("bp.bypassedNothing") : s.t("bp.bypassedKept", ["what": s.enhancerList(kept)]))
+            CardButton(s.t("bp.turnOff")) { store.setBitPerfectMode(false) }
+        }
+    }
+}
+
 /// Whose settings these are, and the other outputs' to copy.
 private struct WhoseCard: View {
     let settings: DspSettings
@@ -135,9 +158,10 @@ private struct WhoseCard: View {
         }
     }
 
-    /// The other outputs with settings of their own: an action, not a setting.
+    /// The other outputs with settings of their own: an action, not a setting. (Not while
+    /// Bit-perfect mode passes them by: nothing here changes until it is off.)
     @ViewBuilder private func copy(_ others: [DspSource], _ earlier: String) -> some View {
-        if !others.isEmpty {
+        if !others.isEmpty && !model.store.bitPerfectMode {
             Menu {
                 ForEach(others) { o in
                     Button(s.deviceLabel(o.name ?? earlier)) { model.store.copyDsp(from: o.key) }

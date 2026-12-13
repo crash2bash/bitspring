@@ -15,7 +15,7 @@ struct EditorHead: View {
         let eq = model.eq
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Toggle(isOn: Binding(get: { eq.heard }, set: { _ in eq.toggleOn() })) {
+                Toggle(isOn: Binding(get: { eq.bound }, set: { _ in eq.toggleOn() })) {
                     Text(s.t("eq.switch"))
                 }
                 .labelsHidden()

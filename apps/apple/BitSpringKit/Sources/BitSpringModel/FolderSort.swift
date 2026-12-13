@@ -5,16 +5,18 @@ import Foundation
 
 /// The orders of a folder's tracks. ``name`` is the folder's own order: the files by name in the
 /// Folders section, the server's order on a media server (which may be "recently added", or an
-/// album's track order), the files by name on a share. The others are the track list's, the same
-/// way up as its column headers start (``nextTrackSort(_:ascending:picked:)``): text and numbers
-/// from the first, length and format from the largest.
+/// album's track order), the files by name on a share. ``added``: the newest files first, by the
+/// time the file last changed (as the albums' "recently added"); not on the network, whose tracks
+/// carry none. The others are the track list's, the same way up as its column headers start
+/// (``nextTrackSort(_:ascending:picked:)``): text and numbers from the first, length and format
+/// from the largest.
 public enum FolderSort: String, CaseIterable, Sendable {
-    case name, number, title, artist, album, year, duration, format
+    case name, number, title, artist, album, year, duration, format, added
 
-    /// The track list's order it sorts by; nil for the folder's own.
+    /// The track list's order it sorts by; nil for the folder's own and for ``added``.
     public var track: TrackSort? {
         switch self {
-        case .name: nil
+        case .name, .added: nil
         case .number: .number
         case .title: .title
         case .artist: .artist
@@ -30,13 +32,19 @@ public enum FolderSort: String, CaseIterable, Sendable {
         id.flatMap(FolderSort.init(rawValue:)) ?? .name
     }
 
-    /// A media server's tracks carry no bits or rate (only "FLAC", "MP3"): no format order there.
-    public static let network: [FolderSort] = allCases.filter { $0 != .format }
+    /// A media server's tracks carry no bits or rate (only "FLAC", "MP3") and no file time: no
+    /// format or added order there.
+    public static let network: [FolderSort] = allCases.filter { $0 != .format && $0 != .added }
 
     /// Its name in the menu (`lib.trackSort.*`); `ownOrder` names ``name`` there: "by file name"
-    /// (`lib.trackSort.name`), "as on the server" (`lib.trackSort.server`).
+    /// (`lib.trackSort.name`), "as on the server" (`lib.trackSort.server`). ``added`` is "recently
+    /// added", as the albums' order says it (`lib.sort.added`).
     public func labelKey(ownOrder: String) -> String {
-        self == .name ? ownOrder : "lib.trackSort.\(rawValue)"
+        switch self {
+        case .name: ownOrder
+        case .added: "lib.sort.added"
+        default: "lib.trackSort.\(rawValue)"
+        }
     }
 }
 
@@ -51,13 +59,21 @@ public func sortFolderTracks(_ tracks: [LibTrack], _ sort: FolderSort, order: Te
 /// tags the server sent. The entries themselves come back (what Play and the queue take), each
 /// by its place: two with the same tags (or the same address) stay apart.
 public func sortNetTracks(_ entries: [NetEntry], _ sort: FolderSort, order: TextOrder) -> [NetEntry] {
-    guard sort.track != nil, entries.count > 1, let places = folderOrder(entries.map(\.asLibTrack), sort, order) else { return entries }
+    guard sort.track != nil, sort != .added, entries.count > 1, let places = folderOrder(entries.map(\.asLibTrack), sort, order) else { return entries }
     return places.map { entries[$0] }
 }
 
 /// The places of `tracks` in `sort`'s order; nil: as they are.
 private func folderOrder(_ tracks: [LibTrack], _ sort: FolderSort, _ order: TextOrder) -> [Int]? {
-    guard let by = sort.track, tracks.count > 1 else { return nil }
+    guard tracks.count > 1 else { return nil }
+    // The newest first; files of the same time keep the folder's own order (the place breaks
+    // the tie: Swift's sort isn't stable by itself).
+    if sort == .added {
+        return tracks.indices.sorted { i, j in
+            tracks[i].mtime != tracks[j].mtime ? tracks[i].mtime > tracks[j].mtime : i < j
+        }
+    }
+    guard let by = sort.track else { return nil }
     // A folder is mostly one album, maybe of several discs: its numbers go disc by disc (the
     // track list's number column doesn't: there it is the number alone). Untagged ones keep
     // their place, last.

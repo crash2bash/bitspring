@@ -10,6 +10,7 @@ import Foundation
 import Testing
 
 @testable import BitSpringCore
+import BitSpringModel
 
 @MainActor
 enum Core {
@@ -129,6 +130,25 @@ func firstEvent(named name: String, in stream: AsyncStream<CoreEvent>, within se
         #expect(hint != nil)
         let none: String? = try await core.call("eq_suggest", ["name": "FiiO Q7", "transport": "Usb"])
         #expect(none == nil)
+    }
+
+    /// Bit-perfect mode and a settings backup's check, as the Apple apps send them. (With
+    /// nothing playing, nothing restarts.)
+    @Test func bitPerfectModeAndTheBackupsCheck() async throws {
+        let api = PlayerApi(backend: await Core.backend)
+        #expect(try await api.setBitPerfectOutputs(["coreaudio:Some DAC"]) == nil)
+        #expect(try await api.setBitPerfectOutputs([], restart: false) == nil)
+        #expect(try await api.storeReads("playlists.json", "[]"))
+        #expect(try await !api.storeReads("playlists.json", "{}"))
+        #expect(try await api.storeReads("eq.json", #"{"presets":[{"id":"x","name":"Flat","bands":[]}]}"#))
+        #expect(try await !api.storeReads("eq.json", #"{"presets":[{"name":"No id"}]}"#))
+        // A backup of the core's own folder, whatever it holds by now, reads back by its readers.
+        let packed = try SettingsBackup.pack(dataDir: await Core.folders.data, version: "9.8.7")
+        let backup = try #require(SettingsBackup.read(packed))
+        for (name, text) in backup.files {
+            guard let text, SettingsBackup.coreStores.contains(name) else { continue }
+            #expect(try await api.storeReads(name, text), "\(name)")
+        }
     }
 
     struct CoverPath: Encodable {

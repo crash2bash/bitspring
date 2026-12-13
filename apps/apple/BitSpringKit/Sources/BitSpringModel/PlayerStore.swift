@@ -103,6 +103,10 @@ public final class PlayerStore {
     public private(set) var exclusive: Bool
     /// The settings keys of the outputs DoP is switched on for: DSD goes to them as DoP, not PCM.
     public private(set) var dopDevices: [String]
+    /// The outputs (settings keys) in Bit-perfect mode, saved as `bitPerfectOutputs` (Android's
+    /// key): the core passes their processing, EQ, crossfade and fades by while they are in it,
+    /// and keeps those as they are for when the mode is off again (see ``bitPerfectOffer``).
+    public private(set) var bitPerfectOutputs: [String]
 
     /// The settings key of output `uid` (see `Device.key`): the list's, else the uid itself.
     public func key(of uid: String) -> String { devices.first { $0.uid == uid }?.key ?? uid }
@@ -257,6 +261,12 @@ public final class PlayerStore {
         selected = device
         self.exclusive = exclusive
         self.dopDevices = dopDevices
+        // (On the Mac a local output's mode is exclusive access: one saved without it, the app
+        // stopped between the two, is off, and stays off when exclusive access comes back.)
+        let saved = settings.stringList("bitPerfectOutputs")
+        let kept = platform == .mac && !exclusive ? saved.filter(Self.isNetworkUid) : saved
+        if kept != saved { settings.put("bitPerfectOutputs", kept) }
+        bitPerfectOutputs = kept
         lastOutput = "\(device)|\(exclusive)"
         lastSelected = device
         lastDop = dopDevices.contains(device)
@@ -342,6 +352,11 @@ public final class PlayerStore {
     /// and the processing is sent: from then on a track can be played.
     @discardableResult
     public func load() -> Task<Void, Never> {
+        // First, before anything can start a track: the outputs in Bit-perfect mode, so that
+        // none starts with their processing. A track waits for it (``playIndexNow``); a
+        // failure leaves the core with none in the mode.
+        let keys = bitPerfectOutputs
+        bitPerfectSends = Task { [api] in _ = try? await api.setBitPerfectOutputs(keys) }
         if !settings.bool("fades", false) { quietly { try await $0.setFades(false) } }
         let crossfade = settings.double("crossfade", 0)
         if crossfade > 0 { quietly { try await $0.setCrossfade(crossfade) } }
@@ -856,6 +871,8 @@ public final class PlayerStore {
     // MARK: Playing
 
     private func playIndexNow(_ i: Int, startAt: Double = 0, paused: Bool = false) async {
+        // (Not before the core has the outputs in Bit-perfect mode as they were chosen.)
+        await bitPerfectSends?.value
         guard q.paths.indices.contains(i), !selected.isEmpty else { return }
         let path = q.paths[i]
         let from = q.index
@@ -1242,6 +1259,15 @@ public final class PlayerStore {
     public func pickExclusive(_ on: Bool) {
         guard on != exclusive else { return }
         exclusive = on
+        // Bit-perfect mode on a Mac's own output is exclusive access: without it, the mode is
+        // off there too. (Sent before the switch below restarts what plays, which waits for it.)
+        if !on && platform == .mac {
+            let next = bitPerfectOutputs.filter(Self.isNetworkUid)
+            if next != bitPerfectOutputs {
+                keepBitPerfect(next)
+                sendBitPerfect(next, restart: !canRestart)
+            }
+        }
         outputChanged()
     }
 
@@ -1310,7 +1336,7 @@ public final class PlayerStore {
             guard mine == switches else { return }
         }
         // Same position, same pause state: switching outputs while paused stays paused.
-        guard mine == switches, status.hasLiveSignal, q.index >= 0 else { return }
+        guard mine == switches, canRestart else { return }
         await playIndexNow(q.index, startAt: position(), paused: status.paused)
     }
 
@@ -1330,6 +1356,95 @@ public final class PlayerStore {
             let (i, at, paused) = (q.index, position(), status.paused)
             Task { await playIndexNow(i, startAt: at, paused: paused) }
         }
+    }
+
+    /// A track is loaded and in the queue: a change of output or mode starts it again in place.
+    private var canRestart: Bool { status.hasLiveSignal && q.index >= 0 }
+
+    // MARK: Bit-perfect mode, per output
+
+    /// The output picked, while it is listed: a network player not found yet has none.
+    /// Bit-perfect mode goes by it, as the output sheet's switch does, not by ``device`` (which
+    /// falls back to the system's default meanwhile: a switch shown there would act on another
+    /// output).
+    public var picked: Device? { devices.first { $0.uid == selected } }
+
+    /// The picked output is in Bit-perfect mode.
+    public var bitPerfectMode: Bool { picked.map { bitPerfectOutputs.contains($0.key) } == true }
+
+    /// Bit-perfect mode on or off for the picked output, where it can be had
+    /// (``bitPerfectOffer(_:platform:)``). On a Mac's own output it turns exclusive access on as
+    /// well (off leaves it be). What plays there goes on in place without its processing, or
+    /// with it again. The task ends when the core has it.
+    @discardableResult
+    public func setBitPerfectMode(_ on: Bool) -> Task<Void, Never> {
+        guard let d = picked else { return Task {} }
+        let offer = bitPerfectOffer(d, platform: platform)
+        if on && !offer.possible { return Task {} }
+        let rest = bitPerfectOutputs.filter { $0 != d.key }
+        let next = on ? rest + [d.key] : rest
+        guard next != bitPerfectOutputs else { return Task {} }
+        keepBitPerfect(next)
+        let takes = on && offer == .exclusive && !exclusive
+        // What plays restarts once, in exclusive access, not shared first: the switch to it
+        // restarts it, so the core's own restart is left out where that one will happen. (Not
+        // if the mode left the output meanwhile: exclusive access turned off again took it out.)
+        return sendBitPerfect(next, restart: !(takes && canRestart)) { [weak self] in
+            guard let self, takes, bitPerfectOutputs.contains(d.key) else { return }
+            pickExclusive(true)
+        }
+    }
+
+    private func keepBitPerfect(_ next: [String]) {
+        bitPerfectOutputs = next
+        settings.put("bitPerfectOutputs", next)
+    }
+
+    /// The outputs in Bit-perfect mode to the core, one send at a time in the order made (the
+    /// last is the core's). What plays restarts there if its output came in or left; a restart
+    /// that failed says why, as a processing change does. `then` runs after, on success or not;
+    /// `restart` false leaves the restart to it.
+    @discardableResult
+    private func sendBitPerfect(_ next: [String], restart: Bool = true, then: (@MainActor () -> Void)? = nil) -> Task<Void, Never> {
+        let before = bitPerfectSends
+        let sent = Task { [api] in
+            await before?.value
+            do {
+                let restarted = try await api.setBitPerfectOutputs(next, restart: restart) != nil
+                if next == bitPerfectOutputs {
+                    // The signal as the core has it after the restart, for the track shown if
+                    // that is the one it restarted (one that began meanwhile has its own rev:
+                    // the next poll brings it, with this signal).
+                    if restarted, let fresh = (try? await api.nowPlaying()) ?? nil, var n = now, fresh.rev == n.rev, !testing {
+                        signalSeq += 1
+                        n.signal = fresh.signal
+                        now = n
+                    }
+                    if error?.key == "err.dsp" { error = nil }
+                }
+                if restarted { pollNow() }
+            } catch {
+                self.error = UiError(key: "err.dsp", cause: engineError(error))
+            }
+            then?()
+        }
+        bitPerfectSends = sent
+        return sent
+    }
+
+    /// The latest send of the outputs in Bit-perfect mode: the next one, and a track to start,
+    /// wait for it.
+    @ObservationIgnored private var bitPerfectSends: Task<Void, Never>?
+
+    /// Every core store of `backup` reads as the core reads its own (``SettingsBackup/read(_:)``
+    /// checks their shape only): one that wouldn't is set aside at the next start, its settings
+    /// gone. The UI's own settings are no store of the core's.
+    public func backupReads(_ backup: SettingsBackup.Backup) async -> Bool {
+        for (name, text) in backup.files {
+            guard let text, SettingsBackup.coreStores.contains(name) else { continue }
+            guard (try? await api.storeReads(name, text)) == true else { return false }
+        }
+        return true
     }
 
     // MARK: Processing

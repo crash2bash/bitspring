@@ -177,7 +177,7 @@ private struct EqHead: View {
         let layout = twoLines ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 36))
         layout {
             HStack(spacing: 14) {
-                WebSwitch(label: s.t("eq.switch"), isOn: eq.heard, enabled: !eq.device.isEmpty) { _ in eq.toggleOn() }
+                WebSwitch(label: s.t("eq.switch"), isOn: eq.bound, enabled: !eq.device.isEmpty) { _ in eq.toggleOn() }
                     .help(s.t("eq.switch"))
                     .accessibilityHint(eq.deviceName.map { s.t("enh.forDevice", ["device": s.deviceLabel($0)]) } ?? "")
                 MacPresetName()

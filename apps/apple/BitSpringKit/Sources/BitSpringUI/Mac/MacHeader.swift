@@ -95,7 +95,7 @@ private struct EnhancersKey: View {
 
     var body: some View {
         let store = model.store
-        let state = s.enhancerList(triggerStateKeys(store.dsp, eqName: store.eqName))
+        let state = s.enhancerList(store.enhancerStateKeys)
         Button { popovers?.open = popovers?.open == .enhancers ? nil : .enhancers } label: {
             Hovering { over in
                 HStack(alignment: .firstTextBaseline, spacing: 9) {

@@ -110,6 +110,32 @@ public struct PlayerApi: Sendable {
         try await backend.call("set_dsp", SetDsp(deviceUid: deviceUid, settings: settings, dop: dop))
     }
 
+    private struct BitPerfectOutputs: Encodable {
+        let keys: [String]
+        let restart: Bool
+    }
+
+    /// The outputs (settings keys) in Bit-perfect mode, all of them: no processing, no EQ, no
+    /// crossfade and no fades there, whatever is kept for them (kept as it is, for when the mode
+    /// is off). What plays restarts in place if its output came in or left: its new signal path,
+    /// else nil. `restart` false: what plays isn't restarted for it (the caller is about to
+    /// restart it).
+    @discardableResult
+    public func setBitPerfectOutputs(_ keys: [String], restart: Bool = true) async throws -> Signal? {
+        try await backend.call("set_bit_perfect_outputs", BitPerfectOutputs(keys: keys, restart: restart))
+    }
+
+    private struct StoreReads: Encodable {
+        let name: String
+        let text: String
+    }
+
+    /// `text` reads as the core's store `name` ("eq.json", "playlists.json") does at a start, by
+    /// that store's own reader (a settings backup's file, before it replaces a working one).
+    public func storeReads(_ name: String, _ text: String) async throws -> Bool {
+        try await backend.call("store_reads", StoreReads(name: name, text: text))
+    }
+
     /// A network player's own volume (0...100), or nil.
     public func outputVolume(_ uid: String) async throws -> OutputVolume? {
         try await backend.call("output_volume", ["uid": uid])

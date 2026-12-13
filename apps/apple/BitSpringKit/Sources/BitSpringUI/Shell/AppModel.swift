@@ -112,6 +112,11 @@ public final class AppModel {
     /// (the Mac, the stand-in).
     public var irFolder: URL?
 
+    /// The core's data folder (``CoreFolders/data``), where the settings a backup holds are kept
+    /// (Settings › Backup, ``SettingsBackup``). Nil: no backup to make (the stand-in, which keeps
+    /// its settings in memory).
+    public var dataFolder: URL?
+
     /// The headphones the hint was taken up for ("Choose"): the Equalizer tab opens the
     /// headphone picker with them typed in, and lets go of this.
     var eqPick: String?

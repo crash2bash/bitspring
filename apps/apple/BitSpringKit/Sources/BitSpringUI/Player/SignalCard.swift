@@ -49,6 +49,8 @@ struct SignalCard: View {
     /// Changes with each new track or signal: the chain's lines light up again.
     var sweep = 0
     var metrics = CardMetrics.phone
+    /// Under the verdict, with it: the way to Bit-perfect mode (``BitPerfectModeLink``).
+    var hint: AnyView?
 
     static let allParts = 3
 
@@ -70,6 +72,9 @@ struct SignalCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentTransition(.opacity)
                     .padding(.top, 11)
+                if let hint {
+                    hint.padding(.top, 12)
+                }
             }
         }
         .padding(metrics.padding)
@@ -355,5 +360,31 @@ struct SignalDot: View {
             } animation: { pulse in
                 pulse ? Motion.control : Motion.signal
             }
+    }
+}
+
+/// Under the Signal face's verdict, where the signal isn't bit-perfect and the output can have
+/// Bit-perfect mode (Android's BitPerfectModeLink): the way to it, in the output's sheet or
+/// popover, where the mode is turned on.
+struct BitPerfectModeLink: View {
+    let open: () -> Void
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(s.t("bp.signalHint"))
+                .font(Look.font(.regular, 13, .footnote))
+                .foregroundStyle(Palette.mist)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: open) {
+                Text(s.t("bp.title"))
+                    .font(BrandType.labelLarge)
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: 32)
+            }
+            .glassButton()
+            .tint(Palette.porcelain)
+        }
     }
 }
