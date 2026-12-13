@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Ersätta nuvarande inställningar med de som sparades av BitSpring {version}? Appen startar om.",
   "settings.backupRestoreNow": "Återställ",
   "settings.backupFailed": "Det gick inte: {detail}",
-  "lib.wholeStorage": "Alla mappar"
+  "lib.wholeStorage": "Alla mappar",
+  "settings.libTabs": "Biblioteksflikar",
+  "settings.libTabsHelp": "Dölj flikar du inte använder och ordna resten som du vill. En dold del öppnas ändå från ett album eller spelaren, och dess flik syns medan den är öppen.",
+  "settings.libTabUp": "Flytta upp {name}",
+  "settings.libTabDown": "Flytta ner {name}",
+  "settings.libTabsReset": "Återställ standard"
 }

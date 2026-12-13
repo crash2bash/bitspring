@@ -42,5 +42,10 @@
   "settings.backupConfirm": "用 BitSpring {version} 保存的设置替换当前设置？应用将重新启动。",
   "settings.backupRestoreNow": "恢复",
   "settings.backupFailed": "未能完成：{detail}",
-  "lib.wholeStorage": "所有文件夹"
+  "lib.wholeStorage": "所有文件夹",
+  "settings.libTabs": "资料库标签页",
+  "settings.libTabsHelp": "隐藏不用的标签页，其余按你的顺序排列。隐藏的部分仍可从专辑或播放器打开，打开时会显示它的标签页。",
+  "settings.libTabUp": "上移{name}",
+  "settings.libTabDown": "下移{name}",
+  "settings.libTabsReset": "恢复默认"
 }

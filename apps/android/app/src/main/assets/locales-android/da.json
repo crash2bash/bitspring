@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Erstat de nuværende indstillinger med dem, BitSpring {version} gemte? Appen starter igen.",
   "settings.backupRestoreNow": "Gendan",
   "settings.backupFailed": "Det lykkedes ikke: {detail}",
-  "lib.wholeStorage": "Alle mapper"
+  "lib.wholeStorage": "Alle mapper",
+  "settings.libTabs": "Biblioteksfaner",
+  "settings.libTabsHelp": "Skjul de faner, du ikke bruger, og sæt resten i din egen rækkefølge. En skjult sektion åbner stadig fra et album eller afspilleren, og dens fane vises, mens den er åben.",
+  "settings.libTabUp": "Flyt {name} op",
+  "settings.libTabDown": "Flyt {name} ned",
+  "settings.libTabsReset": "Gendan standard"
 }

@@ -42,5 +42,10 @@
   "settings.backupConfirm": "¿Sustituir los ajustes actuales por los guardados con BitSpring {version}? La app se reinicia.",
   "settings.backupRestoreNow": "Restaurar",
   "settings.backupFailed": "No se pudo: {detail}",
-  "lib.wholeStorage": "Todas las carpetas"
+  "lib.wholeStorage": "Todas las carpetas",
+  "settings.libTabs": "Pestañas de la biblioteca",
+  "settings.libTabsHelp": "Oculta las pestañas que no usas y ordena las demás a tu gusto. Una sección oculta se sigue abriendo desde un álbum o el reproductor, y su pestaña se ve mientras está abierta.",
+  "settings.libTabUp": "Subir {name}",
+  "settings.libTabDown": "Bajar {name}",
+  "settings.libTabsReset": "Restablecer"
 }

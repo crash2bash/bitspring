@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Αντικατάσταση των τωρινών ρυθμίσεων με αυτές που αποθήκευσε το BitSpring {version}; Η εφαρμογή ξεκινά ξανά.",
   "settings.backupRestoreNow": "Επαναφορά",
   "settings.backupFailed": "Δεν έγινε: {detail}",
-  "lib.wholeStorage": "Όλοι οι φάκελοι"
+  "lib.wholeStorage": "Όλοι οι φάκελοι",
+  "settings.libTabs": "Καρτέλες βιβλιοθήκης",
+  "settings.libTabsHelp": "Κρύψτε τις καρτέλες που δεν χρησιμοποιείτε και βάλτε τις υπόλοιπες στη σειρά που θέλετε. Μια κρυφή ενότητα ανοίγει ακόμη από ένα άλμπουμ ή το πρόγραμμα αναπαραγωγής, και η καρτέλα της φαίνεται όσο είναι ανοιχτή.",
+  "settings.libTabUp": "{name} πάνω",
+  "settings.libTabDown": "{name} κάτω",
+  "settings.libTabsReset": "Επαναφορά προεπιλογής"
 }

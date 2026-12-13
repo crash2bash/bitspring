@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Mevcut ayarlar BitSpring {version} ile kaydedilenlerle değiştirilsin mi? Uygulama yeniden başlar.",
   "settings.backupRestoreNow": "Geri yükle",
   "settings.backupFailed": "Olmadı: {detail}",
-  "lib.wholeStorage": "Tüm klasörler"
+  "lib.wholeStorage": "Tüm klasörler",
+  "settings.libTabs": "Kitaplık sekmeleri",
+  "settings.libTabsHelp": "Kullanmadığınız sekmeleri gizleyin, kalanları istediğiniz sıraya koyun. Gizli bir bölüm yine bir albümden veya oynatıcıdan açılır; açık kaldığı sürece sekmesi görünür.",
+  "settings.libTabUp": "{name} yukarı",
+  "settings.libTabDown": "{name} aşağı",
+  "settings.libTabsReset": "Varsayılana dön"
 }

@@ -37,6 +37,7 @@ import dev.local.hifi.core.PlayedFrom
 import dev.local.hifi.core.AlbumSort
 import dev.local.hifi.core.FolderSort
 import dev.local.hifi.core.LibView
+import dev.local.hifi.core.rowTabs
 import dev.local.hifi.core.LibraryState
 import dev.local.hifi.core.PlayerState
 import dev.local.hifi.i18n.LocalStrings
@@ -65,7 +66,7 @@ fun LibraryToolbar(nav: LibraryNav, library: LibraryState, player: PlayerState, 
     val focus = LocalFocusManager.current
     Column(modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ScrollTabs(
-            LibView.entries.map { Segment(it, s.t("lib.${it.id}")) },
+            rowTabs(nav.tabs, view).map { Segment(it, s.t("lib.${it.id}")) },
             selected = view,
             onSelect = {
                 nav.view = it

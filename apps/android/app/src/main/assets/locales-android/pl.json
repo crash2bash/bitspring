@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Zastąpić obecne ustawienia zapisanymi w BitSpring {version}? Aplikacja uruchomi się ponownie.",
   "settings.backupRestoreNow": "Przywróć",
   "settings.backupFailed": "Nie udało się: {detail}",
-  "lib.wholeStorage": "Wszystkie foldery"
+  "lib.wholeStorage": "Wszystkie foldery",
+  "settings.libTabs": "Karty biblioteki",
+  "settings.libTabsHelp": "Ukryj nieużywane karty, a pozostałe ułóż we własnej kolejności. Ukryta sekcja nadal otwiera się z albumu lub odtwarzacza, a jej karta jest widoczna, dopóki jest otwarta.",
+  "settings.libTabUp": "{name} wyżej",
+  "settings.libTabDown": "{name} niżej",
+  "settings.libTabsReset": "Przywróć domyślne"
 }

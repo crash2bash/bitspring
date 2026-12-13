@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Replace the current settings with the ones saved by BitSpring {version}? The app starts again.",
   "settings.backupRestoreNow": "Restore",
   "settings.backupFailed": "Couldn't do it: {detail}",
-  "lib.wholeStorage": "All folders"
+  "lib.wholeStorage": "All folders",
+  "settings.libTabs": "Library tabs",
+  "settings.libTabsHelp": "Hide the tabs you don't use and put the rest in your order. A hidden section still opens from an album or the player, with its tab shown while it is open.",
+  "settings.libTabUp": "Move {name} up",
+  "settings.libTabDown": "Move {name} down",
+  "settings.libTabsReset": "Restore the default"
 }

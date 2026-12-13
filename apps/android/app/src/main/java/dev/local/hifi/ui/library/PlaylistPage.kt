@@ -368,7 +368,7 @@ private fun EntryArt(cover: String?, current: Boolean, playing: Boolean, modifie
 }
 
 @Composable
-private fun MoveKey(icon: Int, label: String, enabled: Boolean, onClick: () -> Unit) {
+internal fun MoveKey(icon: Int, label: String, enabled: Boolean, onClick: () -> Unit) {
     val c = LocalTokens.current.colors
     Box(
         Modifier.size(width = 40.dp, height = 44.dp).clip(RoundedCornerShape(12.dp))
