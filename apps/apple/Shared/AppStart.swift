@@ -153,6 +153,11 @@ enum AppStart {
     /// writes (the settings, the place in the queue) land first, and the restore after them, not
     /// under them. It is waited for by its pid (`-restoreAfter <pid>`, which it passes), and by
     /// any other copy of this app still running, in case the argument didn't come through.
+    ///
+    /// Still running after 20 s (a slow quit, or another copy the user has open): this start
+    /// ends here, the backup left staged and the other copy brought forward. It would write its
+    /// own settings and library over the restored ones, and two cores must not share one data
+    /// folder; the next start, once the other copy has quit, puts the backup in place.
     static func restoreBackup(into data: URL) {
         guard FileManager.default.fileExists(atPath: data.appending(path: SettingsBackup.staged).path) else { return }
         #if os(macOS)
@@ -167,6 +172,13 @@ enum AppStart {
         }
         while running(), Date().timeIntervalSince(start) < 20 {
             usleep(100_000)
+        }
+        if running() {
+            NSLog("BitSpring: another copy is still running: the settings backup waits for the next start")
+            if let id = Bundle.main.bundleIdentifier {
+                NSRunningApplication.runningApplications(withBundleIdentifier: id).first { $0.processIdentifier != me }?.activate()
+            }
+            exit(0)
         }
         #endif
         do {

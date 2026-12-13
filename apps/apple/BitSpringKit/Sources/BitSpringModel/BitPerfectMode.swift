@@ -67,8 +67,9 @@ extension PlayerStore {
     }
 
     /// The way to Bit-perfect mode under the signal's verdict: something plays that isn't
-    /// bit-perfect, on an output that can have the mode and isn't in it.
+    /// bit-perfect, on an output that can have the mode and isn't in it. (Something playing: the
+    /// track shown at the start, before the core has opened it, has no signal yet.)
     public var offersBitPerfectMode: Bool {
-        now != nil && !testing && !bitPerfectMode && signal != .bitPerfect && bitPerfectOffer(picked, platform: platform).possible
+        liveNow != nil && !testing && !bitPerfectMode && signal != .bitPerfect && bitPerfectOffer(picked, platform: platform).possible
     }
 }

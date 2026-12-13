@@ -75,6 +75,8 @@ public final class EqStore {
     public var bound: Bool { eqs.map { EqMath.heard($0, key: deviceKey) } ?? false }
     /// The preset shown plays on this output (not in its Bit-perfect mode, which passes it by).
     public var heard: Bool { !player.bitPerfectMode && bound }
+    /// The preset shown is this output's, passed by its Bit-perfect mode.
+    public var bypassedByMode: Bool { player.bitPerfectMode && bound }
     /// Compare is on (and only means something while the preset is heard).
     public var bypass: Bool { eqs?.bypass ?? false }
 

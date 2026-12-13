@@ -122,14 +122,21 @@ final class SettingsBackupFlow {
         Task {
             do {
                 try await Task.detached { try SettingsBackup.stage(dataDir: dir, text: p.text) }.value
-                #if os(macOS)
-                try await AppRelaunch.now()
-                #else
-                note = .staged
-                #endif
             } catch {
                 note = .failed(Self.detail(error))
+                return
             }
+            #if os(macOS)
+            // Staged: whatever happens to the new start, the next one puts it in place (and the
+            // note says so, not that it failed).
+            do {
+                try await AppRelaunch.now()
+            } catch {
+                note = .staged
+            }
+            #else
+            note = .staged
+            #endif
         }
     }
 

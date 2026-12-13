@@ -356,7 +356,12 @@ public final class PlayerStore {
         // none starts with their processing. A track waits for it (``playIndexNow``); a
         // failure leaves the core with none in the mode.
         let keys = bitPerfectOutputs
-        bitPerfectSends = Task { [api] in _ = try? await api.setBitPerfectOutputs(keys) }
+        bitPerfectSent += 1
+        let mine = bitPerfectSent
+        bitPerfectSends = Task { [api] in
+            _ = try? await api.setBitPerfectOutputs(keys)
+            self.bitPerfectDone(mine)
+        }
         if !settings.bool("fades", false) { quietly { try await $0.setFades(false) } }
         let crossfade = settings.double("crossfade", 0)
         if crossfade > 0 { quietly { try await $0.setCrossfade(crossfade) } }
@@ -871,8 +876,10 @@ public final class PlayerStore {
     // MARK: Playing
 
     private func playIndexNow(_ i: Int, startAt: Double = 0, paused: Bool = false) async {
-        // (Not before the core has the outputs in Bit-perfect mode as they were chosen.)
-        await bitPerfectSends?.value
+        // (Not before the core has the outputs in Bit-perfect mode as they were chosen. Only
+        // while a send is under way: awaiting even a finished task leaves the main actor for a
+        // moment, and a queue change could come in between.)
+        if let sends = bitPerfectSends { await sends.value }
         guard q.paths.indices.contains(i), !selected.isEmpty else { return }
         let path = q.paths[i]
         let from = q.index
@@ -1407,7 +1414,10 @@ public final class PlayerStore {
     @discardableResult
     private func sendBitPerfect(_ next: [String], restart: Bool = true, then: (@MainActor () -> Void)? = nil) -> Task<Void, Never> {
         let before = bitPerfectSends
+        bitPerfectSent += 1
+        let mine = bitPerfectSent
         let sent = Task { [api] in
+            defer { bitPerfectDone(mine) }
             await before?.value
             do {
                 let restarted = try await api.setBitPerfectOutputs(next, restart: restart) != nil
@@ -1435,6 +1445,12 @@ public final class PlayerStore {
     /// The latest send of the outputs in Bit-perfect mode: the next one, and a track to start,
     /// wait for it.
     @ObservationIgnored private var bitPerfectSends: Task<Void, Never>?
+    @ObservationIgnored private var bitPerfectSent = 0
+
+    /// Send `mine` done: if it is the latest, nothing is under way any more.
+    private func bitPerfectDone(_ mine: Int) {
+        if mine == bitPerfectSent { bitPerfectSends = nil }
+    }
 
     /// Every core store of `backup` reads as the core reads its own (``SettingsBackup/read(_:)``
     /// checks their shape only): one that wouldn't is set aside at the next start, its settings

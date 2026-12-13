@@ -305,6 +305,8 @@ struct EditorModes: View {
     }
 
     private func status(_ eq: EqStore, _ phase: EqPhase) -> String {
+        // (On, but Bit-perfect mode passes it by: that, not "off".)
+        if eq.bypassedByMode { return s.t("bp.bypassed") }
         if !eq.heard { return s.t("eq.offForDevice", ["device": s.deviceLabel(eq.deviceName ?? "")]) }
         if eq.bypass { return s.t("eq.comparing") }
         return s.t("eq.phaseHelp.\(phase.rawValue)")

@@ -103,6 +103,33 @@ private func macStore(_ scene: DemoScene = .bitPerfect, settings: UiSettings = U
         #expect(store.now?.signal.eq != nil)
     }
 
+    @Test func theEqualizerSaysTheModePassesItBy() async {
+        let (eq, player, _) = await makeEq()
+        #expect(eq.heard && !eq.bypassedByMode)
+        await player.setBitPerfectMode(true).value
+        // The switch stays on (the preset is the output's still), but nothing of it is heard.
+        #expect(eq.bound && !eq.heard && eq.bypassedByMode)
+        await player.setBitPerfectMode(false).value
+        #expect(eq.heard && !eq.bypassedByMode)
+    }
+
+    @Test func theWayToTheModeOnlyWhileSomethingPlays() async {
+        let (store, _) = await makeStore(.processed)
+        #expect(store.hasLiveSignal && store.offersBitPerfectMode)
+        // At a start that comes back to a kept place, the track shown is a stand-in (no signal
+        // yet, so not bit-perfect): nothing plays to offer the mode for.
+        let paths = FakeBackend(scene: .bitPerfect, platform: .iPhone).sampleQueue
+        let dir = FileManager.default.temporaryDirectory.appending(path: "bp-waiting-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let resume = ResumeStore(dir: dir)
+        resume.save(SavedPlace(paths: paths, straight: Array(paths.indices), nextPlace: paths.count, index: 1, position: 42, savedAt: 1000))
+        resume.flush()
+        let waiting = PlayerStore(api: PlayerApi(backend: FakeBackend(scene: .none, platform: .iPhone)), settings: UiSettings(values: [:]), platform: .iPhone, resume: ResumeStore(dir: dir))
+        await waiting.load().value
+        #expect(waiting.now != nil && waiting.waiting != nil)
+        #expect(bitPerfectOffer(waiting.picked, platform: .iPhone).possible)
+        #expect(!waiting.offersBitPerfectMode)
+    }
+
     @Test func notOnAnIPhonesSpeaker() async {
         let (store, backend) = await makeStore()
         store.pickDevice("builtin:speaker")
