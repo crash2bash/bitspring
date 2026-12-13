@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Ersätta nuvarande inställningar med de som sparades av BitSpring {version}? Appen startar om.",
   "settings.backupRestoreNow": "Återställ",
   "settings.backupFailed": "Det gick inte: {detail}",
-  "lib.wholeStorage": "Alla mappar"
+  "lib.wholeStorage": "Alla mappar",
+  "net.pinned": "Fästa mappar",
+  "net.servers": "Servrar",
+  "net.pin": "Fäst i Nätverk",
+  "net.unpin": "Lossa",
+  "net.pinnedOne": "Fäst"
 }

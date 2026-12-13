@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Zastąpić obecne ustawienia zapisanymi w BitSpring {version}? Aplikacja uruchomi się ponownie.",
   "settings.backupRestoreNow": "Przywróć",
   "settings.backupFailed": "Nie udało się: {detail}",
-  "lib.wholeStorage": "Wszystkie foldery"
+  "lib.wholeStorage": "Wszystkie foldery",
+  "net.pinned": "Przypięte foldery",
+  "net.servers": "Serwery",
+  "net.pin": "Przypnij w Sieci",
+  "net.unpin": "Odepnij",
+  "net.pinnedOne": "Przypięty"
 }

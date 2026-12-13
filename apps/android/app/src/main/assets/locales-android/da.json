@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Erstat de nuværende indstillinger med dem, BitSpring {version} gemte? Appen starter igen.",
   "settings.backupRestoreNow": "Gendan",
   "settings.backupFailed": "Det lykkedes ikke: {detail}",
-  "lib.wholeStorage": "Alle mapper"
+  "lib.wholeStorage": "Alle mapper",
+  "net.pinned": "Fastgjorte mapper",
+  "net.servers": "Servere",
+  "net.pin": "Fastgør i Netværk",
+  "net.unpin": "Frigør",
+  "net.pinnedOne": "Fastgjort"
 }

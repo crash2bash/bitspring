@@ -42,5 +42,10 @@
   "settings.backupConfirm": "要以 BitSpring {version} 儲存的設定取代目前的設定嗎？應用程式會重新啟動。",
   "settings.backupRestoreNow": "還原",
   "settings.backupFailed": "無法完成：{detail}",
-  "lib.wholeStorage": "所有資料夾"
+  "lib.wholeStorage": "所有資料夾",
+  "net.pinned": "已釘選的資料夾",
+  "net.servers": "伺服器",
+  "net.pin": "釘選到網路",
+  "net.unpin": "取消釘選",
+  "net.pinnedOne": "已釘選"
 }

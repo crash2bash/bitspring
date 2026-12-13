@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Remplacer les réglages actuels par ceux enregistrés par BitSpring {version} ? L'app redémarre.",
   "settings.backupRestoreNow": "Restaurer",
   "settings.backupFailed": "Échec : {detail}",
-  "lib.wholeStorage": "Tous les dossiers"
+  "lib.wholeStorage": "Tous les dossiers",
+  "net.pinned": "Dossiers épinglés",
+  "net.servers": "Serveurs",
+  "net.pin": "Épingler dans Réseau",
+  "net.unpin": "Désépingler",
+  "net.pinnedOne": "Épinglé"
 }

@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Αντικατάσταση των τωρινών ρυθμίσεων με αυτές που αποθήκευσε το BitSpring {version}; Η εφαρμογή ξεκινά ξανά.",
   "settings.backupRestoreNow": "Επαναφορά",
   "settings.backupFailed": "Δεν έγινε: {detail}",
-  "lib.wholeStorage": "Όλοι οι φάκελοι"
+  "lib.wholeStorage": "Όλοι οι φάκελοι",
+  "net.pinned": "Καρφιτσωμένοι φάκελοι",
+  "net.servers": "Διακομιστές",
+  "net.pin": "Καρφίτσωμα στο Δίκτυο",
+  "net.unpin": "Ξεκαρφίτσωμα",
+  "net.pinnedOne": "Καρφιτσωμένος"
 }

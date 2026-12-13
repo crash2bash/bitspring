@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Aktuelle Einstellungen durch die von BitSpring {version} gespeicherten ersetzen? Die App startet neu.",
   "settings.backupRestoreNow": "Wiederherstellen",
   "settings.backupFailed": "Hat nicht geklappt: {detail}",
-  "lib.wholeStorage": "Alle Ordner"
+  "lib.wholeStorage": "Alle Ordner",
+  "net.pinned": "Angeheftete Ordner",
+  "net.servers": "Server",
+  "net.pin": "An „Netzwerk“ anheften",
+  "net.unpin": "Loslösen",
+  "net.pinnedOne": "Angeheftet"
 }

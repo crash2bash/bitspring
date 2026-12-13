@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Nahradit současné nastavení tím, které uložil BitSpring {version}? Aplikace se znovu spustí.",
   "settings.backupRestoreNow": "Obnovit",
   "settings.backupFailed": "Nepovedlo se: {detail}",
-  "lib.wholeStorage": "Všechny složky"
+  "lib.wholeStorage": "Všechny složky",
+  "net.pinned": "Připnuté složky",
+  "net.servers": "Servery",
+  "net.pin": "Připnout do Sítě",
+  "net.unpin": "Odepnout",
+  "net.pinnedOne": "Připnuto"
 }

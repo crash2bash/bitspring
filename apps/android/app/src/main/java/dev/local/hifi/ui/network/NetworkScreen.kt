@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.local.hifi.R
 import dev.local.hifi.core.NetEntry
+import dev.local.hifi.core.NetPin
 import dev.local.hifi.core.NetServer
 import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.clock
@@ -142,6 +143,14 @@ private fun Servers(state: NetworkState, modifier: Modifier) {
                 state.error?.let { Text(s.errorText(it), style = Type.body, color = c.alarm) }
             }
         }
+        val pins = state.pins
+        if (pins.isNotEmpty()) {
+            item(key = "pinsHead", contentType = "heading") { Heading(s.t("net.pinned")) }
+            items(pins, key = { "p:" + it.server + "|" + it.folder }, contentType = { "pin" }) { pin ->
+                PinRow(pin, state)
+            }
+            if (state.servers.isNotEmpty()) item(key = "serversHead", contentType = "heading") { Heading(s.t("net.servers")) }
+        }
         items(state.servers, key = { "s:" + it.id }, contentType = { "server" }) { srv ->
             ServerRow(srv, state)
         }
@@ -151,6 +160,68 @@ private fun Servers(state: NetworkState, modifier: Modifier) {
             }
         }
     }
+}
+
+@Composable
+private fun Heading(text: String) {
+    Text(text, style = Type.section, color = LocalTokens.current.colors.mist, modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 6.dp))
+}
+
+/** A folder pinned: its name, and the server and folders it is in. A tap opens it; a long press or
+ *  the dots offer to unpin it. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PinRow(pin: NetPin, state: NetworkState) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    var menu by remember { mutableStateOf(false) }
+    // (Not listed now: a media server not found this time.)
+    val online = state.servers.find { it.id == pin.server }?.online ?: false
+    val where = (listOf(pin.serverName) + pin.path.dropLast(1).map { it.title }).joinToString(" › ")
+    Box {
+        Row(
+            Modifier.fillMaxWidth().height(TRACK_ROW_HEIGHT).clip(RoundedCornerShape(16.dp))
+                .combinedClickable(
+                    role = Role.Button,
+                    onClickLabel = s.t("lib.openFolder", "name" to pin.title),
+                    onLongClickLabel = s.t("net.actions", "name" to pin.title),
+                    onLongClick = { menu = true },
+                    onClick = { state.openPin(pin) },
+                )
+                .padding(start = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(c.raised).alpha(if (online) 1f else 0.5f), contentAlignment = Alignment.Center) {
+                Ic(R.drawable.ic_folder, Palette.Brass, size = 24.dp)
+            }
+            Column(Modifier.weight(1f).padding(start = 12.dp).alpha(if (online) 1f else 0.6f)) {
+                Text(pin.title, style = Type.bodyLarge.copy(fontWeight = FontWeight.Medium), color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(s.list(where, if (!online) s.t("net.offline") else null), style = Type.small, color = c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { menu = true }, contentAlignment = Alignment.Center) {
+                Ic(R.drawable.ic_more_vert, c.mist, size = 20.dp, label = s.t("net.actions", "name" to pin.title))
+            }
+        }
+        DropdownMenu(menu, onDismissRequest = { menu = false }, containerColor = sheetColor(), shape = RoundedCornerShape(16.dp)) {
+            PinItem(pinned = true) {
+                menu = false
+                state.unpin(pin)
+            }
+        }
+    }
+}
+
+/** "Pin to Network" or "Unpin", as a menu's item. */
+@Composable
+private fun PinItem(pinned: Boolean, onClick: () -> Unit) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    DropdownMenuItem(
+        text = { Text(s.t(if (pinned) "net.unpin" else "net.pin"), style = Type.bodyLarge, color = c.on) },
+        leadingIcon = { Ic(if (pinned) R.drawable.ic_push_pin_fill else R.drawable.ic_push_pin, c.mist, size = 20.dp) },
+        onClick = onClick,
+        colors = MenuDefaults.itemColors(textColor = c.on),
+    )
 }
 
 /** A server: its kind's sign, its name, what it is (or its address), "offline" when a saved
@@ -277,7 +348,7 @@ private fun Folder(state: NetworkState, server: NetServer, player: PlayerState, 
             }
         }
         items(folders, key = { "f:" + it.id }, contentType = { "folder" }) { f ->
-            FolderRow(f) { state.openFolder(f) }
+            FolderRow(f, pinned = state.pinned(f) == true, onPin = { state.togglePin(f) }) { state.openFolder(f) }
         }
         itemsIndexed(tracks, key = { i, tr -> "t$i:" + tr.id }, contentType = { _, _ -> "track" }) { i, tr ->
             TrackRow(tr, covers, tr.id == current, player.playing) { state.play(tracks, i) }
@@ -313,27 +384,52 @@ private fun PathBar(state: NetworkState) {
                 )
             }
         }
+        // The open folder pinned to the top of the server list, or unpinned (not a server's top).
+        state.pinned()?.let { on ->
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { state.togglePin() },
+                contentAlignment = Alignment.Center,
+            ) { Ic(if (on) R.drawable.ic_push_pin_fill else R.drawable.ic_push_pin, if (on) Palette.Brass else c.mist, size = 20.dp, label = s.t(if (on) "net.unpin" else "net.pin")) }
+        }
     }
 }
 
-/** A folder: its picture (an album's art, a share's cover) or the folder sign, and its name. */
+/** A folder: its picture (an album's art, a share's cover) or the folder sign, and its name; the
+ *  pin when it is pinned. A long press offers to pin it, or unpin it. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FolderRow(f: NetEntry, onOpen: () -> Unit) {
+private fun FolderRow(f: NetEntry, pinned: Boolean, onPin: () -> Unit, onOpen: () -> Unit) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
-    Row(
-        Modifier.fillMaxWidth().height(TRACK_ROW_HEIGHT).clip(RoundedCornerShape(16.dp))
-            .clickable(role = Role.Button, onClickLabel = s.t("lib.openFolder", "name" to f.title), onClick = onOpen)
-            .padding(start = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Thumb(f.art, 48.dp, RoundedCornerShape(8.dp)) { Ic(R.drawable.ic_folder, Palette.Brass, size = 24.dp) }
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(f.title, style = Type.bodyLarge.copy(fontWeight = FontWeight.Medium), color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            // A media server's album folder names its artist.
-            (f.artist ?: f.albumArtist)?.let { Text(it, style = Type.small, color = c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.fillMaxWidth().height(TRACK_ROW_HEIGHT).clip(RoundedCornerShape(16.dp))
+                .combinedClickable(
+                    role = Role.Button,
+                    onClickLabel = s.t("lib.openFolder", "name" to f.title),
+                    onLongClickLabel = s.t("net.actions", "name" to f.title),
+                    onLongClick = { menu = true },
+                    onClick = onOpen,
+                )
+                .padding(start = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Thumb(f.art, 48.dp, RoundedCornerShape(8.dp)) { Ic(R.drawable.ic_folder, Palette.Brass, size = 24.dp) }
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(f.title, style = Type.bodyLarge.copy(fontWeight = FontWeight.Medium), color = c.on, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // A media server's album folder names its artist.
+                (f.artist ?: f.albumArtist)?.let { Text(it, style = Type.small, color = c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            if (pinned) Ic(R.drawable.ic_push_pin_fill, Palette.Brass, Modifier.padding(end = 4.dp), size = 16.dp, label = s.t("net.pinnedOne"))
+            Ic(R.drawable.ic_chevron_right, c.mistDim, Modifier.padding(end = 12.dp), size = 20.dp)
         }
-        Ic(R.drawable.ic_chevron_right, c.mistDim, Modifier.padding(end = 12.dp), size = 20.dp)
+        DropdownMenu(menu, onDismissRequest = { menu = false }, containerColor = sheetColor(), shape = RoundedCornerShape(16.dp)) {
+            PinItem(pinned) {
+                menu = false
+                onPin()
+            }
+        }
     }
 }
 

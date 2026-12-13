@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Замінити поточні налаштування збереженими в BitSpring {version}? Застосунок перезапуститься.",
   "settings.backupRestoreNow": "Відновити",
   "settings.backupFailed": "Не вдалося: {detail}",
-  "lib.wholeStorage": "Усі теки"
+  "lib.wholeStorage": "Усі теки",
+  "net.pinned": "Закріплені папки",
+  "net.servers": "Сервери",
+  "net.pin": "Закріпити в «Мережі»",
+  "net.unpin": "Відкріпити",
+  "net.pinnedOne": "Закріплена"
 }

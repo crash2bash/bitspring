@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Korvataanko nykyiset asetukset BitSpring {version}:n tallentamilla? Sovellus käynnistyy uudelleen.",
   "settings.backupRestoreNow": "Palauta",
   "settings.backupFailed": "Ei onnistunut: {detail}",
-  "lib.wholeStorage": "Kaikki kansiot"
+  "lib.wholeStorage": "Kaikki kansiot",
+  "net.pinned": "Kiinnitetyt kansiot",
+  "net.servers": "Palvelimet",
+  "net.pin": "Kiinnitä Verkkoon",
+  "net.unpin": "Irrota",
+  "net.pinnedOne": "Kiinnitetty"
 }

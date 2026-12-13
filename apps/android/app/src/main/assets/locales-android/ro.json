@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Înlocuiești setările actuale cu cele salvate de BitSpring {version}? Aplicația repornește.",
   "settings.backupRestoreNow": "Restaurează",
   "settings.backupFailed": "Nu a reușit: {detail}",
-  "lib.wholeStorage": "Toate dosarele"
+  "lib.wholeStorage": "Toate dosarele",
+  "net.pinned": "Dosare fixate",
+  "net.servers": "Servere",
+  "net.pin": "Fixează în Rețea",
+  "net.unpin": "Anulează fixarea",
+  "net.pinnedOne": "Fixat"
 }

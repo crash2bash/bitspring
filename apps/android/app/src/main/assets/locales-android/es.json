@@ -42,5 +42,10 @@
   "settings.backupConfirm": "¿Sustituir los ajustes actuales por los guardados con BitSpring {version}? La app se reinicia.",
   "settings.backupRestoreNow": "Restaurar",
   "settings.backupFailed": "No se pudo: {detail}",
-  "lib.wholeStorage": "Todas las carpetas"
+  "lib.wholeStorage": "Todas las carpetas",
+  "net.pinned": "Carpetas fijadas",
+  "net.servers": "Servidores",
+  "net.pin": "Fijar en Red",
+  "net.unpin": "Dejar de fijar",
+  "net.pinnedOne": "Fijada"
 }

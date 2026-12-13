@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Lecseréled a mostani beállításokat a BitSpring {version} által mentettekre? Az alkalmazás újraindul.",
   "settings.backupRestoreNow": "Visszaállítás",
   "settings.backupFailed": "Nem sikerült: {detail}",
-  "lib.wholeStorage": "Minden mappa"
+  "lib.wholeStorage": "Minden mappa",
+  "net.pinned": "Kitűzött mappák",
+  "net.servers": "Kiszolgálók",
+  "net.pin": "Kitűzés a Hálózatba",
+  "net.unpin": "Kitűzés megszüntetése",
+  "net.pinnedOne": "Kitűzve"
 }

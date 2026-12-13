@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Huidige instellingen vervangen door die van BitSpring {version}? De app start opnieuw.",
   "settings.backupRestoreNow": "Herstellen",
   "settings.backupFailed": "Niet gelukt: {detail}",
-  "lib.wholeStorage": "Alle mappen"
+  "lib.wholeStorage": "Alle mappen",
+  "net.pinned": "Vastgezette mappen",
+  "net.servers": "Servers",
+  "net.pin": "Vastzetten in Netwerk",
+  "net.unpin": "Losmaken",
+  "net.pinnedOne": "Vastgezet"
 }
