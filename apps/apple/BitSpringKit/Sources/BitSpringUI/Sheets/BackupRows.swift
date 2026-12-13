@@ -115,8 +115,9 @@ final class SettingsBackupFlow {
         }
     }
 
-    /// The yes: the backup left for the next start to put in place; the Mac starts again now.
-    func restore(_ model: AppModel) {
+    /// The yes: the backup left for the next start to put in place; the Mac starts again now
+    /// (`close` puts away the sheet the restore was chosen in, which would keep it from quitting).
+    func restore(_ model: AppModel, close: @escaping @MainActor () -> Void) {
         guard let p = pending, let dir = model.dataFolder else { return }
         pending = nil
         Task {
@@ -130,7 +131,7 @@ final class SettingsBackupFlow {
             // Staged: whatever happens to the new start, the next one puts it in place (and the
             // note says so, not that it failed).
             do {
-                try await AppRelaunch.now()
+                try await AppRelaunch.now(closing: close)
             } catch {
                 note = .staged
             }
@@ -183,6 +184,7 @@ struct BackupPanels: ViewModifier {
     @Bindable var flow: SettingsBackupFlow
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
+    @Environment(\.dismiss) private var dismiss
 
     func body(content: Content) -> some View {
         content
@@ -205,7 +207,7 @@ struct BackupPanels: ViewModifier {
                 if !now { flow.document = nil }
             }
             .alert(s.t("settings.backupRestore"), isPresented: Binding(get: { flow.pending != nil }, set: { if !$0 { flow.pending = nil } })) {
-                Button(s.t("settings.backupRestoreNow"), role: .destructive) { flow.restore(model) }
+                Button(s.t("settings.backupRestoreNow"), role: .destructive) { flow.restore(model) { dismiss() } }
                 Button(s.t("pl.cancel"), role: .cancel) { flow.pending = nil }
             } message: {
                 // The Mac starts again; the iPhone takes them at its next start.
@@ -261,14 +263,38 @@ struct BackupSection: View {
 #if os(macOS)
 /// The Mac starts again: a new copy of the app, told to wait for this one to quit
 /// (`-restoreAfter`), puts the staged backup in place before it reads anything (AppStart).
+///
+/// The launch is not awaited to its end: the new copy finishes starting only once this one has
+/// quit, so that would wait out its 20 s. A failure that comes back at once (the app can't be
+/// opened) is thrown; otherwise this copy quits after a moment. The sheet the restore was chosen
+/// in is closed first (`closing`, SwiftUI's own dismiss: AppKit's endSheet leaves a SwiftUI sheet
+/// in place), and its going waited for: AppKit doesn't quit an app while a window has a sheet on it.
 @MainActor
 enum AppRelaunch {
-    static func now() async throws {
+    static func now(closing close: @MainActor () -> Void) async throws {
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         config.arguments = ["-restoreAfter", String(ProcessInfo.processInfo.processIdentifier)]
-        _ = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
+        let failed = LaunchFailure()
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, error in
+            if let error { failed.set(error) }
+        }
+        try await Task.sleep(for: .seconds(1))
+        if let error = failed.get() { throw error }
+        close()
+        let until = Date().addingTimeInterval(2)
+        while NSApp.windows.contains(where: { $0.attachedSheet != nil }), Date() < until {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
         NSApp.terminate(nil)
     }
+}
+
+/// The launch's error, from whatever queue NSWorkspace answers on.
+private final class LaunchFailure: @unchecked Sendable {
+    private let lock = NSLock()
+    private var error: (any Error)?
+    func set(_ e: any Error) { lock.withLock { error = e } }
+    func get() -> (any Error)? { lock.withLock { error } }
 }
 #endif
