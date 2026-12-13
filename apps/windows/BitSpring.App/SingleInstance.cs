@@ -44,7 +44,7 @@ public static class SingleInstance
     /// or what it opened for a look; and <c>--after=</c> this process, which the new one waits
     /// for (till this one has gone, the new one would be handed over to it and end).
     /// </summary>
-    public static IReadOnlyList<string> RestartArguments(IReadOnlyList<string> started, int processId) =>
+    public static string[] RestartArguments(IReadOnlyList<string> started, int processId) =>
     [
         .. started.Where(a => a.StartsWith("--", StringComparison.Ordinal) && !IsOneOff(a)),
         "--after=" + processId.ToString(System.Globalization.CultureInfo.InvariantCulture),
