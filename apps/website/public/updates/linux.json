@@ -1,17 +1,17 @@
 {
-  "version": "0.30.0",
-  "notes": "## What's new\n- Network: play music straight from media servers (DLNA/UPnP, such as MiniDLNA, Jellyfin or the one built into most NAS boxes) and from shared folders (SMB) on your network, without copying it into the library first. Media servers show up by themselves; computers that announce their shared folders do too, and any other is added by its address. Folders and tracks appear as the server arranges them, and play, queue and go into playlists like your own files.\n- A shared folder that needs a password asks once and keeps it. A playlist with tracks from the network keeps them while their server is one you've added, also after exporting it and importing it again.\n- DSD, APE, WavPack, TTA and DTS files from the network are first copied whole to a cache on this device (up to 3 GB) and then play exactly as local files do, bit-perfect included. Other formats play as they arrive, and seeking works.\n- Sort tracks in Folders: by file name as before, or by track number, title, artist, album, year, length or quality. Play all, Shuffle and Add to queue follow the order you chose. A media server's folders have the same menu, starting with As on the server.\n- A folder's tracks show their album cover in the list, as the Tracks list does.\n- Passwords and sign-ins are now kept by the system (Keychain, Credential Manager, Secret Service or the Android Keystore), not in BitSpring's settings files. The ones you already have move there by themselves at the first start.\n- The phone remote's address is kept by the system too: phones you've paired keep working after the update.\n- DTS and DTS-CD files play, DST-compressed DSD plays at DSD128 and above, and a CUE sheet can split a DSD image into its tracks.\n- Restore from backup in the equalizer, beside Back up all presets: pick a backup you saved earlier and its presets come back, added beside yours.\n- Smooth pause and seek now starts off: pause, seek and stop cut the sound at once. Turn it on in Settings if you prefer the short fade. If you had turned it on yourself, it stays on.\n",
-  "pub_date": "2026-12-10T13:47:50Z",
+  "version": "0.30.1",
+  "notes": "## What's new\n- Back up all settings: Settings → Backup saves the look, language, each output's processing, equalizer presets, playlists and library folders to a file, and restores them on this or another computer, or on a phone. Passwords and sign-ins are not included.\n- Bit-perfect mode, per output: one switch in the output picker gives that output to BitSpring alone, at the file's own rate, with all of its processing passed by (equalizer, upsampling and the rest); your settings come back when it is off.\n- Sort a folder's tracks by Recently added.\n",
+  "pub_date": "2026-12-13T11:30:51Z",
   "platforms": {
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dE40Tzk4YzBLTXMwVXpaakpZY3NXZ3FxQlpaaFNtdDJlOW5ub0JrUWJMMmxhZGtKQTYxM29yL1hNZnJUbENFcjN3QXA4ZEdsZFQ1NDZWTkE3bnk0NlFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2OTEwNDY5CWZpbGU6Qml0U3ByaW5nLWxpbnV4LkFwcEltYWdlCXZlcnNpb246MC4zMC4wCjNkeTRZQ1l0Zm16b2s3TUIzU0dVNWwyajZFcFJDaFNDUFhTTWRqdEkrNmVOWmVPSkVENGxXMjRHM1RuQk5USXF5Yk1MMm40UFhkdXB2MG1VbkNPYkRnPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/linux-v0.30.0/BitSpring-linux.AppImage",
-      "changed_in": "0.30.0"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dFBSSncxMWl0VjJtQ0dFVWRtZWlwbUNYWHhZb0o0cFZMWWFHTDdUQlRDaGY0VVZEQkV6TVpxaUhQUGpRQXJtQUMwcHJXTDZVejRGYjdOMkdQS2M1S3dVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTYxNDUxCWZpbGU6Qml0U3ByaW5nLWxpbnV4LkFwcEltYWdlCXZlcnNpb246MC4zMC4xCkVPZjFWc2JQQkpyT1FwVWxuaGZRNTFETFRuSXJwUTE1Y3gvS3RGNDhubEtNaXFKeHlvYVpNbStoSFBjTjlIQlNzSnNCODVaTVBNenBFK2xJZFZ6c0N3PT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/linux-v0.30.1/BitSpring-linux.AppImage",
+      "changed_in": "0.30.1"
     },
     "linux": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dE40Tzk4YzBLTXMwVXpaakpZY3NXZ3FxQlpaaFNtdDJlOW5ub0JrUWJMMmxhZGtKQTYxM29yL1hNZnJUbENFcjN3QXA4ZEdsZFQ1NDZWTkE3bnk0NlFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2OTEwNDY5CWZpbGU6Qml0U3ByaW5nLWxpbnV4LkFwcEltYWdlCXZlcnNpb246MC4zMC4wCjNkeTRZQ1l0Zm16b2s3TUIzU0dVNWwyajZFcFJDaFNDUFhTTWRqdEkrNmVOWmVPSkVENGxXMjRHM1RuQk5USXF5Yk1MMm40UFhkdXB2MG1VbkNPYkRnPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/linux-v0.30.0/BitSpring-linux.AppImage",
-      "changed_in": "0.30.0"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dFBSSncxMWl0VjJtQ0dFVWRtZWlwbUNYWHhZb0o0cFZMWWFHTDdUQlRDaGY0VVZEQkV6TVpxaUhQUGpRQXJtQUMwcHJXTDZVejRGYjdOMkdQS2M1S3dVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTYxNDUxCWZpbGU6Qml0U3ByaW5nLWxpbnV4LkFwcEltYWdlCXZlcnNpb246MC4zMC4xCkVPZjFWc2JQQkpyT1FwVWxuaGZRNTFETFRuSXJwUTE1Y3gvS3RGNDhubEtNaXFKeHlvYVpNbStoSFBjTjlIQlNzSnNCODVaTVBNenBFK2xJZFZ6c0N3PT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/linux-v0.30.1/BitSpring-linux.AppImage",
+      "changed_in": "0.30.1"
     }
   }
 }
