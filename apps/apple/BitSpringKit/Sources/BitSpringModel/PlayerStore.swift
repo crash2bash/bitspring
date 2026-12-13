@@ -427,6 +427,15 @@ public final class PlayerStore {
         setQueue(next)
     }
 
+    /// `i` the entry playing, if it is still `path`: the queue may have changed while the core
+    /// started it (emptied entry by entry, replaced by another play). An index from before isn't
+    /// this queue's: set on an emptied one, it would even make it a queue started nowhere while
+    /// the next play has already said where it was started.
+    private func setIndexIfStill(_ i: Int, _ path: String) {
+        guard q.paths.indices.contains(i), q.paths[i] == path else { return }
+        setIndex(i)
+    }
+
     // One at a time and the latest only: the queue as it stands when the call goes out
     // (`set_queue` on every change of the queue or of the entry playing).
     @ObservationIgnored private var queueDirty = false
@@ -901,14 +910,14 @@ public final class PlayerStore {
             statusAt = .now
             setWaiting(nil)
             ended = false
-            setIndex(i)
+            setIndexIfStill(i, path)
             error = nil
         } catch {
             self.error = UiError(key: "err.play", name: label(of: path), cause: engineError(error))
             // Waiting to resume, the place stays; another entry that didn't start waits in its
             // stead, from its start (as the play key would try it next).
             if waiting != nil && i != from { setWaiting(.start) }
-            setIndex(i)
+            setIndexIfStill(i, path)
         }
         loading = false
         keepIfChanged()
