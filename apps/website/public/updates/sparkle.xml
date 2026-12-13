@@ -3,6 +3,16 @@
     <channel>
         <title>BitSpring</title>
         <item>
+            <title>0.30.1</title>
+            <description><![CDATA[<ul><li><b>Back up all settings</b>: Settings → Backup saves the look, language, each output's processing, equalizer presets, playlists and library folders to a file, and restores them on this or another computer, or on a phone. Passwords and sign-ins are not included.</li><li><b>Bit-perfect mode, per output</b>: one switch in the output picker gives that output to BitSpring alone, at the file's own rate, with all of its processing passed by (equalizer, upsampling and the rest); your settings come back when it is off.</li><li><b>Sort a folder's tracks by Recently added</b>.</li><li>Fixed: after switching between the player and the library, the first letters of an album page's lines could be cut off at its left edge.</li></ul>]]></description>
+            <pubDate>Sun, 13 Dec 2026 15:32:41 +0400</pubDate>
+            <link>https://bitspring.app/</link>
+            <sparkle:version>0.30.1</sparkle:version>
+            <sparkle:shortVersionString>0.30.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.1/BitSpring-mac-swift.app.tar.gz" length="26542992" type="application/octet-stream" sparkle:edSignature="3Q62dlw9iD179uSVsXMCSX6mXm9Z0fW46SJ/nPwHyaVYU/LF3kAxMsAfOtf0CMQsB+/SrS3LJgkNqRnChOBfCA=="/>
+        </item>
+        <item>
             <title>0.30.0</title>
             <description><![CDATA[<ul><li><b>Network</b>: play music straight from media servers (DLNA/UPnP, such as MiniDLNA, Jellyfin or the one built into most NAS boxes) and from shared folders (SMB) on your network, without copying it into the library first. Media servers show up by themselves; computers that announce their shared folders do too, and any other is added by its address. Folders and tracks appear as the server arranges them, and play, queue and go into playlists like your own files.</li><li>A shared folder that needs a password asks once and keeps it. A playlist with tracks from the network keeps them while their server is one you've added, also after exporting it and importing it again.</li><li>DSD, APE, WavPack, TTA and DTS files from the network are first copied whole to a cache on this device (up to 3 GB) and then play exactly as local files do, bit-perfect included. Other formats play as they arrive, and seeking works.</li><li><b>Sort tracks</b> in Folders: by file name as before, or by track number, title, artist, album, year, length or quality. Play all, Shuffle and Add to queue follow the order you chose. A media server's folders have the same menu, starting with <b>As on the server</b>.</li><li>A folder's tracks show their album cover in the list, as the Tracks list does.</li><li>Passwords and sign-ins are now kept by the system (Keychain, Credential Manager, Secret Service or the Android Keystore), not in BitSpring's settings files. The ones you already have move there by themselves at the first start.</li></ul>]]></description>
             <pubDate>Thu, 10 Dec 2026 17:50:58 +0400</pubDate>
