@@ -251,6 +251,43 @@ public sealed class SettingsBackupTests : IDisposable
     }
 
     [Fact]
+    public void ARestoreNeverLeavesTheOldWebSettingsAnImportToDo()
+    {
+        // Saved where the app's settings were never written; restored where an import is owed.
+        string src = Computer();
+        File.Delete(Path.Join(src, "ui-settings.json"));
+        string text = SettingsBackup.Pack(src, "0.30.2");
+        string d = Computer();
+        Write(d, WebImport.CounterFile, "1");
+        Assert.True(WebImport.Needed(d));
+        SettingsBackup.Stage(d, text);
+        Assert.True(SettingsBackup.ApplyStaged(d));
+        Assert.Equal("{}", Read(d, "ui-settings.json"));
+        Assert.False(Has(d, WebImport.CounterFile));
+        Assert.False(WebImport.Needed(d));
+
+        // Settings of its own, with what an owed import had noted: the import is done with too.
+        Write(src, "ui-settings.json", """{"language":"ru","import.touched":{"language":true}}""");
+        text = SettingsBackup.Pack(src, "0.30.2");
+        Write(d, WebImport.CounterFile, "0");
+        SettingsBackup.Stage(d, text);
+        Assert.True(SettingsBackup.ApplyStaged(d));
+        Assert.Equal("""{"language":"ru"}""", Read(d, "ui-settings.json"));
+        Assert.False(WebImport.Needed(d));
+    }
+
+    [Fact]
+    public void ARestoreThatFailsKeepsAnImportOwed()
+    {
+        string d = Computer();
+        Write(d, WebImport.CounterFile, "1");
+        SettingsBackup.Stage(d, SettingsBackup.Pack(Computer(), "0.30.2"));
+        Directory.CreateDirectory(Path.Join(d, "playlists.json.restore-tmp"));
+        Assert.ThrowsAny<IOException>(() => SettingsBackup.ApplyStaged(d));
+        Assert.Equal("1", Read(d, WebImport.CounterFile));
+    }
+
+    [Fact]
     public void ARestoreThatCantBeWrittenWholeChangesNothing()
     {
         string src = Computer();

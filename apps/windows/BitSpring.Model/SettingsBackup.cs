@@ -284,6 +284,19 @@ public static partial class SettingsBackup
             var writes = new List<(string File, string? Text)>();
             foreach (var (name, value) in backup.Files)
             {
+                if (name == UiSettings.FileName)
+                {
+                    // The app's settings are never taken away, only replaced ("{}" for a backup
+                    // that had none): with no file, a website or Store build's next start would
+                    // take it for its first and bring the old web UI's settings back over the
+                    // restored ones. For the same reason an import still owed (its marker) is
+                    // done with, in the same all-or-nothing step, and so is what it noted.
+                    var restored = value?.DeepClone() as JsonObject ?? [];
+                    restored.Remove(UiSettings.TouchedKey);
+                    writes.Add((Path.Join(dataDir, name), restored.ToJsonString()));
+                    writes.Add((Path.Join(dataDir, WebImport.CounterFile), null));
+                    continue;
+                }
                 writes.Add((Path.Join(dataDir, name), value?.ToJsonString()));
             }
             if (backup.Folders is { } folders)
