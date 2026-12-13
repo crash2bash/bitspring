@@ -23,6 +23,7 @@
   import type { PlayedFrom } from "./playedFrom";
   import FolderBrowser from "./FolderBrowser.svelte";
   import TrackTable, { type SortKey } from "./TrackTable.svelte";
+  import { isSortKey } from "./trackSort";
   import Heart from "./Heart.svelte";
   import { marks, setAlbumFavorite } from "./marks.svelte";
 
@@ -81,7 +82,8 @@
   let tracksLoaded = $state(false);
   let view = $state<View>(load("view", "albums"));
   let albumSort = $state<AlbumSort>(load("albumSort", "artist"));
-  let trackSort = $state<SortKey>(load("trackSort", "artist"));
+  const storedSort = load<unknown>("trackSort", "artist");
+  let trackSort = $state<SortKey>(isSortKey(storedSort) ? storedSort : "artist");
   let trackAsc = $state<boolean>(load("trackAsc", true));
   /** The order of a folder's tracks in the Folders section: its files by name, or as the
    *  Tracks list sorts. */

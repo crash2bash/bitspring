@@ -35,6 +35,11 @@ pub const VERSION: u64 = 1;
 /// Bigger than a backup is let be: the same bound on saving it and on reading it back.
 pub const MAX_BYTES: u64 = 16 << 20;
 
+/// Bigger than the page's own settings are let be in a backup: the page keeps them in the webview's
+/// storage, which holds a few megabytes, and a part it couldn't take would be found only after the
+/// stores were put in place. (The page's settings are a few kilobytes.)
+const UI_MAX_BYTES: usize = 1 << 20;
+
 /// Waits beside the stores for the next start ([`apply_staged`]).
 const STAGED: &str = "settings-restore.json";
 
@@ -76,7 +81,7 @@ fn fits(name: &str, v: &Value) -> bool {
     let text = |v: &Value, key: &str| v.get(key).is_some_and(Value::is_string);
     let number = |v: &Value, key: &str| v.get(key).is_some_and(|n| n.is_i64() || n.is_u64());
     match name {
-        UI => v.is_object(),
+        UI => v.is_object() && v.to_string().len() <= UI_MAX_BYTES,
         // EqFile: its presets, each with an id and a name.
         "eq.json" => {
             v.is_object()
@@ -558,7 +563,9 @@ pub fn settings_backup_ui_done(app: AppHandle) {
     }
 }
 
-#[cfg(test)]
+// (Linux's paths and its drives' mount points, as the Linux app reads a backup's folders: the
+// Windows build of this module, tested with the native crate, reads them as Windows names them.)
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -697,6 +704,16 @@ mod tests {
         assert_eq!(b.files.keys().collect::<Vec<_>>(), ["eq.json"]);
         assert!(b.folders.is_none());
         assert!(read(r#"{"format":"bitspring-settings","version":1}"#).unwrap().is_empty());
+    }
+
+    /// Page settings bigger than the webview would keep make no backup: refused as it is read,
+    /// before anything is put in place.
+    #[test]
+    fn page_settings_too_big_for_the_page_are_no_backup() {
+        let big = "x".repeat(UI_MAX_BYTES);
+        let text = format!(r#"{{"format":"bitspring-settings","version":1,"files":{{"ui-settings.json":{{"note":"{big}"}}}}}}"#);
+        assert!(read(&text).is_none());
+        assert!(read(r#"{"format":"bitspring-settings","version":1,"files":{"ui-settings.json":{"look":"dark"}}}"#).is_some());
     }
 
     /// The core's own readers have the last word: a shape [`read`] lets by but a store's reader

@@ -840,6 +840,15 @@ public final class FakeBackend: Backend {
         state.withLock { s in Dictionary(s.queue.compactMap { uri in s.streaming.track(uri).map { (uri, $0.title) } }) { a, _ in a } }
     }
 
+    /// Bit-perfect mode's chain: nothing of the output's processing, not even a lossy file's
+    /// headroom.
+    private static let unprocessed: DspSettings = {
+        var none = DspSettings.defaults
+        none.headroom = false
+        none.peakHeadroom = false
+        return none
+    }()
+
     private func start(_ i: Int, at: Double, paused: Bool, _ s: inout State) {
         let t = track(s.queue[i], s)
         s.rev += 1
@@ -850,7 +859,7 @@ public final class FakeBackend: Backend {
         s.now = Self.nowPlaying(t, device: devices[0], rev: s.rev, cover: tracks.contains { $0.path == t.path } ? albumCover : cover)
         if s.bitPerfect.contains(devices[0].key) {
             // (Bit-perfect mode: none of the output's processing, no EQ.)
-            s.now!.signal = processed(t.signal, .defaults)
+            s.now!.signal = processed(t.signal, Self.unprocessed)
         } else {
             if let dsp = s.dsp[devices[0].uid] { s.now!.signal = processed(t.signal, dsp) }
             s.now!.signal = Self.withEq(s.now!.signal, s.eq.state, key: devices[0].key, web: options.content == .web)
@@ -1032,8 +1041,11 @@ public final class FakeBackend: Backend {
             // A track playing on that output continues with the new chain.
             var answer = DspResult(signal: nil, convolution: nil)
             if uid == devices[0].uid, var now = s.now, s.index != nil {
-                let base = track(now.path, s).signal
-                now.signal = Self.withEq(processed(Self.sceneBase(base, scene: scene, path: now.path, tracks: tracks), settings), s.eq.state, key: devices[0].key, web: options.content == .web)
+                let base = Self.sceneBase(track(now.path, s).signal, scene: scene, path: now.path, tracks: tracks)
+                // (In Bit-perfect mode the settings are kept for later; what plays stays untouched.)
+                now.signal = s.bitPerfect.contains(devices[0].key)
+                    ? processed(base, Self.unprocessed)
+                    : Self.withEq(processed(base, settings), s.eq.state, key: devices[0].key, web: options.content == .web)
                 s.now = now
                 answer.signal = now.signal
                 s.filterStep = nil

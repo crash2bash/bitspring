@@ -136,7 +136,9 @@
     bitPerfectOutputs = next;
     save("bitPerfectOutputs", next);
     const take = on && modeNeedsExclusive(offer, isLinux) && !exclusive;
-    const playing = status.active && !testing && index >= 0;
+    // (A track that played to its end holds the output a while, `active` still: not restarted.)
+    const live = () => status.active && !status.finished && !testing && index >= 0;
+    const playing = live();
     // Linux with the switch off: the access tracks play with changes with the mode (see
     // `accessExclusive`). Only a new start takes it in, whatever plays now: the core keeps the
     // access a track started with for the ones after it, and a DSD file among them would go as
@@ -145,7 +147,7 @@
     // (Not if the mode left it meanwhile: Exclusive access turned off again took it out.)
     sendBitPerfect(next, !((take || access) && playing), () => {
       if (take && bitPerfectOutputs.includes(d.key)) exclusive = true;
-      else if (access && status.active && !testing && index >= 0) playIndex(index, status.position, status.paused);
+      else if (access && live()) playIndex(index, status.position, status.paused);
     });
   }
   /** Exclusive access off (a Mac or PC): the outputs that need it leave the mode. The switch of
@@ -946,7 +948,7 @@
       if (mine !== switches) return;
     }
     // Same position, same pause state: switching outputs while paused stays paused.
-    if (status.active && !testing && index >= 0) playIndex(index, status.position, status.paused);
+    if (status.active && !status.finished && !testing && index >= 0) playIndex(index, status.position, status.paused);
   }
 
   // DoP switched for the current device: only a DSD track needs to restart, or any track while

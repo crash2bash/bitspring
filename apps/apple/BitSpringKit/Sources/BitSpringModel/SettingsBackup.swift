@@ -253,7 +253,12 @@ public enum SettingsBackup {
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 let tmp = sibling(file, ".restore-tmp")
                 ready.append((tmp, file))
-                try Data(text.utf8).write(to: tmp)
+                // (The owner's alone, as the core makes its stores: written fresh, they'd take
+                // the process's default and could be readable to others.)
+                unlink(tmp.path)
+                guard FileManager.default.createFile(atPath: tmp.path, contents: Data(text.utf8), attributes: [.posixPermissions: 0o600]) else {
+                    throw Failure("can't write \(file.lastPathComponent)")
+                }
             }
             for (file, _) in writes where FileManager.default.fileExists(atPath: file.path) {
                 let old = sibling(file, ".restore-old")

@@ -256,7 +256,9 @@ public final class PlayerStore {
         if moved != from, let moved { settings.put("playedFrom", moved.encoded) }
         playedFrom = moved
         let device = settings.string("device", "")
-        let exclusive = settings.bool("exclusive", true)
+        // (The iPhone has one way to its outputs, exclusive as the core takes it: a computer's
+        // shared access, come with a settings backup, would keep DoP from a DAC that takes it.)
+        let exclusive = platform == .mac ? settings.bool("exclusive", true) : true
         let dopDevices = settings.stringList("dopDevices")
         selected = device
         self.exclusive = exclusive
@@ -1227,8 +1229,10 @@ public final class PlayerStore {
         do {
             devices = try await api.listDevices(search: search ?? Self.isNetworkUid(selected))
             dopChanged()
-            // A network player answers a few seconds after start-up: don't give up on it.
-            if !devices.contains(where: { $0.uid == selected }) && !Self.isNetworkUid(selected) {
+            // A network player answers a few seconds after start-up: don't give up on it. (The
+            // iPhone has none: one named by a computer's settings backup gives way at once.)
+            let awaited = platform == .mac && Self.isNetworkUid(selected)
+            if !devices.contains(where: { $0.uid == selected }) && !awaited {
                 let fallback = (devices.first { $0.isDefault } ?? devices.first)?.uid ?? ""
                 if selected.isEmpty {
                     // Nothing picked yet (a first start): the default is taken as it is. What the
@@ -1375,7 +1379,8 @@ public final class PlayerStore {
     }
 
     /// A track is loaded and in the queue: a change of output or mode starts it again in place.
-    private var canRestart: Bool { status.hasLiveSignal && q.index >= 0 }
+    /// (Not under a channel check: what sounds is its tone, not the queue's track.)
+    private var canRestart: Bool { status.hasLiveSignal && q.index >= 0 && !testing }
 
     // MARK: Bit-perfect mode, per output
 

@@ -7,6 +7,14 @@ import type { TextCompare } from "./folderTree.ts";
 
 export type SortKey = "number" | "title" | "artist" | "album" | "year" | "duration" | "format" | "dr" | "rating" | "fav";
 
+/** Every order the list sorts by: a stored one not among them (from a settings backup of a newer
+ *  or another app) is none, and the list takes its own. */
+export const SORT_KEYS: readonly SortKey[] = ["number", "title", "artist", "album", "year", "duration", "format", "dr", "rating", "fav"];
+
+export function isSortKey(v: unknown): v is SortKey {
+  return typeof v === "string" && (SORT_KEYS as readonly string[]).includes(v);
+}
+
 /** What the orders by the listener's marks and by the measured dynamics read (none: nothing
  *  marked, nothing measured). */
 export interface TrackMarks {
