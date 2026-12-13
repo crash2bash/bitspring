@@ -1,5 +1,27 @@
 [
   {
+    "version": "0.30.2",
+    "tag": "android-v0.30.2",
+    "name": "BitSpring 0.30.2 for Android",
+    "date": "2026-12-13T05:24:44Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/android-v0.30.2",
+    "notes": "- **The whole phone is scanned**: the library now looks through all of the phone's storage, memory cards and USB drives, not only the Music folder, so there is no need to add folders one by one. System folders (Android, Ringtones, Notifications, Alarms, Recordings, MIUI, and Nothing phones' generated sounds) are left out; any other folder can be skipped in the library's Folders as before. A card or drive plugged in later is found by a rescan.\n- **Back up all settings**: Settings → Backup saves the look, language, each output's processing, equalizer presets, playlists and library folders to a file, and restores them on this or another phone. Passwords and sign-ins are not included.\n- **Bit-perfect mode, per output**: one switch in the output picker turns off all of BitSpring's processing, equalizer, crossfade and fades for that output; your settings come back when it is off. On a USB DAC it uses BitSpring's own driver.\n- **Built-in and wired outputs at the track's own rate**: on players and phones with a hi-fi DAC, BitSpring opens the output at the file's sample rate instead of the 48 kHz of Android's mixer, where Android 14 or later confirms it is kept (always, in the Bit-perfect mode).\n- **Sort a folder's tracks by Recently added**.\n- Fixed: with the screen off, a lossy track change on a USB DAC could pause playback for 10–50 seconds.\n- Fixed: shared folders on older NAS boxes that only speak SMB 2.0.2 (such as the QNAP TS-220) did not connect.\n- The output picker can share the last output log, to help with reports about a DAC or player. File paths and server addresses are removed from it.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
+    "version": "0.30.1",
+    "tag": "android-v0.30.1",
+    "name": "BitSpring 0.30.1 for Android",
+    "date": "2026-12-10T17:51:57Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/android-v0.30.1",
+    "notes": "- No changes to the app itself. This release adds `BitSpring-0.30.1-fdroid.apk`, the build F-Droid checks its own build of BitSpring against, so the F-Droid version can carry the same signature as the 4PDA one. Install `BitSpring-android.apk` as usual.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.30.0",
     "tag": "linux-v0.30.0",
     "name": "BitSpring 0.30.0 for Linux",
