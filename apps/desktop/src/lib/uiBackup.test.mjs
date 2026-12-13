@@ -1,11 +1,13 @@
-// The page's own settings in a settings backup, and back (uiBackup.ts), as the Android app's
-// SettingsBackupTest has its ui-settings.json. Run: npm test
+// The page's own settings in a settings backup, and back (uiBackup.ts): the one flat
+// ui-settings.json every BitSpring app reads, as the Android app's SettingsBackupTest has it.
+// Run: npm test
 import assert from "node:assert/strict";
 import test from "node:test";
 import { packUi, restoreUi } from "./uiBackup.ts";
 
-/** localStorage as the web view has it: texts by key, in no order to count on. */
-function store(items = {}) {
+/** localStorage as the web view has it: texts by key, in no order to count on. `full` makes the
+ *  write of that key fail, as a full store does. */
+function store(items = {}, full = null) {
   const m = new Map(Object.entries(items));
   return {
     get length() {
@@ -13,7 +15,10 @@ function store(items = {}) {
     },
     key: (i) => [...m.keys()][i] ?? null,
     getItem: (k) => (m.has(k) ? m.get(k) : null),
-    setItem: (k, v) => void m.set(k, String(v)),
+    setItem: (k, v) => {
+      if (k === full) throw new Error("QuotaExceededError");
+      m.set(k, String(v));
+    },
     removeItem: (k) => void m.delete(k),
     items: () => Object.fromEntries(m),
   };
@@ -25,33 +30,69 @@ const page = {
   language: "ru",
   fades: "true",
   crossfade: "6",
+  screen: '"library"',
   bitPerfectOutputs: '["alsa:Q7:0"]',
   dspByDevice: '{"alsa:Q7:0":{"name":"FiiO Q7","settings":{"headroom":true}}}',
   "lib.folderSort": '"added"',
   folder: "null",
 };
 
-test("a backup holds every setting the page keeps, readable as JSON", () => {
+test("a backup holds every setting flat, as the native apps keep them", () => {
   const ui = packUi(store(page));
-  assert.deepEqual(Object.keys(ui.localStorage).sort(), Object.keys(page).sort());
-  assert.equal(ui.localStorage.fades, true);
-  assert.deepEqual(ui.localStorage.bitPerfectOutputs, ["alsa:Q7:0"]);
-  assert.equal(ui.localStorage.dspByDevice["alsa:Q7:0"].name, "FiiO Q7");
-  assert.equal(ui.localStorage.folder, null);
-  // A string goes as the text kept: JSON or not, it comes back the same.
-  assert.equal(ui.localStorage.look, '"glass"');
-  assert.equal(ui.localStorage.language, "ru");
+  assert.deepEqual(Object.keys(ui).sort(), Object.keys(page).sort());
+  assert.equal(ui.fades, true);
+  assert.equal(ui.crossfade, 6);
+  // A string is the string, not the text of its JSON; the language is its code.
+  assert.equal(ui.screen, "library");
+  assert.equal(ui["lib.folderSort"], "added");
+  assert.equal(ui.language, "ru");
+  // (Keys only the page has go under their own names.)
+  assert.equal(ui.look, "glass");
+  assert.deepEqual(ui.bitPerfectOutputs, ["alsa:Q7:0"]);
+  assert.equal(ui.dspByDevice["alsa:Q7:0"].name, "FiiO Q7");
+  assert.equal(ui.folder, null);
   // (And the whole survives the file.)
   assert.deepEqual(JSON.parse(JSON.stringify(ui)), ui);
+});
+
+test("the language that follows the system is none, as in the native apps", () => {
+  assert.ok(!("language" in packUi(store({ language: "auto", fades: "false" }))));
+  // (A text that isn't JSON stays a text.)
+  assert.equal(packUi(store({ odd: "not json" })).odd, "not json");
 });
 
 test("restored, every key reads as it did", () => {
   const ui = JSON.parse(JSON.stringify(packUi(store(page))));
   // Another computer: settings of its own, some the backup doesn't have.
-  const there = store({ look: '"classic"', screen: '"library"', exclusive: "false" });
+  const there = store({ look: '"classic"', npFace: '"signal"', exclusive: "false" });
   assert.ok(restoreUi(there, ui));
   assert.deepEqual(there.items(), page);
   assert.equal(JSON.parse(there.getItem("crossfade")), 6);
+});
+
+test("a Mac's or an Android phone's settings restore here", () => {
+  // Their ui-settings.json as they write it: flat, the language a code, keys the page lacks.
+  const mac = { language: "de", fades: false, repeat: "all", "lib.view": "folders", dopDevices: ["AppleUSBAudioEngine:Q7"], ratings: true };
+  const android = { look: "material", language: "auto", volumeSkip: true, bitPerfectOutputs: ["usb:20b1:3008"] };
+  const there = store(page);
+  assert.ok(restoreUi(there, mac));
+  assert.deepEqual(there.items(), {
+    language: "de",
+    fades: "false",
+    repeat: '"all"',
+    "lib.view": '"folders"',
+    dopDevices: '["AppleUSBAudioEngine:Q7"]',
+    ratings: "true",
+  });
+  assert.ok(restoreUi(there, android));
+  // ("auto" as the page keeps it: the system's language.)
+  assert.equal(there.getItem("language"), "auto");
+  assert.equal(JSON.parse(there.getItem("look")), "material");
+  assert.equal(JSON.parse(there.getItem("volumeSkip")), true);
+  // And back the other way it reads as they wrote it, but the language that follows the system.
+  const { language, ...rest } = android;
+  assert.equal(language, "auto");
+  assert.deepEqual(packUi(there), rest);
 });
 
 test("none in the backup: none kept", () => {
@@ -60,12 +101,16 @@ test("none in the backup: none kept", () => {
   assert.equal(there.length, 0);
 });
 
-test("another app's settings leave the page's as they are", () => {
-  // The Android app's own ui-settings.json: no "localStorage" in it.
+test("what isn't settings leaves the page's as they are", () => {
   const there = store(page);
-  assert.ok(!restoreUi(there, { look: "glass", language: "ru", dspByDevice: {} }));
-  assert.ok(!restoreUi(there, { localStorage: ["look"] }));
+  assert.ok(!restoreUi(there, ["look"]));
   assert.ok(!restoreUi(there, "look"));
   assert.ok(!restoreUi(there, undefined));
+  assert.deepEqual(there.items(), page);
+});
+
+test("a write that fails half way puts the settings back as they were", () => {
+  const there = store(page, "ratings");
+  assert.throws(() => restoreUi(there, { language: "de", fades: false, ratings: true }), /Quota/);
   assert.deepEqual(there.items(), page);
 });

@@ -715,7 +715,8 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
     case "settings_backup_open":
       return (/settings/i.test(String(args.path)) ? { app: "0.30.2" } : null) as T;
     case "settings_backup_restore":
-    case "settings_backup_take_ui":
+    case "settings_backup_pending_ui":
+    case "settings_backup_ui_done":
       return null as T;
     case "set_dsp": {
       // Like the backend: kept for that output; what plays restarts only if it plays there.

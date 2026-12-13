@@ -8,10 +8,13 @@ import { restoreUi } from "$lib/uiBackup";
 export async function init() {
   if (!("__TAURI_INTERNALS__" in window)) return;
   try {
-    // Taken once: the core lets go of it as it answers.
-    const pending = await invoke<{ settings: unknown } | null>("settings_backup_take_ui");
-    if (pending) restoreUi(localStorage, pending.settings);
+    const pending = await invoke<{ settings: unknown } | null>("settings_backup_pending_ui");
+    if (!pending) return;
+    restoreUi(localStorage, pending.settings);
+    // Only now, every one written: the core lets go of them.
+    await invoke("settings_backup_ui_done");
   } catch {
-    // (An engine without the command, or no room to write: the settings stay as they were.)
+    // (An engine without the command, or no room to write: the settings stay as they were, and
+    // the backup's wait for the next start.)
   }
 }

@@ -90,6 +90,11 @@
   let bpOffer = $derived(bitPerfectOffer(picked));
   /** The picked output is in Bit-perfect mode. */
   let bitPerfectMode = $derived(!!picked && bitPerfectOutputs.includes(picked.key));
+  /** The access a track is played with. A local output in Bit-perfect mode is the app's alone
+   *  whatever the switch says: on a Mac or PC the mode turned the switch on with it; on Linux
+   *  the engine opens a sound card for itself anyway, and the switch only tells the core whether
+   *  DSD may go as DoP (which the mode, of all things, mustn't turn into PCM). */
+  let accessExclusive = $derived(exclusive || (bitPerfectMode && bpOffer === "exclusive"));
   /** The mode's sends to the core, one after another in the order made: a track starts only
    *  after the last of them (see `playIndex`), so never with processing the mode passes by. */
   let bitPerfectSends: Promise<unknown> = Promise.resolve();
@@ -132,9 +137,13 @@
     save("bitPerfectOutputs", next);
     const take = on && modeNeedsExclusive(offer, isLinux) && !exclusive;
     const playing = status.active && !testing && index >= 0;
+    // Linux with the switch off: the access a DSD file plays with changes with the mode (see
+    // `accessExclusive`), DoP or PCM, which only a new start of it takes in.
+    const access = isLinux && !exclusive && offer === "exclusive" && playing && dop && now?.signal.dsdRate != null;
     // (Not if the mode left it meanwhile: Exclusive access turned off again took it out.)
-    sendBitPerfect(next, !(take && playing), () => {
+    sendBitPerfect(next, !((take || access) && playing), () => {
       if (take && bitPerfectOutputs.includes(d.key)) exclusive = true;
+      else if (access && status.active && !testing && index >= 0) playIndex(index, status.position, status.paused);
     });
   }
   /** Exclusive access off (a Mac or PC): the outputs that need it leave the mode. The switch of
@@ -508,7 +517,7 @@
       // Not before the core has the outputs in Bit-perfect mode (see `sendBitPerfect`).
       await bitPerfectSends;
       await api.setQueue($state.snapshot(queue), i, knownRev);
-      now = await api.playFile(queue[i], selected, exclusive, startAt, dop, i, paused);
+      now = await api.playFile(queue[i], selected, accessExclusive, startAt, dop, i, paused);
       knownRev = now.rev;
       index = i;
       error = null;
@@ -1401,7 +1410,7 @@
   {:else if screen === "eq"}
     <main class="lib">
       {#key eqAdopted}
-        <Equalizer {devices} device={selected} deviceName={dspDeviceName} convolution={ir} pick={eqPick} onpickopened={() => (eqPick = null)} onsignal={eqSignal} onstate={(s) => (eqState = s)} onpickir={pickIr} onclearir={() => applyDsp({ ...dsp, convolution: null })} />
+        <Equalizer {devices} device={selected} deviceName={dspDeviceName} convolution={ir} bitPerfect={bitPerfectMode} pick={eqPick} onpickopened={() => (eqPick = null)} onsignal={eqSignal} onstate={(s) => (eqState = s)} onpickir={pickIr} onclearir={() => applyDsp({ ...dsp, convolution: null })} />
       {/key}
     </main>
   {:else if screen === "settings"}
@@ -1488,7 +1497,7 @@
 
   <UpdateNotice playing={status.active && !status.paused} />
   {#if abx.request}
-    <AbxDialog request={abx.request} device={selected} {exclusive} onclose={endAbx} />
+    <AbxDialog request={abx.request} device={selected} exclusive={accessExclusive} onclose={endAbx} />
   {/if}
   <CrashNotice bind:showing={crashShowing} />
   {#if gotoMenu && now && !testing}

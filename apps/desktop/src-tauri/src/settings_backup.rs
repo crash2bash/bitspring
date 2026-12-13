@@ -16,7 +16,8 @@
 //! (`apply_at_start`, first thing in the Tauri app's setup), so nothing still running can write
 //! its old settings over it. The library's lists wait beside its index for its load
 //! (`library-restore.json`, library.rs), and the page's own settings for the page
-//! (`settings_backup_take_ui`, before it reads any of them).
+//! (`settings_backup_pending_ui`, before it reads any of them; let go of once it has them all,
+//! `settings_backup_ui_done`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -43,7 +44,7 @@ const STAGED: &str = "settings-restore.json";
 const LIBRARY_RESTORE: &str = "library-restore.json";
 
 /// Beside the stores: the backup's settings of the page's own, `{"settings": ...}`, until the
-/// page takes them (`settings_backup_take_ui`).
+/// page has them all in place (`settings_backup_ui_done`).
 const UI_RESTORE: &str = "ui-settings-restore.json";
 
 /// The app's own settings, as a backup names them.
@@ -91,6 +92,10 @@ fn fits(name: &str, v: &Value) -> bool {
         _ => false,
     }
 }
+
+/// Where Linux mounts a drive (a USB disk, a NAS share): a folder under one is kept from a backup
+/// though the drive is out now, as the library keeps such a folder while it is.
+const DRIVES: [&str; 3] = ["/media", "/mnt", "/run/media"];
 
 /// Of the library's index, only its folder lists (the tracks are skipped as they are read).
 #[derive(Deserialize, Default)]
@@ -172,24 +177,29 @@ pub fn read(text: &str) -> Option<Backup> {
         None => (None, Vec::new()),
         Some(l) => {
             let l = l.as_object()?;
-            let folders = strings(l.get("folders")?)?;
+            let source = strings(l.get("folders")?)?;
             let skipped = match l.get("skipped") {
                 Some(s) => strings(s)?,
                 None => Vec::new(),
             };
-            // (Only folders this computer can name: a phone's, a hand-edited "/" or "..", would
-            // be walked at every start.)
-            (Some(folders.into_iter().filter(|f| on_this_system(f)).collect()), skipped.into_iter().filter(|f| on_this_system(f)).collect())
+            // Only folders this computer has: another computer's or a phone's (a Windows drive,
+            // /storage/emulated/0), a hand-edited "/" or "..", would be walked at every start.
+            let kept: Vec<String> = source.iter().filter(|f| here(f)).cloned().collect();
+            // A list of which nothing is here (all of it the other computer's) leaves this
+            // computer's as they are: only a list that was empty empties it.
+            let folders = (source.is_empty() || !kept.is_empty()).then_some(kept);
+            (folders, skipped.into_iter().filter(|f| here(f)).collect())
         }
     };
     Some(Backup { app: o.get("app").and_then(Value::as_str).unwrap_or_default().to_string(), files, folders, skipped })
 }
 
-/// A folder this system can name as it is: a whole path (Linux: from "/"), not a root, with no
-/// ".." in it.
-fn on_this_system(path: &str) -> bool {
+/// A folder this computer has: a whole path (Linux: from "/"), not a root, with no ".." in it,
+/// that is there now or is on a drive that is out (see [`DRIVES`]).
+fn here(path: &str) -> bool {
     let p = Path::new(path);
-    p.is_absolute() && p.parent().is_some() && !p.components().any(|c| c == Component::ParentDir)
+    let named = p.is_absolute() && p.parent().is_some() && !p.components().any(|c| c == Component::ParentDir);
+    named && (p.exists() || DRIVES.iter().any(|d| p.starts_with(d) && p != Path::new(d)))
 }
 
 /// Every file of `backup` reads as the core reads its own ([`read`] checks their shape only):
@@ -216,6 +226,7 @@ fn read_file(path: &Path) -> io::Result<String> {
 
 /// Leave `text` (a backup [`read`] took) in `dir` for the next start to put in place.
 pub fn stage(dir: &Path, text: &str) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
     write_atomically(&dir.join(STAGED), text)
 }
 
@@ -359,13 +370,11 @@ fn strings(v: &Value) -> Option<Vec<String>> {
     v.as_array()?.iter().map(|s| s.as_str().map(str::to_string)).collect()
 }
 
+/// `text` in `file`, whole or not at all: written beside it first, then put in its place, so a
+/// write that fails (a full disk) leaves what was there, a backup saved before over it too.
 fn write_atomically(file: &Path, text: &str) -> io::Result<()> {
-    if let Some(d) = file.parent() {
-        fs::create_dir_all(d)?;
-    }
-    let tmp = beside(file, "restore-tmp");
-    fs::write(&tmp, text)?;
-    fs::rename(&tmp, file).inspect_err(|_| {
+    let tmp = beside(file, "tmp");
+    fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, file)).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })
 }
@@ -398,7 +407,8 @@ pub async fn settings_backup_save(app: AppHandle, path: String, ui: Value) -> Re
             return Err(UserError::other("the settings don't read back"));
         }
         let path = PathBuf::from(path);
-        fs::write(&path, text).map_err(UserError::other)?;
+        // (Over a backup saved before: that one stays if this can't be written whole.)
+        write_atomically(&path, &text).map_err(UserError::other)?;
         Ok(name_of(&path))
     })
     .await
@@ -448,13 +458,20 @@ pub async fn settings_backup_restore(app: AppHandle, path: String) -> Result<(),
 }
 
 /// The page's own settings from the backup restored at this start (`{"settings": ...}`, see
-/// uiBackup.ts), once: they are let go of as they are handed over. None when there are none.
+/// uiBackup.ts); None when there are none. Kept until the page says it has them all in place
+/// (`settings_backup_ui_done`): a page that couldn't write them gets them again next time.
 #[tauri::command]
-pub fn settings_backup_take_ui(app: AppHandle) -> Option<Value> {
-    let file = app.path().app_data_dir().ok()?.join(UI_RESTORE);
-    let text = fs::read_to_string(&file).ok();
-    let _ = fs::remove_file(&file);
-    serde_json::from_str::<Value>(&text?).ok().filter(|v| v.get("settings").is_some())
+pub fn settings_backup_pending_ui(app: AppHandle) -> Option<Value> {
+    let text = fs::read_to_string(app.path().app_data_dir().ok()?.join(UI_RESTORE)).ok()?;
+    serde_json::from_str::<Value>(&text).ok().filter(|v| v.get("settings").is_some())
+}
+
+/// The page has the restored settings in place: they are let go of.
+#[tauri::command]
+pub fn settings_backup_ui_done(app: AppHandle) {
+    if let Ok(dir) = app.path().app_data_dir() {
+        let _ = fs::remove_file(dir.join(UI_RESTORE));
+    }
 }
 
 #[cfg(test)]
@@ -470,20 +487,38 @@ mod tests {
         d
     }
 
-    /// A computer's data folder, with what a backup holds and what it doesn't.
+    /// A folder of music on this computer, with one skipped in it: (the folder, the skipped one).
+    fn music() -> (String, String) {
+        let m = tmp().join("Music");
+        fs::create_dir_all(m.join("Podcasts")).unwrap();
+        let text = |p: PathBuf| p.to_str().unwrap().to_string();
+        (text(m.clone()), text(m.join("Podcasts")))
+    }
+
+    /// A computer's data folder, with what a backup holds and what it doesn't. Its library has
+    /// a folder here and one on a NAS that is out now.
     fn computer() -> PathBuf {
         let d = tmp();
         fs::write(d.join("eq.json"), r#"{"presets":[{"id":"a","name":"HD 600","bands":[]}]}"#).unwrap();
         fs::write(d.join("playlists.json"), r#"[{"id":"p1","name":"Road","created":1,"updated":2,"entries":[]}]"#).unwrap();
-        fs::write(d.join("library.json"), r#"{"folders":["/home/me/Music","/mnt/nas/Hi-Res"],"tracks":[{"path":"/x.flac"}],"skipped":["/home/me/Music/Podcasts"]}"#).unwrap();
+        let (music, podcasts) = music();
+        let index = json!({ "folders": [music, "/mnt/nas/Hi-Res"], "tracks": [{ "path": "/x.flac" }], "skipped": [podcasts] });
+        fs::write(d.join("library.json"), index.to_string()).unwrap();
         // Not in a backup: what holds sign-ins, and what the app measured.
         fs::write(d.join("network.json"), r#"{"smb":[{"host":"nas"}]}"#).unwrap();
         fs::write(d.join("loudness.json"), "{}").unwrap();
         d
     }
 
+    /// The page's settings as uiBackup.ts hands them over: flat, as the native apps keep theirs.
     fn ui() -> Value {
-        json!({ "localStorage": { "look": "\"glass\"", "language": "ru", "dspByDevice": { "alsa:Q7:0": { "settings": { "headroom": true } } } } })
+        json!({ "look": "glass", "language": "ru", "dspByDevice": { "alsa:Q7:0": { "settings": { "headroom": true } } } })
+    }
+
+    /// The library's folder lists `folders` read from a backup (the computer it is read on is
+    /// this one).
+    fn lists(folders: Value, skipped: Value) -> Backup {
+        read(&json!({ "format": FORMAT, "version": 1, "library": { "folders": folders, "skipped": skipped } }).to_string()).unwrap()
     }
 
     #[test]
@@ -498,8 +533,12 @@ mod tests {
         assert!(!text.contains("/x.flac"));
         let back = read(&text).unwrap();
         assert_eq!(back.app, "0.30.2");
-        assert_eq!(back.folders.as_deref(), Some(&["/home/me/Music".to_string(), "/mnt/nas/Hi-Res".to_string()][..]));
-        assert_eq!(back.skipped, ["/home/me/Music/Podcasts"]);
+        let folders = back.folders.clone().unwrap();
+        assert_eq!(folders.len(), 2);
+        assert!(folders[0].ends_with("/Music"));
+        assert_eq!(folders[1], "/mnt/nas/Hi-Res");
+        assert_eq!(back.skipped.len(), 1);
+        assert!(back.skipped[0].ends_with("/Music/Podcasts"));
         assert!(backup_reads(&back));
     }
 
@@ -525,7 +564,7 @@ mod tests {
         assert_eq!(fs::read_to_string(fresh.join("library.json")).unwrap(), index);
         let lists: Value = serde_json::from_str(&fs::read_to_string(fresh.join(LIBRARY_RESTORE)).unwrap()).unwrap();
         assert_eq!(lists["folders"].as_array().unwrap().len(), 2);
-        assert_eq!(lists["skipped"][0], "/home/me/Music/Podcasts");
+        assert!(lists["skipped"][0].as_str().unwrap().ends_with("/Music/Podcasts"));
         // Once only.
         assert!(!apply_staged(&fresh).unwrap());
     }
@@ -565,9 +604,10 @@ mod tests {
         assert!(read(r#"{"format":"bitspring-settings","version":1,"files":{"playlists.json":[{"id":"p","name":"N","entries":[]}]}}"#).is_none());
         assert!(read(r#"{"format":"bitspring-settings","version":1,"files":{"eq.json":{"presets":[{"id":"a"}]}}}"#).is_none());
         // Only folders this computer can name as they are.
-        let lists = read(r#"{"format":"bitspring-settings","version":1,"library":{"folders":["/","Music","/home/me/Music","/home/me/../..","./x"],"skipped":["/home/me/Music/..","/home/me/Music/Old"]}}"#).unwrap();
-        assert_eq!(lists.folders.unwrap(), ["/home/me/Music"]);
-        assert_eq!(lists.skipped, ["/home/me/Music/Old"]);
+        let (music, _) = music();
+        let b = lists(json!(["/", "Music", music, format!("{music}/../.."), "./x"]), json!([format!("{music}/.."), "/media/me/USB/Old"]));
+        assert_eq!(b.folders.unwrap(), [music]);
+        assert_eq!(b.skipped, ["/media/me/USB/Old"]);
         // Files it doesn't know are left out (a newer app's, or put in by hand).
         let b = read(r#"{"format":"bitspring-settings","version":1,"files":{"network.json":{"smb":[]},"eq.json":{"presets":[]}}}"#).unwrap();
         assert_eq!(b.files.keys().collect::<Vec<_>>(), ["eq.json"]);
@@ -648,6 +688,52 @@ mod tests {
     }
 
     #[test]
+    fn folders_this_computer_has_none_of_leave_its_own_alone() {
+        // A Windows PC's drives, a phone's storage: none of them here, so the library keeps
+        // the folders it has (no list waits for it), not none.
+        for theirs in [json!(["C:\\Music", "D:\\Hi-Res"]), json!(["/storage/emulated/0", "/storage/1234-ABCD/Music"])] {
+            assert!(lists(theirs.clone(), json!([])).folders.is_none());
+            let d = computer();
+            stage(&d, &json!({ "format": FORMAT, "version": 1, "files": { "eq.json": { "presets": [] } }, "library": { "folders": theirs, "skipped": [] } }).to_string()).unwrap();
+            assert!(apply_staged(&d).unwrap());
+            assert!(!d.join(LIBRARY_RESTORE).exists());
+        }
+        // Some here, some not: only those here are kept.
+        let (music, _) = music();
+        assert_eq!(lists(json!(["C:\\Music", music, "/run/media/me/USB"]), json!([])).folders.unwrap(), [music, "/run/media/me/USB".to_string()]);
+        // (But a drive's mount point itself is no folder of music.)
+        assert!(lists(json!(["/mnt", "/media"]), json!([])).folders.is_none());
+    }
+
+    #[test]
+    fn a_backup_with_no_folders_empties_the_library_lists() {
+        // The other computer's library had no folders at all: that is restored too.
+        let b = lists(json!([]), json!([]));
+        assert_eq!(b.folders.as_deref(), Some(&[][..]));
+        let d = computer();
+        stage(&d, &json!({ "format": FORMAT, "version": 1, "library": { "folders": [], "skipped": [] } }).to_string()).unwrap();
+        assert!(apply_staged(&d).unwrap());
+        let waiting: Value = serde_json::from_str(&fs::read_to_string(d.join(LIBRARY_RESTORE)).unwrap()).unwrap();
+        assert_eq!(waiting["folders"], json!([]));
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_the_backup_saved_before() {
+        let d = tmp();
+        let file = d.join("BitSpring settings.json");
+        fs::write(&file, "the last good backup").unwrap();
+        // The new one can't be written (as on a full disk).
+        fs::create_dir_all(beside(&file, "tmp").join("x")).unwrap();
+        assert!(write_atomically(&file, "a new backup").is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "the last good backup");
+        // And one that can is all there.
+        fs::remove_dir_all(beside(&file, "tmp")).unwrap();
+        write_atomically(&file, "a new backup").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "a new backup");
+        assert!(!beside(&file, "tmp").exists());
+    }
+
+    #[test]
     fn the_android_apps_backup_reads_here() {
         // As SettingsBackup.kt writes it: its own settings, a phone's folders.
         let text = r#"{"format":"bitspring-settings","version":1,"app":"0.30.2","files":{"ui-settings.json":{"look":"glass"},"eq.json":{"presets":[]},"playlists.json":null},"library":{"folders":["/storage/emulated/0"],"skipped":[]}}"#;
@@ -656,5 +742,7 @@ mod tests {
         assert_eq!(b.files.len(), 3);
         assert!(b.files["playlists.json"].is_none());
         assert!(backup_reads(&b));
+        // (The phone's folders aren't this computer's: its own stay.)
+        assert!(b.folders.is_none());
     }
 }
