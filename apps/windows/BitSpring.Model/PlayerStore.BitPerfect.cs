@@ -145,20 +145,25 @@ public sealed partial class PlayerStore
         });
     }
 
-    /// <summary>Exclusive access turned off: this computer's outputs leave the mode (it is that access); a network player's stay.</summary>
-    private void LeaveBitPerfectWithoutExclusive()
+    /// <summary>
+    /// Exclusive access turned off: this computer's outputs leave the mode (it is that access); a
+    /// network player's stay. The core is told without a restart of its own, and
+    /// <paramref name="then"/> (the switch to shared access, which restarts what plays once) runs
+    /// after it has the mode off, so the track starts shared and processed, once. False when no
+    /// output of this computer's was in the mode (nothing sent; <paramref name="then"/> not run).
+    /// </summary>
+    private bool LeaveBitPerfectWithoutExclusive(Action then)
     {
         var local = BitPerfectOutputs.Where(k => !IsNetworkKey(k)).ToList();
         if (local.Count == 0)
         {
-            return;
+            return false;
         }
         IReadOnlyList<string> next = [.. BitPerfectOutputs.Except(local)];
         BitPerfectOutputs = next;
         settings.Put(BitPerfectKey, next);
-        // (The core restarts what plays itself if its output left: the switch's own restart may
-        // reach it first, and must not find the mode still on.)
-        _ = SendBitPerfectAsync(next, restart: true);
+        _ = SendBitPerfectAsync(next, restart: false, then: then);
+        return true;
     }
 
     /// <summary>

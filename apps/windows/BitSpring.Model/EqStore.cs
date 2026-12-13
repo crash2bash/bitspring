@@ -92,8 +92,11 @@ public sealed partial class EqStore : ObservableObject
 
     public StoredPreset? Editing => Eqs?.Preset(EditId);
 
-    /// <summary>The preset shown plays on this output.</summary>
-    public bool Heard => Eqs is { } s && EqMath.Heard(s, DeviceKey);
+    /// <summary>The preset shown is this output's: the EQ switch, kept through its Bit-perfect mode.</summary>
+    public bool Bound => Eqs is { } s && EqMath.Heard(s, DeviceKey);
+
+    /// <summary>The preset shown plays on this output: not in its Bit-perfect mode, which passes the EQ by (Compare means nothing then).</summary>
+    public bool Heard => Bound && !Player.BitPerfectModeOn;
 
     /// <summary>Compare is on (and only means something while the preset is heard).</summary>
     public bool Bypass => Eqs?.Bypass ?? false;
@@ -140,11 +143,16 @@ public sealed partial class EqStore : ObservableObject
 
     private void OnPlayerChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(PlayerStore.EqState) or nameof(PlayerStore.Selected) or nameof(PlayerStore.Devices))
+        if (e.PropertyName == nameof(PlayerStore.BitPerfectModeOn))
+        {
+            OnPropertyChanged(nameof(Heard));
+        }
+        else if (e.PropertyName is nameof(PlayerStore.EqState) or nameof(PlayerStore.Selected) or nameof(PlayerStore.Devices))
         {
             OnPropertyChanged(nameof(Eqs));
             OnPropertyChanged(nameof(EditId));
             OnPropertyChanged(nameof(Editing));
+            OnPropertyChanged(nameof(Bound));
             OnPropertyChanged(nameof(Heard));
             OnPropertyChanged(nameof(Bypass));
             OnPropertyChanged(nameof(DeviceName));
@@ -611,7 +619,7 @@ public sealed partial class EqStore : ObservableObject
             return Task.CompletedTask;
         }
         string device = Device;
-        var binding = Heard ? DeviceEq.Off : DeviceEq.PresetOf(id);
+        var binding = Bound ? DeviceEq.Off : DeviceEq.PresetOf(id);
         return RunAsync(a => a.EqBindDeviceAsync(device, binding));
     }
 

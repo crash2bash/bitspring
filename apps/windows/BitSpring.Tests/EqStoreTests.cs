@@ -46,6 +46,27 @@ public sealed class EqStoreTests
     }
 
     [Fact]
+    public async Task InBitPerfectModeThePresetIsKeptButNotHeard()
+    {
+        var (eq, player, core) = await Open();
+        player.SetBitPerfectMode(true);
+        // The switch stays the output's; the core passes the EQ by, so it isn't heard, and
+        // Compare (enabled by Heard on the page) means nothing.
+        Assert.True(eq.Bound);
+        Assert.False(eq.Heard);
+        Assert.Equal("eq1", eq.EditId);
+        // The switch turns the output's EQ off, as it shows it on.
+        await eq.ToggleOnAsync();
+        Assert.False(eq.Bound);
+        Assert.False(eq.Heard);
+        await eq.ToggleOnAsync();
+        Assert.True(eq.Bound);
+        player.SetBitPerfectMode(false);
+        Assert.True(eq.Heard);
+        Assert.Empty(core.BitPerfectOutputs);
+    }
+
+    [Fact]
     public async Task OffOnTheQ7TheDesignsPresetsAreKeptAndItPlaysBitPerfect()
     {
         var (eq, player, _) = await Open(playing: false);

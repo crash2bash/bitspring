@@ -45,14 +45,15 @@ public sealed class SettingsBackupTests : IDisposable
     [Fact]
     public void ABackupHoldsTheSettingsNotTheSecretsNorTheIndex()
     {
-        string text = SettingsBackup.Pack(Computer(), "0.30.2");
+        string d = Computer();
+        string text = SettingsBackup.Pack(d, "0.30.2");
         var o = JsonNode.Parse(text)!.AsObject();
         Assert.Equal(["eq.json", "playlists.json", "ui-settings.json"], o["files"]!.AsObject().Select(f => f.Key).Order());
         Assert.Equal("bitspring-settings", (string?)o["format"]);
         Assert.Equal(1, (int?)o["version"]);
         Assert.DoesNotContain("network.json", text);
         Assert.DoesNotContain("x.flac", text);
-        var back = SettingsBackup.Read(text)!;
+        var back = SettingsBackup.Read(text, SettingsBackup.KnownHosts(d))!;
         Assert.Equal("0.30.2", back.App);
         Assert.Equal([@"D:\Music", @"\\nas\Hi-Res"], back.Folders);
         Assert.Equal([@"D:\Music\Podcasts"], back.Skipped);
@@ -80,7 +81,8 @@ public sealed class SettingsBackupTests : IDisposable
         // The folder lists wait for the core; the computer's own index isn't touched.
         Assert.Equal(index, Read(fresh, "library.json"));
         var lists = JsonNode.Parse(Read(fresh, SettingsBackup.LibraryRestore))!.AsObject();
-        Assert.Equal(2, lists["folders"]!.AsArray().Count);
+        // (Not the share on a computer this one's library has never been to.)
+        Assert.Equal([@"D:\Music"], lists["folders"]!.AsArray().Select(f => (string?)f));
         Assert.Equal(@"D:\Music\Podcasts", (string?)lists["skipped"]![0]);
         // Once only.
         Assert.False(SettingsBackup.ApplyStaged(fresh));
@@ -141,7 +143,15 @@ public sealed class SettingsBackupTests : IDisposable
               "folders":["/","Music","C:","/Users/me/Music","D:\\Music","E:/Hi-Res","F:\\","\\\\nas\\music","\\\\nas","\\\\?\\C:\\x","D:\\Music\\..\\..","\\\\nas\\music\\..\\x"],
               "skipped":["/storage/emulated/0/Podcasts","D:\\Music\\Podcasts"]}}
             """)!;
-        Assert.Equal([@"D:\Music", "E:/Hi-Res", @"F:\", @"\\nas\music"], lists.Folders);
+        Assert.Equal([@"D:\Music", "E:/Hi-Res", @"F:\"], lists.Folders);
+        // A share is taken where the library has one on that computer already.
+        var known = SettingsBackup.Read("""
+            {"format":"bitspring-settings","version":1,"library":{"folders":["\\\\NAS\\music","\\\\evil\\x"],"skipped":["\\\\evil\\y","\\\\nas\\music\\old"]}}
+            """, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "nas" })!;
+        Assert.Equal([@"\\NAS\music"], known.Folders);
+        Assert.Equal([@"\\nas\music\old"], known.Skipped);
+        // Only another computer's share: the library here stays as it is.
+        Assert.Null(SettingsBackup.Read("""{"format":"bitspring-settings","version":1,"library":{"folders":["\\\\evil\\x"]}}""")!.Folders);
         Assert.Equal([@"D:\Music\Podcasts"], lists.Skipped);
         // A Mac's or a phone's backup: the library's folders here stay as they are.
         var phone = SettingsBackup.Read("""{"format":"bitspring-settings","version":1,"library":{"folders":["/storage/emulated/0"],"skipped":[]}}""")!;
@@ -149,6 +159,95 @@ public sealed class SettingsBackupTests : IDisposable
         Assert.True(phone.IsEmpty);
         // An empty list is one: the backed-up computer had no folders.
         Assert.Equal([], SettingsBackup.Read("""{"format":"bitspring-settings","version":1,"library":{"folders":[]}}""")!.Folders!);
+    }
+
+    [Fact]
+    public void TheLibrarysOwnSharesAreTheKnownComputers()
+    {
+        string d = Path.Join(root, "known");
+        Directory.CreateDirectory(d);
+        Assert.Empty(SettingsBackup.KnownHosts(d));
+        Write(d, "library.json", """{"folders":["D:\\Music","\\\\NAS\\music","\\\\?\\UNC\\x\\y"],"skipped":["\\\\box2\\a"],"tracks":[]}""");
+        var hosts = SettingsBackup.KnownHosts(d);
+        Assert.Equal(["box2", "nas"], hosts.Select(h => h.ToLowerInvariant()).Order());
+        Assert.Contains("Nas", hosts);
+    }
+
+    [Fact]
+    public void NetworkPathsInTheSettingsAreLeftOutUnlessTheLibraryKnowsTheComputer()
+    {
+        string backup = """
+            {"format":"bitspring-settings","version":1,"files":{"ui-settings.json":{
+              "language":"ru",
+              "lib.folder":"\\\\evil\\share\\Music",
+              "playedFrom":"folder\t\\\\evil\\share",
+              "other":"//evil/share/x",
+              "url":"file://evil/share/x",
+              "nt":"\\??\\UNC\\evil\\share\\x",
+              "ntSlash":"/??/UNC/evil/share/x",
+              "spaced":"  \\\\evil\\share",
+              "url4":"file:////evil/share/x",
+              "driveUrl":"file:///D:/IR/room.wav",
+              "device":"{0.0.0.00000000}.{6f3a1d52}",
+              "list":["C:\\a.wav","\\\\.\\pipe\\x","\\\\?\\C:\\b.wav"],
+              "dspByDevice":{
+                "usb:1":{"name":"Q7","settings":{"convolution":"\\\\evil\\ir\\room.wav","headroom":true}},
+                "usb:2":{"name":"DAC","settings":{"convolution":"D:\\IR\\room.wav"}},
+                "usb:3":{"name":"NAS","settings":{"convolution":"\\\\nas\\ir\\hall.wav"}}}}}}
+            """;
+        var ui = SettingsBackup.Read(backup, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "nas" })!.Files["ui-settings.json"]!.AsObject();
+        Assert.Equal("ru", (string?)ui["language"]);
+        Assert.False(ui.ContainsKey("lib.folder"));
+        Assert.False(ui.ContainsKey("playedFrom"));
+        Assert.False(ui.ContainsKey("other"));
+        Assert.False(ui.ContainsKey("url"));
+        // (The NT form .NET passes on as it is, spaces before a share, a share's file URL.)
+        Assert.False(ui.ContainsKey("nt"));
+        Assert.False(ui.ContainsKey("ntSlash"));
+        Assert.False(ui.ContainsKey("spaced"));
+        Assert.False(ui.ContainsKey("url4"));
+        Assert.Equal("file:///D:/IR/room.wav", (string?)ui["driveUrl"]);
+        Assert.Equal("{0.0.0.00000000}.{6f3a1d52}", (string?)ui["device"]);
+        Assert.Equal([@"C:\a.wav"], ui["list"]!.AsArray().Select(v => (string?)v));
+        var dsp = ui["dspByDevice"]!.AsObject();
+        Assert.False(dsp["usb:1"]!["settings"]!.AsObject().ContainsKey("convolution"));
+        Assert.True((bool)dsp["usb:1"]!["settings"]!["headroom"]!);
+        Assert.Equal(@"D:\IR\room.wav", (string?)dsp["usb:2"]!["settings"]!["convolution"]);
+        Assert.Equal(@"\\nas\ir\hall.wav", (string?)dsp["usb:3"]!["settings"]!["convolution"]);
+    }
+
+    [Fact]
+    public void ARestoreTakesSharesOnlyOnTheComputersTheLibraryHasNow()
+    {
+        string src = Computer();
+        Write(src, "ui-settings.json", """{"lib.folder":"\\\\nas\\Hi-Res","dspByDevice":{"usb:1":{"settings":{"convolution":"\\\\evil\\ir.wav"}}}}""");
+        string text = SettingsBackup.Pack(src, "0.30.2");
+        // This PC's library has a folder on the NAS already (Computer()), none on "evil".
+        string d = Computer();
+        SettingsBackup.Stage(d, text);
+        Assert.True(SettingsBackup.ApplyStaged(d));
+        string ui = Read(d, "ui-settings.json");
+        Assert.Contains("nas", ui);
+        Assert.DoesNotContain("evil", ui);
+        Assert.Contains("nas", Read(d, SettingsBackup.LibraryRestore));
+    }
+
+    [Fact]
+    public async Task SavingOverABackupReplacesItWholeOrNotAtAll()
+    {
+        string d = Path.Join(root, "saved");
+        Directory.CreateDirectory(d);
+        string file = Path.Join(d, "BitSpring settings.json");
+        await SettingsBackup.WriteFileAsync(file, "first", TestContext.Current.CancellationToken);
+        await SettingsBackup.WriteFileAsync(file, "second", TestContext.Current.CancellationToken);
+        Assert.Equal("second", File.ReadAllText(file));
+        Assert.Equal(["BitSpring settings.json"], Directory.GetFiles(d).Select(Path.GetFileName));
+        // A write that can't be done (cancelled here, as a full disk would stop it) leaves the backup there.
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SettingsBackup.WriteFileAsync(file, "third", cancelled.Token));
+        Assert.Equal("second", File.ReadAllText(file));
+        Assert.Single(Directory.GetFiles(d));
     }
 
     [Fact]

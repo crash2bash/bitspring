@@ -197,7 +197,8 @@ public sealed partial class EqualizerPage : Page
             }
 
             // The bar.
-            OnSwitch.IsOn = Eq.Heard;
+            // (The switch is the output's own: kept on through its Bit-perfect mode, which only passes the EQ by.)
+            OnSwitch.IsOn = Eq.Bound;
             OnSwitch.IsEnabled = Eq.Device.Length > 0;
             if (NameBox.FocusState == FocusState.Unfocused && NameBox.Text != d.Name)
             {
@@ -222,7 +223,8 @@ public sealed partial class EqualizerPage : Page
                 .ToList();
             SetSegments(PhaseRow, phases, d.Phase == EqPhase.Linear ? 1 : 0);
             string help = s.T(d.Phase == EqPhase.Linear ? "eq.phaseHelp.linear" : "eq.phaseHelp.minimum");
-            StatusText.Text = !Eq.Heard ? s.T("eq.offForDevice", ("device", s.DeviceLabel(Eq.DeviceName ?? "")))
+            StatusText.Text = Eq.Bound && !Eq.Heard ? s.T("bp.bypassed")
+                : !Eq.Heard ? s.T("eq.offForDevice", ("device", s.DeviceLabel(Eq.DeviceName ?? "")))
                 : Eq.Bypass ? s.T("eq.comparing")
                 : s.SplitHelp(help)?.After ?? help;
 
@@ -760,7 +762,7 @@ public sealed partial class EqualizerPage : Page
 
     private void OnSwitchToggled(object sender, RoutedEventArgs e)
     {
-        if (!syncing && OnSwitch.IsOn != Eq.Heard)
+        if (!syncing && OnSwitch.IsOn != Eq.Bound)
         {
             _ = Eq.ToggleOnAsync();
         }

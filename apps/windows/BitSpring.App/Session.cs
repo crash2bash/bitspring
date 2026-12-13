@@ -38,11 +38,13 @@ public sealed class Session
         Enhancers = new EnhancersPanel(store, ui);
         Output = new OutputPanel(store, ui);
         Eq = new EqStore(api, store, ui);
-        Settings = new SettingsStore(store, api, settings, dictionaries, UiLocale.SystemTags(), Version) { DataFolder = dataFolder, BeforeBackup = () => Playlists.FlushAsync() };
         Streaming = new StreamingStore(api, store, settings, ui) { Allowed = options.Channel.HasStreaming() };
         Network = new NetworkStore(api, store, settings, ui);
         Updates = new UpdateStore(api, store, ui);
-        Playlists = new PlaylistStore(api, store, Library, Streaming, ui);
+        var playlists = new PlaylistStore(api, store, Library, Streaming, ui);
+        Playlists = playlists;
+        // (After the playlists: a backup waits for their writes on the way.)
+        Settings = new SettingsStore(store, api, settings, dictionaries, UiLocale.SystemTags(), Version) { DataFolder = dataFolder, BeforeBackup = playlists.FlushAsync };
         Lyrics = new LyricsStore(api, store, Settings, settings);
         Abx = new AbxStore(api, store, ui);
         Meters = new LevelMeters(api);

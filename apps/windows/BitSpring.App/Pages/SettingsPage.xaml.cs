@@ -160,7 +160,8 @@ public sealed partial class SettingsPage : Page
         string path = file.Path;
         await Settings.SaveBackupAsync(async text =>
         {
-            await File.WriteAllTextAsync(path, text);
+            // (Beside it first, then in its place: a failed write leaves the backup there before.)
+            await SettingsBackup.WriteFileAsync(path, text);
             return Path.GetFileName(path);
         });
     }

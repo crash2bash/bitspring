@@ -21,7 +21,7 @@ namespace BitSpring.Model;
 /// settings, the app starts again, and <see cref="ApplyStaged"/> puts it in place before the core
 /// or the UI read anything, so nothing still running can write its old settings over it.
 /// </remarks>
-public static class SettingsBackup
+public static partial class SettingsBackup
 {
     public const string FormatName = "bitspring-settings";
     public const int Version = 1;
@@ -125,8 +125,17 @@ public static class SettingsBackup
     /// <paramref name="text"/> as a backup; null when it is not one (another file picked, a newer
     /// format, or a part of it not what it should be: nothing of such a file is put in place).
     /// </summary>
-    public static Backup? Read(string text)
+    /// <remarks>
+    /// A backup can come from anyone, and a network path in it would have Windows connect to that
+    /// computer by itself, handing it the user's sign-in (NTLM): so a network share
+    /// (<c>\\host\share</c>) is taken only on a computer this PC's library already has folders on
+    /// (<paramref name="knownHosts"/>, <see cref="KnownHosts"/>), and the system's device paths
+    /// (<c>\\?\</c>, <c>\\.\</c>) never. That holds for the library's folders and for every path
+    /// in the app's settings (<see cref="ScrubPaths"/>).
+    /// </remarks>
+    public static Backup? Read(string text, IReadOnlySet<string>? knownHosts = null)
     {
+        var hosts = knownHosts ?? NoHosts;
         JsonObject? o;
         try
         {
@@ -158,7 +167,7 @@ public static class SettingsBackup
                     }
                     else if (Files[at].Fits(e))
                     {
-                        files[name] = e;
+                        files[name] = name == UiSettings.FileName ? ScrubPaths(e, hosts) : e;
                     }
                     else
                     {
@@ -178,9 +187,10 @@ public static class SettingsBackup
             // Only this computer's folders: a Mac's, a phone's or a hand-edited "C:\..\.." would
             // be looked for at every start. A backup whose folders are all another computer's
             // leaves the library's as they are, rather than emptying them.
-            var here = all.Where(IsWindowsFolder).ToList();
+            // A share on a computer the library doesn't know is left out too (see above).
+            var here = all.Where(f => IsWindowsFolder(f) && IsLocalOrKnown(f, hosts)).ToList();
             folders = all.Count > 0 && here.Count == 0 ? null : here;
-            skipped = [.. skip.Where(IsWindowsFolder)];
+            skipped = [.. skip.Where(f => IsWindowsFolder(f) && IsLocalOrKnown(f, hosts))];
         }
         return new Backup(o["app"] is JsonValue a && a.GetValueKind() == JsonValueKind.String ? a.GetValue<string>() : "", files, folders, skipped);
     }
@@ -203,6 +213,27 @@ public static class SettingsBackup
             }
         }
         return Encoding.UTF8.GetString(held.GetBuffer(), 0, (int)held.Length);
+    }
+
+    /// <summary>
+    /// Writes a saved backup to <paramref name="path"/> (the save dialog's file) whole or not at
+    /// all: to a file beside it first, which then takes its place. A write that fails (a full
+    /// disk, a drive pulled out) leaves the backup that was there before as it was.
+    /// </summary>
+    public static async Task WriteFileAsync(string path, string text, CancellationToken cancel = default)
+    {
+        string dir = Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
+        string tmp = Path.Join(dir, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.saving");
+        try
+        {
+            await File.WriteAllTextAsync(tmp, text, cancel).ConfigureAwait(false);
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch
+        {
+            Quietly(() => File.Delete(tmp));
+            throw;
+        }
     }
 
     /// <summary>Leaves <paramref name="text"/> (a backup <see cref="Read"/> took) in <paramref name="dataDir"/> for the next start to put in place.</summary>
@@ -239,7 +270,7 @@ public static class SettingsBackup
             Backup? backup;
             try
             {
-                backup = Read(File.ReadAllText(staged));
+                backup = Read(File.ReadAllText(staged), KnownHosts(dataDir));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -372,6 +403,136 @@ public static class SettingsBackup
             return parts.Length >= 2 && parts[0].Length > 0 && parts[1].Length > 0;
         }
         return false;
+    }
+
+    private static readonly IReadOnlySet<string> NoHosts = new HashSet<string>();
+
+    /// <summary>
+    /// The computers this PC's library has folders on now (its index's folders and skipped
+    /// folders that are network shares, <c>\\host\share</c>): those a backup's network paths may
+    /// name (<see cref="Read"/>). None when there is no index, or it can't be read.
+    /// </summary>
+    public static IReadOnlySet<string> KnownHosts(string dataDir)
+    {
+        LibraryLists? lists;
+        try
+        {
+            lists = ReadLists(Path.Join(dataDir, LibraryFile));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            lists = null;
+        }
+        var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string folder in (lists?.Folders ?? []).Concat(lists?.Skipped ?? []))
+        {
+            if (IsWindowsFolder(folder) && ShareHost(folder) is { } host)
+            {
+                hosts.Add(host);
+            }
+        }
+        return hosts;
+    }
+
+    /// <summary>
+    /// The computer a network path names (<c>\\host\…</c> or <c>//host/…</c>), else null; the
+    /// system's device paths (<c>\\?\</c>, <c>\\.\</c>) name none, and a <c>file://host/…</c>
+    /// URL names its host.
+    /// </summary>
+    private static string? ShareHost(string path)
+    {
+        string rest;
+        if (path.Length >= 2 && path[0] is '\\' or '/' && path[1] is '\\' or '/')
+        {
+            rest = path[2..];
+        }
+        else if (path.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+        {
+            rest = path[5..].TrimStart('/', '\\');
+        }
+        else
+        {
+            return null;
+        }
+        string host = rest.Split('\\', '/')[0];
+        return host.Length == 0 || host is "?" or "." ? null : host;
+    }
+
+    /// <summary>
+    /// A path that reaches past this computer, or into the system's devices: a network share
+    /// (<c>\\host\…</c>, <c>//host/…</c>), a device path (<c>\\?\…</c>, <c>\\.\…</c>) or a
+    /// <c>file:</c> URL that isn't a drive's (<c>file:///D:/…</c>). Also the NT form
+    /// <c>\??\UNC\host\…</c>, which .NET hands the system as it is: any start of two slashes, or
+    /// a slash and a <c>?</c>, whatever spaces come before it.
+    /// </summary>
+    private static bool IsRemoteOrDevice(string path)
+    {
+        string p = path.TrimStart();
+        if (p.Length >= 2 && p[0] is '\\' or '/' && p[1] is '\\' or '/' or '?')
+        {
+            return true;
+        }
+        // (file:////host/share is a share too: only a drive's URL stays.)
+        return p.StartsWith("file:", StringComparison.OrdinalIgnoreCase) && !DriveUrl().IsMatch(p);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^file:///[A-Za-z]:[\\/]", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex DriveUrl();
+
+    /// <summary>A path on this computer, or a share on a computer the library knows already (<paramref name="hosts"/>).</summary>
+    private static bool IsLocalOrKnown(string path, IReadOnlySet<string> hosts) =>
+        !IsRemoteOrDevice(path) || (ShareHost(path) is { } host && hosts.Contains(host));
+
+    /// <summary>
+    /// The app's settings (<c>ui-settings.json</c>) without the paths that reach past this
+    /// computer (<see cref="IsLocalOrKnown"/>): each such value is left out, and the listener
+    /// picks that file or folder again. The paths the settings hold now: each output's
+    /// convolution file (<c>dspByDevice.&lt;output&gt;.settings.convolution</c>), the folder open in
+    /// the Folders section (<c>lib.folder</c>) and where the queue was started
+    /// (<c>playedFrom</c>, "folder	&lt;path&gt;"). Every string in the file is looked at, not
+    /// these keys only (a newer app's or another platform's may hold others), each part between
+    /// tabs on its own.
+    /// </summary>
+    public static JsonNode ScrubPaths(JsonNode settings, IReadOnlySet<string> hosts)
+    {
+        Scrub(settings);
+        return settings;
+
+        bool Allowed(JsonNode? n) =>
+            n is not JsonValue v || v.GetValueKind() != JsonValueKind.String
+            || v.GetValue<string>().Split('\t').All(part => IsLocalOrKnown(part, hosts));
+
+        void Scrub(JsonNode? n)
+        {
+            if (n is JsonObject o)
+            {
+                foreach (string key in o.Select(p => p.Key).ToList())
+                {
+                    if (!Allowed(o[key]))
+                    {
+                        o.Remove(key);
+                    }
+                    else
+                    {
+                        Scrub(o[key]);
+                    }
+                }
+            }
+            else if (n is JsonArray a)
+            {
+                for (int i = a.Count - 1; i >= 0; i--)
+                {
+                    if (!Allowed(a[i]))
+                    {
+                        a.RemoveAt(i);
+                    }
+                    else
+                    {
+                        Scrub(a[i]);
+                    }
+                }
+            }
+        }
     }
 
     /// <summary>The index's folder lists; null when there is no index. Read as a stream: the tracks of a large library are never held. Throws when it is there and can't be read.</summary>

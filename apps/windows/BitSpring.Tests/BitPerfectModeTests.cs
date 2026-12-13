@@ -166,6 +166,25 @@ public sealed class BitPerfectModeTests
     }
 
     [Fact]
+    public async Task ExclusiveAccessOffWhilePlayingRestartsTheTrackOnce()
+    {
+        var p = await Player.Loaded(v => v["bitPerfectOutputs"] = new JsonArray(FakeBackend.Q7));
+        await p.Store.PlayIndexAsync(1);
+        Assert.Equal(SignalState.BitPerfect, p.Store.SignalState);
+        p.Core.Asked.Clear();
+        p.Slow.Held.Add("set_bit_perfect_outputs");
+        p.Store.PickExclusive(false);
+        // The setting is kept at once; the switch to shared access waits for the core to have the mode off.
+        Assert.False(p.Settings.Bool("exclusive", true));
+        Assert.Empty(p.Sent("play_file"));
+        await p.Slow.ReleaseAsync();
+        Assert.False(JsonNode.Parse(p.Sent("set_bit_perfect_outputs").Single())!["restart"]!.GetValue<bool>());
+        Assert.Single(p.Sent("play_file"));
+        Assert.Empty(p.Core.BitPerfectOutputs);
+        Assert.False(p.Store.BitPerfectModeOn);
+    }
+
+    [Fact]
     public async Task WithoutExclusiveAccessAtTheStartOnlyNetworkPlayersAreKept()
     {
         var p = await Player.Loaded(v =>

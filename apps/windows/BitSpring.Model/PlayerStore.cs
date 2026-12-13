@@ -1407,10 +1407,12 @@ public sealed partial class PlayerStore : ObservableObject
         }
         Exclusive = on;
         // Bit-perfect mode on this computer's outputs is exclusive access: without it, the mode
-        // is off there too.
-        if (!on)
+        // is off there too. The switch (and its one restart of what plays) waits for the core to
+        // have the mode off; the setting is kept at once.
+        if (!on && LeaveBitPerfectWithoutExclusive(() => OutputChanged()))
         {
-            LeaveBitPerfectWithoutExclusive();
+            settings.Put("exclusive", Exclusive);
+            return;
         }
         OutputChanged();
     }

@@ -85,7 +85,7 @@ public sealed partial class SettingsStore
             var (text, back) = await Task.Run(() =>
             {
                 string packed = SettingsBackup.Pack(dir, version);
-                return (packed, SettingsBackup.Read(packed));
+                return (packed, SettingsBackup.Read(packed, SettingsBackup.KnownHosts(dir)));
             });
             if (back is null || !await BackupReadsAsync(back))
             {
@@ -111,7 +111,9 @@ public sealed partial class SettingsStore
         try
         {
             string text = await read();
-            var backup = await Task.Run(() => SettingsBackup.Read(text));
+            string? dir = DataFolder;
+            // (As the next start will read it: network paths only to computers the library knows.)
+            var backup = await Task.Run(() => SettingsBackup.Read(text, dir is null ? null : SettingsBackup.KnownHosts(dir)));
             // (And by the core's own readers: a playlist it wouldn't read would leave none.)
             if (backup is null || backup.IsEmpty || !await BackupReadsAsync(backup))
             {
