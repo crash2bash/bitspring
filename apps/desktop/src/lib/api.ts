@@ -897,6 +897,8 @@ export const api = {
   setBitPerfectOutputs: (keys: string[], restart = true) => call<Signal | null>("set_bit_perfect_outputs", { keys, restart }),
   /** Every setting to the file `path` (the save dialog's): the core's stores and the page's own
    *  `ui` (see uiBackup.ts). The name it was saved under. */
+  /** Whether Settings → Backup is offered here (not on Windows: the native app has its own). */
+  settingsBackupAvailable: () => call<boolean>("settings_backup_available"),
   settingsBackupSave: (path: string, ui: unknown) => call<string>("settings_backup_save", { path, ui }),
   /** The file `path` read as a settings backup: the version of the app that saved it, or null
    *  when it is not one (another file, a newer format, a part the core couldn't read). */

@@ -62,8 +62,14 @@
   /** A backup read and waiting for the listener's yes: where it is and the version that saved it. */
   let backupPending = $state<{ path: string; version: string } | null>(null);
   let backupBusy = $state(false);
-  /** The phones' apps have backups of their own (the page there is no longer what ships). */
-  const hasBackup = !isIOS && !isAndroid;
+  /** Settings → Backup, where the core offers it: not on Windows, where the native app (with a
+   *  backup of its own) replaced the page, nor on the phones (theirs too). Hidden until it says. */
+  let hasBackup = $state(false);
+  if (!isIOS && !isAndroid)
+    api.settingsBackupAvailable().then(
+      (yes) => (hasBackup = yes),
+      () => {},
+    );
 
   async function saveBackup() {
     backupNote = null;

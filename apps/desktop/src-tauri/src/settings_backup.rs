@@ -21,7 +21,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use hifi_engine::UserError;
@@ -202,7 +202,18 @@ fn here(path: &str) -> bool {
     let p = Path::new(path);
     let foreign = p.components().any(|c| matches!(c, Component::Prefix(x) if !matches!(x.kind(), std::path::Prefix::Disk(_))));
     let named = !foreign && p.is_absolute() && p.parent().is_some() && !p.components().any(|c| c == Component::ParentDir);
-    named && (p.exists() || DRIVES.iter().any(|d| p.starts_with(d) && p != Path::new(d)))
+    // (A place drives are mounted in is never one: the library would scan every drive there,
+    // and it is there on every Linux computer, so being there says nothing.)
+    named && !mount_root(p) && (p.exists() || DRIVES.iter().any(|d| p.starts_with(d)))
+}
+
+/// Where drives are mounted, not a drive: /media, /mnt, /run/media, and the folder each user's
+/// drives go in (/run/media/<user>; /media/<user> on Ubuntu, for this computer's user).
+fn mount_root(p: &Path) -> bool {
+    let user = std::env::var_os("USER").filter(|u| !u.is_empty());
+    DRIVES.iter().any(|d| p == Path::new(d))
+        || p.parent() == Some(Path::new("/run/media"))
+        || (p.parent() == Some(Path::new("/media")) && user.is_some_and(|u| p.file_name() == Some(u.as_os_str())))
 }
 
 /// Every file of `backup` reads as the core reads its own ([`read`] checks their shape only):
@@ -301,9 +312,8 @@ impl Steps {
             if let Some(d) = file.parent() {
                 fs::create_dir_all(d)?;
             }
-            let tmp = beside(file, "restore-tmp");
-            self.ready.push((tmp.clone(), file.clone()));
-            fs::write(&tmp, text)?;
+            let tmp = write_new(file, text)?;
+            self.ready.push((tmp, file.clone()));
         }
         for (file, _) in writes {
             if !file.exists() {
@@ -376,10 +386,75 @@ fn strings(v: &Value) -> Option<Vec<String>> {
 /// `text` in `file`, whole or not at all: written beside it first, then put in its place, so a
 /// write that fails (a full disk) leaves what was there, a backup saved before over it too.
 fn write_atomically(file: &Path, text: &str) -> io::Result<()> {
-    let tmp = beside(file, "tmp");
-    fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, file)).inspect_err(|_| {
+    let tmp = write_new(file, text)?;
+    fs::rename(&tmp, file).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })
+}
+
+/// `text` in a new file of its own beside `file` (to be renamed into its place), for its owner
+/// only, as the core's stores are (store::save_json): settings name the listener's folders and
+/// devices. Its name is new, made for this write alone (never a file there already, which
+/// might be anyone's), and it is deleted if it can't be written whole. Where it is.
+fn write_new(file: &Path, text: &str) -> io::Result<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let mut open = fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    let mut tries = 0;
+    let (tmp, mut out) = loop {
+        let mut name = std::ffi::OsString::from(".");
+        name.push(file.file_name().unwrap_or_default());
+        name.push(format!(".{}-{}.tmp", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let tmp = file.with_file_name(name);
+        match open.open(&tmp) {
+            Ok(f) => break (tmp, f),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && tries < 100 => tries += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    let written = no_room(file).and_then(|()| out.write_all(text.as_bytes())).and_then(|()| out.sync_all());
+    drop(out);
+    match written {
+        Ok(()) => Ok(tmp),
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A full disk, for the tests: a write of one of these files fails half way.
+    static FULL: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn no_room(_file: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if FULL.with(|f| f.borrow().iter().any(|f| f == _file)) {
+        return Err(io::Error::new(io::ErrorKind::StorageFull, "no room"));
+    }
+    Ok(())
+}
+
+/// Whether this app has Settings → Backup: the Tauri app on Linux, and on a Mac (the developers'
+/// build). Not on Windows: the native app replaced the page there, and the page opens the files
+/// its settings name (EQ and convolution files) as they are, so a backup naming a share would
+/// have Windows sign in to it. Nor where the app is native (the door) or a phone's: those apps
+/// have their own.
+const AVAILABLE: bool = !cfg!(any(native_shell, mobile, windows));
+
+fn available() -> Result<(), UserError> {
+    if AVAILABLE { Ok(()) } else { Err(UserError::other("settings backups are the app's own here")) }
+}
+
+/// Whether Settings → Backup is offered (see [`AVAILABLE`]).
+#[tauri::command]
+pub fn settings_backup_available() -> bool {
+    AVAILABLE
 }
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, UserError> {
@@ -390,6 +465,9 @@ fn data_dir(app: &AppHandle) -> Result<PathBuf, UserError> {
 /// `settings_backup_restore` put in place. A failure leaves the settings as they were.
 #[cfg(all(desktop, not(native_shell)))]
 pub fn apply_at_start(app: &AppHandle) {
+    if !AVAILABLE {
+        return;
+    }
     let Ok(dir) = app.path().app_data_dir() else { return };
     match apply_staged(&dir) {
         Ok(true) => log::info!("settings restored from a backup"),
@@ -403,6 +481,7 @@ pub fn apply_at_start(app: &AppHandle) {
 /// one). The name it was saved under.
 #[tauri::command]
 pub async fn settings_backup_save(app: AppHandle, path: String, ui: Value) -> Result<String, UserError> {
+    available()?;
     tauri::async_runtime::spawn_blocking(move || {
         let dir = data_dir(&app)?;
         let text = pack(&dir, &ui, &app.package_info().version.to_string()).map_err(UserError::other)?;
@@ -428,6 +507,7 @@ pub struct BackupInfo {
 
 #[tauri::command]
 pub async fn settings_backup_open(path: String) -> Result<Option<BackupInfo>, UserError> {
+    available()?;
     tauri::async_runtime::spawn_blocking(move || {
         let text = read_file(Path::new(&path)).map_err(UserError::other)?;
         Ok(read(&text).filter(|b| !b.is_empty() && backup_reads(b)).map(|b| BackupInfo { app: b.app }))
@@ -437,13 +517,11 @@ pub async fn settings_backup_open(path: String) -> Result<Option<BackupInfo>, Us
 }
 
 /// The backup in the file `path` in place of the current settings: staged for the next start,
-/// then the app starts again (through its exit, which lets go of the DAC). Only the Tauri app on
-/// a computer restarts itself: elsewhere this is an error and nothing is staged.
+/// then the app starts again (through its exit, which lets go of the DAC). Only where backups
+/// are offered ([`AVAILABLE`]): elsewhere this is an error and nothing is staged.
 #[tauri::command]
 pub async fn settings_backup_restore(app: AppHandle, path: String) -> Result<(), UserError> {
-    if cfg!(any(native_shell, mobile)) {
-        return Err(UserError::other("restoring settings is the app's own here"));
-    }
+    available()?;
     let staged = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let text = read_file(Path::new(&path)).map_err(UserError::other)?;
@@ -465,6 +543,9 @@ pub async fn settings_backup_restore(app: AppHandle, path: String) -> Result<(),
 /// (`settings_backup_ui_done`): a page that couldn't write them gets them again next time.
 #[tauri::command]
 pub fn settings_backup_pending_ui(app: AppHandle) -> Option<Value> {
+    if !AVAILABLE {
+        return None;
+    }
     let text = fs::read_to_string(app.path().app_data_dir().ok()?.join(UI_RESTORE)).ok()?;
     serde_json::from_str::<Value>(&text).ok().filter(|v| v.get("settings").is_some())
 }
@@ -637,11 +718,12 @@ mod tests {
         stage(&d, &text).unwrap();
         // The playlists can't be written (as on a full disk): the EQ, written before them, isn't
         // put in place either.
-        fs::create_dir_all(d.join("playlists.json.restore-tmp")).unwrap();
+        FULL.with(|f| f.borrow_mut().push(d.join("playlists.json")));
         assert!(apply_staged(&d).is_err());
+        FULL.with(|f| f.borrow_mut().clear());
         assert_eq!(fs::read_to_string(d.join("eq.json")).unwrap(), eq);
         assert_eq!(fs::read_to_string(d.join("playlists.json")).unwrap(), playlists);
-        assert!(!d.join("eq.json.restore-tmp").exists());
+        assert_eq!(leftovers(&d), Vec::<String>::new());
         assert!(!d.join(LIBRARY_RESTORE).exists());
         assert!(!d.join(UI_RESTORE).exists());
         // Not tried again at the next start, over what is changed meanwhile.
@@ -662,7 +744,7 @@ mod tests {
         assert!(apply_staged(&d).is_err());
         assert_eq!(fs::read_to_string(d.join("eq.json")).unwrap(), eq);
         assert_eq!(fs::read_to_string(d.join("playlists.json")).unwrap(), playlists);
-        assert!(!d.join("eq.json.restore-tmp").exists());
+        assert_eq!(leftovers(&d), Vec::<String>::new());
         assert!(!d.join("eq.json.restore-old").exists());
         assert!(!d.join(LIBRARY_RESTORE).exists());
         assert!(!d.join(UI_RESTORE).exists());
@@ -704,8 +786,12 @@ mod tests {
         // Some here, some not: only those here are kept.
         let (music, _) = music();
         assert_eq!(lists(json!(["C:\\Music", music, "/run/media/me/USB"]), json!([])).folders.unwrap(), [music, "/run/media/me/USB".to_string()]);
-        // (But a drive's mount point itself is no folder of music.)
-        assert!(lists(json!(["/mnt", "/media"]), json!([])).folders.is_none());
+        // But where drives are mounted is no folder of music, though it is there on Linux.
+        let mut roots = vec!["/mnt".to_string(), "/media".into(), "/run/media".into(), "/run/media/me".into(), "/mnt/".into()];
+        if let Ok(user) = std::env::var("USER") {
+            roots.push(format!("/media/{user}"));
+        }
+        assert!(lists(json!(roots), json!([])).folders.is_none());
     }
 
     #[test]
@@ -725,15 +811,38 @@ mod tests {
         let d = tmp();
         let file = d.join("BitSpring settings.json");
         fs::write(&file, "the last good backup").unwrap();
+        // Someone's file beside it, named as a temporary one might be: never touched.
+        let theirs = beside(&file, "tmp");
+        fs::write(&theirs, "not ours").unwrap();
         // The new one can't be written (as on a full disk).
-        fs::create_dir_all(beside(&file, "tmp").join("x")).unwrap();
+        FULL.with(|f| f.borrow_mut().push(file.clone()));
         assert!(write_atomically(&file, "a new backup").is_err());
+        FULL.with(|f| f.borrow_mut().clear());
         assert_eq!(fs::read_to_string(&file).unwrap(), "the last good backup");
         // And one that can is all there.
-        fs::remove_dir_all(beside(&file, "tmp")).unwrap();
         write_atomically(&file, "a new backup").unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "a new backup");
-        assert!(!beside(&file, "tmp").exists());
+        assert_eq!(fs::read_to_string(&theirs).unwrap(), "not ours");
+        assert_eq!(leftovers(&d), Vec::<String>::new());
+    }
+
+    /// Temporary files a write left in `dir`.
+    fn leftovers(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with('.') && n.ends_with(".tmp")).collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restored_settings_are_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let text = pack(&computer(), &ui(), "0.30.2").unwrap();
+        let d = tmp();
+        stage(&d, &text).unwrap();
+        assert_eq!(fs::metadata(d.join(STAGED)).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(apply_staged(&d).unwrap());
+        for name in ["eq.json", "playlists.json", UI_RESTORE, LIBRARY_RESTORE] {
+            assert_eq!(fs::metadata(d.join(name)).unwrap().permissions().mode() & 0o777, 0o600, "{name}");
+        }
     }
 
     #[test]

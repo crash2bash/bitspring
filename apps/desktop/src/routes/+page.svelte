@@ -137,9 +137,11 @@
     save("bitPerfectOutputs", next);
     const take = on && modeNeedsExclusive(offer, isLinux) && !exclusive;
     const playing = status.active && !testing && index >= 0;
-    // Linux with the switch off: the access a DSD file plays with changes with the mode (see
-    // `accessExclusive`), DoP or PCM, which only a new start of it takes in.
-    const access = isLinux && !exclusive && offer === "exclusive" && playing && dop && now?.signal.dsdRate != null;
+    // Linux with the switch off: the access tracks play with changes with the mode (see
+    // `accessExclusive`). Only a new start takes it in, whatever plays now: the core keeps the
+    // access a track started with for the ones after it, and a DSD file among them would go as
+    // DoP or PCM by it. So that start, with the new access, is the one restart.
+    const access = isLinux && !exclusive && offer === "exclusive" && playing;
     // (Not if the mode left it meanwhile: Exclusive access turned off again took it out.)
     sendBitPerfect(next, !((take || access) && playing), () => {
       if (take && bitPerfectOutputs.includes(d.key)) exclusive = true;

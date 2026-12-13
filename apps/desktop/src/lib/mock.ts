@@ -710,6 +710,8 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
       return (moved && lastDevice ? mockSignal(lastDevice, lastExclusive, lastPath, lastDop) : null) as T;
     }
     // Settings → Backup: a pretend file, saved and read back.
+    case "settings_backup_available":
+      return true as T;
     case "settings_backup_save":
       return String(args.path).split("/").pop() as T;
     case "settings_backup_open":

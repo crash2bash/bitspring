@@ -2153,7 +2153,7 @@ async fn set_dsp(
 /// What plays restarts in place if its output came in or left. Returns the new signal path
 /// then, else None. `restart: false` leaves that restart to the caller, who is about to restart
 /// it anyway (Android: switching a USB DAC onto our own driver as its mode comes on).
-#[tauri::command]
+#[tauri::command(async)]
 fn set_bit_perfect_outputs(app: tauri::AppHandle, keys: Vec<String>, restart: Option<bool>) -> CmdResult<Option<SignalDto>> {
     use tauri::Manager;
     let state = app.state::<AppState>();
@@ -2598,6 +2598,7 @@ macro_rules! with_commands {
             set_dsp,
             set_bit_perfect_outputs,
             store_reads,
+            settings_backup::settings_backup_available,
             settings_backup::settings_backup_save,
             settings_backup::settings_backup_open,
             settings_backup::settings_backup_restore,

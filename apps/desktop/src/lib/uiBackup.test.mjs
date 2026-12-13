@@ -114,3 +114,33 @@ test("a write that fails half way puts the settings back as they were", () => {
   assert.throws(() => restoreUi(there, { language: "de", fades: false, ratings: true }), /Quota/);
   assert.deepEqual(there.items(), page);
 });
+
+test("a value of the wrong kind for a key the page reads is left out, so it starts", () => {
+  const there = store(page);
+  const damaged = {
+    // Read at start as a list (`.includes`), a switch, a number, a text, each output's processing.
+    dopDevices: "alsa:Q7:0",
+    bitPerfectOutputs: ["alsa:Q7:0", 7, null],
+    exclusive: "yes",
+    crossfade: -3,
+    screen: 42,
+    "lib.folderScroll": { "/music": 120, "/bad": "far" },
+    "lib.folder": null,
+    dspByDevice: { good: { name: "Q7", settings: { headroom: false } }, bad: "none", worse: { settings: "flat" } },
+    // Keys the page doesn't read go as they are, whatever they hold.
+    volumeSkip: "on",
+    fades: true,
+  };
+  assert.ok(restoreUi(there, damaged));
+  assert.deepEqual(there.items(), {
+    bitPerfectOutputs: '["alsa:Q7:0"]',
+    "lib.folderScroll": '{"/music":120}',
+    "lib.folder": "null",
+    dspByDevice: '{"good":{"name":"Q7","settings":{"headroom":false}}}',
+    volumeSkip: '"on"',
+    fades: "true",
+  });
+  // Processing that isn't an object at all is none.
+  assert.ok(restoreUi(there, { dspByDevice: ["x"], dsp: "flat" }));
+  assert.equal(there.length, 0);
+});

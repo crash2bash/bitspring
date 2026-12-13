@@ -13,7 +13,10 @@
 // the language as its code, and none when it follows the system ("auto": the native apps keep
 // none then). Back, the language goes in as it is and everything else as its JSON. Keys only the
 // page has (its look, its layout) go under their own names: an app that doesn't know a key keeps
-// it. Nothing secret is kept there (passwords and sign-ins are in the system's keyring, through
+// it. A value of the wrong kind for a key the page knows (a list that is no list, say: a damaged
+// file, or another app's idea of it) is left out, so the page starts with its default for it and
+// not with a value it would fail on at every start, before its Settings could be reached; every
+// other key goes in as it is. Nothing secret is kept there (passwords and sign-ins are in the system's keyring, through
 // the core).
 //
 // Restoring goes through the next start, as the core's stores do: the core puts the backup's
@@ -80,16 +83,86 @@ export function restoreUi(store: Store, settings: unknown): boolean {
   return true;
 }
 
+type Kind = "bool" | "number" | "text" | "texts" | "textOrNone" | "object" | "numbers" | "dspByDevice";
+
+/** Every key the page reads (+page.svelte, Library, Streaming, Network, the *.svelte.ts
+ *  modules), with the kind of value it reads there. The language is the page's own text. */
+const KINDS: Record<string, Kind> = {
+  device: "text",
+  exclusive: "bool",
+  bitPerfectOutputs: "texts",
+  dopDevices: "texts",
+  shuffle: "bool",
+  repeat: "text",
+  dsp: "object",
+  dspByDevice: "dspByDevice",
+  eqHintDismissed: "texts",
+  screen: "text",
+  fades: "bool",
+  crossfade: "number",
+  lyrics: "bool",
+  npFace: "text",
+  look: "text",
+  lyricsOnline: "bool",
+  ratings: "bool",
+  "lib.view": "text",
+  "lib.albumSort": "text",
+  "lib.trackSort": "text",
+  "lib.trackAsc": "bool",
+  "lib.folderSort": "text",
+  "lib.hiResOnly": "bool",
+  "lib.favOnly": "bool",
+  "lib.folder": "textOrNone",
+  "lib.folderScroll": "numbers",
+  "stream.service": "text",
+  "stream.tab": "text",
+  "net.sort": "text",
+};
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** `value` as the page can read it under `key`, or undefined: left out. A list keeps only the
+ *  entries of its kind, and the processing of each output only the outputs' that read, as the
+ *  page's own loaders and the native apps' importers do. */
+function checked(key: string, value: unknown): unknown {
+  switch (KINDS[key]) {
+    case undefined:
+      return value;
+    case "bool":
+      return typeof value === "boolean" ? value : undefined;
+    case "number":
+      return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+    case "text":
+      return typeof value === "string" ? value : undefined;
+    case "textOrNone":
+      return typeof value === "string" || value === null ? value : undefined;
+    case "texts":
+      return Array.isArray(value) ? value.filter((v) => typeof v === "string") : undefined;
+    case "object":
+      return isObject(value) ? value : undefined;
+    case "numbers":
+      return isObject(value) ? Object.fromEntries(Object.entries(value).filter(([, n]) => typeof n === "number" && Number.isFinite(n))) : undefined;
+    case "dspByDevice":
+      // Each output's entry: its settings (an object), its name as last seen (a text).
+      return isObject(value)
+        ? Object.fromEntries(Object.entries(value).filter(([, e]) => isObject(e) && isObject(e.settings) && (e.name === undefined || typeof e.name === "string")))
+        : undefined;
+  }
+}
+
 /** A backup's settings as the page keeps them: texts by key. */
 function texts(settings: Record<string, unknown>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(settings)) {
+  for (const [key, raw] of Object.entries(settings)) {
     if (key === LANGUAGE) {
       // (Anything but a code is none: the page follows the system then.)
-      if (typeof value === "string") out[key] = value;
+      if (typeof raw === "string") out[key] = raw;
       continue;
     }
-    // (null too: a key kept as "null" reads as JSON null again.)
+    const value = checked(key, raw);
+    // (null too, where a key may be none: a key kept as "null" reads as JSON null again.)
     if (value !== undefined) out[key] = JSON.stringify(value);
   }
   return out;
