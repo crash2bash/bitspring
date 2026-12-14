@@ -1,0 +1,12 @@
+{
+  "version": "0.30.1",
+  "notes": "- **Back up all settings**: Settings → Backup saves the look, language, each output's processing, equalizer presets, playlists and library folders to a file, and restores them on this or another computer, or on a phone. Passwords and sign-ins are not included.\n- **Bit-perfect mode, per output**: one switch in the output picker gives that output to BitSpring alone, at the file's own rate, with all of its processing passed by (equalizer, upsampling and the rest); your settings come back when it is off.\n- **Sort a folder's tracks by Recently added**.\n- Fixed: after switching between the player and the library, the first letters of an album page's lines could be cut off at its left edge.",
+  "pub_date": "2026-12-14T15:59:55Z",
+  "platforms": {
+    "darwin-legacy": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEt2cGxvaU1OS3o2MkFRcFhFbXREWTg4U2p6UmFYUkdWcThsc0RLL0VqeVEzRFgzemkyL3Z4emFuTXFFVjVVT01UR25ZUDE0eVcxYTV6YWZNc21pREFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjYzOTk1CWZpbGU6Qml0U3ByaW5nLW1hYy1sZWdhY3kuYXBwLnRhci5negl2ZXJzaW9uOjAuMzAuMQpXZFhENUtYenlzaUM5bENEZlFIRFNrT1ZKWjlQaGRwMk1nOTVWbThIcUFaQmh2U0plQ0FUSE9iSDFWSTJZY1huamgrMlkybm82ZEN2MFcxSnJaRXhDQT09Cg==",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.1/BitSpring-mac-legacy.app.tar.gz",
+      "changed_in": "0.30.1"
+    }
+  }
+}
