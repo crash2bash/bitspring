@@ -8,7 +8,12 @@ import dev.local.hifi.core.EngineError
 import dev.local.hifi.core.FolderSort
 import dev.local.hifi.core.Labels
 import dev.local.hifi.core.NetEntry
+import dev.local.hifi.core.NetPin
 import dev.local.hifi.core.NetServer
+import dev.local.hifi.core.PinStep
+import dev.local.hifi.core.netPins
+import dev.local.hifi.core.withPin
+import dev.local.hifi.core.withoutPin
 import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.UiSettings
@@ -128,6 +133,42 @@ class NetworkState(
         load()
     }
 
+    // ---- folders pinned ----
+
+    /** The folders pinned to the top of the server list. */
+    val pins: List<NetPin> get() = settings.netPins
+
+    /** What pinning the open folder ([entry] null) or a folder listed in it keeps; null: the server's top. */
+    private fun pinOf(entry: NetEntry?): NetPin? {
+        val s = server ?: return null
+        val steps = path.drop(1).mapNotNull { lv -> lv.folder?.let { PinStep(it, lv.title) } } + listOfNotNull(entry?.let { PinStep(it.id, it.title) })
+        return if (steps.isEmpty()) null else NetPin(s.id, s.kind, s.name, steps)
+    }
+
+    /** Whether the open folder ([entry] null) or one listed in it is pinned; null: it can't be (a server's top). */
+    fun pinned(entry: NetEntry? = null): Boolean? = pinOf(entry)?.let { p -> pins.any { it.isOf(p.server, p.folder) } }
+
+    /** The folders of the open server that are pinned, by id: for its rows, read once. */
+    fun pinnedHere(): Set<String> = server?.let { s -> pins.filter { it.server == s.id }.mapTo(HashSet()) { it.folder } }.orEmpty()
+
+    /** Pin the open folder ([entry] null) or one listed in it, or unpin it. */
+    fun togglePin(entry: NetEntry? = null) {
+        val p = pinOf(entry) ?: return
+        settings.netPins = if (pinned(entry) == true) withoutPin(pins, p.server, p.folder) else withPin(pins, p)
+    }
+
+    fun unpin(pin: NetPin) {
+        settings.netPins = withoutPin(pins, pin.server, pin.folder)
+    }
+
+    /** A pinned folder opened, the folders above it on the path (each loaded when gone up to). */
+    fun openPin(pin: NetPin) {
+        val s = servers.find { it.id == pin.server } ?: NetServer(pin.server, pin.kind, pin.serverName, saved = true, online = false)
+        server = s
+        path = listOf(NetLevel(null, s.name)) + pin.path.map { NetLevel(it.folder, it.title) }
+        load()
+    }
+
     fun openFolder(e: NetEntry) {
         if (server == null) return
         path = path + NetLevel(e.id, e.title)
@@ -220,9 +261,12 @@ class NetworkState(
         form = SmbForm()
     }
 
-    /** A computer's user name and password, to give or change: the form with its address and name. */
+    /** A computer's user name and password, to give or change: the form with its address and name,
+     *  and the share of the folder open on it (a pinned one, restored on another phone, comes without
+     *  its server's saved share: one that hides its list of shares needs it named). */
     fun signIn(s: NetServer) {
-        form = SmbForm(host = s.host, name = s.name.takeIf { it != s.host }.orEmpty(), server = s)
+        val share = path.getOrNull(1)?.folder?.takeIf { server?.id == s.id }?.substringBefore('/').orEmpty()
+        form = SmbForm(host = s.host, name = s.name.takeIf { it != s.host }.orEmpty(), share = share, server = s)
     }
 
     fun editForm(change: SmbForm.() -> SmbForm) {
@@ -269,7 +313,10 @@ class NetworkState(
     fun forget(s: NetServer) {
         scope.launch {
             // (Not written away: it says why, and stays listed as the core still has it.)
-            runCatching { api.networkForget(s.id) }.onFailure { error = engineError(it) }
+            runCatching { api.networkForget(s.id) }.onFailure { error = engineError(it) }.onSuccess {
+                // Its folders pinned go with it: they would open as a guest, or not at all.
+                settings.netPins = pins.filter { it.server != s.id }
+            }
             if (server?.id == s.id) close()
             reloadServers()
         }
