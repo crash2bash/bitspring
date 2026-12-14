@@ -297,7 +297,7 @@ pub fn is_sheet(p: &Path) -> bool {
 pub fn track_meta(file: &Path, range: Range) -> Option<TrackMeta> {
     let dir = file.parent()?;
     let files = merge([file.to_path_buf()], audio_in(dir));
-    let found = images_with(&files, &sheets_in(dir), &|p, sheet| p == file || holds(p, sheet));
+    let found = images_with(&files, &sheets_in(dir), &|p, sheet| p == file || holds(p, sheet), &read_sheet, &named_on_disk);
     let image = &found[find_same(found.iter().map(|i| i.file.as_path()), file)?];
     let i = image.sheet.tracks.iter().position(|t| t.start == range.start)?;
     Some(image.sheet.meta(i))
@@ -464,11 +464,48 @@ fn named_on_disk(dir: &Path, name: &str) -> bool {
 /// sheet's name finds the file spelled so, else the only one spelled like it (see
 /// [`find_same`]).
 pub fn images(files: &[PathBuf], sheets: &[PathBuf]) -> Vec<Image> {
-    images_with(files, sheets, &holds)
+    images_with(files, sheets, &holds, &read_sheet, &named_on_disk)
 }
 
-/// [`images`], with `holds` telling whether a file is long enough for a sheet.
-fn images_with(files: &[PathBuf], sheets: &[PathBuf], holds: &dyn Fn(&Path, &CueFile) -> bool) -> Vec<Image> {
+/// [`images`] for one folder known only by its listing (a folder on a share): `files` the
+/// names of its audio files (SACD images too: a sheet naming one guesses no other file),
+/// `sheets` its sheets' names and bytes, and `seconds` a file's length when it can be told
+/// (asked only for a guess, by the sheet's name or as the only file left: a file that can't
+/// be told isn't guessed). Returns each image's name with its sheet. A sheet naming a file in a
+/// subfolder, which the listing doesn't show, guesses nothing.
+pub fn images_listed(files: &[String], sheets: &[(String, Vec<u8>)], seconds: &dyn Fn(&str) -> Option<f64>) -> Vec<(String, CueFile)> {
+    // (Paths in a folder of their own: only their names, and how they compare, count.)
+    let dir = Path::new("/");
+    let paths: Vec<PathBuf> = files.iter().map(|f| dir.join(f)).collect();
+    let sheet_paths: Vec<PathBuf> = sheets.iter().map(|(n, _)| dir.join(n)).collect();
+    let read = |p: &Path| {
+        let i = sheet_paths.iter().position(|s| s == p).ok_or(std::io::ErrorKind::NotFound)?;
+        Ok(sheets[i].1.clone())
+    };
+    let named = |_: &Path, name: &str| name.contains(['/', '\\']);
+    let holds = |p: &Path, sheet: &CueFile| {
+        let last = sheet.tracks.iter().map(|t| t.start).max();
+        match (p.file_name().and_then(|n| n.to_str()).and_then(seconds), last) {
+            (Some(secs), Some(last)) => (last as f64) < secs * FRAMES_PER_SEC as f64,
+            _ => false,
+        }
+    };
+    images_with(&paths, &sheet_paths, &holds, &read, &named)
+        .into_iter()
+        .filter_map(|i| Some((i.file.file_name()?.to_str()?.to_string(), i.sheet)))
+        .collect()
+}
+
+/// [`images`], with `holds` telling whether a file is long enough for a sheet, `read` reading
+/// a sheet, and `named` whether the file a sheet in a folder names is there (see
+/// [`named_on_disk`]).
+fn images_with(
+    files: &[PathBuf],
+    sheets: &[PathBuf],
+    holds: &dyn Fn(&Path, &CueFile) -> bool,
+    read: &dyn Fn(&Path) -> std::io::Result<Vec<u8>>,
+    named_there: &dyn Fn(&Path, &str) -> bool,
+) -> Vec<Image> {
     use std::collections::HashSet;
     // Each file's folder, as [`same_name`] reads it.
     let folders: Vec<Option<String>> = files.iter().map(|f| f.parent().map(path_key)).collect();
@@ -513,7 +550,7 @@ fn images_with(files: &[PathBuf], sheets: &[PathBuf], holds: &dyn Fn(&Path, &Cue
     // The files rules 1–2 found, with their sheets, claimed once every name is known.
     let mut by_name: Vec<(usize, CueFile)> = Vec::new();
     for sheet in &sheets {
-        let Ok(bytes) = read_sheet(sheet) else { continue };
+        let Ok(bytes) = read(sheet) else { continue };
         // A sheet is text of a few kilobytes; anything big is something else.
         if bytes.len() > 1 << 20 {
             continue;
@@ -537,7 +574,7 @@ fn images_with(files: &[PathBuf], sheets: &[PathBuf], holds: &dyn Fn(&Path, &Cue
             }
             match file {
                 Some(i) => by_name.push((i, f)),
-                None if single && !named_on_disk(dir, &f.name) => unnamed.push((dir_key.clone(), stem_key(sheet), f)),
+                None if single && !named_there(dir, &f.name) => unnamed.push((dir_key.clone(), stem_key(sheet), f)),
                 None => {}
             }
         }
@@ -593,6 +630,44 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].file, file);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_listed_folder_finds_its_images_as_a_disk_does() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Two tracks, the second from a minute in.
+        let sheet = |name: &str, file: &str| {
+            (name.to_string(), format!("FILE \"{file}\" WAVE\n TRACK 01 AUDIO\n  INDEX 01 00:00:00\n TRACK 02 AUDIO\n  INDEX 01 01:00:00\n").into_bytes())
+        };
+        let found_in = |files: &[&str], sheets: &[(String, Vec<u8>)], seconds: &dyn Fn(&str) -> Option<f64>| {
+            let mut got: Vec<String> = images_listed(&names(files), sheets, seconds).into_iter().map(|(n, _)| n).collect();
+            got.sort();
+            got
+        };
+        let unknown = |_: &str| None;
+        let long = |_: &str| Some(120.0);
+        let short = |_: &str| Some(30.0);
+        // By the name the sheet gives, spelled otherwise ("й" in two code points), and by that
+        // name with another extension (a WAV compressed to FLAC after the rip): no length asked.
+        let named = [sheet("A.cue", "Гудбай.wv"), sheet("B.cue", "Image.wav")];
+        assert_eq!(found_in(&["Гудбаи\u{306}.wv", "Image.flac", "Single.flac"], &named, &unknown), ["Image.flac", "Гудбаи\u{306}.wv"]);
+        let found = images_listed(&names(&["Image.flac"]), &named, &unknown);
+        assert_eq!(found[0].1.tracks.len(), 2);
+        // By the sheet's own name, and as the only audio file there: when the file is long
+        // enough for the sheet, and only when that can be told.
+        for (files, sheet) in [(&["Album.flac", "Other.flac"][..], sheet("Album.cue", "CDImage.wav")), (&["Rip.flac"][..], sheet("Whatever.cue", "CDImage.wav"))] {
+            let sheets = [sheet];
+            assert_eq!(found_in(files, &sheets, &long), [files[0]]);
+            assert!(found_in(files, &sheets, &short).is_empty());
+            assert!(found_in(files, &sheets, &unknown).is_empty());
+        }
+        // A sheet of a file in a subfolder the listing doesn't show guesses nothing here; a
+        // sheet of one track splits nothing.
+        assert!(found_in(&["Rip.flac"], &[sheet("Rip2.cue", "CD1\\Disc.wav")], &long).is_empty());
+        let one = ("One.cue".to_string(), b"FILE \"One.flac\" WAVE\n TRACK 01 AUDIO\n  INDEX 01 00:00:00\n".to_vec());
+        assert!(found_in(&["One.flac"], &[one], &long).is_empty());
+        // A SACD image is never one, and the sheet naming it is its: the other file isn't taken.
+        assert!(found_in(&["Bonus.flac", "Disc.iso"], &[sheet("Disc.cue", "Disc.iso")], &long).is_empty());
     }
 
     #[test]

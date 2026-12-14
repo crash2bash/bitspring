@@ -38,6 +38,8 @@ const FILE_LIMIT: u64 = 3 << 30;
 const ART_LIMIT: u64 = 8 << 20;
 /// Track details from the media servers kept for the player (by URL).
 const META_KEEP: usize = 20_000;
+/// A CUE sheet larger than this is something else (a sheet is a few kilobytes).
+const SHEET_LIMIT: u64 = 1 << 20;
 const COVER_NAMES: [&str; 6] = ["cover", "folder", "front", "albumart", "album", "albumartsmall"];
 
 // ---------------------------------------------------------------------------------------------
@@ -136,6 +138,9 @@ pub struct Network {
     /// What a media server's answer said a file is, for addresses that don't say (after a
     /// restart, before the folder is browsed again).
     told_kind: Mutex<HashMap<String, String>>,
+    /// What the sheets on shares say about the CUE tracks browsed (`smb://…#cue:…`): the
+    /// player gets only the address.
+    cue_metas: Mutex<HashMap<String, TrackMeta>>,
 }
 
 pub fn init(app: &AppHandle) {
@@ -159,6 +164,7 @@ pub fn init(app: &AppHandle) {
         checked: Mutex::default(),
         copies_era: Default::default(),
         told_kind: Mutex::default(),
+        cue_metas: Mutex::default(),
     };
     n.migrate();
     app.manage(n);
@@ -317,6 +323,39 @@ impl Network {
         if let Err(e) = kept {
             eprintln!("network: can't save the media server: {e}");
         }
+    }
+
+    /// Keep what the sheets said about the CUE tracks of a folder browsed.
+    fn remember_cue_tracks(&self, tracks: Vec<(String, TrackMeta)>) {
+        if tracks.is_empty() {
+            return;
+        }
+        let mut metas = self.cue_metas.lock().unwrap();
+        if metas.len() + tracks.len() > META_KEEP {
+            metas.clear();
+        }
+        metas.extend(tracks);
+    }
+
+    /// What its sheet says about a CUE track on a share (`file` the image's address): as the
+    /// folder was browsed, else read again (a queue from before a restart).
+    fn cue_meta(&self, uri: &str, file: &str) -> TrackMeta {
+        if let Some(m) = self.cue_metas.lock().unwrap().get(uri) {
+            return m.clone();
+        }
+        let found = || {
+            let u = SmbUri::parse(file).ok()?;
+            let acc = self.account(&u.host).ok()?;
+            let dir = u.path.rsplit_once('/').map_or("", |(d, _)| d);
+            let list = self.shares.list(&acc, &u.share, dir).ok()?;
+            let sheets = read_sheets(self, &acc, &u.share, dir, &list);
+            let seconds = |name: &str| smb_seconds(self, &acc, &u.share, dir, name);
+            let (_, metas) = smb_entries(&u.host, &u.share, dir, list, &sheets, &seconds, None);
+            let mine = metas.iter().find(|(id, _)| id == uri).map(|(_, m)| m.clone());
+            self.remember_cue_tracks(metas);
+            mine
+        };
+        found().unwrap_or_default()
     }
 
     /// Whether `uri` is on a server the listener has: a saved or announced SMB host, or the
@@ -595,30 +634,104 @@ fn browse_smb(n: &Network, host: &str, folder: &str) -> Res<Vec<NetEntry>> {
     if let Some(c) = &cover {
         n.art.lock().unwrap().insert(c.clone());
     }
-    let mut out = Vec::new();
+    let sheets = read_sheets(n, &acc, share, dir, &list);
+    let seconds = |name: &str| smb_seconds(n, &acc, share, dir, name);
+    let (out, metas) = smb_entries(host, share, dir, list, &sheets, &seconds, cover);
+    n.remember_cue_tracks(metas);
+    Ok(out)
+}
+
+/// A file a folder on a share lists as a track: an audio file, not an .iso (a whole SACD: the
+/// library lists its tracks, here it would be one track that can't play). Its extension.
+fn listed_audio(e: &hifi_shares::DirEntry) -> Option<String> {
+    let ext = name_extension(&e.name)?;
+    (!e.folder && !e.name.starts_with('.') && hifi_engine::library::AUDIO_EXTENSIONS.contains(&ext.as_str()) && ext != "iso").then_some(ext)
+}
+
+fn is_sacd_image(e: &hifi_shares::DirEntry) -> bool {
+    !e.folder && name_extension(&e.name).as_deref() == Some("iso")
+}
+
+/// The CUE sheets in a listed folder on a share, read (a sheet is a few kilobytes; one that
+/// can't be read is left out, and its image lists as one track).
+fn read_sheets(n: &Network, acc: &Account, share: &str, dir: &str, list: &[hifi_shares::DirEntry]) -> Vec<(String, Vec<u8>)> {
+    list.iter()
+        .filter(|e| !e.folder && e.size <= SHEET_LIMIT && hifi_engine::cue::is_sheet(Path::new(&e.name)))
+        .filter_map(|e| {
+            let path = if dir.is_empty() { e.name.clone() } else { format!("{dir}/{}", e.name) };
+            Some((e.name.clone(), n.shares.read_all(acc, share, &path, SHEET_LIMIT).ok()?))
+        })
+        .collect()
+}
+
+/// How long a file on a share is, by its header, when the PCM decoders read it (asked only
+/// when a sheet's image is guessed: see `hifi_engine::cue::images_listed`).
+fn smb_seconds(n: &Network, acc: &Account, share: &str, dir: &str, name: &str) -> Option<f64> {
+    let ext = name_extension(name)?;
+    if NEEDS_FILE.contains(&ext.as_str()) {
+        return None;
+    }
+    let path = if dir.is_empty() { name.to_string() } else { format!("{dir}/{name}") };
+    let src = n.shares.open(acc, share, &path).ok()?;
+    hifi_engine::library::source_header_duration(Box::new(src), Some(&ext))
+}
+
+/// A folder on a share as the Network section lists it: its folders, then its tracks in the
+/// server's order, an image a sheet there splits listed as the sheet's tracks
+/// (`smb://…/Image.flac#cue:…`, see `hifi_engine::cue`). Returns too the tags the sheets give
+/// those tracks, for when they play.
+fn smb_entries(
+    host: &str,
+    share: &str,
+    dir: &str,
+    list: Vec<hifi_shares::DirEntry>,
+    sheets: &[(String, Vec<u8>)],
+    seconds: &dyn Fn(&str) -> Option<f64>,
+    cover: Option<String>,
+) -> (Vec<NetEntry>, Vec<(String, TrackMeta)>) {
+    use hifi_engine::cue;
+    // (A SACD image too, not listed: a sheet naming it is its, and takes no other file.)
+    let audio: Vec<String> = list.iter().filter(|e| listed_audio(e).is_some() || is_sacd_image(e)).map(|e| e.name.clone()).collect();
+    let images: HashMap<String, cue::CueFile> = if sheets.is_empty() { HashMap::new() } else { cue::images_listed(&audio, sheets, seconds).into_iter().collect() };
+    let (mut out, mut metas) = (Vec::new(), Vec::new());
     for e in list {
         if e.folder {
             let id = if dir.is_empty() { format!("{share}/{}", e.name) } else { format!("{share}/{dir}/{}", e.name) };
             out.push(NetEntry { kind: "folder", id, title: e.name, ..Default::default() });
             continue;
         }
-        let Some(ext) = name_extension(&e.name) else { continue };
-        // (An .iso is a whole SACD: the library lists its tracks, here it would be one track
-        // that can't play.)
-        if !hifi_engine::library::AUDIO_EXTENSIONS.contains(&ext.as_str()) || ext == "iso" {
-            continue;
-        }
+        let Some(ext) = listed_audio(&e) else { continue };
+        let uri = uri_in(host, share, dir, &e.name);
         let stem = e.name.rsplit_once('.').map_or(e.name.as_str(), |(s, _)| s).to_string();
-        out.push(NetEntry {
-            kind: "track",
-            id: uri_in(host, share, dir, &e.name),
-            title: stem,
-            format: Some(ext.to_ascii_uppercase()),
-            art: cover.clone(),
-            ..Default::default()
-        });
+        let format = Some(ext.to_ascii_uppercase());
+        let Some(sheet) = images.get(&e.name) else {
+            out.push(NetEntry { kind: "track", id: uri, title: stem, format, art: cover.clone(), ..Default::default() });
+            continue;
+        };
+        for (i, r) in sheet.ranges().into_iter().enumerate() {
+            let m = sheet.meta(i);
+            let id = cue::track_path(&uri, r);
+            out.push(NetEntry {
+                kind: "track",
+                id: id.clone(),
+                // (Named as the library names an untitled one.)
+                title: m.title.clone().unwrap_or_else(|| format!("{stem} {:02}", sheet.tracks[i].number)),
+                artist: m.artist.clone(),
+                album: m.album.clone(),
+                album_artist: m.album_artist.clone(),
+                genre: m.genre.clone(),
+                year: m.year.as_deref().and_then(|y| y.get(..4)?.parse().ok()),
+                track_number: m.track_number.map(|n| n as u32),
+                disc_number: m.disc_number.map(|n| n as u32),
+                // (The last track runs to the end of the file, whose length isn't known here.)
+                duration: r.end.map(|end| (end - r.start) as f64 / cue::FRAMES_PER_SEC as f64),
+                format: format.clone(),
+                art: cover.clone(),
+            });
+            metas.push((id, m));
+        }
     }
-    Ok(out)
+    (out, metas)
 }
 
 fn uri_in(host: &str, share: &str, dir: &str, name: &str) -> String {
@@ -739,7 +852,10 @@ pub fn is_known(uri: &str) -> bool {
 pub fn imported_uri(location: &str) -> Option<String> {
     let l = location.trim();
     if hifi_shares::is_smb_uri(l) {
-        return SmbUri::parse(l).ok().map(|u| u.to_uri());
+        // (A CUE track's part of its image stays as it is.)
+        let (file, range) = hifi_engine::cue::split(l);
+        let file = SmbUri::parse(file).ok()?.to_uri();
+        return Some(range.map_or_else(|| file.clone(), |r| hifi_engine::cue::track_path(&file, r)));
     }
     let authority = l.strip_prefix("http://")?.split(['/', '?', '#']).next()?;
     (!authority.is_empty() && !authority.contains('@')).then(|| l.to_string())
@@ -780,13 +896,26 @@ fn told(n: &Network, uri: &str, mime: Option<&str>) {
 /// Whether `uri` must be copied to the cache before it can play.
 pub fn needs_file(uri: &str) -> bool {
     let Some(app) = crate::APP.get() else { return false };
-    is_uri(uri) && kind_of(&net(app), uri).is_some_and(|e| NEEDS_FILE.contains(&e.as_str()))
+    is_uri(uri) && kind_of(&net(app), file_of(uri)).is_some_and(|e| NEEDS_FILE.contains(&e.as_str()))
+}
+
+/// The address of the file a network track reads: its image's, for a CUE track of one on a
+/// share (`smb://…/Image.flac#cue:…`, where a `#` of a name is written `%23`).
+fn file_of(uri: &str) -> &str {
+    split_track(uri).0
+}
+
+/// A network track's address split as `hifi_engine::cue::split` does, for a share's only: a
+/// media server's address is its own, whatever it ends with.
+fn split_track(uri: &str) -> (&str, Option<hifi_engine::cue::Range>) {
+    if hifi_shares::is_smb_uri(uri) { hifi_engine::cue::split(uri) } else { (uri, None) }
 }
 
 /// The copy of `uri` in the cache, if it is there already (never fetches).
 pub fn cached_copy(uri: &str) -> Option<PathBuf> {
     let app = crate::APP.get()?;
     let n = net(app);
+    let uri = file_of(uri);
     n.checked.lock().unwrap().get(uri).filter(|p| p.is_file()).cloned().or_else(|| find_copy(&n, uri))
 }
 
@@ -795,20 +924,25 @@ pub fn prepare(uri: &str) -> anyhow::Result<()> {
     if needs_file(uri)
         && let Some(app) = crate::APP.get()
     {
-        local_copy(&net(app), uri)?;
+        local_copy(&net(app), file_of(uri))?;
     }
     Ok(())
 }
 
 /// Open a network track for playback, decoding from `start_secs` on.
+/// A CUE track of an image on a share (`…#cue:…`) is its part of the image, tagged as its sheet
+/// says.
 pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Track>> {
     let app = crate::APP.get().ok_or_else(|| anyhow::anyhow!("the app hasn't started yet"))?;
     let n = net(app);
+    let track = uri;
+    let (uri, range) = split_track(uri);
+    let sheet = range.map(|_| n.cue_meta(track, uri));
     let kind = kind_of(&n, uri);
     if kind.as_deref().is_some_and(|e| NEEDS_FILE.contains(&e)) {
         let path = local_copy(&n, uri)?;
         let (meta, cover) = copy_extras(&n, uri);
-        return open_copy(&n, &path, mode, start_secs, meta, cover);
+        return open_copy(&n, &path, range, mode, start_secs, sheet.unwrap_or(meta), cover);
     }
     let mut kind = kind;
     let (source, meta, cover, reopen): (Box<dyn MediaSource>, TrackMeta, Option<CoverFallback>, Reopen) = if hifi_shares::is_smb_uri(uri) {
@@ -821,7 +955,7 @@ pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Tra
             Arc::new(move || shares.open(&acc, &u.share, &u.path).ok().map(|s| Box::new(s) as Box<dyn MediaSource>))
         };
         let cover: CoverFallback = Box::new(move || smb_folder_cover(&shares, &acc, &u.share, &dir));
-        (Box::new(src), TrackMeta::default(), Some(cover), reopen)
+        (Box::new(src), sheet.unwrap_or_default(), Some(cover), reopen)
     } else {
         let src = HttpSource::open(uri).map_err(|e| anyhow::Error::new(UserError::NetworkUnreachable { server: host_of(uri), detail: format!("{e:#}") }))?;
         let item = n.metas.lock().unwrap().by_url.get(uri).cloned();
@@ -834,7 +968,7 @@ pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Tra
                 drop(src);
                 let path = local_copy(&n, uri)?;
                 let (meta, cover) = copy_extras(&n, uri);
-                return open_copy(&n, &path, mode, start_secs, meta, cover);
+                return open_copy(&n, &path, range, mode, start_secs, meta, cover);
             }
         }
         let url = uri.to_string();
@@ -850,10 +984,10 @@ pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Tra
             // rip's DTS, an edit list).
             drop(src);
             let path = local_copy(&n, uri)?;
-            return open_copy(&n, &path, mode, start_secs, meta, cover);
+            return open_copy(&n, &path, range, mode, start_secs, meta, cover);
         }
     };
-    hifi_engine::open_seekable_at(source, kind.as_deref(), start_secs, meta, cover, Some(reopen))
+    hifi_engine::open_seekable_range_at(source, kind.as_deref(), range, start_secs, meta, cover, Some(reopen))
 }
 
 /// The tags and the cover of a track played from a copy: a media server's tags, and the
@@ -875,7 +1009,15 @@ fn copy_extras(n: &Network, uri: &str) -> (TrackMeta, Option<CoverFallback>) {
 /// Play the cached copy of a network file. The copy is away from its folder, so a file with no
 /// picture inside takes `cover`'s, as one played from where it is would take its folder's.
 /// Found once per copy: a seek far off reopens it, and that stays on this computer.
-fn open_copy(n: &Network, path: &Path, mode: DsdMode, start_secs: f64, mut meta: TrackMeta, cover: Option<CoverFallback>) -> anyhow::Result<Arc<Track>> {
+fn open_copy(
+    n: &Network,
+    path: &Path,
+    range: Option<hifi_engine::cue::Range>,
+    mode: DsdMode,
+    start_secs: f64,
+    mut meta: TrackMeta,
+    cover: Option<CoverFallback>,
+) -> anyhow::Result<Arc<Track>> {
     if meta.cover.is_none() {
         let known = n.copy_covers.lock().unwrap().iter().find(|(p, _)| p == path).map(|(_, c)| c.clone());
         meta.cover = known.unwrap_or_else(|| {
@@ -889,7 +1031,7 @@ fn open_copy(n: &Network, path: &Path, mode: DsdMode, start_secs: f64, mut meta:
             found
         });
     }
-    hifi_engine::open_file_with(path, mode, start_secs, meta)
+    hifi_engine::open_file_with(path, range, mode, start_secs, meta)
 }
 
 fn host_of(url: &str) -> String {
@@ -1183,6 +1325,7 @@ mod tests {
             checked: Mutex::default(),
             copies_era: Default::default(),
             told_kind: Mutex::default(),
+            cue_metas: Mutex::default(),
         }
     }
 
@@ -1498,6 +1641,42 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_on_a_share_lists_an_image_as_its_sheets_tracks() {
+        let entry = |name: &str, folder: bool| hifi_shares::DirEntry { name: name.into(), folder, size: 1000 };
+        let list = vec![
+            entry("Scans", true),
+            entry("Album.flac", false),
+            entry("Album.cue", false),
+            entry("Bonus #1.flac", false),
+            entry("._Album.flac", false),
+            entry("Album.log", false),
+        ];
+        let sheet = "PERFORMER \"Би-2\"\nTITLE \"Мяу Кисс Ми\"\nREM DATE 2001\nFILE \"Album.wav\" WAVE\n TRACK 01 AUDIO\n  TITLE \"Мяу Кисс Ми\"\n  INDEX 01 00:00:00\n TRACK 02 AUDIO\n  INDEX 01 03:50:16\n";
+        let sheets = [("Album.cue".to_string(), sheet.as_bytes().to_vec())];
+        let (out, metas) = smb_entries("nas", "music", "Би-2/2001", list, &sheets, &|_| None, Some("smb://nas/music/cover.jpg".into()));
+        let image = uri_in("nas", "music", "Би-2/2001", "Album.flac");
+        let ids: Vec<&str> = out.iter().map(|e| e.id.as_str()).collect();
+        let (one, two) = (format!("{image}#cue:0-17266"), format!("{image}#cue:17266-"));
+        assert_eq!(ids, ["music/Би-2/2001/Scans", one.as_str(), two.as_str(), uri_in("nas", "music", "Би-2/2001", "Bonus #1.flac").as_str()]);
+        let t = &out[1];
+        assert_eq!((t.title.as_str(), t.artist.as_deref(), t.album.as_deref(), t.year, t.track_number), ("Мяу Кисс Ми", Some("Би-2"), Some("Мяу Кисс Ми"), Some(2001), Some(1)));
+        assert_eq!(t.duration, Some(17266.0 / 75.0));
+        assert_eq!((t.format.as_deref(), t.art.as_deref()), (Some("FLAC"), Some("smb://nas/music/cover.jpg")));
+        // Untitled: as the library names one. The last runs to an end not known here.
+        assert_eq!((out[2].title.as_str(), out[2].duration), ("Album 02", None));
+        assert_eq!(metas.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), [one.as_str(), two.as_str()]);
+        // The address says which file it reads, and the part of it.
+        assert_eq!(hifi_engine::cue::split(&two), (image.as_str(), Some(hifi_engine::cue::Range { start: 17266, end: None })));
+        assert_eq!(file_of(&uri_in("nas", "music", "", "Song #cue:1-2.flac")), uri_in("nas", "music", "", "Song #cue:1-2.flac"));
+        assert_eq!(extension(&one).as_deref(), Some("flac"));
+        // A media server's address is its own.
+        assert_eq!(split_track("http://10.0.0.2:9000/a.flac#cue:0-1"), ("http://10.0.0.2:9000/a.flac#cue:0-1", None));
+        // No sheet: the file is one track, as before.
+        let (out, metas) = smb_entries("nas", "music", "", vec![entry("Album.flac", false)], &[], &|_| None, None);
+        assert_eq!((out.len(), out[0].title.as_str(), metas.len()), (1, "Album", 0));
+    }
+
+    #[test]
     fn an_imported_address_keeps_no_password() {
         assert_eq!(imported_uri("smb://me:secret@nas.local/music/a%20b.flac").as_deref(), Some("smb://nas.local/music/a%20b.flac"));
         assert_eq!(imported_uri(" smb://nas.local/music/a b.flac ").as_deref(), Some("smb://nas.local/music/a%20b.flac"));
@@ -1505,6 +1684,8 @@ mod tests {
         assert_eq!(imported_uri("http://10.0.0.2:8200/MediaItems/1.flac").as_deref(), Some("http://10.0.0.2:8200/MediaItems/1.flac"));
         assert_eq!(imported_uri("http://me:secret@10.0.0.2:8200/MediaItems/1.flac"), None);
         assert_eq!(imported_uri("/Music/a.flac"), None);
+        // A CUE track keeps its part of the image.
+        assert_eq!(imported_uri("smb://me@nas.local/music/A%20b.flac#cue:0-17266").as_deref(), Some("smb://nas.local/music/A%20b.flac#cue:0-17266"));
     }
 
     #[test]
