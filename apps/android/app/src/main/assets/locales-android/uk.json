@@ -47,5 +47,10 @@
   "net.servers": "Сервери",
   "net.pin": "Закріпити в «Мережі»",
   "net.unpin": "Відкріпити",
-  "net.pinnedOne": "Закріплена"
+  "net.pinnedOne": "Закріплена",
+  "settings.libTabs": "Вкладки медіатеки",
+  "settings.libTabsHelp": "Сховайте непотрібні вкладки й розставте решту у своєму порядку. Схований розділ усе одно відкривається з альбому чи плеєра, і поки він відкритий, його вкладку видно.",
+  "settings.libTabUp": "{name}: вище",
+  "settings.libTabDown": "{name}: нижче",
+  "settings.libTabsReset": "Повернути як було"
 }

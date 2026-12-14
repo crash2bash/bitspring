@@ -47,5 +47,10 @@
   "net.servers": "Servere",
   "net.pin": "Fastgør i Netværk",
   "net.unpin": "Frigør",
-  "net.pinnedOne": "Fastgjort"
+  "net.pinnedOne": "Fastgjort",
+  "settings.libTabs": "Biblioteksfaner",
+  "settings.libTabsHelp": "Skjul de faner, du ikke bruger, og sæt resten i din egen rækkefølge. En skjult sektion åbner stadig fra et album eller afspilleren, og dens fane vises, mens den er åben.",
+  "settings.libTabUp": "Flyt {name} op",
+  "settings.libTabDown": "Flyt {name} ned",
+  "settings.libTabsReset": "Gendan standard"
 }

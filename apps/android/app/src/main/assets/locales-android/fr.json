@@ -47,5 +47,10 @@
   "net.servers": "Serveurs",
   "net.pin": "Épingler dans Réseau",
   "net.unpin": "Désépingler",
-  "net.pinnedOne": "Épinglé"
+  "net.pinnedOne": "Épinglé",
+  "settings.libTabs": "Onglets de la bibliothèque",
+  "settings.libTabsHelp": "Masquez les onglets inutiles et rangez les autres dans votre ordre. Une section masquée s'ouvre toujours depuis un album ou le lecteur, et son onglet s'affiche tant qu'elle est ouverte.",
+  "settings.libTabUp": "Monter {name}",
+  "settings.libTabDown": "Descendre {name}",
+  "settings.libTabsReset": "Rétablir par défaut"
 }

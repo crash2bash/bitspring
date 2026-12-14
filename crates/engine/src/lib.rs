@@ -57,7 +57,7 @@ pub mod android_out;
 pub mod linux_out;
 
 pub use error::UserError;
-pub use decode::{CoverFallback, DsdSource, Reopen, Track, TrackMeta, load_track, open_seekable_at, open_source, open_stream, open_range_at, open_track, open_track_at};
+pub use decode::{CoverFallback, DsdSource, Reopen, Track, TrackMeta, load_track, open_seekable_at, open_seekable_range_at, open_source, open_stream, open_range_at, open_track, open_track_at};
 pub use symphonia::core::formats::probe::Hint;
 pub use symphonia::core::io::MediaSource;
 
@@ -106,16 +106,17 @@ pub fn open_file_at(path: &Path, dsd: dsd::DsdMode, start_secs: f64) -> anyhow::
     }
 }
 
-/// [`open_file_at`] for a whole file whose tags come (partly) from elsewhere, as a media
-/// server's do: those set in `meta`, the cover included, win over the file's own.
-pub fn open_file_with(path: &Path, dsd: dsd::DsdMode, start_secs: f64, meta: TrackMeta) -> anyhow::Result<Arc<Track>> {
+/// [`open_file_at`] for a file (or `range` of it: a CUE track) whose tags come (partly) from
+/// elsewhere, as a media server's or a sheet on a share do: those set in `meta`, the cover
+/// included, win over the file's own.
+pub fn open_file_with(path: &Path, range: Option<cue::Range>, dsd: dsd::DsdMode, start_secs: f64, meta: TrackMeta) -> anyhow::Result<Arc<Track>> {
     if dsd::is_dsd_path(path) {
-        dsd::open_range_at(path, dsd, None, start_secs, meta)
+        dsd::open_range_at(path, dsd, range, start_secs, meta)
     } else if lossless::is_lossless_extra(path) {
-        lossless::open_range_at(path, None, start_secs, meta)
+        lossless::open_range_at(path, range, start_secs, meta)
     } else if dts::is_dts_path(path) {
-        dts::open_range_at(path, None, start_secs, meta)
+        dts::open_range_at(path, range, start_secs, meta)
     } else {
-        decode::open_range_at(path, None, start_secs, meta)
+        decode::open_range_at(path, range, start_secs, meta)
     }
 }

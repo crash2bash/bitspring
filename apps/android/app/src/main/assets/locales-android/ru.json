@@ -47,5 +47,10 @@
   "net.servers": "Серверы",
   "net.pin": "Закрепить в «Сети»",
   "net.unpin": "Открепить",
-  "net.pinnedOne": "Закреплена"
+  "net.pinnedOne": "Закреплена",
+  "settings.libTabs": "Вкладки медиатеки",
+  "settings.libTabsHelp": "Скройте ненужные вкладки и расставьте остальные в своём порядке. Скрытый раздел всё равно открывается из альбома или плеера, и пока он открыт, его вкладка видна.",
+  "settings.libTabUp": "{name}: выше",
+  "settings.libTabDown": "{name}: ниже",
+  "settings.libTabsReset": "Вернуть как было"
 }

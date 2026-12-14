@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -62,6 +63,11 @@ import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.UiSettings
 import dev.local.hifi.core.Updates
 import dev.local.hifi.core.errorText
+import dev.local.hifi.core.libTabs
+import dev.local.hifi.core.libraryTabs
+import dev.local.hifi.core.moved
+import dev.local.hifi.core.withShown
+import dev.local.hifi.ui.library.MoveKey
 import dev.local.hifi.core.volumeSkip
 import dev.local.hifi.ui.components.QuietLink
 import dev.local.hifi.ui.library.PillButton
@@ -89,13 +95,16 @@ import kotlinx.serialization.json.JsonPrimitive
 @Composable
 fun SettingsScreen(settings: UiSettings, player: PlayerState, updates: Updates, systemTags: List<String>, onClose: () -> Unit, modifier: Modifier = Modifier) {
     var page by rememberSaveable { mutableStateOf("main") }
-    BackHandler { if (page == "language") page = "main" else onClose() }
+    BackHandler { if (page != "main") page = "main" else onClose() }
     val t = LocalTokens.current
     // Full screen: solid in both looks (no backdrop to blur behind a page of text).
     Box(modifier.fillMaxSize().background(if (t.look == Look.Glass) GlassPage else t.colors.background)) {
         AnimatedContent(page, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) }, label = "settingsPage") { p ->
-            if (p == "language") LanguagePage(settings, systemTags, onBack = { page = "main" })
-            else MainPage(settings, player, updates, systemTags, onBack = onClose, onLanguage = { page = "language" })
+            when (p) {
+                "language" -> LanguagePage(settings, systemTags, onBack = { page = "main" })
+                "tabs" -> TabsPage(settings, onBack = { page = "main" })
+                else -> MainPage(settings, player, updates, systemTags, onBack = onClose, onLanguage = { page = "language" }, onTabs = { page = "tabs" })
+            }
         }
     }
 }
@@ -117,7 +126,7 @@ private fun TopBar(title: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun MainPage(settings: UiSettings, player: PlayerState, updates: Updates, systemTags: List<String>, onBack: () -> Unit, onLanguage: () -> Unit) {
+private fun MainPage(settings: UiSettings, player: PlayerState, updates: Updates, systemTags: List<String>, onBack: () -> Unit, onLanguage: () -> Unit, onTabs: () -> Unit) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     val look = Look.of(settings.string("look", Look.Material.id))
@@ -140,14 +149,9 @@ private fun MainPage(settings: UiSettings, player: PlayerState, updates: Updates
             }
             Group(s.t("settings.appearance")) {
                 val current = if (pref == "auto") s.t("settings.system", "name" to system.name) else LOCALES.find { it.code == pref }?.name ?: pref
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClick = onLanguage).padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(s.t("settings.language"), style = Type.bodyLarge, color = c.on, modifier = Modifier.weight(1f))
-                    Text(current, style = Type.body, color = c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp).widthIn(max = 180.dp))
-                    Ic(R.drawable.ic_chevron_right, c.mist, Modifier.padding(start = 4.dp), size = 20.dp)
-                }
+                PageRow(s.t("settings.language"), current, onLanguage)
+                Divider()
+                PageRow(s.t("settings.libTabs"), settings.libraryTabs.filter { it.shown }.joinToString(", ") { s.t("lib.${it.view.id}") }, onTabs)
                 Divider()
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
                     Text(s.t("settings.look"), style = Type.bodyLarge, color = c.on, modifier = Modifier.padding(bottom = 10.dp))
@@ -167,6 +171,72 @@ private fun MainPage(settings: UiSettings, player: PlayerState, updates: Updates
             }
             Group(s.t("settings.backup")) { BackupRows(player) }
             Group(s.t("settings.about")) { About(updates) }
+        }
+    }
+}
+
+/** A row that opens a page of its own, with what is set there now. */
+@Composable
+private fun PageRow(label: String, value: String, onClick: () -> Unit) {
+    val c = LocalTokens.current.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = Type.bodyLarge, color = c.on, modifier = Modifier.weight(1f))
+        Text(value, style = Type.body, color = c.mist, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp).widthIn(max = 180.dp))
+        Ic(R.drawable.ic_chevron_right, c.mist, Modifier.padding(start = 4.dp), size = 20.dp)
+    }
+}
+
+/**
+ * The library's tabs: each shown or hidden, and moved up or down the row's order (the row reads
+ * left to right as this list reads down). The last one shown can't be hidden. A section hidden
+ * is still reached from elsewhere (an album's artist, "Show in folder"): its tab shows while it
+ * is open.
+ */
+@Composable
+private fun TabsPage(settings: UiSettings, onBack: () -> Unit) {
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    val tabs = settings.libraryTabs
+    val lastShown = tabs.count { it.shown } <= 1
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+        TopBar(s.t("settings.libTabs"), onBack)
+        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp), modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars).widthIn(max = 720.dp)) {
+            item { Text(s.t("settings.libTabsHelp"), style = Type.body, color = c.mist, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp)) }
+            itemsIndexed(tabs, key = { _, t -> t.view.id }) { i, tab ->
+                val name = s.t("lib.${tab.view.id}")
+                Row(
+                    Modifier.animateItem().fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp))
+                        .toggleable(tab.shown, enabled = !(tab.shown && lastShown), role = Role.Switch) { settings.libraryTabs = withShown(tabs, tab.view, it) }
+                        .padding(start = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Switch(
+                        checked = tab.shown,
+                        onCheckedChange = null,
+                        enabled = !(tab.shown && lastShown),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = c.onMark,
+                            checkedTrackColor = c.mark,
+                            checkedBorderColor = c.mark,
+                            uncheckedThumbColor = c.mist,
+                            uncheckedTrackColor = c.control,
+                            uncheckedBorderColor = c.outline,
+                        ),
+                    )
+                    Text(name, style = Type.bodyLarge, color = if (tab.shown) c.on else c.mist, modifier = Modifier.weight(1f).padding(start = 16.dp))
+                    MoveKey(R.drawable.ic_move_up, s.t("settings.libTabUp", "name" to name), enabled = i > 0) { settings.libraryTabs = moved(tabs, tab.view, -1) }
+                    MoveKey(R.drawable.ic_move_down, s.t("settings.libTabDown", "name" to name), enabled = i < tabs.lastIndex) { settings.libraryTabs = moved(tabs, tab.view, 1) }
+                }
+            }
+            item {
+                val default = libTabs(emptyList())
+                Box(Modifier.fillMaxWidth().padding(top = 16.dp), contentAlignment = Alignment.CenterStart) {
+                    PillButton(s.t("settings.libTabsReset"), primary = false, enabled = tabs != default) { settings.libraryTabs = default }
+                }
+            }
         }
     }
 }

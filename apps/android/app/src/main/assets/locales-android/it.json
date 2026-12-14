@@ -47,5 +47,10 @@
   "net.servers": "Server",
   "net.pin": "Fissa in Rete",
   "net.unpin": "Sblocca",
-  "net.pinnedOne": "Fissata"
+  "net.pinnedOne": "Fissata",
+  "settings.libTabs": "Schede della libreria",
+  "settings.libTabsHelp": "Nascondi le schede che non usi e ordina le altre come preferisci. Una sezione nascosta si apre comunque da un album o dal lettore, e la sua scheda resta visibile finché è aperta.",
+  "settings.libTabUp": "Sposta su {name}",
+  "settings.libTabDown": "Sposta giù {name}",
+  "settings.libTabsReset": "Ripristina predefinite"
 }

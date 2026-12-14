@@ -95,18 +95,24 @@ pub(crate) fn header_duration(path: &Path) -> Option<f64> {
     if crate::dts::is_dts_path(path) {
         return crate::dts::header_duration(path);
     }
-    let (frames, rate) = if crate::lossless::is_lossless_extra(path) {
-        crate::lossless::header_length(path)?
-    } else {
-        let mss = MediaSourceStream::new(Box::new(File::open(path).ok()?), Default::default());
-        let mut hint = Hint::new();
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            hint.with_extension(&ext.to_ascii_lowercase());
-        }
-        let format = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).ok()?;
-        let track = format.default_track(TrackType::Audio)?;
-        (track.num_frames?, track.codec_params.as_ref().and_then(|p| p.audio())?.sample_rate?)
-    };
+    if crate::lossless::is_lossless_extra(path) {
+        let (frames, rate) = crate::lossless::header_length(path)?;
+        return (rate > 0).then(|| frames as f64 / rate as f64);
+    }
+    source_header_duration(Box::new(File::open(path).ok()?), path.extension().and_then(|e| e.to_str()))
+}
+
+/// [`header_duration`] of a file read through `source` (one on a share), for the formats the
+/// PCM decoders read (`ext` its extension): None for the others, and when the header doesn't say.
+pub fn source_header_duration(source: Box<dyn symphonia::core::io::MediaSource>, ext: Option<&str>) -> Option<f64> {
+    let mss = MediaSourceStream::new(source, Default::default());
+    let mut hint = Hint::new();
+    if let Some(ext) = ext {
+        hint.with_extension(&ext.to_ascii_lowercase());
+    }
+    let format = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).ok()?;
+    let track = format.default_track(TrackType::Audio)?;
+    let (frames, rate) = (track.num_frames?, track.codec_params.as_ref().and_then(|p| p.audio())?.sample_rate?);
     (rate > 0).then(|| frames as f64 / rate as f64)
 }
 

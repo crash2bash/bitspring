@@ -47,5 +47,10 @@
   "net.servers": "Servidores",
   "net.pin": "Fijar en Red",
   "net.unpin": "Dejar de fijar",
-  "net.pinnedOne": "Fijada"
+  "net.pinnedOne": "Fijada",
+  "settings.libTabs": "Pestañas de la biblioteca",
+  "settings.libTabsHelp": "Oculta las pestañas que no usas y ordena las demás a tu gusto. Una sección oculta se sigue abriendo desde un álbum o el reproductor, y su pestaña se ve mientras está abierta.",
+  "settings.libTabUp": "Subir {name}",
+  "settings.libTabDown": "Bajar {name}",
+  "settings.libTabsReset": "Restablecer"
 }

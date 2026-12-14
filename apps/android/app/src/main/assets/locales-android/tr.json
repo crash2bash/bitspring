@@ -47,5 +47,10 @@
   "net.servers": "Sunucular",
   "net.pin": "Ağ'a sabitle",
   "net.unpin": "Sabitlemeyi kaldır",
-  "net.pinnedOne": "Sabitlendi"
+  "net.pinnedOne": "Sabitlendi",
+  "settings.libTabs": "Kitaplık sekmeleri",
+  "settings.libTabsHelp": "Kullanmadığınız sekmeleri gizleyin, kalanları istediğiniz sıraya koyun. Gizli bir bölüm yine bir albümden veya oynatıcıdan açılır; açık kaldığı sürece sekmesi görünür.",
+  "settings.libTabUp": "{name} yukarı",
+  "settings.libTabDown": "{name} aşağı",
+  "settings.libTabsReset": "Varsayılana dön"
 }
