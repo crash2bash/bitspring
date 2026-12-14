@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Замінити поточні налаштування збереженими в BitSpring {version}? Застосунок перезапуститься.",
   "settings.backupRestoreNow": "Відновити",
   "settings.backupFailed": "Не вдалося: {detail}",
-  "lib.wholeStorage": "Усі теки"
+  "lib.wholeStorage": "Усі теки",
+  "settings.libTabs": "Вкладки медіатеки",
+  "settings.libTabsHelp": "Сховайте непотрібні вкладки й розставте решту у своєму порядку. Схований розділ усе одно відкривається з альбому чи плеєра, і поки він відкритий, його вкладку видно.",
+  "settings.libTabUp": "{name}: вище",
+  "settings.libTabDown": "{name}: нижче",
+  "settings.libTabsReset": "Повернути як було"
 }

@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Aktuelle Einstellungen durch die von BitSpring {version} gespeicherten ersetzen? Die App startet neu.",
   "settings.backupRestoreNow": "Wiederherstellen",
   "settings.backupFailed": "Hat nicht geklappt: {detail}",
-  "lib.wholeStorage": "Alle Ordner"
+  "lib.wholeStorage": "Alle Ordner",
+  "settings.libTabs": "Mediathek-Tabs",
+  "settings.libTabsHelp": "Blende nicht genutzte Tabs aus und ordne die übrigen nach deinem Wunsch. Ein ausgeblendeter Bereich lässt sich weiterhin aus einem Album oder dem Player öffnen; solange er offen ist, ist sein Tab zu sehen.",
+  "settings.libTabUp": "{name} nach oben",
+  "settings.libTabDown": "{name} nach unten",
+  "settings.libTabsReset": "Standard wiederherstellen"
 }

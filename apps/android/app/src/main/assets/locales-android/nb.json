@@ -42,5 +42,10 @@
   "settings.backupConfirm": "Erstatte gjeldende innstillinger med dem BitSpring {version} lagret? Appen starter på nytt.",
   "settings.backupRestoreNow": "Gjenopprett",
   "settings.backupFailed": "Det gikk ikke: {detail}",
-  "lib.wholeStorage": "Alle mapper"
+  "lib.wholeStorage": "Alle mapper",
+  "settings.libTabs": "Bibliotekfaner",
+  "settings.libTabsHelp": "Skjul fanene du ikke bruker, og sett resten i din egen rekkefølge. En skjult del åpnes fortsatt fra et album eller spilleren, og fanen vises mens den er åpen.",
+  "settings.libTabUp": "Flytt {name} opp",
+  "settings.libTabDown": "Flytt {name} ned",
+  "settings.libTabsReset": "Gjenopprett standard"
 }

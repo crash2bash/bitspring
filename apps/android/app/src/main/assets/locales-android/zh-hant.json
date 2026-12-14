@@ -42,5 +42,10 @@
   "settings.backupConfirm": "要以 BitSpring {version} 儲存的設定取代目前的設定嗎？應用程式會重新啟動。",
   "settings.backupRestoreNow": "還原",
   "settings.backupFailed": "無法完成：{detail}",
-  "lib.wholeStorage": "所有資料夾"
+  "lib.wholeStorage": "所有資料夾",
+  "settings.libTabs": "資料庫分頁",
+  "settings.libTabsHelp": "隱藏不用的分頁，其餘依你的順序排列。隱藏的部分仍可從專輯或播放器開啟，開啟時會顯示它的分頁。",
+  "settings.libTabUp": "上移{name}",
+  "settings.libTabDown": "下移{name}",
+  "settings.libTabsReset": "恢復預設"
 }
