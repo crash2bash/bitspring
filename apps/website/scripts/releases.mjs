@@ -63,6 +63,8 @@ function parseTag(tag) {
 // Compare their digests to find the release that actually shipped each downloadable file.
 const installers = {
   macFile: ["macOS", "BitSpring-mac.dmg"],
+  // The Tauri build for macOS 12 and 13 (apps/apple/release/mac-legacy), from 0.30.1 on.
+  macLegacyFile: ["macOS", "BitSpring-mac-legacy.dmg"],
   windowsFile: ["Windows", "BitSpring-windows-setup.exe"],
   linuxFile: ["Linux", "BitSpring-linux.AppImage"],
   linuxDeb: ["Linux", "BitSpring-linux.deb"],
@@ -95,8 +97,10 @@ for (const r of releases
     ...(splitReleases && platforms.size ? { platforms: [...platforms] } : {}),
   });
 }
+// Installers the page can do without: their option is left out until a release carries them.
+const optional = new Set(["macLegacyFile"]);
 for (const key of Object.keys(installers)) {
-  if (!downloads[key]) throw new Error(`No published installer for ${key}`);
+  if (!downloads[key] && !optional.has(key)) throw new Error(`No published installer for ${key}`);
 }
 data.reverse();
 writeFileSync(out, JSON.stringify(data, null, 2) + "\n");

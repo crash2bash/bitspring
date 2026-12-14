@@ -117,6 +117,8 @@
   "dl.mac_file": "Download het .dmg-bestand",
   "dl.mac_file_note": "Open het en sleep BitSpring naar “Apps”.",
   "dl.mac_file_hint": "Vereist macOS 14 of nieuwer. Ondertekend en door Apple genotariseerd, dus hij opent meteen de eerste keer.",
+  "dl.mac_legacy_file": "Download voor macOS 12 of 13",
+  "dl.mac_legacy_file_hint": "Voor Macs die op macOS 12 of 13 blijven, met Safari 16.4 of nieuwer: dezelfde speler, met de interface van de Windows- en Linux-versie. Ondertekend en door Apple genotariseerd.",
   "dl.windows_store": "Downloaden uit de Microsoft Store",
   "dl.windows_store_note": "Installeert en werkt bij via de Microsoft Store.",
   "dl.windows_file": "Download het installatieprogramma (.exe)",

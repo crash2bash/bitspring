@@ -193,3 +193,51 @@ test("once a release served the native Windows app, a later one can't drop it", 
   assert.equal(macOnly.status, 0, macOnly.stderr);
   assert.equal(JSON.parse(macOnly.stdout).platforms["windows-native-x86_64"].changed_in, "0.28.0");
 });
+test("the macOS 12-13 build gets a feed of its own, from its own archive, under the Mac tag", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "bitspring-manifest-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const signature = (file, version) => {
+    const path = join(dir, `${file}-${version ?? "none"}.sig`);
+    const fields = ["timestamp:1", `file:${file}`, ...(version ? [`version:${version}`] : [])].join("\t");
+    writeFileSync(path, Buffer.from(
+      `untrusted comment: test fixture\nsignature\ntrusted comment: ${fields}\nglobal signature\n`,
+    ).toString("base64"));
+    return path;
+  };
+  const generate = (sig) => spawnSync(process.execPath, [
+    generator, "--platform", "mac-legacy", "--version", "0.30.1", "--mac-legacy-sig", sig,
+  ], { encoding: "utf8" });
+
+  const made = generate(signature("BitSpring-mac-legacy.app.tar.gz", "0.30.1"));
+  assert.equal(made.status, 0, made.stderr);
+  const manifest = JSON.parse(made.stdout);
+  // Never darwin or darwin-<arch>: Tauri copies on macOS 10.13 to 11 read those.
+  assert.deepEqual(Object.keys(manifest.platforms), ["darwin-legacy"]);
+  for (const entry of Object.values(manifest.platforms)) {
+    assert.equal(entry.url, "https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.1/BitSpring-mac-legacy.app.tar.gz");
+    assert.equal(entry.changed_in, "0.30.1");
+  }
+
+  // The Swift archive (macOS 14+ only), an archive signed without its version, or for another one.
+  for (const [file, version, error] of [
+    ["BitSpring-mac-swift.app.tar.gz", "0.30.1", /Swift archive/],
+    ["BitSpring-mac-legacy.app.tar.gz", undefined, /--app-version 0\.30\.1/],
+    ["BitSpring-mac-legacy.app.tar.gz", "0.30.0", /signed for 0\.30\.0/],
+    ["BitSpring-mac.app.tar.gz", "0.30.1", /Sign BitSpring-mac-legacy\.app\.tar\.gz/],
+  ]) {
+    const refused = generate(signature(file, version));
+    assert.notEqual(refused.status, 0, file);
+    assert.match(refused.stderr, error);
+  }
+
+  // And the other way: never under the shared feed's darwin keys.
+  const previous = join(dir, "previous.json");
+  writeFileSync(previous, JSON.stringify({ version: "0.30.0", platforms: {} }));
+  const winSig = signature("BitSpring-windows-setup.exe", "0.30.1");
+  const shared = spawnSync(process.execPath, [
+    generator, "--version", "0.30.1", "--mac-sig", signature("BitSpring-mac-legacy.app.tar.gz", "0.30.1"),
+    "--win-sig", winSig, "--previous", previous,
+  ], { encoding: "utf8" });
+  assert.notEqual(shared.status, 0);
+  assert.match(shared.stderr, /only be used with --platform mac-legacy/);
+});

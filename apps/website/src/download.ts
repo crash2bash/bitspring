@@ -20,6 +20,8 @@ for (const a of document.querySelectorAll<HTMLAnchorElement>("[data-link]")) {
   if (url) {
     a.href = url;
     a.rel = "noopener";
+  } else if (a.hasAttribute("data-optional")) {
+    a.remove(); // an extra build not published yet: nothing to promise
   } else {
     a.removeAttribute("href");
     a.classList.add("is-soon");

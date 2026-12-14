@@ -117,6 +117,8 @@
   "dl.mac_file": ".dmg 파일 다운로드",
   "dl.mac_file_note": "파일을 열고 BitSpring를 ‘응용 프로그램’ 폴더로 드래그하세요.",
   "dl.mac_file_hint": "macOS 14 이상이 필요합니다. 서명되고 Apple의 공증을 받아 처음부터 바로 열립니다.",
+  "dl.mac_legacy_file": "macOS 12 또는 13용 다운로드",
+  "dl.mac_legacy_file_hint": "macOS 12 또는 13을 계속 쓰고 Safari 16.4 이상이 설치된 Mac용: 같은 플레이어를 Windows·Linux 버전의 화면으로 제공합니다. 서명되었고 Apple의 공증을 받았습니다.",
   "dl.windows_store": "Microsoft Store에서 받기",
   "dl.windows_store_note": "Microsoft Store에서 설치하고 업데이트합니다.",
   "dl.windows_file": "설치 프로그램(.exe) 다운로드",

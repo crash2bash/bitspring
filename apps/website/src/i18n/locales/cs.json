@@ -117,6 +117,8 @@
   "dl.mac_file": "Stáhnout soubor .dmg",
   "dl.mac_file_note": "Otevřete ho a přetáhněte BitSpring do složky „Aplikace“.",
   "dl.mac_file_hint": "Vyžaduje macOS 14 nebo novější. Podepsáno vývojářem a ověřeno společností Apple, otevře se hned napoprvé.",
+  "dl.mac_legacy_file": "Stáhnout pro macOS 12 nebo 13",
+  "dl.mac_legacy_file_hint": "Pro Macy, které zůstávají na macOS 12 nebo 13, se Safari 16.4 nebo novějším: stejný přehrávač s rozhraním verzí pro Windows a Linux. Podepsáno a notarizováno společností Apple.",
   "dl.windows_store": "Stáhnout z Microsoft Storu",
   "dl.windows_store_note": "Instaluje se a aktualizuje přes Microsoft Store.",
   "dl.windows_file": "Stáhnout instalátor (.exe)",

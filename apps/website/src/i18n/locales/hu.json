@@ -117,6 +117,8 @@
   "dl.mac_file": "A .dmg fájl letöltése",
   "dl.mac_file_note": "Nyisd meg, és húzd a BitSpringt az „Alkalmazások” mappába.",
   "dl.mac_file_hint": "macOS 14 vagy újabb szükséges. Aláírt és az Apple által hitelesített, így elsőre is elindul.",
+  "dl.mac_legacy_file": "Letöltés macOS 12-re vagy 13-ra",
+  "dl.mac_legacy_file_hint": "Azoknak a Maceknek, amelyek macOS 12-n vagy 13-on maradnak, Safari 16.4-gyel vagy újabbal: ugyanaz a lejátszó a Windows- és Linux-verzió felületével. Aláírt és az Apple által hitelesített.",
   "dl.windows_store": "Letöltés a Microsoft Store-ból",
   "dl.windows_store_note": "A Microsoft Store telepíti és frissíti.",
   "dl.windows_file": "A telepítő letöltése (.exe)",

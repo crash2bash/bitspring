@@ -9,6 +9,8 @@ export const LINKS: {
   macAppStore: string | null;
   /** Direct .dmg download. */
   macFile: string | null;
+  /** The .dmg for macOS 12 and 13 (the Tauri app); its option is left out while null. */
+  macLegacyFile: string | null;
   /** App Store page for iPhone and iPad (the same apps.apple.com URL if it is a universal purchase). */
   iosAppStore: string | null;
   /** Microsoft Store page, e.g. https://apps.microsoft.com/detail/9XXXXXXXXXXX */
@@ -24,6 +26,7 @@ export const LINKS: {
 } = {
   macAppStore: null,
   macFile: downloads.macFile.url,
+  macLegacyFile: (downloads as Record<string, { url: string } | undefined>).macLegacyFile?.url ?? null,
   iosAppStore: "https://apps.apple.com/app/id6841891518",
   windowsStore: "https://apps.microsoft.com/detail/9NDVJBXLSHVM",
   windowsFile: downloads.windowsFile.url,

@@ -117,6 +117,8 @@
   "dl.mac_file": "نزّل ملف ‎.dmg",
   "dl.mac_file_note": "افتحه واسحب BitSpring إلى مجلد «التطبيقات».",
   "dl.mac_file_hint": "يتطلب macOS 14 أو أحدث. موقّع من المطوّر ومُوثَّق من Apple، فيفتح من المرة الأولى.",
+  "dl.mac_legacy_file": "نزّل الإصدار لنظام macOS 12 أو 13",
+  "dl.mac_legacy_file_hint": "لأجهزة Mac التي تبقى على macOS 12 أو 13 مع Safari 16.4 أو أحدث: المشغّل نفسه بواجهة إصدارَي Windows وLinux. موقَّع وموثَّق من Apple.",
   "dl.windows_store": "احصل عليه من Microsoft Store",
   "dl.windows_store_note": "يُثبَّت ويُحدَّث عبر Microsoft Store.",
   "dl.windows_file": "نزّل برنامج التثبيت (‎.exe)",

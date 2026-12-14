@@ -145,6 +145,11 @@ export function renderPage(template: string, locale: Locale, opts: { site: strin
   };
 
   return template
+    // An optional installer (data-optional) that no release carries yet: left out of the page.
+    .replace(
+      /[ \t]*<a class="dl-option" data-link="(\w+)" data-optional>[\s\S]*?<\/a>\n?/g,
+      (option, key: string) => (key in downloads ? option : ""),
+    )
     .replace(
       /<html[^>]*>/,
       `<html lang="${locale.tag}" dir="${locale.dir}" data-font="${locale.font}" data-page="${opts.page}">`,
