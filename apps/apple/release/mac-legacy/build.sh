@@ -1,29 +1,22 @@
 #!/bin/zsh
 # BitSpring for macOS 12 and 13: the Tauri app, built from this checkout, signed with Developer ID
-# through Xcode's cloud signing, notarised, and packed for the Mac release and darwin.json.
+# through Xcode's cloud signing, notarised, and packed for the Mac release and darwin-legacy.json.
 #
-#   apps/apple/release/mac-legacy/build.sh <release folder> [<BitSpring-mac-swift.app.tar.gz>]
+#   apps/apple/release/mac-legacy/build.sh <release folder>
 #
 # The version is the Mac's (apps/apple/project-website.yml), not the Tauri app's tauri.conf.json,
-# which counts Linux's releases (RELEASING.md): the build is given the Mac's number, and the Swift
-# archive must carry it too. With the Swift archive of that release, also signs it for the
-# Tauri updater and writes darwin-swift.json, so Tauri copies on macOS 14+ go to the current
-# Swift app instead of staying on this build. Everything lands in <release folder>/legacy/final:
-# the DMG, the updater archive, darwin-legacy.json (and darwin-swift.json) for /updates/.
+# which counts Linux's releases (RELEASING.md): the build is given the Mac's number. Everything
+# lands in <release folder>/legacy/final: the DMG, the updater archive, darwin-legacy.json.
+# The other Mac feeds are left alone (README.md: darwin.json and darwin-swift.json stay put).
 # README.md beside this script says why each step is there.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../../../.." && pwd)
 R=$(cd "$1" && pwd)/legacy
-swift_archive=${2:-}
 mkdir -p $R
 desktop=$repo/apps/desktop
 version=$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' $repo/apps/apple/project-website.yml)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "no Mac version in project-website.yml"; exit 1; }
-if [ -n "$swift_archive" ]; then
-  swift_version=$(/usr/bin/tar -xOzf $swift_archive BitSpring.app/Contents/Info.plist | plutil -extract CFBundleShortVersionString raw -)
-  [ "$swift_version" = "$version" ] || { echo "the Swift archive is $swift_version, the Mac release $version"; exit 1; }
-fi
 team=ZYVJ4SQ3GZ
 echo "BitSpring legacy $version from $(git -C $repo rev-parse --short=8 HEAD) into $R"
 
@@ -110,7 +103,7 @@ ln -s /Applications $R/dmg-src/Applications
 hdiutil create -volname BitSpring -srcfolder $R/dmg-src -format UDZO -ov $final/BitSpring-mac-legacy.dmg > $R/dmg.log 2>&1
 COPYFILE_DISABLE=1 /usr/bin/tar -czf $final/BitSpring-mac-legacy.app.tar.gz -C $R/notarized BitSpring.app
 
-# 5. Updater signatures (the key installed Tauri copies check) and the website's feeds. Not
+# 5. The updater signature (the key installed Tauri copies check) and this build's own feed. Not
 # darwin.json: Tauri copies on macOS 10.13 to 11 read it, and this build needs macOS 12.
 password=$(security find-generic-password -s hifi-updater-key -w)
 tauri_sign() {
@@ -122,12 +115,5 @@ notes=()
 [ -f $1/notes-mac.md ] && notes=(--notes $1/notes-mac.md)
 node $desktop/scripts/updater-manifest.mjs --platform mac-legacy --version $version $notes \
   --mac-legacy-sig $final/BitSpring-mac-legacy.app.tar.gz.sig > $final/darwin-legacy.json
-if [ -n "$swift_archive" ]; then
-  # Signed in place of a copy: the release's file name is what the signature names.
-  cp $swift_archive $final/BitSpring-mac-swift.app.tar.gz
-  tauri_sign $final/BitSpring-mac-swift.app.tar.gz
-  node $desktop/scripts/updater-manifest.mjs --version $version --tag mac-v$version $notes \
-    --mac-swift-sig $final/BitSpring-mac-swift.app.tar.gz.sig > $final/darwin-swift.json
-fi
 (cd $final && shasum -a 256 BitSpring-mac-legacy.dmg BitSpring-mac-legacy.app.tar.gz)
 echo "done: $final"

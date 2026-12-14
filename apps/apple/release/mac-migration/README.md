@@ -14,7 +14,7 @@ web view's settings over at its first start (`WebSettingsImport`). From then on 
 | 0.27.2 on macOS 14+ | `bitspring.app/updates/darwin-swift.json` first | 0.27.3 (Swift) |
 | 0.27.2 on macOS 13 or older | `darwin.json` | nothing newer: the Swift app needs macOS 14, the Tauri build for macOS 12 and 13 (`../mac-legacy`) is downloaded once by hand |
 | Tauri 0.30.1+ on macOS 12 or 13 | `bitspring.app/updates/darwin-legacy.json` first | later builds for macOS 12 and 13 |
-| Tauri 0.30.1+ on macOS 14+ | `darwin-swift.json` first | the Swift app, when it is newer |
+| Tauri 0.30.1+ on macOS 14+ | `darwin-swift.json` first | nothing newer (it stays on 0.27.3): the Swift DMG by hand |
 | Swift 0.27.3+ | `bitspring.app/updates/sparkle.xml` (Sparkle) | later Swift versions |
 
 The bridge is the Tauri app of `codex/macos-swift-update-compatibility` (commit 79cbbec, which

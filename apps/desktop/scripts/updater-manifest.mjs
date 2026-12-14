@@ -61,8 +61,8 @@
 //
 // Only copies that checked they run on macOS 12 or 13 ask for `darwin-legacy` (update_on.rs):
 // darwin.json is read by Tauri copies on macOS 10.13 to 11 too, which this build can't run on,
-// so it stays on 0.27.2. Sign the archive with --app-version. Tauri copies on macOS 14 or later
-// read /updates/darwin-swift.json instead: keep that one on the newest Swift release.
+// so it stays on 0.27.2. Sign the archive with --app-version. darwin-swift.json stays on 0.27.3
+// (apps/apple/release/mac-legacy/README.md).
 //
 // Keep the Tauri migration build on the website's /updates/darwin.json. Pin the first
 // macOS 14+ Swift release separately, under /updates/darwin-swift.json, with:
