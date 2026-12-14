@@ -53,6 +53,17 @@
 //
 // The URLs point at <platform>-v<version> (--tag overrides it); changed_in is this version.
 //
+// The Mac's Tauri build for macOS 12 and 13 (apps/apple/release/mac-legacy) rides along with a
+// Mac release, under its tag, in a feed of its own, /updates/darwin-legacy.json:
+//
+//   node scripts/updater-manifest.mjs --platform mac-legacy --version 0.30.1 --notes notes.md \
+//     --mac-legacy-sig <BitSpring-mac-legacy.app.tar.gz.sig> > darwin-legacy.json
+//
+// Only copies that checked they run on macOS 12 or 13 ask for `darwin-legacy` (update_on.rs):
+// darwin.json is read by Tauri copies on macOS 10.13 to 11 too, which this build can't run on,
+// so it stays on 0.27.2. Sign the archive with --app-version. darwin-swift.json stays on 0.27.3
+// (apps/apple/release/mac-legacy/README.md).
+//
 // Keep the Tauri migration build on the website's /updates/darwin.json. Pin the first
 // macOS 14+ Swift release separately, under /updates/darwin-swift.json, with:
 //   node scripts/updater-manifest.mjs --version VERSION --mac-swift-sig BitSpring-mac-swift.app.tar.gz.sig
@@ -66,7 +77,7 @@ const args = Object.fromEntries(
 const swift = Object.hasOwn(args, "mac-swift-sig");
 const native = Object.hasOwn(args, "win-native-sig");
 // One platform's own release (see the header): which signature it needs.
-const SINGLE = { windows: "win-native-sig", linux: "linux-sig" };
+const SINGLE = { windows: "win-native-sig", linux: "linux-sig", "mac-legacy": "mac-legacy-sig" };
 const single = args.platform;
 if (single !== undefined && !SINGLE[single]) {
   throw new Error(`--platform: ${single} has no feed made here (${Object.keys(SINGLE).join(", ")})`);
@@ -85,15 +96,17 @@ if (swift && ["mac-sig", "win-sig", "win-native-sig", "linux-sig", "changed", "p
   throw new Error("--mac-swift-sig generates a separate macOS migration manifest");
 }
 
-const tag = args.tag ?? (single ? `${single}-v${args.version}` : `v${args.version}`);
+// The legacy Mac build is published with the Mac release, under its tag.
+const tag = args.tag ?? (single ? `${single === "mac-legacy" ? "mac" : single}-v${args.version}` : `v${args.version}`);
 const base = args.base ?? `https://github.com/crash2bash/bitspring/releases/download/${tag}`;
 const swiftArchive = "BitSpring-mac-swift.app.tar.gz";
+const legacyArchive = "BitSpring-mac-legacy.app.tar.gz";
 // The repository was called hi-fi until 0.4.1, and those Android builds only download from an
 // address under that name. GitHub redirects it to bitspring, so their APK link keeps the old one.
 // It points at the release that last changed Android (see changedIn below): a release that
 // leaves Android alone carries no APK, and old copies would otherwise be sent to a 404.
 const androidBase = (v) => args.base ?? `https://github.com/crash2bash/hi-fi/releases/download/v${v}`;
-function sig(path, platform, swiftOnly = false, versionRequired = false) {
+function sig(path, platform, swiftOnly = false, versionRequired = false, legacyOnly = false) {
   const encoded = readFileSync(path, "utf8").trim();
   const comment = Buffer.from(encoded, "base64").toString("utf8")
     .split(/\r?\n/).find((line) => line.startsWith("trusted comment: "));
@@ -117,6 +130,13 @@ function sig(path, platform, swiftOnly = false, versionRequired = false) {
   if (!swiftOnly && signedFile === swiftArchive) {
     throw new Error("The Swift archive can only be used with --mac-swift-sig");
   }
+  // The macOS 12-13 build under darwin or darwin-<arch> would reach Macs older than macOS 12.
+  if (!legacyOnly && signedFile === legacyArchive) {
+    throw new Error("The legacy Mac archive can only be used with --platform mac-legacy");
+  }
+  if (legacyOnly && signedFile !== legacyArchive) {
+    throw new Error(`Sign ${legacyArchive}, not ${signedFile}`);
+  }
   return encoded;
 }
 // Only the "What's new" part of the release notes: the rest is install instructions.
@@ -134,6 +154,13 @@ if (single) {
         // installed Tauri copies windows-x86_64 (and 0.26.1 the bare OS name).
         const entry = { signature: sig(args["win-native-sig"], "Windows (native)", false, true), url: `${base}/BitSpring-windows-setup.exe`, changed_in: version };
         return { "windows-x86_64": entry, "windows-native-x86_64": entry, windows: entry };
+      })()
+    : single === "mac-legacy"
+    ? (() => {
+        // Tauri names the signed file in the comment: the archive the URL points at, not another.
+        const signature = sig(args["mac-legacy-sig"], "macOS legacy", false, true, true);
+        // No darwin or darwin-<arch> key: those reach Macs older than macOS 12.
+        return { "darwin-legacy": { signature, url: `${base}/${legacyArchive}`, changed_in: version } };
       })()
     : (() => {
         const entry = { signature: sig(args["linux-sig"], "Linux"), url: `${base}/BitSpring-linux.AppImage`, changed_in: version };

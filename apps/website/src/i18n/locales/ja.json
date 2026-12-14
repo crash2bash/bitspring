@@ -117,6 +117,8 @@
   "dl.mac_file": ".dmgファイルをダウンロード",
   "dl.mac_file_note": "ファイルを開き、BitSpringを「アプリケーション」フォルダにドラッグします。",
   "dl.mac_file_hint": "macOS 14 以降が必要です。署名済みで Apple の公証を受けているので、初回からそのまま開けます。",
+  "dl.mac_legacy_file": "macOS 12・13用をダウンロード",
+  "dl.mac_legacy_file_hint": "macOS 12または13のまま、Safari 16.4以降を入れたMac向け：同じプレーヤーを、Windows版・Linux版と同じ画面で。署名済みで、Appleの公証を受けています。",
   "dl.windows_store": "Microsoft Store から入手",
   "dl.windows_store_note": "Microsoft Store でインストールとアップデートができます。",
   "dl.windows_file": "インストーラー（.exe）をダウンロード",

@@ -117,6 +117,8 @@
   "dl.mac_file": "Λήψη του αρχείου .dmg",
   "dl.mac_file_note": "Ανοίξτε το και σύρετε το BitSpring στις «Εφαρμογές».",
   "dl.mac_file_hint": "Απαιτεί macOS 14 ή νεότερο. Υπογεγραμμένη και επικυρωμένη από την Apple, ανοίγει κανονικά από την πρώτη φορά.",
+  "dl.mac_legacy_file": "Λήψη για macOS 12 ή 13",
+  "dl.mac_legacy_file_hint": "Για Mac που μένουν σε macOS 12 ή 13, με Safari 16.4 ή νεότερο: η ίδια εφαρμογή αναπαραγωγής, με το περιβάλλον των εκδόσεων για Windows και Linux. Υπογεγραμμένη και επικυρωμένη από την Apple.",
   "dl.windows_store": "Λήψη από το Microsoft Store",
   "dl.windows_store_note": "Εγκατάσταση και ενημερώσεις μέσω του Microsoft Store.",
   "dl.windows_file": "Λήψη του προγράμματος εγκατάστασης (.exe)",

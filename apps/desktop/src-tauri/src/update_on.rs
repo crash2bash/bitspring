@@ -131,22 +131,32 @@ mod platform {
         (macos_major >= 14).then_some("darwin-swift")
     }
 
+    /// The Tauri build for macOS 12 and 13 (apps/apple/release/mac-legacy) needs macOS 12, and
+    /// Tauri's updater doesn't look at LSMinimumSystemVersion: it has a feed of its own, which
+    /// only a copy that has checked the system asks. `darwin.json` stays on 0.27.2, which
+    /// copies on macOS 10.13 to 11 still run.
+    #[cfg(target_os = "macos")]
+    fn legacy_update_target(macos_major: isize) -> Option<&'static str> {
+        (12..14).contains(&macos_major).then_some("darwin-legacy")
+    }
+
     async fn available_update(app: &AppHandle) -> Result<Option<Update>, UserError> {
         #[cfg(target_os = "macos")]
         {
             use objc2_foundation::NSProcessInfo;
 
-            let version = NSProcessInfo::processInfo().operatingSystemVersion();
-            if let Some(target) = swift_update_target(version.majorVersion) {
+            let major = NSProcessInfo::processInfo().operatingSystemVersion().majorVersion;
+            // At most one of the two: the Swift app on macOS 14+, the legacy build on 12 and 13.
+            if let Some(target) = swift_update_target(major).or(legacy_update_target(major)) {
                 let updater = app.updater_builder().target(target).build().map_err(failed)?;
                 match updater.check().await {
                     Ok(Some(update)) => return Ok(Some(update)),
-                    // Keep receiving Tauri updates while the Swift migration feed is empty.
+                    // Nothing newer there: the usual feed may still have something.
                     Ok(None) | Err(tauri_plugin_updater::Error::ReleaseNotFound) => {}
                     // Any other failure (the site's feed unreachable, then a GitHub release
-                    // without a `darwin-swift` entry): no Swift update now, and the usual feed
+                    // without that target's entry): nothing from it now, and the usual feed
                     // is still asked, so the check doesn't fail as a whole.
-                    Err(error) => eprintln!("update: the Swift feed: {error}"),
+                    Err(error) => eprintln!("update: the {target} feed: {error}"),
                 }
             }
         }
@@ -192,6 +202,16 @@ mod platform {
         assert_eq!(swift_update_target(13), None);
         assert_eq!(swift_update_target(14), Some("darwin-swift"));
         assert_eq!(swift_update_target(27), Some("darwin-swift"));
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    #[test]
+    fn legacy_feed_only_on_monterey_and_ventura() {
+        assert_eq!(legacy_update_target(10), None);
+        assert_eq!(legacy_update_target(11), None);
+        assert_eq!(legacy_update_target(12), Some("darwin-legacy"));
+        assert_eq!(legacy_update_target(13), Some("darwin-legacy"));
+        assert_eq!(legacy_update_target(14), None);
     }
 }
 

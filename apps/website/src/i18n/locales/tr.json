@@ -117,6 +117,8 @@
   "dl.mac_file": ".dmg dosyasını indir",
   "dl.mac_file_note": "Dosyayı aç ve BitSpring'yi “Uygulamalar” klasörüne sürükle.",
   "dl.mac_file_hint": "macOS 14 veya üstü gerekir. İmzalı ve Apple tarafından onaylı olduğu için ilk seferde açılır.",
+  "dl.mac_legacy_file": "macOS 12 veya 13 için indir",
+  "dl.mac_legacy_file_hint": "macOS 12 veya 13'te kalan, Safari 16.4 veya üstü yüklü Mac'ler için: aynı oynatıcı, Windows ve Linux sürümlerinin arayüzüyle. İmzalı ve Apple tarafından onaylı.",
   "dl.windows_store": "Microsoft Store’dan edinin",
   "dl.windows_store_note": "Microsoft Store üzerinden yüklenir ve güncellenir.",
   "dl.windows_file": "Yükleyiciyi indir (.exe)",

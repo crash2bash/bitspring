@@ -117,6 +117,8 @@
   "dl.mac_file": "Lataa .dmg-tiedosto",
   "dl.mac_file_note": "Avaa tiedosto ja vedä BitSpring kansioon ”Ohjelmat”.",
   "dl.mac_file_hint": "Vaatii macOS 14:n tai uudemman. Allekirjoitettu ja Applen notarisoima, joten se avautuu heti ensimmäisellä kerralla.",
+  "dl.mac_legacy_file": "Lataa macOS 12:lle tai 13:lle",
+  "dl.mac_legacy_file_hint": "Maceille, jotka jäävät macOS 12:een tai 13:een ja joissa on Safari 16.4 tai uudempi: sama soitin Windows- ja Linux-version käyttöliittymällä. Allekirjoitettu ja Applen notarisoima.",
   "dl.windows_store": "Lataa Microsoft Storesta",
   "dl.windows_store_note": "Asennus ja päivitykset Microsoft Storen kautta.",
   "dl.windows_file": "Lataa asennusohjelma (.exe)",

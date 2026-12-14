@@ -117,6 +117,8 @@
   "dl.mac_file": "下載 .dmg 檔案",
   "dl.mac_file_note": "打開後，將 BitSpring 拖到「應用程式」檔案夾。",
   "dl.mac_file_hint": "需要 macOS 14 或以上版本。已簽署並經 Apple 公證，第一次就能直接打開。",
+  "dl.mac_legacy_file": "下載 macOS 12 或 13 版",
+  "dl.mac_legacy_file_hint": "適用於停留在 macOS 12 或 13、裝有 Safari 16.4 或更新版本的 Mac：同樣的播放器，採用 Windows 和 Linux 版的介面。已簽署並經 Apple 公證。",
   "dl.windows_store": "從 Microsoft Store 取得",
   "dl.windows_store_note": "透過 Microsoft Store 安裝與更新。",
   "dl.windows_file": "下載安裝程式（.exe）",

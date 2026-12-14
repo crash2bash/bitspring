@@ -117,6 +117,8 @@
   "dl.mac_file": "Baixar o arquivo .dmg",
   "dl.mac_file_note": "Abra o arquivo e arraste o BitSpring para “Aplicativos”.",
   "dl.mac_file_hint": "Requer macOS 14 ou posterior. Assinado e autenticado pela Apple, abre já na primeira vez.",
+  "dl.mac_legacy_file": "Baixar para macOS 12 ou 13",
+  "dl.mac_legacy_file_hint": "Para Macs que continuam no macOS 12 ou 13, com Safari 16.4 ou mais recente: o mesmo player, com a interface das versões para Windows e Linux. Assinado e autenticado pela Apple.",
   "dl.windows_store": "Baixar na Microsoft Store",
   "dl.windows_store_note": "Instala e atualiza pela Microsoft Store.",
   "dl.windows_file": "Baixar o instalador (.exe)",

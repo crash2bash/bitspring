@@ -5,6 +5,28 @@
     <link rel="icon" href="%sveltekit.assets%/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>BitSpring</title>
+    <!-- The interface is built for Safari 16.4's engine (Vite's target) and uses container queries
+         and color-mix(). The Mac build for macOS 12 and 13 runs in the system's WebKit, which
+         only that Safari update brings: on an older one the app would open on an empty window.
+         Plain ES5, so it runs where the app's own code can't even be read. -->
+    <script>
+      (function () {
+        // The Mac only: elsewhere (Android's System WebView, WebKitGTK, WebView2) nothing changes.
+        if (!/Macintosh/.test(navigator.userAgent)) return;
+        var ok = false;
+        try {
+          new RegExp("(?<=a)b"); // lookbehind: Safari 16.4
+          ok = CSS.supports("container-type", "size") && CSS.supports("color", "color-mix(in srgb, red, blue)");
+        } catch (e) {}
+        if (ok) return;
+        document.addEventListener("DOMContentLoaded", function () {
+          document.body.innerHTML =
+            '<div style="font:15px/1.5 -apple-system,system-ui,sans-serif;color:#e8e8e8;background:#16181c;position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:32px;text-align:center">' +
+            "<div><p style=\"font-size:20px;margin:0 0 12px\">BitSpring needs a newer Safari</p>" +
+            "<p style=\"margin:0;max-width:440px;color:#a8acb3\">Install the latest Safari update in Software Update (System Preferences or System Settings), then open BitSpring again.</p></div></div>";
+        });
+      })();
+    </script>
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="hover">
