@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.30.3",
+    "tag": "android-v0.30.3",
+    "name": "BitSpring 0.30.3 for Android",
+    "date": "2026-12-14T16:09:24Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/android-v0.30.3",
+    "notes": "- **CUE sheets on network shares**: an album ripped to one image with a CUE sheet on an SMB share now shows as its separate tracks, with their titles, artists and lengths, instead of one long track.\n- **Pin network folders**: long-press a folder on a share or media server, or tap the pin in the path bar, to list it at the top of Network (\"hires — NAS › Music\"). One tap opens it, and Up still leads back to the share. Pins are kept in the settings backup.\n- **Library tabs your way**: Settings → Appearance → Library tabs hides the tabs you don't use and puts the rest in your order. A hidden section still opens from an album or the player.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.30.1",
     "tag": "linux-v0.30.1",
     "name": "BitSpring 0.30.1 for Linux",
