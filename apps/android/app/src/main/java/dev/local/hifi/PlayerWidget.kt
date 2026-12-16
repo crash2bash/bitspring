@@ -138,6 +138,7 @@ abstract class PlayerWidget(private val layout: Int, private val coverPx: Int, p
         ACTION_PREV -> PlaybackService.CMD_PREV
         else -> return
       }
+      if (cmd == PlaybackService.CMD_PLAY && PlaybackService.isLive) PlaybackService.playing(ctx)
       if (cmd != PlaybackService.CMD_PLAY || PlaybackService.isLive) return PlaybackService.nativeCommand(cmd, 0.0)
       // Nothing loaded (maybe a process this press started): the playback service first, while
       // the tap lets it start; then the resume, through the app once it is up.
