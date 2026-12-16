@@ -45,6 +45,8 @@
         <TextView
             android:id="@+id/widget_title"
             android:layout_width="match_parent"
+            android:shadowColor="#CC000000"
+            android:shadowRadius="6"
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
@@ -56,6 +58,8 @@
         <TextView
             android:id="@+id/widget_artist"
             android:layout_width="match_parent"
+            android:shadowColor="#CC000000"
+            android:shadowRadius="6"
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
