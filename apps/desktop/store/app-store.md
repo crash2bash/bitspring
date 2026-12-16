@@ -278,3 +278,10 @@ API_PRIVATE_KEYS_DIR=~/.appstore/private_keys xcrun altool --upload-app -f <file
 Each upload needs a new build number (CFBundleVersion) per platform: a new app version, or
 `--build-number` on the iPhone build. After processing (status VALID), attach the build to the
 version: `node scripts/asc.mjs PATCH /v1/appStoreVersions/<version id>/relationships/build '{"data":{"type":"builds","id":"<build id>"}}'`.
+
+After a rejection the submission stays `UNRESOLVED_ISSUES` and the website's resubmit button may
+stay grey. Through the API it goes: mark the rejected item resolved (`PATCH
+/v1/reviewSubmissionItems/<item id>` with `{"resolved":true}`), then `PATCH
+/v1/reviewSubmissions/<id>` with `{"submitted":true}` (Mac 0.30.1, 2026-12-16).
+`appstore-listing.mjs` stops at the categories once the app is live (409 on the live
+`appInfos`): a version's texts alone go through `appStoreVersionLocalizations`.
