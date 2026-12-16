@@ -91,11 +91,14 @@ targets:
         PRODUCT_NAME: BitSpring
         INFOPLIST_KEY_CFBundleDisplayName: BitSpring
         # The Mac App Store's version (the website build's is in project-website.yml).
-        MARKETING_VERSION: "0.28.1"
-        CURRENT_PROJECT_VERSION: "0.28.1"
+        MARKETING_VERSION: "0.30.1"
+        CURRENT_PROJECT_VERSION: "0.30.1"
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.music
         INFOPLIST_FILE: macOS/Info.plist
         ENABLE_HARDENED_RUNTIME: YES
+        # NSLocalNetworkUsageDescription (macOS/Info.plist): what the app does on the local
+        # network. The Mac App Store build's (Release, below) leaves out what it doesn't have.
+        LOCAL_NETWORK_USAGE: "BitSpring looks for network players on your network (Sonos, WiiM, Bluesound, Chromecast and other UPnP/DLNA and Google Cast players) and streams your music to them, plays music from media servers and shared folders on your network, and lets a phone on your network control playback when you turn on the phone remote."
       configs:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi.native
@@ -107,5 +110,8 @@ targets:
           PRODUCT_BUNDLE_IDENTIFIER: app.bitspring.player
           ENABLE_APP_SANDBOX: YES
           CODE_SIGN_ENTITLEMENTS: ../desktop/src-tauri/AppStore.entitlements
+          # Sandboxed without network.server: no network players, no phone remote
+          # (BitSpringModel's LocalServing).
+          LOCAL_NETWORK_USAGE: "BitSpring plays music from media servers and shared folders on your network."
         ReleaseWebsite:
           PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi

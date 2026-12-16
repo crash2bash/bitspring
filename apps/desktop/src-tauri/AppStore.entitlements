@@ -14,14 +14,19 @@
 	<key>com.apple.developer.team-identifier</key>
 	<string>ZYVJ4SQ3GZ</string>
 	<!-- WKWebView, which draws the whole interface, runs its content in helper processes that
-	     can't start in the sandbox without this: the window stays empty. The app itself talks
-	     only to network players on the local network (UPnP: finding them, telling them what
-	     to play); no streaming services, no updates. -->
+	     can't start in the sandbox without this: the window stays empty. The app itself
+	     reaches media servers and shared folders on the local network (DLNA, SMB), the
+	     headphone profiles' catalogue and online lyrics (when switched on); no streaming
+	     services, no updates. -->
 	<key>com.apple.security.network.client</key>
 	<true/>
-	<!-- Network players fetch the music from a small HTTP server in the app (net/http.rs). -->
-	<key>com.apple.security.network.server</key>
-	<true/>
+	<!-- No com.apple.security.network.server: App Review (2.4.5, 0.28.1) refused it, its
+	     automated check finding no use, though network players fetch the music from a server
+	     in the core (net/http.rs) and the phone remote is a page it serves. The store build goes
+	     without both: the Swift app reads this file's entitlements from its own signature and
+	     then neither lists network players nor offers the remote (BitSpringModel's
+	     LocalServing). The Tauri store build (npm run build:appstore) doesn't hide them: it no
+	     longer goes to the store. -->
 	<!-- Music folders picked in the open panel (read), and EQ presets and playlists saved
 	     through the save panel (write). -->
 	<key>com.apple.security.files.user-selected.read-write</key>

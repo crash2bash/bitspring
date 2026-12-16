@@ -10,8 +10,10 @@
 	     project.yml doesn't reach the generated plist: without this key the Mac shows a blank icon. -->
 	<key>CFBundleIconFile</key>
 	<string>icon</string>
+	<!-- The text is project.yml's LOCAL_NETWORK_USAGE: the Mac App Store build (Release) has no
+	     network players and no phone remote, so its text doesn't name them. -->
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>BitSpring looks for network players on your network (Sonos, WiiM, Bluesound, Chromecast and other UPnP/DLNA and Google Cast players) and streams your music to them, plays music from media servers and shared folders on your network, and lets a phone on your network control playback when you turn on the phone remote.</string>
+	<string>$(LOCAL_NETWORK_USAGE)</string>
 	<!-- The Network section's search for computers with shared folders (the core's mDNS). -->
 	<key>NSBonjourServices</key>
 	<array>
