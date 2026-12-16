@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Where the cover goes in the 4×1 player while there is none (PlayerWidget). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FF223038" />
+    <corners android:radius="10dp" />
+</shape>

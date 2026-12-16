@@ -6,4 +6,5 @@
     <string name="action_play">"Играть"</string>
     <string name="action_pause">"Пауза"</string>
     <string name="action_next">"Следующий трек"</string>
+    <string name="widget_idle">"Ничего не играет"</string>
 </resources>

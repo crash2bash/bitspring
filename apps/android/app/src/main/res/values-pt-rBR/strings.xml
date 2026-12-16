@@ -6,4 +6,5 @@
     <string name="action_play">"Tocar"</string>
     <string name="action_pause">"Pausar"</string>
     <string name="action_next">"Próxima faixa"</string>
+    <string name="widget_idle">"Nada tocando"</string>
 </resources>

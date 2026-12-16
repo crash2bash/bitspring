@@ -6,4 +6,5 @@
     <string name="action_play">"Přehrát"</string>
     <string name="action_pause">"Pozastavit"</string>
     <string name="action_next">"Další skladba"</string>
+    <string name="widget_idle">"Nic nehraje"</string>
 </resources>

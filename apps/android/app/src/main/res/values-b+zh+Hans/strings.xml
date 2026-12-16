@@ -6,4 +6,5 @@
     <string name="action_play">"播放"</string>
     <string name="action_pause">"暂停"</string>
     <string name="action_next">"下一首"</string>
+    <string name="widget_idle">"未在播放"</string>
 </resources>

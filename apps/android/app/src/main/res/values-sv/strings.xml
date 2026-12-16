@@ -6,4 +6,5 @@
     <string name="action_play">"Spela"</string>
     <string name="action_pause">"Paus"</string>
     <string name="action_next">"Nästa låt"</string>
+    <string name="widget_idle">"Inget spelas"</string>
 </resources>

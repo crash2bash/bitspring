@@ -60,12 +60,12 @@ class PlaybackService : Service() {
     private const val ACTION_NEXT = "dev.local.hifi.NEXT"
     private const val ACTION_PREV = "dev.local.hifi.PREV"
 
-    // Commands for Rust (android_media.rs).
-    private const val CMD_TOGGLE = 0
+    // Commands for Rust (android_media.rs); the home-screen player's keys send them too (PlayerWidget).
+    internal const val CMD_TOGGLE = 0
     private const val CMD_PLAY = 1
     private const val CMD_PAUSE = 2
-    private const val CMD_NEXT = 3
-    private const val CMD_PREV = 4
+    internal const val CMD_NEXT = 3
+    internal const val CMD_PREV = 4
     private const val CMD_SEEK = 5
     /** The previous queue entry however far into the track (a long press of the volume down
      *  key; CMD_PREV restarts a track past its first 3 s, as the button does). */
@@ -559,6 +559,7 @@ class PlaybackService : Service() {
       // that press doesn't skip it too.)
       forgetPress()
       session(ctx).setMetadata(metadata)
+      showOnWidgets(ctx)
       if (running == null && !starting) {
         val i = Intent(ctx, PlaybackService::class.java)
         try {
@@ -648,6 +649,14 @@ class PlaybackService : Service() {
         }
       }
       if (running != null) notifyNow(ctx)
+      showOnWidgets(ctx)
+    }
+
+    /** The home-screen player (PlayerWidget) shows what the notification does. */
+    private fun showOnWidgets(ctx: Context) {
+      val m = metadata
+      PlayerWidget.show(ctx, m?.getString(MediaMetadata.METADATA_KEY_TITLE), m?.getString(MediaMetadata.METADATA_KEY_ARTIST),
+        m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART), playing)
     }
 
     /** Rust: nothing loaded. Remove the notification and stop being a foreground service. */
@@ -677,6 +686,7 @@ class PlaybackService : Service() {
       screenWatch = null
       forgetPress()
       metadata = null
+      showOnWidgets(ctx)
     }
 
     /** No press of a volume key in progress (the session's remote volume went away). */

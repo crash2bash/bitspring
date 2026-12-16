@@ -6,4 +6,5 @@
     <string name="action_play">"Lire"</string>
     <string name="action_pause">"Pause"</string>
     <string name="action_next">"Morceau suivant"</string>
+    <string name="widget_idle">"Aucune lecture"</string>
 </resources>

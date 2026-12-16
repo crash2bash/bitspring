@@ -6,4 +6,5 @@
     <string name="action_play">"Afspelen"</string>
     <string name="action_pause">"Pauzeren"</string>
     <string name="action_next">"Volgend nummer"</string>
+    <string name="widget_idle">"Er speelt niets"</string>
 </resources>
