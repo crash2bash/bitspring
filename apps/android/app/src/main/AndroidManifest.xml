@@ -78,6 +78,57 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- The home-screen player, 4×1, 2×2 and 4×2 (PlayerWidget). Not exported: the system's widget
+             service reaches them anyway, other apps don't. Their keys go to the receiver below. -->
+        <receiver
+            android:name=".PlayerWidget$Wide"
+            android:exported="false"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_wide" />
+        </receiver>
+        <receiver
+            android:name=".PlayerWidget$Square"
+            android:exported="false"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_square" />
+        </receiver>
+        <receiver
+            android:name=".PlayerWidget$Large"
+            android:exported="false"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_large" />
+        </receiver>
+        <!-- The signal widget (SignalWidget): the player's lamp and numbers. -->
+        <receiver
+            android:name=".SignalWidget"
+            android:exported="false"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_signal" />
+        </receiver>
+        <receiver
+            android:name=".PlayerWidget$Keys"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

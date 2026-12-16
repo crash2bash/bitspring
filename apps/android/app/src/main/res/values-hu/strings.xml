@@ -6,4 +6,6 @@
     <string name="action_play">"Lejátszás"</string>
     <string name="action_pause">"Szünet"</string>
     <string name="action_next">"Következő szám"</string>
+    <string name="widget_idle">"Semmi sem szól"</string>
+    <string name="widget_signal">"Jel"</string>
 </resources>

@@ -6,4 +6,6 @@
     <string name="action_play">"Redă"</string>
     <string name="action_pause">"Pauză"</string>
     <string name="action_next">"Piesa următoare"</string>
+    <string name="widget_idle">"Nu se redă nimic"</string>
+    <string name="widget_signal">"Semnal"</string>
 </resources>

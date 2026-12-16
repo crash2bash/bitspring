@@ -345,21 +345,25 @@ class PlayerState(
             }
         }
         scope.launch {
-            refreshDevices()
-            // The EQ of an earlier version needs the device list too; nothing here waits for it.
-            scope.launch {
-                try {
-                    loadEq(adoptEq())
-                } finally {
-                    eqAdopted = true
+            try {
+                refreshDevices()
+                // The EQ of an earlier version needs the device list too; nothing here waits for it.
+                scope.launch {
+                    try {
+                        loadEq(adoptEq())
+                    } finally {
+                        eqAdopted = true
+                    }
                 }
+                runCatching { api.status() }.getOrNull()?.let {
+                    adoptFilterStep(it.filterStep)
+                    adoptDsdStep(it.dsdStep)
+                }
+                applyDsp(dsp)
+                dspPushed = true
+            } finally {
+                devicesSettled.complete(Unit)
             }
-            runCatching { api.status() }.getOrNull()?.let {
-                adoptFilterStep(it.filterStep)
-                adoptDsdStep(it.dsdStep)
-            }
-            applyDsp(dsp)
-            dspPushed = true
         }
         // Sent either way: an engine built before the fades went off by default has them on.
         quietly { api.setFades(fadesOn) }
@@ -413,6 +417,13 @@ class PlayerState(
 
     /** The start's look at the kept place is over ([comeBack]): what follows it may go on. */
     private val cameBack = CompletableDeferred<Unit>()
+
+    /** The start's first look at the outputs is over ([load]): a DAC kept as the output that is
+     *  gone now has been swapped for one that is there, and its processing sent to the engine. */
+    private val devicesSettled = CompletableDeferred<Unit>()
+
+    /** A [resumeWhenBack] is opening its track: another tap meanwhile joins it. */
+    private var resuming = false
 
     /**
      * At the start: the place kept last time comes back as a queue waiting to resume, when the
@@ -786,6 +797,34 @@ class PlayerState(
         scope.launch { togglePauseNow() }
     }
 
+    /**
+     * The home-screen player's Play with no session on (PlayerWidget): as the phone remote's
+     * `resume`, once the kept place is back ([comeBack]) and the output settled ([load]). In a
+     * process the press itself started, the command through Rust could come before those, or
+     * before the engine's events are listened to, and do nothing (or go to a DAC that is gone).
+     * Returns once it is under way, not when the track is open (a network one may take long):
+     * false when there is nothing to resume. [opened] runs when the start is over, a track
+     * playing or not.
+     */
+    suspend fun resumeWhenBack(opened: () -> Unit): Boolean {
+        cameBack.await()
+        devicesSettled.await()
+        if (q.paths.isEmpty()) return false
+        // (A second one would return at once, the engine busy opening the first's track, and its
+        // [opened] would cut short the wait the first still needs.)
+        if (resuming) return true
+        resuming = true
+        scope.launch {
+            try {
+                onRemote(RemoteCommand(kind = "resume"))
+            } finally {
+                resuming = false
+                opened()
+            }
+        }
+        return true
+    }
+
     private suspend fun togglePauseNow() {
         if (loading) return
         // Waiting to resume: the track starts at the place, through the usual start.
@@ -867,6 +906,14 @@ class PlayerState(
 
     fun toggleShuffle() {
         scope.launch { setShuffleNow(!shuffle) }
+    }
+
+    /** The widget's shuffle key, maybe in a process the press started: once the kept queue is
+     *  back (shuffling the empty one before it would leave the flag on and the order as it was),
+     *  and done when it returns. */
+    suspend fun toggleShuffleWhenBack() {
+        cameBack.await()
+        setShuffleNow(!shuffle)
     }
 
     /** Shuffle the queue around the playing track, or put it back in the order it was added in. Playback goes on. */

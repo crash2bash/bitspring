@@ -5,7 +5,7 @@
 -keep class dev.local.hifi.core.Native { *; }
 -keep class dev.local.hifi.core.CoreException { <init>(java.lang.String); }
 # Classes the core reaches over JNI (android_media.rs, crates/engine/src/android_out.rs):
-#   PlaybackService.update/progress/clear (media notification), nativeCommand, nativeSetVolume;
+#   PlaybackService.update/cover/progress/clear (media notification), nativeCommand, nativeSetVolume;
 #   MainActivity.pickFolder, nativeFolderPicked, nativeStorageGranted;
 #   Updater.allowed/install (builds with the updater); HiddenSheets.granted/copy;
 #   UsbAudio list/requestPermission/open/descriptors/streaming/hardwareVolume/close, nativeUsbChanged;

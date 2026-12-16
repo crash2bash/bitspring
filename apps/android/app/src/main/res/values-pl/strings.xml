@@ -6,4 +6,6 @@
     <string name="action_play">"Odtwórz"</string>
     <string name="action_pause">"Pauza"</string>
     <string name="action_next">"Następny utwór"</string>
+    <string name="widget_idle">"Nic nie gra"</string>
+    <string name="widget_signal">"Sygnał"</string>
 </resources>

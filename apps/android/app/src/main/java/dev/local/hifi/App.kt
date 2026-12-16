@@ -82,6 +82,9 @@ class App : Application(), SingletonImageLoader.Factory {
             core = AppCore(this, backend)
             started.complete(Unit)
         }
+        // The home-screen widgets: a process that died while music played left them saying so.
+        PlayerWidget.refresh(this)
+        SignalWidget.refresh(this)
     }
 
     /**

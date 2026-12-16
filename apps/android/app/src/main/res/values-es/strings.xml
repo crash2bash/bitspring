@@ -6,4 +6,6 @@
     <string name="action_play">"Reproducir"</string>
     <string name="action_pause">"Pausa"</string>
     <string name="action_next">"Pista siguiente"</string>
+    <string name="widget_idle">"No suena nada"</string>
+    <string name="widget_signal">"Señal"</string>
 </resources>

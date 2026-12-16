@@ -1252,9 +1252,58 @@ fn record_now(state: &AppState, current: Current, device_name: String, signal: S
     #[cfg(system_media)]
     if let Some(app) = APP.get() {
         state.media_rev.store(rev, Ordering::Release);
+        let artless = lock_screen.cover.is_none();
         media::set_track(app, rev, lock_screen);
+        if artless {
+            add_album_cover(app, rev, now.path.clone());
+        }
     }
     now
+}
+
+/// The system's player (notification, lock screen, Android's widgets) for a track without art
+/// of its own, nor a cover.jpg beside it: the cover the library shows for its album added once
+/// found, as the app's own player shows it (art inside another of the album's files, a
+/// cover.jpg beside another of its discs). The track is given at once without it (on Android
+/// that starts the service that keeps playback alive); the cover is looked up off `play_lock`,
+/// as its small copy may have to be made first. One worker, on the newest track asked for: the
+/// ones skipped past meanwhile are never looked up.
+#[cfg(system_media)]
+fn add_album_cover(app: &tauri::AppHandle, rev: u64, path: String) {
+    use tauri::Manager;
+    /// The track to look up next, and whether the worker runs.
+    static WANTED: Mutex<(Option<(u64, String)>, bool)> = Mutex::new((None, false));
+    let mut w = WANTED.lock().unwrap();
+    w.0 = Some((rev, path));
+    if std::mem::replace(&mut w.1, true) {
+        return;
+    }
+    drop(w);
+    let app = app.clone();
+    let worker = move || loop {
+        let Some((rev, path)) = ({
+            let mut w = WANTED.lock().unwrap();
+            let next = w.0.take();
+            w.1 = next.is_some();
+            next
+        }) else {
+            return;
+        };
+        let state = app.state::<AppState>();
+        let current = || state.media_rev.load(Ordering::Acquire) == rev && state.now.lock().unwrap().is_some();
+        if !current() {
+            continue;
+        }
+        let Some(cover) = app.state::<library::Library>().album_cover_of(&app, &path) else { continue };
+        // (As `record_now`: in turn with a start or a stop, so it can't land after one.)
+        let _start = state.play_lock.lock().unwrap();
+        if current() {
+            media::set_cover(&app, rev, cover);
+        }
+    };
+    if std::thread::Builder::new().name("album-cover".into()).spawn(worker).is_err() {
+        WANTED.lock().unwrap().1 = false;
+    }
 }
 
 /// The starts a UI numbers (`generation` on `play_file`, `stop`, `channel_test`,

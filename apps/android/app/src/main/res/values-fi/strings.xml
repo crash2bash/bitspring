@@ -6,4 +6,6 @@
     <string name="action_play">"Toista"</string>
     <string name="action_pause">"Tauko"</string>
     <string name="action_next">"Seuraava kappale"</string>
+    <string name="widget_idle">"Mikään ei soi"</string>
+    <string name="widget_signal">"Signaali"</string>
 </resources>

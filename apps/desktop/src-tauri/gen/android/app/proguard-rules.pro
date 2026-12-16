@@ -19,7 +19,7 @@
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
 # Classes Rust reaches over JNI (src-tauri/src/android_media.rs). R8 sees no Kotlin caller for
-# them, so without these rules a release build drops PlaybackService.update/progress/clear and
+# them, so without these rules a release build drops PlaybackService.update/cover/progress/clear and
 # Updater's methods (NoSuchMethodError: no media notification, no lock-screen controls) and
 # renames the native callbacks the Rust side exports as Java_dev_local_hifi_*.
 -keep class dev.local.hifi.PlaybackService { *; }

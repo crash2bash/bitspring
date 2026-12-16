@@ -183,6 +183,16 @@ class PlaybackService : Service() {
       }
     }
 
+    /** The cover of the track [update] gave without one, found since (its album's). Only the
+     *  picture changes; one that comes after [clear] is dropped. */
+    @JvmStatic fun cover(ctx: Context, cover: ByteArray) = onMain {
+      val m = metadata ?: return@onMain
+      val art = BitmapFactory.decodeByteArray(cover, 0, cover.size) ?: return@onMain
+      metadata = MediaMetadata.Builder(m).putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art).build()
+      session(ctx).setMetadata(metadata)
+      if (running) notifyNow(ctx)
+    }
+
     /** Rust (UsbAudio.streaming): a stream on our own USB driver started or stopped. */
     @JvmStatic fun usbStreaming(ctx: Context, on: Boolean) = onMain {
       usbStreams = if (on) usbStreams + 1 else maxOf(0, usbStreams - 1)

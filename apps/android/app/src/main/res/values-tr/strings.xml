@@ -6,4 +6,6 @@
     <string name="action_play">"Çal"</string>
     <string name="action_pause">"Duraklat"</string>
     <string name="action_next">"Sonraki parça"</string>
+    <string name="widget_idle">"Hiçbir şey çalmıyor"</string>
+    <string name="widget_signal">"Sinyal"</string>
 </resources>

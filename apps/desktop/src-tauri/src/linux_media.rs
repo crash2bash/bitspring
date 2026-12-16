@@ -6,7 +6,7 @@
 //! changes go to the window like the phone remote's commands.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use tauri::{AppHandle, Manager};
@@ -356,14 +356,31 @@ fn cover_file(app: &AppHandle, rev: u64, bytes: &[u8]) -> Option<String> {
     Some(url)
 }
 
+/// The cover of the track given last (its `rev`), as `set_track` brought it or `set_cover` added
+/// it since. The workers that tell the bus read it when they run, one at a time ([SHOWING]): the
+/// last of them shows it, whichever order they ran in.
+static COVER: Mutex<(u64, Option<Arc<Vec<u8>>>)> = Mutex::new((0, None));
+static SHOWING: Mutex<()> = Mutex::new(());
+
+/// The cover now meant for track `rev`, as a file the desktop can show.
+fn cover_url(app: &AppHandle, rev: u64) -> Option<String> {
+    let bytes = COVER.lock().unwrap().clone();
+    if bytes.0 != rev {
+        return None;
+    }
+    cover_file(app, rev, &bytes.1?)
+}
+
 /// A new track started.
 pub fn set_track(app: &AppHandle, rev: u64, t: TrackInfo) {
     *PUBLISHED.lock().unwrap() = Some(Published { rev, paused: false, position: 0.0, at: Instant::now() });
+    *COVER.lock().unwrap() = (rev, t.cover.map(Arc::new));
     let app = app.clone();
     // Writing the cover and talking to the bus: not on the caller's thread.
     std::thread::spawn(move || {
         let Some(iface) = player_ref() else { return };
-        let art_url = t.cover.as_deref().and_then(|b| cover_file(&app, rev, b));
+        let _one = SHOWING.lock().unwrap_or_else(|e| e.into_inner());
+        let art_url = cover_url(&app, rev);
         {
             let mut p = iface.get_mut();
             p.loaded = true;
@@ -385,11 +402,40 @@ pub fn set_track(app: &AppHandle, rev: u64, t: TrackInfo) {
     });
 }
 
+/// The cover for the track `set_track` gave without one, found since (the album's): added to
+/// what the desktop shows, nothing else about the track touched.
+pub fn set_cover(app: &AppHandle, rev: u64, cover: Vec<u8>) {
+    {
+        let mut c = COVER.lock().unwrap();
+        if c.0 != rev {
+            return;
+        }
+        c.1 = Some(Arc::new(cover));
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(iface) = player_ref() else { return };
+        let _one = SHOWING.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let mut p = iface.get_mut();
+            // (Not given yet: the track's own worker, still to run, shows it. Another since: none.)
+            if !p.loaded || p.rev != rev {
+                return;
+            }
+            p.art_url = cover_url(&app, rev);
+        }
+        let p = iface.get();
+        let _ = zbus::block_on(p.metadata_changed(iface.signal_emitter()));
+    });
+}
+
 /// Nothing is loaded any more.
 pub fn clear(_app: &AppHandle) {
     *PUBLISHED.lock().unwrap() = None;
+    *COVER.lock().unwrap() = (0, None);
     std::thread::spawn(|| {
         let Some(iface) = player_ref() else { return };
+        let _one = SHOWING.lock().unwrap_or_else(|e| e.into_inner());
         {
             let mut p = iface.get_mut();
             p.loaded = false;

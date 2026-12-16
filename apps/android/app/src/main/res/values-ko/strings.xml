@@ -6,4 +6,6 @@
     <string name="action_play">"재생"</string>
     <string name="action_pause">"일시정지"</string>
     <string name="action_next">"다음 곡"</string>
+    <string name="widget_idle">"재생 중인 곡 없음"</string>
+    <string name="widget_signal">"신호"</string>
 </resources>
