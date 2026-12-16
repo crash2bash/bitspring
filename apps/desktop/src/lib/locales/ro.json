@@ -801,6 +801,7 @@
   "upd.check": "Caută actualizări",
   "upd.checking": "Se caută…",
   "upd.upToDate": "Ai cea mai nouă versiune.",
+  "about.privacy": "Confidențialitate",
   "error.updateFailed": "actualizarea a eșuat: {detail}",
   "error.catalogUnavailable": "catalogul de căști nu a putut fi descărcat: {detail}",
   "error.installNotAllowed": "permite-i lui BitSpring să instaleze aplicații pe ecranul de setări care tocmai s-a deschis, apoi apasă din nou „Descarcă și instalează”",

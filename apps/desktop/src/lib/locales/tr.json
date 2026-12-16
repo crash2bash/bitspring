@@ -801,6 +801,7 @@
   "upd.check": "Güncellemeleri denetle",
   "upd.checking": "Denetleniyor…",
   "upd.upToDate": "En son sürümü kullanıyorsun.",
+  "about.privacy": "Gizlilik",
   "error.updateFailed": "güncelleme başarısız oldu: {detail}",
   "error.catalogUnavailable": "kulaklık kataloğu indirilemedi: {detail}",
   "error.installNotAllowed": "az önce açılan ayarlar ekranında BitSpring'nin uygulama yüklemesine izin ver, sonra “İndir ve yükle” düğmesine yeniden bas",

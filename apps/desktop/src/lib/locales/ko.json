@@ -801,6 +801,7 @@
   "upd.check": "업데이트 확인",
   "upd.checking": "확인 중…",
   "upd.upToDate": "최신 버전입니다.",
+  "about.privacy": "개인정보 보호",
   "error.updateFailed": "업데이트하지 못했습니다: {detail}",
   "error.catalogUnavailable": "헤드폰 카탈로그를 내려받지 못했습니다: {detail}",
   "error.installNotAllowed": "방금 열린 설정 화면에서 BitSpring의 앱 설치를 허용한 다음 “다운로드 후 설치”를 다시 누르세요",

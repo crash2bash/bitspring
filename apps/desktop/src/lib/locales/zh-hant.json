@@ -801,6 +801,7 @@
   "upd.check": "檢查更新",
   "upd.checking": "正在檢查…",
   "upd.upToDate": "已是最新版本。",
+  "about.privacy": "隱私權",
   "error.updateFailed": "更新失敗：{detail}",
   "error.catalogUnavailable": "無法下載耳機目錄：{detail}",
   "error.installNotAllowed": "請在剛開啟的設定畫面中允許 BitSpring 安裝應用程式，然後再按一次「下載並安裝」",

@@ -801,6 +801,7 @@
   "upd.check": "Verificar atualizações",
   "upd.checking": "Verificando…",
   "upd.upToDate": "Você tem a versão mais recente.",
+  "about.privacy": "Privacidade",
   "error.updateFailed": "a atualização falhou: {detail}",
   "error.catalogUnavailable": "não foi possível baixar o catálogo de fones: {detail}",
   "error.installNotAllowed": "permita que o BitSpring instale apps na tela de configurações que acabou de abrir e toque de novo em “Baixar e instalar”",

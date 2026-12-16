@@ -806,6 +806,7 @@
   "upd.check": "Проверить обновления",
   "upd.checking": "Проверяю…",
   "upd.upToDate": "У вас последняя версия.",
+  "about.privacy": "Конфиденциальность",
   "error.updateFailed": "обновление не удалось: {detail}",
   "error.catalogUnavailable": "не удалось скачать каталог наушников: {detail}",
   "error.installNotAllowed": "разрешите BitSpring устанавливать приложения на открывшемся экране настроек и снова нажмите «Скачать и установить»",

@@ -801,6 +801,7 @@
   "upd.check": "Check for updates",
   "upd.checking": "Checking…",
   "upd.upToDate": "You have the latest version.",
+  "about.privacy": "Privacy",
   "error.updateFailed": "the update failed: {detail}",
   "error.catalogUnavailable": "couldn't download the headphone catalog: {detail}",
   "error.installNotAllowed": "allow BitSpring to install apps on the settings screen that just opened, then press Download and install again",

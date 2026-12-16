@@ -801,6 +801,7 @@
   "upd.check": "Έλεγχος για ενημερώσεις",
   "upd.checking": "Έλεγχος…",
   "upd.upToDate": "Έχετε την πιο πρόσφατη έκδοση.",
+  "about.privacy": "Απόρρητο",
   "error.updateFailed": "η ενημέρωση απέτυχε: {detail}",
   "error.catalogUnavailable": "δεν ήταν δυνατή η λήψη του καταλόγου ακουστικών: {detail}",
   "error.installNotAllowed": "επιτρέψτε στο BitSpring να εγκαθιστά εφαρμογές στην οθόνη ρυθμίσεων που μόλις άνοιξε και πατήστε ξανά «Λήψη και εγκατάσταση»",

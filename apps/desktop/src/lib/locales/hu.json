@@ -801,6 +801,7 @@
   "upd.check": "Frissítések keresése",
   "upd.checking": "Keresés…",
   "upd.upToDate": "A legújabb verziót használod.",
+  "about.privacy": "Adatvédelem",
   "error.updateFailed": "a frissítés nem sikerült: {detail}",
   "error.catalogUnavailable": "nem sikerült letölteni a fejhallgató-katalógust: {detail}",
   "error.installNotAllowed": "a most megnyílt beállításképernyőn engedélyezd, hogy a BitSpring appokat telepítsen, majd nyomd meg újra a „Letöltés és telepítés” gombot",

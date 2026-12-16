@@ -801,6 +801,7 @@
   "upd.check": "Se etter oppdateringer",
   "upd.checking": "Sjekker…",
   "upd.upToDate": "Du har nyeste versjon.",
+  "about.privacy": "Personvern",
   "error.updateFailed": "oppdateringen mislyktes: {detail}",
   "error.catalogUnavailable": "kunne ikke hente hodetelefonkatalogen: {detail}",
   "error.installNotAllowed": "la BitSpring installere apper på innstillingsskjermen som nettopp åpnet seg, og trykk deretter på «Last ned og installer» igjen",

@@ -801,6 +801,7 @@
   "upd.check": "Rechercher des mises à jour",
   "upd.checking": "Recherche…",
   "upd.upToDate": "Vous avez la dernière version.",
+  "about.privacy": "Confidentialité",
   "error.updateFailed": "la mise à jour a échoué : {detail}",
   "error.catalogUnavailable": "impossible de télécharger le catalogue de casques : {detail}",
   "error.installNotAllowed": "autorisez BitSpring à installer des apps sur l’écran de réglages qui vient de s’ouvrir, puis appuyez de nouveau sur « Télécharger et installer »",

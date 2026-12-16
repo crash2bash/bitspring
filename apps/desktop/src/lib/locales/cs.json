@@ -806,6 +806,7 @@
   "upd.check": "Zkontrolovat aktualizace",
   "upd.checking": "Probíhá kontrola…",
   "upd.upToDate": "Máte nejnovější verzi.",
+  "about.privacy": "Soukromí",
   "error.updateFailed": "aktualizace se nezdařila: {detail}",
   "error.catalogUnavailable": "katalog sluchátek se nepodařilo stáhnout: {detail}",
   "error.installNotAllowed": "povolte BitSpring instalovat aplikace na právě otevřené obrazovce nastavení a pak znovu stiskněte „Stáhnout a nainstalovat“",

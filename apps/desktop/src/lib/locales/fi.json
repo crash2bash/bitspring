@@ -801,6 +801,7 @@
   "upd.check": "Tarkista päivitykset",
   "upd.checking": "Tarkistetaan…",
   "upd.upToDate": "Sinulla on uusin versio.",
+  "about.privacy": "Tietosuoja",
   "error.updateFailed": "päivitys epäonnistui: {detail}",
   "error.catalogUnavailable": "kuulokeluettelon lataus epäonnistui: {detail}",
   "error.installNotAllowed": "salli juuri avautuneessa asetusnäkymässä, että BitSpring asentaa appeja, ja paina sitten uudelleen ”Lataa ja asenna”",
