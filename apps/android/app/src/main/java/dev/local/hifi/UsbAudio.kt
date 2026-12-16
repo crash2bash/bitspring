@@ -73,6 +73,11 @@ object UsbAudio {
         }
     }
 
+  /** [d] as UsbManager lists it now (same device id, vendor and product), or null: a device
+   *  named by an intent from outside (MainActivity is exported) counts only if it is there. */
+  internal fun attachedNow(ctx: Context, d: UsbDevice): UsbDevice? =
+    manager(ctx)?.let { find(it, d.deviceId) }?.takeIf { it.vendorId == d.vendorId && it.productId == d.productId }
+
   /**
    * The uid the engine lists DAC [d] under, as listing::stable_uid makes it from [list]: the
    * model (vendor, product, version), with the device id added unless it is the lowest of the

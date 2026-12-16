@@ -242,7 +242,8 @@ class AppCore(private val app: App, val backend: Backend) {
      *  went out before there was a process to hear it. (Heard twice, the second one takes over
      *  from the first: the same output either way.) */
     fun usbAttached(intent: Intent) {
-        val d = UsbAudio.deviceOf(intent) ?: return
+        // (The device as UsbManager has it: the activity's intent can come from any app.)
+        val d = UsbAudio.deviceOf(intent)?.let { UsbAudio.attachedNow(app, it) } ?: return
         if (UsbAudio.canPlay(d)) plugged(Plugged.Usb(UsbAudio.outputUid(app, d)))
     }
 
