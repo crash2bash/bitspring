@@ -17,6 +17,10 @@ import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The home-screen player: [Wide] (4×1) and [Square] (2×2). They show what the notification shows
@@ -27,9 +31,10 @@ import android.widget.RemoteViews
  * timer. A process that starts (App.onCreate) pushes once too ([refresh]): one that died while
  * the music played left the widgets saying it plays.
  *
- * The keys go to [Keys], which hands them to Rust as the notification's do (nativeCommand). With
- * nothing loaded, play resumes where listening stopped (the `resume` command, PlayerState), also
- * in a process the press itself started: the core starts in App.onCreate, before any receiver.
+ * The keys go to [Keys], which hands them to Rust as the notification's do (nativeCommand). Play
+ * with no session on resumes where listening stopped (PlayerState.resumeWhenBack), also in a
+ * process the press itself started. Play and pause are two keys, not a toggle: a widget drawn
+ * while the music played, by a process that died since, must not start it again when pressed.
  */
 abstract class PlayerWidget(private val layout: Int, private val coverPx: Int, private val rounded: Boolean) : AppWidgetProvider() {
   /** 4×1: a small rounded cover beside the text. */
@@ -55,7 +60,7 @@ abstract class PlayerWidget(private val layout: Int, private val coverPx: Int, p
     v.setImageViewResource(R.id.widget_toggle, if (s.playing) R.drawable.ic_pause_fill else R.drawable.ic_play_arrow_fill)
     v.setContentDescription(R.id.widget_toggle, ctx.getString(if (s.playing) R.string.action_pause else R.string.action_play))
     v.setOnClickPendingIntent(R.id.widget_prev, key(ctx, ACTION_PREV))
-    v.setOnClickPendingIntent(R.id.widget_toggle, key(ctx, ACTION_TOGGLE))
+    v.setOnClickPendingIntent(R.id.widget_toggle, key(ctx, if (s.playing) ACTION_PAUSE else ACTION_PLAY))
     v.setOnClickPendingIntent(R.id.widget_next, key(ctx, ACTION_NEXT))
     ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let {
       v.setOnClickPendingIntent(android.R.id.background, PendingIntent.getActivity(ctx, 0, it, PendingIntent.FLAG_IMMUTABLE))
@@ -76,12 +81,26 @@ abstract class PlayerWidget(private val layout: Int, private val coverPx: Int, p
   class Keys : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
       val cmd = when (intent.action) {
-        ACTION_TOGGLE -> PlaybackService.CMD_TOGGLE
+        ACTION_PLAY -> PlaybackService.CMD_PLAY
+        ACTION_PAUSE -> PlaybackService.CMD_PAUSE
         ACTION_NEXT -> PlaybackService.CMD_NEXT
         ACTION_PREV -> PlaybackService.CMD_PREV
         else -> return
       }
-      PlaybackService.nativeCommand(cmd, 0.0)
+      if (cmd != PlaybackService.CMD_PLAY || PlaybackService.isLive) return PlaybackService.nativeCommand(cmd, 0.0)
+      // Nothing loaded (maybe a process this press started): through the app, once it is up.
+      val app = ctx.applicationContext as App
+      val pending = goAsync()
+      CoroutineScope(Dispatchers.Main).launch {
+        try {
+          withTimeoutOrNull(RESUME_WAIT_MS) {
+            app.awaitStart()
+            app.core.player.resumeWhenBack()
+          } ?: Log.w("BitSpring", "widget: play not done in time")
+        } finally {
+          pending.finish()
+        }
+      }
     }
   }
 
@@ -89,7 +108,10 @@ abstract class PlayerWidget(private val layout: Int, private val coverPx: Int, p
   private data class Shown(val title: String? = null, val artist: String? = null, val art: Bitmap? = null, val playing: Boolean = false)
 
   companion object {
-    private const val ACTION_TOGGLE = "dev.local.hifi.widget.TOGGLE"
+    private const val ACTION_PLAY = "dev.local.hifi.widget.PLAY"
+    private const val ACTION_PAUSE = "dev.local.hifi.widget.PAUSE"
+    /** A receiver may run on in the background ([BroadcastReceiver.goAsync]) for 10 s at most. */
+    private const val RESUME_WAIT_MS = 9_000L
     private const val ACTION_NEXT = "dev.local.hifi.widget.NEXT"
     private const val ACTION_PREV = "dev.local.hifi.widget.PREV"
 

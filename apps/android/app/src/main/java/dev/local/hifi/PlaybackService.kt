@@ -61,9 +61,9 @@ class PlaybackService : Service() {
     private const val ACTION_PREV = "dev.local.hifi.PREV"
 
     // Commands for Rust (android_media.rs); the home-screen player's keys send them too (PlayerWidget).
-    internal const val CMD_TOGGLE = 0
-    private const val CMD_PLAY = 1
-    private const val CMD_PAUSE = 2
+    private const val CMD_TOGGLE = 0
+    internal const val CMD_PLAY = 1
+    internal const val CMD_PAUSE = 2
     internal const val CMD_NEXT = 3
     internal const val CMD_PREV = 4
     private const val CMD_SEEK = 5
@@ -119,6 +119,8 @@ class PlaybackService : Service() {
      * controls back with nothing behind them.
      */
     private var live = false
+    /** A session is on ([live]); main thread. */
+    internal val isLive: Boolean get() = live
     /** [update] asked for the service and it hasn't started yet (see [onStartCommand]). */
     private var starting = false
     private val main = Handler(Looper.getMainLooper())

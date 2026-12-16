@@ -786,6 +786,17 @@ class PlayerState(
         scope.launch { togglePauseNow() }
     }
 
+    /**
+     * The home-screen player's Play with no session on (PlayerWidget): as the phone remote's
+     * `resume`, once the kept place is back ([comeBack]). In a process the press itself started,
+     * the command through Rust could come before that, or before the engine's events are
+     * listened to, and do nothing.
+     */
+    suspend fun resumeWhenBack() {
+        cameBack.await()
+        onRemote(RemoteCommand(kind = "resume"))
+    }
+
     private suspend fun togglePauseNow() {
         if (loading) return
         // Waiting to resume: the track starts at the place, through the usual start.
