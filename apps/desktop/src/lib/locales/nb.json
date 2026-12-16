@@ -891,6 +891,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Bytt spor med volumknappene",
   "settings.volumeSkipHelp": "Med skjermen av mens musikken spiller: hold inne volum opp for neste spor og volum ned for forrige. Et kort trykk endrer volumet som vanlig.",
+  "settings.playOnPlug": "Spill av når hodetelefoner kobles til",
+  "settings.playOnPlugHelp": "Lyden flyttes alltid til hodetelefoner eller en USB-DAC når de kobles til. Når dette er på, begynner musikk på pause også å spille der.",
   "lamp.crossfade": "Overtoning",
   "verdict.crossfade": "En overtoning pågår: slutten av forrige spor mikses inn i starten av dette.",
   "verdict.crossfadeAfter": "Etterpå får DAC-en igjen nøyaktig de samplene som står i filen.",

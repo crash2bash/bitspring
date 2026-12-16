@@ -891,6 +891,8 @@
   "settings.crossfadeSecs": "{n}초",
   "settings.volumeSkip": "볼륨 버튼으로 트랙 넘기기",
   "settings.volumeSkipHelp": "화면이 꺼져 있고 음악이 재생 중일 때 볼륨 올리기를 길게 누르면 다음 트랙, 볼륨 내리기를 길게 누르면 이전 트랙으로 넘어갑니다. 짧게 누르면 평소처럼 볼륨이 바뀝니다.",
+  "settings.playOnPlug": "헤드폰 연결 시 재생",
+  "settings.playOnPlugHelp": "헤드폰이나 USB DAC를 연결하면 소리는 항상 그쪽으로 넘어갑니다. 이 옵션을 켜면 일시 정지된 음악도 그곳에서 재생을 시작합니다.",
   "lamp.crossfade": "크로스페이드",
   "verdict.crossfade": "크로스페이드 중: 이전 트랙의 끝이 이 트랙의 시작과 섞이고 있습니다.",
   "verdict.crossfadeAfter": "끝나면 DAC는 다시 파일에 담긴 샘플을 그대로 받습니다.",

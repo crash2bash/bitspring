@@ -891,6 +891,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Cambiar de pista con los botones de volumen",
   "settings.volumeSkipHelp": "Con la pantalla apagada y música sonando, mantén pulsado subir volumen para la pista siguiente y bajar volumen para la anterior. Una pulsación corta cambia el volumen como siempre.",
+  "settings.playOnPlug": "Reproducir al conectar auriculares",
+  "settings.playOnPlugHelp": "El sonido siempre pasa a los auriculares o al DAC USB al conectarlos. Con esto activado, la música en pausa también empieza a sonar por ellos.",
   "lamp.crossfade": "Fundido",
   "verdict.crossfade": "Hay un fundido en curso: el final de la pista anterior se mezcla con el inicio de esta.",
   "verdict.crossfadeAfter": "Cuando termine, el DAC volverá a recibir exactamente las muestras del archivo.",

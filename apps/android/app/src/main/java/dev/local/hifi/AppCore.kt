@@ -5,6 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.local.hifi.core.AlbumChecks
@@ -16,6 +21,8 @@ import dev.local.hifi.core.LibraryState
 import dev.local.hifi.core.MarksStore
 import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.PlayerState
+import dev.local.hifi.core.Plugged
+import dev.local.hifi.core.playOnPlug
 import dev.local.hifi.core.ResumeStore
 import dev.local.hifi.core.UiSettings
 import dev.local.hifi.core.Updates
@@ -78,6 +85,7 @@ class AppCore(private val app: App, val backend: Backend) {
             player.dropGoneEntries(library.tracks.mapTo(HashSet()) { it.path })
         }
         watchUsb(app)
+        watchJack(app)
         // Settings' "Skip tracks with volume keys", for the media session (on unless switched off).
         scope.launch { snapshotFlow { settings.volumeSkip }.collect { PlaybackService.volumeSkip(app, it) } }
         watchWidgets(app)
@@ -205,17 +213,75 @@ class AppCore(private val app: App, val backend: Backend) {
     }
 
     /** A USB device came or went: whether the app may open the picked output's DAC is asked
-     *  again (the player asks Android only when the answer can have changed). */
+     *  again (the player asks Android only when the answer can have changed). A DAC plugged in
+     *  becomes the output ([PlayerState.outputPlugged]); one pulled out, the output falls back.
+     *  (By the plug itself, not by Android's audio outputs: those also come and go as our own
+     *  driver takes a DAC and gives it back, which is no plug.) */
     private fun watchUsb(app: App) {
         val filter = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) = player.recheckUsbAccess()
+            override fun onReceive(c: Context, intent: Intent) {
+                player.recheckUsbAccess()
+                if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+                    usbAttached(intent)
+                } else {
+                    // (A detached device may come without its interfaces: any one counts.)
+                    player.outputUnplugged()
+                }
+            }
         }
         // (System broadcasts reach a receiver that isn't exported; this one runs on the main thread.)
         runCatching { ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }
+    }
+
+    /** A USB device was plugged in ([intent]: UsbManager's ACTION_USB_DEVICE_ATTACHED): a DAC
+     *  becomes the output. Also MainActivity's, when the plug started the app: the broadcast
+     *  went out before there was a process to hear it. (Heard twice, the second one takes over
+     *  from the first: the same output either way.) */
+    fun usbAttached(intent: Intent) {
+        val d = UsbAudio.deviceOf(intent) ?: return
+        if (UsbAudio.canPlay(d)) plugged(Plugged.Usb(UsbAudio.outputUid(app, d)))
+    }
+
+    /** An output was plugged in: the player moves to it, and with Settings' "Play when
+     *  headphones are connected" plays there. Only with a session on or the screens up, asked
+     *  once the output is there: with neither, Android 12+ wouldn't let the playback service
+     *  start for a track begun now. */
+    private fun plugged(p: Plugged) {
+        Log.i(App.TAG, "output plugged in: $p")
+        player.outputPlugged(p) { settings.playOnPlug && (PlaybackService.isLive || player.onScreen) }
+    }
+
+    /**
+     * Headphones in the jack, or out of it. Android tells every output of its own as it comes
+     * and goes; a USB DAC's is left to [watchUsb]. The first call, right at the registration,
+     * lists what is there already: no plug, so those ids are known beforehand.
+     */
+    private fun watchJack(app: App) {
+        val audio = app.getSystemService(AudioManager::class.java) ?: return
+        val known = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).mapTo(HashSet()) { it.id }
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+                for (d in added) {
+                    if (!known.add(d.id) || !d.isSink) continue
+                    if (d.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || d.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) plugged(Plugged.Wired(d.id))
+                }
+            }
+
+            override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+                var jack = false
+                for (d in removed) {
+                    known.remove(d.id)
+                    jack = jack || (d.isSink && (d.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || d.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES))
+                }
+                if (jack) player.outputUnplugged()
+            }
+        }
+        // (On the main thread, as the player's state is.)
+        runCatching { audio.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper())) }
     }
 
     /** Debug builds: the first answers from the core, in logcat (`adb logcat -s BitSpring`). */

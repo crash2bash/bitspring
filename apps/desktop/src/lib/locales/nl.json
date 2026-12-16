@@ -891,6 +891,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Nummers wisselen met volumeknoppen",
   "settings.volumeSkipHelp": "Met het scherm uit en muziek aan: houd volume omhoog ingedrukt voor het volgende nummer, volume omlaag voor het vorige. Kort drukken verandert het volume zoals gewoonlijk.",
+  "settings.playOnPlug": "Afspelen bij aansluiten van koptelefoon",
+  "settings.playOnPlugHelp": "Het geluid gaat altijd naar een koptelefoon of USB-DAC zodra die wordt aangesloten. Staat dit aan, dan speelt gepauzeerde muziek daar ook verder.",
   "lamp.crossfade": "Overvloeien",
   "verdict.crossfade": "Er wordt overgevloeid: het einde van het vorige nummer wordt gemengd met het begin van dit nummer.",
   "verdict.crossfadeAfter": "Daarna krijgt de DAC weer precies de samples uit het bestand.",

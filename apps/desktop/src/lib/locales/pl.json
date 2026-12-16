@@ -896,6 +896,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Zmiana utworów przyciskami głośności",
   "settings.volumeSkipHelp": "Przy wyłączonym ekranie, gdy gra muzyka, przytrzymaj „głośniej”, aby włączyć następny utwór, a „ciszej”, aby włączyć poprzedni. Krótkie naciśnięcie zmienia głośność jak zwykle.",
+  "settings.playOnPlug": "Odtwarzaj po podłączeniu słuchawek",
+  "settings.playOnPlugHelp": "Dźwięk zawsze przechodzi na słuchawki lub przetwornik USB po ich podłączeniu. Gdy to jest włączone, wstrzymana muzyka też zaczyna na nich grać.",
   "lamp.crossfade": "Przejście",
   "verdict.crossfade": "Trwa płynne przejście: koniec poprzedniego utworu miesza się z początkiem tego.",
   "verdict.crossfadeAfter": "Potem DAC znów dostaje dokładnie te próbki, które są w pliku.",

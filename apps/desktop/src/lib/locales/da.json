@@ -891,6 +891,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Skift numre med lydstyrkeknapperne",
   "settings.volumeSkipHelp": "Med slukket skærm, mens der spilles musik: hold lydstyrke op inde for næste nummer og lydstyrke ned for det forrige. Et kort tryk ændrer lydstyrken som normalt.",
+  "settings.playOnPlug": "Afspil når hovedtelefoner tilsluttes",
+  "settings.playOnPlugHelp": "Lyden skifter altid til hovedtelefoner eller en USB-DAC, når de tilsluttes. Når dette er slået til, begynder musik på pause også at spille der.",
   "lamp.crossfade": "Overgang",
   "verdict.crossfade": "En overgang spiller: slutningen af det forrige nummer mixes ind i starten af dette.",
   "verdict.crossfadeAfter": "Bagefter får DAC’en igen præcis de samples, der står i filen.",

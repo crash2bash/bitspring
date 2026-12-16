@@ -13,15 +13,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonObject
@@ -638,10 +642,11 @@ class PlayerState(
 
     // ---- playing -----------------------------------------------------------------------------
 
-    private suspend fun playIndexNow(i: Int, startAt: Double = 0.0, paused: Boolean = false) {
+    /** Returns whether the track was opened. */
+    private suspend fun playIndexNow(i: Int, startAt: Double = 0.0, paused: Boolean = false): Boolean {
         // (At the start: not before the engine has the native-rate choice, see [load].)
         nativeRateSent.await()
-        if (i < 0 || i >= q.paths.size || selected.isEmpty()) return
+        if (i < 0 || i >= q.paths.size || selected.isEmpty()) return false
         val path = q.paths[i]
         val from = q.index
         loading = true
@@ -671,11 +676,14 @@ class PlayerState(
             // stead, from its start (as the Play key would try it next).
             if (waiting != null && i != from) waiting = Waiting.START
             setIndex(i)
+            pollNow()
+            return false
         } finally {
             loading = false
         }
         // (The web page follows by the `player` event; this shows the new state at once.)
         pollNow()
+        return true
     }
 
     fun playIndex(i: Int) {
@@ -683,7 +691,9 @@ class PlayerState(
     }
 
     /** Queue track [i] again from [startAt], paused or not: what a blind test interrupted. */
-    suspend fun resumeAt(i: Int, startAt: Double, paused: Boolean) = playIndexNow(i, startAt, paused)
+    suspend fun resumeAt(i: Int, startAt: Double, paused: Boolean) {
+        playIndexNow(i, startAt, paused)
+    }
 
     /** What plays now from the queue, as a blind test interrupts it (null: nothing of the queue plays). */
     fun interruption(): Interrupted? {
@@ -775,6 +785,8 @@ class PlayerState(
      * of a new process finds it ([comeBack]): the same whether the process lives on or not.
      */
     suspend fun endSession() {
+        // (A plug still waiting for its output plays nothing after this.)
+        plugs++
         val place = placeNow()
         if (keeping) resume?.saveNow(place)
         runCatching { api.stop() }
@@ -1002,7 +1014,95 @@ class PlayerState(
     }
 
     /** Play on output [uid] from now on (a track playing goes on there). */
-    fun pickDevice(uid: String) = selectOutput(uid)
+    fun pickDevice(uid: String) {
+        plugs++
+        selectOutput(uid)
+    }
+
+    /** The screens are up (the timer polls): a track may be started without a session on. */
+    val onScreen: Boolean get() = visible
+
+    /** Bumped on every plug, every output picked and the session's end: a plug still waiting
+     *  for its output gives way to whatever came after it. */
+    private var plugs = 0
+
+    /** A blind test (AbxState) has the engine's player: no plug moves the output under it. */
+    var blindTest = false
+
+    /**
+     * Headphones or a USB DAC were plugged in (AppCore): what plays moves to it, its own
+     * processing and Bit-perfect choice with it (they are kept per output), as Android itself
+     * routes to what was plugged in last. Whatever was picked before: plugging in is the choice.
+     * Not away from a network player, which the phone only steers, nor during a blind test.
+     * With [mayPlay] true once the output is there ("Play when headphones are connected", and a
+     * session or the screens to play with), what is paused or stopped plays on there.
+     */
+    fun outputPlugged(p: Plugged, mayPlay: () -> Boolean) {
+        val mine = ++plugs
+        scope.launch {
+            // (A plug at the start waits for the first look at the outputs, see [load].)
+            devicesSettled.await()
+            var found: Device? = null
+            for (wait in PLUG_WAITS_MS) {
+                delay(wait)
+                if (mine != plugs) return@launch
+                refreshDevices()
+                found = pluggedOutput(p, devices)
+                if (found != null) break
+            }
+            val d = found ?: return@launch
+            // A track being opened goes to the output picked when it started: the switch
+            // waits for it, so it moves that track too.
+            withTimeoutOrNull(START_WAIT_MS) { snapshotFlow { loading }.first { !it } }
+            if (mine != plugs || isNetworkUid(selected) || blindTest) return@launch
+            // The track moves on from where it is now: out of sight the status is as old as
+            // the last event, and the switch restarts it at the status's position.
+            runCatching { catchUp() }
+            if (mine != plugs) return@launch
+            val before = switching
+            selectOutput(d.uid)
+            // The track moves there first (paused as it was), then plays; not if it couldn't
+            // be opened there (it stays as it is, rather than start over or play elsewhere).
+            val moved = switching.takeIf { it !== before }?.await() ?: true
+            if (!moved || mine != plugs || selected != d.uid || !mayPlay()) return@launch
+            runCatching { catchUp() }
+            // (A track still loaded that wasn't opened on this output is another's.)
+            val elsewhere = status.active && !status.finished && played?.second != d.uid
+            if (!elsewhere && pausedOnQueue()) onRemote(RemoteCommand(kind = "resume"))
+        }
+    }
+
+    /** Something of the queue's is paused, stopped or waits to resume (not a queue played to its
+     *  end, nor during a test). */
+    private fun pausedOnQueue(): Boolean {
+        if (testing || blindTest || ended || loading || q.paths.isEmpty() || q.index !in q.paths.indices) return false
+        val s = status
+        return waiting != null || !s.active || (s.paused && !s.finished)
+    }
+
+    /**
+     * An output went away (AppCore): once the engine has stopped on it (it pauses what played
+     * there itself), the picked output, if it was that one, falls back to the system's default
+     * ([refreshDevices]), still paused. While something can still be heard (a track opening,
+     * the engine not yet told), it is asked again a few times; heard after that, it was another
+     * output: nothing to do.
+     */
+    fun outputUnplugged() {
+        scope.launch {
+            // (A track being opened meanwhile fails or plays first: either way, then it's known.)
+            withTimeoutOrNull(START_WAIT_MS) { snapshotFlow { loading }.first { !it } }
+            repeat(UNPLUG_CHECKS) {
+                // (Not under a blind test, which has the player: the next look at the list does it.)
+                if (blindTest) return@launch
+                delay(UNPLUG_WAIT_MS)
+                runCatching { catchUp() }
+                if (!audible) {
+                    refreshDevices()
+                    return@launch
+                }
+            }
+        }
+    }
 
     /** The Android switch "Bit-perfect for USB DACs" (exclusive access elsewhere). */
     fun pickExclusive(on: Boolean) {
@@ -1185,24 +1285,27 @@ class PlayerState(
         val moved = selected != lastSelected
         lastSelected = selected
         val uid = selected
-        scope.launch { switchOutput(uid, moved) }
+        switching = scope.async { switchOutput(uid, moved) }
     }
+
+    /** The latest [switchOutput] under way (or done): whether what played went on there. */
+    private var switching: Deferred<Boolean>? = null
 
     /** Bumped on every switch of output: only the latest one goes on to restart the track. */
     private var switches = 0
 
     /** Another output ([moved]) or access mode: on another output, its own processing goes in
      *  first (the old output plays on meanwhile, untouched); then the track continues there. */
-    private suspend fun switchOutput(uid: String, moved: Boolean) {
+    private suspend fun switchOutput(uid: String, moved: Boolean): Boolean {
         val mine = ++switches
         if (moved) {
             filterStepped = null
             dsdStepped = null
             applyDsp(dspOf(keyOf(uid)), uid)
-            if (mine != switches) return
+            if (mine != switches) return false
         }
         // Same position, same pause state: switching outputs while paused stays paused.
-        if (canRestartQueueTrack) playIndexNow(q.index, status.position, status.paused)
+        return if (canRestartQueueTrack) playIndexNow(q.index, status.position, status.paused) else true
     }
 
     /** The DSD mode what plays was started with, and the output it was started on. */
@@ -1698,6 +1801,19 @@ class PlayerState(
 
         /** The uid of a network player (UPnP or Chromecast), which may take a moment to be found. */
         fun isNetworkUid(uid: String): Boolean = uid.startsWith("upnp:") || uid.startsWith("cast:")
+
+        /** After a plug, the output list is read again at these gaps until it has the output
+         *  (a USB DAC: Android lists it about a second later; ours lists it after 3 s alone). */
+        val PLUG_WAITS_MS = listOf(200L, 500L, 800L, 1_000L, 1_500L, 2_000L)
+
+        /** After an unplug: time for the engine to stop on the output that went, asked this
+         *  many times. */
+        const val UNPLUG_WAIT_MS = 400L
+        const val UNPLUG_CHECKS = 8
+
+        /** How long a plug or an unplug waits for a track being opened (a USB DAC's access
+         *  question can take a minute). */
+        const val START_WAIT_MS = 90_000L
     }
 }
 

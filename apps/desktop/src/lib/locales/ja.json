@@ -891,6 +891,8 @@
   "settings.crossfadeSecs": "{n} 秒",
   "settings.volumeSkip": "音量ボタンで曲送り",
   "settings.volumeSkipHelp": "画面オフで音楽の再生中、音量アップの長押しで次の曲、音量ダウンの長押しで前の曲へ。短く押すと通常どおり音量が変わります。",
+  "settings.playOnPlug": "ヘッドホン接続時に再生",
+  "settings.playOnPlugHelp": "ヘッドホンや USB DAC を接続すると、音は常にそちらに切り替わります。オンにすると、一時停止中の音楽もそこで再生を始めます。",
   "lamp.crossfade": "クロスフェード",
   "verdict.crossfade": "クロスフェード中：前の曲の終わりがこの曲の始まりに重なっています。",
   "verdict.crossfadeAfter": "終わると、DAC は再びファイルに記録されたサンプルをそのまま受け取ります。",

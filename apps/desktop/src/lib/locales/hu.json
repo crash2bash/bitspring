@@ -891,6 +891,8 @@
   "settings.crossfadeSecs": "{n} mp",
   "settings.volumeSkip": "Számváltás a hangerőgombokkal",
   "settings.volumeSkipHelp": "Kikapcsolt képernyőnél, zenelejátszás közben tartsa lenyomva a hangerő fel gombot a következő számhoz, a hangerő le gombot az előzőhöz. Rövid megnyomásra a hangerő a megszokott módon változik.",
+  "settings.playOnPlug": "Lejátszás fejhallgató csatlakoztatásakor",
+  "settings.playOnPlugHelp": "A hang mindig átvált a fejhallgatóra vagy az USB DAC-ra, amikor csatlakoztatod. Ha ez be van kapcsolva, a szüneteltetett zene is elindul rajtuk.",
   "lamp.crossfade": "Áttűnés",
   "verdict.crossfade": "Áttűnés szól: az előző szám vége keveredik ennek az elejével.",
   "verdict.crossfadeAfter": "Utána a DAC ismét pontosan a fájlban tárolt mintákat kapja.",

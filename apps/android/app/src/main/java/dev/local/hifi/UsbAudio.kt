@@ -52,7 +52,7 @@ object UsbAudio {
 
   private fun find(m: UsbManager, deviceId: Int): UsbDevice? = m.deviceList.values.firstOrNull { it.deviceId == deviceId }
 
-  private fun deviceOf(intent: Intent): UsbDevice? =
+  internal fun deviceOf(intent: Intent): UsbDevice? =
     if (Build.VERSION.SDK_INT >= 33) {
       intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
     } else {
@@ -65,13 +65,29 @@ object UsbAudio {
    * isochronous OUT endpoint. UsbManager lists every interface and alternate setting with its
    * endpoints without opening the device. (A microphone's or a MIDI device's streams have none.)
    */
-  private fun canPlay(d: UsbDevice): Boolean =
+  internal fun canPlay(d: UsbDevice): Boolean =
     (0 until d.interfaceCount).map { d.getInterface(it) }.any { i ->
       i.interfaceClass == UsbConstants.USB_CLASS_AUDIO && i.interfaceSubclass == 2 &&
         (0 until i.endpointCount).map { i.getEndpoint(it) }.any {
           it.type == UsbConstants.USB_ENDPOINT_XFER_ISOC && it.direction == UsbConstants.USB_DIR_OUT
         }
     }
+
+  /**
+   * The uid the engine lists DAC [d] under, as listing::stable_uid makes it from [list]: the
+   * model (vendor, product, version), with the device id added unless it is the lowest of the
+   * attached ones of that model.
+   */
+  internal fun outputUid(ctx: Context, d: UsbDevice): String {
+    fun model(u: UsbDevice): String {
+      val id = "%04x:%04x".format(u.vendorId, u.productId)
+      val version = field(u.version)
+      return if (version.isEmpty()) id else "$id:$version"
+    }
+    val key = model(d)
+    val first = manager(ctx)?.deviceList?.values.orEmpty().filter { isAudio(it) && model(it) == key }.minOfOrNull { it.deviceId }
+    return if (first == null || first == d.deviceId) "android:usb:$key" else "android:usb:$key#${d.deviceId}"
+  }
 
   /** One field of a [list] line: no tabs or line breaks inside. */
   private fun field(s: String?): String = (s ?: "").replace('\t', ' ').replace('\n', ' ').trim()
