@@ -10,9 +10,11 @@ The Mac App Store build also goes without network players (UPnP/DLNA, Chromecast
 phone remote: both take connections from the local network, and App Review refused
 `com.apple.security.network.server` for 0.28.1 (2.4.5, an automated check that found no use
 for it; our reply went unanswered for a week). The entitlement is gone (AppStore.entitlements)
-and the Swift app hides both when its signature lacks it (owner's decision, 2026-12-16). Media
-servers and shared folders as a source stay: they only connect out. Don't mention network
-players or the remote in the Mac listing.
+and the Swift app hides both when its signature lacks it (owner's decision, 2026-12-16).
+Without it the sandbox lets the core bind no UDP socket either, so media servers (DLNA, found
+by SSDP) are gone too (owner's decision, same day); shared folders (SMB) stay, found through
+Bonjour (ShareFinder) as on the iPhone, or added by address. Don't mention network players,
+the remote or media servers in the Mac listing.
 
 Bit-perfect is promised on the Mac only. On iPhone the listing calls BitSpring a music
 player and says plainly that it isn't bit-perfect there (owner's decision, 2026-12-02). Name
@@ -147,7 +149,7 @@ First release in the App Store.
 ## Notes for App Review
 
 ```
-BitSpring is a music player for the user's own audio files. It has no account and no in-app purchases. It uses the internet for two things only: the equalizer's headphone profiles (when the user opens them, it downloads a catalog of AutoEQ headphone corrections, a public JSON file, from the BitSpring website, at most once a month; nothing is sent besides the request itself), and lyrics a track doesn't carry, asked of LRCLIB by the track's artist, title, album and length only when the user turns on online lyrics in Settings (off by default). Everything else is on the local network: it plays music from media servers (DLNA) and shared folders (SMB) the user adds, which is why it asks for local network access; it only connects out. The Mac app takes no incoming connections: it has no com.apple.security.network.server entitlement.
+BitSpring is a music player for the user's own audio files. It has no account and no in-app purchases. It uses the internet for two things only: the equalizer's headphone profiles (when the user opens them, it downloads a catalog of AutoEQ headphone corrections, a public JSON file, from the BitSpring website, at most once a month; nothing is sent besides the request itself), and lyrics a track doesn't carry, asked of LRCLIB by the track's artist, title, album and length only when the user turns on online lyrics in Settings (off by default). Everything else is on the local network: it plays music from shared folders (SMB) on computers on the user's network, which is why it asks for local network access; it only connects out. The Mac app takes no incoming connections: it has no com.apple.security.network.server entitlement.
 
 To try it: on iPhone, add audio files with the "Add files" button in the library (any FLAC, WAV, MP3 or AAC file works) or copy them into Files → On My iPhone → BitSpring. On Mac, press "Choose folder" in the Library and pick any folder with music, or "Add files" on the player. The Mac app reads only the folders and files the user picks in the Open panel or drops on its window, and saves EQ presets and playlists only through the Save panel; it uses no other file access entitlements.
 

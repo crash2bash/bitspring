@@ -110,8 +110,8 @@ targets:
           PRODUCT_BUNDLE_IDENTIFIER: app.bitspring.player
           ENABLE_APP_SANDBOX: YES
           CODE_SIGN_ENTITLEMENTS: ../desktop/src-tauri/AppStore.entitlements
-          # Sandboxed without network.server: no network players, no phone remote
-          # (BitSpringModel's LocalServing).
-          LOCAL_NETWORK_USAGE: "BitSpring plays music from media servers and shared folders on your network."
+          # Sandboxed without network.server: no network players, no phone remote, no media
+          # servers (DLNA) found (BitSpringModel's LocalServing).
+          LOCAL_NETWORK_USAGE: "BitSpring plays music from shared folders on computers on your network."
         ReleaseWebsite:
           PRODUCT_BUNDLE_IDENTIFIER: dev.local.hifi
