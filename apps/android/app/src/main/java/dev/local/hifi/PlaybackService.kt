@@ -123,6 +123,20 @@ class PlaybackService : Service() {
     internal val isLive: Boolean get() = live
     /** [update] asked for the service and it hasn't started yet (see [onStartCommand]). */
     private var starting = false
+    /**
+     * The home-screen player's Play with no session on started the service ahead of its track
+     * ([prepare]): it stays up, foreground, until the track comes ([update]), there turns out to
+     * be nothing to play ([unprepare]), the start is over without one ([opened]: it failed) or
+     * the session ends ([teardown]). Without it a slow start (a network track Rust copies
+     * first) would come after the tap's leave to start a foreground service, and meanwhile
+     * Android freezes a process that has nothing in the foreground.
+     */
+    private var preparing = false
+    private var giveUp: Runnable? = null
+    /** Only if the start never reports back: a healthy one, however slow, ends in [opened]. */
+    private const val PREPARE_MS = 180_000L
+    /** After [opened], for the track's own [update] (posted here by then, normally). */
+    private const val AFTER_OPEN_MS = 5_000L
     private val main = Handler(Looper.getMainLooper())
     /** Streams on our own USB driver running now (usually 0 or 1; counted, so the start of
      *  one and the stop of another can come in either order). */
@@ -557,6 +571,7 @@ class PlaybackService : Service() {
       }
       metadata = b.build()
       live = true
+      stopPreparing()
       // (A track that came while a key was held, by itself or by another hand: the release of
       // that press doesn't skip it too.)
       forgetPress()
@@ -577,6 +592,52 @@ class PlaybackService : Service() {
       } else {
         notifyNow(ctx)
       }
+    }
+
+    /** PlayerWidget: Play with no session on, now, while the tap lets a foreground service start
+     *  (see [preparing]). The notification shows the app until the track comes. */
+    @JvmStatic fun prepare(ctx: Context) = onMain {
+      if (live || running != null || starting) return@onMain
+      try {
+        ctx.startForegroundService(Intent(ctx, PlaybackService::class.java))
+      } catch (e: IllegalStateException) {
+        // (Refused after all: the track's own update tries again, as without the widget.)
+        Log.w("BitSpring", "playback service not started ahead of the widget's track: ${e.message}")
+        return@onMain
+      }
+      starting = true
+      preparing = true
+      giveUpIn(ctx, PREPARE_MS)
+    }
+
+    /** PlayerWidget: the start [prepare] waited for is over, a track playing or not. Without a
+     *  track by now ([update]) it failed, and the service goes ([AFTER_OPEN_MS]). */
+    @JvmStatic fun opened(ctx: Context) = onMain {
+      if (preparing) giveUpIn(ctx, AFTER_OPEN_MS)
+    }
+
+    private fun giveUpIn(ctx: Context, ms: Long) {
+      val app = ctx.applicationContext
+      giveUp?.let(main::removeCallbacks)
+      giveUp = Runnable { unprepare(app) }.also { main.postDelayed(it, ms) }
+    }
+
+    /** PlayerWidget (nothing to resume), [opened] or [PREPARE_MS]: the track [prepare] started
+     *  the service for won't come. The service goes, unless a session came meanwhile. */
+    @JvmStatic fun unprepare(ctx: Context) = onMain {
+      if (!preparing) return@onMain
+      stopPreparing()
+      if (live) return@onMain
+      Log.i("BitSpring", "widget: no track came, the playback service goes")
+      // (One still starting is stopped by its onStartCommand, once it is foreground as owed.)
+      if (!starting) ctx.stopService(Intent(ctx, PlaybackService::class.java))
+      running = null
+    }
+
+    private fun stopPreparing() {
+      preparing = false
+      giveUp?.let(main::removeCallbacks)
+      giveUp = null
     }
 
     /** Rust (UsbAudio.streaming): a stream on our own USB driver started or stopped. */
@@ -671,6 +732,8 @@ class PlaybackService : Service() {
     /** No session any more: the media session, the notification (with the service), the wake
      *  lock. Twice is harmless: Rust's [clear] after [end], or a `stop` with nothing loaded. */
     private fun teardown(ctx: Context) {
+      // (A service started ahead of a track stops too: by onStartCommand if it is still starting.)
+      stopPreparing()
       live = false
       playing = false
       syncWakeLock(ctx, now = true)
@@ -755,10 +818,10 @@ class PlaybackService : Service() {
       if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
       else startForeground(NOTIFICATION_ID, n)
     }
-    if (!live) {
+    if (!live && !preparing) {
       // The session ended while the service was starting, or a key of a notification already
       // gone was pressed (the command went to Rust: Play starts a track, whose update starts
-      // the service again). Nothing to show.
+      // the service again). Nothing to show. (Started ahead of a track, [prepare]: it waits.)
       if (running === this) {
         running = null
         stopForeground(STOP_FOREGROUND_REMOVE)

@@ -94,15 +94,21 @@ abstract class PlayerWidget(private val layout: Int, private val coverPx: Int, p
         else -> return
       }
       if (cmd != PlaybackService.CMD_PLAY || PlaybackService.isLive) return PlaybackService.nativeCommand(cmd, 0.0)
-      // Nothing loaded (maybe a process this press started): through the app, once it is up.
+      // Nothing loaded (maybe a process this press started): the playback service first, while
+      // the tap lets it start; then the resume, through the app once it is up.
+      PlaybackService.prepare(ctx)
       val app = ctx.applicationContext as App
       val pending = goAsync()
       CoroutineScope(Dispatchers.Main).launch {
         try {
-          withTimeoutOrNull(RESUME_WAIT_MS) {
+          val resumed = withTimeoutOrNull(RESUME_WAIT_MS) {
             app.awaitStart()
-            app.core.player.resumeWhenBack()
-          } ?: Log.w("BitSpring", "widget: play not done in time")
+            app.core.player.resumeWhenBack { PlaybackService.opened(ctx) }
+          }
+          // (Not in time: the app is still starting. The service waits on: another tap's start
+          // may need it, and its own time limit ends it if nothing comes.)
+          if (resumed == null) Log.w("BitSpring", "widget: play not done in time")
+          if (resumed == false) PlaybackService.unprepare(ctx)
         } finally {
           pending.finish()
         }

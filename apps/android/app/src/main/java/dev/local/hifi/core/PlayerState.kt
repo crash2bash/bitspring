@@ -799,12 +799,22 @@ class PlayerState(
      * `resume`, once the kept place is back ([comeBack]) and the output settled ([load]). In a
      * process the press itself started, the command through Rust could come before those, or
      * before the engine's events are listened to, and do nothing (or go to a DAC that is gone).
-     * Returns once it is under way, not when the track is open (a network one may take long).
+     * Returns once it is under way, not when the track is open (a network one may take long):
+     * false when there is nothing to resume. [opened] runs when the start is over, a track
+     * playing or not.
      */
-    suspend fun resumeWhenBack() {
+    suspend fun resumeWhenBack(opened: () -> Unit): Boolean {
         cameBack.await()
         devicesSettled.await()
-        scope.launch { onRemote(RemoteCommand(kind = "resume")) }
+        if (q.paths.isEmpty()) return false
+        scope.launch {
+            try {
+                onRemote(RemoteCommand(kind = "resume"))
+            } finally {
+                opened()
+            }
+        }
+        return true
     }
 
     private suspend fun togglePauseNow() {
