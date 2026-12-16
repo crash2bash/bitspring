@@ -7,4 +7,5 @@
     <string name="action_pause">"暫停"</string>
     <string name="action_next">"下一首"</string>
     <string name="widget_idle">"未在播放"</string>
+    <string name="widget_signal">"訊號"</string>
 </resources>

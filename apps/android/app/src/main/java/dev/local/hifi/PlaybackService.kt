@@ -712,14 +712,16 @@ class PlaybackService : Service() {
         }
       }
       if (running != null) notifyNow(ctx)
-      showOnWidgets(ctx)
+      showOnWidgets(ctx, positionMs)
     }
 
-    /** The home-screen player (PlayerWidget) shows what the notification does. */
-    private fun showOnWidgets(ctx: Context) {
+    /** The home-screen player (PlayerWidget) shows what the notification does; [positionMs] when
+     *  Rust has just said where the track is ([progress]: a play, a pause, a seek). */
+    private fun showOnWidgets(ctx: Context, positionMs: Long? = null) {
       val m = metadata
       PlayerWidget.show(ctx, m?.getString(MediaMetadata.METADATA_KEY_TITLE), m?.getString(MediaMetadata.METADATA_KEY_ARTIST),
-        m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART), playing)
+        m?.getString(MediaMetadata.METADATA_KEY_ALBUM), m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART),
+        m?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L, playing, positionMs)
     }
 
     /** Rust: nothing loaded. Remove the notification and stop being a foreground service. */

@@ -7,4 +7,5 @@
     <string name="action_pause">"Pauzeren"</string>
     <string name="action_next">"Volgend nummer"</string>
     <string name="widget_idle">"Er speelt niets"</string>
+    <string name="widget_signal">"Signaal"</string>
 </resources>

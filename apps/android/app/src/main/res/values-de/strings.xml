@@ -7,4 +7,5 @@
     <string name="action_pause">"Pause"</string>
     <string name="action_next">"Nächster Titel"</string>
     <string name="widget_idle">"Keine Wiedergabe"</string>
+    <string name="widget_signal">"Signal"</string>
 </resources>

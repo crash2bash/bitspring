@@ -900,6 +900,14 @@ class PlayerState(
         scope.launch { setShuffleNow(!shuffle) }
     }
 
+    /** The widget's shuffle key, maybe in a process the press started: once the kept queue is
+     *  back (shuffling the empty one before it would leave the flag on and the order as it was),
+     *  and done when it returns. */
+    suspend fun toggleShuffleWhenBack() {
+        cameBack.await()
+        setShuffleNow(!shuffle)
+    }
+
     /** Shuffle the queue around the playing track, or put it back in the order it was added in. Playback goes on. */
     private suspend fun setShuffleNow(on: Boolean) {
         if (on == shuffle) return

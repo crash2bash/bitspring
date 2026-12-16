@@ -19,8 +19,19 @@ import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.ResumeStore
 import dev.local.hifi.core.UiSettings
 import dev.local.hifi.core.Updates
+import dev.local.hifi.core.errorLine
+import dev.local.hifi.core.readout
 import dev.local.hifi.core.volumeSkip
+import dev.local.hifi.i18n.Dictionaries
+import dev.local.hifi.i18n.Strings
+import dev.local.hifi.i18n.resolveLocale
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshots.Snapshot
+import android.content.ComponentCallbacks
+import android.content.res.Configuration
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -69,10 +80,82 @@ class AppCore(private val app: App, val backend: Backend) {
         watchUsb(app)
         // Settings' "Skip tracks with volume keys", for the media session (on unless switched off).
         scope.launch { snapshotFlow { settings.volumeSkip }.collect { PlaybackService.volumeSkip(app, it) } }
+        watchWidgets(app)
         crashes.load()
         // (The stand-in has no updates to look for.)
         if (backend !is FakeBackend) updates.start()
         if (BuildConfig.DEBUG && backend !is FakeBackend) scope.launch { probe() }
+    }
+
+    /**
+     * The home-screen widgets' share of the player (PlaybackService has the rest): the signal
+     * readout, worked out as the Player tab does (SignalWidget), and the play modes (the 4×2
+     * player), in the app's language. Pushed as they change, the screens open or not: the
+     * engine's events keep the player current either way.
+     */
+    private fun watchWidgets(app: App) {
+        sendStateChanges()
+        val dictionaries = Dictionaries(app.assets)
+        var words: Strings? = null
+        // The system's language, with "auto": a change of it reaches the flows below through this.
+        val systemChanged = mutableIntStateOf(0)
+        app.registerComponentCallbacks(object : ComponentCallbacks {
+            override fun onConfigurationChanged(c: Configuration) { systemChanged.intValue++ }
+            @Deprecated("Deprecated in Java") override fun onLowMemory() {}
+        })
+        fun words(): Strings {
+            systemChanged.intValue
+            val l = app.resources.configuration.locales
+            val locale = resolveLocale(settings.string("language", "auto"), (0 until l.size()).map { l[it].toLanguageTag() })
+            return words?.takeIf { it.locale == locale } ?: Strings(locale, dictionaries).also { words = it }
+        }
+        scope.launch {
+            snapshotFlow {
+                val s = words()
+                val now = player.now
+                val testing = player.testing
+                val restored = if (now == null && !testing) player.shown?.title else null
+                val r = s.readout(now, player.steadyStatus, player.deviceName, player.error?.let { s.errorLine(it) }, testing, restored, player.bitPerfectMode)
+                SignalWidget.Line.of(r, s.t("unit.khz"), s.t("unit.bit"))
+            }.collect { SignalWidget.show(app, it) }
+        }
+        scope.launch {
+            snapshotFlow {
+                val s = words()
+                PlayerWidget.Modes(player.shuffle, player.repeat, s.t("common.shuffle"), s.t("repeat.${player.repeat}"))
+            }.collect { PlayerWidget.modes(app, it) }
+        }
+        // What the engine reports without an event (the level near clipping, bit-perfect or not)
+        // reaches the player only through its polls, which run while a screen is in sight: with
+        // none, and a signal widget out, asked for every few seconds while the music plays.
+        scope.launch {
+            snapshotFlow { player.status.playing }.collectLatest { playing ->
+                while (playing) {
+                    delay(SIGNAL_POLL_MS)
+                    if (SignalWidget.isOut(app)) player.pollNow()
+                }
+            }
+        }
+    }
+
+    /**
+     * The state's changes reach [snapshotFlow] only once they are sent on, which Compose's own
+     * manager does from the first screen on: in a process a widget's key started, with no screen
+     * ever, the widgets' flows above would see their first values and nothing after. Sent here as
+     * that manager does, once per burst of writes on the next turn of the main thread (twice,
+     * with a screen up, is harmless).
+     */
+    private fun sendStateChanges() {
+        // (A write may come from any thread: the flag is atomic.)
+        val pending = java.util.concurrent.atomic.AtomicBoolean(false)
+        Snapshot.registerGlobalWriteObserver {
+            if (pending.compareAndSet(false, true)) {
+                scope.launch {
+                    pending.set(false)
+                    Snapshot.sendApplyNotifications()
+                }
+            }
+        }
     }
 
     /** The screens are in sight for as long as the caller runs this: the player and the library
@@ -154,6 +237,9 @@ class AppCore(private val app: App, val backend: Backend) {
     private companion object {
         /** With the app swiped away, a pause this long ends the session (see [taskRemoved]). */
         const val AWAY_PAUSE_MS = 10 * 60 * 1000L
+
+        /** How often the signal widget's readout is asked for with no screen up ([watchWidgets]). */
+        private const val SIGNAL_POLL_MS = 5_000L
 
         private var settings: UiSettings? = null
 

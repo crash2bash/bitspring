@@ -7,4 +7,5 @@
     <string name="action_pause">"إيقاف مؤقت"</string>
     <string name="action_next">"المقطع التالي"</string>
     <string name="widget_idle">"لا شيء قيد التشغيل"</string>
+    <string name="widget_signal">"الإشارة"</string>
 </resources>

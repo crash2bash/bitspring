@@ -7,4 +7,5 @@
     <string name="action_pause">"Pause"</string>
     <string name="action_next">"Neste spor"</string>
     <string name="widget_idle">"Ingenting spilles"</string>
+    <string name="widget_signal">"Signal"</string>
 </resources>

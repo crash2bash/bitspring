@@ -7,4 +7,5 @@
     <string name="action_pause">"Pause"</string>
     <string name="action_next">"Morceau suivant"</string>
     <string name="widget_idle">"Aucune lecture"</string>
+    <string name="widget_signal">"Signal"</string>
 </resources>

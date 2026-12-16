@@ -7,4 +7,5 @@
     <string name="action_pause">"Παύση"</string>
     <string name="action_next">"Επόμενο κομμάτι"</string>
     <string name="widget_idle">"Δεν παίζει τίποτα"</string>
+    <string name="widget_signal">"Σήμα"</string>
 </resources>

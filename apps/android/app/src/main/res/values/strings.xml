@@ -9,4 +9,5 @@
     <string name="action_pause">"Pause"</string>
     <string name="action_next">"Next track"</string>
     <string name="widget_idle">"Nothing playing"</string>
+    <string name="widget_signal">"Signal"</string>
 </resources>
