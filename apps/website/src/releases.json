@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.30.4",
+    "tag": "android-v0.30.4",
+    "name": "BitSpring 0.30.4 for Android",
+    "date": "2026-12-16T12:11:49Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/android-v0.30.4",
+    "notes": "- **Home-screen widgets**: four of them, in the widget picker under BitSpring.\n  - **Player 4×1**: the cover, title and artist, with previous, play/pause and next.\n  - **Player 2×2**: the cover fills the widget, with the title and the keys over it.\n  - **Player 4×2**: a large cover, the running time and the album, plus shuffle and repeat.\n  - **Signal 4×1**: the player's verdict (\"Bit-perfect\", \"Clipping\"…), where the sound goes and the rate and bit depth, as on the Player tab.\n\n  Play on a widget picks up where you stopped listening, even when BitSpring isn't running.\n- **Album covers in the notification**: a track without art of its own now shows its album's cover in the notification, on the lock screen and in the widgets, as it does in the app.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.30.3",
     "tag": "android-v0.30.3",
     "name": "BitSpring 0.30.3 for Android",
