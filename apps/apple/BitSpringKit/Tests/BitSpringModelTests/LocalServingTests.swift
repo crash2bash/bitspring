@@ -19,6 +19,24 @@ private actor SearchRecorder: Backend {
     }
 }
 
+/// The Network section's core: which commands it was given.
+private actor CommandRecorder: Backend {
+    let backend: FakeBackend
+    private(set) var commands: [String] = []
+
+    init() {
+        backend = FakeBackend(scene: .network, platform: .mac)
+        backend.quick = true
+    }
+
+    nonisolated var events: AsyncStream<CoreEvent> { backend.events }
+
+    func invoke(_ command: String, argsJSON: String) async throws -> Data {
+        commands.append(command)
+        return try await backend.invoke(command, argsJSON: argsJSON)
+    }
+}
+
 /// The Mac App Store build can't take connections (no network.server): no network players, no
 /// phone remote. Every other build has both.
 @MainActor
@@ -51,6 +69,22 @@ private actor SearchRecorder: Backend {
         let store = SettingsStore(api: PlayerApi(backend: backend), settings: UiSettings(values: [:]), platform: .mac, serves: false)
         await store.load().value
         #expect(store.remote == nil && store.remoteAddress == nil)
+    }
+
+    /// No search of the core's own (its UDP sockets aren't allowed there): Bonjour's finds only,
+    /// registered with the core, and what the core knows.
+    @Test func bonjourAloneInTheStoreBuild() async {
+        let core = CommandRecorder()
+        let api = PlayerApi(backend: core)
+        let settings = UiSettings(values: [:])
+        let player = PlayerStore(api: api, settings: settings, platform: .mac, networkPlayers: false)
+        let share = FoundShare(host: "192.168.1.77", name: "Studio")
+        let network = NetworkStore(api: api, settings: settings, player: player, findShares: { [share] }, coreSearch: false)
+        await network.open().value
+        let commands = await core.commands
+        #expect(!commands.contains("network_discover"))
+        #expect(commands.contains("network_found_smb"))
+        #expect(network.servers.contains { $0.id == "smb://192.168.1.77" })
     }
 
     /// The tests run unsandboxed: the build may serve.

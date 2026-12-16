@@ -118,6 +118,11 @@ impl Remote {
     /// Serve the page. Running, it may still say what didn't work: the address wasn't kept
     /// (it lasts until BitSpring quits).
     fn start(&self, app: &AppHandle) -> std::io::Result<Option<String>> {
+        // (Not even tried where the sandbox forbids it: one switched on before would otherwise
+        // be tried, ten times over, at every start.)
+        if !may_serve() {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "This version of BitSpring can't take connections from the network."));
+        }
         let mut running = self.running.lock().unwrap();
         if running.is_some() {
             return Ok(None);
@@ -195,6 +200,59 @@ fn lan_ip() -> String {
         .and_then(|s| s.local_addr())
         .map(|a| a.ip().to_string())
         .unwrap_or_else(|_| "127.0.0.1".into())
+}
+
+/// This process may take connections: not when it is sandboxed without
+/// `com.apple.security.network.server`, as the Mac App Store build is (App Review refused the
+/// entitlement under 2.4.5). Read from the process's own signature, as the Swift app's
+/// LocalServing reads it, so AppStore.entitlements alone decides.
+#[cfg(target_os = "macos")]
+fn may_serve() -> bool {
+    use std::ffi::{CStr, c_char, c_void};
+    use std::sync::OnceLock;
+    type Ref = *const c_void;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFBooleanTrue: Ref;
+        fn CFStringCreateWithCString(alloc: Ref, s: *const c_char, encoding: u32) -> Ref;
+        fn CFRelease(r: Ref);
+    }
+    #[link(name = "Security", kind = "framework")]
+    unsafe extern "C" {
+        fn SecTaskCreateFromSelf(alloc: Ref) -> Ref;
+        fn SecTaskCopyValueForEntitlement(task: Ref, entitlement: Ref, error: *mut Ref) -> Ref;
+    }
+    const UTF8: u32 = 0x0800_0100;
+    static MAY: OnceLock<bool> = OnceLock::new();
+    *MAY.get_or_init(|| unsafe {
+        let task = SecTaskCreateFromSelf(std::ptr::null());
+        if task.is_null() {
+            return true;
+        }
+        let entitled = |name: &CStr| {
+            let key = CFStringCreateWithCString(std::ptr::null(), name.as_ptr(), UTF8);
+            if key.is_null() {
+                return false;
+            }
+            let value = SecTaskCopyValueForEntitlement(task, key, std::ptr::null_mut());
+            CFRelease(key);
+            if value.is_null() {
+                return false;
+            }
+            // (Booleans are CoreFoundation's two shared instances.)
+            let on = value == kCFBooleanTrue;
+            CFRelease(value);
+            on
+        };
+        let may = !entitled(c"com.apple.security.app-sandbox") || entitled(c"com.apple.security.network.server");
+        CFRelease(task);
+        may
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn may_serve() -> bool {
+    true
 }
 
 fn qr_svg(url: &str) -> Option<String> {
@@ -426,6 +484,13 @@ fn locale(code: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tests run unsandboxed: they may serve (and the signature is read without a crash).
+    #[test]
+    fn an_unsandboxed_process_may_serve() {
+        assert!(may_serve());
+        assert!(may_serve());
+    }
 
     #[test]
     fn an_old_token_stays_in_the_file_until_the_store_takes_it() {
