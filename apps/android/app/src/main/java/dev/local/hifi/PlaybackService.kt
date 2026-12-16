@@ -577,20 +577,48 @@ class PlaybackService : Service() {
       forgetPress()
       session(ctx).setMetadata(metadata)
       showOnWidgets(ctx)
-      if (running == null && !starting) {
-        val i = Intent(ctx, PlaybackService::class.java)
-        try {
-          if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
-          starting = true
-        } catch (e: IllegalStateException) {
-          // Android 12+ refuses a foreground service started from the background, unless a
-          // media key, the notification or the lock screen asked: a track started from the
-          // phone remote or the local API after the session had ended. It plays on, without
-          // the notification, rather than bring the app down.
-          Log.w("BitSpring", "playback service not started: ${e.message}")
-        }
-      } else {
-        notifyNow(ctx)
+      if (running == null && !starting) startService(ctx) else notifyNow(ctx)
+    }
+
+    /** The service, foreground with the notification ([onStartCommand]), for a session that has
+     *  none: a new track's, or music playing again after Android stopped it (see [progress]). */
+    private fun startService(ctx: Context) {
+      val i = Intent(ctx, PlaybackService::class.java)
+      try {
+        if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+        starting = true
+      } catch (e: IllegalStateException) {
+        // Android 12+ refuses a foreground service started from the background, unless a
+        // media key, the notification, the lock screen or a widget asked: a track started from
+        // the phone remote or the local API after the session had ended. It plays on, without
+        // the notification, rather than bring the app down.
+        Log.w("BitSpring", "playback service not started: ${e.message}")
+      }
+    }
+
+    /**
+     * PlayerWidget: Play on a session that is on. Android takes the foreground away from a
+     * session paused for 10 minutes, and a minute later stops the service; the music this Play
+     * starts again would play without it, and the process be frozen within seconds. Foreground
+     * again now, while the tap lets it.
+     */
+    @JvmStatic fun playing(ctx: Context) = onMain {
+      if (live) backToForeground(ctx)
+    }
+
+    /** The service foreground with the notification: started anew if Android stopped it, or
+     *  promoted again if it only took the foreground away (see [playing]). */
+    private fun backToForeground(ctx: Context) {
+      val s = running
+      if (s == null) {
+        if (!starting) startService(ctx)
+        return
+      }
+      if (Build.VERSION.SDK_INT < 29 || s.foregroundServiceType != 0) return
+      try {
+        s.startForeground(NOTIFICATION_ID, build(ctx), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+      } catch (e: IllegalStateException) {
+        Log.w("BitSpring", "playback service not foreground again: ${e.message}")
       }
     }
 
@@ -726,6 +754,10 @@ class PlaybackService : Service() {
           main.postDelayed(toLocal, LOCAL_AFTER_MS)
         }
       }
+      // (Playing again after a long pause, in which Android took the service's foreground away
+      // or stopped it: a headset's or the lock screen's Play may bring it back; from elsewhere
+      // it is refused, and logged.)
+      if (isPlaying) backToForeground(ctx)
       if (running != null) notifyNow(ctx)
       showOnWidgets(ctx, positionMs)
     }
