@@ -16,8 +16,8 @@
     tools:targetApi="31">
 
     <FrameLayout
-        android:layout_width="48dp"
-        android:layout_height="48dp">
+        android:layout_width="40dp"
+        android:layout_height="40dp">
 
         <ImageView
             android:id="@+id/widget_note"
@@ -70,8 +70,8 @@
 
     <ImageButton
         android:id="@+id/widget_prev"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
         android:background="?android:attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/action_prev"
         android:src="@drawable/ic_skip_previous_fill"
@@ -79,8 +79,8 @@
 
     <ImageButton
         android:id="@+id/widget_toggle"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
         android:layout_marginHorizontal="2dp"
         android:background="@drawable/widget_play_bg"
         android:contentDescription="@string/action_play"
@@ -89,8 +89,8 @@
 
     <ImageButton
         android:id="@+id/widget_next"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
         android:background="?android:attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/action_next"
         android:src="@drawable/ic_skip_next_fill"

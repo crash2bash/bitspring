@@ -345,7 +345,11 @@ class PlayerState(
             }
         }
         scope.launch {
-            refreshDevices()
+            try {
+                refreshDevices()
+            } finally {
+                devicesSettled.complete(Unit)
+            }
             // The EQ of an earlier version needs the device list too; nothing here waits for it.
             scope.launch {
                 try {
@@ -413,6 +417,10 @@ class PlayerState(
 
     /** The start's look at the kept place is over ([comeBack]): what follows it may go on. */
     private val cameBack = CompletableDeferred<Unit>()
+
+    /** The start's first look at the outputs is over ([load]): a DAC kept as the output that is
+     *  gone now has been swapped for one that is there. */
+    private val devicesSettled = CompletableDeferred<Unit>()
 
     /**
      * At the start: the place kept last time comes back as a queue waiting to resume, when the
@@ -788,13 +796,15 @@ class PlayerState(
 
     /**
      * The home-screen player's Play with no session on (PlayerWidget): as the phone remote's
-     * `resume`, once the kept place is back ([comeBack]). In a process the press itself started,
-     * the command through Rust could come before that, or before the engine's events are
-     * listened to, and do nothing.
+     * `resume`, once the kept place is back ([comeBack]) and the output settled ([load]). In a
+     * process the press itself started, the command through Rust could come before those, or
+     * before the engine's events are listened to, and do nothing (or go to a DAC that is gone).
+     * Returns once it is under way, not when the track is open (a network one may take long).
      */
     suspend fun resumeWhenBack() {
         cameBack.await()
-        onRemote(RemoteCommand(kind = "resume"))
+        devicesSettled.await()
+        scope.launch { onRemote(RemoteCommand(kind = "resume")) }
     }
 
     private suspend fun togglePauseNow() {

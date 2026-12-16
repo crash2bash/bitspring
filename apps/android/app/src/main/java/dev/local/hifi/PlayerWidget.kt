@@ -59,9 +59,15 @@ abstract class PlayerWidget(private val layout: Int, private val coverPx: Int, p
     v.setViewVisibility(R.id.widget_note, if (cover != null) View.GONE else View.VISIBLE)
     v.setImageViewResource(R.id.widget_toggle, if (s.playing) R.drawable.ic_pause_fill else R.drawable.ic_play_arrow_fill)
     v.setContentDescription(R.id.widget_toggle, ctx.getString(if (s.playing) R.string.action_pause else R.string.action_play))
-    v.setOnClickPendingIntent(R.id.widget_prev, key(ctx, ACTION_PREV))
     v.setOnClickPendingIntent(R.id.widget_toggle, key(ctx, if (s.playing) ACTION_PAUSE else ACTION_PLAY))
-    v.setOnClickPendingIntent(R.id.widget_next, key(ctx, ACTION_NEXT))
+    // The skips act on a track that is loaded (Rust moves from it): with nothing playing they
+    // would do nothing, so they show as off.
+    val live = s.title != null
+    for ((id, action) in listOf(R.id.widget_prev to ACTION_PREV, R.id.widget_next to ACTION_NEXT)) {
+      v.setOnClickPendingIntent(id, if (live) key(ctx, action) else null)
+      v.setBoolean(id, "setEnabled", live)
+      v.setInt(id, "setImageAlpha", if (live) 255 else 90)
+    }
     ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let {
       v.setOnClickPendingIntent(android.R.id.background, PendingIntent.getActivity(ctx, 0, it, PendingIntent.FLAG_IMMUTABLE))
     }
