@@ -347,23 +347,23 @@ class PlayerState(
         scope.launch {
             try {
                 refreshDevices()
+                // The EQ of an earlier version needs the device list too; nothing here waits for it.
+                scope.launch {
+                    try {
+                        loadEq(adoptEq())
+                    } finally {
+                        eqAdopted = true
+                    }
+                }
+                runCatching { api.status() }.getOrNull()?.let {
+                    adoptFilterStep(it.filterStep)
+                    adoptDsdStep(it.dsdStep)
+                }
+                applyDsp(dsp)
+                dspPushed = true
             } finally {
                 devicesSettled.complete(Unit)
             }
-            // The EQ of an earlier version needs the device list too; nothing here waits for it.
-            scope.launch {
-                try {
-                    loadEq(adoptEq())
-                } finally {
-                    eqAdopted = true
-                }
-            }
-            runCatching { api.status() }.getOrNull()?.let {
-                adoptFilterStep(it.filterStep)
-                adoptDsdStep(it.dsdStep)
-            }
-            applyDsp(dsp)
-            dspPushed = true
         }
         // Sent either way: an engine built before the fades went off by default has them on.
         quietly { api.setFades(fadesOn) }
@@ -419,8 +419,11 @@ class PlayerState(
     private val cameBack = CompletableDeferred<Unit>()
 
     /** The start's first look at the outputs is over ([load]): a DAC kept as the output that is
-     *  gone now has been swapped for one that is there. */
+     *  gone now has been swapped for one that is there, and its processing sent to the engine. */
     private val devicesSettled = CompletableDeferred<Unit>()
+
+    /** A [resumeWhenBack] is opening its track: another tap meanwhile joins it. */
+    private var resuming = false
 
     /**
      * At the start: the place kept last time comes back as a queue waiting to resume, when the
@@ -807,10 +810,15 @@ class PlayerState(
         cameBack.await()
         devicesSettled.await()
         if (q.paths.isEmpty()) return false
+        // (A second one would return at once, the engine busy opening the first's track, and its
+        // [opened] would cut short the wait the first still needs.)
+        if (resuming) return true
+        resuming = true
         scope.launch {
             try {
                 onRemote(RemoteCommand(kind = "resume"))
             } finally {
+                resuming = false
                 opened()
             }
         }

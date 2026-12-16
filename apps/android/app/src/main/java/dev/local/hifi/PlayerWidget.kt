@@ -1,5 +1,6 @@
 package dev.local.hifi
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -19,7 +20,9 @@ import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 import kotlinx.coroutines.CoroutineScope
+import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -145,7 +148,13 @@ abstract class PlayerWidget(private val layout: Int, private val coverPx: Int, p
         try {
           val resumed = withTimeoutOrNull(RESUME_WAIT_MS) {
             app.awaitStart()
-            app.core.player.resumeWhenBack { PlaybackService.opened(ctx) }
+            app.core.player.resumeWhenBack {
+              PlaybackService.opened(ctx)
+              // No task in Recents (the press started the process, or the app was swiped away
+              // before): nothing would end the session, whose notification would then stay
+              // paused for ever. As after a swipe: it ends when the music stops for good.
+              if (!hasTask(ctx)) app.core.taskRemoved()
+            }
           }
           // (Not in time: the app is still starting. The service waits on: another tap's start
           // may need it, and its own time limit ends it if nothing comes.)
@@ -166,6 +175,10 @@ abstract class PlayerWidget(private val layout: Int, private val coverPx: Int, p
           withTimeoutOrNull(RESUME_WAIT_MS) {
             app.awaitStart()
             block(app.core.player)
+            // With no screen and no music the process may be frozen once this returns: the new
+            // mode's save (UiSettings writes on its own thread) and the widget's redraw first.
+            Snapshot.sendApplyNotifications()
+            delay(MODE_SETTLE_MS)
           }
         } finally {
           pending.finish()
@@ -201,6 +214,8 @@ abstract class PlayerWidget(private val layout: Int, private val coverPx: Int, p
     private const val ACTION_REPEAT = "dev.local.hifi.widget.REPEAT"
     /** A receiver may run on in the background ([BroadcastReceiver.goAsync]) for 10 s at most. */
     private const val RESUME_WAIT_MS = 9_000L
+    /** How long a shuffle or repeat press keeps the process up after it ([Keys.withApp]). */
+    private const val MODE_SETTLE_MS = 500L
     /** A play mode on (brass, as the player's own keys) and off (mist). */
     private const val ON = 0xFFC9A45C.toInt()
     private const val OFF = 0xFF62777D.toInt()
@@ -259,6 +274,10 @@ abstract class PlayerWidget(private val layout: Int, private val coverPx: Int, p
     private fun key(ctx: Context, action: String): PendingIntent =
       PendingIntent.getBroadcast(ctx, action.hashCode(), Intent(ctx, Keys::class.java).setAction(action),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    /** The app has a task in Recents (its screens open, or kept there). */
+    private fun hasTask(ctx: Context): Boolean =
+      runCatching { ctx.getSystemService(ActivityManager::class.java).appTasks.isNotEmpty() }.getOrDefault(true)
 
     /** A tap on the widget itself (not a key): the app. */
     internal fun openApp(ctx: Context): PendingIntent? = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let {

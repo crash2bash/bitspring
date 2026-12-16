@@ -184,8 +184,14 @@ pub fn set_cover(_app: &AppHandle, rev: u64, cover: Vec<u8>) {
         }
         let Some(bytes) = cover_for(rev) else { return };
         let shown = (|| {
+            let thumb = thumbnail(&bytes)?;
+            // (Stopped while it was made: [clear] waits for SHOWING, so this look holds until
+            // the update is out.)
+            if !PUBLISHED.lock().unwrap().as_ref().is_some_and(|p| p.rev == rev) {
+                return Ok(());
+            }
             let u = smtc.DisplayUpdater()?;
-            u.SetThumbnail(&thumbnail(&bytes)?)?;
+            u.SetThumbnail(&thumb)?;
             u.Update()
         })();
         if let Err(e) = shown {
@@ -246,6 +252,9 @@ pub fn clear(_app: &AppHandle) {
     *PUBLISHED.lock().unwrap() = None;
     *COVER.lock().unwrap() = (0, None);
     let Some(smtc) = SMTC.get() else { return };
+    // After a worker writing to the display ([show], [set_cover]): it then finds nothing
+    // published, and can't put the stopped track back once this has cleared it.
+    let _one = SHOWING.lock().unwrap_or_else(|e| e.into_inner());
     let _ = smtc.SetPlaybackStatus(MediaPlaybackStatus::Stopped);
     if let Ok(u) = smtc.DisplayUpdater() {
         let _ = u.ClearAll();
