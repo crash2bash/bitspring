@@ -529,12 +529,47 @@ impl Library {
         }
         let cached = covers_dir(app).and_then(|d| ["jpg", "png"].iter().map(|e| d.join(format!("{id}.{e}"))).find(|p| p.is_file()));
         let file = cached.or_else(|| {
-            let g = self.0.lock().unwrap();
-            let album = g.albums.iter().find(|a| a.id == id)?;
-            album.tracks.iter().find_map(|&i| folder_image(Path::new(&g.tracks[i].path)))
+            // (The folders looked in after the library is let go, each once: an album's tracks
+            // mostly share one.)
+            let paths: Vec<PathBuf> = {
+                let g = self.0.lock().unwrap();
+                let album = g.albums.iter().find(|a| a.id == id)?;
+                album.tracks.iter().filter_map(|&i| g.tracks.get(i)).map(|t| PathBuf::from(&t.path)).collect()
+            };
+            let mut looked = std::collections::HashSet::new();
+            paths.iter().filter(|p| looked.insert(p.parent().map(Path::to_path_buf))).find_map(|p| folder_image(p))
         })?;
         Some(if small { small_cover(app, id, &file).unwrap_or(file) } else { file })
     }
+
+    /// The cover the library shows for the album of the track at `path` (its grid copy), for the
+    /// system's player when the track has no art of its own: art inside another of the album's
+    /// files, or a cover.jpg beside another of its discs. None: not a library track, or its
+    /// album has no cover. May make the grid copy first: not on a thread that keeps others waiting.
+    pub fn album_cover_of(&self, app: &AppHandle, path: &str) -> Option<Vec<u8>> {
+        let id = self.album_id_of(path)?;
+        system_player_cover(std::fs::read(self.cover_file(app, &id, true)?).ok()?)
+    }
+
+    /// The id of the album the track at `path` belongs to, or None when it isn't a library track.
+    fn album_id_of(&self, path: &str) -> Option<String> {
+        let g = self.0.lock().unwrap();
+        let i = g.tracks.iter().position(|t| t.path == path)?;
+        Some(g.albums.iter().find(|a| a.tracks.contains(&i))?.id.clone())
+    }
+}
+
+/// The most of a cover the system's player is given whole: a grid copy (at most SMALL_COVER px
+/// a side) weighs far less. Android's notification decodes what it gets in one piece.
+const SYSTEM_PLAYER_COVER_BYTES: usize = 1 << 20;
+
+/// `bytes` as the system's player gets them: whole when small, else shrunk (a grid copy that
+/// couldn't be made, so `cover_file` gave the cover itself), else None (not a picture this reads).
+fn system_player_cover(bytes: Vec<u8>) -> Option<Vec<u8>> {
+    if bytes.len() <= SYSTEM_PLAYER_COVER_BYTES {
+        return Some(bytes);
+    }
+    shrink_cover(&bytes)
 }
 
 /// Longest side of a grid cover: a phone's two-column tile is ~180 CSS px at ~2.75 device px
@@ -661,6 +696,48 @@ mod tests {
     fn leaves_small_covers_and_non_images_alone() {
         assert!(shrink_cover(&jpeg(500, 500)).is_none());
         assert!(shrink_cover(b"not an image").is_none());
+    }
+
+    #[test]
+    fn the_system_player_gets_a_small_cover_whole_and_a_big_one_shrunk() {
+        let small = jpeg(400, 400);
+        assert_eq!(system_player_cover(small.clone()), Some(small));
+        let big = jpeg(4000, 4000);
+        assert!(big.len() > SYSTEM_PLAYER_COVER_BYTES);
+        let given = image::load_from_memory(&system_player_cover(big).unwrap()).unwrap();
+        assert_eq!((given.width(), given.height()), (SMALL_COVER, SMALL_COVER));
+        // Megabytes of something that isn't a picture: nothing.
+        assert!(system_player_cover(vec![7; SYSTEM_PLAYER_COVER_BYTES + 1]).is_none());
+    }
+
+    #[test]
+    fn a_track_finds_its_album_by_path() {
+        let track = |path: &str, album: &str| TrackInfo {
+            path: path.into(),
+            title: path.into(),
+            artist: Some("Kaleo".into()),
+            album_artist: None,
+            album: Some(album.into()),
+            genre: None,
+            year: None,
+            track_number: None,
+            disc_number: None,
+            duration: 1.0,
+            sample_rate: 44_100,
+            bits: None,
+            channels: 2,
+            format: "Vorbis".into(),
+            lossless: false,
+            has_cover: false,
+            size: 0,
+            mtime: 0,
+            scanner: library::SCANNER,
+        };
+        let tracks = vec![track("/m/AB/01 Way Down We Go.ogg", "A/B"), track("/m/AB/02 No Good.ogg", "A/B"), track("/m/Other/01.ogg", "Other")];
+        let lib = Library::of(tracks.clone());
+        assert_eq!(lib.album_id_of("/m/AB/02 No Good.ogg"), Some(album_id(&tracks[0])));
+        assert_eq!(lib.album_id_of("/m/Other/01.ogg"), Some(album_id(&tracks[2])));
+        assert_eq!(lib.album_id_of("/elsewhere/x.ogg"), None);
     }
 
     /// A real 4000 px cover, when the test machine has the music drive (timing in release builds).

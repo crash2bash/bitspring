@@ -6,7 +6,7 @@
 //! buttons do (the queue there may hold streaming tracks). Same shape as `apple_media.rs`, so
 //! `lib.rs` drives every platform the same way.
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use tauri::{AppHandle, Manager};
@@ -136,26 +136,72 @@ fn paused(app: &AppHandle, value: bool) {
 }
 
 /// A new track started.
-pub fn set_track(_app: &AppHandle, rev: u64, t: TrackInfo) {
+pub fn set_track(_app: &AppHandle, rev: u64, mut t: TrackInfo) {
     let Some(smtc) = SMTC.get() else { return };
     let p = Published { rev, duration: t.duration, paused: false, position: 0.0, at: Instant::now() };
     let _ = publish(smtc, &p);
     *PUBLISHED.lock().unwrap() = Some(p);
+    *COVER.lock().unwrap() = (rev, t.cover.take().map(Arc::new));
     // Writing the cover into a stream waits on WinRT: not on the queue thread.
     std::thread::spawn(move || {
+        let _one = SHOWING.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(e) = show(smtc, rev, &t) {
             eprintln!("system media controls: {e}");
         }
     });
 }
 
-/// Title, artist, album and cover — unless another track took over meanwhile.
+/// The cover of the track given last (its `rev`), as `set_track` brought it or `set_cover` added
+/// it since. The workers that write to the display read it when they run, one at a time
+/// ([SHOWING]): the last of them shows it, whichever order they ran in.
+static COVER: Mutex<(u64, Option<Arc<Vec<u8>>>)> = Mutex::new((0, None));
+static SHOWING: Mutex<()> = Mutex::new(());
+/// The track the display shows (its `rev`; 0: none yet). Under [SHOWING].
+static SHOWN: Mutex<u64> = Mutex::new(0);
+
+/// The cover now meant for track `rev`.
+fn cover_for(rev: u64) -> Option<Arc<Vec<u8>>> {
+    let c = COVER.lock().unwrap();
+    if c.0 == rev { c.1.clone() } else { None }
+}
+
+/// The cover for the track `set_track` gave without one, found since (the album's): added to
+/// what the display shows, nothing else about the track touched.
+pub fn set_cover(_app: &AppHandle, rev: u64, cover: Vec<u8>) {
+    let Some(smtc) = SMTC.get() else { return };
+    {
+        let mut c = COVER.lock().unwrap();
+        if c.0 != rev {
+            return;
+        }
+        c.1 = Some(Arc::new(cover));
+    }
+    std::thread::spawn(move || {
+        let _one = SHOWING.lock().unwrap_or_else(|e| e.into_inner());
+        // (Not shown yet: the track's own worker, still to run, shows it. Another since: none.)
+        if *SHOWN.lock().unwrap() != rev || !PUBLISHED.lock().unwrap().as_ref().is_some_and(|p| p.rev == rev) {
+            return;
+        }
+        let Some(bytes) = cover_for(rev) else { return };
+        let shown = (|| {
+            let u = smtc.DisplayUpdater()?;
+            u.SetThumbnail(&thumbnail(&bytes)?)?;
+            u.Update()
+        })();
+        if let Err(e) = shown {
+            eprintln!("system media controls: {e}");
+        }
+    });
+}
+
+/// Title, artist, album and cover — unless another track took over meanwhile. Under [SHOWING].
 fn show(smtc: &SystemMediaTransportControls, rev: u64, t: &TrackInfo) -> Result<()> {
-    let thumbnail = t.cover.as_deref().map(thumbnail).transpose()?;
+    let thumbnail = cover_for(rev).as_deref().map(|b| thumbnail(b)).transpose()?;
     let current = || PUBLISHED.lock().unwrap().as_ref().is_some_and(|p| p.rev == rev);
     if !current() {
         return Ok(());
     }
+    *SHOWN.lock().unwrap() = rev;
     let u = smtc.DisplayUpdater()?;
     u.ClearAll()?;
     u.SetType(MediaPlaybackType::Music)?;
@@ -198,6 +244,7 @@ fn publish(smtc: &SystemMediaTransportControls, p: &Published) -> Result<()> {
 /// Nothing is loaded any more.
 pub fn clear(_app: &AppHandle) {
     *PUBLISHED.lock().unwrap() = None;
+    *COVER.lock().unwrap() = (0, None);
     let Some(smtc) = SMTC.get() else { return };
     let _ = smtc.SetPlaybackStatus(MediaPlaybackStatus::Stopped);
     if let Ok(u) = smtc.DisplayUpdater() {

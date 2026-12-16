@@ -131,6 +131,24 @@ pub fn set_track(app: &AppHandle, rev: u64, t: TrackInfo) {
     });
 }
 
+/// The cover for the track `set_track` gave without one, found since (the album's): added to
+/// what the lock screen shows, at the position it has reached. Call in turn with `set_track`
+/// (the main thread takes both in the order they came).
+pub fn set_cover(app: &AppHandle, rev: u64, cover: Vec<u8>) {
+    on_main(app, move || {
+        let mut g = PUBLISHED.lock().unwrap();
+        let Some(p) = g.as_mut().filter(|p| p.rev == rev) else { return };
+        let Some(art) = artwork(&cover) else { return };
+        // SAFETY: the key is MediaPlayer's constant string.
+        unsafe { p.info.insert(MPMediaItemPropertyArtwork, &*art) };
+        if !p.paused {
+            p.position += p.at.elapsed().as_secs_f64();
+            p.at = Instant::now();
+        }
+        publish(p);
+    });
+}
+
 /// Nothing is loaded any more.
 pub fn clear(app: &AppHandle) {
     on_main(app, || {
