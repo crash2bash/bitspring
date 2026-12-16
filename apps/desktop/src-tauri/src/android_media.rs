@@ -476,6 +476,21 @@ pub fn set_track(_app: &AppHandle, rev: u64, t: TrackInfo) {
     progress(0.0, true);
 }
 
+/// The cover for the track `set_track` gave without one, found since (the album's): added to
+/// what the notification shows, nothing else about it touched. Call in turn with `set_track`
+/// (the service applies both in the order they came).
+pub fn set_cover(_app: &AppHandle, rev: u64, cover: Vec<u8>) {
+    if !PUBLISHED.lock().unwrap().as_ref().is_some_and(|p| p.rev == rev) {
+        return;
+    }
+    with_env(|env, ctx| {
+        let class = service_class(env, ctx)?;
+        let cover = env.byte_array_from_slice(&cover)?;
+        env.call_static_method(&class, "cover", "(Landroid/content/Context;[B)V", &[JValue::Object(ctx), JValue::Object(&cover)])?;
+        Ok(())
+    });
+}
+
 fn progress(position: f64, playing: bool) {
     with_env(|env, ctx| {
         let class = service_class(env, ctx)?;
