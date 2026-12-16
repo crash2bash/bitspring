@@ -15,8 +15,8 @@ Repo: https://github.com/crash2bash/bitspring.git
 Binaries: https://github.com/crash2bash/bitspring/releases/download/android-v%v/BitSpring-%v-fdroid.apk
 
 Builds:
-  - versionName: 0.30.4
-    versionCode: 30004
+  - versionName: 0.30.5
+    versionCode: 30005
     commit: COMMIT
     subdir: apps/android/app
     sudo:
@@ -41,5 +41,5 @@ AllowedAPKSigningKeys: 119729abd988f03078fb1800bd0c7f92159983a1650264b22606326d8
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^android-v[0-9.]+$
 UpdateCheckData: apps/android/version.properties|versionCode=(\d+)|.|version=([\d.]+)
-CurrentVersion: 0.30.4
-CurrentVersionCode: 30004
+CurrentVersion: 0.30.5
+CurrentVersionCode: 30005
