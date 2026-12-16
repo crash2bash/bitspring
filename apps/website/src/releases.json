@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.30.5",
+    "tag": "android-v0.30.5",
+    "name": "BitSpring 0.30.5 for Android",
+    "date": "2026-12-16T13:53:00Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/android-v0.30.5",
+    "notes": "- **Play after a long pause**: Android stops the playback service when music has been paused for about 10 minutes. Play on a widget then started the music without it, and the sound stopped a few seconds later. Play now brings the service and its notification back.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.30.4",
     "tag": "android-v0.30.4",
     "name": "BitSpring 0.30.4 for Android",
