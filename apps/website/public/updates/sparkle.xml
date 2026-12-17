@@ -3,6 +3,16 @@
     <channel>
         <title>BitSpring</title>
         <item>
+            <title>0.30.2</title>
+            <description><![CDATA[<ul><li>Fixed: with a library on a network drive (a NAS over SMB), the albums could take up to a minute to appear after the app started. They now show at once, while the library is checked for changes in the background.</li><li><b>CUE sheets on network shares</b>: an album ripped to one image with a CUE sheet on an SMB share now shows as its separate tracks, with their titles, artists and lengths, instead of one long track.</li><li><b>Album covers in Now Playing</b>: a track without art of its own now shows its album's cover in Control Center's Now Playing, as it does in the app.</li></ul>]]></description>
+            <pubDate>Thu, 17 Dec 2026 11:41:48 +0400</pubDate>
+            <link>https://bitspring.app/</link>
+            <sparkle:version>0.30.2</sparkle:version>
+            <sparkle:shortVersionString>0.30.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.2/BitSpring-mac-swift.app.tar.gz" length="26593117" type="application/octet-stream" sparkle:edSignature="GMYnNUm2BQoCnfcT159L0/yiYJ3k+8TurlDXp2OT9s7frHr9QcMJ0n/skAZx+k7iVH5hilFxYu/T950ZO0XWDA=="/>
+        </item>
+        <item>
             <title>0.30.1</title>
             <description><![CDATA[<ul><li><b>Back up all settings</b>: Settings → Backup saves the look, language, each output's processing, equalizer presets, playlists and library folders to a file, and restores them on this or another computer, or on a phone. Passwords and sign-ins are not included.</li><li><b>Bit-perfect mode, per output</b>: one switch in the output picker gives that output to BitSpring alone, at the file's own rate, with all of its processing passed by (equalizer, upsampling and the rest); your settings come back when it is off.</li><li><b>Sort a folder's tracks by Recently added</b>.</li><li>Fixed: after switching between the player and the library, the first letters of an album page's lines could be cut off at its left edge.</li></ul>]]></description>
             <pubDate>Sun, 13 Dec 2026 15:32:41 +0400</pubDate>

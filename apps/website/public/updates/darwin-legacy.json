@@ -1,12 +1,12 @@
 {
-  "version": "0.30.1",
-  "notes": "- **Back up all settings**: Settings → Backup saves the look, language, each output's processing, equalizer presets, playlists and library folders to a file, and restores them on this or another computer, or on a phone. Passwords and sign-ins are not included.\n- **Bit-perfect mode, per output**: one switch in the output picker gives that output to BitSpring alone, at the file's own rate, with all of its processing passed by (equalizer, upsampling and the rest); your settings come back when it is off.\n- **Sort a folder's tracks by Recently added**.\n- Fixed: after switching between the player and the library, the first letters of an album page's lines could be cut off at its left edge.",
-  "pub_date": "2026-12-14T15:59:55Z",
+  "version": "0.30.2",
+  "notes": "- Fixed: with a library on a network drive (a NAS over SMB), the albums could take up to a minute to appear after the app started. They now show at once, while the library is checked for changes in the background.\n- **CUE sheets on network shares**: an album ripped to one image with a CUE sheet on an SMB share now shows as its separate tracks, with their titles, artists and lengths, instead of one long track.\n- **Album covers in Now Playing**: a track without art of its own now shows its album's cover in Control Center's Now Playing, as it does in the app.",
+  "pub_date": "2026-12-17T07:40:53Z",
   "platforms": {
     "darwin-legacy": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEt2cGxvaU1OS3o2MkFRcFhFbXREWTg4U2p6UmFYUkdWcThsc0RLL0VqeVEzRFgzemkyL3Z4emFuTXFFVjVVT01UR25ZUDE0eVcxYTV6YWZNc21pREFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjYzOTk1CWZpbGU6Qml0U3ByaW5nLW1hYy1sZWdhY3kuYXBwLnRhci5negl2ZXJzaW9uOjAuMzAuMQpXZFhENUtYenlzaUM5bENEZlFIRFNrT1ZKWjlQaGRwMk1nOTVWbThIcUFaQmh2U0plQ0FUSE9iSDFWSTJZY1huamgrMlkybm82ZEN2MFcxSnJaRXhDQT09Cg==",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.1/BitSpring-mac-legacy.app.tar.gz",
-      "changed_in": "0.30.1"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dE1NQU5keGxWNG00MSs3RmMxTE9lOUR0a3dUZWE1RVRlRUp6UWpsUC9xVlpMUm1qemdoSG1Zc2dKMTR0eFB2dVVuLzBseWdGMUplTElSOFNTYk81akFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NDkzMjUzCWZpbGU6Qml0U3ByaW5nLW1hYy1sZWdhY3kuYXBwLnRhci5negl2ZXJzaW9uOjAuMzAuMgpkb1k5b1UvQ3RTbkx1eGlJcDF5YUgwdWhJTW5nUnk4ZUVIbEZJZUMyd2EwUzdac1NWb2J3REFCQ0Z0dVU5NGoxL28rd3duQlB3T0xkS3FPUjdUSzREdz09Cg==",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.2/BitSpring-mac-legacy.app.tar.gz",
+      "changed_in": "0.30.2"
     }
   }
 }
