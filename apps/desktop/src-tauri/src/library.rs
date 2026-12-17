@@ -21,6 +21,17 @@ struct Persisted {
     /// Folders the scan leaves out, with everything in them.
     #[serde(default)]
     skipped: Vec<String>,
+    /// Album folders → whether a cover picture is in them (see `folder_covers`).
+    #[serde(default)]
+    folder_covers: HashMap<String, FolderCover>,
+}
+
+/// What the last scan saw of an album folder: its time then, and whether a cover picture
+/// (`folder_image`) was in it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct FolderCover {
+    mtime: u64,
+    has: bool,
 }
 
 #[derive(Default)]
@@ -33,6 +44,9 @@ struct Inner {
     bookmarks: HashMap<String, String>,
     tracks: Arc<Vec<TrackInfo>>,
     albums: Arc<Vec<Album>>,
+    /// Album folders → whether a cover picture is in them, as the last scan found: the album
+    /// list asks this, not the disk (on a network drive a look per album held it for a minute).
+    folder_covers: Arc<HashMap<String, FolderCover>>,
     /// (done, total) while a scan runs.
     progress: Option<(usize, usize)>,
     /// The folders changed (or a rescan was asked for) while a scan was running: scan once more.
@@ -48,6 +62,10 @@ struct Inner {
     recheck: bool,
     /// Android: the app reads every file (`android_media::sees_all_files`), so nothing is hidden.
     all_files: bool,
+    /// Look in every album folder for a cover on the next scan, not trusting `folder_covers`:
+    /// a rescan the user asked for, or access to the files just given (a folder's time doesn't
+    /// move when the app is let see the pictures in it).
+    recheck_covers: bool,
 }
 
 #[derive(Default, Clone)]
@@ -257,6 +275,7 @@ impl Library {
             g.folders = saved.folders;
             g.skipped = saved.skipped;
             g.bookmarks = saved.bookmarks;
+            g.folder_covers = Arc::new(saved.folder_covers);
             reopen_folders(&mut g);
         }
         let restore = index_path(app).map(|p| p.with_file_name("library-restore.json"));
@@ -312,7 +331,13 @@ impl Library {
     fn save(&self, app: &AppHandle) -> bool {
         let saved = {
             let g = self.0.lock().unwrap();
-            Persisted { folders: g.folders.clone(), tracks: (*g.tracks).clone(), bookmarks: g.bookmarks.clone(), skipped: g.skipped.clone() }
+            Persisted {
+                folders: g.folders.clone(),
+                tracks: (*g.tracks).clone(),
+                bookmarks: g.bookmarks.clone(),
+                skipped: g.skipped.clone(),
+                folder_covers: (*g.folder_covers).clone(),
+            }
         };
         // Best effort: a failed write only means the next launch starts from an older index.
         index_path(app).is_some_and(|p| hifi_engine::store::save_json(&p, &saved).is_ok())
@@ -325,9 +350,16 @@ impl Library {
         self.status()
     }
 
-    /// Rescan from outside a command (e.g. storage permission just granted).
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    /// Rescan from outside a command (e.g. tags just written).
     pub fn rescan_now(&self, app: AppHandle) {
+        self.rescan(app);
+    }
+
+    /// The app may now see files it couldn't (storage permission just granted): rescan, and
+    /// look in every album folder for its cover again.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn access_changed(&self, app: AppHandle) {
+        self.0.lock().unwrap().recheck_covers = true;
         self.rescan(app);
     }
 
@@ -356,12 +388,14 @@ impl Library {
                         take_phone_dirs(&mut g, dirs);
                     }
                 }
-                let (folders, skipped, previous) = {
-                    let g = lib.0.lock().unwrap();
+                let (folders, skipped, previous, covers_before) = {
+                    let mut g = lib.0.lock().unwrap();
                     let paths = |v: &[String]| v.iter().map(PathBuf::from).collect::<Vec<_>>();
                     let mut skipped = paths(&g.skipped);
                     skipped.extend(system_skips(&g.fixed, &g.folders));
-                    (paths(&g.folders), skipped, g.tracks.clone())
+                    let covers_before =
+                        if std::mem::take(&mut g.recheck_covers) { Arc::default() } else { g.folder_covers.clone() };
+                    (paths(&g.folders), skipped, g.tracks.clone(), covers_before)
                 };
                 #[cfg(target_os = "android")]
                 lib.copy_hidden_sheets(&app, &folders, &skipped);
@@ -390,10 +424,14 @@ impl Library {
                         q.forget(&result.redecoded);
                     }
                 }
+                let albums = group_albums(&result.tracks);
+                let embedded = cached_cover_ids(covers.as_deref());
+                let found_covers = folder_covers(&albums, &result.tracks, &covers_before, &embedded);
                 let again = {
                     let mut g = lib.0.lock().unwrap();
-                    g.albums = Arc::new(group_albums(&result.tracks));
+                    g.albums = Arc::new(albums);
                     g.tracks = Arc::new(result.tracks);
+                    g.folder_covers = Arc::new(found_covers);
                     g.failed = result.failed;
                     g.revision += 1;
                     let again = std::mem::take(&mut g.again);
@@ -612,6 +650,57 @@ fn shrink_cover(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The albums whose embedded cover is in the cache (`covers_dir`), by id.
+fn cached_cover_ids(covers: Option<&Path>) -> std::collections::HashSet<String> {
+    covers
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .map(|it| it.filter_map(|e| e.ok()?.path().file_stem().map(|s| s.to_string_lossy().into_owned())).collect())
+        .unwrap_or_default()
+}
+
+/// The folder an album's track is in, as `folder_covers` keys it.
+fn album_folder(track_path: &str) -> Option<String> {
+    Some(Path::new(track_path).parent()?.to_string_lossy().into_owned())
+}
+
+/// A folder's time in milliseconds, or None when it can't be read now.
+fn folder_time(dir: &Path) -> Option<u64> {
+    let t = std::fs::metadata(dir).ok()?.modified().ok()?;
+    Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
+}
+
+/// Whether each album's folder (its first track's, as the cover the grid shows is looked for
+/// there first) has a cover picture in it. A folder whose time hasn't moved since `before`
+/// keeps what was found then, so a scan looks once at a folder, not twenty times; a picture
+/// added or removed moves the time. A folder that can't be read now (a network drive not
+/// mounted yet) keeps what it had. Albums whose embedded cover is cached (`embedded`, by id)
+/// are shown with it: their folders aren't looked in. On the scan's thread: on a NAS each look
+/// goes over the network.
+fn folder_covers(
+    albums: &[Album],
+    tracks: &[TrackInfo],
+    before: &HashMap<String, FolderCover>,
+    embedded: &std::collections::HashSet<String>,
+) -> HashMap<String, FolderCover> {
+    let mut found = HashMap::new();
+    for a in albums.iter().filter(|a| !embedded.contains(&a.id)) {
+        let Some(path) = a.tracks.first().and_then(|&i| tracks.get(i)).map(|t| t.path.as_str()) else { continue };
+        let Some(dir) = album_folder(path) else { continue };
+        if found.contains_key(&dir) {
+            continue;
+        }
+        let seen = match (folder_time(Path::new(&dir)), before.get(&dir)) {
+            (Some(mtime), Some(&c)) if c.mtime == mtime => Some(c),
+            (Some(mtime), _) => Some(FolderCover { mtime, has: folder_image(Path::new(path)).is_some() }),
+            (None, kept) => kept.copied(),
+        };
+        if let Some(c) = seen {
+            found.insert(dir, c);
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -740,6 +829,74 @@ mod tests {
         assert_eq!(lib.album_id_of("/elsewhere/x.ogg"), None);
     }
 
+    #[test]
+    fn album_folders_are_looked_in_once_and_remembered() {
+        let root = std::env::temp_dir().join(format!("bitspring-folder-covers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (with, without) = (root.join("With"), root.join("Without"));
+        std::fs::create_dir_all(&with).unwrap();
+        std::fs::create_dir_all(&without).unwrap();
+        std::fs::write(with.join("cover.jpg"), b"jpg").unwrap();
+        let track = |dir: &Path, album: &str| TrackInfo {
+            path: dir.join("01.flac").to_string_lossy().into_owned(),
+            title: "01".into(),
+            artist: Some("A".into()),
+            album_artist: None,
+            album: Some(album.into()),
+            genre: None,
+            year: None,
+            track_number: None,
+            disc_number: None,
+            duration: 1.0,
+            sample_rate: 44_100,
+            bits: None,
+            channels: 2,
+            format: "FLAC".into(),
+            lossless: true,
+            has_cover: false,
+            size: 0,
+            mtime: 0,
+            scanner: library::SCANNER,
+        };
+        let gone = root.join("Unplugged");
+        let tracks = vec![track(&with, "With"), track(&without, "Without"), track(&gone, "Unplugged")];
+        let albums = group_albums(&tracks);
+        let key = |d: &Path| d.to_string_lossy().into_owned();
+        let none = std::collections::HashSet::new();
+
+        // First look: the folders as they are; a folder that can't be read is left out.
+        let first = folder_covers(&albums, &tracks, &HashMap::new(), &none);
+        assert!(first[&key(&with)].has);
+        assert!(!first[&key(&without)].has);
+        assert!(!first.contains_key(&key(&gone)));
+
+        // A folder whose time hasn't moved is not looked in again: what was found stays (the
+        // flipped answers here could only come from the record, not the disk). A folder that
+        // can't be read keeps what it had.
+        let mut before = first.clone();
+        before.get_mut(&key(&with)).unwrap().has = false;
+        before.insert(key(&gone), FolderCover { mtime: 1, has: true });
+        let again = folder_covers(&albums, &tracks, &before, &none);
+        assert!(!again[&key(&with)].has);
+        assert!(again[&key(&gone)].has);
+
+        // A folder whose time moved is looked in again.
+        before.get_mut(&key(&with)).unwrap().mtime -= 1;
+        assert!(folder_covers(&albums, &tracks, &before, &none)[&key(&with)].has);
+
+        // An album whose embedded cover is cached is shown with it: its folder isn't looked in.
+        let cached = std::collections::HashSet::from([album_id(&tracks[0])]);
+        assert!(!folder_covers(&albums, &tracks, &HashMap::new(), &cached).contains_key(&key(&with)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An index saved before folder covers were kept still loads (none known until the scan).
+    #[test]
+    fn an_older_index_loads_without_folder_covers() {
+        let saved: Persisted = serde_json::from_str(r#"{"folders":["/m"],"tracks":[]}"#).unwrap();
+        assert!(saved.folder_covers.is_empty());
+    }
+
     /// A real 4000 px cover, when the test machine has the music drive (timing in release builds).
     #[test]
     fn real_cover() {
@@ -851,20 +1008,19 @@ pub fn library_status(lib: State<'_, Library>) -> LibraryStatus {
 
 #[tauri::command(async)]
 pub fn library_albums(app: AppHandle, lib: State<'_, Library>) -> Vec<AlbumDto> {
-    let (albums, tracks) = {
+    let (albums, tracks, folder_covers) = {
         let g = lib.0.lock().unwrap();
-        (g.albums.clone(), g.tracks.clone())
+        (g.albums.clone(), g.tracks.clone(), g.folder_covers.clone())
     };
-    let covers = covers_dir(&app);
-    let cached: std::collections::HashSet<String> = covers
-        .and_then(|d| std::fs::read_dir(d).ok())
-        .map(|it| it.filter_map(|e| e.ok()?.path().file_stem().map(|s| s.to_string_lossy().into_owned())).collect())
-        .unwrap_or_default();
+    let cached = cached_cover_ids(covers_dir(&app).as_deref());
     albums
         .iter()
         .map(|a| AlbumDto {
+            // (Nothing on the disk is looked at here but the cache's own folder: see folder_covers.)
             has_cover: cached.contains(&a.id)
-                || a.tracks.first().is_some_and(|&i| folder_image(Path::new(&tracks[i].path)).is_some()),
+                || a.tracks.first().is_some_and(|&i| {
+                    album_folder(&tracks[i].path).and_then(|d| folder_covers.get(&d)).is_some_and(|c| c.has)
+                }),
             track_count: a.tracks.len(),
             album: a.clone(),
         })
@@ -1014,7 +1170,11 @@ pub fn library_subfolders(lib: State<'_, Library>, path: Option<String>) -> Vec<
 
 #[tauri::command]
 pub fn library_rescan(app: AppHandle, lib: State<'_, Library>) -> LibraryStatus {
-    lib.0.lock().unwrap().recheck = true;
+    {
+        let mut g = lib.0.lock().unwrap();
+        g.recheck = true;
+        g.recheck_covers = true;
+    }
     lib.rescan(app);
     lib.status()
 }

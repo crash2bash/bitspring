@@ -580,6 +580,6 @@ pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeCommand(_env: J
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_local_hifi_MainActivity_nativeStorageGranted(_env: JNIEnv, _class: JClass) {
     if let Some(app) = crate::APP.get() {
-        app.state::<crate::library::Library>().rescan_now(app.clone());
+        app.state::<crate::library::Library>().access_changed(app.clone());
     }
 }
