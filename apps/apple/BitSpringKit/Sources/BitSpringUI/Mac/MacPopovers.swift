@@ -691,9 +691,12 @@ private struct MacOutputVolume: View {
         .task(id: uid) {
             level = nil
             while !Task.isCancelled {
-                // (Not right after the slider moved: the read could lag behind it.)
-                if Date.now.timeIntervalSince(lastInput) > 1.5 {
-                    level = await model.store.outputVolume(uid).map { Double($0.level) }
+                // (Not right after the slider moved, nor when it moved during the read: the read
+                // could lag behind it.)
+                let asked = lastInput
+                if Date.now.timeIntervalSince(asked) > 1.5 {
+                    let read = await model.store.outputVolume(uid).map { Double($0.level) }
+                    if !Task.isCancelled, lastInput == asked { level = read }
                 }
                 if network { break }
                 try? await Task.sleep(for: .seconds(1))

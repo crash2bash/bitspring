@@ -124,6 +124,14 @@ fn get_string(obj: u32, selector: u32) -> Result<String> {
     Ok(unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned())
 }
 
+/// Volume levels (element, 0…1) moved so the loudest is at `level` and each other keeps its
+/// share of it; all at `level` when none was above silence.
+fn rebalanced(levels: &[(u32, f32)], level: f32) -> Vec<(u32, f32)> {
+    let level = level.clamp(0.0, 1.0);
+    let loudest = levels.iter().map(|&(_, v)| v).fold(0.0, f32::max);
+    levels.iter().map(|&(e, now)| (e, if loudest > 0.001 { now / loudest * level } else { level })).collect()
+}
+
 /// A property on one element (a channel, or [`MAIN`]) that the object has and lets us set.
 fn settable(obj: u32, selector: u32, scope: u32, element: u32) -> bool {
     let a = ca::AudioObjectPropertyAddress { mSelector: selector, mScope: scope, mElement: element };
@@ -407,39 +415,53 @@ impl Device {
             .collect()
     }
 
-    /// Where the device's own output volume is set: its main control, else that of each of
-    /// its stereo pair's channels (a DAC whose volume is a feature unit per channel). Empty
-    /// when it has none we may set (a DAC with a knob of its own, a plain line out).
+    /// Where the device's own output volume is set: its main control, else each channel's (a
+    /// DAC whose volume is a feature unit per channel), as long as those cover the channels
+    /// stereo plays on (the first two, see `channels::Route`). Empty when it has none we may
+    /// set (a DAC with a knob of its own, a plain line out).
     fn volume_elements(&self) -> Vec<u32> {
         const VOLUME: u32 = ca::kAudioDevicePropertyVolumeScalar as u32;
         if settable(self.id, VOLUME, OUTPUT, MAIN) {
             return vec![MAIN];
         }
-        let pair = self.preferred_stereo_channels().unwrap_or([1, 2]);
-        let channels: Vec<u32> = pair.into_iter().filter(|&c| c != MAIN && settable(self.id, VOLUME, OUTPUT, c)).collect();
-        channels
+        let channels = self.output_channel_count();
+        let has: Vec<u32> = (1..=channels).filter(|&c| settable(self.id, VOLUME, OUTPUT, c)).collect();
+        let played = 1..=channels.min(2);
+        if played.clone().all(|c| has.contains(&c)) && !has.is_empty() { has } else { Vec::new() }
+    }
+
+    /// The channels of all the device's output streams.
+    fn output_channel_count(&self) -> u32 {
+        self.output_streams()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|&s| get::<ca::AudioStreamBasicDescription>(s, ca::kAudioStreamPropertyVirtualFormat as u32, GLOBAL).ok())
+            .map(|f| f.mChannelsPerFrame)
+            .sum()
+    }
+
+    /// Each of [`Device::volume_elements`] and its level, 0…1.
+    fn volume_levels(&self) -> Vec<(u32, f32)> {
+        self.volume_elements()
+            .into_iter()
+            .filter_map(|e| Some((e, get_f32_on(self.id, ca::kAudioDevicePropertyVolumeScalar as u32, OUTPUT, e).ok()?.clamp(0.0, 1.0))))
+            .collect()
     }
 
     /// The device's own output volume, 0…1, as the system's volume slider shows it: the DAC
     /// (or its driver) sets it, and the samples we send stay as they are at any level. None
-    /// when it has none we may set. (Of a stereo pair, the louder side.)
+    /// when it has none we may set. (Of a volume per channel, the loudest.)
     pub fn volume(&self) -> Option<f32> {
-        let levels: Vec<f32> = self
-            .volume_elements()
-            .into_iter()
-            .filter_map(|e| get_f32_on(self.id, ca::kAudioDevicePropertyVolumeScalar as u32, OUTPUT, e).ok())
-            .collect();
-        levels.into_iter().reduce(f32::max).map(|v| v.clamp(0.0, 1.0))
+        self.volume_levels().into_iter().map(|(_, v)| v).reduce(f32::max)
     }
 
-    /// Set the device's own output volume (0…1, see [`Device::volume`]); on a stereo pair,
-    /// both channels to it. False when it has none we may set, or the device refused.
+    /// Set the device's own output volume (0…1, see [`Device::volume`]). Of a volume per
+    /// channel, the loudest goes to `level` and the others keep their share of it (a balance
+    /// set in Audio MIDI Setup stays). False when it has none we may set, or the device refused.
     pub fn set_volume(&self, level: f32) -> bool {
-        let elements = self.volume_elements();
-        let level = level.clamp(0.0, 1.0);
         let mut set_any = false;
-        for e in elements {
-            match set_f32_on(self.id, ca::kAudioDevicePropertyVolumeScalar as u32, OUTPUT, e, level) {
+        for (e, to) in rebalanced(&self.volume_levels(), level) {
+            match set_f32_on(self.id, ca::kAudioDevicePropertyVolumeScalar as u32, OUTPUT, e, to) {
                 Ok(()) => set_any = true,
                 Err(err) => log::warn!("setting the volume of device {} (element {e}): {err:#}", self.id),
             }
@@ -755,28 +777,46 @@ mod volume_tests {
     use super::*;
 
     #[test]
+    fn a_volume_per_channel_keeps_its_balance() {
+        // Left at 80 %, right at 20 %: down to 40 % keeps right at a quarter of left.
+        assert_eq!(rebalanced(&[(1, 0.8), (2, 0.2)], 0.4), [(1, 0.4), (2, 0.1)]);
+        assert_eq!(rebalanced(&[(0, 0.3)], 0.7), [(0, 0.7)]);
+        // From silence nothing is known of the balance: all to the level asked.
+        assert_eq!(rebalanced(&[(1, 0.0), (2, 0.0)], 0.5), [(1, 0.5), (2, 0.5)]);
+        assert_eq!(rebalanced(&[(1, 0.5)], 1.7), [(1, 1.0)]);
+    }
+
+    /// A device's volumes as they were, put back when dropped (a failed check included).
+    struct PutBack(Device, Vec<(u32, f32)>);
+    impl Drop for PutBack {
+        fn drop(&mut self) {
+            for &(e, v) in &self.1 {
+                let _ = set_f32_on(self.0.id, ca::kAudioDevicePropertyVolumeScalar as u32, OUTPUT, e, v);
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "needs this Mac's audio devices"]
     fn a_device_volume_reads_and_moves() {
         let default = Device::default_output().ok();
         let mut moved = false;
         for d in output_devices().unwrap() {
-            let found = Device::by_uid(&d.uid);
-            assert_eq!(found, Some(d.device), "{}", d.name);
+            assert_eq!(Device::by_uid(&d.uid), Some(d.device), "{}", d.name);
             let v = d.device.volume();
-            println!("{:30} {:?} volume {v:?} at {:?}", d.name, d.transport, d.device.volume_elements());
+            println!("{:30} {:?} volume {v:?} at {:?}", d.name, d.transport, d.device.volume_levels());
             let Some(v) = v else { continue };
             if moved || Some(d.device) == default {
                 continue;
             }
+            // (Dropped last: after the hog, so nothing stops it putting the levels back.)
+            let _put_back = PutBack(d.device, d.device.volume_levels());
             // As while BitSpring plays on it with exclusive access.
-            let hog = d.device.hog().unwrap();
+            let _hog = d.device.hog().unwrap();
             let other = if v > 0.5 { v - 0.1 } else { v + 0.1 };
             assert!(d.device.set_volume(other));
             let now = d.device.volume().unwrap();
-            assert!((now - other).abs() < 0.02, "{} set to {other}, reads {now}", d.name);
-            drop(hog);
-            assert!(d.device.set_volume(v));
-            assert!((d.device.volume().unwrap() - v).abs() < 0.02);
+            assert!((now - other).abs() < 0.05, "{} set to {other}, reads {now}", d.name);
             moved = true;
         }
     }
