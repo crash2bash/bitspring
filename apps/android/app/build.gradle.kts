@@ -27,8 +27,7 @@ val appVersion: String = versionProperties.getProperty("version")?.trim().let { 
     version
 }
 val appVersionCode: Int = appVersion.split(".").map { it.takeWhile(Char::isDigit).toInt() }.let { (major, minor, patch) -> major * 1_000_000 + minor * 1_000 + patch }
-// The file spells the code out too, for F-Droid's update checker, which reads a version code
-// from a file at each new tag and cannot compute one. It must say what the rule above says.
+// The file spells the code out too. It must say what the rule above says.
 versionProperties.getProperty("versionCode")?.trim().let { written ->
     require(written == appVersionCode.toString()) {
         "${versionFile.path}: version=$appVersion needs versionCode=$appVersionCode, found ${written ?: "none"}"
