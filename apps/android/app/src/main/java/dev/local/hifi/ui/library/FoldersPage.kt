@@ -145,7 +145,7 @@ fun FoldersPage(nav: LibraryNav, library: LibraryState, player: PlayerState, pic
         if (node != null && term.isEmpty()) {
             item(key = "actions", contentType = "actions") {
                 Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 2.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PillButton(s.t("lib.playAll"), primary = true) { player.playPaths(node.inOrder(nav, tag).map { it.path }, 0, PlayedFrom(PlayedFrom.Kind.Folder, node.path)) }
+                    PillButton(s.t("lib.playAll"), primary = true) { player.playPaths(node.inOrder(nav, tag).map { it.path }, 0, PlayedFrom(PlayedFrom.Kind.Folder, node.path), playOn = true) }
                     PillButton(s.t("common.shuffle"), primary = false) { player.playShuffled(node.inOrder(nav, s.locale.tag).map { it.path }, PlayedFrom(PlayedFrom.Kind.Folder, node.path)) }
                     Text(
                         s.list(s.tn("lib.nTracks", node.trackCount), s.longDuration(node.duration)),
@@ -191,7 +191,8 @@ fun FoldersPage(nav: LibraryNav, library: LibraryState, player: PlayerState, pic
                 player.marks,
                 picker,
                 nav.swipes,
-                onPlay = { player.playPaths(tracks.map { it.path }, i, (node ?: tree.folderOf(tr.path))?.let { PlayedFrom(PlayedFrom.Kind.Folder, it.path) }) },
+                // (A search's finds are no folder's files in order: they stop at their end.)
+                onPlay = { player.playPaths(tracks.map { it.path }, i, (node ?: tree.folderOf(tr.path))?.let { PlayedFrom(PlayedFrom.Kind.Folder, it.path) }, playOn = term.isEmpty()) },
                 // Found by a search: the folder it is in, under the title.
                 sub = if (term.isNotEmpty()) tree.folderOf(tr.path)?.name else null,
                 cover = true,
@@ -334,7 +335,7 @@ private fun FolderActions(f: FolderNode, nav: LibraryNav, library: LibraryState,
             Text(s.list(folderFacts(s, f), s.longDuration(f.duration)), style = Type.small, color = c.mist, modifier = Modifier.padding(top = 2.dp))
         }
     }
-    ActionRow(R.drawable.ic_play_arrow_fill, s.t("common.play")) { player.playPaths(paths(), 0, PlayedFrom(PlayedFrom.Kind.Folder, f.path)); close() }
+    ActionRow(R.drawable.ic_play_arrow_fill, s.t("common.play")) { player.playPaths(paths(), 0, PlayedFrom(PlayedFrom.Kind.Folder, f.path), playOn = true); close() }
     ActionRow(R.drawable.ic_shuffle, s.t("common.shuffle")) { player.playShuffled(paths(), PlayedFrom(PlayedFrom.Kind.Folder, f.path)); close() }
     ActionRow(R.drawable.ic_queue_music, s.t("lib.enqueue")) { player.enqueue(paths()); close() }
     ActionRow(R.drawable.ic_swipe_playlist, s.t("pl.add")) {

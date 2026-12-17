@@ -891,6 +891,8 @@
   "settings.crossfadeSecs": "{n} mp",
   "settings.volumeSkip": "Számváltás a hangerőgombokkal",
   "settings.volumeSkipHelp": "Kikapcsolt képernyőnél, zenelejátszás közben tartsa lenyomva a hangerő fel gombot a következő számhoz, a hangerő le gombot az előzőhöz. Rövid megnyomásra a hangerő a megszokott módon változik.",
+  "settings.folderPlayOn": "Mappák folyamatos lejátszása",
+  "settings.folderPlayOnHelp": "Ha a Mappákból indított zene eléri az utolsó számot, a következő mappa folytatja, és nem áll le. Ismétlésnél és keverésnél nem.",
   "lamp.crossfade": "Áttűnés",
   "verdict.crossfade": "Áttűnés szól: az előző szám vége keveredik ennek az elejével.",
   "verdict.crossfadeAfter": "Utána a DAC ismét pontosan a fájlban tárolt mintákat kapja.",

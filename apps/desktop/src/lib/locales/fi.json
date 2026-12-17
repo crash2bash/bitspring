@@ -891,6 +891,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Vaihda kappaletta äänenvoimakkuusnäppäimillä",
   "settings.volumeSkipHelp": "Kun näyttö on pois päältä ja musiikki soi, pidä äänenvoimakkuuden lisäysnäppäintä painettuna siirtyäksesi seuraavaan kappaleeseen ja vähennysnäppäintä palataksesi edelliseen. Lyhyt painallus muuttaa äänenvoimakkuutta tavalliseen tapaan.",
+  "settings.folderPlayOn": "Soita kansiot peräkkäin",
+  "settings.folderPlayOnHelp": "Kun Kansioista aloitettu musiikki saavuttaa viimeisen kappaleen, seuraava kansio jatkaa pysähtymisen sijaan. Ei toistossa eikä satunnaistoistossa.",
   "lamp.crossfade": "Häivytys",
   "verdict.crossfade": "Ristihäivytys käynnissä: edellisen kappaleen loppu sekoittuu tämän alkuun.",
   "verdict.crossfadeAfter": "Sen jälkeen DAC saa taas täsmälleen tiedoston näytteet.",

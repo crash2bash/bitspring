@@ -110,6 +110,22 @@ class LibraryState(val api: PlayerApi, private val scope: CoroutineScope, privat
         }
     }
 
+    /**
+     * The library looked at once, if it has not been since the start: out of sight nothing is
+     * fetched ([turn]), and something then needs its tracks (folders played through, the queue
+     * going on from a widget or the notification with no screen up). A failure leaves the
+     * library as it was.
+     */
+    suspend fun loadedOnce() {
+        if (revision >= 0) return
+        try {
+            refresh()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
     private suspend fun refresh() {
         val s = api.libraryStatus()
         status = s

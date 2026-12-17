@@ -119,6 +119,30 @@ class PlayerState(
     var playedFrom: PlayedFrom?
         get() = PlayedFrom.decode(settings.string("playedFrom", ""))
         private set(v) = settings.putString("playedFrom", v?.encode() ?: "")
+
+    /** Folders played through: a queue started in the Folders section goes on with the next folder (see [playsOn]). */
+    var folderPlayOn by mutableStateOf(settings.bool("folderPlayOn", true))
+        private set
+
+    /** The last track a folder put at the end of the queue, kept across starts: while the queue
+     *  still ends with it, the next folder follows it (null: the queue came from elsewhere). */
+    private var playOnTail by mutableStateOf(settings.string("folderPlayOnTail", "").ifEmpty { null })
+
+    private fun markPlayOnTail(path: String?) {
+        playOnTail = path
+        settings.putString("folderPlayOnTail", path ?: "")
+    }
+
+    /**
+     * The next folder after the track at the queue's end, as the library's Folders section
+     * orders it (set by the library: the tree and its order are there). Null: nothing follows.
+     */
+    var folderAfter: (suspend (last: String) -> PlayOnNext?)? = null
+
+    fun switchFolderPlayOn(on: Boolean) {
+        folderPlayOn = on
+        settings.putBool("folderPlayOn", on)
+    }
     var repeat by mutableStateOf(settings.choice("repeat", REPEATS, "off"))
         private set
 
@@ -327,6 +351,7 @@ class PlayerState(
 
     /** The track the queue starts on, from wherever the app got it (the stand-in's demo). */
     fun adoptQueue(paths: List<String>, at: Int) {
+        markPlayOnTail(null)
         setQueue(QueueState().replace(paths).copy(index = at))
     }
 
@@ -384,6 +409,7 @@ class PlayerState(
         queueMirror.trySend(Unit)
         modesMirror.trySend(Unit)
         scope.launch { comeBack() }
+        playOnWatch()
         scope.launch {
             api.events.collect { e ->
                 when (e.name) {
@@ -696,15 +722,44 @@ class PlayerState(
     }
 
     /**
+     * The queue goes on into the next folder as its last track starts (or is waited at), while
+     * [playsOn] says so: added then, the engine has it to open ahead, with no gap. One folder at
+     * a time, and only if the queue is still as it was when the next one was looked for.
+     */
+    private fun playOnWatch() {
+        scope.launch {
+            snapshotFlow {
+                // (Not while a track starts: a queue just replaced still has the old one's index
+                // until the new one plays, and that may point at the new queue's last entry.)
+                val settled = !loading && (waiting != null || now?.path == q.paths.getOrNull(q.index))
+                val ask = playsOn(folderPlayOn, q.index, q.paths, playOnTail, repeat, shuffle) && settled && !testing && !status.finished
+                if (ask) q else null
+            }.collectLatest { asked ->
+                val last = asked?.paths?.lastOrNull() ?: return@collectLatest
+                val next = runCatching { folderAfter?.invoke(last) }.getOrNull() ?: return@collectLatest
+                if (q != asked || playOnTail != last) return@collectLatest
+                setQueue(q.append(next.paths))
+                markPlayOnTail(next.paths.last())
+                // (Its tracks' covers lead into the Folders section; the earlier folders' to their albums,
+                // as anything else in the queue does.)
+                playedFrom = PlayedFrom(PlayedFrom.Kind.Folder, next.folder)
+                Log.i(TAG, "folders played through: ${next.paths.size} tracks of the next folder added")
+            }
+        }
+    }
+
+    /**
      * Replace the queue with [paths] and play from [start] (library "Play"). With shuffle on, the
      * rest follows in a random order. [from]: where in the library it was started (null: elsewhere).
      */
-    fun playPaths(paths: List<String>, start: Int, from: PlayedFrom? = null) {
+    fun playPaths(paths: List<String>, start: Int, from: PlayedFrom? = null, playOn: Boolean = false) {
         playedFrom = from
-        scope.launch { playPathsNow(paths, start) }
+        scope.launch { playPathsNow(paths, start, playOn) }
     }
 
-    private suspend fun playPathsNow(paths: List<String>, start: Int) {
+    private suspend fun playPathsNow(paths: List<String>, start: Int, playOn: Boolean = false) {
+        // (A folder's tracks in the order shown go on into the next folder; anything else stops at its end.)
+        markPlayOnTail(if (playOn) paths.lastOrNull() else null)
         var from = start
         setQueue(q.replace(paths))
         if (shuffle) {
@@ -718,6 +773,7 @@ class PlayerState(
     fun playShuffled(paths: List<String>, from: PlayedFrom? = null) {
         if (paths.isEmpty()) return
         playedFrom = from
+        markPlayOnTail(null)
         scope.launch {
             setShuffleFlag(true)
             setQueue(q.replace(paths).copy(index = -1).let { it.reorder(shuffledOrder(it.paths.size, -1)) })
@@ -733,6 +789,8 @@ class PlayerState(
     }
 
     private suspend fun enqueueNow(paths: List<String>) {
+        // (Added to by hand, the queue is the listener's: it stops at its end.)
+        if (paths.isNotEmpty()) markPlayOnTail(null)
         val first = q.paths.size
         setQueue(q.append(paths))
         // (Waiting to resume, a track is there, paused: what is added waits behind it.)
@@ -759,6 +817,7 @@ class PlayerState(
     /** The listener empties the queue: the place kept goes with it (that is what he means). */
     fun clearQueue() {
         waiting = null
+        markPlayOnTail(null)
         quietly { api.stop() }
         setQueue(q.replace(emptyList()).copy(index = -1))
         showNow(null)

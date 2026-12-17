@@ -891,6 +891,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Skift numre med lydstyrkeknapperne",
   "settings.volumeSkipHelp": "Med slukket skærm, mens der spilles musik: hold lydstyrke op inde for næste nummer og lydstyrke ned for det forrige. Et kort tryk ændrer lydstyrken som normalt.",
+  "settings.folderPlayOn": "Afspil mapper i ét stræk",
+  "settings.folderPlayOnHelp": "Når musik startet fra Mapper når det sidste nummer, følger den næste mappe i stedet for at stoppe. Ikke ved gentagelse eller bland.",
   "lamp.crossfade": "Overgang",
   "verdict.crossfade": "En overgang spiller: slutningen af det forrige nummer mixes ind i starten af dette.",
   "verdict.crossfadeAfter": "Bagefter får DAC’en igen præcis de samples, der står i filen.",

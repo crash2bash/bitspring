@@ -891,6 +891,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Nummers wisselen met volumeknoppen",
   "settings.volumeSkipHelp": "Met het scherm uit en muziek aan: houd volume omhoog ingedrukt voor het volgende nummer, volume omlaag voor het vorige. Kort drukken verandert het volume zoals gewoonlijk.",
+  "settings.folderPlayOn": "Mappen doorlopend afspelen",
+  "settings.folderPlayOnHelp": "Als muziek die in Mappen is gestart de laatste track bereikt, volgt de volgende map in plaats van te stoppen. Niet bij herhalen of shuffle.",
   "lamp.crossfade": "Overvloeien",
   "verdict.crossfade": "Er wordt overgevloeid: het einde van het vorige nummer wordt gemengd met het begin van dit nummer.",
   "verdict.crossfadeAfter": "Daarna krijgt de DAC weer precies de samples uit het bestand.",
