@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +80,7 @@ fun QueueScreen(player: PlayerState, picker: PlaylistPickerState, modifier: Modi
         EmptyTab(Tab.Queue, s.t("tab.queue"), R.drawable.ic_queue_music, listOf(s.t("queue.emptyAndroid")), modifier)
         return
     }
+    val keys = remember(player.queue) { queueKeys(player.queue) }
     LazyColumn(modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
         item(key = "head") {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -102,8 +104,9 @@ fun QueueScreen(player: PlayerState, picker: PlaylistPickerState, modifier: Modi
                 )
             }
         }
-        // (By position: the same file may be in the queue twice.)
-        itemsIndexed(player.queue) { i, path ->
+        // (Keyed by file and which time it is in the queue: the same file may be in it twice, and
+        // a row keeps its key as rows before it go.)
+        itemsIndexed(player.queue, key = { i, _ -> keys[i] }, contentType = { _, _ -> "entry" }) { i, path ->
             val current = i == player.index
             val name = player.labels.labelOf(path)
             Row(
@@ -135,5 +138,16 @@ fun QueueScreen(player: PlayerState, picker: PlaylistPickerState, modifier: Modi
                 }
             }
         }
+    }
+}
+
+/** A key for each queue entry: its file, and for the second time the file is in the queue on, which
+ *  time it is ("path", "path\u00002", …). Unique; a removed entry moves no other file's key, and
+ *  only the later times of its own file. */
+internal fun queueKeys(queue: List<String>): List<String> {
+    val seen = HashMap<String, Int>(queue.size * 2)
+    return queue.map { path ->
+        val n = seen.merge(path, 1, Int::plus)!!
+        if (n == 1) path else "$path\u0000$n"
     }
 }
