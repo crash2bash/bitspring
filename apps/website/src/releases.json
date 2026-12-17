@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.30.2",
+    "tag": "mac-v0.30.2",
+    "name": "BitSpring 0.30.2 for Mac",
+    "date": "2026-12-17T07:41:48Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/mac-v0.30.2",
+    "notes": "- Fixed: with a library on a network drive (a NAS over SMB), the albums could take up to a minute to appear after the app started. They now show at once, while the library is checked for changes in the background.\n- **CUE sheets on network shares**: an album ripped to one image with a CUE sheet on an SMB share now shows as its separate tracks, with their titles, artists and lengths, instead of one long track.\n- **Album covers in Now Playing**: a track without art of its own now shows its album's cover in Control Center's Now Playing, as it does in the app.",
+    "platforms": [
+      "macOS"
+    ]
+  },
+  {
     "version": "0.30.5",
     "tag": "android-v0.30.5",
     "name": "BitSpring 0.30.5 for Android",
