@@ -159,7 +159,7 @@ private fun CountButton(nav: LibraryNav, library: LibraryState) {
     val scanning = status.scanning?.takeIf { it.size == 2 }
     val text = when {
         // (Total 0: the files are still being looked for, and done is how many were found.)
-        scanning != null && scanning[1] == 0 -> s.t("lib.looking", "tracks" to s.tn("lib.nTracks", scanning[0]))
+        scanning != null && scanning[1] == 0 -> s.tn("lib.looking", scanning[0])
         scanning != null -> s.t("lib.scanning", "done" to s.num(scanning[0]), "total" to s.num(scanning[1]))
         nav.view == LibView.Tracks -> s.tn("lib.nTracks", nav.tracksShown.size)
         // The folders of the level shown; in a folder of files only, its tracks.

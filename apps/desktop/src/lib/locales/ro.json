@@ -366,7 +366,7 @@
   "lib.inFolders": { "one": "în {n} dosar", "few": "în {n} dosare", "other": "în {n} de dosare" },
   "lib.foldersTip": "{tracks} {folders}. Fă clic pentru a schimba dosarele.",
   "lib.scanning": "Se scanează {done} din {total}",
-  "lib.looking": "Se caută muzică: {tracks}",
+  "lib.looking": { "one": "{n} fișier găsit", "few": "{n} fișiere găsite", "other": "{n} de fișiere găsite" },
   "lib.foldersDialog": "Dosarele bibliotecii",
   "lib.androidTitle": "Muzică pe telefon",
   "lib.iosTitle": "Muzică pe iPhone",

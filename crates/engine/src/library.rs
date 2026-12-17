@@ -390,12 +390,26 @@ fn find_files_counting(
     }
 
     /// The folders waiting to be listed, and how many are being listed now (more may come
-    /// from those: the walk is over when none wait and none are being listed).
+    /// from those: the walk is over when none wait and none are being listed). A folder is
+    /// listed once, though a library folder inside another is reached twice.
     struct Walk {
         waiting: Vec<PathBuf>,
         listing: usize,
+        seen: std::collections::HashSet<PathBuf>,
     }
-    let walk = Mutex::new(Walk { waiting: folders.iter().rev().cloned().collect(), listing: 0 });
+    /// A folder being listed: done with, even by a panic, it lets the others see whether the
+    /// walk is over (else they would wait for it for ever).
+    struct Listing<'a>(&'a Mutex<Walk>, &'a std::sync::Condvar, Vec<PathBuf>);
+    impl Drop for Listing<'_> {
+        fn drop(&mut self) {
+            let mut w = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let more = std::mem::take(&mut self.2);
+            w.waiting.extend(more.into_iter().rev());
+            w.listing -= 1;
+            self.1.notify_all();
+        }
+    }
+    let walk = Mutex::new(Walk { waiting: folders.iter().rev().cloned().collect(), listing: 0, seen: Default::default() });
     let turn = std::sync::Condvar::new();
     let found = Mutex::new((Vec::new(), Vec::new(), 0usize));
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(4, 8);
@@ -403,23 +417,28 @@ fn find_files_counting(
         for _ in 0..workers {
             s.spawn(|| loop {
                 let dir = {
-                    let mut w = walk.lock().unwrap();
+                    let mut w = walk.lock().unwrap_or_else(|e| e.into_inner());
                     loop {
                         if let Some(d) = w.waiting.pop() {
+                            if !w.seen.insert(d.clone()) {
+                                continue;
+                            }
                             w.listing += 1;
                             break Some(d);
                         }
                         if w.listing == 0 {
                             break None;
                         }
-                        w = turn.wait(w).unwrap();
+                        w = turn.wait(w).unwrap_or_else(|e| e.into_inner());
                     }
                 };
                 let Some(dir) = dir else {
                     turn.notify_all();
                     break;
                 };
+                let mut listing = Listing(&walk, &turn, Vec::new());
                 let (subdirs, audio, sheets) = list(&dir, skip);
+                listing.2 = subdirs;
                 if !audio.is_empty() || !sheets.is_empty() {
                     let mut f = found.lock().unwrap();
                     f.2 += audio.len();
@@ -427,10 +446,6 @@ fn find_files_counting(
                     f.1.extend(sheets);
                     on_found(f.2);
                 }
-                let mut w = walk.lock().unwrap();
-                w.waiting.extend(subdirs.into_iter().rev());
-                w.listing -= 1;
-                turn.notify_all();
             });
         }
     });
@@ -978,6 +993,16 @@ mod tests {
         let read = &seen[walk.len()..];
         assert_eq!(read.len(), 5, "{seen:?}");
         assert!(read.iter().all(|p| p.1 == 5), "{seen:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_library_folder_inside_another_is_counted_once() {
+        let dir = tree("walk-nested", &["a.wav", "In/b.wav", "In/c.wav"]);
+        let last = Mutex::new(0);
+        let (audio, _) = find_files_counting(&[dir.clone(), dir.join("In"), dir.clone()], &[], |n| *last.lock().unwrap() = n);
+        assert_eq!(audio.len(), 3);
+        assert_eq!(*last.lock().unwrap(), 3);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

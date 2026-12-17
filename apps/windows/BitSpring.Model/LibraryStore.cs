@@ -192,8 +192,8 @@ public sealed partial class LibraryStore : ObservableObject
     [ObservableProperty]
     public partial string FoldersText { get; private set; } = "";
 
-    /// <summary>"Scanning 1,410 of 2,190" while a scan runs ("Looking for music: 1,200 tracks" while it
-    /// still finds the files), else null.</summary>
+    /// <summary>"Scanning 1,410 of 2,190" while a scan runs ("1,200 files found" while it still
+    /// finds the files), else null.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CountLine), nameof(Scanning))]
     public partial string? ScanText { get; private set; }
@@ -599,7 +599,7 @@ public sealed partial class LibraryStore : ObservableObject
             // (Total 0: the files are still being looked for, and done is how many were found.)
             ScanText = total > 0
                 ? s.T("lib.scanning", ("done", s.Num(done)), ("total", s.Num(total)))
-                : s.T("lib.looking", ("tracks", s.Tn("lib.nTracks", done)));
+                : s.Tn("lib.looking", done);
             ScanFraction = total > 0 ? Math.Clamp((double)done / total, 0, 1) : 0;
         }
         else

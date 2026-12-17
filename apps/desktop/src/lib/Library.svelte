@@ -749,11 +749,11 @@
   );
 
   /** A scan's progress: "Scanning 12 of 340", or while the files are still being looked for
-   *  (total 0), how many tracks have been found so far. */
+   *  (total 0), how many have been found so far: "1,200 files found". */
   function scanText([done, total]: [number, number]): string {
     return total > 0
       ? t("lib.scanning", { done: num(done), total: num(total) })
-      : t("lib.looking", { tracks: tn("lib.nTracks", done) });
+      : tn("lib.looking", done);
   }
 </script>
 

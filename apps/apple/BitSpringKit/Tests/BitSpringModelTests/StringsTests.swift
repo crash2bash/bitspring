@@ -52,7 +52,7 @@ let nativeKeys = """
 
     @Test func aScanSaysWhatItFoundBeforeHowFarItIs() {
         // While the files are still being looked for (total 0): how many were found, no bar.
-        #expect(english.scanText(done: 1200, total: 0) == "Looking for music: 1,200 tracks")
+        #expect(english.scanText(done: 1200, total: 0) == "1,200 files found")
         #expect(LibraryStatus.scanFraction(done: 1200, total: 0) == nil)
         #expect(english.scanText(done: 12, total: 340) == "Scanning 12 of 340")
         #expect(LibraryStatus.scanFraction(done: 85, total: 340) == 0.25)

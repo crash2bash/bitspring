@@ -366,7 +366,7 @@
   "lib.inFolders": { "one": "σε {n} φάκελο", "other": "σε {n} φακέλους" },
   "lib.foldersTip": "{tracks} {folders}. Κάντε κλικ για να αλλάξετε τους φακέλους.",
   "lib.scanning": "Σάρωση {done} από {total}",
-  "lib.looking": "Αναζήτηση μουσικής: {tracks}",
+  "lib.looking": { "one": "Βρέθηκε {n} αρχείο", "other": "Βρέθηκαν {n} αρχεία" },
   "lib.foldersDialog": "Φάκελοι βιβλιοθήκης",
   "lib.androidTitle": "Μουσική στο τηλέφωνο",
   "lib.iosTitle": "Μουσική στο iPhone",

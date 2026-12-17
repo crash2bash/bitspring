@@ -366,7 +366,7 @@
   "lib.inFolders": { "one": "in {n} folder", "other": "in {n} folders" },
   "lib.foldersTip": "{tracks} {folders}. Click to change folders.",
   "lib.scanning": "Scanning {done} of {total}",
-  "lib.looking": "Looking for music: {tracks}",
+  "lib.looking": { "one": "{n} file found", "other": "{n} files found" },
   "lib.foldersDialog": "Library folders",
   "lib.androidTitle": "Music on the phone",
   "lib.iosTitle": "Music on iPhone",
