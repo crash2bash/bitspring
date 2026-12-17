@@ -160,7 +160,8 @@ async function send(cmd) {
     setTimeout(poll, 250);
   } catch (e) { showBanner(t("remote.offline")); }
 }
-const coverUrl = (albumId) => `/cover/${encodeURIComponent(albumId)}?t=${encodeURIComponent(token)}`;
+// (the grid's copy: a phone needs no more, and the cover whole is read from the album's file)
+const coverUrl = (albumId) => `/cover/${encodeURIComponent(albumId)}/small?t=${encodeURIComponent(token)}`;
 
 // ---- small helpers -----------------------------------------------------------------------------
 function el(tag, attrs = {}, ...kids) {

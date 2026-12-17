@@ -581,10 +581,10 @@ impl Library {
         };
         let embedded = || -> Option<PathBuf> {
             if small {
-                // (An older version's grid copy of the cover it kept whole, until
-                // `shrink_whole_covers` has made it the cached one.)
-                let older = || Some(dir.as_deref()?.join("small").join(format!("{id}.jpg"))).filter(|p| p.is_file());
-                let cached = cached.clone().map(|c| older().unwrap_or(c));
+                // An older version kept the cover whole: until `shrink_whole_covers` has made
+                // it the grid's copy, the grid gets a copy as it did then.
+                let whole_kept = dir.as_deref().is_some_and(|d| !d.join(SHRUNK_MARKER).exists());
+                let cached = cached.clone().map(|c| if whole_kept { small_cover(app, id, &c).unwrap_or(c) } else { c });
                 // Gone from the cache (the system's "Clear cache"): taken from the track again.
                 cached.or_else(|| {
                     let (mime, bytes) = library::read_cover(cover_source(art.as_deref()?))?;
@@ -676,9 +676,24 @@ fn cached_cover(dir: &Path, id: &str) -> Option<PathBuf> {
 /// covers whole weigh gigabytes (one album's can be 5 MB and more); `whole_cover` reads it from
 /// the track when it is shown.
 fn keep_cover(dir: &Path, id: &str, mime: &str, bytes: &[u8]) -> Option<PathBuf> {
-    if let Some(kept) = cached_cover(dir, id) {
-        return Some(kept);
+    // One album's copy made once: a scan's threads often read its tracks at the same time.
+    static MAKING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static MADE: std::sync::Condvar = std::sync::Condvar::new();
+    struct Making<'a>(&'a str);
+    impl Drop for Making<'_> {
+        fn drop(&mut self) {
+            MAKING.lock().unwrap_or_else(|e| e.into_inner()).retain(|m| m != self.0);
+            MADE.notify_all();
+        }
     }
+    let _making = {
+        let mut making = MADE.wait_while(MAKING.lock().unwrap_or_else(|e| e.into_inner()), |m| m.iter().any(|m| m == id)).unwrap_or_else(|e| e.into_inner());
+        if let Some(kept) = cached_cover(dir, id) {
+            return Some(kept);
+        }
+        making.push(id.to_owned());
+        Making(id)
+    };
     let (bytes, ext) = match shrink_cover(bytes) {
         Some(small) => (small, "jpg"),
         None => (bytes.to_vec(), if mime.contains("png") { "png" } else { "jpg" }),
@@ -741,11 +756,14 @@ fn keep_newest(dir: &Path, n: usize) {
     }
 }
 
+/// In the covers' cache: `shrink_whole_covers` has been through it.
+const SHRUNK_MARKER: &str = "grid-copies-only";
+
 /// Once: the embedded covers an older version kept whole in the cache `dir` become grid copies
 /// (the copy already made for the grid, else one made now). After a scan, in the background.
 /// A marker in `dir` says it is done: a cache cleared has nothing to do.
 fn shrink_whole_covers(dir: &Path) {
-    let done = dir.join("grid-copies-only");
+    let done = dir.join(SHRUNK_MARKER);
     if done.exists() {
         return;
     }
@@ -760,7 +778,10 @@ fn shrink_whole_covers(dir: &Path) {
         }
         let out = dir.join(format!("{id}.jpg"));
         let copy = small.join(format!("{id}.jpg"));
-        let shrunk = if copy.is_file() {
+        let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        // (made from this cover: a copy older than it was made from a folder's picture before)
+        let fresh = matches!((modified(&copy), modified(&path)), (Some(made), Some(changed)) if made >= changed);
+        let shrunk = if fresh {
             std::fs::rename(&copy, &out).is_ok()
         } else if image::image_dimensions(&path).is_ok_and(|(w, h)| w.max(h) > SMALL_COVER) {
             std::fs::read(&path).ok().and_then(|b| shrink_cover(&b)).and_then(|b| write_whole(&out, &b)).is_some()
@@ -782,13 +803,20 @@ static DECODED: std::sync::Condvar = std::sync::Condvar::new();
 /// A JPEG of the image at most SMALL_COVER px a side, or None when it is that small already or
 /// isn't an image this can read.
 fn shrink_cover(bytes: &[u8]) -> Option<Vec<u8>> {
-    let mut n = DECODED.wait_while(DECODING.lock().unwrap(), |n| *n >= DECODING_AT_ONCE).unwrap();
-    *n += 1;
-    drop(n);
-    let small = shrink_now(bytes);
-    *DECODING.lock().unwrap() -= 1;
-    DECODED.notify_one();
-    small
+    // (the slot given back however the decoding ends, a panic included)
+    struct Slot;
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            *DECODING.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+            DECODED.notify_one();
+        }
+    }
+    let _slot = {
+        let mut n = DECODED.wait_while(DECODING.lock().unwrap_or_else(|e| e.into_inner()), |n| *n >= DECODING_AT_ONCE).unwrap_or_else(|e| e.into_inner());
+        *n += 1;
+        Slot
+    };
+    shrink_now(bytes)
 }
 
 fn shrink_now(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -1108,18 +1136,39 @@ mod tests {
         std::fs::write(dir.join("c3.jpg"), picture(400, false)).unwrap();
         // a folder picture's grid copy (no cached cover of its own) stays where it is
         std::fs::write(dir.join("small/d4.jpg"), picture(512, false)).unwrap();
+        // a grid copy older than the cover (made from a folder picture before) is not it
+        std::fs::write(dir.join("f6.jpg"), picture(700, false)).unwrap();
+        std::fs::write(dir.join("small/f6.jpg"), picture(100, false)).unwrap();
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(dir.join("small/f6.jpg")).unwrap().set_modified(long_ago).unwrap();
         shrink_whole_covers(&dir);
+        assert_eq!(side(&dir.join("f6.jpg")), SMALL_COVER);
         assert!(!dir.join("a1.png").exists());
         assert!(!dir.join("small/a1.jpg").exists());
         assert_eq!(side(&dir.join("a1.jpg")), 512);
         assert_eq!(side(&dir.join("b2.jpg")), SMALL_COVER);
         assert_eq!(side(&dir.join("c3.jpg")), 400);
         assert!(dir.join("small/d4.jpg").is_file());
-        assert_eq!(cached_cover_ids(Some(&dir)), ["a1", "b2", "c3"].map(String::from).into());
+        assert_eq!(cached_cover_ids(Some(&dir)), ["a1", "b2", "c3", "f6"].map(String::from).into());
         // Done once: a whole cover put there afterwards is not looked at.
         std::fs::write(dir.join("e5.jpg"), picture(900, false)).unwrap();
         shrink_whole_covers(&dir);
         assert_eq!(side(&dir.join("e5.jpg")), 900);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A scan's threads keeping one album's cover at once: one copy, made whole.
+    #[test]
+    fn one_cover_kept_by_many_threads_at_once() {
+        let dir = temp("keep-at-once");
+        let big = picture(1500, false);
+        let kept: Vec<_> = std::thread::scope(|s| {
+            let all: Vec<_> = (0..8).map(|_| s.spawn(|| keep_cover(&dir, "ab", "image/jpeg", &big))).collect();
+            all.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert!(kept.iter().all(|k| k.as_deref() == Some(dir.join("ab.jpg").as_path())), "{kept:?}");
+        assert_eq!(side(&dir.join("ab.jpg")), SMALL_COVER);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
