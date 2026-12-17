@@ -415,19 +415,21 @@ impl Device {
             .collect()
     }
 
-    /// Where the device's own output volume is set: its main control, else each channel's (a
-    /// DAC whose volume is a feature unit per channel), as long as those cover the channels
-    /// stereo plays on (the first two, see `channels::Route`). Empty when it has none we may
-    /// set (a DAC with a knob of its own, a plain line out).
+    /// Where the device's own output volume is set: its main control; else, on a stereo (or
+    /// mono) output only, each channel's (a DAC whose volume is a feature unit per channel),
+    /// all of them. Empty when it has none we may set (a DAC with a knob of its own, a plain
+    /// line out), or only some channels' controls: a slider that left a channel playing at its
+    /// level, or moved outputs playing something else, would be worse than none.
     fn volume_elements(&self) -> Vec<u32> {
         const VOLUME: u32 = ca::kAudioDevicePropertyVolumeScalar as u32;
         if settable(self.id, VOLUME, OUTPUT, MAIN) {
             return vec![MAIN];
         }
         let channels = self.output_channel_count();
-        let has: Vec<u32> = (1..=channels).filter(|&c| settable(self.id, VOLUME, OUTPUT, c)).collect();
-        let played = 1..=channels.min(2);
-        if played.clone().all(|c| has.contains(&c)) && !has.is_empty() { has } else { Vec::new() }
+        if !(1..=2).contains(&channels) || !(1..=channels).all(|c| settable(self.id, VOLUME, OUTPUT, c)) {
+            return Vec::new();
+        }
+        (1..=channels).collect()
     }
 
     /// The channels of all the device's output streams.
@@ -440,33 +442,41 @@ impl Device {
             .sum()
     }
 
-    /// Each of [`Device::volume_elements`] and its level, 0…1.
-    fn volume_levels(&self) -> Vec<(u32, f32)> {
-        self.volume_elements()
+    /// Each of [`Device::volume_elements`] and its level, 0…1; None when it has none, or one
+    /// of them can't be read (half a picture of the balance is no picture of it).
+    fn volume_levels(&self) -> Option<Vec<(u32, f32)>> {
+        let levels = self
+            .volume_elements()
             .into_iter()
-            .filter_map(|e| Some((e, get_f32_on(self.id, ca::kAudioDevicePropertyVolumeScalar as u32, OUTPUT, e).ok()?.clamp(0.0, 1.0))))
-            .collect()
+            .map(|e| Some((e, get_f32_on(self.id, ca::kAudioDevicePropertyVolumeScalar as u32, OUTPUT, e).ok()?.clamp(0.0, 1.0))))
+            .collect::<Option<Vec<_>>>()?;
+        (!levels.is_empty()).then_some(levels)
     }
 
     /// The device's own output volume, 0…1, as the system's volume slider shows it: the DAC
     /// (or its driver) sets it, and the samples we send stay as they are at any level. None
-    /// when it has none we may set. (Of a volume per channel, the loudest.)
+    /// when it has none we may set. (Of a volume per channel, the louder.)
     pub fn volume(&self) -> Option<f32> {
-        self.volume_levels().into_iter().map(|(_, v)| v).reduce(f32::max)
+        self.volume_levels()?.into_iter().map(|(_, v)| v).reduce(f32::max)
     }
 
     /// Set the device's own output volume (0…1, see [`Device::volume`]). Of a volume per
-    /// channel, the loudest goes to `level` and the others keep their share of it (a balance
-    /// set in Audio MIDI Setup stays). False when it has none we may set, or the device refused.
+    /// channel, the louder goes to `level` and the other keeps its share of it (a balance set
+    /// in Audio MIDI Setup stays). False when it has none we may set, or a channel refused.
     pub fn set_volume(&self, level: f32) -> bool {
-        let mut set_any = false;
-        for (e, to) in rebalanced(&self.volume_levels(), level) {
-            match set_f32_on(self.id, ca::kAudioDevicePropertyVolumeScalar as u32, OUTPUT, e, to) {
-                Ok(()) => set_any = true,
-                Err(err) => log::warn!("setting the volume of device {} (element {e}): {err:#}", self.id),
+        // One change at a time (the picker, the remote API's threads): another's half-done
+        // change read as the balance would become the balance.
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(levels) = self.volume_levels() else { return false };
+        let mut all = true;
+        for (e, to) in rebalanced(&levels, level) {
+            if let Err(err) = set_f32_on(self.id, ca::kAudioDevicePropertyVolumeScalar as u32, OUTPUT, e, to) {
+                log::warn!("setting the volume of device {} (element {e}): {err:#}", self.id);
+                all = false;
             }
         }
-        set_any
+        all
     }
 
     /// The output device with this UID, without reading anything else of the others (the
@@ -810,7 +820,7 @@ mod volume_tests {
                 continue;
             }
             // (Dropped last: after the hog, so nothing stops it putting the levels back.)
-            let _put_back = PutBack(d.device, d.device.volume_levels());
+            let _put_back = PutBack(d.device, d.device.volume_levels().unwrap());
             // As while BitSpring plays on it with exclusive access.
             let _hog = d.device.hog().unwrap();
             let other = if v > 0.5 { v - 0.1 } else { v + 0.1 };
