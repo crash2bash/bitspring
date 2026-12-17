@@ -953,13 +953,37 @@ class PlayerState(
 
     // ---- outputs -----------------------------------------------------------------------------
 
-    /** Read the outputs again; the picked one gone, the system's default takes its place. */
-    suspend fun refreshDevices(search: Boolean = isNetworkUid(selected)) {
+    /**
+     * Read the outputs again; the picked one gone, what plays there pauses and the system's
+     * default takes its place, until the one gone is back (see [leftBehind]).
+     */
+    suspend fun refreshDevices(search: Boolean = isNetworkUid(selected)): Unit = deviceReads.withLock {
         try {
-            devices = api.listDevices(search)
+            val list = api.listDevices(search)
+            // The output we play on went (headphones out, Bluetooth ones in their case): pause
+            // before the default takes over, so the music doesn't go on from the speaker.
+            val gone = OutputsGone.gone(devices, list, selected)
+            if (gone != null) {
+                pauseForGoneOutput("${gone.name} is gone")
+                // (A stand-in gone in turn leaves the first one awaited, not itself.)
+                if (leftBehind == null || selected != standIn) {
+                    leftBehind = gone.key
+                    leftWith = list.filter { it.key == gone.key }.mapTo(HashSet()) { it.uid }
+                }
+            }
+            devices = list
             // A network player answers a few seconds after start-up: don't give up on it.
             if (devices.none { it.uid == selected } && !isNetworkUid(selected)) {
                 selectOutput((devices.find { it.isDefault } ?: devices.firstOrNull())?.uid ?: "")
+                if (leftBehind != null) standIn = selected
+            } else {
+                // The one left behind is back, and the stand-in still picked: picked again.
+                val back = OutputsGone.back(devices, leftBehind, standIn, selected, leftWith)
+                if (back != null) {
+                    Log.i(TAG, "outputs: ${back.name} is back, picked again")
+                    selectOutput(back.uid)
+                }
+                if (back != null || selected != standIn) forgetLeftBehind()
             }
             // (The picked output's settings key may only be known now: DoP goes by it.) After
             // the output is settled: a DAC unplugged while it played DSD over DoP must not have
@@ -1004,8 +1028,54 @@ class PlayerState(
         scope.launch { refreshDevices(search) }
     }
 
+    /** The settings key of the picked output that went away ([refreshDevices]): listed again,
+     *  it is picked again, while [standIn] (the default that took its place) is still picked. */
+    private var leftBehind: String? = null
+    private var standIn: String? = null
+    /** Outputs under [leftBehind]'s key still there when it went: none of them is it, back. */
+    private var leftWith: Set<String> = emptySet()
+
+    /** One reading of the outputs at a time: what went is told by the list before it. */
+    private val deviceReads = Mutex()
+
+    private fun forgetLeftBehind() {
+        leftBehind = null
+        standIn = null
+        leftWith = emptySet()
+    }
+
+    /** Android's outputs changed (AppCore's AudioDeviceCallback): the list follows at once,
+     *  not only when the output sheet opens. */
+    fun outputsChanged() = refreshDevicesSoon()
+
+    /**
+     * Android is about to send sound to the speaker (wired headphones pulled out, Bluetooth ones
+     * gone: ACTION_AUDIO_BECOMING_NOISY, which comes before the output leaves the list): what
+     * plays through Android pauses, as in other players. Not on a network player, nor on a DAC
+     * our own driver plays (Android's routing isn't theirs; a DAC unplugged pauses by itself).
+     */
+    fun becomingNoisy() {
+        // (Our driver plays only with exclusive access on, and says so in the signal it reports.)
+        if (!OutputsGone.noisyPauses(device, driverPlays = exclusive && now?.signal?.exclusive == true)) return
+        scope.launch { pauseForGoneOutput("Android: becoming noisy") }
+    }
+
+    /** Pause what plays, if anything: its output went or is about to. Paused, it stays so when
+     *  the output changes ([switchOutput]); Play goes on from the speaker, as the user chooses. */
+    private suspend fun pauseForGoneOutput(why: String) {
+        if (!status.active || status.finished || status.paused) return
+        Log.i(TAG, "outputs: $why, pausing")
+        runCatching { api.setPaused(true) }
+        // The place as the engine paused at it, before another output takes the track over
+        // from there ([switchOutput]): out of sight, the last status can be long out of date.
+        runCatching { catchUp() }.onFailure { status = status.copy(paused = true) }
+    }
+
     /** Play on output [uid] from now on (a track playing goes on there). */
-    fun pickDevice(uid: String) = selectOutput(uid)
+    fun pickDevice(uid: String) {
+        forgetLeftBehind()
+        selectOutput(uid)
+    }
 
     /** The Android switch "Bit-perfect for USB DACs" (exclusive access elsewhere). */
     fun pickExclusive(on: Boolean) {
