@@ -153,11 +153,13 @@ public final class AppModel {
         playlists = PlaylistStore(api: api, player: store)
         streaming = StreamingStore(api: api, settings: settings, player: store)
         // (The iPhone looks for shared folders through Bonjour: the core's own search needs the
-        // multicast entitlement there. Not on the stand-in, which has its own.)
-        let findShares: (@Sendable () async -> [FoundShare])? = platform == .iPhone && !(backend is FakeBackend)
+        // multicast entitlement there. So does the Mac App Store build: its sandbox, without
+        // network.server, lets the core bind no UDP socket. Not on the stand-in, which has its
+        // own.)
+        let findShares: (@Sendable () async -> [FoundShare])? = (platform == .iPhone || !LocalServing.allowed) && !(backend is FakeBackend)
             ? { @Sendable in await ShareFinder.find() }
             : nil
-        network = NetworkStore(api: api, settings: settings, player: store, findShares: findShares)
+        network = NetworkStore(api: api, settings: settings, player: store, findShares: findShares, coreSearch: LocalServing.allowed || backend is FakeBackend)
         lyrics = LyricsStore(api: api)
         checks = AlbumChecks(api: api, library: library)
         abx = AbxStore(api: api, player: store)

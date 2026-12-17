@@ -228,6 +228,9 @@ public final class PlayerStore {
 
     public let marks: MarksStore
     public let platform: Platform
+    /// Network players are offered (``LocalServing``): not in the Mac App Store build, which
+    /// can't serve them the music. There they're neither looked for nor listed.
+    public let networkPlayers: Bool
     @ObservationIgnored private let api: PlayerApi
     @ObservationIgnored private let settings: UiSettings
     /// Where listening stopped is kept (nil: nowhere, the stand-in's demo and the tests).
@@ -240,11 +243,12 @@ public final class PlayerStore {
     /// found again after an update gave the app's folder another id (tests give their own).
     @ObservationIgnored public let home: String
 
-    public init(api: PlayerApi, settings: UiSettings, platform: Platform = .current, resume: ResumeStore? = nil, access: FileAccess? = nil, home: String = NSHomeDirectory()) {
+    public init(api: PlayerApi, settings: UiSettings, platform: Platform = .current, resume: ResumeStore? = nil, access: FileAccess? = nil, home: String = NSHomeDirectory(), networkPlayers: Bool = LocalServing.allowed) {
         self.api = api
         self.home = home
         self.settings = settings
         self.platform = platform
+        self.networkPlayers = networkPlayers
         self.resume = resume
         self.access = access ?? FileAccess(.none)
         self.marks = MarksStore(api: api)
@@ -1227,11 +1231,13 @@ public final class PlayerStore {
     /// Read the outputs again; the picked one gone, the system's default takes its place.
     public func refreshDevices(search: Bool? = nil) async {
         do {
-            devices = try await api.listDevices(search: search ?? Self.isNetworkUid(selected))
+            let listed = try await api.listDevices(search: networkPlayers && (search ?? Self.isNetworkUid(selected)))
+            devices = networkPlayers ? listed : listed.filter { !$0.network }
             dopChanged()
             // A network player answers a few seconds after start-up: don't give up on it. (The
-            // iPhone has none: one named by a computer's settings backup gives way at once.)
-            let awaited = platform == .mac && Self.isNetworkUid(selected)
+            // iPhone has none: one named by a computer's settings backup gives way at once; so
+            // does one in the Mac App Store build.)
+            let awaited = platform == .mac && networkPlayers && Self.isNetworkUid(selected)
             if !devices.contains(where: { $0.uid == selected }) && !awaited {
                 let fallback = (devices.first { $0.isDefault } ?? devices.first)?.uid ?? ""
                 if selected.isEmpty {

@@ -151,7 +151,7 @@ struct OutputSheet: View {
                         Text(s.t("dev.iosNote")).font(BrandType.small).foregroundStyle(Palette.mist)
                     }
                 }
-                if model.platform == .mac {
+                if model.platform == .mac && store.networkPlayers {
                     Section {
                         if network.isEmpty {
                             Text(s.t("dev.networkSearching")).font(BrandType.body).foregroundStyle(Palette.mist)
