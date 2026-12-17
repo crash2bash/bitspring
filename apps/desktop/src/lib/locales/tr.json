@@ -366,6 +366,7 @@
   "lib.inFolders": { "one": "{n} klasörde", "other": "{n} klasörde" },
   "lib.foldersTip": "{tracks} {folders}. Klasörleri değiştirmek için tıkla.",
   "lib.scanning": "Taranıyor: {done}/{total}",
+  "lib.looking": "Müzik aranıyor: {tracks}",
   "lib.foldersDialog": "Kitaplık klasörleri",
   "lib.androidTitle": "Telefondaki müzik",
   "lib.iosTitle": "iPhone'daki müzik",

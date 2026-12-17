@@ -461,11 +461,11 @@ private struct MacLibraryCount: View {
             Hovering { over in
                 HStack(spacing: 7) {
                     if let p = library.status?.progress {
-                        ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+                        ProgressView(value: LibraryStatus.scanFraction(done: p.done, total: p.total))
                             .progressViewStyle(.circular)
                             .controlSize(.mini)
                             .tint(Web.porcelain)
-                        Text(s.t("lib.scanning", ["done": s.num(p.done), "total": s.num(p.total)]))
+                        Text(s.scanText(done: p.done, total: p.total))
                     } else if library.view == .playlists {
                         Text(s.libraryCount(library.status))
                     } else if library.status != nil {
@@ -972,10 +972,10 @@ private struct MacEmptyLibrary: View {
                 Text(s.t("lib.label"))
                     .font(Web.font(.displaySemibold, 28))
                     .foregroundStyle(Web.porcelain)
-                Text(s.t("lib.scanning", ["done": s.num(done), "total": s.num(total)]))
+                Text(s.scanText(done: done, total: total))
                     .font(Web.font(.regular, 15, num: true))
                     .foregroundStyle(Web.mist)
-                ProgressView(value: Double(done), total: Double(max(total, 1)))
+                ProgressView(value: LibraryStatus.scanFraction(done: done, total: total))
                     .tint(Web.porcelain)
                     .frame(maxWidth: 320)
                     .environment(\.layoutDirection, .leftToRight)

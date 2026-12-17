@@ -366,6 +366,7 @@
   "lib.inFolders": { "one": "у {n} теці", "few": "у {n} теках", "many": "у {n} теках", "other": "у {n} теках" },
   "lib.foldersTip": "{tracks} {folders}. Натисніть, щоб змінити теки.",
   "lib.scanning": "Сканування: {done} з {total}",
+  "lib.looking": "Пошук музики: {tracks}",
   "lib.foldersDialog": "Теки медіатеки",
   "lib.androidTitle": "Музика на телефоні",
   "lib.iosTitle": "Музика на iPhone",

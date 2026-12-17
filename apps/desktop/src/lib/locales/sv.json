@@ -366,6 +366,7 @@
   "lib.inFolders": { "one": "i {n} mapp", "other": "i {n} mappar" },
   "lib.foldersTip": "{tracks} {folders}. Klicka för att ändra mappar.",
   "lib.scanning": "Skannar {done} av {total}",
+  "lib.looking": "Letar efter musik: {tracks}",
   "lib.foldersDialog": "Biblioteksmappar",
   "lib.androidTitle": "Musik på telefonen",
   "lib.iosTitle": "Musik på iPhone",

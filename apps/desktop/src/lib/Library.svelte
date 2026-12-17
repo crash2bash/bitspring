@@ -747,6 +747,14 @@
   const nothing = $derived(
     q ? t("lib.nothingFor", { q: query.trim() }) : favOnly ? t(view === "tracks" || view === "folders" ? "fav.noTracks" : "fav.noAlbums") : t("lib.nothing"),
   );
+
+  /** A scan's progress: "Scanning 12 of 340", or while the files are still being looked for
+   *  (total 0), how many tracks have been found so far. */
+  function scanText([done, total]: [number, number]): string {
+    return total > 0
+      ? t("lib.scanning", { done: num(done), total: num(total) })
+      : t("lib.looking", { tracks: tn("lib.nTracks", done) });
+  }
 </script>
 
 <svelte:window onclick={onWindowClick} onkeydown={onKey} />
@@ -808,7 +816,7 @@
         title={status ? t("lib.foldersTip", { tracks: tn("lib.nTracks", status.tracks), folders: tn("lib.inFolders", status.folders.length) }) : ""}
       >
         {#if status?.scanning}
-          {t("lib.scanning", { done: num(status.scanning[0]), total: num(status.scanning[1]) })}
+          {scanText(status.scanning)}
         {:else if status}
           {shownCount}
         {/if}

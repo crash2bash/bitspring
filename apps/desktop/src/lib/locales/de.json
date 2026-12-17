@@ -366,6 +366,7 @@
   "lib.inFolders": { "one": "in {n} Ordner", "other": "in {n} Ordnern" },
   "lib.foldersTip": "{tracks} {folders}. Klicke, um die Ordner zu ändern.",
   "lib.scanning": "Scanne {done} von {total}",
+  "lib.looking": "Suche Musik: {tracks}",
   "lib.foldersDialog": "Ordner der Mediathek",
   "lib.androidTitle": "Musik auf dem Telefon",
   "lib.iosTitle": "Musik auf dem iPhone",

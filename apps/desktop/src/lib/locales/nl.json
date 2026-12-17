@@ -366,6 +366,7 @@
   "lib.inFolders": { "one": "in {n} map", "other": "in {n} mappen" },
   "lib.foldersTip": "{tracks} {folders}. Klik om de mappen te wijzigen.",
   "lib.scanning": "Scannen: {done} van {total}",
+  "lib.looking": "Muziek zoeken: {tracks}",
   "lib.foldersDialog": "Bibliotheekmappen",
   "lib.androidTitle": "Muziek op de telefoon",
   "lib.iosTitle": "Muziek op iPhone",

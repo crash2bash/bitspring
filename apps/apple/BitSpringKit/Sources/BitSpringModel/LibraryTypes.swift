@@ -119,7 +119,7 @@ public struct LibraryStatus: Codable, Sendable, Hashable {
     public var skipped: [String] = []
     /// The folders of `folders` a phone always has: they can be skipped, not removed.
     public var fixed: [String] = []
-    /// (done, total) while a scan runs.
+    /// (done, total) while a scan runs; (found so far, 0) while its files are still being looked for.
     public var scanning: [Int]?
     public var albums = 0
     public var tracks = 0
@@ -153,10 +153,17 @@ public struct LibraryStatus: Codable, Sendable, Hashable {
         hidden = try c.value(.hidden, or: [])
     }
 
-    /// The scan's progress, while one runs.
+    /// The scan's progress, while one runs. Total 0: the files are still being looked for,
+    /// and done is how many have been found so far.
     public var progress: (done: Int, total: Int)? {
         guard let s = scanning, s.count == 2 else { return nil }
         return (s[0], s[1])
+    }
+
+    /// How far a scan is, for a bar; nil while the files are still being looked for (a bar
+    /// that runs on its own).
+    public static func scanFraction(done: Int, total: Int) -> Double? {
+        total > 0 ? min(Double(done) / Double(total), 1) : nil
     }
 }
 

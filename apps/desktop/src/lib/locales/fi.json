@@ -366,6 +366,7 @@
   "lib.inFolders": { "one": "{n} kansiossa", "other": "{n} kansiossa" },
   "lib.foldersTip": "{tracks} {folders}. Muuta kansioita napsauttamalla.",
   "lib.scanning": "Skannataan {done}/{total}",
+  "lib.looking": "Etsitään musiikkia: {tracks}",
   "lib.foldersDialog": "Kirjaston kansiot",
   "lib.androidTitle": "Musiikki puhelimessa",
   "lib.iosTitle": "Musiikki iPhonessa",

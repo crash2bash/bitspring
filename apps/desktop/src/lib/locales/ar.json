@@ -387,6 +387,7 @@
   },
   "lib.foldersTip": "{tracks} {folders}. انقر لتغيير المجلدات.",
   "lib.scanning": "جارٍ الفحص: {done} من {total}",
+  "lib.looking": "جارٍ البحث عن الموسيقى: {tracks}",
   "lib.foldersDialog": "مجلدات المكتبة",
   "lib.androidTitle": "الموسيقى على الهاتف",
   "lib.iosTitle": "الموسيقى على الـiPhone",

@@ -366,6 +366,7 @@
   "lib.inFolders": { "other": "{n}個のフォルダ内" },
   "lib.foldersTip": "{tracks}（{folders}）。クリックしてフォルダを変更。",
   "lib.scanning": "スキャン中 {done}/{total}",
+  "lib.looking": "音楽を検索中 {tracks}",
   "lib.foldersDialog": "ライブラリのフォルダ",
   "lib.androidTitle": "スマートフォン内の音楽",
   "lib.iosTitle": "iPhone内の音楽",

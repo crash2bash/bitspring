@@ -366,6 +366,7 @@
   "lib.inFolders": { "one": "в {n} папке", "few": "в {n} папках", "many": "в {n} папках", "other": "в {n} папках" },
   "lib.foldersTip": "{tracks} {folders}. Нажмите, чтобы изменить папки.",
   "lib.scanning": "Сканирую {done} из {total}",
+  "lib.looking": "Ищу музыку: {tracks}",
   "lib.foldersDialog": "Папки медиатеки",
   "lib.androidTitle": "Музыка на телефоне",
   "lib.iosTitle": "Музыка на iPhone",
