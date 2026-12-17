@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.30.6",
+    "tag": "android-v0.30.6",
+    "name": "BitSpring 0.30.6 for Android",
+    "date": "2026-12-17T11:37:51Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/android-v0.30.6",
+    "notes": "- **A much smaller cover cache**: the cache kept every album's embedded cover at full size, which came to gigabytes on a large library (3.5 GB on 60,000 files). It now keeps a 512 px copy for the grid and reads the full cover from the file when it is shown. An existing cache shrinks once, after the next library scan.\n- **Covers after Clear cache**: albums whose cover is only inside the files get it back. Before, it stayed missing until the files changed.\n- **Queue**: removing a track keeps the list where it was.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.30.2",
     "tag": "mac-v0.30.2",
     "name": "BitSpring 0.30.2 for Mac",
