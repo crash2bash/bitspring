@@ -106,6 +106,9 @@ class PlayerState(
 
     private var q by mutableStateOf(QueueState())
     val queue: List<String> get() = q.paths
+    /** Each queue entry's place in the order it was added in: one of its own, kept as entries
+     *  around it go or the queue is shuffled (the queue screen's row keys). */
+    val queuePlaces: List<Int> get() = q.straight
     val index: Int get() = q.index
 
     /** Shuffle and repeat stay as they were left, from launch to launch. */
