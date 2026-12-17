@@ -191,15 +191,21 @@ pub enum VolumeKind {
     Fixed,
 }
 
-/// The volume of output `uid` while it plays: on Android, while our USB driver plays on a USB
-/// DAC, the DAC's own volume (its feature unit's: the samples stay untouched) where it has
-/// one, else the player's software volume, which scales the samples below 100 % (see
-/// `android_out::output_volume`). None for every other output, and on other systems. A network
-/// player's volume is its own (see `net::Target::volume`).
+/// The volume of output `uid`: on Android, while our USB driver plays on a USB DAC, the DAC's
+/// own volume (its feature unit's: the samples stay untouched) where it has one, else the
+/// player's software volume, which scales the samples below 100 % (see
+/// `android_out::output_volume`). On a Mac, the device's own volume where it has one we may set
+/// (a DAC that leaves its volume to the computer, as the system's slider sets it: the samples
+/// stay untouched), playing or not. None for every other output, and on other systems. A
+/// network player's volume is its own (see `net::Target::volume`).
 pub fn output_volume(uid: &str) -> Option<OutputVolume> {
     #[cfg(target_os = "android")]
     return crate::android_out::output_volume(uid);
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "macos")]
+    return crate::coreaudio::Device::by_uid(uid)?
+        .volume()
+        .map(|v| OutputVolume { percent: (v * 100.0).round() as u32, kind: VolumeKind::Device });
+    #[cfg(not(any(target_os = "android", target_os = "macos")))]
     {
         let _ = uid;
         None
@@ -218,7 +224,9 @@ pub fn release_outputs_now() {
 pub fn set_output_volume(uid: &str, percent: u32) -> bool {
     #[cfg(target_os = "android")]
     return crate::android_out::set_output_volume(uid, percent);
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "macos")]
+    return crate::coreaudio::Device::by_uid(uid).is_some_and(|d| d.set_volume(percent.min(100) as f32 / 100.0));
+    #[cfg(not(any(target_os = "android", target_os = "macos")))]
     {
         let _ = (uid, percent);
         false

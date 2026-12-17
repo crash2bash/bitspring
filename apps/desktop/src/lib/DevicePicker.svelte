@@ -60,10 +60,10 @@
     return () => clearInterval(timer);
   });
 
-  // The output's volume, when it has one: a network player's, or (Android) that of a USB DAC
-  // while our driver plays on it (the DAC's own, or the player's where the DAC has none). That
-  // one is read again every second: the volume keys move it too, and it comes and goes with
-  // playback.
+  // The output's volume, when it has one: a network player's; (Android) that of a USB DAC
+  // while our driver plays on it (the DAC's own, or the player's where the DAC has none); or
+  // (Mac) a device's own. A local one is read again every second: the volume keys move it too,
+  // and on Android it comes and goes with playback.
   let volume = $state<OutputVolume | null>(null);
   let lastInput = 0;
   // (By value: the list is read anew every few seconds while open, the output stays the same.)

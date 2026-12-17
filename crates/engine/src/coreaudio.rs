@@ -124,6 +124,31 @@ fn get_string(obj: u32, selector: u32) -> Result<String> {
     Ok(unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned())
 }
 
+/// A property on one element (a channel, or [`MAIN`]) that the object has and lets us set.
+fn settable(obj: u32, selector: u32, scope: u32, element: u32) -> bool {
+    let a = ca::AudioObjectPropertyAddress { mSelector: selector, mScope: scope, mElement: element };
+    let mut yes: ca::Boolean = 0;
+    // SAFETY: plain in/out parameters.
+    unsafe { ca::AudioObjectHasProperty(obj, &a) != 0 && ca::AudioObjectIsPropertySettable(obj, &a, &mut yes) == 0 && yes != 0 }
+}
+
+fn get_f32_on(obj: u32, selector: u32, scope: u32, element: u32) -> Result<f32> {
+    let a = ca::AudioObjectPropertyAddress { mSelector: selector, mScope: scope, mElement: element };
+    let mut value = 0f32;
+    let mut size = size_of::<f32>() as u32;
+    // SAFETY: the buffer is exactly `size` bytes.
+    let st = unsafe { ca::AudioObjectGetPropertyData(obj, &a, 0, ptr::null(), &mut size, (&raw mut value).cast()) };
+    check(st, "get property")?;
+    Ok(value)
+}
+
+fn set_f32_on(obj: u32, selector: u32, scope: u32, element: u32, value: f32) -> Result<()> {
+    let a = ca::AudioObjectPropertyAddress { mSelector: selector, mScope: scope, mElement: element };
+    // SAFETY: `value` lives for the call; its size is what we pass.
+    let st = unsafe { ca::AudioObjectSetPropertyData(obj, &a, 0, ptr::null(), size_of::<f32>() as u32, (&raw const value).cast()) };
+    check(st, "set property")
+}
+
 // ---------------------------------------------------------------------------------------------
 // Devices
 // ---------------------------------------------------------------------------------------------
@@ -380,6 +405,55 @@ impl Device {
             .into_iter()
             .map(|s| get(s, ca::kAudioStreamPropertyVirtualFormat as u32, GLOBAL))
             .collect()
+    }
+
+    /// Where the device's own output volume is set: its main control, else that of each of
+    /// its stereo pair's channels (a DAC whose volume is a feature unit per channel). Empty
+    /// when it has none we may set (a DAC with a knob of its own, a plain line out).
+    fn volume_elements(&self) -> Vec<u32> {
+        const VOLUME: u32 = ca::kAudioDevicePropertyVolumeScalar as u32;
+        if settable(self.id, VOLUME, OUTPUT, MAIN) {
+            return vec![MAIN];
+        }
+        let pair = self.preferred_stereo_channels().unwrap_or([1, 2]);
+        let channels: Vec<u32> = pair.into_iter().filter(|&c| c != MAIN && settable(self.id, VOLUME, OUTPUT, c)).collect();
+        channels
+    }
+
+    /// The device's own output volume, 0…1, as the system's volume slider shows it: the DAC
+    /// (or its driver) sets it, and the samples we send stay as they are at any level. None
+    /// when it has none we may set. (Of a stereo pair, the louder side.)
+    pub fn volume(&self) -> Option<f32> {
+        let levels: Vec<f32> = self
+            .volume_elements()
+            .into_iter()
+            .filter_map(|e| get_f32_on(self.id, ca::kAudioDevicePropertyVolumeScalar as u32, OUTPUT, e).ok())
+            .collect();
+        levels.into_iter().reduce(f32::max).map(|v| v.clamp(0.0, 1.0))
+    }
+
+    /// Set the device's own output volume (0…1, see [`Device::volume`]); on a stereo pair,
+    /// both channels to it. False when it has none we may set, or the device refused.
+    pub fn set_volume(&self, level: f32) -> bool {
+        let elements = self.volume_elements();
+        let level = level.clamp(0.0, 1.0);
+        let mut set_any = false;
+        for e in elements {
+            match set_f32_on(self.id, ca::kAudioDevicePropertyVolumeScalar as u32, OUTPUT, e, level) {
+                Ok(()) => set_any = true,
+                Err(err) => log::warn!("setting the volume of device {} (element {e}): {err:#}", self.id),
+            }
+        }
+        set_any
+    }
+
+    /// The output device with this UID, without reading anything else of the others (the
+    /// output picker asks for the volume every second while it is open).
+    pub fn by_uid(uid: &str) -> Option<Self> {
+        let ids = get_vec::<u32>(ca::kAudioObjectSystemObject as u32, ca::kAudioHardwarePropertyDevices as u32, GLOBAL).ok()?;
+        ids.into_iter()
+            .map(|id| Device { id })
+            .find(|d| get_string(d.id, ca::kAudioDevicePropertyDeviceUID as u32).is_ok_and(|u| u == uid))
     }
 
     /// Take exclusive ("hog") access. Released when the guard drops — or by the OS if the
@@ -671,6 +745,42 @@ unsafe extern "C" fn io_proc(
 }
 
 pub use crate::output::format_rates;
+
+/// On this Mac's own devices: every output's volume reads as the system shows it, and one that
+/// isn't the default output (so nothing is heard) is moved a little while held exclusively,
+/// and put back.
+/// `cargo test --lib coreaudio::volume_tests -- --ignored --nocapture`
+#[cfg(test)]
+mod volume_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs this Mac's audio devices"]
+    fn a_device_volume_reads_and_moves() {
+        let default = Device::default_output().ok();
+        let mut moved = false;
+        for d in output_devices().unwrap() {
+            let found = Device::by_uid(&d.uid);
+            assert_eq!(found, Some(d.device), "{}", d.name);
+            let v = d.device.volume();
+            println!("{:30} {:?} volume {v:?} at {:?}", d.name, d.transport, d.device.volume_elements());
+            let Some(v) = v else { continue };
+            if moved || Some(d.device) == default {
+                continue;
+            }
+            // As while BitSpring plays on it with exclusive access.
+            let hog = d.device.hog().unwrap();
+            let other = if v > 0.5 { v - 0.1 } else { v + 0.1 };
+            assert!(d.device.set_volume(other));
+            let now = d.device.volume().unwrap();
+            assert!((now - other).abs() < 0.02, "{} set to {other}, reads {now}", d.name);
+            drop(hog);
+            assert!(d.device.set_volume(v));
+            assert!((d.device.volume().unwrap() - v).abs() < 0.02);
+            moved = true;
+        }
+    }
+}
 
 #[cfg(test)]
 mod layout_tests {
