@@ -122,6 +122,9 @@ fn hidden_sheets_dir(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_local_data_dir().ok()?.join("cue-sheets"))
 }
 
+/// The cache of covers: `<album id>.jpg|png` an album's embedded cover as the grid shows it (at
+/// most SMALL_COVER px a side, see `keep_cover`), `small/<album id>.jpg` the grid's copy of a
+/// cover picture in the album's folder, `full/` the last few covers shown whole (`whole_cover`).
 fn covers_dir(app: &AppHandle) -> Option<PathBuf> {
     let d = app.path().app_cache_dir().ok()?.join("covers");
     std::fs::create_dir_all(&d).ok()?;
@@ -406,11 +409,7 @@ impl Library {
                     |done, total| lib.0.lock().unwrap().progress = Some((done, total)),
                     |t, (mime, bytes)| {
                         if let Some(dir) = &covers {
-                            let ext = if mime.contains("png") { "png" } else { "jpg" };
-                            let file = dir.join(format!("{}.{ext}", album_id(t)));
-                            if !file.exists() {
-                                let _ = std::fs::write(file, bytes);
-                            }
+                            keep_cover(dir, &album_id(t), &mime, &bytes);
                         }
                     },
                 );
@@ -425,8 +424,7 @@ impl Library {
                     }
                 }
                 let albums = group_albums(&result.tracks);
-                let embedded = cached_cover_ids(covers.as_deref());
-                let found_covers = folder_covers(&albums, &result.tracks, &covers_before, &embedded);
+                let found_covers = folder_covers(&albums, &result.tracks, &covers_before);
                 let again = {
                     let mut g = lib.0.lock().unwrap();
                     g.albums = Arc::new(albums);
@@ -445,6 +443,9 @@ impl Library {
                 if !again {
                     break;
                 }
+            }
+            if let Some(dir) = &covers {
+                shrink_whole_covers(dir);
             }
         });
     }
@@ -536,8 +537,8 @@ impl Library {
         }
     }
 
-    /// Serve `cover://localhost/<album id>`: cached embedded art, else a cover.jpg-style file
-    /// next to the tracks, else 404 (the UI draws its own placeholder).
+    /// Serve `cover://localhost/<album id>`: the embedded art (read from the track), else a
+    /// cover.jpg-style file next to the tracks, else 404 (the UI draws its own placeholder).
     /// `cover://localhost/<album id>/small`: the same at most SMALL_COVER px a side, for the
     /// grid. Covers come up to 4000 px (64 MB once decoded): a phone scrolling a grid of them
     /// spends its time decoding.
@@ -565,18 +566,40 @@ impl Library {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit()) {
             return None;
         }
-        let cached = covers_dir(app).and_then(|d| ["jpg", "png"].iter().map(|e| d.join(format!("{id}.{e}"))).find(|p| p.is_file()));
-        let file = cached.or_else(|| {
-            // (The folders looked in after the library is let go, each once: an album's tracks
-            // mostly share one.)
-            let paths: Vec<PathBuf> = {
-                let g = self.0.lock().unwrap();
-                let album = g.albums.iter().find(|a| a.id == id)?;
-                album.tracks.iter().filter_map(|&i| g.tracks.get(i)).map(|t| PathBuf::from(&t.path)).collect()
-            };
-            let mut looked = std::collections::HashSet::new();
-            paths.iter().filter(|p| looked.insert(p.parent().map(Path::to_path_buf))).find_map(|p| folder_image(p))
-        })?;
+        let dir = covers_dir(app);
+        let cached = dir.as_deref().and_then(|d| cached_cover(d, id));
+        // The album's track with art and its tracks' paths (the lock let go before any file is read).
+        let (art, paths) = {
+            let g = self.0.lock().unwrap();
+            match g.albums.iter().find(|a| a.id == id) {
+                Some(a) => (
+                    a.cover_track.clone(),
+                    a.tracks.iter().filter_map(|&i| g.tracks.get(i)).map(|t| PathBuf::from(&t.path)).collect(),
+                ),
+                None => (None, Vec::new()),
+            }
+        };
+        let embedded = || -> Option<PathBuf> {
+            if small {
+                // (An older version's grid copy of the cover it kept whole, until
+                // `shrink_whole_covers` has made it the cached one.)
+                let older = || Some(dir.as_deref()?.join("small").join(format!("{id}.jpg"))).filter(|p| p.is_file());
+                let cached = cached.clone().map(|c| older().unwrap_or(c));
+                // Gone from the cache (the system's "Clear cache"): taken from the track again.
+                cached.or_else(|| {
+                    let (mime, bytes) = library::read_cover(cover_source(art.as_deref()?))?;
+                    keep_cover(dir.as_deref()?, id, &mime, &bytes)
+                })
+            } else {
+                art.as_deref().and_then(|t| whole_cover(app, id, t)).or_else(|| cached.clone())
+            }
+        };
+        if let Some(file) = embedded() {
+            return Some(file);
+        }
+        // (The folders looked in, each once: an album's tracks mostly share one.)
+        let mut looked = std::collections::HashSet::new();
+        let file = paths.iter().filter(|p| looked.insert(p.parent().map(Path::to_path_buf))).find_map(|p| folder_image(p))?;
         Some(if small { small_cover(app, id, &file).unwrap_or(file) } else { file })
     }
 
@@ -628,18 +651,147 @@ fn small_cover(app: &AppHandle, id: &str, full: &Path) -> Option<PathBuf> {
     }
     let bytes = shrink_cover(&std::fs::read(full).ok()?)?;
     std::fs::create_dir_all(&dir).ok()?;
-    // through a temporary name of its own: a half-written file is never served, and two
-    // requests for the same cover at once don't write into one file
-    static PART: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let part = dir.join(format!("{id}.{}.part", PART.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    std::fs::write(&part, bytes).ok()?;
-    std::fs::rename(&part, &out).ok()?;
+    write_whole(&out, &bytes)?;
     Some(out)
 }
+
+/// `bytes` written to `out` through a temporary name of its own: a half-written file is never
+/// served, and two writers of the same file at once don't write into one.
+fn write_whole(out: &Path, bytes: &[u8]) -> Option<()> {
+    static PART: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = PART.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let part = out.with_file_name(format!("{}.{n}.part", out.file_name()?.to_string_lossy()));
+    std::fs::write(&part, bytes).ok()?;
+    std::fs::rename(&part, out).inspect_err(|_| drop(std::fs::remove_file(&part))).ok()
+}
+
+/// The album's embedded cover in the cache (`covers_dir`), if it is there.
+fn cached_cover(dir: &Path, id: &str) -> Option<PathBuf> {
+    ["jpg", "png"].iter().map(|e| dir.join(format!("{id}.{e}"))).find(|p| p.is_file())
+}
+
+/// Keep album `id`'s embedded cover (`mime`, `bytes`) in the cache `dir` as the grid shows it,
+/// unless it is there already: at most SMALL_COVER px a side, or the cover itself when it is
+/// that small already or isn't a picture this reads. Not the cover whole: a big library's
+/// covers whole weigh gigabytes (one album's can be 5 MB and more); `whole_cover` reads it from
+/// the track when it is shown.
+fn keep_cover(dir: &Path, id: &str, mime: &str, bytes: &[u8]) -> Option<PathBuf> {
+    if let Some(kept) = cached_cover(dir, id) {
+        return Some(kept);
+    }
+    let (bytes, ext) = match shrink_cover(bytes) {
+        Some(small) => (small, "jpg"),
+        None => (bytes.to_vec(), if mime.contains("png") { "png" } else { "jpg" }),
+    };
+    let out = dir.join(format!("{id}.{ext}"));
+    write_whole(&out, &bytes)?;
+    // A grid copy of a folder picture the album was shown with before is not served any more.
+    let _ = std::fs::remove_file(dir.join("small").join(format!("{id}.jpg")));
+    Some(out)
+}
+
+/// The file a track's embedded art is in: a CUE sheet's track is a part of its image.
+fn cover_source(track: &str) -> &Path {
+    Path::new(hifi_engine::cue::split(track).0)
+}
+
+/// Covers shown whole at once kept in `covers/full` (the player's big picture, a remote's): the
+/// rest are read from their tracks again when shown.
+const WHOLE_COVERS_KEPT: usize = 16;
+
+/// Album `id`'s embedded cover whole, as a file: taken from `track` (the album's track with
+/// art) unless it was lately and the track hasn't changed since. None when the track can't be
+/// read now (a drive not mounted): the cached grid copy is shown instead.
+fn whole_cover(app: &AppHandle, id: &str, track: &str) -> Option<PathBuf> {
+    let source = cover_source(track);
+    let dir = covers_dir(app)?.join("full");
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    if let Some(made) = cached_cover(&dir, id)
+        && let (Some(at), Some(changed)) = (modified(&made), modified(source))
+        && at >= changed
+    {
+        // shown last: the last to go
+        let _ = std::fs::File::options().write(true).open(&made).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        return Some(made);
+    }
+    let (mime, bytes) = library::read_cover(source)?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let ext = if mime.contains("png") { "png" } else { "jpg" };
+    let out = dir.join(format!("{id}.{ext}"));
+    write_whole(&out, &bytes)?;
+    let other = if ext == "png" { "jpg" } else { "png" };
+    let _ = std::fs::remove_file(dir.join(format!("{id}.{other}")));
+    keep_newest(&dir, WHOLE_COVERS_KEPT);
+    Some(out)
+}
+
+/// Remove all but the `n` newest files in `dir` (by time changed).
+fn keep_newest(dir: &Path, n: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .filter_map(|e| {
+            let e = e.ok()?;
+            let m = e.metadata().ok()?;
+            m.is_file().then(|| (m.modified().unwrap_or(std::time::UNIX_EPOCH), e.path()))
+        })
+        .collect();
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    for (_, p) in files.into_iter().skip(n) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// Once: the embedded covers an older version kept whole in the cache `dir` become grid copies
+/// (the copy already made for the grid, else one made now). After a scan, in the background.
+/// A marker in `dir` says it is done: a cache cleared has nothing to do.
+fn shrink_whole_covers(dir: &Path) {
+    let done = dir.join("grid-copies-only");
+    if done.exists() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let small = dir.join("small");
+    for path in entries.filter_map(|e| Some(e.ok()?.path())) {
+        let (Some(id), Some(ext)) = (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|s| s.to_str())) else {
+            continue;
+        };
+        if !(ext == "jpg" || ext == "png") || id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+            continue;
+        }
+        let out = dir.join(format!("{id}.jpg"));
+        let copy = small.join(format!("{id}.jpg"));
+        let shrunk = if copy.is_file() {
+            std::fs::rename(&copy, &out).is_ok()
+        } else if image::image_dimensions(&path).is_ok_and(|(w, h)| w.max(h) > SMALL_COVER) {
+            std::fs::read(&path).ok().and_then(|b| shrink_cover(&b)).and_then(|b| write_whole(&out, &b)).is_some()
+        } else {
+            false
+        };
+        if shrunk && path != out {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    let _ = std::fs::write(done, b"");
+}
+
+/// Covers decoded at once: one 4000 px is 64 MB decoded, and a scan keeps up to 8 threads busy.
+const DECODING_AT_ONCE: usize = 2;
+static DECODING: Mutex<usize> = Mutex::new(0);
+static DECODED: std::sync::Condvar = std::sync::Condvar::new();
 
 /// A JPEG of the image at most SMALL_COVER px a side, or None when it is that small already or
 /// isn't an image this can read.
 fn shrink_cover(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut n = DECODED.wait_while(DECODING.lock().unwrap(), |n| *n >= DECODING_AT_ONCE).unwrap();
+    *n += 1;
+    drop(n);
+    let small = shrink_now(bytes);
+    *DECODING.lock().unwrap() -= 1;
+    DECODED.notify_one();
+    small
+}
+
+fn shrink_now(bytes: &[u8]) -> Option<Vec<u8>> {
     let img = image::load_from_memory(bytes).ok()?;
     if img.width().max(img.height()) <= SMALL_COVER {
         return None;
@@ -654,7 +806,13 @@ fn shrink_cover(bytes: &[u8]) -> Option<Vec<u8>> {
 fn cached_cover_ids(covers: Option<&Path>) -> std::collections::HashSet<String> {
     covers
         .and_then(|d| std::fs::read_dir(d).ok())
-        .map(|it| it.filter_map(|e| e.ok()?.path().file_stem().map(|s| s.to_string_lossy().into_owned())).collect())
+        .map(|it| {
+            it.filter_map(|e| {
+                let p = e.ok()?.path();
+                matches!(p.extension()?.to_str()?, "jpg" | "png").then(|| p.file_stem()?.to_str().map(str::to_owned))?
+            })
+            .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -673,17 +831,16 @@ fn folder_time(dir: &Path) -> Option<u64> {
 /// there first) has a cover picture in it. A folder whose time hasn't moved since `before`
 /// keeps what was found then, so a scan looks once at a folder, not twenty times; a picture
 /// added or removed moves the time. A folder that can't be read now (a network drive not
-/// mounted yet) keeps what it had. Albums whose embedded cover is cached (`embedded`, by id)
-/// are shown with it: their folders aren't looked in. On the scan's thread: on a NAS each look
+/// mounted yet) keeps what it had. Albums with embedded art (`Album::cover_track`) are shown
+/// with it: their folders aren't looked in. On the scan's thread: on a NAS each look
 /// goes over the network.
 fn folder_covers(
     albums: &[Album],
     tracks: &[TrackInfo],
     before: &HashMap<String, FolderCover>,
-    embedded: &std::collections::HashSet<String>,
 ) -> HashMap<String, FolderCover> {
     let mut found = HashMap::new();
-    for a in albums.iter().filter(|a| !embedded.contains(&a.id)) {
+    for a in albums.iter().filter(|a| a.cover_track.is_none()) {
         let Some(path) = a.tracks.first().and_then(|&i| tracks.get(i)).map(|t| t.path.as_str()) else { continue };
         let Some(dir) = album_folder(path) else { continue };
         if found.contains_key(&dir) {
@@ -862,10 +1019,9 @@ mod tests {
         let tracks = vec![track(&with, "With"), track(&without, "Without"), track(&gone, "Unplugged")];
         let albums = group_albums(&tracks);
         let key = |d: &Path| d.to_string_lossy().into_owned();
-        let none = std::collections::HashSet::new();
 
         // First look: the folders as they are; a folder that can't be read is left out.
-        let first = folder_covers(&albums, &tracks, &HashMap::new(), &none);
+        let first = folder_covers(&albums, &tracks, &HashMap::new());
         assert!(first[&key(&with)].has);
         assert!(!first[&key(&without)].has);
         assert!(!first.contains_key(&key(&gone)));
@@ -876,17 +1032,18 @@ mod tests {
         let mut before = first.clone();
         before.get_mut(&key(&with)).unwrap().has = false;
         before.insert(key(&gone), FolderCover { mtime: 1, has: true });
-        let again = folder_covers(&albums, &tracks, &before, &none);
+        let again = folder_covers(&albums, &tracks, &before);
         assert!(!again[&key(&with)].has);
         assert!(again[&key(&gone)].has);
 
         // A folder whose time moved is looked in again.
         before.get_mut(&key(&with)).unwrap().mtime -= 1;
-        assert!(folder_covers(&albums, &tracks, &before, &none)[&key(&with)].has);
+        assert!(folder_covers(&albums, &tracks, &before)[&key(&with)].has);
 
-        // An album whose embedded cover is cached is shown with it: its folder isn't looked in.
-        let cached = std::collections::HashSet::from([album_id(&tracks[0])]);
-        assert!(!folder_covers(&albums, &tracks, &HashMap::new(), &cached).contains_key(&key(&with)));
+        // An album with embedded art is shown with it: its folder isn't looked in.
+        let mut art = tracks.clone();
+        art[0].has_cover = true;
+        assert!(!folder_covers(&group_albums(&art), &art, &HashMap::new()).contains_key(&key(&with)));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -895,6 +1052,99 @@ mod tests {
     fn an_older_index_loads_without_folder_covers() {
         let saved: Persisted = serde_json::from_str(r#"{"folders":["/m"],"tracks":[]}"#).unwrap();
         assert!(saved.folder_covers.is_empty());
+    }
+
+    fn picture(side: u32, png: bool) -> Vec<u8> {
+        let img = image::RgbImage::from_fn(side, side, |x, y| image::Rgb([(x % 256) as u8, (y % 256) as u8, 90]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, if png { image::ImageFormat::Png } else { image::ImageFormat::Jpeg }).unwrap();
+        out.into_inner()
+    }
+
+    fn side(path: &Path) -> u32 {
+        let (w, h) = image::image_dimensions(path).unwrap();
+        w.max(h)
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("bitspring-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// The cache keeps an embedded cover as the grid shows it, not whole; one already small
+    /// stays as it is; one kept is not made again.
+    #[test]
+    fn a_cover_is_kept_as_the_grids_copy() {
+        let dir = temp("keep-cover");
+        let big = keep_cover(&dir, "aa", "image/png", &picture(1500, true)).unwrap();
+        assert_eq!(big, dir.join("aa.jpg"));
+        assert_eq!(side(&big), SMALL_COVER);
+        let small = keep_cover(&dir, "bb", "image/png", &picture(300, true)).unwrap();
+        assert_eq!((small.file_name().unwrap().to_str().unwrap(), side(&small)), ("bb.png", 300));
+        // A grid copy of a folder picture made before goes: the embedded one is shown now.
+        std::fs::create_dir_all(dir.join("small")).unwrap();
+        std::fs::write(dir.join("small/cc.jpg"), b"x").unwrap();
+        keep_cover(&dir, "cc", "image/jpeg", &picture(600, false)).unwrap();
+        assert!(!dir.join("small/cc.jpg").exists());
+        // Already kept: left alone (here a different picture would make a different file).
+        assert_eq!(keep_cover(&dir, "aa", "image/png", &picture(200, true)), Some(big.clone()));
+        assert_eq!(side(&big), SMALL_COVER);
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert!(!names.iter().any(|n| n.to_string_lossy().ends_with(".part")), "{names:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An older version's covers kept whole become grid copies once: the grid's copy of one
+    /// when it was made, else one made now; small ones and other files stay.
+    #[test]
+    fn covers_kept_whole_are_shrunk_once() {
+        let dir = temp("shrink-whole");
+        std::fs::create_dir_all(dir.join("small")).unwrap();
+        std::fs::write(dir.join("a1.png"), picture(1200, true)).unwrap();
+        std::fs::write(dir.join("small/a1.jpg"), picture(512, false)).unwrap();
+        std::fs::write(dir.join("b2.jpg"), picture(2000, false)).unwrap();
+        std::fs::write(dir.join("c3.jpg"), picture(400, false)).unwrap();
+        // a folder picture's grid copy (no cached cover of its own) stays where it is
+        std::fs::write(dir.join("small/d4.jpg"), picture(512, false)).unwrap();
+        shrink_whole_covers(&dir);
+        assert!(!dir.join("a1.png").exists());
+        assert!(!dir.join("small/a1.jpg").exists());
+        assert_eq!(side(&dir.join("a1.jpg")), 512);
+        assert_eq!(side(&dir.join("b2.jpg")), SMALL_COVER);
+        assert_eq!(side(&dir.join("c3.jpg")), 400);
+        assert!(dir.join("small/d4.jpg").is_file());
+        assert_eq!(cached_cover_ids(Some(&dir)), ["a1", "b2", "c3"].map(String::from).into());
+        // Done once: a whole cover put there afterwards is not looked at.
+        std::fs::write(dir.join("e5.jpg"), picture(900, false)).unwrap();
+        shrink_whole_covers(&dir);
+        assert_eq!(side(&dir.join("e5.jpg")), 900);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_the_newest_whole_covers_stay() {
+        let dir = temp("keep-newest");
+        let now = std::time::SystemTime::now();
+        for i in 0..5u64 {
+            let f = dir.join(format!("{i}.jpg"));
+            std::fs::write(&f, b"x").unwrap();
+            let at = now - std::time::Duration::from_secs(100 - i * 10);
+            std::fs::File::options().write(true).open(&f).unwrap().set_modified(at).unwrap();
+        }
+        keep_newest(&dir, 2);
+        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["3.jpg", "4.jpg"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cue_tracks_art_is_in_its_image() {
+        let track = hifi_engine::cue::track_path("/m/Album/image.flac", hifi_engine::cue::Range { start: 17266, end: None });
+        assert_eq!(cover_source(&track), Path::new("/m/Album/image.flac"));
+        assert_eq!(cover_source("/m/Album/01.flac"), Path::new("/m/Album/01.flac"));
     }
 
     /// A real 4000 px cover, when the test machine has the music drive (timing in release builds).
@@ -1017,7 +1267,8 @@ pub fn library_albums(app: AppHandle, lib: State<'_, Library>) -> Vec<AlbumDto> 
         .iter()
         .map(|a| AlbumDto {
             // (Nothing on the disk is looked at here but the cache's own folder: see folder_covers.)
-            has_cover: cached.contains(&a.id)
+            has_cover: a.cover_track.is_some()
+                || cached.contains(&a.id)
                 || a.tracks.first().is_some_and(|&i| {
                     album_folder(&tracks[i].path).and_then(|d| folder_covers.get(&d)).is_some_and(|c| c.has)
                 }),
