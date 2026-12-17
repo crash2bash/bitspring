@@ -891,6 +891,8 @@
   "settings.crossfadeSecs": "{n} sn",
   "settings.volumeSkip": "Ses tuşlarıyla parça değiştir",
   "settings.volumeSkipHelp": "Ekran kapalıyken ve müzik çalarken, sonraki parça için sesi açma tuşunu, önceki parça için sesi kısma tuşunu basılı tutun. Kısa basış sesi her zamanki gibi değiştirir.",
+  "settings.folderPlayOn": "Klasörleri art arda çal",
+  "settings.folderPlayOnHelp": "Klasörler’den başlatılan müzik son parçaya gelince durmak yerine sonraki klasörle devam eder. Tekrarlama veya karıştırmada değil.",
   "lamp.crossfade": "Geçiş",
   "verdict.crossfade": "Geçiş çalıyor: önceki parçanın sonu bunun başlangıcıyla karışıyor.",
   "verdict.crossfadeAfter": "Bittikten sonra DAC yine tam olarak dosyadaki örnekleri alır.",

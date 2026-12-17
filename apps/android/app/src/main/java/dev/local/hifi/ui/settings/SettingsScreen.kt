@@ -146,6 +146,8 @@ private fun MainPage(settings: UiSettings, player: PlayerState, updates: Updates
                 Crossfade(player)
                 Divider()
                 SwitchRow(s.t("settings.volumeSkip"), s.t("settings.volumeSkipHelp"), null, settings.volumeSkip) { settings.volumeSkip = it }
+                Divider()
+                SwitchRow(s.t("settings.folderPlayOn"), s.t("settings.folderPlayOnHelp"), null, player.folderPlayOn, onChange = player::switchFolderPlayOn)
             }
             Group(s.t("settings.appearance")) {
                 val current = if (pref == "auto") s.t("settings.system", "name" to system.name) else LOCALES.find { it.code == pref }?.name ?: pref

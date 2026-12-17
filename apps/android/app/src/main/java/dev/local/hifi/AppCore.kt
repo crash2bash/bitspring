@@ -11,6 +11,13 @@ import dev.local.hifi.core.AlbumChecks
 import dev.local.hifi.core.Backend
 import dev.local.hifi.core.CrashReports
 import dev.local.hifi.core.FakeBackend
+import dev.local.hifi.core.FolderSort
+import dev.local.hifi.core.FolderTree
+import dev.local.hifi.core.IcuOrder
+import dev.local.hifi.core.LibTrack
+import dev.local.hifi.core.PlayOnNext
+import dev.local.hifi.core.libraryFolderTree
+import dev.local.hifi.core.playOnAfter
 import dev.local.hifi.core.Labels
 import dev.local.hifi.core.LibraryState
 import dev.local.hifi.core.MarksStore
@@ -39,6 +46,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
@@ -77,6 +85,8 @@ class AppCore(private val app: App, val backend: Backend) {
             snapshotFlow { library.complete }.first { it }
             player.dropGoneEntries(library.tracks.mapTo(HashSet()) { it.path })
         }
+        // Folders played through: the next folder comes from here, the screens open or not.
+        player.folderAfter = { last -> folderAfter(last) }
         watchUsb(app)
         // Settings' "Skip tracks with volume keys", for the media session (on unless switched off).
         scope.launch { snapshotFlow { settings.volumeSkip }.collect { PlaybackService.volumeSkip(app, it) } }
@@ -85,6 +95,36 @@ class AppCore(private val app: App, val backend: Backend) {
         // (The stand-in has no updates to look for.)
         if (backend !is FakeBackend) updates.start()
         if (BuildConfig.DEBUG && backend !is FakeBackend) scope.launch { probe() }
+    }
+
+    /** What a tree for folders played through was built from: the same tree until one of them changes. */
+    private class PlayOnInputs(val tracks: List<LibTrack>, val folders: List<String>, val hiResOnly: Boolean, val favs: Set<String>?, val tag: String) {
+        fun same(o: PlayOnInputs) = o.tracks === tracks && o.folders == folders && o.hiResOnly == hiResOnly && o.favs == favs && o.tag == tag
+    }
+
+    private var playOnTree: Pair<PlayOnInputs, FolderTree>? = null
+
+    /**
+     * The folder after the track at [last], by the tree the Folders section shows (the library
+     * as it stands, with the section's filters, in the app's language), its files in the order
+     * chosen on the section's toolbar. Worked out off the main thread; the tree is kept until
+     * the library, the filters or the language change.
+     */
+    private suspend fun folderAfter(last: String): PlayOnNext? {
+        library.loadedOnce()
+        val l = app.resources.configuration.locales
+        val tag = resolveLocale(settings.string("language", "auto"), (0 until l.size()).map { l[it].toLanguageTag() }).tag
+        // (The keys LibraryNav keeps the section's filters and order under.)
+        val favs = if (settings.bool("lib.favOnly", false)) marks.tracks.filterValues { it.fav }.keys else null
+        val inputs = PlayOnInputs(library.tracks, library.status?.folders.orEmpty(), settings.bool("lib.hiResOnly", false), favs, tag)
+        val sort = FolderSort.of(settings.string("lib.folderSort", FolderSort.Name.id))
+        val kept = playOnTree
+        return withContext(Dispatchers.Default) {
+            val tree = kept?.takeIf { it.first.same(inputs) }?.second
+                ?: libraryFolderTree(inputs.tracks, inputs.folders, inputs.hiResOnly, inputs.favs, IcuOrder(tag)) { false }
+            withContext(Dispatchers.Main) { playOnTree = inputs to tree }
+            playOnAfter(tree, last, sort, IcuOrder(tag))
+        }
     }
 
     /**

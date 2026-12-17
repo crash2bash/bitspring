@@ -891,6 +891,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Schimbă piesa cu butoanele de volum",
   "settings.volumeSkipHelp": "Cu ecranul stins, cât timp se aude muzică, ține apăsat volum sus pentru piesa următoare și volum jos pentru cea anterioară. O apăsare scurtă schimbă volumul ca de obicei.",
+  "settings.folderPlayOn": "Redă dosarele în continuare",
+  "settings.folderPlayOnHelp": "Când muzica pornită din Dosare ajunge la ultima piesă, urmează dosarul următor în loc să se oprească. Nu la repetare sau amestecare.",
   "lamp.crossfade": "Tranziție",
   "verdict.crossfade": "Are loc o tranziție: finalul piesei anterioare se amestecă cu începutul acesteia.",
   "verdict.crossfadeAfter": "După ea, DAC-ul primește din nou exact eșantioanele din fișier.",

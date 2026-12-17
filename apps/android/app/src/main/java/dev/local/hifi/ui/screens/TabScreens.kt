@@ -80,7 +80,11 @@ fun QueueScreen(player: PlayerState, picker: PlaylistPickerState, modifier: Modi
         EmptyTab(Tab.Queue, s.t("tab.queue"), R.drawable.ic_queue_music, listOf(s.t("queue.emptyAndroid")), modifier)
         return
     }
-    val keys = remember(player.queue, player.queuePlaces) { queueKeys(player.queue, player.queuePlaces) }
+    // The rows and their keys from one look at the queue: the list can read the queue again
+    // before this recomposes (a folder played through adds to it as its last track starts), and
+    // keys worked out for the shorter queue would then run out.
+    val queue = player.queue
+    val keys = remember(queue, player.queuePlaces) { queueKeys(queue, player.queuePlaces) }
     LazyColumn(modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
         item(key = "head") {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -106,7 +110,7 @@ fun QueueScreen(player: PlayerState, picker: PlaylistPickerState, modifier: Modi
         }
         // (Keyed by the entry, not its file: the same file may be in the queue twice, and a row
         // keeps its key as rows around it go.)
-        itemsIndexed(player.queue, key = { i, _ -> keys[i] }, contentType = { _, _ -> "entry" }) { i, path ->
+        itemsIndexed(queue, key = { i, _ -> keys[i] }, contentType = { _, _ -> "entry" }) { i, path ->
             val current = i == player.index
             val name = player.labels.labelOf(path)
             Row(

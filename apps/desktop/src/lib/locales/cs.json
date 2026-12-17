@@ -896,6 +896,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Přepínání skladeb tlačítky hlasitosti",
   "settings.volumeSkipHelp": "Při zhasnuté obrazovce a hrající hudbě přejdete podržením zesílení na další skladbu a podržením zeslabení na předchozí. Krátký stisk mění hlasitost jako obvykle.",
+  "settings.folderPlayOn": "Přehrávat složky průběžně",
+  "settings.folderPlayOnHelp": "Když hudba spuštěná ze Složek dojde k poslední skladbě, pokračuje další složka místo zastavení. Ne při opakování ani náhodném pořadí.",
   "lamp.crossfade": "Přechod",
   "verdict.crossfade": "Probíhá plynulý přechod: konec předchozí skladby se mísí se začátkem této.",
   "verdict.crossfadeAfter": "Potom DAC opět dostává přesně ty vzorky, které jsou v souboru.",

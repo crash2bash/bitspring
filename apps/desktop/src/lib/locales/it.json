@@ -891,6 +891,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Cambia brano con i tasti del volume",
   "settings.volumeSkipHelp": "A schermo spento, mentre la musica suona, tieni premuto volume su per il brano successivo e volume giù per il precedente. Una pressione breve cambia il volume come al solito.",
+  "settings.folderPlayOn": "Riproduci le cartelle di seguito",
+  "settings.folderPlayOnHelp": "Quando la musica avviata da Cartelle arriva all’ultimo brano, segue la cartella successiva invece di fermarsi. Non con ripetizione o riproduzione casuale.",
   "lamp.crossfade": "Dissolvenza",
   "verdict.crossfade": "È in corso una dissolvenza: la fine del brano precedente si mescola all’inizio di questo.",
   "verdict.crossfadeAfter": "Al termine il DAC riceve di nuovo esattamente i campioni del file.",
