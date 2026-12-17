@@ -80,7 +80,7 @@ fun QueueScreen(player: PlayerState, picker: PlaylistPickerState, modifier: Modi
         EmptyTab(Tab.Queue, s.t("tab.queue"), R.drawable.ic_queue_music, listOf(s.t("queue.emptyAndroid")), modifier)
         return
     }
-    val keys = remember(player.queue) { queueKeys(player.queue) }
+    val keys = remember(player.queue, player.queuePlaces) { queueKeys(player.queue, player.queuePlaces) }
     LazyColumn(modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
         item(key = "head") {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -104,8 +104,8 @@ fun QueueScreen(player: PlayerState, picker: PlaylistPickerState, modifier: Modi
                 )
             }
         }
-        // (Keyed by file and which time it is in the queue: the same file may be in it twice, and
-        // a row keeps its key as rows before it go.)
+        // (Keyed by the entry, not its file: the same file may be in the queue twice, and a row
+        // keeps its key as rows around it go.)
         itemsIndexed(player.queue, key = { i, _ -> keys[i] }, contentType = { _, _ -> "entry" }) { i, path ->
             val current = i == player.index
             val name = player.labels.labelOf(path)
@@ -141,10 +141,11 @@ fun QueueScreen(player: PlayerState, picker: PlaylistPickerState, modifier: Modi
     }
 }
 
-/** A key for each queue entry: its file, and for the second time the file is in the queue on, which
- *  time it is ("path", "path\u00002", …). Unique; a removed entry moves no other file's key, and
- *  only the later times of its own file. */
-internal fun queueKeys(queue: List<String>): List<String> {
+/** A key for each queue entry: its place in the order it was added in ([places], one of its own,
+ *  kept as other entries go). Without usable places, its file, and for the second time the file
+ *  is in the queue on, which time it is ("path", "path\u00002", …). */
+internal fun queueKeys(queue: List<String>, places: List<Int> = emptyList()): List<String> {
+    if (places.size == queue.size && places.toHashSet().size == places.size) return places.map { "#$it" }
     val seen = HashMap<String, Int>(queue.size * 2)
     return queue.map { path ->
         val n = seen.merge(path, 1, Int::plus)!!
