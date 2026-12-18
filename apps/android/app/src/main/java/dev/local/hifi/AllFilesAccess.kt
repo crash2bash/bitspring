@@ -16,7 +16,8 @@ import androidx.compose.runtime.mutableStateOf
  * "All files access" (Android 11+): what lets the library see the music Android hides from a
  * player with the audio permission alone. Under that permission an app sees only the files the
  * system takes for audio, and before Android 17 that leaves out DSD (.dsf, .dff, filed as
- * application/octet-stream); SACD .iso images and .cue sheets are left out on every version.
+ * application/octet-stream); SACD .iso images, .cue sheets and the .zip and .rar archives the
+ * library lists the music of are left out on every version.
  * With this access the scanner reads every folder whole, memory cards included.
  *
  * The website and 4PDA builds ask for it (src/main/AndroidManifest.xml); Google Play allows it
