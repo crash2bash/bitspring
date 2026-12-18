@@ -63,8 +63,9 @@
                  offers "Always open BitSpring when … is connected", so access is asked once per
                  DAC rather than at every plug-in, and Android offers to open BitSpring when a
                  USB audio device is plugged in (access comes with that intent). The attach
-                 itself reaches Rust through UsbAudio's broadcast receiver; the activity does
-                 nothing with the intent (singleTask: playback goes on). -->
+                 itself reaches Rust through UsbAudio's broadcast receiver; the activity only
+                 passes the plug on to the player when the plug started the app (singleTask:
+                 playback goes on). -->
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>

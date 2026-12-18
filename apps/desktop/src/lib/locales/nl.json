@@ -892,6 +892,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Nummers wisselen met volumeknoppen",
   "settings.volumeSkipHelp": "Met het scherm uit en muziek aan: houd volume omhoog ingedrukt voor het volgende nummer, volume omlaag voor het vorige. Kort drukken verandert het volume zoals gewoonlijk.",
+  "settings.playOnPlug": "Afspelen bij aansluiten van koptelefoon",
+  "settings.playOnPlugHelp": "Het geluid gaat altijd naar een koptelefoon of USB-DAC zodra die wordt aangesloten. Staat dit aan, dan speelt gepauzeerde muziek daar ook verder.",
   "settings.folderPlayOn": "Mappen doorlopend afspelen",
   "settings.folderPlayOnHelp": "Als muziek die in Mappen is gestart de laatste track bereikt, volgt de volgende map in plaats van te stoppen. Niet bij herhalen of shuffle.",
   "lamp.crossfade": "Overvloeien",

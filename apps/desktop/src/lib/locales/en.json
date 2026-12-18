@@ -892,6 +892,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Skip tracks with volume keys",
   "settings.volumeSkipHelp": "Hold volume up for the next track, volume down for the previous one, while the screen is off and music plays. A short press changes the volume as usual.",
+  "settings.playOnPlug": "Play when headphones are connected",
+  "settings.playOnPlugHelp": "Sound always moves to headphones or a USB DAC when they are plugged in. With this on, paused music also starts playing there.",
   "settings.folderPlayOn": "Play folders through",
   "settings.folderPlayOnHelp": "When music started in Folders reaches the last track, the next folder follows instead of stopping. Not with repeat or shuffle.",
   "lamp.crossfade": "Crossfade",

@@ -45,6 +45,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // A sign-in page open as the screens go is closed with them: the core stops waiting.
         if (shell.streaming.signingIn) core.scope.launch { runCatching { core.api.streamingLoginResult(null) } }
         screenScope.cancel()
+        // (A blind test open as the screens go ends with them: plugs move the output again.)
+        core.player.blindTest = false
     }
 
     companion object {

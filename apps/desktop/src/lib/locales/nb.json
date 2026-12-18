@@ -892,6 +892,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Bytt spor med volumknappene",
   "settings.volumeSkipHelp": "Med skjermen av mens musikken spiller: hold inne volum opp for neste spor og volum ned for forrige. Et kort trykk endrer volumet som vanlig.",
+  "settings.playOnPlug": "Spill av når hodetelefoner kobles til",
+  "settings.playOnPlugHelp": "Lyden flyttes alltid til hodetelefoner eller en USB-DAC når de kobles til. Når dette er på, begynner musikk på pause også å spille der.",
   "settings.folderPlayOn": "Spill mapper i ett strekk",
   "settings.folderPlayOnHelp": "Når musikk startet fra Mapper når siste spor, følger neste mappe i stedet for å stoppe. Ikke ved gjentakelse eller tilfeldig rekkefølge.",
   "lamp.crossfade": "Overtoning",

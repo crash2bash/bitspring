@@ -892,6 +892,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Titel mit Lautstärketasten wechseln",
   "settings.volumeSkipHelp": "Bei ausgeschaltetem Bildschirm und laufender Musik: Lauter gedrückt halten für den nächsten Titel, Leiser für den vorherigen. Ein kurzer Druck ändert die Lautstärke wie gewohnt.",
+  "settings.playOnPlug": "Bei angeschlossenem Kopfhörer abspielen",
+  "settings.playOnPlugHelp": "Der Ton wechselt immer zu Kopfhörern oder einem USB-DAC, sobald sie angeschlossen werden. Ist dies an, läuft pausierte Musik dort auch weiter.",
   "settings.folderPlayOn": "Ordner durchgehend abspielen",
   "settings.folderPlayOnHelp": "Erreicht die in „Ordner“ gestartete Musik den letzten Titel, folgt der nächste Ordner, statt dass sie stoppt. Nicht bei Wiederholen oder Zufallswiedergabe.",
   "lamp.crossfade": "Überblendung",

@@ -69,6 +69,7 @@ import dev.local.hifi.core.libraryTabs
 import dev.local.hifi.core.moved
 import dev.local.hifi.core.withShown
 import dev.local.hifi.ui.library.MoveKey
+import dev.local.hifi.core.playOnPlug
 import dev.local.hifi.core.volumeSkip
 import dev.local.hifi.ui.components.QuietLink
 import dev.local.hifi.ui.library.PillButton
@@ -149,6 +150,8 @@ private fun MainPage(settings: UiSettings, player: PlayerState, updates: Updates
                 SwitchRow(s.t("settings.volumeSkip"), s.t("settings.volumeSkipHelp"), null, settings.volumeSkip) { settings.volumeSkip = it }
                 Divider()
                 SwitchRow(s.t("settings.folderPlayOn"), s.t("settings.folderPlayOnHelp"), null, player.folderPlayOn, onChange = player::switchFolderPlayOn)
+                Divider()
+                SwitchRow(s.t("settings.playOnPlug"), s.t("settings.playOnPlugHelp"), null, settings.playOnPlug) { settings.playOnPlug = it }
             }
             Group(s.t("settings.appearance")) {
                 val current = if (pref == "auto") s.t("settings.system", "name" to system.name) else LOCALES.find { it.code == pref }?.name ?: pref

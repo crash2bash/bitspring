@@ -892,6 +892,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Schimbă piesa cu butoanele de volum",
   "settings.volumeSkipHelp": "Cu ecranul stins, cât timp se aude muzică, ține apăsat volum sus pentru piesa următoare și volum jos pentru cea anterioară. O apăsare scurtă schimbă volumul ca de obicei.",
+  "settings.playOnPlug": "Redă la conectarea căștilor",
+  "settings.playOnPlugHelp": "Sunetul trece mereu pe căști sau pe DAC-ul USB când le conectezi. Cu această opțiune activă, muzica pusă pe pauză pornește și ea acolo.",
   "settings.folderPlayOn": "Redă dosarele în continuare",
   "settings.folderPlayOnHelp": "Când muzica pornită din Dosare ajunge la ultima piesă, urmează dosarul următor în loc să se oprească. Nu la repetare sau amestecare.",
   "lamp.crossfade": "Tranziție",

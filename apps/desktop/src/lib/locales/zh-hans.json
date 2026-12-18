@@ -892,6 +892,8 @@
   "settings.crossfadeSecs": "{n} 秒",
   "settings.volumeSkip": "用音量键切换曲目",
   "settings.volumeSkipHelp": "熄屏播放音乐时，长按音量加切到下一首，长按音量减切到上一首。短按照常调节音量。",
+  "settings.playOnPlug": "连接耳机时播放",
+  "settings.playOnPlugHelp": "插入耳机或 USB DAC 时，声音总会切换过去。开启后，暂停的音乐也会在那里继续播放。",
   "settings.folderPlayOn": "连续播放文件夹",
   "settings.folderPlayOnHelp": "从“文件夹”开始播放的音乐到达最后一首时，会接着播放下一个文件夹，而不是停止。重复或随机播放时除外。",
   "lamp.crossfade": "交叉淡化",

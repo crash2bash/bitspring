@@ -892,6 +892,8 @@
   "settings.crossfadeSecs": "{n} mp",
   "settings.volumeSkip": "Számváltás a hangerőgombokkal",
   "settings.volumeSkipHelp": "Kikapcsolt képernyőnél, zenelejátszás közben tartsa lenyomva a hangerő fel gombot a következő számhoz, a hangerő le gombot az előzőhöz. Rövid megnyomásra a hangerő a megszokott módon változik.",
+  "settings.playOnPlug": "Lejátszás fejhallgató csatlakoztatásakor",
+  "settings.playOnPlugHelp": "A hang mindig átvált a fejhallgatóra vagy az USB DAC-ra, amikor csatlakoztatod. Ha ez be van kapcsolva, a szüneteltetett zene is elindul rajtuk.",
   "settings.folderPlayOn": "Mappák folyamatos lejátszása",
   "settings.folderPlayOnHelp": "Ha a Mappákból indított zene eléri az utolsó számot, a következő mappa folytatja, és nem áll le. Ismétlésnél és keverésnél nem.",
   "lamp.crossfade": "Áttűnés",

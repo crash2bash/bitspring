@@ -897,6 +897,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Zmiana utworów przyciskami głośności",
   "settings.volumeSkipHelp": "Przy wyłączonym ekranie, gdy gra muzyka, przytrzymaj „głośniej”, aby włączyć następny utwór, a „ciszej”, aby włączyć poprzedni. Krótkie naciśnięcie zmienia głośność jak zwykle.",
+  "settings.playOnPlug": "Odtwarzaj po podłączeniu słuchawek",
+  "settings.playOnPlugHelp": "Dźwięk zawsze przechodzi na słuchawki lub przetwornik USB po ich podłączeniu. Gdy to jest włączone, wstrzymana muzyka też zaczyna na nich grać.",
   "settings.folderPlayOn": "Odtwarzaj foldery po kolei",
   "settings.folderPlayOnHelp": "Gdy muzyka uruchomiona z Folderów dojdzie do ostatniego utworu, gra następny folder zamiast się zatrzymać. Nie przy powtarzaniu ani losowaniu.",
   "lamp.crossfade": "Przejście",

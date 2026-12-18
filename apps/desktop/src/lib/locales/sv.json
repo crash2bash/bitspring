@@ -892,6 +892,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Byt spår med volymknapparna",
   "settings.volumeSkipHelp": "Med skärmen avstängd medan musik spelas: håll in volym upp för nästa spår och volym ned för föregående. Ett kort tryck ändrar volymen som vanligt.",
+  "settings.playOnPlug": "Spela när hörlurar ansluts",
+  "settings.playOnPlugHelp": "Ljudet flyttas alltid till hörlurar eller en USB-DAC när de ansluts. När detta är på börjar pausad musik också spela där.",
   "settings.folderPlayOn": "Spela mappar i följd",
   "settings.folderPlayOnHelp": "När musik som startats från Mappar når sista spåret följer nästa mapp i stället för att stanna. Inte vid upprepning eller blandning.",
   "lamp.crossfade": "Övertoning",

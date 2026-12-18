@@ -892,6 +892,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Trocar de faixa com os botões de volume",
   "settings.volumeSkipHelp": "Com a tela desligada e a música tocando, segure aumentar volume para a próxima faixa e diminuir volume para a anterior. Um toque curto muda o volume como sempre.",
+  "settings.playOnPlug": "Tocar ao conectar fones de ouvido",
+  "settings.playOnPlugHelp": "O som sempre passa para os fones ou o DAC USB quando são conectados. Com isto ativado, a música pausada também volta a tocar neles.",
   "settings.folderPlayOn": "Tocar pastas em sequência",
   "settings.folderPlayOnHelp": "Quando a música iniciada em Pastas chega à última faixa, a próxima pasta continua em vez de parar. Não com repetição ou aleatório.",
   "lamp.crossfade": "Transição",

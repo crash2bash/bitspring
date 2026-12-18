@@ -892,6 +892,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Skift numre med lydstyrkeknapperne",
   "settings.volumeSkipHelp": "Med slukket skærm, mens der spilles musik: hold lydstyrke op inde for næste nummer og lydstyrke ned for det forrige. Et kort tryk ændrer lydstyrken som normalt.",
+  "settings.playOnPlug": "Afspil når hovedtelefoner tilsluttes",
+  "settings.playOnPlugHelp": "Lyden skifter altid til hovedtelefoner eller en USB-DAC, når de tilsluttes. Når dette er slået til, begynder musik på pause også at spille der.",
   "settings.folderPlayOn": "Afspil mapper i ét stræk",
   "settings.folderPlayOnHelp": "Når musik startet fra Mapper når det sidste nummer, følger den næste mappe i stedet for at stoppe. Ikke ved gentagelse eller bland.",
   "lamp.crossfade": "Overgang",

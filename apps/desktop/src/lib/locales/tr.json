@@ -892,6 +892,8 @@
   "settings.crossfadeSecs": "{n} sn",
   "settings.volumeSkip": "Ses tuşlarıyla parça değiştir",
   "settings.volumeSkipHelp": "Ekran kapalıyken ve müzik çalarken, sonraki parça için sesi açma tuşunu, önceki parça için sesi kısma tuşunu basılı tutun. Kısa basış sesi her zamanki gibi değiştirir.",
+  "settings.playOnPlug": "Kulaklık takılınca çal",
+  "settings.playOnPlugHelp": "Ses, kulaklık ya da USB DAC takıldığında her zaman ona geçer. Bu açıkken duraklatılmış müzik de orada çalmaya başlar.",
   "settings.folderPlayOn": "Klasörleri art arda çal",
   "settings.folderPlayOnHelp": "Klasörler’den başlatılan müzik son parçaya gelince durmak yerine sonraki klasörle devam eder. Tekrarlama veya karıştırmada değil.",
   "lamp.crossfade": "Geçiş",

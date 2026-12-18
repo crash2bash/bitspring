@@ -892,6 +892,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Cambiar de pista con los botones de volumen",
   "settings.volumeSkipHelp": "Con la pantalla apagada y música sonando, mantén pulsado subir volumen para la pista siguiente y bajar volumen para la anterior. Una pulsación corta cambia el volumen como siempre.",
+  "settings.playOnPlug": "Reproducir al conectar auriculares",
+  "settings.playOnPlugHelp": "El sonido siempre pasa a los auriculares o al DAC USB al conectarlos. Con esto activado, la música en pausa también empieza a sonar por ellos.",
   "settings.folderPlayOn": "Reproducir carpetas seguidas",
   "settings.folderPlayOnHelp": "Cuando la música iniciada en Carpetas llega a la última pista, sigue la carpeta siguiente en lugar de detenerse. No con repetición ni aleatorio.",
   "lamp.crossfade": "Fundido",

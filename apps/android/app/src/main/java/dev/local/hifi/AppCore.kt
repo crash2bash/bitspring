@@ -28,6 +28,8 @@ import dev.local.hifi.core.LibraryState
 import dev.local.hifi.core.MarksStore
 import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.PlayerState
+import dev.local.hifi.core.Plugged
+import dev.local.hifi.core.playOnPlug
 import dev.local.hifi.core.ResumeStore
 import dev.local.hifi.core.UiSettings
 import dev.local.hifi.core.Updates
@@ -251,7 +253,11 @@ class AppCore(private val app: App, val backend: Backend) {
     }
 
     /** A USB device came or went: whether the app may open the picked output's DAC is asked
-     *  again (the player asks Android only when the answer can have changed). */
+     *  again (the player asks Android only when the answer can have changed). A DAC plugged in
+     *  becomes the output ([PlayerState.outputPlugged]); one pulled out, the output falls back.
+     *  (By the plug itself, not by Android's audio outputs: those also come and go as our own
+     *  driver takes a DAC and gives it back, which is no plug. And a DAC our driver holds is no
+     *  output of Android's at all: only this tells of it.) */
     private fun watchUsb(app: App) {
         val filter = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
@@ -260,20 +266,45 @@ class AppCore(private val app: App, val backend: Backend) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
                 player.recheckUsbAccess()
-                // (A DAC our driver holds is no output of Android's: no AudioDeviceCallback tells
-                // of it going or coming, this does.)
                 player.outputsChanged()
+                if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+                    usbAttached(intent)
+                } else {
+                    // (A detached device may come without its interfaces: any one counts.)
+                    player.outputUnplugged()
+                }
             }
         }
         // (System broadcasts reach a receiver that isn't exported; this one runs on the main thread.)
         runCatching { ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }
     }
 
+    /** A USB device was plugged in ([intent]: UsbManager's ACTION_USB_DEVICE_ATTACHED): a DAC
+     *  becomes the output. Also MainActivity's, when the plug started the app: the broadcast
+     *  went out before there was a process to hear it. (Heard twice, the second one takes over
+     *  from the first: the same output either way.) */
+    fun usbAttached(intent: Intent) {
+        // (The device as UsbManager has it: the activity's intent can come from any app.)
+        val d = UsbAudio.deviceOf(intent)?.let { UsbAudio.attachedNow(app, it) } ?: return
+        if (UsbAudio.canPlay(d)) plugged(Plugged.Usb(UsbAudio.outputUid(app, d)))
+    }
+
+    /** An output was plugged in: the player moves to it, and with Settings' "Play when
+     *  headphones are connected" plays there. Only with the screens up or a session whose
+     *  service is still foreground, asked once the output is there: with neither, Android 12+
+     *  wouldn't let the playback service start (or come back) for a track begun now. */
+    private fun plugged(p: Plugged) {
+        Log.i(App.TAG, "output plugged in: $p")
+        player.outputPlugged(p) { settings.playOnPlug && (PlaybackService.keepsPlayingUnseen || player.onScreen) }
+    }
+
     /**
-     * Headphones pulled out or Bluetooth ones gone: Android's "becoming noisy" (sent before the
-     * sound moves to the speaker) pauses what plays, as in other players; and Android's outputs
-     * coming or going are read again at once, so the list never keeps one that is gone (nor
-     * misses one back). See PlayerState.becomingNoisy and refreshDevices.
+     * Android's own outputs coming and going. Headphones pulled out or Bluetooth ones gone:
+     * Android's "becoming noisy" (sent before the sound moves to the speaker) pauses what plays,
+     * as in other players. Any output coming or going: the list is read again at once, so it
+     * never keeps one that is gone (nor misses one back). Headphones in the jack: the player
+     * moves to them ([plugged]); a USB DAC's plug is left to [watchUsb]. See
+     * PlayerState.becomingNoisy, refreshDevices and outputPlugged.
      */
     private fun watchOutputs(app: App) {
         if (backend is FakeBackend) return
@@ -284,20 +315,29 @@ class AppCore(private val app: App, val backend: Backend) {
         }
         runCatching { ContextCompat.registerReceiver(app, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED) }
         val am = app.getSystemService(AudioManager::class.java) ?: return
-        am.registerAudioDeviceCallback(object : AudioDeviceCallback() {
-            // (Registering reports every device there is as added: the list is read at start anyway.)
+        // (Registering reports every device there is as added: no plug, so those ids are known
+        // beforehand, and the list is read at start anyway.)
+        val known = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).mapTo(HashSet()) { it.id }
+        val callback = object : AudioDeviceCallback() {
             private var first = true
             override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+                val jack = added.filter { known.add(it.id) && it.isSink && isJack(it) }
                 if (first) {
                     first = false
-                    return
+                    if (jack.isEmpty()) return
                 }
                 if (added.any { it.isSink }) player.outputsChanged()
+                for (d in jack) plugged(Plugged.Wired(d.id))
             }
+
             override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+                for (d in removed) known.remove(d.id)
                 if (removed.any { it.isSink }) player.outputsChanged()
+                if (removed.any { it.isSink && isJack(it) }) player.outputUnplugged()
             }
-        }, Handler(Looper.getMainLooper()))
+        }
+        // (On the main thread, as the player's state is.)
+        runCatching { am.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper())) }
     }
 
     /** Debug builds: the first answers from the core, in logcat (`adb logcat -s BitSpring`). */
@@ -317,6 +357,10 @@ class AppCore(private val app: App, val backend: Backend) {
     }
 
     private companion object {
+        /** A headset or headphones in the jack. */
+        fun isJack(d: AudioDeviceInfo): Boolean =
+            d.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || d.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+
         /** With the app swiped away, a pause this long ends the session (see [taskRemoved]). */
         const val AWAY_PAUSE_MS = 10 * 60 * 1000L
 

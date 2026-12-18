@@ -892,6 +892,8 @@
   "settings.crossfadeSecs": "{n} s",
   "settings.volumeSkip": "Cambia brano con i tasti del volume",
   "settings.volumeSkipHelp": "A schermo spento, mentre la musica suona, tieni premuto volume su per il brano successivo e volume giù per il precedente. Una pressione breve cambia il volume come al solito.",
+  "settings.playOnPlug": "Riproduci quando si collegano le cuffie",
+  "settings.playOnPlugHelp": "L'audio passa sempre alle cuffie o al DAC USB quando vengono collegati. Se attivo, anche la musica in pausa riprende a suonare lì.",
   "settings.folderPlayOn": "Riproduci le cartelle di seguito",
   "settings.folderPlayOnHelp": "Quando la musica avviata da Cartelle arriva all’ultimo brano, segue la cartella successiva invece di fermarsi. Non con ripetizione o riproduzione casuale.",
   "lamp.crossfade": "Dissolvenza",
