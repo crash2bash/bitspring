@@ -14,6 +14,8 @@
     "check:locales": "node scripts/check-locales.mjs",
     "test": "node --test src/lib/*.test.mjs scripts/*.test.mjs",
     "build:appstore": "tauri build --config src-tauri/tauri.appstore.conf.json -- --no-default-features",
+    "build:play": "BITSPRING_PLAY=1 tauri android build --aab --target aarch64 -- --no-default-features",
+    "build:4pda": "BITSPRING_4PDA=1 tauri android build --apk --target aarch64 -- --no-default-features --features streaming",
     "build:msstore": "tauri build --no-bundle --config src-tauri/tauri.msstore.conf.json -- --no-default-features && node scripts/msstore-pack.mjs --exe ../../target/release/hifi-desktop.exe --arch x64 --out ../../target/msstore"
   },
   "license": "GPL-3.0-only",
