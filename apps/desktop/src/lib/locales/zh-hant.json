@@ -366,6 +366,7 @@
   "lib.inFolders": { "other": "位於 {n} 個資料夾" },
   "lib.foldersTip": "{tracks}，{folders}。按一下以更改資料夾。",
   "lib.scanning": "正在掃描 {done}/{total}",
+  "lib.looking": { "other": "已找到 {n} 個檔案" },
   "lib.foldersDialog": "資料庫資料夾",
   "lib.androidTitle": "手機上的音樂",
   "lib.iosTitle": "iPhone 上的音樂",

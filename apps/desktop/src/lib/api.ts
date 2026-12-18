@@ -386,6 +386,7 @@ export interface LibraryStatus {
   skipped: string[];
   /** The folders of `folders` a phone always has: they can be skipped, not removed. */
   fixed: string[];
+  /** [done, total] while a scan runs; [found so far, 0] while its files are still being looked for. */
   scanning: [number, number] | null;
   albums: number;
   tracks: number;

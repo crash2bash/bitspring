@@ -47,7 +47,7 @@ struct Inner {
     /// Album folders → whether a cover picture is in them, as the last scan found: the album
     /// list asks this, not the disk (on a network drive a look per album held it for a minute).
     folder_covers: Arc<HashMap<String, FolderCover>>,
-    /// (done, total) while a scan runs.
+    /// (done, total) while a scan runs; (found so far, 0) while its files are still being looked for.
     progress: Option<(usize, usize)>,
     /// The folders changed (or a rescan was asked for) while a scan was running: scan once more.
     again: bool,

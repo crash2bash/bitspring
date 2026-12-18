@@ -82,10 +82,10 @@ struct FoldersSheet: View {
                         .disabled(status.progress != nil)
                         if let p = status.progress {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(s.t("lib.scanning", ["done": s.num(p.done), "total": s.num(p.total)]))
+                                Text(s.scanText(done: p.done, total: p.total))
                                     .font(BrandType.body)
                                     .foregroundStyle(Palette.mist)
-                                ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+                                ProgressView(value: LibraryStatus.scanFraction(done: p.done, total: p.total))
                                     .tint(Palette.porcelain)
                             }
                             .padding(.vertical, 4)

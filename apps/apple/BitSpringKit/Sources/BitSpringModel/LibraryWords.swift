@@ -55,6 +55,14 @@ extension Strings {
         view == .tracks ? tn("lib.nTracks", Double(tracks)) : tn("lib.nAlbums", Double(albums))
     }
 
+    /// A scan's progress: "Scanning 12 of 340", or, while the files are still being looked for,
+    /// "1,200 files found". (Library.svelte's `scanText`.)
+    public func scanText(done: Int, total: Int) -> String {
+        total > 0
+            ? t("lib.scanning", ["done": num(done), "total": num(total)])
+            : tn("lib.looking", Double(done))
+    }
+
     /// The count in the playlists' section: the library's albums, as the web UI says it there.
     public func libraryCount(_ status: LibraryStatus?) -> String {
         tn("lib.nAlbums", Double(status?.albums ?? 0))

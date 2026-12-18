@@ -366,6 +366,7 @@
   "lib.inFolders": { "one": "{n} mappában", "other": "{n} mappában" },
   "lib.foldersTip": "{tracks} {folders}. Kattints a mappák módosításához.",
   "lib.scanning": "Beolvasás: {done}/{total}",
+  "lib.looking": { "one": "{n} fájl megtalálva", "other": "{n} fájl megtalálva" },
   "lib.foldersDialog": "Könyvtármappák",
   "lib.androidTitle": "Zene a telefonon",
   "lib.iosTitle": "Zene az iPhone-on",

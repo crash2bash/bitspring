@@ -366,6 +366,7 @@
   "lib.inFolders": { "one": "v {n} složce", "few": "v {n} složkách", "many": "v {n} složkách", "other": "v {n} složkách" },
   "lib.foldersTip": "{tracks} {folders}. Kliknutím změníte složky.",
   "lib.scanning": "Prohledávání: {done} z {total}",
+  "lib.looking": { "one": "Nalezen {n} soubor", "few": "Nalezeny {n} soubory", "many": "Nalezeno {n} souboru", "other": "Nalezeno {n} souborů" },
   "lib.foldersDialog": "Složky knihovny",
   "lib.androidTitle": "Hudba v telefonu",
   "lib.iosTitle": "Hudba v iPhonu",

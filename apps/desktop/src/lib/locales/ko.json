@@ -366,6 +366,7 @@
   "lib.inFolders": { "other": "폴더 {n}개" },
   "lib.foldersTip": "{folders}에 {tracks}. 클릭하면 폴더를 변경할 수 있습니다.",
   "lib.scanning": "스캔 중 {done}/{total}",
+  "lib.looking": { "other": "파일 {n}개 찾음" },
   "lib.foldersDialog": "보관함 폴더",
   "lib.androidTitle": "휴대폰의 음악",
   "lib.iosTitle": "iPhone의 음악",
