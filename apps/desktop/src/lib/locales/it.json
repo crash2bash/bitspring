@@ -801,6 +801,7 @@
   "upd.check": "Controlla aggiornamenti",
   "upd.checking": "Controllo in corso…",
   "upd.upToDate": "Hai l’ultima versione.",
+  "about.privacy": "Privacy",
   "error.updateFailed": "aggiornamento non riuscito: {detail}",
   "error.catalogUnavailable": "impossibile scaricare il catalogo delle cuffie: {detail}",
   "error.installNotAllowed": "consenti a BitSpring di installare app nella schermata delle impostazioni appena aperta, poi tocca di nuovo «Scarica e installa»",

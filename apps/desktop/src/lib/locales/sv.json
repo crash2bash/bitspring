@@ -801,6 +801,7 @@
   "upd.check": "Sök efter uppdateringar",
   "upd.checking": "Söker…",
   "upd.upToDate": "Du har den senaste versionen.",
+  "about.privacy": "Integritet",
   "error.updateFailed": "uppdateringen misslyckades: {detail}",
   "error.catalogUnavailable": "kunde inte hämta hörlurskatalogen: {detail}",
   "error.installNotAllowed": "tillåt BitSpring att installera appar på inställningsskärmen som just öppnades och tryck sedan på ”Hämta och installera” igen",

@@ -806,6 +806,7 @@
   "upd.check": "Sprawdź aktualizacje",
   "upd.checking": "Sprawdzanie…",
   "upd.upToDate": "Masz najnowszą wersję.",
+  "about.privacy": "Prywatność",
   "error.updateFailed": "aktualizacja się nie powiodła: {detail}",
   "error.catalogUnavailable": "nie udało się pobrać katalogu słuchawek: {detail}",
   "error.installNotAllowed": "zezwól BitSpring na instalowanie aplikacji na właśnie otwartym ekranie ustawień, a potem ponownie naciśnij „Pobierz i zainstaluj”",

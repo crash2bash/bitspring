@@ -801,6 +801,7 @@
   "upd.check": "检查更新",
   "upd.checking": "正在检查…",
   "upd.upToDate": "已是最新版本。",
+  "about.privacy": "隐私",
   "error.updateFailed": "更新失败：{detail}",
   "error.catalogUnavailable": "无法下载耳机目录：{detail}",
   "error.installNotAllowed": "请在刚打开的设置页面中允许 BitSpring 安装应用，然后再次点按“下载并安装”",

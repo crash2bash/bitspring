@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -277,7 +278,7 @@ private fun Crossfade(player: PlayerState) {
 /**
  * The version, and for the builds that update themselves (`update_check` says `enabled`) what the
  * last check found and a way to check now, or back to the update notice put away with "Later";
- * the website opens in the browser. (Installing is the update notice's.)
+ * the website and its privacy policy open in the browser. (Installing is the update notice's.)
  */
 @Composable
 private fun About(updates: Updates) {
@@ -296,7 +297,12 @@ private fun About(updates: Updates) {
                 val error = updates.error
                 if (error != null && update == null) Text(s.errorText(error), style = Type.body, color = c.alarm, modifier = Modifier.padding(top = 4.dp))
             }
-            QuietLink("bitspring.app", { runCatching { uri.openUri(SITE) } }, Modifier.padding(top = 2.dp))
+            // The privacy policy beside the site (Google Play asks for a link to it inside the app),
+            // under it where a long translation leaves no room.
+            FlowRow(Modifier.padding(top = 2.dp)) {
+                QuietLink("bitspring.app", { runCatching { uri.openUri(SITE) } })
+                QuietLink(s.t("about.privacy"), { runCatching { uri.openUri("$SITE/privacy/") } }, Modifier.padding(start = 8.dp))
+            }
         }
         if (updates.enabled) {
             val update = updates.update

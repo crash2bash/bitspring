@@ -829,6 +829,7 @@
   "upd.check": "التحقق من وجود تحديثات",
   "upd.checking": "جارٍ التحقق…",
   "upd.upToDate": "لديك أحدث إصدار.",
+  "about.privacy": "الخصوصية",
   "error.updateFailed": "فشل التحديث: {detail}",
   "error.catalogUnavailable": "تعذّر تنزيل كتالوج السماعات: {detail}",
   "error.installNotAllowed": "اسمح لـBitSpring بتثبيت التطبيقات في شاشة الإعدادات التي فُتحت للتو، ثم اضغط «تنزيل وتثبيت» مجددًا",

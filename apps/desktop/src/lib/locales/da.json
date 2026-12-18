@@ -801,6 +801,7 @@
   "upd.check": "Søg efter opdateringer",
   "upd.checking": "Søger…",
   "upd.upToDate": "Du har den nyeste version.",
+  "about.privacy": "Privatliv",
   "error.updateFailed": "opdateringen mislykkedes: {detail}",
   "error.catalogUnavailable": "kunne ikke hente hovedtelefonkataloget: {detail}",
   "error.installNotAllowed": "tillad BitSpring at installere apps på den indstillingsskærm, der lige er åbnet, og tryk så på »Hent og installér« igen",

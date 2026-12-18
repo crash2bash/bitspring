@@ -801,6 +801,7 @@
   "upd.check": "Nach Updates suchen",
   "upd.checking": "Suche läuft…",
   "upd.upToDate": "Du hast die neueste Version.",
+  "about.privacy": "Datenschutz",
   "error.updateFailed": "das Update ist fehlgeschlagen: {detail}",
   "error.catalogUnavailable": "der Kopfhörerkatalog ließ sich nicht laden: {detail}",
   "error.installNotAllowed": "erlaube BitSpring auf dem gerade geöffneten Einstellungsbildschirm, Apps zu installieren, und tippe dann erneut auf „Herunterladen und installieren“",

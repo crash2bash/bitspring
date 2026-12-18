@@ -801,6 +801,7 @@
   "upd.check": "アップデートを確認",
   "upd.checking": "確認中…",
   "upd.upToDate": "最新バージョンです。",
+  "about.privacy": "プライバシー",
   "error.updateFailed": "アップデートに失敗しました：{detail}",
   "error.catalogUnavailable": "ヘッドホンカタログをダウンロードできませんでした：{detail}",
   "error.installNotAllowed": "開いた設定画面でBitSpringにアプリのインストールを許可してから、もう一度「ダウンロードしてインストール」を押してください",
