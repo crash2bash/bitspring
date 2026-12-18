@@ -1053,7 +1053,11 @@ class PlayerState(
                 val back = if (blindTest) null else OutputsGone.back(devices, leftBehind, standIn, selected, leftWith)
                 if (back != null) {
                     Log.i(TAG, "outputs: ${back.name} is back, picked again")
-                    selectOutput(back.uid)
+                    // (The track goes on there from where it is now: out of sight, the last
+                    // status can be long out of date.)
+                    runCatching { catchUp() }
+                    // (Unless another one was picked during that look.)
+                    if (selected == standIn) selectOutput(back.uid)
                 }
                 if (back != null || selected != standIn) forgetLeftBehind()
             }
@@ -1211,7 +1215,12 @@ class PlayerState(
             if (!there() || selected != d.uid) return@launch
             // (A track still loaded that wasn't opened on this output is another's.)
             val elsewhere = status.active && !status.finished && played?.second != d.uid
-            if (!elsewhere && pausedOnQueue()) onRemote(RemoteCommand(kind = "resume"))
+            if (!elsewhere && pausedOnQueue()) {
+                onRemote(RemoteCommand(kind = "resume"))
+                // (Pulled out while the track was being opened, which nothing pauses: it must
+                // not go on from the speaker. Another output picked meanwhile is the user's.)
+                if (devices.none { it.uid == d.uid }) pauseForGoneOutput("${d.name} went as it was to play")
+            }
         }
     }
 

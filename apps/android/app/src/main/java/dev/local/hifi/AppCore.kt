@@ -290,12 +290,12 @@ class AppCore(private val app: App, val backend: Backend) {
     }
 
     /** An output was plugged in: the player moves to it, and with Settings' "Play when
-     *  headphones are connected" plays there. Only with a session on or the screens up, asked
-     *  once the output is there: with neither, Android 12+ wouldn't let the playback service
-     *  start for a track begun now. */
+     *  headphones are connected" plays there. Only with the screens up or a session whose
+     *  service is still foreground, asked once the output is there: with neither, Android 12+
+     *  wouldn't let the playback service start (or come back) for a track begun now. */
     private fun plugged(p: Plugged) {
         Log.i(App.TAG, "output plugged in: $p")
-        player.outputPlugged(p) { settings.playOnPlug && (PlaybackService.isLive || player.onScreen) }
+        player.outputPlugged(p) { settings.playOnPlug && (PlaybackService.keepsPlayingUnseen || player.onScreen) }
     }
 
     /**
