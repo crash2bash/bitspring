@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.30.7",
+    "tag": "android-v0.30.7",
+    "name": "BitSpring 0.30.7 for Android",
+    "date": "2026-12-18T14:05:28Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/android-v0.30.7",
+    "notes": "- **Folders play through**: when music started in Folders reaches a folder's last track, the next folder follows instead of silence. On by default, **Settings → Playback → Play folders through**; not with repeat or shuffle.\n- **Headphones pulled out or put in their case**: the music pauses instead of going on from the speaker. This covers wired and Bluetooth headphones.\n- **An output that is gone no longer stays picked**: the phone's own output takes over, so Play works at once, and the headphones are picked again when they are back.\n- **Plug in and listen**: sound moves to wired headphones or a USB DAC as soon as they are connected, with that output's own equalizer and Bit-perfect choice.\n- **Play when headphones are connected**: a new switch in **Settings → Playback**, off by default. With it on, paused music also starts playing on what was plugged in.\n- **Queue**: the queue screen no longer crashes when the queue grows while it is open.\n- **Privacy policy**: a link in Settings → About.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.30.6",
     "tag": "android-v0.30.6",
     "name": "BitSpring 0.30.6 for Android",
