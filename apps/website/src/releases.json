@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.30.8",
+    "tag": "android-v0.30.8",
+    "name": "BitSpring 0.30.8 for Android",
+    "date": "2026-12-18T15:43:18Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/android-v0.30.8",
+    "notes": "- **Music inside zip and rar archives**: an album kept as an archive is in Albums, Tracks and Folders (the archive is a folder there) and plays without being unpacked, with its tags, cover and CUE sheet. FLAC, WAV, AIFF, ALAC, AAC, MP3, Vorbis and Opus play from an archive; DSD, APE, WavPack, TTA, DTS and SACD images need unpacking first.\n- **Archives need \"All files access\"**: Android hides zip and rar files from a player without it. The card in the library's folder list turns it on, and now says so.\n- **What is not read**: archives with a password, the oldest RAR compression (1.5, 2.x) and RAR 7's new one. A solid RAR plays, but its later tracks start late.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.30.7",
     "tag": "android-v0.30.7",
     "name": "BitSpring 0.30.7 for Android",
