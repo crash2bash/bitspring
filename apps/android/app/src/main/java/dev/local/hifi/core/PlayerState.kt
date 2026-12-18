@@ -552,7 +552,7 @@ class PlayerState(
         } else {
             emptySet()
         }
-        val there = withContext(Dispatchers.IO) { before.paths.toSet().associateWith { stillThere(it, known, signedIn) { f -> File(f).exists() } } }
+        val there = withContext(Dispatchers.IO) { before.paths.toSet().associateWith { stillThere(it, known, signedIn) { f -> File(f).isFile } } }
         // (Changed meanwhile: the listener's doing, which comes first.)
         if (q != before || waiting != w) return
         val kept = dropGone(before, w) { there.getValue(it) }

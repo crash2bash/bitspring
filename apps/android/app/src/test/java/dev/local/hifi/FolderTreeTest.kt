@@ -68,6 +68,25 @@ class FolderTreeTest {
     }
 
     @Test
+    fun anArchiveIsAFolderOfItsTracks() {
+        val zip = "$MUSIC/Kaleo - Surface Sounds.zip"
+        val tr = tree(library + listOf(
+            t("$zip/CD 1/02 Break My Baby.flac", album = "surface", n = 2),
+            t("$zip/CD 1/01 Brother Run Fast.flac", album = "surface", n = 1),
+            t("$zip/Bonus.rar/Image.flac#cue:0-100", album = "bonus", n = 1),
+        ))
+        // Among the folders beside it, by its name with the extension (it is what the file is called).
+        assertEquals(listOf("Kaleo - A.B", "Kaleo - Surface Sounds.zip", "БИ-2"), tr.start!!.folders.map { it.name })
+        val archive = tr.find(zip)!!
+        assertEquals(listOf("Bonus.rar", "CD 1"), archive.folders.map { it.name })
+        assertEquals(listOf("01 Brother Run Fast.flac", "02 Break My Baby.flac"), archive.folders[1].tracks.map { it.title })
+        assertEquals(3, archive.trackCount)
+        assertSame(archive.folders[1], tr.folderOf("$zip/CD 1/01 Brother Run Fast.flac"))
+        assertSame(archive.folders[0], tr.folderOf("$zip/Bonus.rar/Image.flac#cue:0-100"))
+        assertEquals("$zip/CD 1", commonFolder(listOf("$zip/CD 1/01 Brother Run Fast.flac", "$zip/CD 1/02 Break My Baby.flac")))
+    }
+
+    @Test
     fun playAllGoesThroughTheSubfoldersInTheOrderShown() {
         val spirit = tree(library).find("$bi2/07.2) 2011 - Spirit")!!
         assertEquals(listOf("1. Main CD", "2. Bonus CD"), spirit.folders.map { it.name })

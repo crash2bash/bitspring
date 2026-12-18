@@ -309,6 +309,11 @@ impl Library {
                 }
             }
         }
+        // A compressed track of an archive is unpacked into a file while it plays: in the cache
+        // folder (a phone gives the app no other one to write in).
+        if let Ok(cache) = app.path().app_cache_dir() {
+            hifi_engine::archive::keep_scratch_in(cache.join("unpack"));
+        }
         #[cfg(target_os = "android")]
         {
             if let Some(d) = hidden_sheets_dir(app) {
@@ -709,7 +714,8 @@ fn keep_cover(dir: &Path, id: &str, mime: &str, bytes: &[u8]) -> Option<PathBuf>
     Some(out)
 }
 
-/// The file a track's embedded art is in: a CUE sheet's track is a part of its image.
+/// What a track's embedded art is read from: a CUE sheet's track is a part of its image. (A
+/// track inside an archive is its path there: the archive is the file that changes.)
 fn cover_source(track: &str) -> &Path {
     Path::new(hifi_engine::cue::split(track).0)
 }
@@ -726,7 +732,7 @@ fn whole_cover(app: &AppHandle, id: &str, track: &str) -> Option<PathBuf> {
     let dir = covers_dir(app)?.join("full");
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     if let Some(made) = cached_cover(&dir, id)
-        && let (Some(at), Some(changed)) = (modified(&made), modified(source))
+        && let (Some(at), Some(changed)) = (modified(&made), modified(Path::new(hifi_engine::source_file(track))))
         && at >= changed
     {
         // shown last: the last to go

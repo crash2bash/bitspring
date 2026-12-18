@@ -23,6 +23,15 @@ fun filePath(p: String): String = if ('#' !in p) p else p.replace(CUE_PART, "").
 private val CUE_PART = Regex("#cue:\\d+-\\d*$")
 private val SACD_PART = Regex("#sacd:\\d+$")
 
+/**
+ * The archives [p] may be a track of, outermost first: a track inside a zip or rar is listed as
+ * a file in a folder of the archive's name ("/Music/Album.zip/CD 1/01.flac"), which a folder
+ * with such a name looks like too. Whether one is there, as a file, says which it is.
+ */
+fun archivesOf(p: String): List<String> = ARCHIVE_STEP.findAll(filePath(p)).map { p.substring(0, it.range.last) }.toList()
+
+private val ARCHIVE_STEP = Regex("\\.(zip|rar)[/\\\\]", RegexOption.IGNORE_CASE)
+
 /** "FLAC" from a path. */
 fun formatOf(path: String): String? = filePath(path).substringAfterLast('.', "").uppercase().ifEmpty { null }
 
