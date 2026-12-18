@@ -5,6 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.local.hifi.core.AlbumChecks
@@ -88,6 +93,7 @@ class AppCore(private val app: App, val backend: Backend) {
         // Folders played through: the next folder comes from here, the screens open or not.
         player.folderAfter = { last -> folderAfter(last) }
         watchUsb(app)
+        watchOutputs(app)
         // Settings' "Skip tracks with volume keys", for the media session (on unless switched off).
         scope.launch { snapshotFlow { settings.volumeSkip }.collect { PlaybackService.volumeSkip(app, it) } }
         watchWidgets(app)
@@ -252,10 +258,46 @@ class AppCore(private val app: App, val backend: Backend) {
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) = player.recheckUsbAccess()
+            override fun onReceive(c: Context, intent: Intent) {
+                player.recheckUsbAccess()
+                // (A DAC our driver holds is no output of Android's: no AudioDeviceCallback tells
+                // of it going or coming, this does.)
+                player.outputsChanged()
+            }
         }
         // (System broadcasts reach a receiver that isn't exported; this one runs on the main thread.)
         runCatching { ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }
+    }
+
+    /**
+     * Headphones pulled out or Bluetooth ones gone: Android's "becoming noisy" (sent before the
+     * sound moves to the speaker) pauses what plays, as in other players; and Android's outputs
+     * coming or going are read again at once, so the list never keeps one that is gone (nor
+     * misses one back). See PlayerState.becomingNoisy and refreshDevices.
+     */
+    private fun watchOutputs(app: App) {
+        if (backend is FakeBackend) return
+        val noisy = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) player.becomingNoisy()
+            }
+        }
+        runCatching { ContextCompat.registerReceiver(app, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED) }
+        val am = app.getSystemService(AudioManager::class.java) ?: return
+        am.registerAudioDeviceCallback(object : AudioDeviceCallback() {
+            // (Registering reports every device there is as added: the list is read at start anyway.)
+            private var first = true
+            override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+                if (first) {
+                    first = false
+                    return
+                }
+                if (added.any { it.isSink }) player.outputsChanged()
+            }
+            override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+                if (removed.any { it.isSink }) player.outputsChanged()
+            }
+        }, Handler(Looper.getMainLooper()))
     }
 
     /** Debug builds: the first answers from the core, in logcat (`adb logcat -s BitSpring`). */
