@@ -52,13 +52,15 @@ object UsbAudio {
 
   private fun find(m: UsbManager, deviceId: Int): UsbDevice? = m.deviceList.values.firstOrNull { it.deviceId == deviceId }
 
-  internal fun deviceOf(intent: Intent): UsbDevice? =
+  internal fun deviceOf(intent: Intent): UsbDevice? = runCatching {
     if (Build.VERSION.SDK_INT >= 33) {
       intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
     } else {
+      // (An intent from outside may carry anything under that name: no cast that can throw.)
       @Suppress("DEPRECATION")
-      intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+      intent.getParcelableExtra<android.os.Parcelable>(UsbManager.EXTRA_DEVICE) as? UsbDevice
     }
+  }.getOrNull()
 
   /**
    * The device can play: an AudioStreaming interface (audio class, subclass 2) with an

@@ -1049,7 +1049,8 @@ class PlayerState(
                 if (leftBehind != null) standIn = selected
             } else {
                 // The one left behind is back, and the stand-in still picked: picked again.
-                val back = OutputsGone.back(devices, leftBehind, standIn, selected, leftWith)
+                // (Not under a blind test, which has the player: the next look does it.)
+                val back = if (blindTest) null else OutputsGone.back(devices, leftBehind, standIn, selected, leftWith)
                 if (back != null) {
                     Log.i(TAG, "outputs: ${back.name} is back, picked again")
                     selectOutput(back.uid)
@@ -1173,8 +1174,10 @@ class PlayerState(
         // back, see [refreshDevices]: that switch is then the one waited for.)
         val before = switching
         scope.launch {
-            // (A plug at the start waits for the first look at the outputs, see [load].)
+            // (A plug at the start waits for the first look at the outputs, see [load], and
+            // for the queue to be back: without it there would be nothing to play.)
             devicesSettled.await()
+            cameBack.await()
             var found: Device? = null
             for (wait in PLUG_WAITS_MS) {
                 delay(wait)
@@ -1186,12 +1189,15 @@ class PlayerState(
             val d = found ?: return@launch
             // A track being opened goes to the output picked when it started: the switch
             // waits for it, so it moves that track too.
-            withTimeoutOrNull(START_WAIT_MS) { snapshotFlow { loading }.first { !it } }
-            if (mine != plugs || isNetworkUid(selected) || blindTest) return@launch
+            // (Still being opened after all that time: it stays where it was started.)
+            withTimeoutOrNull(START_WAIT_MS) { snapshotFlow { loading }.first { !it } } ?: return@launch
+            // (Pulled out again while this waited: the list, read at every change, has lost it.)
+            fun there() = mine == plugs && devices.any { it.uid == d.uid }
+            if (!there() || isNetworkUid(selected) || blindTest) return@launch
             // The track moves on from where it is now: out of sight the status is as old as
             // the last event, and the switch restarts it at the status's position.
             runCatching { catchUp() }
-            if (mine != plugs) return@launch
+            if (!there() || blindTest) return@launch
             if (selected != d.uid) {
                 forgetLeftBehind()
                 selectOutput(d.uid)
@@ -1199,8 +1205,10 @@ class PlayerState(
             // The track moves there first (paused as it was), then plays; not if it couldn't
             // be opened there (it stays as it is, rather than start over or play elsewhere).
             val moved = switching.takeIf { it !== before }?.await() ?: true
-            if (!moved || mine != plugs || selected != d.uid || !mayPlay()) return@launch
+            if (!moved || !there() || selected != d.uid || !mayPlay()) return@launch
             runCatching { catchUp() }
+            // (Gone or another one picked during that look: nothing plays from the speaker.)
+            if (!there() || selected != d.uid) return@launch
             // (A track still loaded that wasn't opened on this output is another's.)
             val elsewhere = status.active && !status.finished && played?.second != d.uid
             if (!elsewhere && pausedOnQueue()) onRemote(RemoteCommand(kind = "resume"))
