@@ -163,6 +163,28 @@ class FolderTree private constructor(
     fun folderOf(path: String): FolderNode? = byPath[parentOf(filePath(path))]
 
     /**
+     * The folder whose own files play after [node]'s, in the order the section plays (each
+     * folder's folders first, then its own files), on across the whole tree: the next folder
+     * beside it (down to its first files), else the one above it (its own files come after its
+     * folders'). Folders with no files of their own are passed. Null after the last one.
+     */
+    fun after(node: FolderNode): FolderNode? {
+        var n = nextInOrder(node)
+        while (n != null && n.tracks.isEmpty()) n = nextInOrder(n)
+        return n
+    }
+
+    private fun nextInOrder(n: FolderNode): FolderNode? {
+        val beside = n.parent?.folders ?: roots
+        val i = beside.indexOfFirst { it === n }
+        if (i < 0) return null
+        if (i + 1 >= beside.size) return n.parent
+        var first = beside[i + 1]
+        while (first.folders.isNotEmpty()) first = first.folders[0]
+        return first
+    }
+
+    /**
      * The search inside [from] (everywhere for null): the folders whose names hold [term], and
      * the tracks whose title, artist, album or file name do, each in the order shown.
      */
@@ -218,6 +240,14 @@ class FolderTree private constructor(
         }
     }
 }
+
+/**
+ * The Folders section's tree of the library: [tracks] under the library [folders], less what the
+ * hi-res filter ([hiResOnly]) and the heart filter ([favs]: the hearted tracks' paths, null for
+ * off) leave out (a folder with nothing left goes).
+ */
+fun libraryFolderTree(tracks: List<LibTrack>, folders: List<String>, hiResOnly: Boolean, favs: Set<String>?, order: TextOrder, hasCover: (String) -> Boolean): FolderTree =
+    FolderTree.build(tracks.filter { (!hiResOnly || it.hiRes) && (favs == null || it.path in favs) }, folders, order, hasCover)
 
 /** Whether the search [term] (lower case) is in the track's title, artist, album or file name. */
 private fun trackMatches(t: LibTrack, term: String): Boolean =

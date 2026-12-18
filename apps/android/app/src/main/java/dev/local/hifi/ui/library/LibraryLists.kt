@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import dev.local.hifi.core.Album
-import dev.local.hifi.core.FolderTree
+import dev.local.hifi.core.libraryFolderTree
 import dev.local.hifi.core.IcuOrder
 import dev.local.hifi.core.LibTrack
 import dev.local.hifi.core.LibFilter
@@ -103,8 +103,7 @@ fun KeepLibraryLists(library: LibraryState, marks: MarksStore, nav: LibraryNav) 
             if (inputs == null || inputs == nav.folderInputs) return@collectLatest
             val tree = withContext(Dispatchers.Default) {
                 val covers = inputs.albums.filter { it.hasCover }.mapTo(HashSet()) { it.id }
-                val tracks = inputs.tracks.filter { (!inputs.hiResOnly || it.hiRes) && (inputs.favs == null || it.path in inputs.favs) }
-                FolderTree.build(tracks, inputs.folders, IcuOrder(inputs.tag)) { it in covers }
+                libraryFolderTree(inputs.tracks, inputs.folders, inputs.hiResOnly, inputs.favs, IcuOrder(inputs.tag)) { it in covers }
             }
             nav.folderTree = tree
             nav.folderInputs = inputs

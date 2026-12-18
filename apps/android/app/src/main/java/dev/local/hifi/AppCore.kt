@@ -16,6 +16,13 @@ import dev.local.hifi.core.AlbumChecks
 import dev.local.hifi.core.Backend
 import dev.local.hifi.core.CrashReports
 import dev.local.hifi.core.FakeBackend
+import dev.local.hifi.core.FolderSort
+import dev.local.hifi.core.FolderTree
+import dev.local.hifi.core.IcuOrder
+import dev.local.hifi.core.LibTrack
+import dev.local.hifi.core.PlayOnNext
+import dev.local.hifi.core.libraryFolderTree
+import dev.local.hifi.core.playOnAfter
 import dev.local.hifi.core.Labels
 import dev.local.hifi.core.LibraryState
 import dev.local.hifi.core.MarksStore
@@ -46,6 +53,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
@@ -84,8 +92,10 @@ class AppCore(private val app: App, val backend: Backend) {
             snapshotFlow { library.complete }.first { it }
             player.dropGoneEntries(library.tracks.mapTo(HashSet()) { it.path })
         }
+        // Folders played through: the next folder comes from here, the screens open or not.
+        player.folderAfter = { last -> folderAfter(last) }
         watchUsb(app)
-        watchJack(app)
+        watchOutputs(app)
         // Settings' "Skip tracks with volume keys", for the media session (on unless switched off).
         scope.launch { snapshotFlow { settings.volumeSkip }.collect { PlaybackService.volumeSkip(app, it) } }
         watchWidgets(app)
@@ -93,6 +103,36 @@ class AppCore(private val app: App, val backend: Backend) {
         // (The stand-in has no updates to look for.)
         if (backend !is FakeBackend) updates.start()
         if (BuildConfig.DEBUG && backend !is FakeBackend) scope.launch { probe() }
+    }
+
+    /** What a tree for folders played through was built from: the same tree until one of them changes. */
+    private class PlayOnInputs(val tracks: List<LibTrack>, val folders: List<String>, val hiResOnly: Boolean, val favs: Set<String>?, val tag: String) {
+        fun same(o: PlayOnInputs) = o.tracks === tracks && o.folders == folders && o.hiResOnly == hiResOnly && o.favs == favs && o.tag == tag
+    }
+
+    private var playOnTree: Pair<PlayOnInputs, FolderTree>? = null
+
+    /**
+     * The folder after the track at [last], by the tree the Folders section shows (the library
+     * as it stands, with the section's filters, in the app's language), its files in the order
+     * chosen on the section's toolbar. Worked out off the main thread; the tree is kept until
+     * the library, the filters or the language change.
+     */
+    private suspend fun folderAfter(last: String): PlayOnNext? {
+        library.loadedOnce()
+        val l = app.resources.configuration.locales
+        val tag = resolveLocale(settings.string("language", "auto"), (0 until l.size()).map { l[it].toLanguageTag() }).tag
+        // (The keys LibraryNav keeps the section's filters and order under.)
+        val favs = if (settings.bool("lib.favOnly", false)) marks.tracks.filterValues { it.fav }.keys else null
+        val inputs = PlayOnInputs(library.tracks, library.status?.folders.orEmpty(), settings.bool("lib.hiResOnly", false), favs, tag)
+        val sort = FolderSort.of(settings.string("lib.folderSort", FolderSort.Name.id))
+        val kept = playOnTree
+        return withContext(Dispatchers.Default) {
+            val tree = kept?.takeIf { it.first.same(inputs) }?.second
+                ?: libraryFolderTree(inputs.tracks, inputs.folders, inputs.hiResOnly, inputs.favs, IcuOrder(tag)) { false }
+            withContext(Dispatchers.Main) { playOnTree = inputs to tree }
+            playOnAfter(tree, last, sort, IcuOrder(tag))
+        }
     }
 
     /**
@@ -216,7 +256,8 @@ class AppCore(private val app: App, val backend: Backend) {
      *  again (the player asks Android only when the answer can have changed). A DAC plugged in
      *  becomes the output ([PlayerState.outputPlugged]); one pulled out, the output falls back.
      *  (By the plug itself, not by Android's audio outputs: those also come and go as our own
-     *  driver takes a DAC and gives it back, which is no plug.) */
+     *  driver takes a DAC and gives it back, which is no plug. And a DAC our driver holds is no
+     *  output of Android's at all: only this tells of it.) */
     private fun watchUsb(app: App) {
         val filter = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
@@ -225,6 +266,7 @@ class AppCore(private val app: App, val backend: Backend) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
                 player.recheckUsbAccess()
+                player.outputsChanged()
                 if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
                     usbAttached(intent)
                 } else {
@@ -257,32 +299,45 @@ class AppCore(private val app: App, val backend: Backend) {
     }
 
     /**
-     * Headphones in the jack, or out of it. Android tells every output of its own as it comes
-     * and goes; a USB DAC's is left to [watchUsb]. The first call, right at the registration,
-     * lists what is there already: no plug, so those ids are known beforehand.
+     * Android's own outputs coming and going. Headphones pulled out or Bluetooth ones gone:
+     * Android's "becoming noisy" (sent before the sound moves to the speaker) pauses what plays,
+     * as in other players. Any output coming or going: the list is read again at once, so it
+     * never keeps one that is gone (nor misses one back). Headphones in the jack: the player
+     * moves to them ([plugged]); a USB DAC's plug is left to [watchUsb]. See
+     * PlayerState.becomingNoisy, refreshDevices and outputPlugged.
      */
-    private fun watchJack(app: App) {
-        val audio = app.getSystemService(AudioManager::class.java) ?: return
-        val known = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).mapTo(HashSet()) { it.id }
+    private fun watchOutputs(app: App) {
+        if (backend is FakeBackend) return
+        val noisy = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) player.becomingNoisy()
+            }
+        }
+        runCatching { ContextCompat.registerReceiver(app, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED) }
+        val am = app.getSystemService(AudioManager::class.java) ?: return
+        // (Registering reports every device there is as added: no plug, so those ids are known
+        // beforehand, and the list is read at start anyway.)
+        val known = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).mapTo(HashSet()) { it.id }
         val callback = object : AudioDeviceCallback() {
+            private var first = true
             override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
-                for (d in added) {
-                    if (!known.add(d.id) || !d.isSink) continue
-                    if (d.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || d.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) plugged(Plugged.Wired(d.id))
+                val jack = added.filter { known.add(it.id) && it.isSink && isJack(it) }
+                if (first) {
+                    first = false
+                    if (jack.isEmpty()) return
                 }
+                if (added.any { it.isSink }) player.outputsChanged()
+                for (d in jack) plugged(Plugged.Wired(d.id))
             }
 
             override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
-                var jack = false
-                for (d in removed) {
-                    known.remove(d.id)
-                    jack = jack || (d.isSink && (d.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || d.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES))
-                }
-                if (jack) player.outputUnplugged()
+                for (d in removed) known.remove(d.id)
+                if (removed.any { it.isSink }) player.outputsChanged()
+                if (removed.any { it.isSink && isJack(it) }) player.outputUnplugged()
             }
         }
         // (On the main thread, as the player's state is.)
-        runCatching { audio.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper())) }
+        runCatching { am.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper())) }
     }
 
     /** Debug builds: the first answers from the core, in logcat (`adb logcat -s BitSpring`). */
@@ -302,6 +357,10 @@ class AppCore(private val app: App, val backend: Backend) {
     }
 
     private companion object {
+        /** A headset or headphones in the jack. */
+        fun isJack(d: AudioDeviceInfo): Boolean =
+            d.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || d.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+
         /** With the app swiped away, a pause this long ends the session (see [taskRemoved]). */
         const val AWAY_PAUSE_MS = 10 * 60 * 1000L
 

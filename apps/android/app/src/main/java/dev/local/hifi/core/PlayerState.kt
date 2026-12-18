@@ -110,6 +110,9 @@ class PlayerState(
 
     private var q by mutableStateOf(QueueState())
     val queue: List<String> get() = q.paths
+    /** Each queue entry's place in the order it was added in: one of its own, kept as entries
+     *  around it go or the queue is shuffled (the queue screen's row keys). */
+    val queuePlaces: List<Int> get() = q.straight
     val index: Int get() = q.index
 
     /** Shuffle and repeat stay as they were left, from launch to launch. */
@@ -120,6 +123,30 @@ class PlayerState(
     var playedFrom: PlayedFrom?
         get() = PlayedFrom.decode(settings.string("playedFrom", ""))
         private set(v) = settings.putString("playedFrom", v?.encode() ?: "")
+
+    /** Folders played through: a queue started in the Folders section goes on with the next folder (see [playsOn]). */
+    var folderPlayOn by mutableStateOf(settings.bool("folderPlayOn", true))
+        private set
+
+    /** The last track a folder put at the end of the queue, kept across starts: while the queue
+     *  still ends with it, the next folder follows it (null: the queue came from elsewhere). */
+    private var playOnTail by mutableStateOf(settings.string("folderPlayOnTail", "").ifEmpty { null })
+
+    private fun markPlayOnTail(path: String?) {
+        playOnTail = path
+        settings.putString("folderPlayOnTail", path ?: "")
+    }
+
+    /**
+     * The next folder after the track at the queue's end, as the library's Folders section
+     * orders it (set by the library: the tree and its order are there). Null: nothing follows.
+     */
+    var folderAfter: (suspend (last: String) -> PlayOnNext?)? = null
+
+    fun switchFolderPlayOn(on: Boolean) {
+        folderPlayOn = on
+        settings.putBool("folderPlayOn", on)
+    }
     var repeat by mutableStateOf(settings.choice("repeat", REPEATS, "off"))
         private set
 
@@ -328,6 +355,7 @@ class PlayerState(
 
     /** The track the queue starts on, from wherever the app got it (the stand-in's demo). */
     fun adoptQueue(paths: List<String>, at: Int) {
+        markPlayOnTail(null)
         setQueue(QueueState().replace(paths).copy(index = at))
     }
 
@@ -385,6 +413,7 @@ class PlayerState(
         queueMirror.trySend(Unit)
         modesMirror.trySend(Unit)
         scope.launch { comeBack() }
+        playOnWatch()
         scope.launch {
             api.events.collect { e ->
                 when (e.name) {
@@ -703,15 +732,44 @@ class PlayerState(
     }
 
     /**
+     * The queue goes on into the next folder as its last track starts (or is waited at), while
+     * [playsOn] says so: added then, the engine has it to open ahead, with no gap. One folder at
+     * a time, and only if the queue is still as it was when the next one was looked for.
+     */
+    private fun playOnWatch() {
+        scope.launch {
+            snapshotFlow {
+                // (Not while a track starts: a queue just replaced still has the old one's index
+                // until the new one plays, and that may point at the new queue's last entry.)
+                val settled = !loading && (waiting != null || now?.path == q.paths.getOrNull(q.index))
+                val ask = playsOn(folderPlayOn, q.index, q.paths, playOnTail, repeat, shuffle) && settled && !testing && !status.finished
+                if (ask) q else null
+            }.collectLatest { asked ->
+                val last = asked?.paths?.lastOrNull() ?: return@collectLatest
+                val next = runCatching { folderAfter?.invoke(last) }.getOrNull() ?: return@collectLatest
+                if (q != asked || playOnTail != last) return@collectLatest
+                setQueue(q.append(next.paths))
+                markPlayOnTail(next.paths.last())
+                // (Its tracks' covers lead into the Folders section; the earlier folders' to their albums,
+                // as anything else in the queue does.)
+                playedFrom = PlayedFrom(PlayedFrom.Kind.Folder, next.folder)
+                Log.i(TAG, "folders played through: ${next.paths.size} tracks of the next folder added")
+            }
+        }
+    }
+
+    /**
      * Replace the queue with [paths] and play from [start] (library "Play"). With shuffle on, the
      * rest follows in a random order. [from]: where in the library it was started (null: elsewhere).
      */
-    fun playPaths(paths: List<String>, start: Int, from: PlayedFrom? = null) {
+    fun playPaths(paths: List<String>, start: Int, from: PlayedFrom? = null, playOn: Boolean = false) {
         playedFrom = from
-        scope.launch { playPathsNow(paths, start) }
+        scope.launch { playPathsNow(paths, start, playOn) }
     }
 
-    private suspend fun playPathsNow(paths: List<String>, start: Int) {
+    private suspend fun playPathsNow(paths: List<String>, start: Int, playOn: Boolean = false) {
+        // (A folder's tracks in the order shown go on into the next folder; anything else stops at its end.)
+        markPlayOnTail(if (playOn) paths.lastOrNull() else null)
         var from = start
         setQueue(q.replace(paths))
         if (shuffle) {
@@ -725,6 +783,7 @@ class PlayerState(
     fun playShuffled(paths: List<String>, from: PlayedFrom? = null) {
         if (paths.isEmpty()) return
         playedFrom = from
+        markPlayOnTail(null)
         scope.launch {
             setShuffleFlag(true)
             setQueue(q.replace(paths).copy(index = -1).let { it.reorder(shuffledOrder(it.paths.size, -1)) })
@@ -740,6 +799,8 @@ class PlayerState(
     }
 
     private suspend fun enqueueNow(paths: List<String>) {
+        // (Added to by hand, the queue is the listener's: it stops at its end.)
+        if (paths.isNotEmpty()) markPlayOnTail(null)
         val first = q.paths.size
         setQueue(q.append(paths))
         // (Waiting to resume, a track is there, paused: what is added waits behind it.)
@@ -766,6 +827,7 @@ class PlayerState(
     /** The listener empties the queue: the place kept goes with it (that is what he means). */
     fun clearQueue() {
         waiting = null
+        markPlayOnTail(null)
         quietly { api.stop() }
         setQueue(q.replace(emptyList()).copy(index = -1))
         showNow(null)
@@ -962,13 +1024,37 @@ class PlayerState(
 
     // ---- outputs -----------------------------------------------------------------------------
 
-    /** Read the outputs again; the picked one gone, the system's default takes its place. */
-    suspend fun refreshDevices(search: Boolean = isNetworkUid(selected)) {
+    /**
+     * Read the outputs again; the picked one gone, what plays there pauses and the system's
+     * default takes its place, until the one gone is back (see [leftBehind]).
+     */
+    suspend fun refreshDevices(search: Boolean = isNetworkUid(selected)): Unit = deviceReads.withLock {
         try {
-            devices = api.listDevices(search)
+            val list = api.listDevices(search)
+            // The output we play on went (headphones out, Bluetooth ones in their case): pause
+            // before the default takes over, so the music doesn't go on from the speaker.
+            val gone = OutputsGone.gone(devices, list, selected)
+            if (gone != null) {
+                pauseForGoneOutput("${gone.name} is gone")
+                // (A stand-in gone in turn leaves the first one awaited, not itself.)
+                if (leftBehind == null || selected != standIn) {
+                    leftBehind = gone.key
+                    leftWith = list.filter { it.key == gone.key }.mapTo(HashSet()) { it.uid }
+                }
+            }
+            devices = list
             // A network player answers a few seconds after start-up: don't give up on it.
             if (devices.none { it.uid == selected } && !isNetworkUid(selected)) {
                 selectOutput((devices.find { it.isDefault } ?: devices.firstOrNull())?.uid ?: "")
+                if (leftBehind != null) standIn = selected
+            } else {
+                // The one left behind is back, and the stand-in still picked: picked again.
+                val back = OutputsGone.back(devices, leftBehind, standIn, selected, leftWith)
+                if (back != null) {
+                    Log.i(TAG, "outputs: ${back.name} is back, picked again")
+                    selectOutput(back.uid)
+                }
+                if (back != null || selected != standIn) forgetLeftBehind()
             }
             // (The picked output's settings key may only be known now: DoP goes by it.) After
             // the output is settled: a DAC unplugged while it played DSD over DoP must not have
@@ -1013,9 +1099,53 @@ class PlayerState(
         scope.launch { refreshDevices(search) }
     }
 
+    /** The settings key of the picked output that went away ([refreshDevices]): listed again,
+     *  it is picked again, while [standIn] (the default that took its place) is still picked. */
+    private var leftBehind: String? = null
+    private var standIn: String? = null
+    /** Outputs under [leftBehind]'s key still there when it went: none of them is it, back. */
+    private var leftWith: Set<String> = emptySet()
+
+    /** One reading of the outputs at a time: what went is told by the list before it. */
+    private val deviceReads = Mutex()
+
+    private fun forgetLeftBehind() {
+        leftBehind = null
+        standIn = null
+        leftWith = emptySet()
+    }
+
+    /** Android's outputs changed (AppCore's AudioDeviceCallback): the list follows at once,
+     *  not only when the output sheet opens. */
+    fun outputsChanged() = refreshDevicesSoon()
+
+    /**
+     * Android is about to send sound to the speaker (wired headphones pulled out, Bluetooth ones
+     * gone: ACTION_AUDIO_BECOMING_NOISY, which comes before the output leaves the list): what
+     * plays through Android pauses, as in other players. Not on a network player, nor on a DAC
+     * our own driver plays (Android's routing isn't theirs; a DAC unplugged pauses by itself).
+     */
+    fun becomingNoisy() {
+        // (Our driver plays only with exclusive access on, and says so in the signal it reports.)
+        if (!OutputsGone.noisyPauses(device, driverPlays = exclusive && now?.signal?.exclusive == true)) return
+        scope.launch { pauseForGoneOutput("Android: becoming noisy") }
+    }
+
+    /** Pause what plays, if anything: its output went or is about to. Paused, it stays so when
+     *  the output changes ([switchOutput]); Play goes on from the speaker, as the user chooses. */
+    private suspend fun pauseForGoneOutput(why: String) {
+        if (!status.active || status.finished || status.paused) return
+        Log.i(TAG, "outputs: $why, pausing")
+        runCatching { api.setPaused(true) }
+        // The place as the engine paused at it, before another output takes the track over
+        // from there ([switchOutput]): out of sight, the last status can be long out of date.
+        runCatching { catchUp() }.onFailure { status = status.copy(paused = true) }
+    }
+
     /** Play on output [uid] from now on (a track playing goes on there). */
     fun pickDevice(uid: String) {
         plugs++
+        forgetLeftBehind()
         selectOutput(uid)
     }
 
@@ -1039,6 +1169,9 @@ class PlayerState(
      */
     fun outputPlugged(p: Plugged, mayPlay: () -> Boolean) {
         val mine = ++plugs
+        // (Looking at the outputs below may pick this one already, as the one that went and is
+        // back, see [refreshDevices]: that switch is then the one waited for.)
+        val before = switching
         scope.launch {
             // (A plug at the start waits for the first look at the outputs, see [load].)
             devicesSettled.await()
@@ -1059,8 +1192,10 @@ class PlayerState(
             // the last event, and the switch restarts it at the status's position.
             runCatching { catchUp() }
             if (mine != plugs) return@launch
-            val before = switching
-            selectOutput(d.uid)
+            if (selected != d.uid) {
+                forgetLeftBehind()
+                selectOutput(d.uid)
+            }
             // The track moves there first (paused as it was), then plays; not if it couldn't
             // be opened there (it stays as it is, rather than start over or play elsewhere).
             val moved = switching.takeIf { it !== before }?.await() ?: true

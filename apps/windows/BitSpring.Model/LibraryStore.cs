@@ -689,13 +689,18 @@ public sealed partial class LibraryStore : ObservableObject
 
     /// <summary>
     /// The file of the album's artwork, from the core's cover cache (<paramref name="small"/>: its
-    /// copy of at most 512 px, for tiles and rows); null: none. Asked once per album and size.
+    /// copy of at most 512 px, for tiles and rows); null: none. The small copy is asked once per
+    /// album; the cover whole each time, as the core keeps only the last few shown whole.
     /// </summary>
     public Task<string?> CoverPathAsync(string albumId, bool small)
     {
         if (!HasCover(albumId))
         {
             return Task.FromResult<string?>(null);
+        }
+        if (!small)
+        {
+            return Quiet(api.CoverPathAsync(albumId, false));
         }
         return covers.GetOrAdd((albumId, small), key => Quiet(api.CoverPathAsync(key.Id, key.Small)));
 
