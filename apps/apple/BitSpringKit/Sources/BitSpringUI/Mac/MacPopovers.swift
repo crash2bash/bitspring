@@ -544,10 +544,8 @@ struct MacOutputPopover: View {
                     PopRule()
                     MacBitPerfectLine(device: current)
                 }
-                if let current, current.network {
-                    PopRule()
-                    MacNetworkVolume(uid: current.uid)
-                    PopHint(s.t("dev.networkHelp")).padding(.top, 6)
+                if let current {
+                    MacOutputVolume(uid: current.uid, network: current.network)
                 }
                 if current?.network != true || current?.maxDop != nil {
                     PopRule()
@@ -653,37 +651,62 @@ private struct MacBitPerfectLine: View {
     }
 }
 
-/// A network player's own volume (0...100), read when the popover opens, set as the slider moves
-/// (a little after, so a drag isn't a flood of requests).
-private struct MacNetworkVolume: View {
+/// The output's own volume (0...100), set as the slider moves (a little after, so a drag isn't
+/// a flood of requests): a network player's, read when the popover opens; or a local device's
+/// where it has one (a DAC that leaves its volume to the computer), read again every second, as
+/// the keyboard's volume keys and the system's slider move it too. Nothing for a local device
+/// without one.
+private struct MacOutputVolume: View {
     let uid: String
+    let network: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     @State private var level: Double?
     @State private var sending: Task<Void, Never>?
+    @State private var lastInput = Date.distantPast
 
     var body: some View {
-        HStack(spacing: 12) {
-            PopHeading(s.t("dev.volume"))
-            if let level {
-                Slider(value: Binding(get: { level }, set: set), in: 0...100, step: 1)
-                    .tint(Web.porcelain)
-                    .accessibilityLabel(s.t("dev.volume"))
-                Text(s.num(Int(level.rounded())))
-                    .font(Web.font(.regular, 13, num: true))
-                    .foregroundStyle(Web.mist)
-                    .frame(width: 28, alignment: .trailing)
-            } else {
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 0) {
+            if network || level != nil {
+                PopRule()
+                HStack(spacing: 12) {
+                    PopHeading(s.t("dev.volume"))
+                    if let level {
+                        Slider(value: Binding(get: { level }, set: set), in: 0...100, step: 1)
+                            .tint(Web.porcelain)
+                            .accessibilityLabel(s.t("dev.volume"))
+                        Text(s.num(Int(level.rounded())))
+                            .font(Web.font(.regular, 13, num: true))
+                            .foregroundStyle(Web.mist)
+                            .frame(width: 28, alignment: .trailing)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                }
+                if network {
+                    PopHint(s.t("dev.networkHelp")).padding(.top, 6)
+                }
             }
         }
         .task(id: uid) {
-            level = await model.store.outputVolume(uid).map { Double($0.level) }
+            level = nil
+            while !Task.isCancelled {
+                // (Not right after the slider moved, nor when it moved during the read: the read
+                // could lag behind it.)
+                let asked = lastInput
+                if Date.now.timeIntervalSince(asked) > 1.5 {
+                    let read = await model.store.outputVolume(uid).map { Double($0.level) }
+                    if !Task.isCancelled, lastInput == asked { level = read }
+                }
+                if network { break }
+                try? await Task.sleep(for: .seconds(1))
+            }
         }
     }
 
     private func set(_ v: Double) {
         level = v
+        lastInput = .now
         sending?.cancel()
         let store = model.store
         sending = Task {
