@@ -512,6 +512,19 @@ pub fn file_of(path: &str) -> &str {
 /// The tracks a CUE sheet makes of one image file: the image's stream parameters and tags,
 /// with the sheet's titles, numbers and lengths.
 pub(crate) fn image_tracks(sheet: &crate::cue::CueFile, file: &TrackInfo) -> Vec<TrackInfo> {
+    // (The image's own words are copied into each track: no longer than a sheet's may be.)
+    let clip = |s: &Option<String>| s.as_deref().map(crate::cue::clipped);
+    let file = &TrackInfo {
+        path: file.path.clone(),
+        title: crate::cue::clipped(&file.title),
+        artist: clip(&file.artist),
+        album_artist: clip(&file.album_artist),
+        album: clip(&file.album),
+        genre: clip(&file.genre),
+        year: clip(&file.year),
+        format: file.format.clone(),
+        ..*file
+    };
     let total = (file.duration * crate::cue::FRAMES_PER_SEC as f64).round() as u64;
     sheet
         .ranges()

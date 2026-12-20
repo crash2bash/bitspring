@@ -119,7 +119,7 @@ fn value(rest: &str) -> String {
     clipped(whole)
 }
 
-fn clipped(s: &str) -> String {
+pub(crate) fn clipped(s: &str) -> String {
     s.chars().take(LONGEST).collect()
 }
 

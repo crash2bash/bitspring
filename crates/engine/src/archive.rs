@@ -1653,6 +1653,20 @@ mod tests {
     }
 
     #[test]
+    fn an_images_own_words_are_clipped_in_its_tracks() {
+        let dir = temp("words");
+        std::fs::write(dir.join("Image.wav"), wav(44_100)).unwrap();
+        let (mut info, _) = crate::library::scan_file(&dir.join("Image.wav")).unwrap();
+        info.artist = Some("ё".repeat(100_000));
+        info.genre = Some("Jazz".into());
+        let sheet = &cue::parse(b"FILE Image.wav WAVE\nTRACK 1 AUDIO\nINDEX 01 00:00:00\nTRACK 2 AUDIO\nINDEX 01 00:00:30\n")[0];
+        let tracks = crate::library::image_tracks(sheet, &info);
+        assert_eq!(tracks.iter().map(|t| (t.artist.as_ref().unwrap().chars().count(), t.genre.as_deref())).collect::<Vec<_>>(), [(500, Some("Jazz")); 2]);
+        assert_eq!((tracks[0].sample_rate, tracks[0].size), (info.sample_rate, info.size));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_queue_takes_what_plays_in_an_archive_in_path_order() {
         let dir = temp("queue");
         let w = wav(100);
