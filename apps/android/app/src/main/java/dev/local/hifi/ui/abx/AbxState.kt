@@ -50,6 +50,7 @@ class AbxState(private val api: PlayerApi, private val player: PlayerState, priv
     fun start(next: AbxRequest) {
         if (request != null) return
         interrupted = player.interruption()
+        player.blindTest = true
         val mine = ++generation
         view = AbxView()
         position = 0.0
@@ -157,6 +158,7 @@ class AbxState(private val api: PlayerApi, private val player: PlayerState, priv
         request = null
         generation++
         timer?.cancel()
+        player.blindTest = false
         scope.launch {
             runCatching { api.abxStop() }
             // (Closed before the test had taken the output: the music never stopped.)

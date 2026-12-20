@@ -13,15 +13,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonObject
@@ -548,7 +552,7 @@ class PlayerState(
         } else {
             emptySet()
         }
-        val there = withContext(Dispatchers.IO) { before.paths.toSet().associateWith { stillThere(it, known, signedIn) { f -> File(f).exists() } } }
+        val there = withContext(Dispatchers.IO) { before.paths.toSet().associateWith { stillThere(it, known, signedIn) { f -> File(f).isFile } } }
         // (Changed meanwhile: the listener's doing, which comes first.)
         if (q != before || waiting != w) return
         val kept = dropGone(before, w) { there.getValue(it) }
@@ -667,10 +671,11 @@ class PlayerState(
 
     // ---- playing -----------------------------------------------------------------------------
 
-    private suspend fun playIndexNow(i: Int, startAt: Double = 0.0, paused: Boolean = false) {
+    /** Returns whether the track was opened. */
+    private suspend fun playIndexNow(i: Int, startAt: Double = 0.0, paused: Boolean = false): Boolean {
         // (At the start: not before the engine has the native-rate choice, see [load].)
         nativeRateSent.await()
-        if (i < 0 || i >= q.paths.size || selected.isEmpty()) return
+        if (i < 0 || i >= q.paths.size || selected.isEmpty()) return false
         val path = q.paths[i]
         val from = q.index
         loading = true
@@ -700,11 +705,14 @@ class PlayerState(
             // stead, from its start (as the Play key would try it next).
             if (waiting != null && i != from) waiting = Waiting.START
             setIndex(i)
+            pollNow()
+            return false
         } finally {
             loading = false
         }
         // (The web page follows by the `player` event; this shows the new state at once.)
         pollNow()
+        return true
     }
 
     fun playIndex(i: Int) {
@@ -712,7 +720,9 @@ class PlayerState(
     }
 
     /** Queue track [i] again from [startAt], paused or not: what a blind test interrupted. */
-    suspend fun resumeAt(i: Int, startAt: Double, paused: Boolean) = playIndexNow(i, startAt, paused)
+    suspend fun resumeAt(i: Int, startAt: Double, paused: Boolean) {
+        playIndexNow(i, startAt, paused)
+    }
 
     /** What plays now from the queue, as a blind test interrupts it (null: nothing of the queue plays). */
     fun interruption(): Interrupted? {
@@ -837,6 +847,8 @@ class PlayerState(
      * of a new process finds it ([comeBack]): the same whether the process lives on or not.
      */
     suspend fun endSession() {
+        // (A plug still waiting for its output plays nothing after this.)
+        plugs++
         val place = placeNow()
         if (keeping) resume?.saveNow(place)
         runCatching { api.stop() }
@@ -1012,13 +1024,42 @@ class PlayerState(
 
     // ---- outputs -----------------------------------------------------------------------------
 
-    /** Read the outputs again; the picked one gone, the system's default takes its place. */
-    suspend fun refreshDevices(search: Boolean = isNetworkUid(selected)) {
+    /**
+     * Read the outputs again; the picked one gone, what plays there pauses and the system's
+     * default takes its place, until the one gone is back (see [leftBehind]).
+     */
+    suspend fun refreshDevices(search: Boolean = isNetworkUid(selected)): Unit = deviceReads.withLock {
         try {
-            devices = api.listDevices(search)
+            val list = api.listDevices(search)
+            // The output we play on went (headphones out, Bluetooth ones in their case): pause
+            // before the default takes over, so the music doesn't go on from the speaker.
+            val gone = OutputsGone.gone(devices, list, selected)
+            if (gone != null) {
+                pauseForGoneOutput("${gone.name} is gone")
+                // (A stand-in gone in turn leaves the first one awaited, not itself.)
+                if (leftBehind == null || selected != standIn) {
+                    leftBehind = gone.key
+                    leftWith = list.filter { it.key == gone.key }.mapTo(HashSet()) { it.uid }
+                }
+            }
+            devices = list
             // A network player answers a few seconds after start-up: don't give up on it.
             if (devices.none { it.uid == selected } && !isNetworkUid(selected)) {
                 selectOutput((devices.find { it.isDefault } ?: devices.firstOrNull())?.uid ?: "")
+                if (leftBehind != null) standIn = selected
+            } else {
+                // The one left behind is back, and the stand-in still picked: picked again.
+                // (Not under a blind test, which has the player: the next look does it.)
+                val back = if (blindTest) null else OutputsGone.back(devices, leftBehind, standIn, selected, leftWith)
+                if (back != null) {
+                    Log.i(TAG, "outputs: ${back.name} is back, picked again")
+                    // (The track goes on there from where it is now: out of sight, the last
+                    // status can be long out of date.)
+                    runCatching { catchUp() }
+                    // (Unless another one was picked during that look.)
+                    if (selected == standIn) selectOutput(back.uid)
+                }
+                if (back != null || selected != standIn) forgetLeftBehind()
             }
             // (The picked output's settings key may only be known now: DoP goes by it.) After
             // the output is settled: a DAC unplugged while it played DSD over DoP must not have
@@ -1063,8 +1104,157 @@ class PlayerState(
         scope.launch { refreshDevices(search) }
     }
 
+    /** The settings key of the picked output that went away ([refreshDevices]): listed again,
+     *  it is picked again, while [standIn] (the default that took its place) is still picked. */
+    private var leftBehind: String? = null
+    private var standIn: String? = null
+    /** Outputs under [leftBehind]'s key still there when it went: none of them is it, back. */
+    private var leftWith: Set<String> = emptySet()
+
+    /** One reading of the outputs at a time: what went is told by the list before it. */
+    private val deviceReads = Mutex()
+
+    private fun forgetLeftBehind() {
+        leftBehind = null
+        standIn = null
+        leftWith = emptySet()
+    }
+
+    /** Android's outputs changed (AppCore's AudioDeviceCallback): the list follows at once,
+     *  not only when the output sheet opens. */
+    fun outputsChanged() = refreshDevicesSoon()
+
+    /**
+     * Android is about to send sound to the speaker (wired headphones pulled out, Bluetooth ones
+     * gone: ACTION_AUDIO_BECOMING_NOISY, which comes before the output leaves the list): what
+     * plays through Android pauses, as in other players. Not on a network player, nor on a DAC
+     * our own driver plays (Android's routing isn't theirs; a DAC unplugged pauses by itself).
+     */
+    fun becomingNoisy() {
+        // (Our driver plays only with exclusive access on, and says so in the signal it reports.)
+        if (!OutputsGone.noisyPauses(device, driverPlays = exclusive && now?.signal?.exclusive == true)) return
+        scope.launch { pauseForGoneOutput("Android: becoming noisy") }
+    }
+
+    /** Pause what plays, if anything: its output went or is about to. Paused, it stays so when
+     *  the output changes ([switchOutput]); Play goes on from the speaker, as the user chooses. */
+    private suspend fun pauseForGoneOutput(why: String) {
+        if (!status.active || status.finished || status.paused) return
+        Log.i(TAG, "outputs: $why, pausing")
+        runCatching { api.setPaused(true) }
+        // The place as the engine paused at it, before another output takes the track over
+        // from there ([switchOutput]): out of sight, the last status can be long out of date.
+        runCatching { catchUp() }.onFailure { status = status.copy(paused = true) }
+    }
+
     /** Play on output [uid] from now on (a track playing goes on there). */
-    fun pickDevice(uid: String) = selectOutput(uid)
+    fun pickDevice(uid: String) {
+        plugs++
+        forgetLeftBehind()
+        selectOutput(uid)
+    }
+
+    /** The screens are up (the timer polls): a track may be started without a session on. */
+    val onScreen: Boolean get() = visible
+
+    /** Bumped on every plug, every output picked and the session's end: a plug still waiting
+     *  for its output gives way to whatever came after it. */
+    private var plugs = 0
+
+    /** A blind test (AbxState) has the engine's player: no plug moves the output under it. */
+    var blindTest = false
+
+    /**
+     * Headphones or a USB DAC were plugged in (AppCore): what plays moves to it, its own
+     * processing and Bit-perfect choice with it (they are kept per output), as Android itself
+     * routes to what was plugged in last. Whatever was picked before: plugging in is the choice.
+     * Not away from a network player, which the phone only steers, nor during a blind test.
+     * With [mayPlay] true once the output is there ("Play when headphones are connected", and a
+     * session or the screens to play with), what is paused or stopped plays on there.
+     */
+    fun outputPlugged(p: Plugged, mayPlay: () -> Boolean) {
+        val mine = ++plugs
+        // (Looking at the outputs below may pick this one already, as the one that went and is
+        // back, see [refreshDevices]: that switch is then the one waited for.)
+        val before = switching
+        scope.launch {
+            // (A plug at the start waits for the first look at the outputs, see [load], and
+            // for the queue to be back: without it there would be nothing to play.)
+            devicesSettled.await()
+            cameBack.await()
+            var found: Device? = null
+            for (wait in PLUG_WAITS_MS) {
+                delay(wait)
+                if (mine != plugs) return@launch
+                refreshDevices()
+                found = pluggedOutput(p, devices)
+                if (found != null) break
+            }
+            val d = found ?: return@launch
+            // A track being opened goes to the output picked when it started: the switch
+            // waits for it, so it moves that track too.
+            // (Still being opened after all that time: it stays where it was started.)
+            withTimeoutOrNull(START_WAIT_MS) { snapshotFlow { loading }.first { !it } } ?: return@launch
+            // (Pulled out again while this waited: the list, read at every change, has lost it.)
+            fun there() = mine == plugs && devices.any { it.uid == d.uid }
+            if (!there() || isNetworkUid(selected) || blindTest) return@launch
+            // The track moves on from where it is now: out of sight the status is as old as
+            // the last event, and the switch restarts it at the status's position.
+            runCatching { catchUp() }
+            if (!there() || blindTest) return@launch
+            if (selected != d.uid) {
+                forgetLeftBehind()
+                selectOutput(d.uid)
+            }
+            // The track moves there first (paused as it was), then plays; not if it couldn't
+            // be opened there (it stays as it is, rather than start over or play elsewhere).
+            val moved = switching.takeIf { it !== before }?.await() ?: true
+            if (!moved || !there() || selected != d.uid || !mayPlay()) return@launch
+            runCatching { catchUp() }
+            // (Gone or another one picked during that look: nothing plays from the speaker.)
+            if (!there() || selected != d.uid) return@launch
+            // (A track still loaded that wasn't opened on this output is another's.)
+            val elsewhere = status.active && !status.finished && played?.second != d.uid
+            if (!elsewhere && pausedOnQueue()) {
+                onRemote(RemoteCommand(kind = "resume"))
+                // (Pulled out while the track was being opened, which nothing pauses: it must
+                // not go on from the speaker. Another output picked meanwhile is the user's.)
+                if (devices.none { it.uid == d.uid }) pauseForGoneOutput("${d.name} went as it was to play")
+            }
+        }
+    }
+
+    /** Something of the queue's is paused, stopped or waits to resume (not a queue played to its
+     *  end, nor during a test). */
+    private fun pausedOnQueue(): Boolean {
+        if (testing || blindTest || ended || loading || q.paths.isEmpty() || q.index !in q.paths.indices) return false
+        val s = status
+        return waiting != null || !s.active || (s.paused && !s.finished)
+    }
+
+    /**
+     * An output went away (AppCore): once the engine has stopped on it (it pauses what played
+     * there itself), the picked output, if it was that one, falls back to the system's default
+     * ([refreshDevices]), still paused. While something can still be heard (a track opening,
+     * the engine not yet told), it is asked again a few times; heard after that, it was another
+     * output: nothing to do.
+     */
+    fun outputUnplugged() {
+        scope.launch {
+            // (A track being opened meanwhile fails or plays first: either way, then it's known.)
+            withTimeoutOrNull(START_WAIT_MS) { snapshotFlow { loading }.first { !it } }
+            repeat(UNPLUG_CHECKS) {
+                // (Not under a blind test, which has the player: the next look at the list does it.)
+                if (blindTest) return@launch
+                delay(UNPLUG_WAIT_MS)
+                runCatching { catchUp() }
+                if (!audible) {
+                    refreshDevices()
+                    return@launch
+                }
+            }
+        }
+    }
 
     /** The Android switch "Bit-perfect for USB DACs" (exclusive access elsewhere). */
     fun pickExclusive(on: Boolean) {
@@ -1247,24 +1437,27 @@ class PlayerState(
         val moved = selected != lastSelected
         lastSelected = selected
         val uid = selected
-        scope.launch { switchOutput(uid, moved) }
+        switching = scope.async { switchOutput(uid, moved) }
     }
+
+    /** The latest [switchOutput] under way (or done): whether what played went on there. */
+    private var switching: Deferred<Boolean>? = null
 
     /** Bumped on every switch of output: only the latest one goes on to restart the track. */
     private var switches = 0
 
     /** Another output ([moved]) or access mode: on another output, its own processing goes in
      *  first (the old output plays on meanwhile, untouched); then the track continues there. */
-    private suspend fun switchOutput(uid: String, moved: Boolean) {
+    private suspend fun switchOutput(uid: String, moved: Boolean): Boolean {
         val mine = ++switches
         if (moved) {
             filterStepped = null
             dsdStepped = null
             applyDsp(dspOf(keyOf(uid)), uid)
-            if (mine != switches) return
+            if (mine != switches) return false
         }
         // Same position, same pause state: switching outputs while paused stays paused.
-        if (canRestartQueueTrack) playIndexNow(q.index, status.position, status.paused)
+        return if (canRestartQueueTrack) playIndexNow(q.index, status.position, status.paused) else true
     }
 
     /** The DSD mode what plays was started with, and the output it was started on. */
@@ -1760,6 +1953,19 @@ class PlayerState(
 
         /** The uid of a network player (UPnP or Chromecast), which may take a moment to be found. */
         fun isNetworkUid(uid: String): Boolean = uid.startsWith("upnp:") || uid.startsWith("cast:")
+
+        /** After a plug, the output list is read again at these gaps until it has the output
+         *  (a USB DAC: Android lists it about a second later; ours lists it after 3 s alone). */
+        val PLUG_WAITS_MS = listOf(200L, 500L, 800L, 1_000L, 1_500L, 2_000L)
+
+        /** After an unplug: time for the engine to stop on the output that went, asked this
+         *  many times. */
+        const val UNPLUG_WAIT_MS = 400L
+        const val UNPLUG_CHECKS = 8
+
+        /** How long a plug or an unplug waits for a track being opened (a USB DAC's access
+         *  question can take a minute). */
+        const val START_WAIT_MS = 90_000L
     }
 }
 

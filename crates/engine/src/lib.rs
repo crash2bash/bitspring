@@ -3,6 +3,7 @@
 //! UI-agnostic: the CLI, the Tauri desktop app and (later) the phone remote all drive it.
 
 pub mod abx;
+pub mod archive;
 pub mod channels;
 pub mod cue;
 pub mod decode;
@@ -65,9 +66,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// The file a library path reads: an image's, for a track of a CUE image
-/// (`…#cue:<start>-<end>`) or a SACD image (`…#sacd:<n>`).
+/// (`…#cue:<start>-<end>`) or a SACD image (`…#sacd:<n>`); the archive's, for a track inside
+/// a zip or rar archive (`…/Album.zip/01.flac`).
 pub fn source_file(path: &str) -> &str {
-    sacd::split(cue::split(path).0).0
+    archive::file_of(sacd::split(cue::split(path).0).0)
 }
 
 /// Open any supported file for playback: DSD files (and CUE tracks of DSD images) in the given
@@ -80,6 +82,13 @@ pub fn open_file(path: &Path, dsd: dsd::DsdMode) -> anyhow::Result<Arc<Track>> {
 /// [`open_file`], decoding from `start_secs` on: for a seek the track in memory can't serve
 /// (see [`Track::can_seek_to`]), or a restart in the middle.
 pub fn open_file_at(path: &Path, dsd: dsd::DsdMode, start_secs: f64) -> anyhow::Result<Arc<Track>> {
+    // A track inside an archive (a CUE track of an image there too) is read from where it is.
+    if let Some(p) = path.to_str() {
+        let (file, range) = cue::split(p);
+        if let Some((archive, inside)) = archive::split(file) {
+            return archive::open_at(Path::new(archive), inside, range, start_secs);
+        }
+    }
     // A CUE track's path names its image file and its part of it.
     if let Some((file, Some(range))) = path.to_str().map(cue::split) {
         let file = Path::new(file);

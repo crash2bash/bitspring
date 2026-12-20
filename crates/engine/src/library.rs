@@ -70,6 +70,15 @@ impl TrackInfo {
         self.scanner < 1 && crate::dts::may_hide_dts(self.sample_rate, self.channels, self.bits, !self.lossless)
     }
 
+    /// The entry of a file whose PCM turned out to be a DTS stream (DTS-CD): listed as what
+    /// that decodes to.
+    pub(crate) fn is_dts_cd(&mut self, found: &crate::dts::Found) {
+        self.channels = found.channels();
+        self.bits = None;
+        self.lossless = false;
+        self.format = crate::dts::CD_FORMAT.to_string();
+    }
+
     /// Above CD quality: more than 16 bits or faster than 48 kHz.
     pub fn hi_res(&self) -> bool {
         self.lossless && (self.sample_rate > 48_000 || self.bits.is_some_and(|b| b > 16))
@@ -117,6 +126,10 @@ pub fn source_header_duration(source: Box<dyn symphonia::core::io::MediaSource>,
 }
 
 pub fn scan_file(path: &Path) -> Result<(TrackInfo, Option<Cover>)> {
+    // A track inside an archive: read from where it is (see `crate::archive`).
+    if let Some((archive, inside)) = path.to_str().and_then(crate::archive::split) {
+        return crate::archive::scan_one(Path::new(archive), inside);
+    }
     let (size, mtime) = file_stamp(path).ok_or_else(|| anyhow!("cannot stat {}", path.display()))?;
     if crate::dsd::is_dsd_path(path) {
         return scan_dsd(path, size, mtime);
@@ -129,10 +142,7 @@ pub fn scan_file(path: &Path) -> Result<(TrackInfo, Option<Cover>)> {
     if crate::dts::may_hide_dts(info.sample_rate, info.channels, info.bits, !info.lossless)
         && let Some(found) = crate::dts::sniff_file(path, info.sample_rate)
     {
-        info.channels = found.channels();
-        info.bits = None;
-        info.lossless = false;
-        info.format = crate::dts::CD_FORMAT.to_string();
+        info.is_dts_cd(&found);
     }
     Ok((info, cover))
 }
@@ -167,7 +177,21 @@ fn scan_pcm(path: &Path, size: u64, mtime: u64) -> Result<(TrackInfo, Option<Cov
         return Ok((info, i.meta.cover));
     }
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    scan_source(Box::new(file), path, size, mtime, true)
+}
+
+/// [`scan_pcm`] of what `source` holds, for the formats symphonia reads: `path` is the entry's
+/// path (its name gives the format and, without a title tag, the title), `size` and `mtime`
+/// its stamp. `on_disk`: `path` is a file of its own, so what the decoder doesn't read of it
+/// can be read from there (a WAV's tags); false for a file inside an archive.
+pub(crate) fn scan_source(
+    source: Box<dyn symphonia::core::io::MediaSource>,
+    path: &Path,
+    size: u64,
+    mtime: u64,
+    on_disk: bool,
+) -> Result<(TrackInfo, Option<Cover>)> {
+    let mss = MediaSourceStream::new(source, Default::default());
     let mut hint = Hint::new();
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     hint.with_extension(&ext);
@@ -175,7 +199,9 @@ fn scan_pcm(path: &Path, size: u64, mtime: u64) -> Result<(TrackInfo, Option<Cov
         .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
         .context("unrecognised format")?;
     let mut meta = read_meta(&mut *format);
-    crate::tags::fill_from_file(path, &mut meta);
+    if on_disk {
+        crate::tags::fill_from_file(path, &mut meta);
+    }
     let track = format.default_track(TrackType::Audio).ok_or_else(|| anyhow!("no audio track"))?;
     let audio = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(|| anyhow!("no audio params"))?;
     let sample_rate = audio.sample_rate.unwrap_or(0);
@@ -327,29 +353,39 @@ fn alac_bit_depth(cookie: &[u8]) -> Option<u32> {
 
 /// All audio files under `folders`, recursively, skipping hidden entries.
 pub fn find_audio_files(folders: &[PathBuf]) -> Vec<PathBuf> {
-    find_files(folders, &[]).0
+    find_files(folders, &[]).audio
 }
 
 /// The folders under `folders` (less the `skip` ones) that hold audio files: where a sheet
 /// the file system hides may be (see [`crate::cue::keep_hidden_sheets_in`]).
 pub fn audio_dirs(folders: &[PathBuf], skip: &[PathBuf]) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = find_files(folders, skip).0.iter().filter_map(|f| f.parent().map(Path::to_path_buf)).collect();
+    let mut dirs: Vec<PathBuf> = find_files(folders, skip).audio.iter().filter_map(|f| f.parent().map(Path::to_path_buf)).collect();
     dirs.sort();
     dirs.dedup();
     dirs
 }
 
-/// All audio files and CUE sheets under `folders`, recursively, skipping hidden entries and
-/// the `skip` folders with everything in them.
+/// What [`find_files`] found, each list sorted, a file once.
+#[derive(Default)]
+struct Found {
+    audio: Vec<PathBuf>,
+    sheets: Vec<PathBuf>,
+    /// Zip and rar archives, whose music the library lists as a folder's (see
+    /// [`crate::archive`]); empty where the library doesn't list them.
+    archives: Vec<PathBuf>,
+}
+
+/// All audio files, CUE sheets and archives under `folders`, recursively, skipping hidden
+/// entries and the `skip` folders with everything in them.
 ///
 /// The walk never enters a folder that is on the skip list, so the nearest listed folder
 /// decides: a folder added inside a skipped one is scanned (it is walked as a root of its
 /// own), a folder skipped inside that one is not. A folder on both lists is skipped.
-fn find_files(folders: &[PathBuf], skip: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+fn find_files(folders: &[PathBuf], skip: &[PathBuf]) -> Found {
     find_files_counting(folders, skip, |_| {})
 }
 
-/// [`find_files`], telling `on_found` how many audio files it has found so far as it goes.
+/// [`find_files`], telling `on_found` how many files (music, archives) it has found so far.
 ///
 /// Made for a network drive, where every question to the disk is a round trip: what an entry
 /// is comes with the folder's listing (a file's own look only for a link, which may lead to a
@@ -358,15 +394,15 @@ fn find_files_counting(
     folders: &[PathBuf],
     skip: &[PathBuf],
     on_found: impl Fn(usize) + Sync,
-) -> (Vec<PathBuf>, Vec<PathBuf>) {
+) -> Found {
     /// One folder's files, and the folders in it to walk next.
-    fn list(dir: &Path, skip: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
-        let (mut subdirs, mut audio, mut sheets) = (Vec::new(), Vec::new(), Vec::new());
+    fn list(dir: &Path, skip: &[PathBuf], archives: bool) -> (Vec<PathBuf>, Found) {
+        let (mut subdirs, mut found) = (Vec::new(), Found::default());
         // `Path` compares by components: "/a/b/" and "/a/b" are the same folder, "/a/bc" is not.
         if skip.iter().any(|s| s == dir) {
-            return (subdirs, audio, sheets);
+            return (subdirs, found);
         }
-        let Ok(entries) = std::fs::read_dir(dir) else { return (subdirs, audio, sheets) };
+        let Ok(entries) = std::fs::read_dir(dir) else { return (subdirs, found) };
         for e in entries.filter_map(|e| e.ok()) {
             if e.file_name().to_str().is_some_and(|n| n.starts_with('.')) {
                 continue;
@@ -379,14 +415,17 @@ fn find_files_counting(
             if is_dir {
                 subdirs.push(p);
             } else if is_audio(&p) {
-                audio.push(p);
+                found.audio.push(p);
             } else if crate::cue::is_sheet(&p) {
-                sheets.push(p);
+                found.sheets.push(p);
+            } else if archives && crate::archive::is_archive(&p) && !skip.contains(&p) {
+                // (an archive is a folder of the library: skipped as one)
+                found.archives.push(p);
             }
         }
         // (and the ones the file system hides, as copies: see cue::keep_hidden_sheets_in)
-        sheets.extend(crate::cue::hidden_in(dir));
-        (subdirs, audio, sheets)
+        found.sheets.extend(crate::cue::hidden_in(dir));
+        (subdirs, found)
     }
 
     /// The folders waiting to be listed, and how many are being listed now (more may come
@@ -411,7 +450,8 @@ fn find_files_counting(
     }
     let walk = Mutex::new(Walk { waiting: folders.iter().rev().cloned().collect(), listing: 0, seen: Default::default() });
     let turn = std::sync::Condvar::new();
-    let found = Mutex::new((Vec::new(), Vec::new(), 0usize));
+    let archives = crate::archive::listed_in_library();
+    let found = Mutex::new(Found::default());
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(4, 8);
     std::thread::scope(|s| {
         for _ in 0..workers {
@@ -437,35 +477,36 @@ fn find_files_counting(
                     break;
                 };
                 let mut listing = Listing(&walk, &turn, Vec::new());
-                let (subdirs, audio, sheets) = list(&dir, skip);
+                let (subdirs, here) = list(&dir, skip, archives);
                 listing.2 = subdirs;
-                if !audio.is_empty() || !sheets.is_empty() {
+                if !here.audio.is_empty() || !here.sheets.is_empty() || !here.archives.is_empty() {
                     let mut f = found.lock().unwrap();
-                    f.2 += audio.len();
-                    f.0.extend(audio);
-                    f.1.extend(sheets);
-                    on_found(f.2);
+                    f.audio.extend(here.audio);
+                    f.sheets.extend(here.sheets);
+                    f.archives.extend(here.archives);
+                    on_found(f.audio.len() + f.archives.len());
                 }
             });
         }
     });
-    let (mut audio, mut sheets, _) = found.into_inner().unwrap();
-    for v in [&mut audio, &mut sheets] {
+    let mut found = found.into_inner().unwrap();
+    for v in [&mut found.audio, &mut found.sheets, &mut found.archives] {
         v.sort();
         v.dedup();
     }
-    (audio, sheets)
+    found
 }
 
-/// The file a library path reads: itself, or the image a CUE or SACD track is part of.
+/// The file a library path names: itself, or the image a CUE or SACD track is part of. For a
+/// track inside an archive that is its path there (`…/Album.zip/CD1/01.flac`), so the folder it
+/// is in is the archive, or a folder inside it; [`crate::source_file`] gives the archive.
 pub fn file_of(path: &str) -> &str {
     crate::sacd::split(crate::cue::split(path).0).0
 }
 
 /// The tracks a CUE sheet makes of one image file: the image's stream parameters and tags,
 /// with the sheet's titles, numbers and lengths.
-fn image_tracks(image: &crate::cue::Image, file: &TrackInfo) -> Vec<TrackInfo> {
-    let sheet = &image.sheet;
+pub(crate) fn image_tracks(sheet: &crate::cue::CueFile, file: &TrackInfo) -> Vec<TrackInfo> {
     let total = (file.duration * crate::cue::FRAMES_PER_SEC as f64).round() as u64;
     sheet
         .ranges()
@@ -516,7 +557,7 @@ pub fn scan(
     on_progress: impl Fn(usize, usize) + Sync,
     on_cover: impl Fn(&TrackInfo, Cover) + Sync,
 ) -> ScanResult {
-    let (files, sheets) = find_files_counting(folders, skip, |n| on_progress(n, 0));
+    let Found { audio: files, sheets, archives } = find_files_counting(folders, skip, |n| on_progress(n, 0));
     // Albums ripped to one file with a CUE sheet: the file gives way to the sheet's tracks.
     let images = crate::cue::images(&files, &sheets);
     let files: Vec<PathBuf> = files.into_iter().filter(|f| !images.iter().any(|i| &i.file == f)).collect();
@@ -527,7 +568,17 @@ pub fn scan(
             (file, Some(_)) => Some((file, t.size, t.mtime)),
             _ => None,
         }).collect();
-    let total = files.len() + images.len();
+    // What was listed before of each archive (by how the paths are spelled: asked about only
+    // for the archives found now).
+    let mut known_archives: HashMap<&str, Vec<&TrackInfo>> = HashMap::new();
+    if !archives.is_empty() {
+        for t in previous {
+            for (archive, _) in crate::archive::spelled(&t.path) {
+                known_archives.entry(archive).or_default().push(t);
+            }
+        }
+    }
+    let total = files.len() + images.len() + archives.len();
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
     let results: Mutex<Vec<Vec<TrackInfo>>> = Mutex::new(vec![Vec::new(); total]);
@@ -541,13 +592,34 @@ pub fn scan(
                 if i >= total {
                     break;
                 }
+                if let Some(path) = i.checked_sub(files.len() + images.len()).map(|a| &archives[a]) {
+                    // An archive: its tracks (read again only when the archive has changed).
+                    let key = path.to_string_lossy();
+                    let before = known_archives.get(key.as_ref()).map_or(&[][..], |ts| ts.as_slice());
+                    let listed = file_stamp(path)
+                        .ok_or_else(|| anyhow!("cannot stat"))
+                        .and_then(|(size, mtime)| crate::archive::scan(path, size, mtime, skip, before, &on_cover));
+                    let entry = match listed {
+                        Ok(found) => {
+                            failed.lock().unwrap().extend(found.failed);
+                            found.tracks
+                        }
+                        Err(e) => {
+                            failed.lock().unwrap().push((key.into_owned(), format!("{e:#}")));
+                            Vec::new()
+                        }
+                    };
+                    results.lock().unwrap()[i] = entry;
+                    on_progress(done.fetch_add(1, Ordering::Relaxed) + 1, total);
+                    continue;
+                }
                 let Some(path) = files.get(i) else {
                     // An image: its header (milliseconds), then the sheet's tracks.
                     let image = &images[i - files.len()];
                     let key = image.file.to_string_lossy();
                     let entry = match scan_file(&image.file) {
                         Ok((t, cover)) => {
-                            let tracks = image_tracks(image, &t);
+                            let tracks = image_tracks(&image.sheet, &t);
                             if let (Some(c), Some(first)) = (cover, tracks.first())
                                 && !known_images.contains(&(key.as_ref(), t.size, t.mtime))
                             {
@@ -685,11 +757,27 @@ pub fn album_id(t: &TrackInfo) -> String {
 /// else the folder's only picture ("scan.JPG") unless it is a back or inlay scan.
 pub fn folder_image(track_path: &Path) -> Option<PathBuf> {
     let dir = track_path.parent()?;
-    ["cover", "folder", "front", "Cover", "Folder", "Front", "AlbumArt"]
-        .iter()
-        .flat_map(|n| ["jpg", "jpeg", "png"].map(|e| dir.join(format!("{n}.{e}"))))
-        .find(|p| p.is_file())
-        .or_else(|| loose_folder_image(dir))
+    exact_cover_names().map(|n| dir.join(n)).find(|p| p.is_file()).or_else(|| loose_folder_image(dir))
+}
+
+/// The names a cover picture has most often, the likeliest first.
+fn exact_cover_names() -> impl Iterator<Item = String> {
+    ["cover", "folder", "front", "Cover", "Folder", "Front", "AlbumArt"].iter().flat_map(|n| ["jpg", "jpeg", "png"].map(|e| format!("{n}.{e}")))
+}
+
+/// [`folder_image`] for a folder known only by the names of the files in it (one inside an
+/// archive): which of `names` is its cover picture.
+pub(crate) fn pick_folder_image(names: &[String]) -> Option<usize> {
+    let pictures: Vec<usize> = (0..names.len())
+        .filter(|&i| !names[i].starts_with('.') && Path::new(&names[i]).extension().and_then(|x| x.to_str()).is_some_and(is_picture_ext))
+        .collect();
+    exact_cover_names()
+        .find_map(|n| pictures.iter().copied().find(|&i| names[i] == n))
+        .or_else(|| loose_pick(pictures.iter().map(|&i| names[i].as_str())).map(|k| pictures[k]))
+}
+
+fn is_picture_ext(ext: &str) -> bool {
+    matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png")
 }
 
 /// The best picture in `dir` whose name starts with cover, folder or front followed by
@@ -700,26 +788,35 @@ pub fn folder_image(track_path: &Path) -> Option<PathBuf> {
 /// picked and "scan_back.jpg" is not); two or more odd ones are not guessed between. Hidden
 /// files ("._x.jpg") and folders are skipped. One pass over the folder.
 fn loose_folder_image(dir: &Path) -> Option<PathBuf> {
-    const WORDS: [&str; 3] = ["cover", "folder", "front"];
-    const OTHER_SIDE: [&str; 5] = ["back", "inlay", "inside", "rear", "tray"];
-    let mut best: Option<((bool, usize, u64, String), PathBuf)> = None;
-    let (mut pictures, mut only) = (0, None);
+    let mut pictures: Vec<PathBuf> = Vec::new();
     for e in std::fs::read_dir(dir).ok()?.flatten() {
         if e.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
         let p = e.path();
-        let Some(ext) = p.extension().and_then(|x| x.to_str()).map(str::to_ascii_lowercase) else { continue };
-        if !matches!(ext.as_str(), "jpg" | "jpeg" | "png") || !p.is_file() {
-            continue;
+        if p.extension().and_then(|x| x.to_str()).is_some_and(is_picture_ext) && p.is_file() {
+            pictures.push(p);
         }
-        let Some(stem) = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()) else { continue };
-        pictures += 1;
+    }
+    let names: Vec<String> = pictures.iter().map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).collect();
+    loose_pick(names.iter().map(String::as_str)).map(|i| pictures.swap_remove(i))
+}
+
+/// [`loose_folder_image`]'s choice among a folder's `pictures` (their file names, in the
+/// folder's order): which one, if any.
+fn loose_pick<'a>(pictures: impl Iterator<Item = &'a str>) -> Option<usize> {
+    const WORDS: [&str; 3] = ["cover", "folder", "front"];
+    const OTHER_SIDE: [&str; 5] = ["back", "inlay", "inside", "rear", "tray"];
+    let mut best: Option<((bool, usize, u64, String), usize)> = None;
+    let (mut count, mut only) = (0, None);
+    for (i, name) in pictures.enumerate() {
+        let Some(stem) = Path::new(name).file_stem().map(|s| s.to_string_lossy().to_lowercase()) else { continue };
+        count += 1;
         // Whole words here, as nothing else in the name vouches for it ("back2" is still one).
         let other_side_word = |t: &str| {
             OTHER_SIDE.iter().any(|w| t.strip_prefix(w).is_some_and(|r| r.chars().all(|c| c.is_ascii_digit())))
         };
-        only = (!stem.split(|c: char| !c.is_alphanumeric()).any(other_side_word)).then(|| p.clone());
+        only = (!stem.split(|c: char| !c.is_alphanumeric()).any(other_side_word)).then_some(i);
         let Some((rank, rest)) = WORDS.iter().enumerate().find_map(|(i, w)| Some((i, stem.strip_prefix(w)?))) else {
             continue;
         };
@@ -731,10 +828,10 @@ fn loose_folder_image(dir: &Path) -> Option<PathBuf> {
         let number = if digits.is_empty() { 0 } else { digits.parse::<u64>().unwrap_or(u64::MAX) };
         let key = (other_side, rank, number, stem);
         if best.as_ref().is_none_or(|(k, _)| key < *k) {
-            best = Some((key, p));
+            best = Some((key, i));
         }
     }
-    best.map(|(_, p)| p).or(if pictures == 1 { only } else { None })
+    best.map(|(_, i)| i).or(if count == 1 { only } else { None })
 }
 
 pub fn group_albums(tracks: &[TrackInfo]) -> Vec<Album> {

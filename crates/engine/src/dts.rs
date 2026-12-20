@@ -78,6 +78,17 @@ pub(crate) fn sniff_file(path: &Path, rate: u32) -> Option<Found> {
         .flatten()
 }
 
+/// [`sniff_file`] of what `source` holds (a file inside an archive), for the formats the PCM
+/// decoders read (`ext` its extension).
+pub(crate) fn sniff_source(source: Box<dyn symphonia::core::io::MediaSource>, ext: &str, rate: u32) -> Option<Found> {
+    let mut hint = symphonia::core::formats::probe::Hint::new();
+    hint.with_extension(ext);
+    sniff_pcm(rate, |feed| crate::decode::pcm16_of(source, &hint, feed))
+        .inspect_err(|e| log::debug!("no PCM to look for DTS in: {e:#}"))
+        .ok()
+        .flatten()
+}
+
 /// [`sniff_file`] of the PCM `read` hands its feeder, from the start.
 fn sniff_pcm(rate: u32, read: impl FnOnce(&mut dyn FnMut(&[i16]) -> bool) -> Result<()>) -> Result<Option<Found>> {
     let mut s = Sniffer::new();

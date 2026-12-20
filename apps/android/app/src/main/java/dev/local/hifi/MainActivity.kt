@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.hardware.usb.UsbManager
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.view.View
@@ -24,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import dev.local.hifi.core.playOnPlug
 import dev.local.hifi.core.entry
 import dev.local.hifi.ui.player.Face
 import dev.local.hifi.ui.player.pickFace
@@ -124,9 +126,14 @@ class MainActivity : ComponentActivity() {
         // no frame until they are in, so the system's launch screen stays up rather than a
         // screen in the wrong language or look. Every other start is ready by now.
         if (!app.isStarted) holdFirstFrame(app)
+        // A USB DAC plugged in started the app (the manifest's USB_DEVICE_ATTACHED): too late
+        // for the broadcast, so the plug is passed on from here. (Not again when the activity is
+        // only made anew, with its state.)
+        val usbPlug = intent?.takeIf { savedInstanceState == null && it.action == UsbManager.ACTION_USB_DEVICE_ATTACHED }
         // (Immediate: with the app started, this all runs here and now, inside onCreate.)
         lifecycleScope.launch {
             app.awaitStart()
+            usbPlug?.let { app.core.usbAttached(it) }
             // (A task swiped away while music played comes back: the session is the user's again.)
             app.core.screensBack()
             // Before the model is made: which engine a debug build's screens run on.
@@ -378,7 +385,8 @@ class MainActivity : ComponentActivity() {
      * opens; "-" back to the list), plEdit (true|false: the page's edit mode), paste (text, its lines
      * apart by " | ": the paste form, filled) with pasteName, smart (new, or a playlist as for `playlist`: the smart playlist editor), and
      * lyricsOnline (true|false: Settings' "Find lyrics online"), volumeSkip (true|false: Settings'
-     * "Skip tracks with volume keys").
+     * "Skip tracks with volume keys"), playOnPlug (true|false: Settings' "Play when headphones
+     * are connected").
      * Processing and playback settings: dsp (a JSON object of DspSettings fields, put over the
      * picked output's, e.g. `{"upsampleKhz":192,"upsampleFilter":"minimum"}`; with dspReset true
      * over the defaults), stepped (the panel's step-down notices without a step:
@@ -505,6 +513,7 @@ class MainActivity : ComponentActivity() {
         val playlists = model.shell.playlists
         x.getString("lyricsOnline")?.let { model.settings.putBool("lyricsOnline", it == "true") }
         x.getString("volumeSkip")?.let { model.settings.putBool("volumeSkip", it == "true") }
+        x.getString("playOnPlug")?.let { model.settings.playOnPlug = it == "true" }
         x.getString("paste")?.let { text ->
             playlists.pasting = true
             // (" | " between lines: a shell can't pass a line break.)

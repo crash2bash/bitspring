@@ -113,13 +113,14 @@ fun spotToKeep(q: QueueState, waiting: Waiting?, loaded: Boolean, ended: Boolean
  * Whether the remembered entry [path] can still play: a streaming track when the build has
  * streaming and its service is signed in ([signedIn]: the services that are); a track on the
  * network always (whether its server is on is found out when it plays, and said then); a file
- * when the library lists it ([known]) or it is still there ([exists], asked only for the others:
- * the library may be one scan behind, either way).
+ * when the library lists it ([known]) or it is still there ([exists]: whether a path is a file,
+ * asked only for the others: the library may be one scan behind, either way). A track inside an
+ * archive is there while its archive is.
  */
 fun stillThere(path: String, known: Set<String>, signedIn: Set<String>, exists: (String) -> Boolean): Boolean {
     serviceOf(path)?.let { return it in signedIn }
     if (isNetworkPath(path)) return true
-    return path in known || exists(filePath(path))
+    return path in known || exists(filePath(path)) || archivesOf(path).any(exists)
 }
 
 /** What is left of a remembered queue after [dropGone]: the queue and the waiting place. */
