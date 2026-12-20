@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -1053,8 +1053,8 @@ pub(crate) fn scan(archive: &Path, size: u64, mtime: u64, skip: &[PathBuf], know
 /// The music in `archive` as a queue takes it (the archive dropped on the window, opened, or in a
 /// folder that was): its tracks in path order, an image with a CUE sheet as the sheet's, with
 /// the titles and artists the sheet gives. What [`cue::expand`] is for files on disk. Nothing
-/// for an archive that can't be read or has no music in it.
-pub fn expand(archive: &Path) -> Vec<(String, Option<cue::TrackMeta>)> {
+/// for an archive that can't be read or has no music in it; no more than [`MOST_TRACKS`].
+pub fn expand(archive: &Path) -> Vec<(String, Option<crate::TrackMeta>)> {
     let Ok(list) = listing(archive) else { return Vec::new() };
     let mut folders: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, e) in list.entries.iter().enumerate().filter(|(_, e)| !hidden(&e.name)) {
@@ -1074,10 +1074,18 @@ pub fn expand(archive: &Path) -> Vec<(String, Option<cue::TrackMeta>)> {
                 Some(sheet) => out.extend(sheet.ranges().into_iter().enumerate().map(|(n, r)| (cue::track_path(&path, r), Some(sheet.meta(n))))),
                 None => out.push((path, None)),
             }
+            if out.len() >= MOST_TRACKS {
+                out.truncate(MOST_TRACKS);
+                return out;
+            }
         }
     }
     out
 }
+
+/// The most tracks one archive gives a queue: far more than any collection kept in one, and a
+/// bound on what an archive made to take memory can ask for.
+const MOST_TRACKS: usize = 50_000;
 
 /// The library entry and the cover of one file in an archive: what
 /// [`crate::library::scan_file`] gives for a file on disk (the cover: the picture inside the
@@ -1125,6 +1133,7 @@ pub(crate) fn open_at(archive: &Path, inside: &str, range: Option<cue::Range>, s
 mod tests {
     use super::*;
     use crate::dsd::DsdMode;
+    use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
     fn temp(name: &str) -> PathBuf {

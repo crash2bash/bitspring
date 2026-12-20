@@ -23,6 +23,12 @@ pub const FRAMES_PER_SEC: u64 = 75;
 
 const MARK: &str = "#cue:";
 
+/// What is read of one sheet: at most this many files and as many tracks (a CD has 99), and this
+/// many characters of a name or a tag. Every track carries its album's words, so without limits a
+/// sheet of a few megabytes, made to do it, would take gigabytes once its tracks are listed.
+const MOST: usize = 999;
+const LONGEST: usize = 500;
+
 /// The part of an image file one track is, in CD frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Range {
@@ -103,13 +109,18 @@ fn msf(s: &str) -> Option<(u64, u64)> {
     (s < 60 && f < 100 && it.next().is_none()).then_some((m * 60 + s, f))
 }
 
-/// The value after a keyword: `"quoted text"` or a bare word.
+/// The value after a keyword: `"quoted text"` or a bare word, as much of it as is read.
 fn value(rest: &str) -> String {
     let rest = rest.trim();
-    match rest.strip_prefix('"') {
-        Some(r) => r.rfind('"').map_or(r, |e| &r[..e]).to_string(),
-        None => rest.to_string(),
-    }
+    let whole = match rest.strip_prefix('"') {
+        Some(r) => r.rfind('"').map_or(r, |e| &r[..e]),
+        None => rest,
+    };
+    clipped(whole)
+}
+
+fn clipped(s: &str) -> String {
+    s.chars().take(LONGEST).collect()
 }
 
 /// Read a sheet (any encoding [`crate::playlist::decode_text`] knows: rippers write UTF-8,
@@ -123,15 +134,19 @@ pub fn parse(bytes: &[u8]) -> Vec<CueFile> {
     // Each track's INDEX 01 as written (seconds, last field), in the order of `files`' tracks;
     // turned into CD frames once the whole sheet is read.
     let mut written: Vec<Vec<Option<(u64, u64)>>> = Vec::new();
+    let mut count = 0;
     for line in text.lines() {
         let line = line.trim().trim_start_matches('\u{FEFF}');
         let (key, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let nonempty = |v: String| (!v.trim().is_empty()).then(|| v.trim().to_string());
         match key.to_ascii_uppercase().as_str() {
             "FILE" => {
+                if files.len() == MOST {
+                    break;
+                }
                 // The file type (WAVE, MP3…) follows the name.
                 let rest = rest.trim();
-                let name = if rest.starts_with('"') { value(rest) } else { rest.rsplit_once(' ').map_or(rest, |(n, _)| n).to_string() };
+                let name = if rest.starts_with('"') { value(rest) } else { rest.rsplit_once(' ').map_or_else(|| clipped(rest), |(n, _)| clipped(n)) };
                 files.push(CueFile { name, tracks: Vec::new(), ..head.clone() });
                 written.push(Vec::new());
                 in_track = false;
@@ -142,6 +157,10 @@ pub fn parse(bytes: &[u8]) -> Vec<CueFile> {
                 // Data tracks (enhanced CDs) have no audio to play.
                 let audio = rest.split_whitespace().nth(1).is_none_or(|k| k.eq_ignore_ascii_case("AUDIO"));
                 if audio {
+                    if count == MOST {
+                        break;
+                    }
+                    count += 1;
                     file.tracks.push(CueTrack { number, start: u64::MAX, ..Default::default() });
                     if let Some(w) = written.last_mut() {
                         w.push(None);
@@ -617,6 +636,24 @@ mod tests {
     use super::*;
 
     const EAC: &str = "REM GENRE Rock\r\nREM DATE 2001\r\nREM DISCID B30D6C0C\r\nPERFORMER \"Би-2\"\r\nTITLE \"Мяу Кисс Ми\"\r\nFILE \"Image_CD.flac\" WAVE\r\n  TRACK 01 AUDIO\r\n    TITLE \"Мяу Кисс Ми\"\r\n    PERFORMER \"Би-2\"\r\n    INDEX 01 00:00:00\r\n  TRACK 02 AUDIO\r\n    TITLE \"Моя любовь\"\r\n    INDEX 01 03:50:16\r\n  TRACK 03 AUDIO\r\n    TITLE \"Ёлочный сок\"\r\n    INDEX 00 14:06:62\r\n    INDEX 01 14:07:62\r\n";
+
+    #[test]
+    fn a_sheet_made_to_take_memory_is_read_only_so_far() {
+        let long = "й".repeat(100_000);
+        let mut sheet = format!("PERFORMER \"{long}\"\nTITLE \"{long}\"\nFILE \"a.flac\" WAVE\n");
+        for i in 0..5000 {
+            sheet += &format!("TRACK {i} AUDIO\nINDEX 01 {}:00:00\n", i);
+        }
+        let files = parse(sheet.as_bytes());
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].tracks.len(), MOST);
+        let first = files[0].meta(0);
+        assert_eq!(first.artist.unwrap().chars().count(), LONGEST);
+        assert_eq!(first.album.unwrap().chars().count(), LONGEST);
+
+        let many = "FILE a.flac WAVE\nTRACK 1 AUDIO\nINDEX 01 00:00:00\n".repeat(5000);
+        assert_eq!(parse(many.as_bytes()).len(), MOST);
+    }
 
     #[test]
     fn a_sheet_finds_its_file_however_the_name_is_encoded() {
