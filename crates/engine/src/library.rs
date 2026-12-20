@@ -1097,7 +1097,7 @@ mod tests {
     fn a_library_folder_inside_another_is_counted_once() {
         let dir = tree("walk-nested", &["a.wav", "In/b.wav", "In/c.wav"]);
         let last = Mutex::new(0);
-        let (audio, _) = find_files_counting(&[dir.clone(), dir.join("In"), dir.clone()], &[], |n| *last.lock().unwrap() = n);
+        let Found { audio, .. } = find_files_counting(&[dir.clone(), dir.join("In"), dir.clone()], &[], |n| *last.lock().unwrap() = n);
         assert_eq!(audio.len(), 3);
         assert_eq!(*last.lock().unwrap(), 3);
         std::fs::remove_dir_all(&dir).unwrap();
