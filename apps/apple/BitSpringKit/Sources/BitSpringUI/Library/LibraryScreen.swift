@@ -293,8 +293,8 @@ struct LibraryBar: View {
                 SortMenu(includesLibraryTools: true)
             }
             if let progress = library.status?.progress {
-                ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1))) {
-                    Text(s.t("lib.scanning", ["done": s.num(progress.done), "total": s.num(progress.total)]))
+                ProgressView(value: LibraryStatus.scanFraction(done: progress.done, total: progress.total)) {
+                    Text(s.scanText(done: progress.done, total: progress.total))
                         .font(BrandType.small)
                         .foregroundStyle(Palette.mist)
                 }
@@ -508,10 +508,10 @@ private struct EmptyLibrary: View {
                 }
             } description: {
                 VStack(spacing: 14) {
-                    Text(s.t("lib.scanning", ["done": s.num(done), "total": s.num(total)]))
+                    Text(s.scanText(done: done, total: total))
                         .font(BrandType.body)
                         .foregroundStyle(Palette.mist)
-                    ProgressView(value: Double(done), total: Double(max(total, 1)))
+                    ProgressView(value: LibraryStatus.scanFraction(done: done, total: total))
                         .tint(Palette.porcelain)
                         .frame(maxWidth: 240)
                 }

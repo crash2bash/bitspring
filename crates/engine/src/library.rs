@@ -366,6 +366,7 @@ pub fn audio_dirs(folders: &[PathBuf], skip: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// What [`find_files`] found, each list sorted, a file once.
+#[derive(Default)]
 struct Found {
     audio: Vec<PathBuf>,
     sheets: Vec<PathBuf>,
@@ -381,18 +382,38 @@ struct Found {
 /// decides: a folder added inside a skipped one is scanned (it is walked as a root of its
 /// own), a folder skipped inside that one is not. A folder on both lists is skipped.
 fn find_files(folders: &[PathBuf], skip: &[PathBuf]) -> Found {
-    fn walk(dir: &Path, skip: &[PathBuf], archives: bool, found: &mut Found) {
+    find_files_counting(folders, skip, |_| {})
+}
+
+/// [`find_files`], telling `on_found` how many files (music, archives) it has found so far.
+///
+/// Made for a network drive, where every question to the disk is a round trip: what an entry
+/// is comes with the folder's listing (a file's own look only for a link, which may lead to a
+/// folder), and several folders are listed at once.
+fn find_files_counting(
+    folders: &[PathBuf],
+    skip: &[PathBuf],
+    on_found: impl Fn(usize) + Sync,
+) -> Found {
+    /// One folder's files, and the folders in it to walk next.
+    fn list(dir: &Path, skip: &[PathBuf], archives: bool) -> (Vec<PathBuf>, Found) {
+        let (mut subdirs, mut found) = (Vec::new(), Found::default());
         // `Path` compares by components: "/a/b/" and "/a/b" are the same folder, "/a/bc" is not.
         if skip.iter().any(|s| s == dir) {
-            return;
+            return (subdirs, found);
         }
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
-        for p in entries.filter_map(|e| e.ok().map(|e| e.path())) {
-            if p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.')) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return (subdirs, found) };
+        for e in entries.filter_map(|e| e.ok()) {
+            if e.file_name().to_str().is_some_and(|n| n.starts_with('.')) {
                 continue;
             }
-            if p.is_dir() {
-                walk(&p, skip, archives, found);
+            let p = e.path();
+            let is_dir = match e.file_type() {
+                Ok(t) if !t.is_symlink() => t.is_dir(),
+                _ => p.is_dir(),
+            };
+            if is_dir {
+                subdirs.push(p);
             } else if is_audio(&p) {
                 found.audio.push(p);
             } else if crate::cue::is_sheet(&p) {
@@ -404,12 +425,71 @@ fn find_files(folders: &[PathBuf], skip: &[PathBuf]) -> Found {
         }
         // (and the ones the file system hides, as copies: see cue::keep_hidden_sheets_in)
         found.sheets.extend(crate::cue::hidden_in(dir));
+        (subdirs, found)
     }
-    let mut found = Found { audio: Vec::new(), sheets: Vec::new(), archives: Vec::new() };
+
+    /// The folders waiting to be listed, and how many are being listed now (more may come
+    /// from those: the walk is over when none wait and none are being listed). A folder is
+    /// listed once, though a library folder inside another is reached twice.
+    struct Walk {
+        waiting: Vec<PathBuf>,
+        listing: usize,
+        seen: std::collections::HashSet<PathBuf>,
+    }
+    /// A folder being listed: done with, even by a panic, it lets the others see whether the
+    /// walk is over (else they would wait for it for ever).
+    struct Listing<'a>(&'a Mutex<Walk>, &'a std::sync::Condvar, Vec<PathBuf>);
+    impl Drop for Listing<'_> {
+        fn drop(&mut self) {
+            let mut w = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let more = std::mem::take(&mut self.2);
+            w.waiting.extend(more.into_iter().rev());
+            w.listing -= 1;
+            self.1.notify_all();
+        }
+    }
+    let walk = Mutex::new(Walk { waiting: folders.iter().rev().cloned().collect(), listing: 0, seen: Default::default() });
+    let turn = std::sync::Condvar::new();
     let archives = crate::archive::listed_in_library();
-    for f in folders {
-        walk(f, skip, archives, &mut found);
-    }
+    let found = Mutex::new(Found::default());
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(4, 8);
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let dir = {
+                    let mut w = walk.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if let Some(d) = w.waiting.pop() {
+                            if !w.seen.insert(d.clone()) {
+                                continue;
+                            }
+                            w.listing += 1;
+                            break Some(d);
+                        }
+                        if w.listing == 0 {
+                            break None;
+                        }
+                        w = turn.wait(w).unwrap_or_else(|e| e.into_inner());
+                    }
+                };
+                let Some(dir) = dir else {
+                    turn.notify_all();
+                    break;
+                };
+                let mut listing = Listing(&walk, &turn, Vec::new());
+                let (subdirs, here) = list(&dir, skip, archives);
+                listing.2 = subdirs;
+                if !here.audio.is_empty() || !here.sheets.is_empty() || !here.archives.is_empty() {
+                    let mut f = found.lock().unwrap();
+                    f.audio.extend(here.audio);
+                    f.sheets.extend(here.sheets);
+                    f.archives.extend(here.archives);
+                    on_found(f.audio.len() + f.archives.len());
+                }
+            });
+        }
+    });
+    let mut found = found.into_inner().unwrap();
     for v in [&mut found.audio, &mut found.sheets, &mut found.archives] {
         v.sort();
         v.dedup();
@@ -467,8 +547,9 @@ pub struct ScanResult {
 /// reusing entries from `previous` whose size and mtime are unchanged (unless an older
 /// [`SCANNER`] read them, see [`TrackInfo::stale`]). A track that was in `previous` and now
 /// sits in a skipped folder is simply not in the result.
-/// Runs on all cores. `on_progress(done, total)` is called as files complete; `on_cover` gets
-/// the embedded artwork of each newly scanned file that has one.
+/// Runs on all cores. `on_progress(done, total)` is called as files complete, and before that,
+/// while the files are still being looked for, with `total` 0 and `done` the number found so
+/// far; `on_cover` gets the embedded artwork of each newly scanned file that has one.
 pub fn scan(
     folders: &[PathBuf],
     skip: &[PathBuf],
@@ -476,7 +557,7 @@ pub fn scan(
     on_progress: impl Fn(usize, usize) + Sync,
     on_cover: impl Fn(&TrackInfo, Cover) + Sync,
 ) -> ScanResult {
-    let Found { audio: files, sheets, archives } = find_files(folders, skip);
+    let Found { audio: files, sheets, archives } = find_files_counting(folders, skip, |n| on_progress(n, 0));
     // Albums ripped to one file with a CUE sheet: the file gives way to the sheet's tracks.
     let images = crate::cue::images(&files, &sheets);
     let files: Vec<PathBuf> = files.into_iter().filter(|f| !images.iter().any(|i| &i.file == f)).collect();
@@ -993,6 +1074,44 @@ mod tests {
             .collect();
         names.sort();
         (names, r)
+    }
+
+    #[test]
+    fn the_walk_counts_what_it_finds_before_the_scan_counts_what_it_reads() {
+        let dir = tree("walk-count", &["a.wav", "A/b.wav", "A/B/c.wav", "A/B/C/d.wav", "E/e.wav", "E/.hidden/f.wav"]);
+        let seen = Mutex::new(Vec::new());
+        let r = scan(std::slice::from_ref(&dir), &[], &[], |done, total| seen.lock().unwrap().push((done, total)), |_, _| {});
+        assert_eq!(r.tracks.len(), 5);
+        let seen = seen.into_inner().unwrap();
+        // First what was found (total 0), up to all of it; then the files read, out of all.
+        let walk: Vec<usize> = seen.iter().take_while(|p| p.1 == 0).map(|p| p.0).collect();
+        assert!(walk.windows(2).all(|w| w[0] < w[1]), "{seen:?}");
+        assert_eq!(walk.last(), Some(&5), "{seen:?}");
+        let read = &seen[walk.len()..];
+        assert_eq!(read.len(), 5, "{seen:?}");
+        assert!(read.iter().all(|p| p.1 == 5), "{seen:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_library_folder_inside_another_is_counted_once() {
+        let dir = tree("walk-nested", &["a.wav", "In/b.wav", "In/c.wav"]);
+        let last = Mutex::new(0);
+        let Found { audio, .. } = find_files_counting(&[dir.clone(), dir.join("In"), dir.clone()], &[], |n| *last.lock().unwrap() = n);
+        assert_eq!(audio.len(), 3);
+        assert_eq!(*last.lock().unwrap(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_is_walked_and_a_linked_file_found() {
+        let dir = tree("walk-link", &["Real/a.wav", "Other/b.wav"]);
+        std::os::unix::fs::symlink(dir.join("Real"), dir.join("Link")).unwrap();
+        std::os::unix::fs::symlink(dir.join("Other/b.wav"), dir.join("c.wav")).unwrap();
+        let (names, _) = found(&dir, std::slice::from_ref(&dir), &[], &[]);
+        assert_eq!(names, ["Link/a.wav", "Other/b.wav", "Real/a.wav", "c.wav"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

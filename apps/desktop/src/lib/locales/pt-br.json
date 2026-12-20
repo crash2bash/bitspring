@@ -366,6 +366,7 @@
   "lib.inFolders": { "one": "em {n} pasta", "many": "em {n} pastas", "other": "em {n} pastas" },
   "lib.foldersTip": "{tracks} {folders}. Clique para mudar as pastas.",
   "lib.scanning": "Escaneando {done} de {total}",
+  "lib.looking": { "one": "{n} arquivo encontrado", "many": "{n} de arquivos encontrados", "other": "{n} arquivos encontrados" },
   "lib.foldersDialog": "Pastas da biblioteca",
   "lib.androidTitle": "Música no celular",
   "lib.iosTitle": "Música no iPhone",

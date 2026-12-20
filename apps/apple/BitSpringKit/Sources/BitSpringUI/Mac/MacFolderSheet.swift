@@ -40,8 +40,8 @@ struct MacLibraryFolders: View {
                 .padding(.top, 18)
                 if let p = status.progress {
                     VStack(alignment: .leading, spacing: 6) {
-                        PopHint(s.t("lib.scanning", ["done": s.num(p.done), "total": s.num(p.total)]))
-                        ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+                        PopHint(s.scanText(done: p.done, total: p.total))
+                        ProgressView(value: LibraryStatus.scanFraction(done: p.done, total: p.total))
                             .tint(Web.porcelain)
                     }
                     .padding(.top, 14)
