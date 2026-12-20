@@ -1,5 +1,38 @@
 [
   {
+    "version": "0.30.2",
+    "tag": "linux-v0.30.2",
+    "name": "BitSpring 0.30.2 for Linux",
+    "date": "2026-12-20T14:43:01Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/linux-v0.30.2",
+    "notes": "- **Music inside zip and rar archives**: an album kept as an archive is in Albums, Tracks and Folders (the archive is a folder there) and plays without being unpacked, with its tags, cover and CUE sheet. FLAC, WAV, AIFF, ALAC, AAC, MP3, Vorbis and Opus play from an archive; DSD, APE, WavPack, TTA, DTS and SACD images need unpacking first. Archives with a password, the oldest RAR compression (1.5, 2.x), RAR 7's new one and solid RAR 4 archives (past their first file) are not read.\n- **Folders play through**: when music started in Folders reaches a folder's last track, the next folder follows instead of silence. On by default, **Settings → Playback → Play folders through**; not with repeat or shuffle.\n- **Library tabs**: hide the ones you don't use and put the rest in your order, in **Settings → Library tabs**.\n- **Pinned network folders**: a folder on a media server or a shared computer can be pinned to the top of Network and opened in one go.\n- **CUE sheets on network shares**: an album ripped to one image with a CUE sheet on an SMB share now shows as its separate tracks, with their titles, artists and lengths, instead of one long track.\n- **A library on a network drive shows at once** after the app starts, while it is checked for changes in the background. Before, that could take up to a minute.\n- **A much smaller cover cache**: it keeps a 512 px copy of each album's cover for the grid and reads the full one from the file when it is shown. An existing cache shrinks once, after the next library scan.\n- **Faster checks of a library on a network drive**: several folders are looked through at once, and the count of files found shows while it goes.\n- **Album covers in the system's player**: a track without art of its own now shows its album's cover there, as it does in the app.\n- Fixed: **Change user name and password** in a network server's menu did nothing.\n- **Privacy policy**: a link in Settings → About.",
+    "platforms": [
+      "Linux"
+    ]
+  },
+  {
+    "version": "0.30.2",
+    "tag": "windows-v0.30.2",
+    "name": "BitSpring 0.30.2 for Windows",
+    "date": "2026-12-20T14:24:45Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/windows-v0.30.2",
+    "notes": "- **Music inside zip and rar archives**: an album kept as an archive is in Albums, Tracks and Folders (the archive is a folder there) and plays without being unpacked, with its tags, cover and CUE sheet. FLAC, WAV, AIFF, ALAC, AAC, MP3, Vorbis and Opus play from an archive; DSD, APE, WavPack, TTA, DTS and SACD images need unpacking first. Archives with a password, the oldest RAR compression (1.5, 2.x), RAR 7's new one and solid RAR 4 archives (past their first file) are not read.\n- **Folders play through**: when music started in Folders reaches a folder's last track, the next folder follows instead of silence. On by default, **Settings → Playback → Play folders through**; not with repeat or shuffle.\n- **Library tabs**: hide the ones you don't use and put the rest in your order, in **Settings → Library tabs**.\n- **Pinned network folders**: a folder on a media server or a shared computer can be pinned to the top of Network and opened in one go.\n- **CUE sheets on network shares**: an album ripped to one image with a CUE sheet on an SMB share now shows as its separate tracks, with their titles, artists and lengths, instead of one long track.\n- **A library on a network drive shows at once** after the app starts, while it is checked for changes in the background. Before, that could take up to a minute.\n- **A much smaller cover cache**: it keeps a 512 px copy of each album's cover for the grid and reads the full one from the file when it is shown. An existing cache shrinks once, after the next library scan.\n- **Faster checks of a library on a network drive**: several folders are looked through at once, and the count of files found shows while it goes.\n- **Album covers in the system's player**: a track without art of its own now shows its album's cover there, as it does in the app.\n- **Privacy policy**: a link in Settings → About.",
+    "platforms": [
+      "Windows"
+    ]
+  },
+  {
+    "version": "0.30.3",
+    "tag": "mac-v0.30.3",
+    "name": "BitSpring 0.30.3 for Mac",
+    "date": "2026-12-20T14:21:41Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/mac-v0.30.3",
+    "notes": "- **Music inside zip and rar archives**: an album kept as an archive is in Albums, Tracks and Folders (the archive is a folder there) and plays without being unpacked, with its tags, cover and CUE sheet. FLAC, WAV, AIFF, ALAC, AAC, MP3, Vorbis and Opus play from an archive; DSD, APE, WavPack, TTA, DTS and SACD images need unpacking first. Archives with a password, the oldest RAR compression (1.5, 2.x), RAR 7's new one and solid RAR 4 archives (past their first file) are not read.\n- **Folders play through**: when music started in Folders reaches a folder's last track, the next folder follows instead of silence. On by default, **Settings → Playback → Play folders through**; not with repeat or shuffle.\n- **Library tabs**: hide the ones you don't use and put the rest in your order, in **Settings → Library tabs**.\n- **Pinned network folders**: a folder on a media server or a shared computer can be pinned to the top of Network and opened in one go.\n- **The DAC's own volume in the output picker**: a DAC that takes its volume from the computer (an AudioQuest DragonFly, say) gets a slider there. The device changes its level itself, so playback stays bit-perfect. The phone remote can set it too.\n- **A much smaller cover cache**: it keeps a 512 px copy of each album's cover for the grid and reads the full one from the file when it is shown. An existing cache shrinks once, after the next library scan.\n- **Faster checks of a library on a network drive**: several folders are looked through at once, and the count of files found shows while it goes.\n- **Privacy policy**: a link in Settings → About.",
+    "platforms": [
+      "macOS"
+    ]
+  },
+  {
     "version": "0.30.8",
     "tag": "android-v0.30.8",
     "name": "BitSpring 0.30.8 for Android",

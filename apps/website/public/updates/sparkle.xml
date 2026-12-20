@@ -3,6 +3,16 @@
     <channel>
         <title>BitSpring</title>
         <item>
+            <title>0.30.3</title>
+            <description><![CDATA[<ul><li><b>Music inside zip and rar archives</b>: an album kept as an archive is in Albums, Tracks and Folders (the archive is a folder there) and plays without being unpacked, with its tags, cover and CUE sheet. FLAC, WAV, AIFF, ALAC, AAC, MP3, Vorbis and Opus play from an archive; DSD, APE, WavPack, TTA, DTS and SACD images need unpacking first. Archives with a password, the oldest RAR compression (1.5, 2.x), RAR 7's new one and solid RAR 4 archives (past their first file) are not read.</li><li><b>Folders play through</b>: when music started in Folders reaches a folder's last track, the next folder follows instead of silence. On by default, <b>Settings → Playback → Play folders through</b>; not with repeat or shuffle.</li><li><b>Library tabs</b>: hide the ones you don't use and put the rest in your order, in <b>Settings → Library tabs</b>.</li><li><b>Pinned network folders</b>: a folder on a media server or a shared computer can be pinned to the top of Network and opened in one go.</li><li><b>The DAC's own volume in the output picker</b>: a DAC that takes its volume from the computer (an AudioQuest DragonFly, say) gets a slider there. The device changes its level itself, so playback stays bit-perfect. The phone remote can set it too.</li><li><b>A much smaller cover cache</b>: it keeps a 512 px copy of each album's cover for the grid and reads the full one from the file when it is shown. An existing cache shrinks once, after the next library scan.</li><li><b>Faster checks of a library on a network drive</b>: several folders are looked through at once, and the count of files found shows while it goes.</li><li><b>Privacy policy</b>: a link in Settings → About.</li></ul>]]></description>
+            <pubDate>Sun, 20 Dec 2026 18:24:53 +0400</pubDate>
+            <link>https://bitspring.app/</link>
+            <sparkle:version>0.30.3</sparkle:version>
+            <sparkle:shortVersionString>0.30.3</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.3/BitSpring-mac-swift.app.tar.gz" length="27170527" type="application/octet-stream" sparkle:edSignature="YE7FgxpW33td53LzozVCOhuvR3iRvGwAPh0wiCqvHY5dDj7zVJYdtG38BnlBFVZkLijGQB6PbA+ZcX1W5uN5Bw=="/>
+        </item>
+        <item>
             <title>0.30.2</title>
             <description><![CDATA[<ul><li>Fixed: with a library on a network drive (a NAS over SMB), the albums could take up to a minute to appear after the app started. They now show at once, while the library is checked for changes in the background.</li><li><b>CUE sheets on network shares</b>: an album ripped to one image with a CUE sheet on an SMB share now shows as its separate tracks, with their titles, artists and lengths, instead of one long track.</li><li><b>Album covers in Now Playing</b>: a track without art of its own now shows its album's cover in Control Center's Now Playing, as it does in the app.</li></ul>]]></description>
             <pubDate>Thu, 17 Dec 2026 11:41:48 +0400</pubDate>
