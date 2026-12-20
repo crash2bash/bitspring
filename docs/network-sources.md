@@ -115,7 +115,14 @@ Mirrors the Streaming section in shape and placement, next to it:
    the queue's rows); "Play all" and "Add to queue" for a folder of tracks, as the Streaming
    section has them for an album. File-only actions (tag editor, show in folder, heart,
    rip check, ABX) are not offered for network tracks, as they aren't for streaming tracks.
-4. **Errors.** `networkLogin` opens the sign-in form; `networkUnreachable` and others show in
+4. **Pinned folders.** A folder (not a server's top) can be pinned: from its row's menu, or on its
+   own page. The pinned ones are listed above the servers, each with its server and the folders it
+   is in, and open in one go with the way back as it was walked. Kept in the app's settings as
+   `net.pins`, so a settings backup carries them between devices:
+   `[{"server": "smb://nas.local", "kind": "smb", "serverName": "NAS", "path": [{"folder": "Music", "title": "Music"}]}]`,
+   the path from the server's top down to the folder. A server forgotten takes its pins with it. A
+   pin restored where the server was never signed in opens the sign-in form, its share filled in.
+5. **Errors.** `networkLogin` opens the sign-in form; `networkUnreachable` and others show in
    the section as Streaming's errors do. Every new string in every locale the app has.
 
 Passwords are kept by the system, as the streaming services' sign-ins and the phone remote's

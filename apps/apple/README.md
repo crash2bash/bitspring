@@ -88,7 +88,7 @@ variant before replacing the shared XCFramework with the other.
 | `-tags <album title>` | The tag editor open for that album, once the library is in (with or without `-demo`). |
 | `-sheet <output\|enhancers\|settings\|folders>` | A sheet open at the start (with or without `-demo`); on the Mac the output and Enhancers open as their popovers under the header's keys. |
 | `-eqBand <n>`, `-queuePopover YES` | Mac, debug builds: that band selected on the Equalizer; the mini player's queue open. |
-| `-scrollTo <part>` | With `-sheet`: the sheet full height, scrolled to that part (Enhancers: `upsampling`, `dsd`, `eq`, `crossfeed`, `level`, `lossy`; Settings: `playback`, `network`, `about`). Without a sheet, on the Equalizer tab (one column): `bands`, `ir`; on an album's page: `checks` (the head's foot, with the checks' keys and findings, and the first tracks). |
+| `-scrollTo <part>` | With `-sheet`: the sheet full height, scrolled to that part (Enhancers: `upsampling`, `dsd`, `eq`, `crossfeed`, `level`, `lossy`; Settings: `playback`, `appearance`, `network`, `about`). Without a sheet, on the Equalizer tab (one column): `bands`, `ir`; on an album's page: `checks` (the head's foot, with the checks' keys and findings, and the first tracks). |
 | `-libraryFolder <path>` | Real core: that folder into the library (the Mac), unless it is there already. |
 | `-open <path>` | Real core: plays this file or folder at the start (repeatable: the queue, in order). On the Mac it needs `-output`. `-paused YES`: the first track loaded and held at its start (nothing is heard). |
 | `-output <name>` | Real core: the output to play on, by its name or uid as the list has it; no such output, nothing is opened. |
@@ -190,6 +190,15 @@ The silent Mac demo includes scenes for catalogue and account states:
 `streaming`, `streamsearch`, `streamalbum`, `streamfav`, `streamlists`, `streamplaylist`,
 `streamimport`, `streamtidal`, `streamexpired`, `streamoffline`, `streamfind`, `streamplaying`,
 `signin`, `signinclosed` and `signinself`. The sign-in scenes use a local fixture.
+
+## Folders played through
+
+A queue started in the Folders section goes on, as its last track starts, with the next folder of
+the tree (`PlayOn.swift`, Android's PlayOn.kt rule for rule; Settings, "Play folders through", on
+by default). `PlayerStore` looks whenever the queue, the track, the modes or the status change and
+asks `LibraryStore` for the folder, so the core has it to open ahead and no screen needs to be up.
+A queue changed at its end, repeat or shuffle stop it. `folderPlayOnTail` keeps the last track a
+folder put there, for a queue that comes back after a restart.
 
 ## Where listening stopped
 
