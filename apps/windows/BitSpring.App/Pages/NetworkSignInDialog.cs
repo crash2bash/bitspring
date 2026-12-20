@@ -8,7 +8,8 @@ namespace BitSpring.App.Pages;
 /// <summary>
 /// A computer's shared folders (SMB, docs/network-sources.md): its address, the account (both
 /// empty: a guest), the share for one that doesn't list its own, a name for the list. Empty for
-/// "Add a computer"; for one that asked for a sign-in, its address and name filled in. Connect
+/// "Add a computer"; for one that asked for a sign-in, its address and name filled in, and the share
+/// that was being opened. Connect
 /// checks it with the core and saves it (the password is kept by the core, not here); what went
 /// wrong is said under the fields and the form stays. Done, <see cref="Added"/> is the computer.
 /// </summary>
@@ -35,6 +36,7 @@ public sealed partial class NetworkSignInDialog : BrandDialog
         password.PlaceholderText = s.T("net.optional");
         share.Header = s.T("net.share");
         share.PlaceholderText = s.T("net.optional");
+        share.Text = ask.Share ?? "";
         name.Header = s.T("net.name");
         name.PlaceholderText = s.T("net.optional");
         name.Text = ask.Name ?? "";

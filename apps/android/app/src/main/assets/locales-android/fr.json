@@ -42,15 +42,5 @@
   "settings.backupConfirm": "Remplacer les réglages actuels par ceux enregistrés par BitSpring {version} ? L'app redémarre.",
   "settings.backupRestoreNow": "Restaurer",
   "settings.backupFailed": "Échec : {detail}",
-  "lib.wholeStorage": "Tous les dossiers",
-  "net.pinned": "Dossiers épinglés",
-  "net.servers": "Serveurs",
-  "net.pin": "Épingler dans Réseau",
-  "net.unpin": "Désépingler",
-  "net.pinnedOne": "Épinglé",
-  "settings.libTabs": "Onglets de la bibliothèque",
-  "settings.libTabsHelp": "Masquez les onglets inutiles et rangez les autres dans votre ordre. Une section masquée s'ouvre toujours depuis un album ou le lecteur, et son onglet s'affiche tant qu'elle est ouverte.",
-  "settings.libTabUp": "Monter {name}",
-  "settings.libTabDown": "Descendre {name}",
-  "settings.libTabsReset": "Rétablir par défaut"
+  "lib.wholeStorage": "Tous les dossiers"
 }

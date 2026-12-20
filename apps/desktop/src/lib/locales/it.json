@@ -1064,5 +1064,15 @@
   "dsdOutNote.nativeRefused": "{device} ha rifiutato {dsd} nativo",
   "step.pcmToNative5": "PCM → {dsd} (modulatore del 5° ordine), DSD nativo a {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd} (modulatore del 7° ordine), DSD nativo a {rate} kHz",
-  "listen.start": "Il volume è basso: inizia"
+  "listen.start": "Il volume è basso: inizia",
+  "net.pinned": "Cartelle fissate",
+  "net.servers": "Server",
+  "net.pin": "Fissa in Rete",
+  "net.unpin": "Sblocca",
+  "net.pinnedOne": "Fissata",
+  "settings.libTabs": "Schede della libreria",
+  "settings.libTabsHelp": "Nascondi le schede che non usi e ordina le altre come preferisci. Una sezione nascosta si apre comunque da un album o dal lettore, e la sua scheda resta visibile finché è aperta.",
+  "settings.libTabUp": "Sposta su {name}",
+  "settings.libTabDown": "Sposta giù {name}",
+  "settings.libTabsReset": "Ripristina predefinite"
 }

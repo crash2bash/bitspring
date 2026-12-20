@@ -1064,5 +1064,15 @@
   "dsdOutNote.nativeRefused": "{device} avböjde native {dsd}",
   "step.pcmToNative5": "PCM → {dsd} (modulator av 5:e ordningen), Native DSD i {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd} (modulator av 7:e ordningen), Native DSD i {rate} kHz",
-  "listen.start": "Volymen är sänkt: starta"
+  "listen.start": "Volymen är sänkt: starta",
+  "net.pinned": "Fästa mappar",
+  "net.servers": "Servrar",
+  "net.pin": "Fäst i Nätverk",
+  "net.unpin": "Lossa",
+  "net.pinnedOne": "Fäst",
+  "settings.libTabs": "Biblioteksflikar",
+  "settings.libTabsHelp": "Dölj flikar du inte använder och ordna resten som du vill. En dold del öppnas ändå från ett album eller spelaren, och dess flik syns medan den är öppen.",
+  "settings.libTabUp": "Flytta upp {name}",
+  "settings.libTabDown": "Flytta ner {name}",
+  "settings.libTabsReset": "Återställ standard"
 }

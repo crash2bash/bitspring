@@ -18,8 +18,8 @@ public sealed record NetServerItem(NetServer Server, string KindName, string Bad
     public bool Saved => Server.Saved;
 }
 
-/// <summary>A folder of a server: its title, and its picture when the server names one.</summary>
-public sealed record NetFolderItem(NetEntry Entry)
+/// <summary>A folder of a server: its title, its picture when the server names one, and whether it is pinned above the servers.</summary>
+public sealed record NetFolderItem(NetEntry Entry, bool Pinned = false)
 {
     public string Title => Entry.Title;
 
@@ -41,9 +41,10 @@ public sealed record NetTrackItem(NetEntry Entry, int Index, string Number, stri
 /// <summary>
 /// The sign-in form asked for: a computer's address, user name and password, its shared folder
 /// and name. <see cref="Host"/> empty: "Add a computer"; else the computer that wants a user name
-/// and password (or refused the ones it had), filled in.
+/// and password (or refused the ones it had), filled in. <see cref="Share"/>: the shared folder that
+/// was being opened (a computer that hides its list of shares needs it named).
 /// </summary>
-public sealed record NetSignIn(string Host, string? Name = null)
+public sealed record NetSignIn(string Host, string? Name = null, string? Share = null)
 {
     public bool IsNew => Host.Length == 0;
 }
@@ -81,7 +82,7 @@ public sealed partial class NetworkStore : ObservableObject
     private int request;
     private bool listed;
 
-    /// <summary>The section over <paramref name="api"/>, playing through <paramref name="player"/>, the order of a folder's tracks kept in <paramref name="settings"/> (<c>net.sort</c>).</summary>
+    /// <summary>The section over <paramref name="api"/>, playing through <paramref name="player"/>, the order of a folder's tracks and the folders pinned kept in <paramref name="settings"/> (<c>net.sort</c>, <c>net.pins</c>).</summary>
     public NetworkStore(PlayerApi api, PlayerStore player, UiSettings settings, IUiDispatcher ui)
     {
         this.api = api;
@@ -91,6 +92,7 @@ public sealed partial class NetworkStore : ObservableObject
         // (An order a media server can't have, by quality, is its own.)
         var kept = FolderSorts.Of(settings.String("net.sort", "name"));
         Sort = FolderSorts.Network.Contains(kept) ? kept : FolderSort.Name;
+        Pins = NetPins.Of(settings.Raw("net.pins"));
         player.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(PlayerStore.Strings))
@@ -244,7 +246,7 @@ public sealed partial class NetworkStore : ObservableObject
         }
     }
 
-    /// <summary>A saved server forgotten (a computer's password with it); its folders close if they are shown.</summary>
+    /// <summary>A saved server forgotten (a computer's password with it); its folders close if they are shown, and those pinned go.</summary>
     public async Task ForgetAsync(NetServer server)
     {
         if (!server.Saved)
@@ -260,6 +262,8 @@ public sealed partial class NetworkStore : ObservableObject
             Error = ErrorOf(e);
             return;
         }
+        // (Pinned, they would open as a guest, or not at all.)
+        SetPins([.. Pins.Where(p => p.Server != server.Id)]);
         if (Open?.Id == server.Id)
         {
             Close();
@@ -354,8 +358,9 @@ public sealed partial class NetworkStore : ObservableObject
 
     /// <summary>
     /// The deepest folder read (the newest asked for wins). Failed, it is left: the folder above
-    /// shows again (from a server's top, the servers), with what went wrong; a computer that wants
-    /// a user name and password asks for them instead.
+    /// shows again (from a server's top, or a pinned folder whose folders above were never read, the
+    /// servers), with what went wrong; a computer that wants a user name and password asks for them
+    /// instead.
     /// </summary>
     private async Task BrowseAsync()
     {
@@ -365,6 +370,7 @@ public sealed partial class NetworkStore : ObservableObject
         }
         var level = levels[^1];
         int mine = ++request;
+        wanted = null;
         Loading = true;
         Words();
         try
@@ -382,20 +388,27 @@ public sealed partial class NetworkStore : ObservableObject
             {
                 return;
             }
+            var error = PlayerApi.EngineErrorOf(e);
+            var path = Steps();
+            // (In words while the server is open: a pinned folder's may not be in the list.)
+            string words = ErrorText(error);
             levels.Remove(level);
-            if (levels.Count == 0)
+            if (levels.Count == 0 || levels[^1].Entries is null)
             {
+                levels.Clear();
                 Open = null;
             }
-            var error = PlayerApi.EngineErrorOf(e);
             if (error.Code == "networkLogin" && (error.Server ?? server.Host) is { Length: > 0 } host)
             {
-                var known = ServerOf(host) ?? server;
-                SignIn = new NetSignIn(host, known.Name != host ? known.Name : null);
+                // (By the name in the list only: a pin restored from a backup brings a name of its
+                // own, and an account is given to the computer at the address.)
+                string? name = Servers.FirstOrDefault(s => s.Id == server.Id || string.Equals(s.Host, host, StringComparison.OrdinalIgnoreCase))?.Name;
+                wanted = path.Count > 0 ? (server.Id, path) : null;
+                SignIn = new NetSignIn(host, name != host ? name : null, path.Count > 0 ? path[0].Folder.Split('/')[0] : null);
             }
             else
             {
-                Error = ErrorText(error);
+                Error = words;
             }
         }
         Loading = false;
@@ -413,7 +426,11 @@ public sealed partial class NetworkStore : ObservableObject
     // MARK: Signing in to a computer
 
     /// <summary>"Add a computer": the form, empty.</summary>
-    public void AskSignIn() => SignIn = new NetSignIn("");
+    public void AskSignIn()
+    {
+        wanted = null;
+        SignIn = new NetSignIn("");
+    }
 
     /// <summary>The form is up (the page has it): asked for no more.</summary>
     public void SignInShown() => SignIn = null;
@@ -538,12 +555,18 @@ public sealed partial class NetworkStore : ObservableObject
         string network = s.T("nav.network");
         string offline = s.T("net.offline");
         ServerRows = [.. Servers.Select(v => new NetServerItem(v, s.T(v.IsComputer ? "net.computer" : "net.mediaServer"), v.Online ? "" : offline))];
+        PinWords(offline);
         Nothing = null;
         HeadingFacts = "";
         if (Open is not null && levels.Count > 0)
         {
             var level = levels[^1];
-            Crumbs = [network, .. levels.Select(l => l.Title)];
+            IReadOnlyList<string> crumbs = [network, .. levels.Select(l => l.Title)];
+            // (Told only when it moves: the page scrolls to the top then, not for a folder pinned.)
+            if (!crumbs.SequenceEqual(Crumbs))
+            {
+                Crumbs = crumbs;
+            }
             Heading = level.Title;
             var entries = level.Entries ?? [];
             var folders = entries.Where(e => e.IsFolder).ToList();
@@ -552,7 +575,8 @@ public sealed partial class NetworkStore : ObservableObject
             // are files by name, with no tags to sort by.
             var sort = Open.IsComputer ? FolderSort.Name : Sort;
             var tracks = FolderSorts.SortNetTracks(served, sort, TextOrder.Of(s));
-            FolderRows = [.. folders.Select(f => new NetFolderItem(f))];
+            string server = Open.Id;
+            FolderRows = [.. folders.Select(f => new NetFolderItem(f, IsPinned(server, f.Id)))];
             TrackRows = [.. tracks.Select((t, i) => new NetTrackItem(
                 t,
                 i,

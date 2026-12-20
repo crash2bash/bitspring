@@ -2,10 +2,11 @@
 // Pushes BitSpring's App Store listing to App Store Connect through the API (scripts/asc.mjs):
 // texts for every locale in store/app-store-locales/*.json, the English screenshots in
 // store/screenshots/{iphone-6.9,mac}, categories, copyright and the version number, for the
-// iPhone and the Mac version at once. Safe to run again: it updates what is there.
+// iPhone or the Mac version (each counts its own versions). Safe to run again: it updates what
+// is there.
 //
-//   node scripts/appstore-listing.mjs --version 0.25.3            texts + version number
-//   node scripts/appstore-listing.mjs --version 0.25.3 --shots    … and replace the screenshots
+//   node scripts/appstore-listing.mjs --platform ios --version 0.25.3            texts + version number
+//   node scripts/appstore-listing.mjs --platform mac --version 0.25.3 --shots    … and replace the screenshots
 //   add --whats-new for an update (the first version can't have release notes)
 //
 // Screenshots go to en-US only; the App Store shows them for every other language too.
@@ -21,7 +22,9 @@ const COPYRIGHT = "2026 Oleksandr Hurov";
 
 const args = process.argv.slice(2);
 const version = args[args.indexOf("--version") + 1];
-if (!args.includes("--version") || !version) throw new Error("usage: appstore-listing.mjs --version X [--shots] [--whats-new]");
+const platform = { ios: "IOS", mac: "MAC_OS" }[args[args.indexOf("--platform") + 1]];
+if (!args.includes("--version") || !version || !args.includes("--platform") || !platform)
+  throw new Error("usage: appstore-listing.mjs --platform ios|mac --version X [--shots] [--whats-new]");
 const withShots = args.includes("--shots");
 const withWhatsNew = args.includes("--whats-new");
 
@@ -54,33 +57,41 @@ const upsert = async (existing, type, attributes, relationships) =>
     : asc("POST", `/v1/${type}`, { data: { type, attributes, relationships } });
 
 // App-level information: categories, and name/subtitle/privacy link per locale.
-const [appInfo] = await all(`/v1/apps/${APP_ID}/appInfos`);
-await asc("PATCH", `/v1/appInfos/${appInfo.id}`, {
-  data: {
-    type: "appInfos",
-    id: appInfo.id,
-    relationships: {
-      primaryCategory: { data: { type: "appCategories", id: "MUSIC" } },
-      secondaryCategory: { data: { type: "appCategories", id: "UTILITIES" } },
+// (Only one being prepared takes changes: with the app live and nothing of this to change there is
+// none, and the live one answers 409.)
+const EDITABLE = ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"];
+const appInfo = (await all(`/v1/apps/${APP_ID}/appInfos`)).find((i) => EDITABLE.includes(i.attributes.appStoreState));
+if (appInfo) {
+  await asc("PATCH", `/v1/appInfos/${appInfo.id}`, {
+    data: {
+      type: "appInfos",
+      id: appInfo.id,
+      relationships: {
+        primaryCategory: { data: { type: "appCategories", id: "MUSIC" } },
+        secondaryCategory: { data: { type: "appCategories", id: "UTILITIES" } },
+      },
     },
-  },
-});
-await asc("PATCH", `/v1/apps/${APP_ID}`, {
-  data: { type: "apps", id: APP_ID, attributes: { contentRightsDeclaration: "DOES_NOT_USE_THIRD_PARTY_CONTENT" } },
-});
-const infoLocs = await all(`/v1/appInfos/${appInfo.id}/appInfoLocalizations`);
-for (const [loc, t] of Object.entries(locales)) {
-  const have = infoLocs.find((l) => l.attributes.locale === loc);
-  await upsert(have, "appInfoLocalizations", { ...(have ? {} : { locale: loc }), name: t.name, subtitle: t.subtitle, privacyPolicyUrl: PRIVACY }, {
-    appInfo: { data: { type: "appInfos", id: appInfo.id } },
   });
-  console.log(`app info ${loc}: ${t.name} / ${t.subtitle}`);
-}
+  await asc("PATCH", `/v1/apps/${APP_ID}`, {
+    data: { type: "apps", id: APP_ID, attributes: { contentRightsDeclaration: "DOES_NOT_USE_THIRD_PARTY_CONTENT" } },
+  });
+  const infoLocs = await all(`/v1/appInfos/${appInfo.id}/appInfoLocalizations`);
+  for (const [loc, t] of Object.entries(locales)) {
+    const have = infoLocs.find((l) => l.attributes.locale === loc);
+    await upsert(have, "appInfoLocalizations", { ...(have ? {} : { locale: loc }), name: t.name, subtitle: t.subtitle, privacyPolicyUrl: PRIVACY }, {
+      appInfo: { data: { type: "appInfos", id: appInfo.id } },
+    });
+    console.log(`app info ${loc}: ${t.name} / ${t.subtitle}`);
+  }
+} else console.log("app info: none being prepared, left as it is");
 
-// Per platform: version number, copyright, and the version's texts per locale.
-const versions = (await all(`/v1/apps/${APP_ID}/appStoreVersions`)).filter((v) =>
-  ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"].includes(v.attributes.appStoreState),
+// The platform's version being prepared: its number, copyright, and texts per locale.
+const versions = (await all(`/v1/apps/${APP_ID}/appStoreVersions`)).filter(
+  (v) =>
+    v.attributes.platform === platform &&
+    EDITABLE.includes(v.attributes.appStoreState),
 );
+if (!versions.length) throw new Error(`no ${platform} version is being prepared: make one first`);
 for (const v of versions) {
   const mac = v.attributes.platform === "MAC_OS";
   await asc("PATCH", `/v1/appStoreVersions/${v.id}`, {

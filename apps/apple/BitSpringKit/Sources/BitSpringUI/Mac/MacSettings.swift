@@ -38,14 +38,17 @@ struct MacSettingsSheet: View {
                             PopSwitchLine(title: s.t("settings.fades"), help: s.t("settings.fadesHelp"), isOn: store.fades) { store.setFades($0) }
                             SignalNote(s.t("settings.fadesSignal")).padding(.top, 8)
                             MacCrossfade().padding(.top, 14)
+                            PopSwitchLine(title: s.t("settings.folderPlayOn"), help: s.t("settings.folderPlayOnHelp"), isOn: store.folderPlayOn) { store.switchFolderPlayOn($0) }
+                                .padding(.top, 14)
                         }
                         PopRule()
                         Group {
-                            SectionTitle(s.t("settings.appearance"))
+                            SectionTitle(s.t("settings.appearance")).id("appearance")
                             MacLanguage()
                             MacLayoutChoice().padding(.top, 14)
                             PopSwitchLine(title: s.t("settings.ratings"), help: s.t("settings.ratingsHelp"), isOn: model.library.ratingsShown) { model.library.ratingsShown = $0 }
                                 .padding(.top, 14)
+                            MacLibraryTabs().padding(.top, 18)
                         }
                         PopRule()
                         Group {
@@ -186,6 +189,74 @@ private struct MacLanguage: View {
             }
             .accessibilityLabel(s.t("settings.language"))
         }
+    }
+}
+
+/// The library's tabs, a row each: its switch (the last one shown stays) and the keys that move
+/// it up or down.
+private struct MacLibraryTabs: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let library = model.library
+        let tabs = library.tabs
+        let last = tabs.filter(\.shown).count == 1
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                PopHeading(s.t("settings.libTabs"))
+                Spacer(minLength: 0)
+                if tabs != libTabs([]) {
+                    GlassKey(height: 26, padding: 11, action: { withAnimation(Motion.content) { library.resetTabs() } }) {
+                        Text(s.t("settings.libTabsReset")).font(Web.font(.medium, 12.5)).foregroundStyle(Web.porcelain)
+                    }
+                }
+            }
+            .frame(height: 26)
+            PopHint(s.t("settings.libTabsHelp")).padding(.top, 3)
+            VStack(spacing: 0) {
+                ForEach(Array(tabs.enumerated()), id: \.element.id) { i, tab in
+                    let name = s.t("lib.\(tab.view.rawValue)")
+                    HStack(spacing: 4) {
+                        Text(name)
+                            .font(Web.font(.regular, 14))
+                            .foregroundStyle(tab.shown ? Web.porcelain : Web.mockMistDim)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityHidden(true)
+                        arrow("chevron.up", s.t("settings.libTabUp", ["name": name]), enabled: i > 0) { library.move(tab: tab.view, by: -1) }
+                        arrow("chevron.down", s.t("settings.libTabDown", ["name": name]), enabled: i < tabs.count - 1) { library.move(tab: tab.view, by: 1) }
+                        WebSwitch(label: name, isOn: tab.shown, enabled: !(tab.shown && last)) { on in
+                            withAnimation(Motion.content) { library.show(tab: tab.view, on) }
+                        }
+                        .padding(.leading, 10)
+                    }
+                    .frame(height: 38)
+                    .overlay(alignment: .top) {
+                        if i > 0 { Rectangle().fill(Web.hairline).frame(height: 1) }
+                    }
+                }
+            }
+            .padding(.top, 8)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(s.t("settings.libTabs"))
+    }
+
+    private func arrow(_ symbol: String, _ label: String, enabled: Bool, move: @escaping () -> Void) -> some View {
+        Button { withAnimation(Motion.content) { move() } } label: {
+            Hovering { over in
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(enabled ? (over ? Web.porcelain : Web.mist) : Web.mockMistDim.opacity(0.4))
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(Color.white.opacity(over && enabled ? 0.07 : 0)))
+                    .contentShape(Circle())
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
@@ -444,13 +515,8 @@ private struct MacAbout: View {
                     .font(Web.font(.regular, 13.5, num: true))
                     .foregroundStyle(Web.mist)
                 Spacer(minLength: 0)
-                Link(destination: URL(string: "https://bitspring.app")!) {
-                    HStack(spacing: 6) {
-                        Text(verbatim: "bitspring.app").font(Web.font(.medium, 13.5))
-                        SVGIcon(layers: [WebIcon.Layer(d: "M6 14L14 6M8 6h6v6", stroke: 1.5, cap: .round, join: .round)], box: CGSize(width: 20, height: 20), width: 12)
-                    }
-                    .foregroundStyle(Web.porcelain)
-                }
+                page("bitspring.app", "https://bitspring.app")
+                page(s.t("about.privacy"), "https://bitspring.app/privacy/").padding(.leading, 8)
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(s.t("upd.version", ["version": model.version]))
@@ -498,6 +564,17 @@ private struct MacAbout: View {
                 }
             }
             .padding(.top, 16)
+        }
+    }
+
+    /// A page of the website, opened in the browser.
+    private func page(_ title: String, _ address: String) -> some View {
+        Link(destination: URL(string: address)!) {
+            HStack(spacing: 6) {
+                Text(title).font(Web.font(.medium, 13.5))
+                SVGIcon(layers: [WebIcon.Layer(d: "M6 14L14 6M8 6h6v6", stroke: 1.5, cap: .round, join: .round)], box: CGSize(width: 20, height: 20), width: 12)
+            }
+            .foregroundStyle(Web.porcelain)
         }
     }
 }

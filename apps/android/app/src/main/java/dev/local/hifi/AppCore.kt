@@ -123,6 +123,9 @@ class AppCore(private val app: App, val backend: Backend) {
         val l = app.resources.configuration.locales
         val tag = resolveLocale(settings.string("language", "auto"), (0 until l.size()).map { l[it].toLanguageTag() }).tag
         // (The keys LibraryNav keeps the section's filters and order under.)
+        // (The queue kept can come back before the marks do: with the favourites alone shown, none
+        // would follow.)
+        if (settings.bool("lib.favOnly", false)) marks.loadedOnce()
         val favs = if (settings.bool("lib.favOnly", false)) marks.tracks.filterValues { it.fav }.keys else null
         val inputs = PlayOnInputs(library.tracks, library.status?.folders.orEmpty(), settings.bool("lib.hiResOnly", false), favs, tag)
         val sort = FolderSort.of(settings.string("lib.folderSort", FolderSort.Name.id))

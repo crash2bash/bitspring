@@ -170,7 +170,8 @@ extension SavedPlace {
 public func relocatedPath(_ path: String, home: String, exists: (String) -> Bool) -> String? {
     guard let mine = appFolder(home), let theirs = appFolder(path), theirs != mine else { return nil }
     let next = mine + path.dropFirst(theirs.count)
-    return exists(Format.filePath(next)) ? next : nil
+    // (A file in an archive is there when the archive is.)
+    return exists(Format.filePath(next)) || Format.archivesOf(next).contains(where: exists) ? next : nil
 }
 
 /// `…/Data/Application/<id>` at the start of `path`, if it is in an app's data folder.
@@ -287,8 +288,8 @@ public func spotToKeep(_ q: QueueState, waiting: Waiting?, loaded: String?, ende
 /// Whether the remembered entry `path` can still play: a streaming track when the build has
 /// streaming and its service is signed in (`signedIn`: the services that are; nil when that
 /// couldn't be asked: kept, not knowing); a file when the library lists it (`known`) or it is
-/// still there (`exists`, asked only for the others: the library may be one scan behind, either
-/// way), or when it is in a file or folder handed over whose access didn't come back
+/// still there (`exists`: a file at that path, asked only for the others: the library may be one
+/// scan behind, either way; a track in an archive: when the archive is), or when it is in a file or folder handed over whose access didn't come back
 /// (`unreachable`, see ``FileAccess``): not knowing, it stays, and says so if it is played.
 public func stillThere(_ path: String, known: Set<String>, signedIn: Set<String>?, unreachable: [String] = [], exists: (String) -> Bool) -> Bool {
     if let service = serviceOf(path) { return signedIn.map { $0.contains(service) } ?? true }
@@ -298,7 +299,7 @@ public func stillThere(_ path: String, known: Set<String>, signedIn: Set<String>
     if known.contains(path) { return true }
     let file = Format.filePath(path)
     if unreachable.contains(where: { FileAccess.covers($0, file) }) { return true }
-    return exists(file)
+    return exists(file) || Format.archivesOf(path).contains(where: exists)
 }
 
 /// What is left of a remembered queue after ``dropGone(_:waiting:keep:)``: the queue and the

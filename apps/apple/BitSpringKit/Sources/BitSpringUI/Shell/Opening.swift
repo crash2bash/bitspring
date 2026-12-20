@@ -29,7 +29,7 @@ extension AppModel {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = audioExtensions.compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = (audioExtensions + archiveExtensions).compactMap { UTType(filenameExtension: $0) }
         panel.prompt = strings.t("common.addFiles")
         panel.begin { [weak self] response in
             guard response == .OK else { return }

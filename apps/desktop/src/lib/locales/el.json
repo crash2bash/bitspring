@@ -1064,5 +1064,15 @@
   "dsdOutNote.nativeRefused": "Το {device} απέρριψε το εγγενές {dsd}",
   "step.pcmToNative5": "PCM → {dsd} (διαμορφωτής 5ης τάξης), Εγγενές DSD στα {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd} (διαμορφωτής 7ης τάξης), Εγγενές DSD στα {rate} kHz",
-  "listen.start": "Η ένταση χαμήλωσε: έναρξη"
+  "listen.start": "Η ένταση χαμήλωσε: έναρξη",
+  "net.pinned": "Καρφιτσωμένοι φάκελοι",
+  "net.servers": "Διακομιστές",
+  "net.pin": "Καρφίτσωμα στο Δίκτυο",
+  "net.unpin": "Ξεκαρφίτσωμα",
+  "net.pinnedOne": "Καρφιτσωμένος",
+  "settings.libTabs": "Καρτέλες βιβλιοθήκης",
+  "settings.libTabsHelp": "Κρύψτε τις καρτέλες που δεν χρησιμοποιείτε και βάλτε τις υπόλοιπες στη σειρά που θέλετε. Μια κρυφή ενότητα ανοίγει ακόμη από ένα άλμπουμ ή το πρόγραμμα αναπαραγωγής, και η καρτέλα της φαίνεται όσο είναι ανοιχτή.",
+  "settings.libTabUp": "{name} πάνω",
+  "settings.libTabDown": "{name} κάτω",
+  "settings.libTabsReset": "Επαναφορά προεπιλογής"
 }

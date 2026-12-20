@@ -1064,5 +1064,15 @@
   "dsdOutNote.nativeRefused": "{device} yerel {dsd} biçimini reddetti",
   "step.pcmToNative5": "PCM → {dsd} (5. derece modülatör), {rate} kHz'de Yerel DSD",
   "step.pcmToNative7": "PCM → {dsd} (7. derece modülatör), {rate} kHz'de Yerel DSD",
-  "listen.start": "Ses kısıldı: başla"
+  "listen.start": "Ses kısıldı: başla",
+  "net.pinned": "Sabitlenmiş klasörler",
+  "net.servers": "Sunucular",
+  "net.pin": "Ağ'a sabitle",
+  "net.unpin": "Sabitlemeyi kaldır",
+  "net.pinnedOne": "Sabitlendi",
+  "settings.libTabs": "Kitaplık sekmeleri",
+  "settings.libTabsHelp": "Kullanmadığınız sekmeleri gizleyin, kalanları istediğiniz sıraya koyun. Gizli bir bölüm yine bir albümden veya oynatıcıdan açılır; açık kaldığı sürece sekmesi görünür.",
+  "settings.libTabUp": "{name} yukarı",
+  "settings.libTabDown": "{name} aşağı",
+  "settings.libTabsReset": "Varsayılana dön"
 }

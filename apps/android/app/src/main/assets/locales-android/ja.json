@@ -42,15 +42,5 @@
   "settings.backupConfirm": "現在の設定を BitSpring {version} で保存した設定に置き換えますか？アプリが再起動します。",
   "settings.backupRestoreNow": "復元",
   "settings.backupFailed": "できませんでした：{detail}",
-  "lib.wholeStorage": "すべてのフォルダ",
-  "net.pinned": "ピン留めしたフォルダ",
-  "net.servers": "サーバー",
-  "net.pin": "ネットワークにピン留め",
-  "net.unpin": "ピン留めを外す",
-  "net.pinnedOne": "ピン留め済み",
-  "settings.libTabs": "ライブラリのタブ",
-  "settings.libTabsHelp": "使わないタブを隠し、残りを好きな順に並べます。隠したセクションもアルバムやプレーヤーから開け、開いている間はそのタブが表示されます。",
-  "settings.libTabUp": "{name}を上へ",
-  "settings.libTabDown": "{name}を下へ",
-  "settings.libTabsReset": "初期設定に戻す"
+  "lib.wholeStorage": "すべてのフォルダ"
 }

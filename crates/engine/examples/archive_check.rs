@@ -17,7 +17,6 @@ fn sum(t: &hifi_engine::Track, from: usize) -> u64 {
 }
 
 fn main() -> anyhow::Result<()> {
-    hifi_engine::archive::list_in_library(true);
     let folders: Vec<PathBuf> = std::env::args().skip(1).map(PathBuf::from).collect();
     let started = Instant::now();
     let covers = std::sync::Mutex::new(Vec::new());

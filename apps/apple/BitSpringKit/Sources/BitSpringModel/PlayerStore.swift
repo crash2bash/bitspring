@@ -81,6 +81,64 @@ public final class PlayerStore {
         }
     }
 
+    // MARK: Folders played through
+
+    /// Settings, "Play folders one after another": a queue started in the Folders section goes
+    /// on, at its last track, with the next folder (PlayOn.swift).
+    public private(set) var folderPlayOn: Bool
+    /// The last track of the folder the queue was started with, or went on into: while the queue
+    /// still ends with it, the next folder may follow. Kept (`folderPlayOnTail`), so a queue come
+    /// back after a restart goes on too.
+    @ObservationIgnored private var playOnTail: String? {
+        didSet {
+            if playOnTail != oldValue { settings.put("folderPlayOnTail", playOnTail ?? "") }
+        }
+    }
+    /// What follows the folder of a track, as the library knows it (LibraryStore).
+    @ObservationIgnored public var folderAfter: (@MainActor (_ last: String) async -> PlayOnNext?)?
+    /// The queue the next folder was last looked for: asked once for each.
+    @ObservationIgnored private var playOnAsked: QueueState?
+    /// A queue is being replaced: until its track starts, the index is still the old one's, and
+    /// may happen to point at the new queue's last entry.
+    @ObservationIgnored private var replacing = 0
+
+    public func switchFolderPlayOn(_ on: Bool) {
+        folderPlayOn = on
+        settings.put("folderPlayOn", on)
+        playOnIfDue()
+    }
+
+    /// Goes on into the next folder as the queue's last track starts (or is waited at), while
+    /// ``playsOn(on:index:paths:tail:repeatMode:shuffle:)`` says so: added then, the core has it
+    /// to open ahead, with no gap. One folder at a time, and only if the queue is still as it was
+    /// when the next one was looked for. Looked at after every change of the queue, the track,
+    /// the modes or the status; none of it needs a screen up.
+    private func playOnIfDue() {
+        // (Nor once the queue has ended: the core lets the output go a little later, and the last
+        // track stays shown.)
+        let settled = !loading && replacing == 0 && (waiting != nil || (status.active && q.paths.indices.contains(q.index) && now?.path == q.paths[q.index]))
+        guard settled, !testing, !inBlindTest, !status.finished,
+              playsOn(on: folderPlayOn, index: q.index, paths: q.paths, tail: playOnTail, repeatMode: repeatMode, shuffle: shuffle),
+              let last = q.paths.last, let folderAfter
+        else {
+            playOnAsked = nil
+            return
+        }
+        guard playOnAsked != q else { return }
+        let asked = q
+        playOnAsked = asked
+        Task {
+            guard let next = await folderAfter(last), let tail = next.paths.last else { return }
+            guard q == asked, playOnAsked == asked, playOnTail == last else { return }
+            playOnTail = tail
+            setQueue(q.appending(next.paths))
+            // (Its tracks' covers lead into the Folders section; the earlier folders' to their
+            // albums, as anything else in the queue does.)
+            playedFrom = PlayedFrom(.folder, next.folder)
+            NSLog("BitSpring: folders played through: %d tracks of the next folder added", next.paths.count)
+        }
+    }
+
     public var canNext: Bool { index < queue.count - 1 || (repeatMode == "all" && !queue.isEmpty) }
 
     /// What to call queue entries whose file names don't say it (labels.svelte.ts): CUE tracks,
@@ -255,6 +313,10 @@ public final class PlayerStore {
         let moved = from?.relocated(home: home) { FileManager.default.fileExists(atPath: $0) }
         if moved != from, let moved { settings.put("playedFrom", moved.encoded) }
         playedFrom = moved
+        folderPlayOn = settings.bool("folderPlayOn", true)
+        // (Followed as the queue kept is, which its last track is part of.)
+        let tail = settings.string("folderPlayOnTail", "")
+        playOnTail = tail.isEmpty ? nil : relocatedPath(tail, home: home) { _ in true } ?? tail
         let device = settings.string("device", "")
         // (The iPhone has one way to its outputs, exclusive as the core takes it: a computer's
         // shared access, come with a settings backup, would keep DoP from a DAC that takes it.)
@@ -299,6 +361,7 @@ public final class PlayerStore {
     public func adoptQueue(_ paths: [String], at index: Int) {
         var next = QueueState().replacing(with: paths)
         next.index = index
+        playOnTail = nil
         setQueue(next)
     }
 
@@ -421,6 +484,7 @@ public final class PlayerStore {
         // (Waiting to resume, the stand-in follows the entry waited at.)
         if waiting != nil { showWaiting() }
         keepIfChanged()
+        playOnIfDue()
     }
 
     private func setIndex(_ i: Int) {
@@ -572,7 +636,10 @@ public final class PlayerStore {
         status = s
         statusAt = .now
         if s.finished && !testing { ended = true }
-        defer { keepIfChanged() }
+        defer {
+            keepIfChanged()
+            playOnIfDue()
+        }
         // At the end of the queue the Mac releases the DAC and restores its system rate.
         if platform == .mac && released { Task { await refreshDevices() } }
         adoptFilterStep(s.filterStep)
@@ -667,6 +734,7 @@ public final class PlayerStore {
         defer {
             keeping = true
             keepIfChanged()
+            playOnIfDue()
         }
         guard let resume else { return }
         let home = home
@@ -745,6 +813,10 @@ public final class PlayerStore {
     /// The library's lists changed: the track waiting to resume is shown as it knows it now.
     public func libraryChanged() {
         if waiting != nil { showWaiting() }
+        // (No folder may have followed in the lists as they were: a launch's first, before its
+        // scan.)
+        playOnAsked = nil
+        playOnIfDue()
     }
 
     /// The library's first whole look at this start is in (`known`: its tracks' paths): the
@@ -769,7 +841,7 @@ public final class PlayerStore {
         let paths = Set(before.paths)
         let unreachable = access.unreachable
         let there = await Task.detached(priority: .utility) { [signedIn] in
-            Dictionary(uniqueKeysWithValues: paths.map { p in (p, stillThere(p, known: known, signedIn: signedIn, unreachable: unreachable) { FileManager.default.fileExists(atPath: $0) }) })
+            Dictionary(uniqueKeysWithValues: paths.map { p in (p, stillThere(p, known: known, signedIn: signedIn, unreachable: unreachable, exists: isFile)) })
         }.value
         // (Changed meanwhile: the listener's doing, which comes first.)
         guard q == before, waiting == w else { return }
@@ -923,6 +995,7 @@ public final class PlayerStore {
         }
         loading = false
         keepIfChanged()
+        playOnIfDue()
         // (The web page follows by the `player` event; this shows the new state at once.)
         pollNow()
     }
@@ -934,14 +1007,21 @@ public final class PlayerStore {
 
     /// Replace the queue with `paths` and play from `start` (library "Play"). With shuffle on,
     /// the rest follows in a random order. `from`: where in the library it was started (nil:
-    /// elsewhere).
+    /// elsewhere). `playOn`: a folder's tracks in the order shown, which go on into the next
+    /// folder; anything else stops at its end.
     @discardableResult
-    public func playPaths(_ paths: [String], start: Int, from: PlayedFrom? = nil) -> Task<Void, Never> {
+    public func playPaths(_ paths: [String], start: Int, from: PlayedFrom? = nil, playOn: Bool = false) -> Task<Void, Never> {
         playedFrom = from
-        return Task { await playPathsNow(paths, start: start) }
+        return Task { await playPathsNow(paths, start: start, playOn: playOn) }
     }
 
-    private func playPathsNow(_ paths: [String], start: Int) async {
+    private func playPathsNow(_ paths: [String], start: Int, playOn: Bool = false) async {
+        replacing += 1
+        defer {
+            replacing -= 1
+            playOnIfDue()
+        }
+        playOnTail = playOn ? paths.last : nil
         var from = start
         setQueue(q.replacing(with: paths))
         if shuffle {
@@ -963,6 +1043,7 @@ public final class PlayerStore {
 
     private func playShuffledNow(_ paths: [String]) async {
         guard !paths.isEmpty else { return }
+        playOnTail = nil
         setShuffleFlag(true)
         var next = q.replacing(with: paths)
         next.index = -1
@@ -983,6 +1064,7 @@ public final class PlayerStore {
         // A fresh queue (nothing left of the one before, or none since the start): started from
         // nowhere in the library. Added to a queue still there, where it was started stays.
         if q.paths.isEmpty { playedFrom = nil }
+        if !paths.isEmpty { playOnTail = nil }
         setQueue(q.appending(paths))
         // (Waiting to resume, a track is there, paused: what is added waits behind it.)
         if waiting == nil && (!status.active || status.finished) { await playIndexNow(first) }
@@ -1023,6 +1105,7 @@ public final class PlayerStore {
         if play { playedFrom = nil }
         if play && paused {
             // (Loaded and held at its start: nothing is heard.)
+            playOnTail = nil
             setQueue(q.replacing(with: files))
             await playIndexNow(0, paused: true)
         } else if play {
@@ -1080,6 +1163,7 @@ public final class PlayerStore {
         // (The place kept goes with the queue: that is what the listener means.)
         setWaiting(nil)
         playedFrom = nil
+        playOnTail = nil
         ended = false
         quietly { try await $0.stop() }
         var empty = q.replacing(with: [])
@@ -1200,6 +1284,7 @@ public final class PlayerStore {
         try? await catchUp()
         setShuffleFlag(on)
         setQueue(q.reordered(on ? shuffledOrder(q.paths.count, first: q.index) : straightOrder(q.straight)))
+        playOnIfDue()
     }
 
     private func pickRepeat(_ mode: String) {
@@ -1207,6 +1292,7 @@ public final class PlayerStore {
         repeatMode = mode
         settings.put("repeat", mode)
         mirrorModes()
+        playOnIfDue()
     }
 
     /// off → all → one → off, as the desktop's repeat key.
@@ -1808,4 +1894,10 @@ public struct EntryDetails: Sendable, Hashable {
         self.album = album
         self.duration = duration
     }
+}
+
+/// Whether a file is at `path` (not a folder: one may well be called "Album.zip").
+private func isFile(_ path: String) -> Bool {
+    var folder: ObjCBool = false
+    return FileManager.default.fileExists(atPath: path, isDirectory: &folder) && !folder.boolValue
 }

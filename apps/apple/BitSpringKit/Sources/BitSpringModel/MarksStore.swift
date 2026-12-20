@@ -63,6 +63,11 @@ public final class MarksStore {
         confirmed += 1
     }
 
+    /// ``load()``, unless they have been fetched: for what goes by them at the start.
+    public func loadedOnce() async {
+        if rev < 0 { await load() }
+    }
+
     /// Wait for the core's word on a change shown already. Its revision is the one after ours
     /// (or ours: nothing changed) unless something else changed meanwhile, or the change
     /// couldn't be saved: then what it has is fetched and shown instead.

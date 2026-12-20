@@ -95,7 +95,6 @@ fn ok(command: &str, args: Value) -> Value {
 
 #[test]
 fn an_archive_in_a_folder_is_an_album_with_its_cover() {
-    hifi_engine::archive::list_in_library(true);
     let root = tempfile::tempdir().unwrap().keep();
     let dir = |name: &str| {
         let d = root.join(name);
@@ -137,6 +136,14 @@ fn an_archive_in_a_folder_is_an_album_with_its_cover() {
     assert_eq!(track["sampleRate"], 44_100);
     assert_eq!(track["format"], "WAV");
     assert_eq!(track["tagsEditable"], false, "nothing is written into an archive");
+
+    // dropped on the queue, the folder and the archive itself give the music inside, in order
+    for dropped in [&music, &archive] {
+        let queued = ok("expand_paths", json!({ "paths": [dropped.to_string_lossy()] }));
+        let paths: Vec<&str> = queued.as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap()).collect();
+        assert_eq!(paths.len(), 2, "{queued}");
+        assert_eq!(paths[0], inside.as_str());
+    }
 
     // one album, named after the archive (the tracks have no tags), with the picture beside them
     let albums = ok("library_albums", json!({}));

@@ -269,8 +269,11 @@ public sealed partial class LibraryPage : Page
         switch (e.PropertyName)
         {
             case nameof(LibraryStore.View):
-                SyncViews();
+                SyncViewsSoon();
                 Arrange();
+                break;
+            case nameof(LibraryStore.RowTabs):
+                SyncViewsSoon();
                 break;
             case nameof(LibraryStore.OpenAlbum):
                 ShowAlbumCrumbs();
@@ -300,6 +303,7 @@ public sealed partial class LibraryPage : Page
                 MakeHeads();
                 break;
             case nameof(LibraryStore.Strings):
+                SyncViews();
                 MakeHeads();
                 ShowFolder();
                 ShowAlbumCrumbs();
@@ -372,11 +376,62 @@ public sealed partial class LibraryPage : Page
         Search.Margin = new Thickness(under ? 0 : 12, 0, 0, 0);
     }
 
+    /// <summary>The section of each of the bar's items, in their order.</summary>
+    private readonly List<LibView> tabs = [];
+    private bool viewsPending;
+
+    /// <summary>The bar's tabs after the change that asked: a tab picked can take another one (hidden, open until now) from the bar, which waits for the pick to be over.</summary>
+    private void SyncViewsSoon()
+    {
+        if (viewsPending)
+        {
+            return;
+        }
+        viewsPending = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            viewsPending = false;
+            SyncViews();
+        });
+    }
+
+    /// <summary>The bar's items are the library's tabs, in its order (those that stay are kept, the focus with them), the section it is on picked.</summary>
     private void SyncViews()
     {
+        var row = Library.RowTabs;
         syncing = true;
-        Views.SelectedItem = Views.Items[(int)Library.View];
+        for (int i = tabs.Count - 1; i >= 0; i--)
+        {
+            if (!row.Contains(tabs[i]))
+            {
+                TakeOut(i);
+            }
+        }
+        for (int i = 0; i < row.Count; i++)
+        {
+            if (i >= tabs.Count || tabs[i] != row[i])
+            {
+                // (Moved up from further down: made anew in its place.)
+                if (tabs.IndexOf(row[i]) is int old and >= 0)
+                {
+                    TakeOut(old);
+                }
+                tabs.Insert(i, row[i]);
+                Views.Items.Insert(i, new SelectorBarItem { Style = (Style)Application.Current.Resources["SectionItemStyle"] });
+            }
+            Views.Items[i].Text = Library.Strings.T($"lib.{row[i].Name()}");
+            if (row[i] == Library.View)
+            {
+                Views.SelectedItem = Views.Items[i];
+            }
+        }
         syncing = false;
+
+        void TakeOut(int at)
+        {
+            tabs.RemoveAt(at);
+            Views.Items.RemoveAt(at);
+        }
     }
 
     private void OnViewChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -384,7 +439,7 @@ public sealed partial class LibraryPage : Page
         int picked = sender.Items.IndexOf(sender.SelectedItem);
         if (!syncing && picked >= 0)
         {
-            Library.View = (LibView)picked;
+            Library.View = tabs[picked];
         }
     }
 

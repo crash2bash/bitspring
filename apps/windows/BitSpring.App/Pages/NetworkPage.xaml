@@ -2,11 +2,12 @@
 <!--
   Network (docs/network-sources.md; Network.svelte): media servers (DLNA) and computers' shared
   folders (SMB) on the network, in every build. The bar: where it is (Network > the server > its
-  folders, each a step back), Search again and Add a computer by the list. Under it the servers
-  (a sign, the name, what it is and where, "Offline"), or the folder open: its picture, title and
-  facts with Play, Shuffle, Add to queue when it has tracks (and, in a media server's folder of
-  several, the order of its tracks), then its folders, then its tracks, in one list (a click on
-  a track picks it; double-click or Enter plays from there). Backspace goes a level up.
+  folders, each a step back), Search again and Add a computer by the list, the pin by a folder.
+  Under it the folders pinned (if any), then the servers (a sign, the name, what it is and where,
+  "Offline"), or the folder open: its picture, title and facts with Play, Shuffle, Add to queue
+  when it has tracks (and, in a media server's folder of several, the order of its tracks), then
+  its folders, then its tracks, in one list (a click on a track picks it; double-click or Enter
+  plays from there). Backspace goes a level up.
 
   Neutral controls (Theme/Neutral.xaml), as Streaming. What changes with the model is bound; the
   sign-in form is made in the code (NetworkSignInDialog.cs).
@@ -54,6 +55,72 @@
                 <Setter Property="FontSize" Value="14" />
                 <Setter Property="CornerRadius" Value="4" />
             </Style>
+
+            <!-- The heads over the folders pinned and the servers. -->
+            <Style x:Key="ListHeadText" TargetType="TextBlock" BasedOn="{StaticResource BodyText}">
+                <Setter Property="FontFamily" Value="{StaticResource BarlowSemiBold}" />
+                <Setter Property="Margin" Value="8,6,0,0" />
+            </Style>
+
+            <!-- ===== A folder pinned: the pin, its name, the server and folders it is in, "Offline" ===== -->
+            <DataTemplate x:Key="PinTemplate" x:DataType="model:NetPinItem">
+                <Grid
+                    Height="60"
+                    Padding="8,0,12,0"
+                    AutomationProperties.Name="{x:Bind local:MoreUi.PinName(Title, Where, Badge)}"
+                    Background="Transparent"
+                    ColumnSpacing="12"
+                    Opacity="{x:Bind local:MoreUi.ServerOpacity(Online)}">
+                    <Grid.ContextFlyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem
+                                Click="OnUnpin"
+                                Tag="{x:Bind Pin}"
+                                Text="{x:Bind local:LibraryUi.Word('net.unpin')}">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE77A;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                        </MenuFlyout>
+                    </Grid.ContextFlyout>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid
+                        Width="44"
+                        Height="44"
+                        Background="{StaticResource CardFillBrush}"
+                        CornerRadius="4">
+                        <FontIcon
+                            FontSize="18"
+                            Foreground="{StaticResource MistBrush}"
+                            Glyph="&#xE718;"
+                            Style="{StaticResource GlyphIcon}" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock
+                            FontFamily="{StaticResource BarlowMedium}"
+                            FontSize="14.5"
+                            Style="{StaticResource BodyText}"
+                            Text="{x:Bind Title}"
+                            TextTrimming="CharacterEllipsis" />
+                        <TextBlock
+                            FontSize="13"
+                            Style="{StaticResource MistText}"
+                            Text="{x:Bind Where}"
+                            TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <TextBlock
+                        Grid.Column="2"
+                        VerticalAlignment="Center"
+                        FontSize="12.5"
+                        Foreground="{StaticResource MistDimBrush}"
+                        Style="{StaticResource FigureText}"
+                        Text="{x:Bind Badge}" />
+                </Grid>
+            </DataTemplate>
 
             <!-- ===== A server: its sign, name, what it is and where, "Offline" ===== -->
             <DataTemplate x:Key="ServerTemplate" x:DataType="model:NetServerItem">
@@ -116,17 +183,30 @@
                 </Grid>
             </DataTemplate>
 
-            <!-- ===== A folder: its picture (if it has one), its name, the way in ===== -->
+            <!-- ===== A folder: its picture (if it has one), its name, a pin when it is pinned, the way in ===== -->
             <DataTemplate x:Key="FolderTemplate" x:DataType="model:NetFolderItem">
                 <Grid
                     Height="48"
                     Padding="8,0,12,0"
-                    AutomationProperties.Name="{x:Bind Title}"
+                    AutomationProperties.Name="{x:Bind local:MoreUi.FolderName(Title, Pinned)}"
                     Background="Transparent"
                     ColumnSpacing="12">
+                    <Grid.ContextFlyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem
+                                Click="OnPinFolder"
+                                Tag="{x:Bind Entry}"
+                                Text="{x:Bind local:MoreUi.PinEntry(Pinned)}">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="{x:Bind local:MoreUi.PinGlyph(Pinned)}" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                        </MenuFlyout>
+                    </Grid.ContextFlyout>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <Grid
@@ -150,6 +230,13 @@
                         TextTrimming="CharacterEllipsis" />
                     <FontIcon
                         Grid.Column="2"
+                        FontSize="13"
+                        Foreground="{StaticResource MistBrush}"
+                        Glyph="&#xE718;"
+                        Style="{StaticResource GlyphIcon}"
+                        Visibility="{x:Bind Pinned}" />
+                    <FontIcon
+                        Grid.Column="3"
                         FontSize="11"
                         Foreground="{StaticResource MistDimBrush}"
                         Glyph="{x:Bind local:MoreUi.ForwardGlyph()}"
@@ -298,6 +385,19 @@
                     <TextBlock Text="{x:Bind local:Ui.T(Store.Strings, 'net.add'), Mode=OneWay}" />
                 </StackPanel>
             </Button>
+            <!-- The folder open pinned above the servers, or unpinned (not a server's top). -->
+            <Button
+                x:Name="PinKey"
+                Grid.Column="3"
+                Width="36"
+                Height="36"
+                AutomationProperties.Name="{x:Bind local:MoreUi.PinWord(Store.Strings, Network.OpenPinned), Mode=OneWay}"
+                Click="OnPinOpen"
+                Style="{StaticResource SubtleButtonStyle}"
+                ToolTipService.ToolTip="{x:Bind local:MoreUi.PinWord(Store.Strings, Network.OpenPinned), Mode=OneWay}"
+                Visibility="{x:Bind Network.CanPin, Mode=OneWay}">
+                <FontIcon Glyph="{x:Bind local:MoreUi.PinGlyph(Network.OpenPinned), Mode=OneWay}" Style="{StaticResource GlyphIcon}" />
+            </Button>
         </Grid>
 
         <!-- What went wrong (a server off, a folder that couldn't be read). -->
@@ -311,12 +411,33 @@
             Severity="Error"
             Visibility="{x:Bind Network.Error, Mode=OneWay, Converter={StaticResource SetShown}}" />
 
-        <!-- ===== The servers ===== -->
+        <!-- ===== The folders pinned, then the servers (each under its head once there are pins) ===== -->
         <ScrollViewer
             x:Name="ServersPane"
             Grid.Row="2"
             Visibility="{x:Bind local:MoreUi.WhenServers(Network.IsOpen), Mode=OneWay}">
             <StackPanel Padding="0,12,0,16" Spacing="8">
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource ListHeadText}"
+                    Text="{x:Bind local:Ui.T(Store.Strings, 'net.pinned'), Mode=OneWay}"
+                    Visibility="{x:Bind Network.HasPins, Mode=OneWay}" />
+                <ListView
+                    x:Name="PinList"
+                    AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'net.pinned'), Mode=OneWay}"
+                    IsItemClickEnabled="True"
+                    ItemClick="OnPinClick"
+                    ItemContainerStyle="{StaticResource RowStyle}"
+                    ItemTemplate="{StaticResource PinTemplate}"
+                    ItemsSource="{x:Bind Network.PinRows, Mode=OneWay}"
+                    ScrollViewer.VerticalScrollMode="Disabled"
+                    SelectionMode="None"
+                    Visibility="{x:Bind Network.HasPins, Mode=OneWay}" />
+                <TextBlock
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource ListHeadText}"
+                    Text="{x:Bind local:Ui.T(Store.Strings, 'net.servers'), Mode=OneWay}"
+                    Visibility="{x:Bind local:MoreUi.WhenServersHead(Network.HasPins, Network.ServerRows), Mode=OneWay}" />
                 <TextBlock
                     Margin="0,6,0,0"
                     FontSize="14.5"

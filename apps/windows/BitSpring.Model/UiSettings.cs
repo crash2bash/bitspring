@@ -85,6 +85,9 @@ public sealed class UiSettings
         }
     }
 
+    /// <summary>The value under <paramref name="key"/> as it is kept, for a list read entry by entry (<c>net.pins</c>); null: none.</summary>
+    public JsonNode? Raw(string key) => values[key]?.DeepClone();
+
     // (byUser false: a value the app set by itself, not the listener's choice: the output it fell
     // back to, a name brought up to date, a step the core took. The old settings' import may
     // still go over it.)

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { FolderTree, commonFolder } from "./folderTree.ts";
+import { inArchive } from "./paths.ts";
 
 // As the app's own: case doesn't count, runs of digits compare as numbers.
 const compare = new Intl.Collator("en", { numeric: true, sensitivity: "base" }).compare;
@@ -50,6 +51,33 @@ test("a CUE image is its tracks in sheet order", () => {
   assert.equal(image.cue, true);
   // The player's "go to folder" for a CUE track: the image's folder.
   assert.equal(tr.folderOf(`${bi2}/02.1) 2000 - БИ-2/Image_CD.flac#cue:0-17266`), image);
+});
+
+test("an archive is a folder of its tracks", () => {
+  const zip = `${MUSIC}/Kaleo - Surface Sounds.zip`;
+  const tr = tree([
+    ...library,
+    t(`${zip}/CD 1/02 Break My Baby.flac`, { album: "surface", n: 2 }),
+    t(`${zip}/CD 1/01 Brother Run Fast.flac`, { album: "surface", n: 1 }),
+    t(`${zip}/Bonus.rar/Image.flac#cue:0-100`, { album: "bonus", n: 1 }),
+  ]);
+  // Among the folders beside it, by its name with the extension (it is what the file is called).
+  assert.deepEqual(tr.start.folders.map((f) => f.name), ["Kaleo - A.B", "Kaleo - Surface Sounds.zip", "БИ-2"]);
+  const archive = tr.find(zip);
+  assert.deepEqual(archive.folders.map((f) => f.name), ["Bonus.rar", "CD 1"]);
+  assert.deepEqual(archive.folders[1].tracks.map((x) => x.title), ["01 Brother Run Fast.flac", "02 Break My Baby.flac"]);
+  assert.equal(archive.trackCount, 3);
+  assert.equal(tr.folderOf(`${zip}/CD 1/01 Brother Run Fast.flac`), archive.folders[1]);
+  assert.equal(tr.folderOf(`${zip}/Bonus.rar/Image.flac#cue:0-100`), archive.folders[0]);
+  assert.equal(commonFolder([`${zip}/CD 1/01 Brother Run Fast.flac`, `${zip}/CD 1/02 Break My Baby.flac`]), `${zip}/CD 1`);
+});
+
+test("a track in an archive is told by its path", () => {
+  assert.equal(inArchive("/Music/Album.zip/01.flac"), true);
+  assert.equal(inArchive("/Music/Album.RAR/CD 1/Image.flac#cue:0-100"), true);
+  assert.equal(inArchive("D:\\Music\\Album.zip\\01.flac"), true);
+  assert.equal(inArchive("/Music/Album.zipped/01.flac"), false);
+  assert.equal(inArchive("/Music/Album/01 zip.flac"), false);
 });
 
 test("play all goes through the subfolders in the order shown", () => {

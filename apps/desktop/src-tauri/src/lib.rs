@@ -984,13 +984,15 @@ fn mac_menu(app: &tauri::AppHandle, labels: &std::collections::HashMap<String, S
 const AUDIO_EXTENSIONS: [&str; 18] = ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso", "dts"];
 
 /// Turn dropped files and folders into a flat, ordered list of audio files.
-/// Folders are walked recursively and sorted by path, so an album lands in track order.
+/// Folders are walked recursively and sorted by path, so an album lands in track order. A zip or
+/// rar archive gives the music inside it, as a folder does.
 #[tauri::command(async)]
 fn expand_paths(paths: Vec<String>) -> Vec<ExpandedDto> {
     fn is_audio(p: &std::path::Path) -> bool {
         p.extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+            || hifi_engine::archive::is_archive(p)
     }
     fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -1016,7 +1018,8 @@ fn expand_paths(paths: Vec<String>) -> Vec<ExpandedDto> {
             out.push(p);
         }
     }
-    // An album ripped to one file with a CUE sheet goes in as its tracks.
+    // An album ripped to one file with a CUE sheet goes in as its tracks, an archive as its music,
+    // each in its place among the others.
     hifi_engine::cue::expand(out)
         .into_iter()
         .map(|(path, meta)| {

@@ -75,6 +75,13 @@ private struct MacNetServers: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         Color.clear.frame(height: 0).id(Self.top)
+                        if !network.pins.isEmpty {
+                            heading(s.t("net.pinned"))
+                            ForEach(Array(network.pins.enumerated()), id: \.element.id) { i, pin in
+                                MacNetPinRow(pin: pin, first: i == 0)
+                            }
+                            heading(s.t("net.servers")).padding(.top, 22)
+                        }
                         ForEach(Array(network.servers.enumerated()), id: \.element.id) { i, server in
                             MacNetServerRow(server: server, first: i == 0)
                         }
@@ -105,10 +112,77 @@ private struct MacNetServers: View {
                 .softTopEdge()
                 .scrollerInMargin()
                 .animation(Motion.content, value: network.servers)
+                .animation(Motion.content, value: network.pins)
                 .onChange(of: model.networkHome) {
                     withAnimation(Motion.content) { scroller.scrollTo(Self.top, anchor: .top) }
                 }
             }
+        }
+    }
+
+    private func heading(_ text: String) -> some View {
+        Text(text)
+            .font(Web.font(.displaySemibold, 15))
+            .foregroundStyle(Web.mist)
+            .padding(.leading, 10)
+            .padding(.bottom, 6)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A folder pinned, as the servers' rows: a pin in brass, its name, the server and the folders it
+/// is in (the server away: dimmed). A click opens it; its menu unpins it.
+private struct MacNetPinRow: View {
+    let pin: NetPin
+    let first: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let network = model.network
+        Button { withAnimation(Motion.content) { network.open(pin) } } label: {
+            Hovering { over in
+                HStack(spacing: 14) {
+                    Image(systemName: "pin")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Web.brass)
+                        .frame(width: 38, height: 38)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .circular).fill(Web.glassQuiet))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(pin.title)
+                            .font(Web.font(.regular, 15))
+                            .foregroundStyle(Web.porcelain)
+                        Text(pin.place)
+                            .font(Web.font(.regular, 13))
+                            .foregroundStyle(Web.mockMistDim)
+                            .truncationMode(.middle)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    SVGIcon(layers: WebIcon.Mock.chevronRight, box: CGSize(width: 16, height: 16), width: 12)
+                        .foregroundStyle(over ? Web.mist : Web.mockMistDim)
+                }
+                .lineLimit(1)
+                .opacity(network.online(pin) ? 1 : 0.55)
+                .padding(.leading, 10)
+                .padding(.trailing, 12)
+                .frame(height: 52)
+                .background(RoundedRectangle(cornerRadius: 9, style: .circular).fill(Color.white.opacity(over ? 0.035 : 0)))
+                .overlay(alignment: .top) {
+                    if !first { Rectangle().fill(Web.hairline).frame(height: 1) }
+                }
+                .contentShape(Rectangle())
+                .animation(Motion.hover, value: over)
+            }
+        }
+        .buttonStyle(.plain)
+        .help(pin.folder)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(pin.title)
+        .accessibilityValue(pin.place)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(s.t("lib.openFolder", ["name": pin.title]))
+        .contextMenu {
+            Button(s.t("net.unpin")) { network.unpin(pin) }
         }
     }
 }
@@ -281,6 +355,16 @@ private struct MacNetFolder: View {
                     .id(place.key)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if let pinned = network.pinned() {
+                let label = s.t(pinned ? "net.unpin" : "net.pin")
+                GlassKey(padding: 11, action: { network.togglePin() }) {
+                    Image(systemName: pinned ? "pin.fill" : "pin")
+                        .font(.system(size: 13))
+                        .foregroundStyle(pinned ? Web.brass : Web.porcelain)
+                }
+                .help(label)
+                .accessibilityLabel(label)
+            }
             if playable, let entries {
                 if network.sortable(entries) {
                     @Bindable var bound = network
@@ -362,6 +446,7 @@ private struct MacNetFolderRow: View {
 
     var body: some View {
         let network = model.network
+        let pinned = network.pinned(entry) ?? false
         Button { withAnimation(Motion.content) { network.open(folder: entry) } } label: {
             Hovering { over in
                 HStack(spacing: 14) {
@@ -375,6 +460,9 @@ private struct MacNetFolderRow: View {
                         .font(Web.font(.regular, 15))
                         .foregroundStyle(Web.porcelain)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    if pinned {
+                        Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(Web.brass)
+                    }
                     SVGIcon(layers: WebIcon.Mock.chevronRight, box: CGSize(width: 16, height: 16), width: 12)
                         .foregroundStyle(over ? Web.mist : Web.mockMistDim)
                 }
@@ -393,8 +481,12 @@ private struct MacNetFolderRow: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(entry.label)
+        .accessibilityValue(pinned ? s.t("net.pinnedOne") : "")
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(s.t("lib.openFolder", ["name": entry.label]))
+        .contextMenu {
+            Button(s.t(pinned ? "net.unpin" : "net.pin")) { network.togglePin(entry) }
+        }
     }
 }
 #endif

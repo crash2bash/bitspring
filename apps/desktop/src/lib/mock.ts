@@ -38,6 +38,8 @@ const LIB: [string, string, string | null, string | null, string, number, number
   [UNKNOWN_ARTIST, "Untitled Sketches", null, null, "WAV", 44100, 16, null, ["01 sketch one", "02 sketch two"]],
   ["Halvorsen Quartet", "Surround Sessions 5.1", "2023", "Classical", "FLAC", 48000, 24, "#3b2e6b", ["Room Tone", "Canon in Six"]],
 ];
+/** ?archives: one of the albums lies in a zip archive, in two folders, as a scan lists such a one. */
+const mockArchive = new URLSearchParams(location.search).has("archives") ? "City Rain" : null;
 // With ?android or ?ios the page plays a phone, whose library has folders of its own.
 const phone = new URLSearchParams(location.search);
 const libRoot = phone.has("android") ? "/storage/emulated/0/Music" : phone.has("ios") ? "/var/mobile/Containers/Data/Application/1/Documents" : "/Music";
@@ -45,14 +47,15 @@ const libFixed = phone.has("android") ? [libRoot, "/storage/emulated/0/Android/d
 const libTracks: LibTrack[] = [];
 const libAlbums: Album[] = LIB.map(([artist, title, year, genre, format, rate, bits, color, names], ai) => {
   const id = `a${ai}`;
+  const inZip = title === mockArchive;
   const idx = names.map((name, n) => {
     libTracks.push({
-      path: `${libRoot}/${artist}/${title}/${String(n + 1).padStart(2, "0")} ${name}.${format.toLowerCase()}`,
+      path: `${libRoot}/${artist}/${title}${inZip ? `.zip/CD ${n < 2 ? 1 : 2}` : ""}/${String(n + 1).padStart(2, "0")} ${name}.${format.toLowerCase()}`,
       title: name, artist: artist === UNKNOWN_ARTIST ? null : artist, albumArtist: null, album: title, genre, year,
       trackNumber: n + 1, discNumber: null, duration: 27 + n * 7 + ai * 31, sampleRate: rate, bits, channels: 2, format,
       lossless: format !== "MP3", hasCover: !!color, size: 0, mtime: 1700000000 + ai * 1000 + n * 60, albumId: id,
       hiRes: format !== "MP3" && (rate > 48000 || (bits ?? 0) > 16),
-      tagsEditable: bits !== 1 && !/^(DSF|DFF)$/i.test(format),
+      tagsEditable: !inZip && bits !== 1 && !/^(DSF|DFF)$/i.test(format),
     });
     return libTracks.length - 1;
   });
@@ -583,7 +586,10 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
       return ++mockMarksRev as T;
     }
     case "expand_paths":
-      return (args.paths as string[]).map((path) => ({ path, title: null, artist: null })) as T;
+      // (An archive gives the tracks in it, as the backend's does.)
+      return (args.paths as string[])
+        .flatMap((path) => (/\.(zip|rar)$/i.test(path) ? libTracks.filter((t) => libUnder(t.path, path)).map((t) => t.path) : [path]))
+        .map((path) => ({ path, title: null, artist: null })) as T;
     case "play_file": {
       const dev = devices.find((d) => d.uid === args.deviceUid) ?? devices[0];
       lastDevice = dev;

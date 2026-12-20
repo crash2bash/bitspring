@@ -50,6 +50,11 @@ class MarksStore(private val api: PlayerApi, private val scope: CoroutineScope, 
         albums = all.albums
     }
 
+    /** [load], unless they have been fetched: for what goes by them at the start. */
+    suspend fun loadedOnce() {
+        if (rev < 0) load()
+    }
+
     /** Wait for the backend's word on a change shown already. Its revision is the one after
      *  ours (or ours: nothing changed) unless something else changed meanwhile — or the change
      *  couldn't be saved: then what it has is fetched and shown instead. */

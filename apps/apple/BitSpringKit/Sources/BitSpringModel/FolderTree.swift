@@ -185,6 +185,25 @@ public final class FolderTree: @unchecked Sendable {
         byPath[FolderPlace.parent(Format.filePath(path))]
     }
 
+    /// The folder that follows `node` when everything is played in the order shown (a folder's
+    /// folders before its own files, so after the last folder inside one come that one's files,
+    /// then the folder beside it). Folders with no files of their own are passed. Nil after the
+    /// last one.
+    public func after(_ node: FolderNode) -> FolderNode? {
+        var n = nextInOrder(node)
+        while let f = n, f.tracks.isEmpty { n = nextInOrder(f) }
+        return n
+    }
+
+    private func nextInOrder(_ n: FolderNode) -> FolderNode? {
+        let beside = n.parent?.folders ?? roots
+        guard let i = beside.firstIndex(where: { $0 === n }) else { return nil }
+        guard i + 1 < beside.count else { return n.parent }
+        var first = beside[i + 1]
+        while let inner = first.folders.first { first = inner }
+        return first
+    }
+
     /// The search inside `from` (everywhere for nil): the folders whose names hold `term` (lower
     /// case), and the tracks whose title, artist, album or file name do, each in the order shown.
     public func search(_ from: FolderNode?, _ term: String) -> (folders: [FolderNode], tracks: [LibTrack]) {

@@ -204,9 +204,9 @@ public sealed partial class LibraryStore
     /// <summary>The album page <paramref name="folder"/>'s "Open the album" opens: its one album, if the library has it.</summary>
     public AlbumItem? AlbumOf(FolderNode folder) => folder.AlbumId is { } id ? albumItems.GetValueOrDefault(id) : null;
 
-    /// <summary>Everything below a folder, in the order shown, played; the cover leads back to the folder.</summary>
+    /// <summary>Everything below a folder, in the order shown, played, then the next folder (<see cref="PlayerStore.FolderPlayOn"/>); the cover leads back to the folder.</summary>
     public Task PlayFolderAsync(FolderNode folder) =>
-        player.PlayPathsAsync(Hand(AllTracksOf(folder)), 0, new PlayedFrom(PlayedFromKind.Folder, folder.Path));
+        player.PlayPathsAsync(Hand(AllTracksOf(folder)), 0, new PlayedFrom(PlayedFromKind.Folder, folder.Path), playOn: true);
 
     public Task ShuffleFolderAsync(FolderNode folder) =>
         player.PlayShuffledAsync(Hand(AllTracksOf(folder)), new PlayedFrom(PlayedFromKind.Folder, folder.Path));
@@ -216,7 +216,8 @@ public sealed partial class LibraryStore
     /// <summary>
     /// A file of the Folders section played (a double click, Return): the files listed (the open
     /// folder's, or a search's finds) from that one, the cover leading back to the open folder
-    /// (from a search through every library folder: the track's own).
+    /// (from a search through every library folder: the track's own). The open folder's go on into
+    /// the next folder; a search's finds end with the last of them.
     /// </summary>
     public Task PlayInFolderAsync(IReadOnlyList<TrackItem> list, int start)
     {
@@ -225,7 +226,7 @@ public sealed partial class LibraryStore
             return Task.CompletedTask;
         }
         string? home = Folder?.Path ?? tree.FolderOf(list[start].Path)?.Path;
-        return player.PlayPathsAsync(Hand(list), start, home is not null ? new PlayedFrom(PlayedFromKind.Folder, home) : null);
+        return player.PlayPathsAsync(Hand(list), start, home is not null ? new PlayedFrom(PlayedFromKind.Folder, home) : null, playOn: !FolderSearching);
     }
 
     /// <summary>

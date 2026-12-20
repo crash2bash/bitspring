@@ -2,12 +2,12 @@
   import { onMount, untrack } from "svelte";
   import { trackSafeArea } from "$lib/safeArea";
   import { trackTouch } from "$lib/touch";
-  import { api, clock, isNetworkUid, isRemoteTrack, inTauri, isMac, isIOS, isAndroid, isLinux, khz, dsdName, artistLabel, errorText, signalNow, systemVolumeAtUnity, AUDIO_EXTENSIONS, type Device, type DspSettings, type DsdStep, type FilterStep, type UpsampleFilter, type LibraryGoto, type EqState, type IrInfo, type NowPlaying, type PlaylistEntry, type Status, type StreamingStatus, type RemoteCommand } from "$lib/api";
-  import { i18n, sentences, t } from "$lib/i18n.svelte";
+  import { api, clock, isNetworkUid, isRemoteTrack, inTauri, isMac, isIOS, isAndroid, isLinux, khz, dsdName, artistLabel, errorText, signalNow, systemVolumeAtUnity, ARCHIVE_EXTENSIONS, AUDIO_EXTENSIONS, type Device, type DspSettings, type DsdStep, type FilterStep, type UpsampleFilter, type LibraryGoto, type EqState, type IrInfo, type NowPlaying, type PlaylistEntry, type Status, type StreamingStatus, type RemoteCommand } from "$lib/api";
+  import { collator, i18n, sentences, t } from "$lib/i18n.svelte";
   import Settings from "$lib/Settings.svelte";
   import Heart from "$lib/Heart.svelte";
   import Stars from "$lib/Stars.svelte";
-  import { loadMarks, markable, marks, setFavorite, setRating } from "$lib/marks.svelte";
+  import { loadMarks, markable, marks, marksLoadedOnce, setFavorite, setRating } from "$lib/marks.svelte";
   import { labels, labelOf, remember } from "$lib/labels.svelte";
   import AddToPlaylist from "$lib/AddToPlaylist.svelte";
   import Library from "$lib/Library.svelte";
@@ -39,6 +39,9 @@
   import { appendAll, nextRepeat, shuffledOrder, straightOrder, type Repeat } from "$lib/playOrder";
   import { framed, onScrollOrResize, pitchOf, rowsInSight } from "$lib/inSight";
   import { coverPlace, type PlayedFrom } from "$lib/playedFrom";
+  import { libraryFolderTree } from "$lib/folderTree";
+  import { folderSortOf } from "$lib/folderSort";
+  import { playOnAfter, playsOn, type PlayOnNext } from "$lib/playOn";
   import PopMenu from "$lib/PopMenu.svelte";
   import { hold } from "$lib/hold";
   import { bitPerfectOffer, bitPerfectPossible, keptWithoutExclusive, modeNeedsExclusive, offersModeHint, savedBitPerfect, withBitPerfect } from "$lib/bitPerfect";
@@ -172,6 +175,20 @@
   /** Shuffle and repeat stay as they were left, from launch to launch. */
   let shuffle = $state<boolean>(load("shuffle", false));
   let repeat = $state<Repeat>(load("repeat", "off"));
+  /** Folders played through: a queue started in the Folders section goes on with the next folder (see playOn.ts). */
+  let folderPlayOn = $state<boolean>(load("folderPlayOn", true));
+  function setFolderPlayOn(on: boolean) {
+    folderPlayOn = on;
+    save("folderPlayOn", on);
+  }
+  /** The last track a folder put at the end of the queue: while the queue still ends with it, the
+   *  next folder follows it (null: the queue came from elsewhere). Saved as the other apps do,
+   *  which keep the queue itself between launches. */
+  let playOnTail = $state<string | null>(load("folderPlayOnTail", "") || null);
+  function markPlayOnTail(path: string | null) {
+    playOnTail = path;
+    save("folderPlayOnTail", path ?? "");
+  }
   let canNext = $derived(index < queue.length - 1 || (repeat === "all" && queue.length > 0));
   let now = $state<NowPlaying | null>(null);
   let status = $state<Status>({ active: false, position: 0, duration: 0, paused: false, finished: false, peakDb: null, underruns: 0, buffering: false, buffered: 0, error: null, queueIndex: null, nowRev: 0, advanceError: null, systemVolume: null, wiredVolume: null, load: null, filterStep: null, dsdStep: null, crossfading: false, volumeDb: null, level: null });
@@ -563,7 +580,7 @@
       }
       return;
     }
-    const picked = await open({ multiple: true, filters: [{ name: t("dialog.audio"), extensions: AUDIO_EXTENSIONS }] });
+    const picked = await open({ multiple: true, filters: [{ name: t("dialog.audio"), extensions: [...AUDIO_EXTENSIONS, ...ARCHIVE_EXTENSIONS] }] });
     if (picked) await addPaths(Array.isArray(picked) ? picked : [picked]);
   }
 
@@ -571,6 +588,8 @@
   function append(paths: string[]) {
     // (Added to an empty queue: a new one, not the one a library page started.)
     if (!queue.length) playedFrom = null;
+    // (Added to, the queue is the listener's: it stops at its end.)
+    if (paths.length) markPlayOnTail(null);
     appendAll(queue, paths);
     appendAll(straight, paths.map(() => nextPlace++));
   }
@@ -590,9 +609,11 @@
   }
 
   /** Replace the queue with `paths` and play from `start` (library "Play"). With shuffle on, the rest follows in a random order.
-   *  `from`: where in the library it was started (null: elsewhere, streaming say). */
-  async function playPaths(paths: string[], start: number, from: PlayedFrom | null = null) {
+   *  `from`: where in the library it was started (null: elsewhere, streaming say). `playOn`: a
+   *  folder's tracks in the order shown, which go on into the next folder; anything else stops at its end. */
+  async function playPaths(paths: string[], start: number, from: PlayedFrom | null = null, playOn = false) {
     playedFrom = from;
+    markPlayOnTail(playOn ? (paths.at(-1) ?? null) : null);
     replaceQueue(paths);
     if (shuffle) {
       index = -1;
@@ -606,6 +627,7 @@
   async function playShuffled(paths: string[], from: PlayedFrom | null = null) {
     if (!paths.length) return;
     playedFrom = from;
+    markPlayOnTail(null);
     shuffle = true;
     replaceQueue(paths);
     index = -1;
@@ -647,8 +669,53 @@
     api.stop();
     replaceQueue([]);
     playedFrom = null;
+    markPlayOnTail(null);
     index = -1;
     now = null;
+  }
+
+  // ---- folders played through (playOn.ts) ------------------------------------------------------
+  /** The queue goes on into the next folder now: its last track plays, as a folder put it there.
+   *  (Not while a track starts: a queue just replaced still has the old one's index until the new
+   *  one plays, and that may point at the new queue's last entry.) */
+  let playOnNow = $derived(
+    playsOn(folderPlayOn, index, queue, playOnTail, repeat, shuffle) &&
+      !loading && !testing && !abx.request && status.active && !status.finished && now?.path === queue[index],
+  );
+  $effect(() => {
+    // (Asked again if the queue changes while the next folder is looked for.)
+    void queue.length;
+    if (playOnNow) untrack(() => void playOn());
+  });
+  let playOnAsks = 0;
+  /** The next folder after the queue's last track, added as that track starts: the engine has it
+   *  to open ahead, with no gap. One folder at a time, and only if the queue is still as it was
+   *  when the next one was looked for. */
+  async function playOn() {
+    const mine = ++playOnAsks;
+    const [last, length] = [playOnTail, queue.length];
+    if (last === null) return;
+    const next = await folderAfter(last).catch(() => null);
+    if (!next || mine !== playOnAsks || !playOnNow || playOnTail !== last || queue.length !== length) return;
+    append(next.paths);
+    markPlayOnTail(next.paths.at(-1) ?? null);
+    // (Its tracks' covers lead into the Folders section; the earlier folders' to their albums, as
+    // anything else in the queue does.)
+    playedFrom = { kind: "folder", value: next.folder };
+  }
+  /** The folder after the track at `last`, by the tree the Folders section shows: the library as
+   *  it stands, with the section's filters and order (Library.svelte's `lib.*` keys), in the
+   *  app's language. Asked of the core each time: the library's screen may be closed, and a
+   *  second copy of a big library isn't worth keeping for the one question an album. */
+  async function folderAfter(last: string): Promise<PlayOnNext | null> {
+    const [library, tracks] = await Promise.all([api.libraryStatus(), api.libraryTracks()]);
+    const compare = collator().compare;
+    const fav = load<unknown>("lib.favOnly", false) === true ? marks.fav : null;
+    // (The queue kept can come back before the marks do: with the favourites alone shown, none
+    // would follow.)
+    if (fav) await marksLoadedOnce();
+    const tree = libraryFolderTree(tracks, library.folders, load<unknown>("lib.hiResOnly", false) === true, fav, compare, () => false);
+    return playOnAfter(tree, last, folderSortOf(load<unknown>("lib.folderSort", null)), compare);
   }
 
   // ---- a long queue is drawn through a window (see inSight.ts) ---------------------------------
@@ -1419,7 +1486,7 @@
     </main>
   {:else if screen === "settings"}
     <main class="lib">
-      <Settings {fades} onfades={setFades} {crossfade} oncrossfade={setCrossfade} onclose={toggleSettings} />
+      <Settings {fades} onfades={setFades} {crossfade} oncrossfade={setCrossfade} {folderPlayOn} onfolderplayon={setFolderPlayOn} onclose={toggleSettings} />
     </main>
   {:else if screen === "streaming" && streaming?.available}
     <main class="lib">

@@ -12,7 +12,7 @@ namespace BitSpring.App;
 /// </summary>
 internal static class Opening
 {
-    /// <summary>Audio files, as many as are picked (the web page's "Add files").</summary>
+    /// <summary>Audio files, and archives of them (the core takes the music inside), as many as are picked (the web page's "Add files").</summary>
     public static async Task AddFilesAsync(Session session)
     {
         var picker = new FileOpenPicker(session.Window)
@@ -20,7 +20,7 @@ internal static class Opening
             SuggestedStartLocation = PickerLocationId.MusicLibrary,
             ViewMode = PickerViewMode.List,
         };
-        picker.FileTypeChoices.Add(session.Store.Strings.T("dialog.audio"), [.. Format.AudioExtensions.Select(e => "." + e)]);
+        picker.FileTypeChoices.Add(session.Store.Strings.T("dialog.audio"), [.. Format.AudioExtensions.Concat(Format.ArchiveExtensions).Select(e => "." + e)]);
         var picked = await picker.PickMultipleFilesAsync();
         if (picked is { Count: > 0 })
         {

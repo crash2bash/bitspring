@@ -79,6 +79,12 @@ impl TrackInfo {
         self.format = crate::dts::CD_FORMAT.to_string();
     }
 
+    /// The bytes the entry takes in memory, its words with it.
+    pub(crate) fn weight(&self) -> usize {
+        let more = [&self.artist, &self.album_artist, &self.album, &self.genre, &self.year];
+        size_of::<Self>() + self.path.len() + self.title.len() + self.format.len() + more.into_iter().flatten().map(String::len).sum::<usize>()
+    }
+
     /// Above CD quality: more than 16 bits or faster than 48 kHz.
     pub fn hi_res(&self) -> bool {
         self.lossless && (self.sample_rate > 48_000 || self.bits.is_some_and(|b| b > 16))
@@ -371,7 +377,7 @@ struct Found {
     audio: Vec<PathBuf>,
     sheets: Vec<PathBuf>,
     /// Zip and rar archives, whose music the library lists as a folder's (see
-    /// [`crate::archive`]); empty where the library doesn't list them.
+    /// [`crate::archive`]).
     archives: Vec<PathBuf>,
 }
 
@@ -396,7 +402,7 @@ fn find_files_counting(
     on_found: impl Fn(usize) + Sync,
 ) -> Found {
     /// One folder's files, and the folders in it to walk next.
-    fn list(dir: &Path, skip: &[PathBuf], archives: bool) -> (Vec<PathBuf>, Found) {
+    fn list(dir: &Path, skip: &[PathBuf]) -> (Vec<PathBuf>, Found) {
         let (mut subdirs, mut found) = (Vec::new(), Found::default());
         // `Path` compares by components: "/a/b/" and "/a/b" are the same folder, "/a/bc" is not.
         if skip.iter().any(|s| s == dir) {
@@ -418,7 +424,7 @@ fn find_files_counting(
                 found.audio.push(p);
             } else if crate::cue::is_sheet(&p) {
                 found.sheets.push(p);
-            } else if archives && crate::archive::is_archive(&p) && !skip.contains(&p) {
+            } else if crate::archive::is_archive(&p) && !skip.contains(&p) {
                 // (an archive is a folder of the library: skipped as one)
                 found.archives.push(p);
             }
@@ -450,7 +456,6 @@ fn find_files_counting(
     }
     let walk = Mutex::new(Walk { waiting: folders.iter().rev().cloned().collect(), listing: 0, seen: Default::default() });
     let turn = std::sync::Condvar::new();
-    let archives = crate::archive::listed_in_library();
     let found = Mutex::new(Found::default());
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(4, 8);
     std::thread::scope(|s| {
@@ -477,7 +482,7 @@ fn find_files_counting(
                     break;
                 };
                 let mut listing = Listing(&walk, &turn, Vec::new());
-                let (subdirs, here) = list(&dir, skip, archives);
+                let (subdirs, here) = list(&dir, skip);
                 listing.2 = subdirs;
                 if !here.audio.is_empty() || !here.sheets.is_empty() || !here.archives.is_empty() {
                     let mut f = found.lock().unwrap();
@@ -507,6 +512,19 @@ pub fn file_of(path: &str) -> &str {
 /// The tracks a CUE sheet makes of one image file: the image's stream parameters and tags,
 /// with the sheet's titles, numbers and lengths.
 pub(crate) fn image_tracks(sheet: &crate::cue::CueFile, file: &TrackInfo) -> Vec<TrackInfo> {
+    // (The image's own words are copied into each track: no longer than a sheet's may be.)
+    let clip = |s: &Option<String>| s.as_deref().map(crate::cue::clipped);
+    let file = &TrackInfo {
+        path: file.path.clone(),
+        title: crate::cue::clipped(&file.title),
+        artist: clip(&file.artist),
+        album_artist: clip(&file.album_artist),
+        album: clip(&file.album),
+        genre: clip(&file.genre),
+        year: clip(&file.year),
+        format: file.format.clone(),
+        ..*file
+    };
     let total = (file.duration * crate::cue::FRAMES_PER_SEC as f64).round() as u64;
     sheet
         .ranges()

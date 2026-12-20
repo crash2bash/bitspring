@@ -1064,5 +1064,15 @@
   "dsdOutNote.nativeRefused": "{device} elutasította a natív {dsd} formátumot",
   "step.pcmToNative5": "PCM → {dsd} (ötödrendű modulátor), Natív DSD {rate} kHz-en",
   "step.pcmToNative7": "PCM → {dsd} (hetedrendű modulátor), Natív DSD {rate} kHz-en",
-  "listen.start": "A hangerő le van véve: indítás"
+  "listen.start": "A hangerő le van véve: indítás",
+  "net.pinned": "Kitűzött mappák",
+  "net.servers": "Kiszolgálók",
+  "net.pin": "Kitűzés a Hálózatba",
+  "net.unpin": "Kitűzés megszüntetése",
+  "net.pinnedOne": "Kitűzve",
+  "settings.libTabs": "Könyvtár lapjai",
+  "settings.libTabsHelp": "Rejtsd el a nem használt lapokat, a többit rendezd a saját sorrendedbe. Az elrejtett rész albumból vagy a lejátszóból továbbra is megnyílik, és amíg nyitva van, a lapja látszik.",
+  "settings.libTabUp": "{name} feljebb",
+  "settings.libTabDown": "{name} lejjebb",
+  "settings.libTabsReset": "Alapértelmezés visszaállítása"
 }

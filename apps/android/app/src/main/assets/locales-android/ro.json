@@ -42,15 +42,5 @@
   "settings.backupConfirm": "Înlocuiești setările actuale cu cele salvate de BitSpring {version}? Aplicația repornește.",
   "settings.backupRestoreNow": "Restaurează",
   "settings.backupFailed": "Nu a reușit: {detail}",
-  "lib.wholeStorage": "Toate dosarele",
-  "net.pinned": "Dosare fixate",
-  "net.servers": "Servere",
-  "net.pin": "Fixează în Rețea",
-  "net.unpin": "Anulează fixarea",
-  "net.pinnedOne": "Fixat",
-  "settings.libTabs": "Filele bibliotecii",
-  "settings.libTabsHelp": "Ascunde filele pe care nu le folosești și pune-le pe celelalte în ordinea ta. O secțiune ascunsă se deschide în continuare dintr-un album sau din player, iar fila ei apare cât timp e deschisă.",
-  "settings.libTabUp": "Mută {name} mai sus",
-  "settings.libTabDown": "Mută {name} mai jos",
-  "settings.libTabsReset": "Revino la implicit"
+  "lib.wholeStorage": "Toate dosarele"
 }

@@ -189,9 +189,9 @@ A USB DAC is not required: the app plays through the built-in speaker or headpho
 ## Pushing it to App Store Connect
 
 Texts for every language live in `app-store-locales/<locale>.json` (made from this page; en-US is
-the source). `node scripts/appstore-listing.mjs --version X [--shots] [--whats-new]` uploads them,
-the screenshots, categories and copyright for the iPhone and the Mac version through the App
-Store Connect API (key in `~/.appstore/`, outside the repo; app id 6841891518). Price (free),
+the source). `node scripts/appstore-listing.mjs --platform ios|mac --version X [--shots] [--whats-new]`
+uploads them, the screenshots, categories and copyright for that platform's version being
+prepared, through the App Store Connect API (key in `~/.appstore/`, outside the repo; app id 6841891518). Price (free),
 availability (everywhere but mainland China, which needs an ICP filing) and the age rating
 (4+) were set through the API on 2026-12-02. App Privacy ("Data Not Collected") and the EU
 trader status can only be answered on the website.

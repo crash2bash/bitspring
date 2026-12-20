@@ -1,7 +1,7 @@
 import BitSpringModel
 import SwiftUI
 
-/// The Network tab (the iPhone's; docs/network-sources.md): the media servers and computers with
+/// The Network tab (the iPhone's; docs/network-sources.md): the folders pinned, the media servers and computers with
 /// shared folders on the network, a search for them, a computer added by hand; a tap opens one,
 /// and each folder walked into is a page pushed over it (back pops it). A folder's page has its
 /// folders, then its tracks (a tap plays the folder's tracks from that one), Play all, Shuffle
@@ -23,6 +23,13 @@ struct NetworkScreen: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .id(Self.top)
+                if !network.pins.isEmpty {
+                    heading(s.t("net.pinned"))
+                    ForEach(network.pins) { pin in
+                        NetPinRow(pin: pin)
+                    }
+                    heading(s.t("net.servers"))
+                }
                 ForEach(network.servers) { server in
                     NetServerRow(server: server)
                 }
@@ -64,6 +71,7 @@ struct NetworkScreen: View {
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 52)
             .animation(Motion.content, value: network.servers)
+            .animation(Motion.content, value: network.pins)
             .animation(Motion.content, value: network.searching)
             .refreshable { await network.discover().value }
             .onChange(of: model.networkHome) {
@@ -74,6 +82,15 @@ struct NetworkScreen: View {
             NetFolderPage(depth: route.depth)
         }
         .task { await network.open().value }
+    }
+
+    private func heading(_ text: String) -> some View {
+        Text(text)
+            .font(BrandType.section)
+            .foregroundStyle(Palette.mist)
+            .accessibilityAddTraits(.isHeader)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
     }
 
     private var keys: some View {
@@ -94,6 +111,69 @@ struct NetworkScreen: View {
         .font(BrandType.label)
         .foregroundStyle(Palette.on)
         .frame(maxWidth: 580)
+    }
+}
+
+/// "Pin to Network" or "Unpin", in a menu or as a key.
+private struct NetPinButton: View {
+    let pinned: Bool
+    let toggle: () -> Void
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        Button(s.t(pinned ? "net.unpin" : "net.pin"), systemImage: pinned ? "pin.slash" : "pin") {
+            withAnimation(Motion.content) { toggle() }
+        }
+    }
+}
+
+/// A folder pinned: its name, the server and the folders it is in (the server away: dimmed). A
+/// tap opens it; a swipe or a long press unpins it.
+private struct NetPinRow: View {
+    let pin: NetPin
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let network = model.network
+        Button { network.open(pin) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "pin")
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(Palette.brass)
+                    .frame(width: 40, height: 40)
+                    .glassPane(in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pin.title)
+                        .font(BrandType.bodyLarge)
+                        .foregroundStyle(Palette.on)
+                    Text(pin.place)
+                        .font(BrandType.small)
+                        .foregroundStyle(Palette.mist)
+                        .truncationMode(.middle)
+                }
+                .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.mistDim)
+            }
+            .contentShape(Rectangle())
+            .opacity(network.online(pin) ? 1 : 0.55)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(pin.title)
+        .accessibilityValue(pin.place)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(s.t("lib.openFolder", ["name": pin.title]))
+        .listRowBackground(Color.clear)
+        .swipeActions(edge: .trailing) {
+            NetPinButton(pinned: true) { network.unpin(pin) }
+        }
+        .contextMenu {
+            NetPinButton(pinned: true) { network.unpin(pin) }
+        }
     }
 }
 
@@ -240,6 +320,13 @@ private struct NetFolderPage: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
         #endif
+        .toolbar {
+            if let pinned = network.pinned(depth: depth) {
+                ToolbarItem(placement: .primaryAction) {
+                    NetPinButton(pinned: pinned) { network.togglePin(depth: depth) }
+                }
+            }
+        }
         .modifier(TabChrome(tab: .network, wordmark: false))
     }
 
@@ -293,9 +380,11 @@ private struct NetFolderRow: View {
     let entry: NetEntry
     let depth: Int
     @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
 
     var body: some View {
         let network = model.network
+        let pinned = network.pinned(entry, depth: depth) ?? false
         Button {
             // (From a page under the open one: back to it first.)
             if let place = network.place, depth < place.steps.count - 1 { network.go(to: depth) }
@@ -314,6 +403,12 @@ private struct NetFolderRow: View {
                     .foregroundStyle(Palette.on)
                     .lineLimit(1)
                 Spacer(minLength: 4)
+                if pinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.brass)
+                        .accessibilityLabel(s.t("net.pinnedOne"))
+                }
                 Image(systemName: "chevron.forward")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Palette.mistDim)
@@ -324,6 +419,9 @@ private struct NetFolderRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .listRowBackground(Color.clear)
+        .contextMenu {
+            NetPinButton(pinned: pinned) { network.togglePin(entry, depth: depth) }
+        }
     }
 }
 
