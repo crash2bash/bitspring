@@ -115,8 +115,12 @@ fn clean_name(raw: &str) -> Option<String> {
             p => parts.push(p),
         }
     }
-    (!parts.is_empty()).then(|| parts.join("/"))
+    (!parts.is_empty()).then(|| parts.join("/")).filter(|name| name.len() <= LONGEST_NAME)
 }
+
+/// Longer than any file system's path: a name past it was made to take memory (a zip's may have
+/// 64 KB, and every track of an image in it repeats it).
+const LONGEST_NAME: usize = 4096;
 
 /// Entries a scan passes, as it passes hidden files on disk: dot files (macOS's `._Song.flac`
 /// shadows among them) and what macOS adds to the zips it makes.
@@ -1053,7 +1057,8 @@ pub(crate) fn scan(archive: &Path, size: u64, mtime: u64, skip: &[PathBuf], know
 /// The music in `archive` as a queue takes it (the archive dropped on the window, opened, or in a
 /// folder that was): its tracks in path order, an image with a CUE sheet as the sheet's, with
 /// the titles and artists the sheet gives. What [`cue::expand`] is for files on disk. Nothing
-/// for an archive that can't be read or has no music in it; no more than [`MOST_TRACKS`].
+/// for an archive that can't be read or has no music in it. A list that would take more than
+/// [`MOST_LISTED`] stops there.
 pub fn expand(archive: &Path) -> Vec<(String, Option<crate::TrackMeta>)> {
     let Ok(list) = listing(archive) else { return Vec::new() };
     let mut folders: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
@@ -1061,6 +1066,7 @@ pub fn expand(archive: &Path) -> Vec<(String, Option<crate::TrackMeta>)> {
         folders.entry(dir_of(&e.name)).or_default().push(i);
     }
     let mut out = Vec::new();
+    let mut left = MOST_LISTED;
     for here in folders.into_values() {
         let mut audio: Vec<usize> = here.iter().copied().filter(|&i| plays(&list.entries[i].name)).collect();
         if audio.is_empty() {
@@ -1070,22 +1076,27 @@ pub fn expand(archive: &Path) -> Vec<(String, Option<crate::TrackMeta>)> {
         let images = list.images(&here);
         for i in audio {
             let path = track_path(archive, &list.entries[i].name);
-            match images.get(&i) {
-                Some(sheet) => out.extend(sheet.ranges().into_iter().enumerate().map(|(n, r)| (cue::track_path(&path, r), Some(sheet.meta(n))))),
-                None => out.push((path, None)),
-            }
-            if out.len() >= MOST_TRACKS {
-                out.truncate(MOST_TRACKS);
-                return out;
+            let ranges = images.get(&i).map_or_else(|| vec![None], |sheet| sheet.ranges().into_iter().map(Some).collect());
+            for (n, range) in ranges.into_iter().enumerate() {
+                let track = match range {
+                    Some(r) => (cue::track_path(&path, r), images.get(&i).map(|sheet| sheet.meta(n))),
+                    None => (path.clone(), None),
+                };
+                let words = track.1.iter().flat_map(|m| [&m.title, &m.artist, &m.album, &m.album_artist, &m.genre, &m.year]).flatten().map(String::len).sum::<usize>();
+                match left.checked_sub(size_of_val(&track) + track.0.len() + words) {
+                    Some(rest) => left = rest,
+                    None => return out,
+                }
+                out.push(track);
             }
         }
     }
     out
 }
 
-/// The most tracks one archive gives a queue: far more than any collection kept in one, and a
-/// bound on what an archive made to take memory can ask for.
-const MOST_TRACKS: usize = 50_000;
+/// The most bytes of paths and tags one archive gives a queue: room for a hundred thousand
+/// tracks as they come, and a bound on what an archive made to take memory can ask for.
+const MOST_LISTED: usize = 64 << 20;
 
 /// The library entry and the cover of one file in an archive: what
 /// [`crate::library::scan_file`] gives for a file on disk (the cover: the picture inside the
@@ -1561,6 +1572,19 @@ mod tests {
         assert_eq!(queued.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), r.tracks.iter().map(|t| t.path.as_str()).collect::<Vec<_>>());
         assert_eq!(queued.iter().map(|(_, m)| m.as_ref().unwrap().title.as_deref()).collect::<Vec<_>>(), [Some("One"), Some("Two")]);
         assert!(expand(&dir.join("none.zip")).is_empty());
+        // A sheet and names made to take memory: the list stops at its bound.
+        let words = "x".repeat(60_000);
+        let mut long = format!("PERFORMER \"{words}\"\nTITLE \"{words}\"\nREM GENRE \"{words}\"\nFILE \"Image.wav\" WAVE\n");
+        for i in 0..999 {
+            long += &format!("TRACK {i} AUDIO\nTITLE \"{words}\"\nINDEX 01 {i}:00:00\n");
+        }
+        let deep = "d".repeat(3900);
+        let names: Vec<(String, String)> = (0..20).map(|i| (format!("{deep}{i:02}/Image.wav"), format!("{deep}{i:02}/Image.cue"))).collect();
+        let entries: Vec<(&str, &[u8], bool)> = names.iter().flat_map(|(w, c)| [(w.as_str(), &b""[..], false), (c.as_str(), long.as_bytes(), true)]).collect();
+        std::fs::write(dir.join("Huge.zip"), zip_of(&entries)).unwrap();
+        let listed = expand(&dir.join("Huge.zip"));
+        assert!(!listed.is_empty() && listed.len() < 20 * 999, "{}", listed.len());
+        assert_eq!(clean_name(&"n".repeat(5000)), None);
         // A track plays as its part of the image, tagged as the sheet says.
         let t = opened(&r.tracks[1].path, 0.0);
         assert_eq!((t.frames(), t.meta.title.as_deref(), t.meta.artist.as_deref()), (6 * 44_100, Some("Two"), Some("Band")));
