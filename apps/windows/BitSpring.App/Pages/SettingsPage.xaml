@@ -3,10 +3,10 @@
   The settings, a page of their own as Windows 11's Settings app draws one
   (design/mock/win-settings.html, #settings): the back arrow and the title, then section heads
   and cards (the toolkit's SettingsCard and SettingsExpander), each with its icon, its name and
-  help, and its control on the right. Playback (smooth pause and seek; crossfade, opening to its
-  length), Appearance (the language, star ratings), Network (lyrics from the internet; the
-  phone remote, opening to its code and address), Backup (the settings saved to a file and
-  restored from one), About (the version). Switches neutral.
+  help, and its control on the right. Playback (smooth pause and seek; folders played through;
+  crossfade, opening to its length), Appearance (the language, star ratings, the library's tabs,
+  opening to their list), Network (lyrics from the internet; the phone remote, opening to its code
+  and address), Backup (the settings saved to a file and restored from one), About (the version, the site and the privacy policy). Switches neutral.
 -->
 <Page
     x:Class="BitSpring.App.Pages.SettingsPage"
@@ -34,6 +34,14 @@
             <Style x:Key="CardIcon" TargetType="FontIcon" BasedOn="{StaticResource GlyphIcon}">
                 <Setter Property="FontSize" Value="18" />
                 <Setter Property="Foreground" Value="{StaticResource MistBrush}" />
+            </Style>
+            <!-- The site and the privacy policy, in the browser: links in porcelain, as the equalizer's. -->
+            <SolidColorBrush x:Key="HyperlinkButtonForeground" Color="#E8EDEA" />
+            <SolidColorBrush x:Key="HyperlinkButtonForegroundPointerOver" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="HyperlinkButtonForegroundPressed" Color="#B2BFC3" />
+            <Style x:Key="AboutLinkStyle" TargetType="HyperlinkButton">
+                <Setter Property="Padding" Value="0,2" />
+                <Setter Property="FontSize" Value="13" />
             </Style>
             <Style TargetType="toolkit:SettingsCard">
                 <Setter Property="Margin" Value="0,0,0,3" />
@@ -104,6 +112,20 @@
                         OnContent=""
                         Toggled="OnFadesToggled" />
                 </toolkit:SettingsCard>
+                <toolkit:SettingsCard
+                    Description="{x:Bind local:Ui.T(Store.Strings, 'settings.folderPlayOnHelp'), Mode=OneWay}"
+                    Header="{x:Bind local:Ui.T(Store.Strings, 'settings.folderPlayOn'), Mode=OneWay}">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE8B7;" Style="{StaticResource CardIcon}" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ToggleSwitch
+                        x:Name="FolderPlayOnSwitch"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'settings.folderPlayOn'), Mode=OneWay}"
+                        IsOn="{x:Bind Settings.FolderPlayOn, Mode=OneWay}"
+                        OffContent=""
+                        OnContent=""
+                        Toggled="OnFolderPlayOnToggled" />
+                </toolkit:SettingsCard>
                 <toolkit:SettingsExpander
                     Description="{x:Bind local:Ui.T(Store.Strings, 'settings.crossfadeHelp'), Mode=OneWay}"
                     Header="{x:Bind local:Ui.T(Store.Strings, 'settings.crossfade'), Mode=OneWay}"
@@ -158,6 +180,20 @@
                         OnContent=""
                         Toggled="OnRatingsToggled" />
                 </toolkit:SettingsCard>
+                <!-- The library's tabs in the listener's order: a row each (its switch, its keys up and down), made by the page. -->
+                <toolkit:SettingsExpander
+                    x:Name="TabsCard"
+                    Description="{x:Bind local:Ui.T(Store.Strings, 'settings.libTabsHelp'), Mode=OneWay}"
+                    Header="{x:Bind local:Ui.T(Store.Strings, 'settings.libTabs'), Mode=OneWay}">
+                    <toolkit:SettingsExpander.HeaderIcon>
+                        <FontIcon Glyph="&#xE8F1;" Style="{StaticResource CardIcon}" />
+                    </toolkit:SettingsExpander.HeaderIcon>
+                    <Button
+                        x:Name="TabsResetKey"
+                        Click="OnTabsReset"
+                        Content="{x:Bind local:Ui.T(Store.Strings, 'settings.libTabsReset'), Mode=OneWay}"
+                        IsEnabled="{x:Bind Library.TabsChanged, Mode=OneWay}" />
+                </toolkit:SettingsExpander>
 
                 <!-- ===== Network ===== -->
                 <TextBlock
@@ -300,6 +336,18 @@
                                 Text="{x:Bind Updates.AboutStatus, Mode=OneWay}"
                                 TextWrapping="WrapWholeWords"
                                 Visibility="{x:Bind Updates.HasAboutStatus, Mode=OneWay}" />
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <!-- (The site's address: not translated, always left to right.) -->
+                                <HyperlinkButton
+                                    Content="bitspring.app"
+                                    FlowDirection="LeftToRight"
+                                    NavigateUri="https://bitspring.app"
+                                    Style="{StaticResource AboutLinkStyle}" />
+                                <HyperlinkButton
+                                    Content="{x:Bind local:Ui.T(Store.Strings, 'about.privacy'), Mode=OneWay}"
+                                    NavigateUri="https://bitspring.app/privacy/"
+                                    Style="{StaticResource AboutLinkStyle}" />
+                            </StackPanel>
                         </StackPanel>
                     </toolkit:SettingsCard.Description>
                     <toolkit:SettingsCard.HeaderIcon>

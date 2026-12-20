@@ -4,8 +4,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace BitSpring.Model;
 
 /// <summary>
-/// The Settings page (Settings.svelte): playback (fades, crossfade and its length), the language
-/// and star ratings, lyrics from the internet and the phone remote, the settings' backup
+/// The Settings page (Settings.svelte): playback (fades, folders played through, crossfade and its
+/// length), the language and star ratings, lyrics from the internet and the phone remote, the settings' backup
 /// (SettingsStore.Backup.cs), and the version. What the
 /// core takes goes to it through the player; the rest is kept in the UI settings under the web
 /// page's keys (<c>language</c>, <c>ratings</c>, <c>lyricsOnline</c>). A language picked shows at
@@ -51,6 +51,10 @@ public sealed partial class SettingsStore : ObservableObject
 
     [ObservableProperty]
     public partial bool Fades { get; private set; }
+
+    /// <summary>A queue started in the Folders section goes on into the next folder.</summary>
+    [ObservableProperty]
+    public partial bool FolderPlayOn { get; private set; }
 
     [ObservableProperty]
     public partial bool Crossfade { get; private set; }
@@ -109,7 +113,7 @@ public sealed partial class SettingsStore : ObservableObject
 
     private void OnPlayerChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(PlayerStore.Strings) or nameof(PlayerStore.Fades) or nameof(PlayerStore.Crossfade))
+        if (e.PropertyName is nameof(PlayerStore.Strings) or nameof(PlayerStore.Fades) or nameof(PlayerStore.FolderPlayOn) or nameof(PlayerStore.Crossfade))
         {
             Refresh();
         }
@@ -119,6 +123,7 @@ public sealed partial class SettingsStore : ObservableObject
     {
         var s = player.Strings;
         Fades = player.Fades;
+        FolderPlayOn = player.FolderPlayOn;
         Crossfade = player.Crossfade > 0;
         var lengths = CrossfadeLengths.Select(n => s.T("settings.crossfadeSecs", ("n", s.Num(n)))).ToList();
         if (!lengths.SequenceEqual(CrossfadeChoices))
@@ -150,6 +155,14 @@ public sealed partial class SettingsStore : ObservableObject
         if (on != player.Fades)
         {
             player.SetFades(on);
+        }
+    }
+
+    public void SetFolderPlayOn(bool on)
+    {
+        if (on != player.FolderPlayOn)
+        {
+            player.SetFolderPlayOn(on);
         }
     }
 

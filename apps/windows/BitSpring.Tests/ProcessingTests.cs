@@ -357,6 +357,14 @@ public sealed class ProcessingTests
         Assert.False(p.Settings.Bool("fades", true));
         Assert.False(s.Fades);
 
+        // Folders play through unless switched off.
+        Assert.True(s.FolderPlayOn);
+        s.SetFolderPlayOn(false);
+        Assert.False(s.FolderPlayOn);
+        Assert.False(p.Settings.Bool("folderPlayOn", true));
+        s.SetFolderPlayOn(true);
+        Assert.True(p.Settings.Bool("folderPlayOn", false));
+
         s.SetCrossfade(true);
         Assert.Equal(6, (double?)p.LastSent("set_crossfade")["secs"]);
         s.PickCrossfadeLength(1);

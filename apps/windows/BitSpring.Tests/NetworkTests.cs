@@ -343,6 +343,7 @@ public sealed class NetworkTests
             "nav.network", "net.searching", "net.searchAgain", "net.add", "net.none", "net.offline", "net.mediaServer",
             "net.computer", "net.forget", "net.empty", "net.address", "net.addressHint", "net.user", "net.password",
             "net.share", "net.name", "net.optional", "net.guestHint", "net.shareHint", "net.connect", "net.signInTitle",
+            "net.pinned", "net.servers", "net.pin", "net.unpin", "net.pinnedOne",
             "error.networkLogin", "error.networkUnreachable",
         ];
         foreach (var locale in UiLocale.All)

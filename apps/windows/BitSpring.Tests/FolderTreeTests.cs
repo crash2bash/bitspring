@@ -115,6 +115,28 @@ public sealed class FolderTreeTests
     }
 
     [Fact]
+    public void AnArchiveIsAFolderOfItsTracks()
+    {
+        const string Zip = @"D:\Music\Kaleo - Surface Sounds.zip";
+        var tree = FolderTree.Build(
+            [
+                Track($@"{Zip}\CD 1\02 Break My Baby.flac"),
+                Track($@"{Zip}\CD 1\01 Brother Run Fast.flac"),
+                Track($@"{Zip}\Bonus.rar\Image.flac#cue:0-100"),
+                Track(@"D:\Music\Kaleo - A.B\1.flac"),
+            ],
+            [@"D:\Music"], TextOrder.English, _ => false);
+        // Among the folders beside it, by its name with the extension (it is what the file is called).
+        Assert.Equal(["Kaleo - A.B", "Kaleo - Surface Sounds.zip"], tree.Start!.Folders.Select(f => f.Name));
+        var archive = tree.Find(Zip)!;
+        Assert.Equal(["Bonus.rar", "CD 1"], archive.Folders.Select(f => f.Name));
+        Assert.Equal(["01 Brother Run Fast.flac", "02 Break My Baby.flac"], archive.Folders[1].Tracks.Select(t => t.Title));
+        Assert.Equal(3, archive.TrackCount);
+        Assert.Same(archive.Folders[1], tree.FolderOf($@"{Zip}\CD 1\01 Brother Run Fast.flac"));
+        Assert.Same(archive.Folders[0], tree.FolderOf($@"{Zip}\Bonus.rar\Image.flac#cue:0-100"));
+    }
+
+    [Fact]
     public void PlayAllGoesThroughTheSubfoldersInTheOrderShown()
     {
         var tree = FolderTree.Build(
