@@ -1,3 +1,11 @@
+<script lang="ts" module>
+  import type { LibView } from "./libTabs";
+
+  /** A section whose tab is hidden, open this run (from an album, or the player): the library
+   *  comes back to it as long as no tab is picked, and the next launch doesn't. */
+  let hiddenOpen = $state<LibView | null>(null);
+</script>
+
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { api, artistLabel, errorText, coverUrl, entryFromTrack, inTauri, isAndroid, isIOS, longDuration, resolution, UNKNOWN_ARTIST, type Album, type Dynamics, type LibTrack, type QualityReport, type RipResult, type QualityVerdict, type LibraryGoto, type LibraryStatus, type StreamingStatus } from "./api";
@@ -17,8 +25,10 @@
   import Playlists from "./Playlists.svelte";
   import LibraryFolders from "./LibraryFolders.svelte";
   import { folderLabel, folderName, isInside, parentOf } from "./folderPlace";
-  import { filePath } from "./paths";
-  import { FolderTree, commonFolder } from "./folderTree";
+  import { filePath, inArchive } from "./paths";
+  import { libViewOf, openView, rowTabs } from "./libTabs";
+  import { libraryTabs } from "./libraryTabs.svelte";
+  import { commonFolder, libraryFolderTree } from "./folderTree";
   import { FOLDER_SORTS, folderSortLabel, folderSortOf } from "./folderSort";
   import type { PlayedFrom } from "./playedFrom";
   import FolderBrowser from "./FolderBrowser.svelte";
@@ -47,8 +57,9 @@
     goto?: LibraryGoto | null;
     /** Goes up when the Library tab is tapped while open: back out of an album, or up to the top. */
     home?: number;
-    /** `from`: where in the library it was started (the cover leads back there). */
-    onplay: (paths: string[], start: number, from?: PlayedFrom | null) => void;
+    /** `from`: where in the library it was started (the cover leads back there). `playOn`: a
+     *  folder's tracks, which go on into the next folder. */
+    onplay: (paths: string[], start: number, from?: PlayedFrom | null, playOn?: boolean) => void;
     /** Play these in a random order. */
     onshuffle: (paths: string[], from?: PlayedFrom | null) => void;
     onenqueue: (paths: string[]) => void;
@@ -57,7 +68,6 @@
     ongoto?: (n: number) => void;
   } = $props();
 
-  type View = "albums" | "artists" | "tracks" | "genres" | "folders" | "playlists";
   type AlbumSort = "artist" | "title" | "year" | "added";
 
   function load<T>(key: string, fallback: T): T {
@@ -80,7 +90,16 @@
   /** The library's tracks have come at least once (until then the Folders section would be an
    *  empty tree, and its scroll would be put back against nothing). */
   let tracksLoaded = $state(false);
-  let view = $state<View>(load("view", "albums"));
+  /** The tab last picked: kept between launches, and while its tab is hidden. */
+  let lastTab = $state<LibView | null>(libViewOf(load<unknown>("view", null)));
+  /** The section open (see `openView`). */
+  let view = $derived(openView(libraryTabs.value, lastTab, hiddenOpen));
+  function openSection(v: LibView) {
+    if (libraryTabs.value.some((tab) => tab.view === v && tab.shown)) {
+      hiddenOpen = null;
+      lastTab = v;
+    } else hiddenOpen = v;
+  }
   let albumSort = $state<AlbumSort>(load("albumSort", "artist"));
   const storedSort = load<unknown>("trackSort", "artist");
   let trackSort = $state<SortKey>(isSortKey(storedSort) ? storedSort : "artist");
@@ -108,7 +127,7 @@
   let body: HTMLElement;
 
   $effect(() => {
-    save("view", view);
+    if (lastTab) save("view", lastTab);
     save("albumSort", albumSort);
     save("trackSort", trackSort);
     save("trackAsc", trackAsc);
@@ -175,8 +194,7 @@
    *  hi-res and heart filters leave out (a folder with nothing left goes). */
   let folderTree = $derived.by(() => {
     if (view !== "folders" || libraryFolders === null) return null;
-    const kept = hiResOnly || favOnly ? tracks.filter((tr) => (!hiResOnly || tr.hiRes) && (!favOnly || marks.fav(tr.path))) : tracks;
-    return FolderTree.build(kept, JSON.parse(libraryFolders) as string[], collator.compare, (id) => covered.has(id));
+    return libraryFolderTree(tracks, JSON.parse(libraryFolders) as string[], hiResOnly, favOnly ? marks.fav : null, collator.compare, (id) => covered.has(id));
   });
   /** The folder shown: the one kept, if it is still there, else the nearest one above it. */
   let folderNode = $derived(folderTree?.nearest(folder) ?? null);
@@ -352,7 +370,7 @@
       hiResOnly = false;
       favOnly = false;
     }
-    view = "folders";
+    openSection("folders");
     folder = place;
     openAlbum = null;
   }
@@ -652,12 +670,12 @@
     // Where the queue was started: the track list, a playlist.
     if (g.kind === "tracks") {
       openAlbum = null;
-      view = "tracks";
+      openSection("tracks");
       return;
     }
     if (g.kind === "playlist") {
       openAlbum = null;
-      view = "playlists";
+      openSection("playlists");
       if (g.playlist) playlistGoto = { id: g.playlist, n: ++playlistAsks };
       return;
     }
@@ -670,7 +688,7 @@
       if (!t.hiRes) hiResOnly = false;
       if (!marks.fav(t.path)) favOnly = false;
       openAlbum = null;
-      view = "folders";
+      openSection("folders");
       folder = parentOf(filePath(t.path));
       return;
     }
@@ -686,17 +704,17 @@
       } else if (g.album) {
         // Not in the library: search for it instead.
         openAlbum = null;
-        view = "albums";
+        openSection("albums");
         query = g.album;
       }
     } else {
       openAlbum = null;
       const name = album?.artist ?? albums.find((a) => same(a.artist, g.artist))?.artist;
       if (name) {
-        view = "artists";
+        openSection("artists");
         artist = name;
       } else if (g.artist) {
-        view = "albums";
+        openSection("albums");
         query = g.artist;
       }
     }
@@ -742,7 +760,8 @@
     if (foldersOpen && foldersRoot && !e.composedPath().includes(foldersRoot)) foldersOpen = false;
   }
 
-  const VIEWS: View[] = ["albums", "artists", "tracks", "genres", "folders", "playlists"];
+  /** The tabs in the listener's order, a hidden one only while its section is open. */
+  const row = $derived(rowTabs(libraryTabs.value, view));
   // (With "Favourites" on and nothing marked yet, say where the heart is.)
   const nothing = $derived(
     q ? t("lib.nothingFor", { q: query.trim() }) : favOnly ? t(view === "tracks" || view === "folders" ? "fav.noTracks" : "fav.noAlbums") : t("lib.nothing"),
@@ -764,8 +783,8 @@
   {#if !openAlbum}
   <div class="toolbar">
     <div class="seg" role="tablist" aria-label={t("lib.section")} use:liquidPill={view} use:edgeFade>
-      {#each VIEWS as v (v)}
-        <button role="tab" aria-selected={view === v} class:sel={view === v} onclick={() => ((view = v), (openAlbum = null))}>{t(`lib.${v}`)}</button>
+      {#each row as v (v)}
+        <button role="tab" aria-selected={view === v} class:sel={view === v} onclick={() => (openSection(v), (openAlbum = null))}>{t(`lib.${v}`)}</button>
       {/each}
     </div>
 
@@ -886,7 +905,7 @@
                 {#key openAlbum.id}<Heart on={marks.album(openAlbum.id)} size={24} beats />{/key}
               </button>
             </div>
-            <button class="artist-link" onclick={() => ((artist = openAlbum!.artist), (view = "artists"), (openAlbum = null))}>{artistLabel(openAlbum.artist)}</button>
+            <button class="artist-link" onclick={() => ((artist = openAlbum!.artist), openSection("artists"), (openAlbum = null))}>{artistLabel(openAlbum.artist)}</button>
             <p class="facts">
               {list([openAlbum.year, openAlbum.genre, tn("lib.nTracks", openAlbum.trackCount), longDuration(openAlbum.duration)])}
             </p>
@@ -903,7 +922,8 @@
             <button class="ghost" onclick={() => onshuffle(openAlbum!.tracks.map((i) => tracks[i].path), { kind: "album", value: openAlbum!.id })}>{t("common.shuffle")}</button>
             <button class="ghost" onclick={() => onenqueue(openAlbum!.tracks.map((i) => tracks[i].path))}>{t("lib.enqueue")}</button>
             <AddToPlaylist entries={() => albumTracks.map(entryFromTrack)} />
-            {#if !isIOS && !isAndroid}
+            <!-- (nothing is written into an archive: an album in one has no tags to edit) -->
+            {#if !isIOS && !isAndroid && albumTracks.some((tr) => tr.tagsEditable || !inArchive(tr.path))}
               <button class="ghost" onclick={() => (editingTags = true)}>{t("tags.edit")}</button>
             {/if}
             {#if !albumChecked}

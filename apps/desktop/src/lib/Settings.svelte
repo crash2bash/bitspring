@@ -9,13 +9,17 @@
   import { marks } from "./marks.svelte";
   import { liquidPill } from "./liquid";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
+  import { libTabs, moved, storedTabs, withShown, type LibView } from "./libTabs";
+  import { libraryTabs } from "./libraryTabs.svelte";
 
   let {
     fades,
     onfades,
     crossfade,
     oncrossfade,
+    folderPlayOn,
+    onfolderplayon,
     onclose,
   }: {
     /** Pause, seek and stop fade over a few milliseconds. */
@@ -24,6 +28,9 @@
     /** Seconds tracks of different albums cross into each other over; 0 = off. */
     crossfade: number;
     oncrossfade: (secs: number) => void;
+    /** A queue started in the Folders section goes on with the next folder. */
+    folderPlayOn: boolean;
+    onfolderplayon: (on: boolean) => void;
     /** Back to the screen the settings were opened from. */
     onclose: () => void;
   } = $props();
@@ -35,6 +42,21 @@
   function pickCrossfade(secs: number) {
     crossfadeLen = secs;
     oncrossfade(secs);
+  }
+
+  // ---- Library tabs: each shown or hidden, in the listener's order (libTabs.ts) --------------
+  const tabs = $derived(libraryTabs.value);
+  /** One tab is left in the row: it stays. */
+  const lastShown = $derived(tabs.filter((tab) => tab.shown).length <= 1);
+  const defaultTabs = $derived(storedTabs(tabs).join() === storedTabs(libTabs(null)).join());
+  /** Moves `view` up or down; the key pressed keeps the focus on the moved row, or hands it to
+   *  the other one where the row can go no further. */
+  async function moveTab(view: LibView, by: -1 | 1, e: MouseEvent) {
+    const key = e.currentTarget as HTMLButtonElement;
+    const keys = [...(key.parentElement?.querySelectorAll<HTMLButtonElement>("button.move") ?? [])];
+    libraryTabs.value = moved(tabs, view, by);
+    await tick();
+    (key.disabled ? keys.find((k) => !k.disabled) : key)?.focus();
   }
 
   const SITE = "https://bitspring.app";
@@ -195,6 +217,16 @@
             </div>
           </div>
         {/if}
+        <div class="row">
+          <div class="what">
+            <label for="set-play-on">{t("settings.folderPlayOn")}</label>
+            <p class="help">{t("settings.folderPlayOnHelp")}</p>
+          </div>
+          <span class="switch">
+            <input id="set-play-on" type="checkbox" role="switch" checked={folderPlayOn} onchange={(e) => onfolderplayon(e.currentTarget.checked)} />
+            <span class="knob" aria-hidden="true"></span>
+          </span>
+        </div>
       </div>
     </section>
 
@@ -230,6 +262,39 @@
             <span class="knob" aria-hidden="true"></span>
           </span>
         </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="set-tabs">
+      <h2 id="set-tabs">{t("settings.libTabs")}</h2>
+      <div class="rows">
+        <p class="help lead">{t("settings.libTabsHelp")}</p>
+        <ul class="tabs" aria-labelledby="set-tabs">
+          {#each tabs as tab, i (tab.view)}
+            {@const name = t(`lib.${tab.view}`)}
+            <li class:off={!tab.shown}>
+              <span class="switch">
+                <input
+                  id="set-tab-{tab.view}"
+                  type="checkbox"
+                  role="switch"
+                  checked={tab.shown}
+                  disabled={tab.shown && lastShown}
+                  onchange={(e) => (libraryTabs.value = withShown(tabs, tab.view, e.currentTarget.checked))}
+                />
+                <span class="knob" aria-hidden="true"></span>
+              </span>
+              <label for="set-tab-{tab.view}">{name}</label>
+              <button class="move" onclick={(e) => moveTab(tab.view, -1, e)} disabled={i === 0} aria-label={t("settings.libTabUp", { name })} title={t("settings.libTabUp", { name })}>
+                <svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 7l5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>
+              </button>
+              <button class="move" onclick={(e) => moveTab(tab.view, 1, e)} disabled={i === tabs.length - 1} aria-label={t("settings.libTabDown", { name })} title={t("settings.libTabDown", { name })}>
+                <svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>
+              </button>
+            </li>
+          {/each}
+        </ul>
+        <button class="quiet reset" onclick={() => (libraryTabs.value = libTabs(null))} disabled={defaultTabs}>{t("settings.libTabsReset")}</button>
       </div>
     </section>
 
@@ -330,7 +395,10 @@
               {/if}
               {#if updates.error && !updates.update}<p class="help err">{updates.error}</p>{/if}
             {/if}
-            <p class="help"><a href={SITE} onclick={openSite}>bitspring.app</a></p>
+            <p class="help links">
+              <a href={SITE} onclick={openSite}>bitspring.app</a>
+              <a href={`${SITE}/privacy/`} onclick={openSite}>{t("about.privacy")}</a>
+            </p>
           </div>
           {#if updates.enabled}
             {#if updates.update}
@@ -435,6 +503,12 @@
     text-decoration-color: var(--slate-500);
     text-underline-offset: 3px;
   }
+  /* (The second goes under the first where a long translation leaves no room.) */
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 16px;
+  }
   .help a:hover {
     text-decoration-color: var(--porcelain);
   }
@@ -514,6 +588,64 @@
   .switch input:focus-visible + .knob {
     outline: 2px solid var(--porcelain);
     outline-offset: 2px;
+  }
+
+  .switch input:disabled {
+    cursor: default;
+  }
+  .switch input:disabled + .knob {
+    opacity: 0.45;
+  }
+
+  /* The library's tabs: the switch, the name, the two keys that move it. */
+  .help.lead {
+    margin: 0;
+    max-width: 46ch;
+  }
+  .tabs {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .tabs li {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 40px;
+    border-bottom: 1px solid var(--slate-600);
+  }
+  .tabs label {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 10px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tabs .off label {
+    color: var(--mist);
+  }
+  .tabs li:has(input:disabled) label {
+    cursor: default;
+  }
+  .move {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    color: var(--mist);
+  }
+  .move:hover:not(:disabled) {
+    color: var(--porcelain);
+    background: var(--slate-700);
+  }
+  .move:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .reset {
+    align-self: flex-start;
   }
 
   /* The wide controls — a list to pick from, a row of choices — are one size and one shape,
@@ -667,6 +799,10 @@
     }
     .pairing {
       flex-direction: column;
+    }
+    .move {
+      width: 44px;
+      height: 44px;
     }
   }
 </style>

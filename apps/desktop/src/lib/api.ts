@@ -1028,6 +1028,9 @@ export const api = {
 
 export const AUDIO_EXTENSIONS = ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso", "dts"];
 
+/** Archives the library lists the music of, and the queue takes it from (see `expandPaths`). */
+export const ARCHIVE_EXTENSIONS = ["zip", "rar"];
+
 export function isAudioPath(p: string): boolean {
   const ext = p.split(".").pop()?.toLowerCase() ?? "";
   return AUDIO_EXTENSIONS.includes(ext);

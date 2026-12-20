@@ -180,6 +180,28 @@ export class FolderTree {
   }
 
   /**
+   * The folder whose own files play after `node`'s, in the order the section plays (each folder's
+   * folders first, then its own files), on across the whole tree: the next folder beside it (down
+   * to its first files), else the one above it (its own files come after its folders'). Folders
+   * with no files of their own are passed. Null after the last one.
+   */
+  after(node: FolderNode): FolderNode | null {
+    let n = this.nextInOrder(node);
+    while (n && !n.tracks.length) n = this.nextInOrder(n);
+    return n;
+  }
+
+  private nextInOrder(n: FolderNode): FolderNode | null {
+    const beside = n.parent?.folders ?? this.roots;
+    const i = beside.indexOf(n);
+    if (i < 0) return null;
+    if (i + 1 >= beside.length) return n.parent;
+    let first = beside[i + 1];
+    while (first.folders.length) first = first.folders[0];
+    return first;
+  }
+
+  /**
    * The search inside `from` (everywhere for null): the folders whose names hold `term` (lower
    * case), and the tracks whose title, artist, album or file name do, each in the order shown.
    */
@@ -242,6 +264,23 @@ export class FolderTree {
     roots.sort((a, b) => compare(a.name, b.name) || cmp(a.path, b.path));
     return new FolderTree(roots, byPath);
   }
+}
+
+/**
+ * The Folders section's tree of the library: `tracks` under the library folders, less what the
+ * hi-res filter (`hiResOnly`) and the heart filter (`fav`: whether a track carries the heart,
+ * null for off) leave out (a folder with nothing left goes).
+ */
+export function libraryFolderTree(
+  tracks: LibTrack[],
+  libraryFolders: string[],
+  hiResOnly: boolean,
+  fav: ((path: string) => boolean) | null,
+  compare: TextCompare,
+  hasCover: (albumId: string) => boolean,
+): FolderTree {
+  const kept = hiResOnly || fav ? tracks.filter((t) => (!hiResOnly || t.hiRes) && (!fav || fav(t.path))) : tracks;
+  return FolderTree.build(kept, libraryFolders, compare, hasCover);
 }
 
 /** A library folder as its files' paths start: no separator at the end (but a root keeps its own). */

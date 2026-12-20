@@ -56,7 +56,8 @@
     cover?: (t: LibTrack) => string | null;
     /** Go to the folder at this path (null: where the section starts). */
     onopen: (path: string | null) => void;
-    onplay: (paths: string[], start: number, from: PlayedFrom) => void;
+    /** `playOn`: at the last of these the next folder follows (not a search's finds). */
+    onplay: (paths: string[], start: number, from: PlayedFrom, playOn: boolean) => void;
     onshuffle: (paths: string[], from: PlayedFrom) => void;
     onenqueue: (paths: string[]) => void;
     onalbum: (a: Album) => void;
@@ -212,7 +213,7 @@
     </nav>
     {#if !query}
       <div class="head">
-        <button class="primary" onclick={() => onplay(allOf(node).map((x) => x.path), 0, fromFolder(node.path))}>{t("lib.playAll")}</button>
+        <button class="primary" onclick={() => onplay(allOf(node).map((x) => x.path), 0, fromFolder(node.path), true)}>{t("lib.playAll")}</button>
         <button class="ghost" onclick={() => onshuffle(allOf(node).map((x) => x.path), fromFolder(node.path))}>{t("common.shuffle")}</button>
         <p class="facts">{list([tn("lib.nTracks", node.trackCount), longDuration(node.duration)])}</p>
         <!-- the open folder's own actions (with one library folder, the top one is never a row) -->
@@ -266,7 +267,7 @@
       sortable={false}
       columns={[...(cover ? [] : (["number"] as const)), ...(query ? (["title", "artist", "album", "duration", "format"] as const) : (["title", "duration", "format"] as const))]}
       {cover}
-      onplay={(shown, i) => onplay(shown.map((x) => x.path), i, fromFolder((node ?? tree.folderOf(shown[i].path))?.path ?? ""))}
+      onplay={(shown, i) => onplay(shown.map((x) => x.path), i, fromFolder((node ?? tree.folderOf(shown[i].path))?.path ?? ""), !query)}
       swipeLeft={(tr) => playlistSwipe(() => entryFromTrack(tr))}
     >
       {#snippet marker(tr: LibTrack)}
@@ -288,7 +289,7 @@
         <span class="fx">{list([facts(f), longDuration(f.duration)])}</span>
       </span>
     </div>
-    <button role="menuitem" onclick={() => act((g) => onplay(allOf(g).map((x) => x.path), 0, fromFolder(g.path)))}>{t("common.play")}</button>
+    <button role="menuitem" onclick={() => act((g) => onplay(allOf(g).map((x) => x.path), 0, fromFolder(g.path), true))}>{t("common.play")}</button>
     <button role="menuitem" onclick={() => act((g) => onshuffle(allOf(g).map((x) => x.path), fromFolder(g.path)))}>{t("common.shuffle")}</button>
     <button role="menuitem" onclick={() => act((g) => onenqueue(allOf(g).map((x) => x.path)))}>{t("lib.enqueue")}</button>
     <button role="menuitem" onclick={() => act((g) => pickPlaylist(allOf(g).map(entryFromTrack), g.name))}>{t("pl.add")}</button>

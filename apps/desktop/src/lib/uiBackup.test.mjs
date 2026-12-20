@@ -144,3 +144,17 @@ test("a value of the wrong kind for a key the page reads is left out, so it star
   assert.ok(restoreUi(there, { dspByDevice: ["x"], dsp: "flat" }));
   assert.equal(there.length, 0);
 });
+
+test("library tabs, pinned folders and folders played through go between the apps", () => {
+  // As the Android app writes them.
+  const pin = { server: "smb://nas.local", kind: "smb", serverName: "NAS", path: [{ folder: "Music", title: "Music" }] };
+  const android = { "lib.tabs": ["folders", "-artists"], "net.pins": [pin], folderPlayOn: false, folderPlayOnTail: "/music/a.zip/01.flac" };
+  const there = store();
+  assert.ok(restoreUi(there, android));
+  assert.deepEqual(packUi(there), android);
+  // Damaged, what can be read of them stays.
+  assert.ok(restoreUi(there, { "lib.tabs": ["folders", 3], "net.pins": [pin, { server: "x" }, 7], folderPlayOn: "no", folderPlayOnTail: null }));
+  assert.deepEqual(packUi(there), { "lib.tabs": ["folders"], "net.pins": [pin] });
+  assert.ok(restoreUi(there, { "lib.tabs": "folders", "net.pins": { pin } }));
+  assert.equal(there.length, 0);
+});

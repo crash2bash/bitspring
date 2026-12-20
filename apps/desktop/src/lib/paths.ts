@@ -41,3 +41,8 @@ export function isInside(path: string, folder: string): boolean {
 export function filePath(p: string): string {
   return p.replace(/#cue:\d+-\d*$/, "").replace(/#sacd:\d+$/, "");
 }
+
+/** Whether a track is inside a zip or rar archive, by its path's spelling: one is listed as a
+ *  file in a folder of the archive's name ("/Music/Album.zip/CD 1/01.flac"), which a folder with
+ *  such a name looks like too (only the disk can tell them apart). */
+export const inArchive = (path: string): boolean => /\.(zip|rar)[\\/]/i.test(filePath(path));
