@@ -145,6 +145,14 @@ public enum Format {
         p.replacing(/#cue:\d+-\d*$/, with: "").replacing(/#sacd:\d+$/, with: "")
     }
 
+    /// The archives a path leads through, the outermost first: a file in a zip or rar archive has
+    /// the archive's own path, then its place in it ("/Music/Album.zip/CD1/01.flac"). A folder may
+    /// have such a name too: whether it is a file is for the caller to ask.
+    public static func archivesOf(_ p: String) -> [String] {
+        let file = filePath(p)
+        return file.matches(of: /\.(zip|rar)(?=\/)/.ignoresCase()).map { String(file[..<$0.range.upperBound]) }
+    }
+
     /// "FLAC" from a path.
     public static func formatOf(_ path: String) -> String? {
         let file = filePath(path)

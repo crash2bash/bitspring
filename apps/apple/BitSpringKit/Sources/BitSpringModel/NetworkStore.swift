@@ -193,7 +193,13 @@ public final class NetworkStore {
         servers.removeAll { $0.id == server.id && !isFound($0) }
         return Task {
             // (Not written away: it says why, and stays listed as the core still has it.)
-            do { try await api.networkForget(server.id) } catch { self.error = engineError(error) }
+            do {
+                try await api.networkForget(server.id)
+                // Its folders pinned go with it: they would open as a guest, or not at all.
+                settings.netPins = pins.filter { $0.server != server.id }
+            } catch {
+                self.error = engineError(error)
+            }
             await refreshServers()
         }
     }
@@ -247,6 +253,49 @@ public final class NetworkStore {
         guard let p = place else { return Task {} }
         listings[p.key] = nil
         return browse()
+    }
+
+    // MARK: Folders pinned
+
+    /// The folders pinned to the top of the list of servers.
+    public var pins: [NetPin] { settings.netPins }
+
+    /// What pinning the step at `depth` of the way in (nil: the open folder), or the folder
+    /// `entry` listed in it, keeps; nil: a server's top, which can't be pinned.
+    private func pin(of entry: NetEntry?, depth: Int?) -> NetPin? {
+        guard let place else { return nil }
+        let steps = place.steps.prefix(depth.map { $0 + 1 } ?? place.steps.count)
+        var path = steps.compactMap { step in step.folder.map { PinStep(folder: $0, title: step.title) } }
+        if let entry { path.append(PinStep(folder: entry.id, title: entry.label)) }
+        return path.isEmpty ? nil : NetPin(server: place.server.id, kind: place.server.kind, serverName: place.server.label, path: path)
+    }
+
+    /// Whether the open folder (or the step at `depth`) or one listed in it is pinned; nil: it
+    /// can't be.
+    public func pinned(_ entry: NetEntry? = nil, depth: Int? = nil) -> Bool? {
+        pin(of: entry, depth: depth).map { p in pins.contains { $0.id == p.id } }
+    }
+
+    /// Pin the open folder (or the step at `depth`) or one listed in it, or unpin it.
+    public func togglePin(_ entry: NetEntry? = nil, depth: Int? = nil) {
+        guard let p = pin(of: entry, depth: depth) else { return }
+        settings.netPins = pins.contains { $0.id == p.id } ? pins.removing(p.server, p.folder) : pins.adding(p)
+    }
+
+    public func unpin(_ pin: NetPin) {
+        settings.netPins = pins.removing(pin.server, pin.folder)
+    }
+
+    /// Whether the server of a pinned folder is seen on the network now.
+    public func online(_ pin: NetPin) -> Bool {
+        servers.first { $0.id == pin.server }?.online ?? false
+    }
+
+    /// A pinned folder opened, with the folders above it on the way (each listed when gone up to).
+    public func open(_ pin: NetPin) {
+        let server = servers.first { $0.id == pin.server } ?? NetServer(id: pin.server, kind: pin.kind, name: pin.serverName, saved: true, online: false)
+        place = NetPlace(server: server, steps: [NetStep(folder: nil, title: server.label)] + pin.path.map { NetStep(folder: $0.folder, title: $0.title) })
+        browse()
     }
 
     private func cancelBrowse() {
@@ -359,12 +408,18 @@ public final class NetworkStore {
         form = NetForm(id: forms, asked: false)
     }
 
-    /// The form for a computer that wants a user name and password, its address filled in.
+    /// The form for a computer that wants a user name and password, its address filled in, and the
+    /// share of the folder open on it (a pinned one, restored on another device, comes without
+    /// its server's saved share: a computer that hides its list of shares needs it named).
     public func signIn(to server: NetServer) {
         guard let host = server.host else { return }
         forms += 1
         formError = nil
-        form = NetForm(id: forms, asked: true, host: host, name: server.name == host ? "" : server.name)
+        var f = NetForm(id: forms, asked: true, host: host, name: server.name == host ? "" : server.name)
+        if let place, place.server.id == server.id, place.steps.count > 1, let folder = place.steps[1].folder {
+            f.share = String(folder.prefix { $0 != "/" })
+        }
+        form = f
     }
 
     public func cancelForm() {

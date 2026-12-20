@@ -242,6 +242,12 @@ private final class WarningLog: @unchecked Sendable {
         #expect(stillThere("/x/b.flac", known: known, signedIn: []) { $0 == "/x/b.flac" })
         // A CUE track is there when its image file is.
         #expect(stillThere("/x/c.flac#cue:3-", known: known, signedIn: []) { $0 == "/x/c.flac" })
+        // A track in an archive is there when the archive is.
+        #expect(stillThere("/x/Album.zip/CD1/1.flac#cue:3-", known: known, signedIn: []) { $0 == "/x/Album.zip" })
+        #expect(stillThere("/x/Old.RAR/1.flac", known: known, signedIn: []) { $0 == "/x/Old.RAR" })
+        #expect(!stillThere("/x/Album.zip/1.flac", known: known, signedIn: []) { $0 == "/x/Other.zip" })
+        #expect(Format.archivesOf("/a/Box.zip/CD.rar/1.flac") == ["/a/Box.zip", "/a/Box.zip/CD.rar"])
+        #expect(Format.archivesOf("/a/Box.zipped/1.flac").isEmpty)
         // A service's track: only while signed in to it.
         #expect(stillThere("qobuz:track:1", known: known, signedIn: ["qobuz"]) { _ in false })
         #expect(!stillThere("tidal:track:1", known: known, signedIn: ["qobuz"]) { _ in true })

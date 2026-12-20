@@ -26,6 +26,7 @@ struct SettingsSheet: View {
                     // this switch leaves alone.
                     SignalLine(text: s.t("settings.fadesSignal"))
                     CrossfadeRows()
+                    SwitchRow(title: s.t("settings.folderPlayOn"), help: s.t("settings.folderPlayOnHelp"), isOn: store.folderPlayOn) { store.switchFolderPlayOn($0) }
                 } header: {
                     header("settings.playback")
                 }
@@ -39,6 +40,17 @@ struct SettingsSheet: View {
                             Text(s.t("settings.language")).font(BrandType.bodyLarge).foregroundStyle(Palette.on)
                         }
                     }
+                    NavigationLink {
+                        LibraryTabsPage()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(s.t("settings.libTabs")).font(BrandType.bodyLarge).foregroundStyle(Palette.on)
+                            Text(s.list(model.library.tabs.filter(\.shown).map { s.t("lib.\($0.view.rawValue)") }))
+                                .font(BrandType.small)
+                                .foregroundStyle(Palette.mist)
+                        }
+                    }
+                    .id("appearance")
                     // The stars in the library's track lists and in their menus (`ratings`).
                     SwitchRow(title: s.t("settings.ratings"), help: s.t("settings.ratingsHelp"), isOn: model.library.ratingsShown) { model.library.ratingsShown = $0 }
                 } header: {
@@ -66,16 +78,8 @@ struct SettingsSheet: View {
                     .id("about")
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(s.t("upd.version", ["version": model.version]))
-                    Link(destination: URL(string: "https://bitspring.app")!) {
-                        HStack {
-                            Text("bitspring.app").font(BrandType.bodyLarge)
-                            Spacer()
-                            Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold))
-                        }
-                        .foregroundStyle(Palette.on)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
+                    WebLink(title: "bitspring.app", address: "https://bitspring.app")
+                    WebLink(title: s.t("about.privacy"), address: "https://bitspring.app/privacy/")
                     NavigationLink {
                         LicencesPage()
                     } label: {
@@ -287,6 +291,75 @@ private struct LanguageList: View {
         .scrollContentBackground(.hidden)
         .sheetGround(presentation: false)
         .navigationTitle(s.t("settings.language"))
+    }
+}
+
+/// A page of the website, opened in the browser.
+private struct WebLink: View {
+    let title: String
+    let address: String
+
+    var body: some View {
+        Link(destination: URL(string: address)!) {
+            HStack {
+                Text(title).font(BrandType.bodyLarge)
+                Spacer()
+                Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold))
+            }
+            .foregroundStyle(Palette.on)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+    }
+}
+
+/// The library's tabs: each shown or hidden by its switch (the last one shown stays), dragged
+/// into the listener's order by its handle; VoiceOver moves one up or down by its actions.
+private struct LibraryTabsPage: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.strings) private var s
+
+    var body: some View {
+        let library = model.library
+        let tabs = library.tabs
+        let last = tabs.filter(\.shown).count == 1
+        List {
+            Section {
+                ForEach(tabs) { tab in
+                    let name = s.t("lib.\(tab.view.rawValue)")
+                    Toggle(isOn: Binding(get: { tab.shown }, set: { on in withAnimation(Motion.content) { library.show(tab: tab.view, on) } })) {
+                        Text(name).font(BrandType.bodyLarge).foregroundStyle(Palette.on)
+                    }
+                    .tint(Palette.brass)
+                    .disabled(tab.shown && last)
+                    .accessibilityAction(named: Text(s.t("settings.libTabUp", ["name": name]))) { library.move(tab: tab.view, by: -1) }
+                    .accessibilityAction(named: Text(s.t("settings.libTabDown", ["name": name]))) { library.move(tab: tab.view, by: 1) }
+                }
+                .onMove { from, to in
+                    guard let i = from.first else { return }
+                    library.move(tab: tabs[i].view, by: (to > i ? to - 1 : to) - i)
+                }
+            } header: {
+                Text(s.t("settings.libTabsHelp"))
+                    .font(BrandType.body)
+                    .foregroundStyle(Palette.mist)
+                    .textCase(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 8)
+            }
+            Section {
+                Button(s.t("settings.libTabsReset")) { withAnimation(Motion.content) { library.resetTabs() } }
+                    .font(BrandType.bodyLarge)
+                    .disabled(tabs == libTabs([]))
+            }
+        }
+        #if os(iOS)
+        // (The handles are always there: nothing else is edited on this page.)
+        .environment(\.editMode, .constant(.active))
+        #endif
+        .scrollContentBackground(.hidden)
+        .sheetGround(presentation: false)
+        .navigationTitle(s.t("settings.libTabs"))
     }
 }
 

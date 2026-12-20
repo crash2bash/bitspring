@@ -227,6 +227,8 @@ public enum WebSettingsImport {
         "net.sort": .text(FolderSort.network.map(\.rawValue)),
         "lib.hiResOnly": .bool,
         "lib.favOnly": .bool,
+        "lib.tabs": .texts,
+        "folderPlayOn": .bool,
         "ratings": .bool,
         "lyricsOnline": .bool,
         "stream.service": .text(["qobuz", "tidal"]),

@@ -321,13 +321,13 @@ private struct SectionPicker: View {
         case .glass, .glassCompact:
             GlassSegments(
                 label: s.t("lib.section"),
-                items: LibView.allCases.map { ($0, s.t("lib.\($0.rawValue)")) },
+                items: library.tabRow.map { ($0, s.t("lib.\($0.rawValue)")) },
                 selection: selection,
                 fontSize: style == .glass ? 14 : 13, padV: 7, padH: style == .glass ? 10 : 5, fill: true
             )
         case .menu:
             Picker(s.t("lib.section"), selection: selection) {
-                ForEach(LibView.allCases, id: \.self) { view in
+                ForEach(library.tabRow, id: \.self) { view in
                     Text(s.t("lib.\(view.rawValue)")).tag(view)
                 }
             }

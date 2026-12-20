@@ -65,12 +65,40 @@ public final class LibraryStore {
     public var view: LibView {
         didSet {
             guard view != oldValue else { return }
-            settings.put("lib.view", view.rawValue)
+            // (Only a tab of the row is kept: the next launch opens on the row.)
+            if tabs.shows(view) { settings.put("lib.view", view.rawValue) }
             // Another section: its own pages, from its top.
             browse = []
             if view == .tracks && tracksStale { computeTracks() }
             if view == .folders { computeFolders() }
         }
+    }
+
+    /// The library's tabs, in order, each shown or hidden (Settings, Library tabs).
+    public var tabs: [LibTab] { settings.libraryTabs }
+
+    /// The tabs the row shows: those shown, and the section open even while its own is hidden.
+    public var tabRow: [LibView] { tabs.row(current: view) }
+
+    /// The tab of `view` shown or hidden. The section open, hidden, gives way to the first one
+    /// shown.
+    public func show(tab of: LibView, _ shown: Bool) {
+        setTabs(tabs.showing(of, shown))
+    }
+
+    public func move(tab of: LibView, by: Int) {
+        setTabs(tabs.moving(of, by: by))
+    }
+
+    public func resetTabs() {
+        setTabs(libTabs([]))
+    }
+
+    private func setTabs(_ next: [LibTab]) {
+        let before = tabs
+        guard next != before else { return }
+        settings.libraryTabs = next
+        if before.shows(view) && !next.shows(view) { view = next.opening(nil) }
     }
 
     public var albumSort: AlbumSort {
@@ -229,7 +257,7 @@ public final class LibraryStore {
         self.player = player
         order = TextOrder(locale: strings.systemLocale)
         unknownLabel = strings.t("lib.unknownArtist")
-        view = LibView(rawValue: settings.string("lib.view", "albums")) ?? .albums
+        view = settings.libraryTabs.opening(LibView(rawValue: settings.string("lib.view", "albums")))
         // (The folder open last time, followed to where an update moved the app's folder: as the
         // queue kept is.)
         let kept = settings.string("lib.folder", "")
@@ -247,6 +275,7 @@ public final class LibraryStore {
         // (Music handed over from inside these needs no bookmark of its own kept: the core
         // opens them again.)
         player.libraryFolders = { [weak self] in self?.status?.folders }
+        player.folderAfter = { [weak self] last in await self?.folderAfter(last) }
     }
 
     // MARK: Start-up and refreshing
@@ -582,10 +611,11 @@ public final class LibraryStore {
 
     /// The queue becomes `tracks`, playing from `start`. Each is named in the queue by its
     /// tags' title (a file's name says "2-03 Dawn"). `source`: where in the library it was
-    /// started, where a tap on the playing cover leads back to (nil: its album).
-    public func play(_ tracks: [LibTrack], from start: Int = 0, source: PlayedFrom? = nil) {
+    /// started, where a tap on the playing cover leads back to (nil: its album). `playOn`: a
+    /// folder's tracks as the Folders section shows them, which go on into the next folder.
+    public func play(_ tracks: [LibTrack], from start: Int = 0, source: PlayedFrom? = nil, playOn: Bool = false) {
         name(tracks)
-        player.playPaths(tracks.map(\.path), start: start, from: source)
+        player.playPaths(tracks.map(\.path), start: start, from: source, playOn: playOn)
     }
 
     public func shuffle(_ tracks: [LibTrack], source: PlayedFrom? = nil) {
@@ -679,7 +709,7 @@ public final class LibraryStore {
 
     /// Everything below a folder, in the order shown, played, shuffled or queued; the cover
     /// leads back to the folder.
-    public func play(folder f: FolderNode) { play(inOrder(f), source: PlayedFrom(.folder, f.path)) }
+    public func play(folder f: FolderNode) { play(inOrder(f), source: PlayedFrom(.folder, f.path), playOn: true) }
     public func shuffle(folder f: FolderNode) { shuffle(inOrder(f), source: PlayedFrom(.folder, f.path)) }
     public func enqueue(folder f: FolderNode) { enqueue(inOrder(f)) }
 
@@ -709,11 +739,12 @@ public final class LibraryStore {
 
     /// A track of the Folders section tapped: the tracks listed (the open folder's files, or a
     /// search's finds) from that one, the cover leading back to the open folder (from a search
-    /// everywhere: the track's own).
+    /// everywhere: the track's own). A folder's files go on into the next folder; a search's
+    /// finds are no folder and stop at their end.
     public func play(inFolders tracks: [LibTrack], from start: Int) {
         guard tracks.indices.contains(start) else { return }
         let home = shownFolder ?? folderTree?.folderOf(tracks[start].path)
-        play(tracks, from: start, source: home.map { PlayedFrom(.folder, $0.path) })
+        play(tracks, from: start, source: home.map { PlayedFrom(.folder, $0.path) }, playOn: searchTerm(query).isEmpty)
     }
 
     /// The album's folder in the Folders section ("Show in Folders" on its page): the folder all
@@ -770,7 +801,7 @@ public final class LibraryStore {
         // (Before the library's lists are first in, there is nothing to make a tree of: an empty
         // one would say "nothing found" for a moment.)
         guard indexRevision > 0 else { return }
-        let inputs = FolderInputs(revision: indexRevision, folders: status?.folders ?? [], hiResOnly: hiResOnly, favs: favOnly ? marks.snapshot.favTracks : nil)
+        let inputs = folderInputsNow
         if inputs == folderInputs {
             // (Back to what is shown: a tree still being made for something else isn't wanted.)
             if pendingFolderInputs != nil {
@@ -799,6 +830,37 @@ public final class LibraryStore {
         let tracks = index.tracks.filter { (!inputs.hiResOnly || $0.hiRes) && (inputs.favs?.contains($0.path) ?? true) }
         guard !Task.isCancelled else { return nil }
         return FolderTree.build(tracks: tracks, libraryFolders: inputs.folders, order: index.order) { covers.contains($0) }
+    }
+
+    /// The folder after the one the track at `last` is in, by the tree the Folders section shows
+    /// (the library as it stands, with the section's filters), its files in the order chosen
+    /// there: what the queue goes on with (``PlayerStore/folderAfter``). The section needn't have
+    /// been open, nor the app be in sight.
+    func folderAfter(_ last: String) async -> PlayOnNext? {
+        // (Started by the system with no screen up, the lists may not have been asked for yet.)
+        if indexRevision == 0 { try? await refresh() }
+        guard indexRevision > 0 else { return nil }
+        let inputs = folderInputsNow
+        let tree: FolderTree
+        if let shown = folderTree, inputs == folderInputs {
+            tree = shown
+        } else if let kept = playOnTree, inputs == kept.inputs {
+            tree = kept.tree
+        } else {
+            guard let made = await Self.folderTree(index, inputs) else { return nil }
+            playOnTree = (inputs, made)
+            tree = made
+        }
+        guard let next = playOnAfter(tree, last: last, sort: folderSort, order: order) else { return nil }
+        name(next.tracks)
+        return next
+    }
+
+    /// The tree last made for ``folderAfter(_:)`` while the section showed another, or none.
+    @ObservationIgnored private var playOnTree: (inputs: FolderInputs, tree: FolderTree)?
+
+    private var folderInputsNow: FolderInputs {
+        FolderInputs(revision: indexRevision, folders: status?.folders ?? [], hiResOnly: hiResOnly, favs: favOnly ? marks.snapshot.favTracks : nil)
     }
 
     /// The search below the open folder, off the main actor (a whole library's folders and

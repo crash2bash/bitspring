@@ -170,7 +170,7 @@ private struct MacLibraryBar: View {
 
     private var pills: some View {
         let library = model.library
-        return GlassPills(items: LibView.allCases.map { ($0, s.t("lib.\($0.rawValue)")) }, selection: library.view, label: s.t("lib.section")) { view in
+        return GlassPills(items: library.tabRow.map { ($0, s.t("lib.\($0.rawValue)")) }, selection: library.view, label: s.t("lib.section")) { view in
             library.view = view
         }
         .fixedSize()
