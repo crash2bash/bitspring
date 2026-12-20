@@ -138,6 +138,24 @@ public static class MoreUi
     /// <summary>A folder opens further: the chevron points the way the page reads.</summary>
     public static string ForwardGlyph() => Ui.FlowOf(Words) == FlowDirection.RightToLeft ? "\uE76B" : "\uE76C";
 
+    /// <summary>A folder pinned as a screen reader says it: "hires, Living room NAS › Music, Offline".</summary>
+    public static string PinName(string title, string where, string badge) => Words.List(title, where, badge);
+
+    /// <summary>A folder's row as a screen reader says it: "hires", "hires, Pinned".</summary>
+    public static string FolderName(string title, bool pinned) => Words.List(title, pinned ? Words.T("net.pinnedOne") : null);
+
+    /// <summary>What the pin's key and its menu entry do: "Pin to Network", "Unpin".</summary>
+    public static string PinWord(Strings s, bool pinned) => s.T(pinned ? "net.unpin" : "net.pin");
+
+    /// <summary>The same for a row, made in the language of the moment.</summary>
+    public static string PinEntry(bool pinned) => PinWord(Words, pinned);
+
+    /// <summary>The pin to set, or the one to take out.</summary>
+    public static string PinGlyph(bool pinned) => pinned ? "\uE77A" : "\uE718";
+
+    /// <summary>"Servers" over them: with folders pinned above them, and any to head.</summary>
+    public static Visibility WhenServersHead(bool pins, IReadOnlyList<NetServerItem> servers) => Ui.Shown(pins && servers.Count > 0);
+
     public static Visibility WhenServers(bool open) => Ui.Shown(!open);
 
     public static Visibility WhenFolder(bool open) => Ui.Shown(open);

@@ -2,9 +2,9 @@
 <!--
   The Library (design/mock/win-library.html): 18 from the title bar, 40 in from the leading edge,
   32 from the trailing one.
-  - The library's own bar: its sections (a SelectorBar), the search (an AutoSuggestBox), the
-    albums' order (a ComboBox), "Hi-res only" and the heart (ToggleButtons), and the counter,
-    which opens the music folders.
+  - The library's own bar: its sections (a SelectorBar; the tabs the listener keeps, in their
+    order), the search (an AutoSuggestBox), the albums' order (a ComboBox), "Hi-res only" and the
+    heart (ToggleButtons), and the counter, which opens the music folders.
   - Under it the section: the albums as a GridView of tiles (beside the artists or genres in
     those sections), the tracks as a ListView with column heads, the folders as a path bar and a
     ListView, the playlists' place (stage 7), or the empty library's way in.
@@ -895,12 +895,7 @@
                     <StaticResource x:Key="SelectorBarItemForegroundPointerOver" ResourceKey="PorcelainBrush" />
                     <StaticResource x:Key="SelectorBarItemForegroundPressed" ResourceKey="MistBrush" />
                 </SelectorBar.Resources>
-                <SelectorBarItem Style="{StaticResource SectionItemStyle}" Text="{x:Bind local:Ui.T(Library.Strings, 'lib.albums'), Mode=OneWay}" />
-                <SelectorBarItem Style="{StaticResource SectionItemStyle}" Text="{x:Bind local:Ui.T(Library.Strings, 'lib.artists'), Mode=OneWay}" />
-                <SelectorBarItem Style="{StaticResource SectionItemStyle}" Text="{x:Bind local:Ui.T(Library.Strings, 'lib.tracks'), Mode=OneWay}" />
-                <SelectorBarItem Style="{StaticResource SectionItemStyle}" Text="{x:Bind local:Ui.T(Library.Strings, 'lib.genres'), Mode=OneWay}" />
-                <SelectorBarItem Style="{StaticResource SectionItemStyle}" Text="{x:Bind local:Ui.T(Library.Strings, 'lib.folders'), Mode=OneWay}" />
-                <SelectorBarItem Style="{StaticResource SectionItemStyle}" Text="{x:Bind local:Ui.T(Library.Strings, 'lib.playlists'), Mode=OneWay}" />
+                <!-- (Its items are the page's: LibraryStore.RowTabs.) -->
             </SelectorBar>
 
             <Grid

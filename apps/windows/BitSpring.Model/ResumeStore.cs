@@ -52,14 +52,15 @@ public sealed class ResumeStore
     }
 
     /// <summary>
-    /// Whether a remembered entry can still play: a file that is still there. Anything that
-    /// isn't a file of this machine (a streaming track) is kept: it says so when it comes.
+    /// Whether a remembered entry can still play: a file that is still there, or a track inside an
+    /// archive that is (<see cref="Format.ArchivesOf"/>: no file of its own on the disk). Anything
+    /// that isn't a file of this machine (a streaming track) is kept: it says so when it comes.
     /// Asks the disk: off the UI thread.
     /// </summary>
     public bool StillThere(string path)
     {
         string file = Format.FilePath(path);
-        return !Path.IsPathFullyQualified(file) || exists(file);
+        return !Path.IsPathFullyQualified(file) || exists(file) || Format.ArchivesOf(path).Any(exists);
     }
 
     /// <summary>Keeps <paramref name="place"/> (null: nothing to resume, the files go), soon, off the caller's thread, after the saves before it.</summary>

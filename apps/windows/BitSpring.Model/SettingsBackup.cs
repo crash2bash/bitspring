@@ -501,8 +501,9 @@ public static partial class SettingsBackup
     /// computer (<see cref="IsLocalOrKnown"/>): each such value is left out, and the listener
     /// picks that file or folder again. The paths the settings hold now: each output's
     /// convolution file (<c>dspByDevice.&lt;output&gt;.settings.convolution</c>), the folder open in
-    /// the Folders section (<c>lib.folder</c>) and where the queue was started
-    /// (<c>playedFrom</c>, "folder	&lt;path&gt;"). Every string in the file is looked at, not
+    /// the Folders section (<c>lib.folder</c>), where the queue was started
+    /// (<c>playedFrom</c>, "folder	&lt;path&gt;") and the track a folder ended the queue with
+    /// (<c>folderPlayOnTail</c>). Every string in the file is looked at, not
     /// these keys only (a newer app's or another platform's may hold others), each part between
     /// tabs on its own.
     /// </summary>

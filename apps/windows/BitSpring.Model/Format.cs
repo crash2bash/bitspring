@@ -10,6 +10,9 @@ public static partial class Format
     public static readonly IReadOnlyList<string> AudioExtensions =
         ["flac", "wav", "aif", "aiff", "m4a", "alac", "mp3", "ogg", "opus", "caf", "mka", "dsf", "dff", "ape", "wv", "tta", "iso", "dts"];
 
+    /// <summary>The archives whose music the core lists and plays as a folder's, without unpacking them: offered where files are added to the queue, not where one track is picked.</summary>
+    public static readonly IReadOnlyList<string> ArchiveExtensions = ["zip", "rar"];
+
     /// <summary>The path names an audio file, by its extension (api.ts's isAudioPath).</summary>
     public static bool IsAudioPath(string path)
     {
@@ -26,6 +29,18 @@ public static partial class Format
 
     /// <summary>The file a path reads: a CUE track's path names its album's image file and its part of it.</summary>
     public static string FilePath(string path) => SacdPart().Replace(CuePart().Replace(path, ""), "");
+
+    /// <summary>
+    /// The archives <paramref name="path"/> may be a track of, outermost first: a track inside a zip
+    /// or rar is listed as a file in a folder of the archive's name
+    /// (<c>C:\Music\Album.zip\CD 1\01.flac</c>), which a folder with such a name looks like too.
+    /// Whether one is there, as a file, says which it is.
+    /// </summary>
+    public static IReadOnlyList<string> ArchivesOf(string path)
+    {
+        string file = FilePath(path);
+        return [.. ArchiveStep().Matches(file).Select(m => file[..(m.Index + m.Length - 1)])];
+    }
 
     /// <summary>"FLAC" from a path; null without an extension.</summary>
     public static string? FormatOf(string path)
@@ -69,6 +84,9 @@ public static partial class Format
 
     [GeneratedRegex(@"#sacd:\d+$")]
     private static partial Regex SacdPart();
+
+    [GeneratedRegex(@"\.(?:zip|rar)[/\\]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ArchiveStep();
 
     [GeneratedRegex(@"^\d{1,3}(?:[\s._-]+|$)")]
     private static partial Regex LeadingNumber();

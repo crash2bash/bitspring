@@ -158,6 +158,8 @@ public sealed partial class PlayerStore : ObservableObject
         launchDevice = Selected;
         eqHintDismissed = [.. settings.StringList("eqHintDismissed")];
         PlayedFrom = PlayedFrom.Decode(settings.String("playedFrom", ""));
+        FolderPlayOn = settings.Bool("folderPlayOn", true);
+        playOnTail = settings.String("folderPlayOnTail", "") is { Length: > 0 } tail ? tail : null;
         Strings = strings;
         ready = true;
         Refresh();
@@ -444,6 +446,7 @@ public sealed partial class PlayerStore : ObservableObject
     {
         CanPlayNow = !value && (Shown is not null || QueueRows.Count > 0);
         KeepIfChanged();
+        WatchPlayOn();
     }
     partial void OnPlayingChanged(bool value) => KeepWhilePlaying(value);
     partial void OnTestingChanged(bool value) => Refresh();
@@ -503,6 +506,7 @@ public sealed partial class PlayerStore : ObservableObject
         RefreshQueueRows();
         FollowEqHint();
         KeepIfChanged();
+        WatchPlayOn();
     }
 
     /// <summary>The stand-in for the entry waiting to resume (see <see cref="Shown"/>); null when nothing waits.</summary>
@@ -581,7 +585,11 @@ public sealed partial class PlayerStore : ObservableObject
     // MARK: Start-up
 
     /// <summary>The queue to start with, from wherever the app got it (the stand-in's sample).</summary>
-    public void AdoptQueue(IReadOnlyList<string> paths, int index) => SetQueue(QueueState.Empty.Replacing(paths) with { Index = index });
+    public void AdoptQueue(IReadOnlyList<string> paths, int index)
+    {
+        MarkPlayOnTail(null);
+        SetQueue(QueueState.Empty.Replacing(paths) with { Index = index });
+    }
 
     /// <summary>The lengths of tracks the queue may hold (from the library, or the stand-in), for its rows and its total.</summary>
     public void RememberDurations(IEnumerable<KeyValuePair<string, double>> more)
@@ -1041,20 +1049,31 @@ public sealed partial class PlayerStore : ObservableObject
     /// <summary>
     /// Replaces the queue with <paramref name="paths"/> and plays from <paramref name="start"/>.
     /// With shuffle on, the rest follows in a random order. <paramref name="source"/>: where in
-    /// the library it was started (null: elsewhere).
+    /// the library it was started (null: elsewhere). <paramref name="playOn"/>: they are a folder's,
+    /// in the order shown, and go on into the next folder; anything else stops at its end.
     /// </summary>
-    public async Task PlayPathsAsync(IReadOnlyList<string> paths, int start, PlayedFrom? source = null)
+    public async Task PlayPathsAsync(IReadOnlyList<string> paths, int start, PlayedFrom? source = null, bool playOn = false)
     {
-        PlayedFrom = source;
-        int from = start;
-        SetQueue(q.Replacing(paths));
-        if (Shuffle)
+        replacing++;
+        try
         {
-            var next = q with { Index = -1 };
-            SetQueue(next.Reordered(PlayOrder.Shuffled(next.Paths.Count, from, Random.Shared)));
-            from = 0;
+            MarkPlayOnTail(playOn && paths.Count > 0 ? paths[^1] : null);
+            PlayedFrom = source;
+            int from = start;
+            SetQueue(q.Replacing(paths));
+            if (Shuffle)
+            {
+                var next = q with { Index = -1 };
+                SetQueue(next.Reordered(PlayOrder.Shuffled(next.Paths.Count, from, Random.Shared)));
+                from = 0;
+            }
+            await PlayIndexNowAsync(from);
         }
-        await PlayIndexNowAsync(from);
+        finally
+        {
+            replacing--;
+        }
+        WatchPlayOn();
     }
 
     /// <summary>Appends to the queue; starts playing if nothing is (waiting to resume, a track is there, paused: what is added waits behind it).</summary>
@@ -1066,6 +1085,11 @@ public sealed partial class PlayerStore : ObservableObject
         if (first == 0)
         {
             PlayedFrom = null;
+        }
+        // (Added to by hand, the queue ends where the listener had it end: no next folder after it.)
+        if (paths.Count > 0)
+        {
+            MarkPlayOnTail(null);
         }
         SetQueue(q.Appending(paths));
         if (waiting is null && (!Status.Active || Status.Finished))
@@ -1087,6 +1111,7 @@ public sealed partial class PlayerStore : ObservableObject
             return;
         }
         PlayedFrom = source;
+        MarkPlayOnTail(null);
         if (!Shuffle)
         {
             Shuffle = true;
@@ -1163,6 +1188,7 @@ public sealed partial class PlayerStore : ObservableObject
         {
             PlayedFrom = null;
         }
+        MarkPlayOnTail(null);
         SetQueue(q.Appending(added));
         if (waiting is null && Now is null)
         {
@@ -1212,6 +1238,7 @@ public sealed partial class PlayerStore : ObservableObject
         Loading = false;
         Testing = false;
         waiting = null;
+        MarkPlayOnTail(null);
         SetQueue(QueueState.Empty.Replacing([]) with { Index = -1, NextPlace = 0 });
         ShowNow(null);
     }
@@ -1311,6 +1338,8 @@ public sealed partial class PlayerStore : ObservableObject
         settings.Put("shuffle", on);
         MirrorModes();
         SetQueue(q.Reordered(on ? PlayOrder.Shuffled(q.Paths.Count, q.Index, Random.Shared) : PlayOrder.Straight(q.Straight)));
+        // (The queue may stand as it did, when its order was the straight one already.)
+        WatchPlayOn();
     }
 
     /// <summary>off → all → one → off, as the desktop's repeat key.</summary>

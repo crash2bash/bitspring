@@ -173,7 +173,10 @@ sign-in window (WebView2) opens only on the listener's Sign in, on the real core
   only recomputes the lists. Artwork comes as files from the core's cover cache
   (`CoverPathAsync`), decoded at the size shown (`CoverView`). Playing from the library hands
   the store paths (`PlayAlbumAsync`, `PlayFromAsync`, `ShuffleAsync`, `EnqueueAsync`); the
-  Now Playing menu and the bar at the foot come back with `Session.Goto`.
+  Now Playing menu and the bar at the foot come back with `Session.Goto`. A folder played from
+  the Folders section goes on into the next one as its last track starts (`PlayOn`): the player
+  asks `PlayerStore.FolderAfter`, which the library answers whether its page is open or not. The
+  section bar shows `LibraryStore.RowTabs`, the tabs chosen in the settings (`LibTabs`).
 - **Enhancers, output, settings.** `session.Enhancers.SetOpen(true/false)` and
   `session.Output.SetOpen(...)` as their flyouts open and close: the levelling's progress and the
   output's volume are asked only while open. A pick goes to the panel (`PickUpsample`,
@@ -182,8 +185,8 @@ sign-in window (WebView2) opens only on the listener's Sign in, on the real core
   in the panel. Turning DSD over DoP on or off restarts a DSD track in place; the channel check
   (`channel_test`) takes over the output for three seconds, then the track that was on starts
   again (one waiting, paused at its place, keeps waiting).
-  The settings page binds to `SettingsStore`: smooth pause and seek (`set_fades`), crossfade
-  (`set_crossfade`), the language (the strings swapped live), star ratings and lyrics online
+  The settings page binds to `SettingsStore`: smooth pause and seek (`set_fades`), folders played
+  through, crossfade (`set_crossfade`), the language (the strings swapped live), star ratings and lyrics online
   (kept for stage 7), the phone remote (`remote_enable`, `remote_new_address`, asked about
   first). Updates: `UpdateStore` (`Session.Updates`) asks the core's `update_check` 8 s after
   start and daily, quietly; a newer version shows a notice at the window's foot (what's new,

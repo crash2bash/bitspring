@@ -66,6 +66,7 @@ namespace BitSpring.Model;
 [JsonSerializable(typeof(List<NetServer>))]
 [JsonSerializable(typeof(NetServer))]
 [JsonSerializable(typeof(List<NetEntry>))]
+[JsonSerializable(typeof(List<NetPin>))]
 [JsonSerializable(typeof(UpdateCheck))]
 [JsonSerializable(typeof(List<long>))]
 [JsonSerializable(typeof(LibraryLists))]

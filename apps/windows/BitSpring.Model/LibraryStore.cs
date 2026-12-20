@@ -77,7 +77,7 @@ public sealed partial class LibraryStore : ObservableObject
         this.player = player;
         this.settings = settings;
         this.ui = ui;
-        View = LibraryWire.Parse(settings.String("lib.view", "albums"), LibView.Albums);
+        LoadTabs();
         AlbumSort = LibraryWire.Parse(settings.String("lib.albumSort", "artist"), AlbumSort.Artist);
         TrackSort = LibraryWire.Parse(settings.String("lib.trackSort", "artist"), TrackSort.Artist);
         TrackAscending = settings.Bool("lib.trackAsc", true);
@@ -105,6 +105,7 @@ public sealed partial class LibraryStore : ObservableObject
             }
         };
         currentPath = player.Shown?.Path;
+        player.FolderAfter = FolderAfterAsync;
         Words();
     }
 
@@ -239,7 +240,7 @@ public sealed partial class LibraryStore : ObservableObject
 
     partial void OnViewChanged(LibView value)
     {
-        settings.Put("lib.view", value.Name());
+        FollowView(value);
         OpenAlbum = null;
         Recompute();
     }
@@ -475,6 +476,10 @@ public sealed partial class LibraryStore : ObservableObject
             pendingGoto = null;
             Goto(waiting);
         }
+        if (tracks.Count > 0)
+        {
+            filled.TrySetResult();
+        }
     }
 
     private bool HasCover(string albumId) => albumItems.TryGetValue(albumId, out var a) && a.Album.HasCover;
@@ -562,10 +567,7 @@ public sealed partial class LibraryStore : ObservableObject
             }
             case LibView.Folders:
             {
-                // The filters leave a tree of their own (a folder with no hi-res music in it goes).
-                var shown = filter.HiResOnly || filter.FavOnly
-                    ? FolderTree.Build(Library.VisibleTracks(idx, filter with { Term = "" }, known).Select(r => r.Track), folders, idx.Order, id => items.TryGetValue(id, out var a) && a.Album.HasCover)
-                    : whole;
+                var shown = ShownTree(filter, idx, items, known, folders, whole);
                 var folder = MakeFolder(s, shown, folderPath, filter.Term, rows, folderSort, idx.Order);
                 int count = folder.Rows.Count + folder.Tracks.Count;
                 return new Lists([], [], null, [], folder, NothingFor(count, "fav.noTracks"));
@@ -579,6 +581,12 @@ public sealed partial class LibraryStore : ObservableObject
             }
         }
     }
+
+    /// <summary>The Folders section's tree as the filters leave it: one of its own (a folder with no hi-res music in it goes), or the whole.</summary>
+    private static FolderTree ShownTree(LibFilter filter, LibraryIndex idx, IReadOnlyDictionary<string, AlbumItem> items, MarkSnapshot known, IReadOnlyList<string> folders, FolderTree whole) =>
+        filter.HiResOnly || filter.FavOnly
+            ? FolderTree.Build(Library.VisibleTracks(idx, filter with { Term = "" }, known).Select(r => r.Track), folders, idx.Order, id => items.TryGetValue(id, out var a) && a.Album.HasCover)
+            : whole;
 
     /// <summary>The counter, the scan and the empty library in words.</summary>
     private void Words()

@@ -177,6 +177,24 @@ public sealed class ResumeTests : IDisposable
     }
 
     [Fact]
+    public void ATrackInAnArchiveIsThereWhileItsArchiveIs()
+    {
+        // (Paths of the machine the tests run on: only a whole path of its own is looked for.)
+        string At(params string[] parts) => Path.Join([folder, .. parts]);
+        string[] files = [At("Album.zip"), At("old.ZIP", "Live.rar"), At("plain.zip", "01.flac")];
+        var store = new ResumeStore(folder, files.Contains);
+        Assert.True(store.StillThere(At("Album.zip", "CD 1", "01.flac")));
+        Assert.True(store.StillThere(At("Album.zip", "image.flac") + "#cue:3-4"));
+        // (A folder named as an archive, with an archive inside, and with a plain file inside.)
+        Assert.True(store.StillThere(At("old.ZIP", "Live.rar", "01.flac")));
+        Assert.True(store.StillThere(At("plain.zip", "01.flac")));
+        Assert.False(store.StillThere(At("Gone.zip", "01.flac")));
+        Assert.False(store.StillThere(At("plain.zip", "02.flac")));
+        Assert.Equal([@"D:\m\old.ZIP", @"D:\m\old.ZIP\Live.rar"], Format.ArchivesOf(@"D:\m\old.ZIP\Live.rar\01.flac#cue:1-2"));
+        Assert.Empty(Format.ArchivesOf(@"D:\m\Album.zip"));
+    }
+
+    [Fact]
     public async Task NothingLeftIsNothingToResume()
     {
         await Kept(index: 1, position: 100);

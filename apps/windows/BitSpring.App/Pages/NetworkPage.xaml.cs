@@ -10,7 +10,7 @@ using Windows.System;
 namespace BitSpring.App.Pages;
 
 /// <summary>
-/// The Network section over its model (<see cref="NetworkStore"/>): the servers, a folder open,
+/// The Network section over its model (<see cref="NetworkStore"/>): the folders pinned, the servers, a folder open,
 /// the sign-in form when a computer asks for one (or "Add a computer"). The network is looked at
 /// only while the section is on screen (the servers listed, then searched for each time it opens).
 /// </summary>
@@ -161,7 +161,7 @@ public sealed partial class NetworkPage : Page
 
     // MARK: The sign-in
 
-    /// <summary>The form the model asks for, one at a time; connected, the computer opens.</summary>
+    /// <summary>The form the model asks for, one at a time; connected, the computer opens, at the folder that asked.</summary>
     private async void AskSignIn()
     {
         if (Network.SignIn is not { } ask || dialog is not null || XamlRoot is null)
@@ -175,7 +175,7 @@ public sealed partial class NetworkPage : Page
             await dialog.ShowAsync();
             if (dialog.Added is { } server)
             {
-                await Network.OpenServerAsync(server);
+                await Network.OpenSignedInAsync(server);
             }
         }
         catch (Exception)
@@ -185,6 +185,36 @@ public sealed partial class NetworkPage : Page
         finally
         {
             dialog = null;
+        }
+    }
+
+    // MARK: The folders pinned
+
+    private void OnPinClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is NetPinItem row)
+        {
+            _ = Network.OpenPinAsync(row.Pin);
+        }
+    }
+
+    private void OnUnpin(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: NetPin pin })
+        {
+            Network.Unpin(pin);
+        }
+    }
+
+    /// <summary>The folder open pinned above the servers, or unpinned (the bar's pin).</summary>
+    private void OnPinOpen(object sender, RoutedEventArgs e) => Network.TogglePin();
+
+    /// <summary>A folder listed in the one open pinned, or unpinned (its menu).</summary>
+    private void OnPinFolder(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: NetEntry folder })
+        {
+            Network.TogglePin(folder);
         }
     }
 

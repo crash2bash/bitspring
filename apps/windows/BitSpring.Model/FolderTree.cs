@@ -279,6 +279,44 @@ public sealed class FolderTree
     public FolderNode? FolderOf(string path) => byPath.GetValueOrDefault(FolderPlace.Parent(Format.FilePath(path)));
 
     /// <summary>
+    /// The folder whose own files come after <paramref name="node"/>'s in the order "Play all" goes
+    /// through the whole tree (<see cref="FolderNode.AllTracks()"/>): a folder's files after everything
+    /// in its folders, the next library folder after the last of one. Folders with no files of their
+    /// own are passed. Null after the last.
+    /// </summary>
+    public FolderNode? After(FolderNode node)
+    {
+        var next = NextInOrder(node);
+        while (next is { Tracks.Count: 0 })
+        {
+            next = NextInOrder(next);
+        }
+        return next;
+    }
+
+    /// <summary>The deepest first folder of the one beside <paramref name="node"/>, or, from the last of them, the folder they are in.</summary>
+    private FolderNode? NextInOrder(FolderNode node)
+    {
+        var beside = node.Parent?.Folders ?? Roots;
+        int at = 0;
+        while (at < beside.Count && beside[at] != node)
+        {
+            at++;
+        }
+        if (at >= beside.Count - 1)
+        {
+            // (The last one; or a node of another tree, which has no place in this one.)
+            return at < beside.Count ? node.Parent : null;
+        }
+        var first = beside[at + 1];
+        while (first.Folders.Count > 0)
+        {
+            first = first.Folders[0];
+        }
+        return first;
+    }
+
+    /// <summary>
     /// The search inside <paramref name="from"/> (everywhere for null): the folders whose names
     /// hold <paramref name="term"/>, and the tracks whose title, artist, album or file name do.
     /// </summary>
