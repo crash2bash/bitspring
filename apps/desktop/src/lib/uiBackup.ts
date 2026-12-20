@@ -27,6 +27,8 @@
 // Kept free of the UI (no runes, no Tauri) so node can test it, and so that first step loads
 // nothing that reads the settings before they are in place.
 
+import { netPins } from "./netPins.ts";
+
 /** The part of the web view's `Storage` this reads and writes. */
 export interface Store {
   readonly length: number;
@@ -83,7 +85,7 @@ export function restoreUi(store: Store, settings: unknown): boolean {
   return true;
 }
 
-type Kind = "bool" | "number" | "text" | "texts" | "textOrNone" | "object" | "numbers" | "dspByDevice";
+type Kind = "bool" | "number" | "text" | "texts" | "textOrNone" | "object" | "numbers" | "dspByDevice" | "pins";
 
 /** Every key the page reads (+page.svelte, Library, Streaming, Network, the *.svelte.ts
  *  modules), with the kind of value it reads there. The language is the page's own text. */
@@ -94,6 +96,8 @@ const KINDS: Record<string, Kind> = {
   dopDevices: "texts",
   shuffle: "bool",
   repeat: "text",
+  folderPlayOn: "bool",
+  folderPlayOnTail: "text",
   dsp: "object",
   dspByDevice: "dspByDevice",
   eqHintDismissed: "texts",
@@ -106,6 +110,7 @@ const KINDS: Record<string, Kind> = {
   lyricsOnline: "bool",
   ratings: "bool",
   "lib.view": "text",
+  "lib.tabs": "texts",
   "lib.albumSort": "text",
   "lib.trackSort": "text",
   "lib.trackAsc": "bool",
@@ -117,6 +122,7 @@ const KINDS: Record<string, Kind> = {
   "stream.service": "text",
   "stream.tab": "text",
   "net.sort": "text",
+  "net.pins": "pins",
 };
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -149,6 +155,8 @@ function checked(key: string, value: unknown): unknown {
       return isObject(value)
         ? Object.fromEntries(Object.entries(value).filter(([, e]) => isObject(e) && isObject(e.settings) && (e.name === undefined || typeof e.name === "string")))
         : undefined;
+    case "pins":
+      return Array.isArray(value) ? netPins(value) : undefined;
   }
 }
 

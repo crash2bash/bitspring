@@ -5,13 +5,14 @@
   import { SvelteMap } from "svelte/reactivity";
   import { api, type NetEntry, type NetServer } from "./api";
 
-  /** One step down a server: the folder (undefined: its top), and what it held. */
+  /** One step down a server: the folder (undefined: its top), and what it held (null: not asked
+   *  yet, a folder above a pinned one opened). */
   interface Level {
     folder: string | undefined;
     title: string;
     /** The folder's own picture (named by the entry it was opened from). */
     art: string | null;
-    entries: NetEntry[];
+    entries: NetEntry[] | null;
     /** Where the list was scrolled when a folder below was opened: Up returns there. */
     scroll: number;
   }
@@ -79,6 +80,7 @@
   import { errorText, longDuration, netToLib, type EngineError } from "./api";
   import { remember } from "./labels.svelte";
   import { collator as makeCollator, list, t, tn } from "./i18n.svelte";
+  import { isPinOf, netPins, pinFolder, pinTitle, withPin, withoutPin, type NetPin } from "./netPins";
   import { NET_SORTS, folderSortLabel, folderSortOf, sortNetTracks } from "./folderSort";
   import TrackTable from "./TrackTable.svelte";
   import PopMenu from "./PopMenu.svelte";
@@ -134,10 +136,47 @@
   });
   const collator = $derived(makeCollator());
 
+  // ---- folders pinned: above the servers, opened in one click (netPins.ts) ----------------------
+  const PINS_KEY = "net.pins";
+  function loadPins() {
+    try {
+      return netPins(JSON.parse(localStorage.getItem(PINS_KEY) ?? "null"));
+    } catch {
+      return [];
+    }
+  }
+  let pins = $state.raw(loadPins());
+  function setPins(next: NetPin[]) {
+    pins = next;
+    try {
+      localStorage.setItem(PINS_KEY, JSON.stringify(next));
+    } catch {}
+  }
+  const isPinned = (p: NetPin) => pins.some((x) => isPinOf(x, p.server, pinFolder(p)));
+  const togglePin = (p: NetPin) => setPins(isPinned(p) ? withoutPin(pins, p.server, pinFolder(p)) : withPin(pins, p));
+  /** What pinning the open folder, or `entry` listed in it, keeps; null: a server's top, which
+   *  is in the list already. */
+  function pinOf(entry?: NetEntry): NetPin | null {
+    if (!open) return null;
+    const path = open.levels.flatMap((l) => (l.folder === undefined ? [] : [{ folder: l.folder, title: l.title }]));
+    if (entry) path.push({ folder: entry.id, title: entry.title });
+    return path.length ? { server: open.server.id, kind: open.server.kind, serverName: open.server.name, path } : null;
+  }
+  const herePin = $derived(pinOf());
+  /** The open server's folders that are pinned, by id: for its rows. */
+  const pinnedHere = $derived(new Set(pins.filter((p) => p.server === open?.server.id).map(pinFolder)));
+  /** The server a pin is on: as listed, else as the pin remembers it (a media server not found
+   *  this time, a computer of a settings backup restored here). */
+  const serverOf = (p: NetPin): NetServer =>
+    servers.find((s) => s.id === p.server) ?? { id: p.server, kind: p.kind === "dlna" ? "dlna" : "smb", name: p.serverName, detail: "", saved: true, online: false };
+  /** Where a pinned folder is: its server and the folders above it. */
+  const whereOf = (p: NetPin) => [p.serverName, ...p.path.slice(0, -1).map((s) => s.title)].join(" › ");
+
   const level = $derived(open ? open.levels[open.levels.length - 1] : null);
-  const folders = $derived(level ? level.entries.filter((e) => e.kind === "folder") : []);
+  const entries = $derived(level?.entries ?? []);
+  const folders = $derived(entries.filter((e) => e.kind === "folder"));
   /** The folder's tracks as the server listed them. */
-  const listed = $derived(level ? level.entries.filter((e) => e.kind === "track") : []);
+  const listed = $derived(entries.filter((e) => e.kind === "track"));
   const sortable = $derived(open?.server.kind === "dlna");
   /** In the order chosen (the server's, unless another is): as shown, played and queued. */
   const tracks = $derived(sortNetTracks(listed, sortable ? sort : "name", collator.compare));
@@ -252,7 +291,7 @@
       body?.scrollTo({ top: 0 });
     } catch (e) {
       if (mine !== seq) return;
-      failed(e, server, () => go(server, above, folder, title, picture));
+      failed(e, server, folder, (s) => go(s, above, folder, title, picture));
     } finally {
       if (mine === seq) loading = false;
     }
@@ -260,6 +299,13 @@
 
   const openServer = (s: NetServer) => go(s, [], undefined, s.name, null);
   const openFolder = (e: NetEntry) => open && go(open.server, open.levels, e.id, e.title, e.art ?? null);
+
+  /** A pinned folder, with the folders above it on the path: each is asked for when gone up to. */
+  function openPin(p: NetPin) {
+    const server = serverOf(p);
+    const unread = (folder: string | undefined, title: string): Level => ({ folder, title, art: null, entries: null, scroll: 0 });
+    go(server, [unread(undefined, server.name), ...p.path.slice(0, -1).map((s) => unread(s.folder, s.title))], pinFolder(p), pinTitle(p), null);
+  }
 
   /** Back to level `i` of the open server (-1: the servers). */
   async function backTo(i: number) {
@@ -274,9 +320,11 @@
       return;
     }
     const levels = open.levels.slice(0, i + 1);
+    const to = levels[i];
+    if (!to.entries) return go(open.server, levels.slice(0, i), to.folder, to.title, to.art);
     open = { ...open, levels };
     await tick();
-    body?.scrollTo({ top: levels[levels.length - 1].scroll });
+    body?.scrollTo({ top: to.scroll });
   }
   const up = () => open && backTo(open.levels.length - 2);
 
@@ -295,6 +343,18 @@
   const depth = $derived(open?.levels.length ?? 0);
   $effect(() => {
     if (depth) return backCloses(() => up());
+  });
+
+  // The open folder in sight: a deep path (a pinned folder's, say) runs off the start edge.
+  let crumbs = $state<HTMLElement>();
+  $effect(() => {
+    void level;
+    const el = crumbs;
+    if (!el) return;
+    tick().then(() => {
+      const rtl = getComputedStyle(el).direction === "rtl";
+      el.scrollLeft = rtl ? -el.scrollWidth : el.scrollWidth;
+    });
   });
 
   // ---- playing ---------------------------------------------------------------------------------
@@ -318,7 +378,7 @@
     busy: boolean;
     error: string | null;
     /** What to do once it is in (the browse that was refused); else open the server. */
-    then: (() => void) | null;
+    then: ((s: NetServer) => void) | null;
   }
   let form = $state<Form | null>(null);
   const formOpen = $derived(form !== null);
@@ -326,17 +386,19 @@
     if (formOpen) return backCloses(() => (form = null));
   });
 
-  function signIn(host: string, name: string, then: (() => void) | null, asked: boolean) {
-    form = { host, user: "", password: "", share: "", name, asked, busy: false, error: null, then };
+  function signIn(host: string, name: string, then: Form["then"], asked: boolean, share = "") {
+    form = { host, user: "", password: "", share, name, asked, busy: false, error: null, then };
   }
 
   function isCode<C extends EngineError["code"]>(e: unknown, code: C): e is Extract<EngineError, { code: C }> {
     return !!e && typeof e === "object" && "code" in e && (e as { code: unknown }).code === code;
   }
 
-  /** A browse failed: a server that wants an account gets the sign-in form, the rest is said. */
-  function failed(e: unknown, server: NetServer, retry: () => void) {
-    if (isCode(e, "networkLogin")) signIn(e.server, server.kind === "smb" ? server.name : "", retry, true);
+  /** The browse of `folder` failed: a server that wants an account gets the sign-in form, the rest
+   *  is said. The form has the folder's share (a pinned one, restored on another computer, comes
+   *  without its server's saved share: one that hides its list of shares needs it named). */
+  function failed(e: unknown, server: NetServer, folder: string | undefined, retry: (s: NetServer) => void) {
+    if (isCode(e, "networkLogin")) signIn(e.server, server.kind === "smb" ? server.name : "", retry, true, server.kind === "smb" ? folder?.split("/")[0] : undefined);
     else error = errorText(e);
   }
 
@@ -350,12 +412,23 @@
       const s = await api.networkAddSmb(f.host.trim(), f.user.trim(), f.password, f.name.trim() || undefined, f.share.trim() || undefined);
       servers = [...servers.filter((x) => x.id !== s.id), s];
       form = null;
-      if (f.then) f.then();
+      if (f.then) f.then(s);
       else openServer(s);
     } catch (err) {
       f.busy = false;
       f.error = errorText(err);
     }
+  }
+
+  // ---- a folder's actions: pin it, or unpin it ----------------------------------------------------
+  let pinMenu = $state<{ pin: NetPin; at: { x: number; y: number } } | null>(null);
+  function openPinMenu(pin: NetPin | null, x: number, y: number) {
+    if (pin) pinMenu = { pin, at: { x, y } };
+  }
+  function pinMenuFrom(pin: NetPin | null, e: MouseEvent) {
+    e.stopPropagation();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    openPinMenu(pin, r.left, r.bottom + 4);
   }
 
   // ---- a server's actions ------------------------------------------------------------------------
@@ -369,6 +442,8 @@
     menu = null;
     try {
       await api.networkForget(s.id);
+      // Its folders pinned go with it: they would open as a guest, or not at all.
+      if (pins.some((p) => p.server === s.id)) setPins(pins.filter((p) => p.server !== s.id));
       servers = await api.networkServers();
       if (open?.server.id === s.id) open = null;
     } catch (e) {
@@ -393,6 +468,11 @@
   {/if}
 {/snippet}
 
+{#snippet pinSign(on: boolean, size: number)}
+  <!-- a push pin, filled where the folder is pinned -->
+  <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 1.8h5.6M6.2 1.8v4.4L4 8.6v1.2h8V8.6L9.8 6.2V1.8" fill={on ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" /><path d="M8 9.8v4.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" /></svg>
+{/snippet}
+
 {#snippet more(label: string, onclick: (e: MouseEvent) => void)}
   <button class="more" {onclick} aria-label={label} title={label} aria-haspopup="menu">
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.5" fill="currentColor" /><circle cx="8" cy="8" r="1.5" fill="currentColor" /><circle cx="13" cy="8" r="1.5" fill="currentColor" /></svg>
@@ -407,7 +487,7 @@
         <button class="up" onclick={up} aria-label={t("lib.up")} title={t("lib.up")}>
           <svg width="8" height="12" viewBox="0 0 8 12" aria-hidden="true"><path d="M7 1L2 6l5 5" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>
         </button>
-        <ol class="crumbs">
+        <ol class="crumbs" bind:this={crumbs}>
           <li><button onclick={() => backTo(-1)}>{t("nav.network")}</button></li>
           {#each open.levels as l, i (i)}
             <li>
@@ -420,6 +500,12 @@
             </li>
           {/each}
         </ol>
+        {#if herePin}
+          {@const on = isPinned(herePin)}
+          <button class="pin" class:on onclick={() => herePin && togglePin(herePin)} aria-label={t(on ? "net.unpin" : "net.pin")} title={t(on ? "net.unpin" : "net.pin")}>
+            {@render pinSign(on, 16)}
+          </button>
+        {/if}
       </nav>
     {:else}
       <p class="status" aria-live="polite">
@@ -510,13 +596,15 @@
           {#if from > 0}<li class="rest" aria-hidden="true" style:height="{from * rowHeight}px"></li>{/if}
           {#each drawn as f, k (f.id)}
             <li aria-setsize={windowed ? folders.length : undefined} aria-posinset={windowed ? from + k + 1 : undefined}>
-              <button class="open" onclick={() => openFolder(f)} aria-label={t("lib.openFolder", { name: f.title })}>
+              <button class="open" onclick={() => openFolder(f)} use:hold={(x, y) => openPinMenu(pinOf(f), x, y)} aria-label={t("lib.openFolder", { name: f.title })}>
                 <span class="thumb" aria-hidden="true" use:seen={() => wantArt(f.art)}>
                   {@render folderSign()}
                   {#if f.art && art.get(f.art)}<img src={art.get(f.art)} alt="" decoding="async" />{/if}
                 </span>
                 <span class="words"><span class="name">{f.title}</span></span>
               </button>
+              {#if pinnedHere.has(f.id)}<span class="pinned" role="img" aria-label={t("net.pinnedOne")} title={t("net.pinnedOne")}>{@render pinSign(true, 14)}</span>{/if}
+              {@render more(t("lib.folderActions"), (e) => pinMenuFrom(pinOf(f), e))}
             </li>
           {/each}
           {#if to < folders.length}<li class="rest" aria-hidden="true" style:height="{(folders.length - to) * rowHeight}px"></li>{/if}
@@ -537,8 +625,30 @@
 
       {#if !folders.length && !tracks.length && !loading}<p class="none">{t("net.empty")}</p>{/if}
     {:else}
+      {#if pins.length}
+        <h2 class="group" id="net-pins">{t("net.pinned")}</h2>
+        <ul class="list" aria-labelledby="net-pins">
+          {#each pins as p (`${p.server}|${pinFolder(p)}`)}
+            {@const online = serverOf(p).online}
+            <li class:offline={!online}>
+              <button class="open" onclick={() => openPin(p)} use:hold={(x, y) => openPinMenu(p, x, y)} aria-label={t("lib.openFolder", { name: pinTitle(p) })} title={whereOf(p)}>
+                <span class="thumb" aria-hidden="true">{@render folderSign()}</span>
+                <span class="words">
+                  <span class="name">{pinTitle(p)}</span>
+                  <span class="facts-line">
+                    {#if !online}<span class="badge">{t("net.offline")}</span>{/if}
+                    <span class="fx">{whereOf(p)}</span>
+                  </span>
+                </span>
+              </button>
+              {@render more(t("lib.folderActions"), (e) => pinMenuFrom(p, e))}
+            </li>
+          {/each}
+        </ul>
+        {#if servers.length}<h2 class="group" id="net-servers">{t("net.servers")}</h2>{/if}
+      {/if}
       {#if servers.length}
-        <ul class="list" aria-label={t("nav.network")}>
+        <ul class="list" aria-label={t(pins.length ? "net.servers" : "nav.network")}>
           {#each servers as s (s.id)}
             <li class:offline={!s.online}>
               <button class="open" onclick={() => openServer(s)} use:hold={(x, y) => { if (s.saved) menu = { server: s, at: { x, y } }; }}>
@@ -577,9 +687,24 @@
       </span>
     </div>
     {#if s.kind === "smb"}
-      <button role="menuitem" onclick={() => ((menu = null), signIn(hostOf(s), s.name, () => openServer(s), true))}>{t("net.changeSignIn")}</button>
+      <!-- (the menu goes last: with it, the server it was opened for) -->
+      <button role="menuitem" onclick={() => (signIn(hostOf(s), s.name, openServer, true), (menu = null))}>{t("net.changeSignIn")}</button>
     {/if}
     <button role="menuitem" class="warn" onclick={() => forget(s)}>{t("net.forget")}</button>
+  </PopMenu>
+{/if}
+
+{#if pinMenu}
+  {@const p = pinMenu.pin}
+  <PopMenu at={pinMenu.at} label={t("lib.folderActions")} onclose={() => (pinMenu = null)}>
+    <div class="menu-head">
+      <span class="thumb" aria-hidden="true">{@render folderSign()}</span>
+      <span class="words">
+        <span class="name">{pinTitle(p)}</span>
+        <span class="fx">{whereOf(p)}</span>
+      </span>
+    </div>
+    <button role="menuitem" onclick={() => (togglePin(p), (pinMenu = null))}>{t(isPinned(p) ? "net.unpin" : "net.pin")}</button>
   </PopMenu>
 {/if}
 
@@ -637,7 +762,8 @@
     align-items: center;
     gap: 6px;
   }
-  .up {
+  .up,
+  .pin {
     flex: none;
     display: grid;
     place-items: center;
@@ -646,9 +772,14 @@
     border-radius: 50%;
     color: var(--mist);
   }
-  .up:hover {
+  .up:hover,
+  .pin:hover {
     color: var(--porcelain);
     background: var(--slate-700);
+  }
+  .pin.on,
+  .pin.on:hover {
+    color: var(--brass);
   }
   :global([dir="rtl"]) .up svg,
   :global([dir="rtl"]) .sep {
@@ -800,6 +931,19 @@
     background: var(--slate-600);
   }
   /* ---- servers and folders: rows like the library's folders ---- */
+  .group {
+    margin: 0 10px 6px;
+    font-family: var(--font-display);
+    font-size: var(--t-sm);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--mist);
+  }
+  .pinned {
+    flex: none;
+    display: grid;
+    color: var(--brass);
+  }
   .list {
     list-style: none;
     margin: 0 0 18px;
@@ -1016,6 +1160,7 @@
       min-height: 44px;
     }
     .up,
+    .pin,
     .more {
       width: 44px;
       height: 44px;
