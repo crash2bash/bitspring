@@ -257,7 +257,7 @@ public final class LibraryStore {
         self.player = player
         order = TextOrder(locale: strings.systemLocale)
         unknownLabel = strings.t("lib.unknownArtist")
-        view = settings.libraryTabs.opening(LibView(rawValue: settings.string("lib.view", "albums")))
+        view = settings.libraryTabs.opening(LibView(rawValue: settings.string("lib.view", "")))
         // (The folder open last time, followed to where an update moved the app's folder: as the
         // queue kept is.)
         let kept = settings.string("lib.folder", "")
@@ -840,6 +840,9 @@ public final class LibraryStore {
         // (Started by the system with no screen up, the lists may not have been asked for yet.)
         if indexRevision == 0 { try? await refresh() }
         guard indexRevision > 0 else { return nil }
+        // (The queue kept comes back before the marks do: with the favourites alone shown, none
+        // would follow.)
+        if favOnly { await marks.loadedOnce() }
         let inputs = folderInputsNow
         let tree: FolderTree
         if let shown = folderTree, inputs == folderInputs {

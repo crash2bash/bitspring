@@ -123,6 +123,7 @@ public final class NetworkStore {
         let kept = FolderSort.of(settings.string("net.sort", FolderSort.name.rawValue))
         sort = FolderSort.network.contains(kept) ? kept : .name
         self.findShares = findShares
+        pins = settings.netPins
     }
 
     // MARK: The servers
@@ -196,7 +197,7 @@ public final class NetworkStore {
             do {
                 try await api.networkForget(server.id)
                 // Its folders pinned go with it: they would open as a guest, or not at all.
-                settings.netPins = pins.filter { $0.server != server.id }
+                pins = pins.filter { $0.server != server.id }
             } catch {
                 self.error = engineError(error)
             }
@@ -258,7 +259,9 @@ public final class NetworkStore {
     // MARK: Folders pinned
 
     /// The folders pinned to the top of the list of servers.
-    public var pins: [NetPin] { settings.netPins }
+    public private(set) var pins: [NetPin] {
+        didSet { settings.netPins = pins }
+    }
 
     /// What pinning the step at `depth` of the way in (nil: the open folder), or the folder
     /// `entry` listed in it, keeps; nil: a server's top, which can't be pinned.
@@ -279,11 +282,11 @@ public final class NetworkStore {
     /// Pin the open folder (or the step at `depth`) or one listed in it, or unpin it.
     public func togglePin(_ entry: NetEntry? = nil, depth: Int? = nil) {
         guard let p = pin(of: entry, depth: depth) else { return }
-        settings.netPins = pins.contains { $0.id == p.id } ? pins.removing(p.server, p.folder) : pins.adding(p)
+        pins = pins.contains { $0.id == p.id } ? pins.removing(p.server, p.folder) : pins.adding(p)
     }
 
     public func unpin(_ pin: NetPin) {
-        settings.netPins = pins.removing(pin.server, pin.folder)
+        pins = pins.removing(pin.server, pin.folder)
     }
 
     /// Whether the server of a pinned folder is seen on the network now.
@@ -417,8 +420,8 @@ public final class NetworkStore {
         formError = nil
         // (By the name in the list only: a pin restored from a backup brings a name of its own,
         // and an account is given to the computer at the address.)
-        let listed = servers.contains { $0.id == server.id }
-        var f = NetForm(id: forms, asked: true, host: host, name: !listed || server.name == host ? "" : server.name)
+        let name = servers.first { $0.id == server.id }?.name ?? host
+        var f = NetForm(id: forms, asked: true, host: host, name: name == host ? "" : name)
         if let place, place.server.id == server.id, place.steps.count > 1, let folder = place.steps[1].folder {
             f.share = String(folder.prefix { $0 != "/" })
         }

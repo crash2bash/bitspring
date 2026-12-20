@@ -322,19 +322,25 @@ pub fn track_meta(file: &Path, range: Range) -> Option<TrackMeta> {
     Some(image.sheet.meta(i))
 }
 
-/// `files` (in order) with each image replaced by its tracks: what dropping a folder queues.
+/// `files` (in order) with each image replaced by its tracks, and each archive by the music in
+/// it: what dropping a folder queues.
 /// Returns the paths (as `files` spells them), and the sheet's tags for the tracks that came
 /// from one.
 pub fn expand(files: Vec<PathBuf>) -> Vec<(String, Option<TrackMeta>)> {
-    let mut dirs: Vec<&Path> = files.iter().filter_map(|f| f.parent()).collect();
+    let loose: Vec<&PathBuf> = files.iter().filter(|f| !crate::archive::is_archive(f)).collect();
+    let mut dirs: Vec<&Path> = loose.iter().filter_map(|f| f.parent()).collect();
     dirs.sort_by_cached_key(|d| path_key(d));
     dirs.dedup_by_key(|d| path_key(d));
     let sheets: Vec<PathBuf> = dirs.iter().flat_map(|d| sheets_in(d)).collect();
     // The folders' other files too: which file a sheet is of doesn't depend on what was picked.
-    let all = merge(files.iter().cloned(), dirs.iter().flat_map(|d| audio_in(d)));
+    let all = merge(loose.into_iter().cloned(), dirs.iter().flat_map(|d| audio_in(d)));
     let images = images(&all, &sheets);
     let mut out = Vec::new();
     for f in &files {
+        if crate::archive::is_archive(f) {
+            out.extend(crate::archive::expand(f));
+            continue;
+        }
         let name = f.to_string_lossy();
         match find_same(images.iter().map(|i| i.file.as_path()), f).map(|i| &images[i]) {
             Some(img) => {

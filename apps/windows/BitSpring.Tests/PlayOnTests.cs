@@ -377,6 +377,39 @@ public sealed class LibraryPlayOnTests
     }
 
     [Fact]
+    public async Task TheFavouritesAreWaitedFor()
+    {
+        // Only they are shown, and the queue comes back before the marks are fetched.
+        var core = new FakeBackend(FakeScene.BitPerfect, new ManualTime());
+        var settings = new UiSettings(core.UiSettingsValues());
+        settings.Put("lib.favOnly", true);
+        var api = new PlayerApi(core);
+        string last = Path.Join(Tide, "03 Breakwater.flac");
+        await api.MarkFavoriteAsync(last, true);
+        foreach (string next in Directory(core, Moons))
+        {
+            await api.MarkFavoriteAsync(next, true);
+        }
+        var player = new PlayerStore(api, settings, Texts.English, InlineDispatcher.Instance);
+        var lib = new LibraryStore(api, player, settings, InlineDispatcher.Instance)
+        {
+            Background = work =>
+            {
+                work();
+                return Task.CompletedTask;
+            },
+        };
+        await lib.LoadAsync();
+        var asked = player.FolderAfter!(last);
+        // (Not awaited while it isn't done, as below.)
+        Assert.True(asked.IsCompleted);
+        Assert.Equal(Moons, (await asked)?.Folder);
+
+        static IEnumerable<string> Directory(FakeBackend core, string folder) =>
+            core.Library.Tracks.Select(t => t.Path).Where(p => Path.GetDirectoryName(p) == folder);
+    }
+
+    [Fact]
     public async Task AskedBeforeTheLibraryIsReadItWaitsForIt()
     {
         var core = new FakeBackend(FakeScene.BitPerfect, new ManualTime());

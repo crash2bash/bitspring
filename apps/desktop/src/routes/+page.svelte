@@ -7,7 +7,7 @@
   import Settings from "$lib/Settings.svelte";
   import Heart from "$lib/Heart.svelte";
   import Stars from "$lib/Stars.svelte";
-  import { loadMarks, markable, marks, setFavorite, setRating } from "$lib/marks.svelte";
+  import { loadMarks, markable, marks, marksLoadedOnce, setFavorite, setRating } from "$lib/marks.svelte";
   import { labels, labelOf, remember } from "$lib/labels.svelte";
   import AddToPlaylist from "$lib/AddToPlaylist.svelte";
   import Library from "$lib/Library.svelte";
@@ -711,6 +711,9 @@
     const [library, tracks] = await Promise.all([api.libraryStatus(), api.libraryTracks()]);
     const compare = collator().compare;
     const fav = load<unknown>("lib.favOnly", false) === true ? marks.fav : null;
+    // (The queue kept can come back before the marks do: with the favourites alone shown, none
+    // would follow.)
+    if (fav) await marksLoadedOnce();
     const tree = libraryFolderTree(tracks, library.folders, load<unknown>("lib.hiResOnly", false) === true, fav, compare, () => false);
     return playOnAfter(tree, last, folderSortOf(load<unknown>("lib.folderSort", null)), compare);
   }

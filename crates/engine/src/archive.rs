@@ -844,35 +844,47 @@ impl Listing {
         (0..self.entries.len()).filter(|&j| dir_of(&self.entries[j].name) == dir && !hidden(&self.entries[j].name)).collect()
     }
 
-    /// Entry `i`'s bytes, to read and seek in. `whole`: all of it will be read (it plays);
-    /// otherwise its start (see [`spool`]).
-    fn source(&self, i: usize, whole: bool) -> Result<Box<dyn MediaSource>> {
+    /// Why entry `i` can't be read, as far as the archive's own list of files says.
+    fn readable(&self, i: usize) -> Result<()> {
         let e = &self.entries[i];
-        let key = || (self.path.clone(), self.stamp, i);
-        Ok(match e.data {
+        match e.data {
             Data::Zip { encrypted: true, .. } | Data::Rar { encrypted: true, .. } => bail!("it is encrypted: a password-protected archive can't be read"),
-            Data::Zip { header, packed, method: 0, .. } => {
-                let mut f = File::open(&self.path)?;
-                let start = zip_data_start(&mut f, header)?;
-                // (Stored: as long packed as not, and all of it inside the archive. Otherwise
-                // a reader would be given what follows it there.)
-                if packed != e.size || start.checked_add(e.size).is_none_or(|end| end > self.stamp.0) {
-                    bail!("a damaged zip archive: a file in it isn't where it says");
-                }
-                Box::new(Window::new(f, start, e.size)?)
-            }
+            // (Stored: as long packed as not.)
+            Data::Zip { packed, method: 0, .. } if packed != e.size => bail!("a damaged zip archive: a file in it isn't where it says"),
+            Data::Zip { method: 0, .. } => Ok(()),
             Data::Zip { method: 8, .. } | Data::Rar { .. } if e.size > SPOOL_LIMIT => {
                 bail!("too big to play from a compressed archive ({} GB): unpack it first", e.size >> 30)
             }
             Data::Zip { packed, method: 8, .. } if e.size > packed.saturating_mul(DEFLATE_BEST).saturating_add(64) => {
                 bail!("a damaged zip archive: a file in it can't be as big as it says")
             }
-            Data::Zip { header, packed, method: 8, .. } => {
+            Data::Zip { method: 8, .. } | Data::Rar { .. } => Ok(()),
+            Data::Zip { method, .. } => bail!("packed in a way that isn't read (zip method {method})"),
+        }
+    }
+
+    /// Entry `i`'s bytes, to read and seek in. `whole`: all of it will be read (it plays);
+    /// otherwise its start (see [`spool`]).
+    fn source(&self, i: usize, whole: bool) -> Result<Box<dyn MediaSource>> {
+        self.readable(i)?;
+        let e = &self.entries[i];
+        let key = || (self.path.clone(), self.stamp, i);
+        Ok(match e.data {
+            Data::Zip { header, method: 0, .. } => {
+                let mut f = File::open(&self.path)?;
+                let start = zip_data_start(&mut f, header)?;
+                // (All of it inside the archive. Otherwise a reader would be given what follows
+                // it there.)
+                if start.checked_add(e.size).is_none_or(|end| end > self.stamp.0) {
+                    bail!("a damaged zip archive: a file in it isn't where it says");
+                }
+                Box::new(Window::new(f, start, e.size)?)
+            }
+            Data::Zip { header, packed, .. } => {
                 let start = zip_data_start(&mut File::open(&self.path)?, header)?;
                 let path = self.path.clone();
                 Box::new(spool(key(), e.size, whole, move |out| inflate(&path, start, packed, out).map_err(|e| e.to_string()))?)
             }
-            Data::Zip { method, .. } => bail!("packed in a way that isn't read (zip method {method})"),
             Data::Rar { index, .. } => {
                 let path = self.path.clone();
                 Box::new(spool(key(), e.size, whole, move |out| {
@@ -977,6 +989,8 @@ pub(crate) struct Scanned {
 /// A track without a picture inside takes the cover picture in its folder of the archive, and
 /// is listed as having one: an archive's folder isn't one the app can look into for a
 /// cover.jpg, as it does on disk.
+///
+/// What would take more than [`MOST_LISTED`] is left out, and the archive is among the failed.
 pub(crate) fn scan(archive: &Path, size: u64, mtime: u64, skip: &[PathBuf], known: &[&TrackInfo], on_cover: &dyn Fn(&TrackInfo, Cover)) -> Result<Scanned> {
     // Archives with no music in them (a phone's storage has more of those: backups, documents)
     // have no tracks to say they were read: remembered here, while the app runs, so that each
@@ -1006,6 +1020,11 @@ pub(crate) fn scan(archive: &Path, size: u64, mtime: u64, skip: &[PathBuf], know
         before.entry(crate::library::file_of(&t.path)).or_default().push(t);
     }
     let mut out = Scanned::default();
+    let mut left = MOST_LISTED;
+    let full = |mut out: Scanned| {
+        out.failed.push((archive.to_string_lossy().into_owned(), "there is more in it than can be listed".into()));
+        Ok(out)
+    };
     for (dir, here) in folders {
         // (`Path` compares by components: a skipped "A.zip/CD" isn't "A.zip/CD 2".)
         let folder = if dir.is_empty() { archive.to_path_buf() } else { PathBuf::from(track_path(archive, dir)) };
@@ -1025,13 +1044,22 @@ pub(crate) fn scan(archive: &Path, size: u64, mtime: u64, skip: &[PathBuf], know
         for i in audio {
             let path = track_path(archive, &list.entries[i].name);
             if let Some(listed) = before.get(path.as_str()) {
+                match left.checked_sub(listed.iter().map(|t| t.weight()).sum()) {
+                    Some(rest) => left = rest,
+                    None => return full(out),
+                }
                 out.tracks.extend(listed.iter().map(|t| TrackInfo { scanner: crate::library::SCANNER, ..(*t).clone() }));
                 continue;
             }
             let (mut info, own) = match list.scan_entry(i, &path, size, mtime) {
                 Ok(found) => found,
                 Err(e) => {
-                    out.failed.push((path, format!("{e:#}")));
+                    let failed = (path, format!("{e:#}"));
+                    match left.checked_sub(size_of_val(&failed) + failed.0.len() + failed.1.len()) {
+                        Some(rest) => left = rest,
+                        None => return full(out),
+                    }
+                    out.failed.push(failed);
                     continue;
                 }
             };
@@ -1045,6 +1073,10 @@ pub(crate) fn scan(archive: &Path, size: u64, mtime: u64, skip: &[PathBuf], know
                 Some(sheet) => crate::library::image_tracks(sheet, &info),
                 None => vec![info],
             };
+            match left.checked_sub(tracks.iter().map(TrackInfo::weight).sum()) {
+                Some(rest) => left = rest,
+                None => return full(out),
+            }
             if let (Some(c), Some(first)) = (cover, tracks.first()) {
                 on_cover(first, c);
             }
@@ -1055,24 +1087,29 @@ pub(crate) fn scan(archive: &Path, size: u64, mtime: u64, skip: &[PathBuf], know
 }
 
 /// The music in `archive` as a queue takes it (the archive dropped on the window, opened, or in a
-/// folder that was): its tracks in path order, an image with a CUE sheet as the sheet's, with
-/// the titles and artists the sheet gives. What [`cue::expand`] is for files on disk. Nothing
-/// for an archive that can't be read or has no music in it. A list that would take more than
-/// [`MOST_LISTED`] stops there.
+/// folder that was): its tracks in path order (a folder's where its name stands among the files
+/// beside it), an image with a CUE sheet as the sheet's, with the titles and artists the sheet
+/// gives. What [`cue::expand`] is for files on disk. Nothing for an archive that can't be read or
+/// has no music in it. The files in it that can't be read (encrypted, packed in an unknown way)
+/// are left out, unless that is all there is: playing one then says why. A list that would take
+/// more than [`MOST_LISTED`] stops there.
 pub fn expand(archive: &Path) -> Vec<(String, Option<crate::TrackMeta>)> {
     let Ok(list) = listing(archive) else { return Vec::new() };
     let mut folders: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, e) in list.entries.iter().enumerate().filter(|(_, e)| !hidden(&e.name)) {
         folders.entry(dir_of(&e.name)).or_default().push(i);
     }
-    let mut out = Vec::new();
+    let music = |i: usize| plays(&list.entries[i].name);
+    let any = folders.values().flatten().any(|&i| music(i) && list.readable(i).is_ok());
+    // Each track with its entry: a folder at a time (its sheets are let go before the next
+    // one's are read), in path order once all are there.
+    let mut out: Vec<(usize, (String, Option<crate::TrackMeta>))> = Vec::new();
     let mut left = MOST_LISTED;
-    for here in folders.into_values() {
-        let mut audio: Vec<usize> = here.iter().copied().filter(|&i| plays(&list.entries[i].name)).collect();
+    'folders: for here in folders.into_values() {
+        let audio: Vec<usize> = here.iter().copied().filter(|&i| music(i) && (!any || list.readable(i).is_ok())).collect();
         if audio.is_empty() {
             continue;
         }
-        audio.sort_by(|&a, &b| list.entries[a].name.cmp(&list.entries[b].name));
         let images = list.images(&here);
         for i in audio {
             let path = track_path(archive, &list.entries[i].name);
@@ -1085,17 +1122,20 @@ pub fn expand(archive: &Path) -> Vec<(String, Option<crate::TrackMeta>)> {
                 let words = track.1.iter().flat_map(|m| [&m.title, &m.artist, &m.album, &m.album_artist, &m.genre, &m.year]).flatten().map(String::len).sum::<usize>();
                 match left.checked_sub(size_of_val(&track) + track.0.len() + words) {
                     Some(rest) => left = rest,
-                    None => return out,
+                    None => break 'folders,
                 }
-                out.push(track);
+                out.push((i, track));
             }
         }
     }
-    out
+    // (Stable: a sheet's tracks stay in its order. `Path` compares folder by folder, as a walk of
+    // the same files on disk goes.)
+    out.sort_by(|(a, _), (b, _)| Path::new(&list.entries[*a].name).cmp(Path::new(&list.entries[*b].name)));
+    out.into_iter().map(|(_, track)| track).collect()
 }
 
-/// The most bytes of paths and tags one archive gives a queue: room for a hundred thousand
-/// tracks as they come, and a bound on what an archive made to take memory can ask for.
+/// The most bytes of paths and tags one archive gives the library or a queue: room for a hundred
+/// thousand tracks as they come, and a bound on what an archive made to take memory can ask for.
 const MOST_LISTED: usize = 64 << 20;
 
 /// The library entry and the cover of one file in an archive: what
@@ -1572,18 +1612,6 @@ mod tests {
         assert_eq!(queued.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), r.tracks.iter().map(|t| t.path.as_str()).collect::<Vec<_>>());
         assert_eq!(queued.iter().map(|(_, m)| m.as_ref().unwrap().title.as_deref()).collect::<Vec<_>>(), [Some("One"), Some("Two")]);
         assert!(expand(&dir.join("none.zip")).is_empty());
-        // A sheet and names made to take memory: the list stops at its bound.
-        let words = "x".repeat(60_000);
-        let mut long = format!("PERFORMER \"{words}\"\nTITLE \"{words}\"\nREM GENRE \"{words}\"\nFILE \"Image.wav\" WAVE\n");
-        for i in 0..999 {
-            long += &format!("TRACK {i} AUDIO\nTITLE \"{words}\"\nINDEX 01 {i}:00:00\n");
-        }
-        let deep = "d".repeat(3900);
-        let names: Vec<(String, String)> = (0..20).map(|i| (format!("{deep}{i:02}/Image.wav"), format!("{deep}{i:02}/Image.cue"))).collect();
-        let entries: Vec<(&str, &[u8], bool)> = names.iter().flat_map(|(w, c)| [(w.as_str(), &b""[..], false), (c.as_str(), long.as_bytes(), true)]).collect();
-        std::fs::write(dir.join("Huge.zip"), zip_of(&entries)).unwrap();
-        let listed = expand(&dir.join("Huge.zip"));
-        assert!(!listed.is_empty() && listed.len() < 20 * 999, "{}", listed.len());
         assert_eq!(clean_name(&"n".repeat(5000)), None);
         // A track plays as its part of the image, tagged as the sheet says.
         let t = opened(&r.tracks[1].path, 0.0);
@@ -1592,6 +1620,81 @@ mod tests {
         assert_eq!(t.meta.cover.as_ref().map(|c| (c.0.as_str(), c.1.len())), Some(("image/png", 99)));
         let t = opened(&r.tracks[1].path, 2.0);
         assert_eq!(t.sample(t.held_from(), 0), value(6 * 44_100));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_an_archive_lists_is_bounded() {
+        // Sheets and names made to take memory: some 6 KB a track, 20 sheets of 999.
+        let dir = temp("bound");
+        let words = "x".repeat(500);
+        let mut sheet = format!("PERFORMER \"{words}\"\nTITLE \"{words}\"\nREM GENRE \"{words}\"\nFILE \"Image.wav\" WAVE\n");
+        for i in 0..999 {
+            sheet += &format!("TRACK {i} AUDIO\nTITLE \"{i}\"\nINDEX 01 {i}:00:00\n");
+        }
+        assert!((sheet.len() as u64) < SHEET_LIMIT);
+        let image = wav(1);
+        let deep = "d".repeat(3900);
+        let names: Vec<(String, String)> = (0..20).map(|i| (format!("{deep}{i:02}/Image.wav"), format!("{deep}{i:02}/Image.cue"))).collect();
+        let entries: Vec<(&str, &[u8], bool)> = names.iter().flat_map(|(w, c)| [(w.as_str(), &image[..], false), (c.as_str(), sheet.as_bytes(), true)]).collect();
+        let huge = dir.join("Huge.zip");
+        std::fs::write(&huge, zip_of(&entries)).unwrap();
+        let queued = expand(&huge);
+        assert!(queued.len() > 999 && queued.len() < 20 * 999, "{}", queued.len());
+        assert!(queued.iter().all(|(p, m)| p.contains("#cue:") && m.is_some()));
+        // In the library too, read now or known from before; it says that not all is there.
+        let (first, _) = scan_dir(&dir, &[]);
+        assert!(first.tracks.len() >= 999 && first.tracks.len() < 20 * 999, "{}", first.tracks.len());
+        assert!(first.tracks.iter().map(TrackInfo::weight).sum::<usize>() <= MOST_LISTED);
+        assert_eq!(first.failed.iter().map(|(p, _)| Path::new(p)).collect::<Vec<_>>(), [huge.as_path()]);
+        let (again, _) = scan_dir(&dir, &first.tracks);
+        assert_eq!((again.tracks.len(), again.failed), (first.tracks.len(), first.failed));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_queue_takes_what_plays_in_an_archive_in_path_order() {
+        let dir = temp("queue");
+        let w = wav(100);
+        let inside = |p: &Path| expand(p).iter().map(|(t, _)| Path::new(t).strip_prefix(p).unwrap().to_string_lossy().replace('\\', "/")).collect::<Vec<_>>();
+        // A folder stands where its name does among the files beside it, as it does on disk.
+        let order = dir.join("Order.zip");
+        std::fs::write(&order, zip_of(&[("02 Bonus.wav", &w, false), ("01 Disc/02.wav", &w, false), ("03 Disc/01.wav", &w, false), ("01 Disc/01.wav", &w, false)])).unwrap();
+        assert_eq!(inside(&order), ["01 Disc/01.wav", "01 Disc/02.wav", "02 Bonus.wav", "03 Disc/01.wav"]);
+        // A file packed in a way that isn't read doesn't hold up the ones that play...
+        let mut bytes = zip_of(&[("01.wav", &w, false), ("02.wav", &w, false)]);
+        let at = bytes.windows(4).position(|b| b == b"PK\x01\x02").unwrap();
+        bytes[at + 10] = 14;
+        let mixed = dir.join("Mixed.zip");
+        std::fs::write(&mixed, &bytes).unwrap();
+        assert_eq!(inside(&mixed), ["02.wav"]);
+        // ...and is there when there is nothing else: playing it says why it can't be.
+        let at = at + 1 + bytes[at + 1..].windows(4).position(|b| b == b"PK\x01\x02").unwrap();
+        bytes[at + 8] |= 1;
+        let none = dir.join("None.zip");
+        std::fs::write(&none, &bytes).unwrap();
+        assert_eq!(inside(&none), ["01.wav", "02.wav"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn archives_among_loose_files_leave_their_sheets_alone() {
+        // (The sheet names a file below its folder, and an archive stands between the two.)
+        let dir = temp("among");
+        std::fs::create_dir_all(dir.join("CD")).unwrap();
+        let w = wav(44_100 * 10);
+        std::fs::write(dir.join("A.wav"), &w).unwrap();
+        std::fs::write(dir.join("B.zip"), zip_of(&[("1.wav", &w, true)])).unwrap();
+        std::fs::write(dir.join("CD").join("Image.wav"), &w).unwrap();
+        std::fs::write(dir.join("Album.cue"), "FILE \"CD/Image.wav\" WAVE\n TRACK 01 AUDIO\n  TITLE \"One\"\n  INDEX 01 00:00:00\n TRACK 02 AUDIO\n  TITLE \"Two\"\n  INDEX 01 00:04:00\n").unwrap();
+        let files = vec![dir.join("A.wav"), dir.join("B.zip"), dir.join("CD").join("Image.wav")];
+        let alone = cue::expand(vec![files[0].clone(), files[2].clone()]);
+        let mixed = cue::expand(files);
+        assert_eq!(alone.len(), 3);
+        assert_eq!(mixed.len(), 4);
+        assert_eq!(mixed[0].0, alone[0].0);
+        assert!(mixed[1].0.contains("B.zip"));
+        assert_eq!(mixed[2..].iter().map(|t| &t.0).collect::<Vec<_>>(), alone[1..].iter().map(|t| &t.0).collect::<Vec<_>>());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

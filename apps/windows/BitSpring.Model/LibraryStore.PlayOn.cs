@@ -17,6 +17,13 @@ public sealed partial class LibraryStore
     {
         await filled.Task.ConfigureAwait(false);
         await ui.Resume();
+        if (FavOnly)
+        {
+            // (The queue kept can come back before the marks do: with the favourites alone shown,
+            // none would follow.)
+            await player.Marks.LoadedOnceAsync().ConfigureAwait(false);
+            await ui.Resume();
+        }
         var filter = new LibFilter(HiResOnly, FavOnly, "");
         var (idx, items, known, whole, sort) = (index, albumItems, marks, tree, FolderSort);
         var folders = Status?.Folders ?? [];

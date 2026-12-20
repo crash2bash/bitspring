@@ -85,6 +85,9 @@ public sealed partial class MarksStore(PlayerApi api, IUiDispatcher ui)
         Changed?.Invoke();
     }
 
+    /// <summary><see cref="LoadAsync"/>, unless they have been fetched: for what goes by them at the start.</summary>
+    public Task LoadedOnceAsync() => rev < 0 ? LoadAsync() : Task.CompletedTask;
+
     /// <summary>The heart on <paramref name="path"/>: shown at once, then the core's word on it.</summary>
     public Task SetFavoriteAsync(string path, bool on)
     {

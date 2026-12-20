@@ -80,5 +80,8 @@ import Testing
         #expect(store.view != .genres)
         store.resetTabs()
         #expect(store.tabRow == LibView.allCases)
+        // The tabs put in order, and none picked yet.
+        let (fresh, _) = try await makeLibrary(settings: UiSettings(values: ["lib.tabs": .array([.string("folders"), .string("albums")])]))
+        #expect(fresh.view == .folders)
     }
 }

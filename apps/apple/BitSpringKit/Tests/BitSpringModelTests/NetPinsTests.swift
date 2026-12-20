@@ -99,5 +99,11 @@ private let jazz = NetPin(server: "uuid:4d696e69", kind: "dlna", serverName: "Mi
         #expect(network.form?.host == host)
         #expect(network.form?.name == "")
         #expect(network.form?.share == "Projects")
+        // Found meanwhile: by the name it goes by there.
+        await network.open().value
+        try await waitFor { network.servers.contains { $0.host == host } }
+        let found = try #require(network.servers.first { $0.host == host })
+        network.signIn(to: NetServer(id: found.id, kind: "smb", name: "Living room NAS", saved: true, online: false))
+        #expect(network.form?.name == found.name)
     }
 }

@@ -56,6 +56,11 @@ export async function loadMarks() {
   }
 }
 
+/** {@link loadMarks}, unless they have been fetched: for what goes by them at the start. */
+export async function marksLoadedOnce() {
+  if (rev < 0) await loadMarks();
+}
+
 /** Wait for the backend's word on a change shown already. Its revision is the one after
  *  ours (or ours: nothing changed) unless something else changed meanwhile — or the change
  *  couldn't be saved: then what it has is fetched and shown instead. */

@@ -79,6 +79,12 @@ impl TrackInfo {
         self.format = crate::dts::CD_FORMAT.to_string();
     }
 
+    /// The bytes the entry takes in memory, its words with it.
+    pub(crate) fn weight(&self) -> usize {
+        let more = [&self.artist, &self.album_artist, &self.album, &self.genre, &self.year];
+        size_of::<Self>() + self.path.len() + self.title.len() + self.format.len() + more.into_iter().flatten().map(String::len).sum::<usize>()
+    }
+
     /// Above CD quality: more than 16 bits or faster than 48 kHz.
     pub fn hi_res(&self) -> bool {
         self.lossless && (self.sample_rate > 48_000 || self.bits.is_some_and(|b| b > 16))

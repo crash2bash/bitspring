@@ -134,6 +134,20 @@ private func t(_ path: String) -> LibTrack {
         #expect(next?.paths == after.tracks.map(\.path))
     }
 
+    /// Only the favourites shown, and the queue come back before the marks are fetched.
+    @Test func theFavouritesAreWaitedFor() async throws {
+        let (store, _) = try await makeLibrary()
+        let (first, after) = try await twoFolders(store)
+        let last = try #require(first.tracks.last).path, next = after.tracks[0].path
+        let backend = FakeBackend(scene: .none, platform: .iPhone)
+        let api = PlayerApi(backend: backend)
+        for path in [last, next] { _ = try await api.markFavorite(path, on: true) }
+        let settings = UiSettings(values: ["lib.favOnly": .bool(true)])
+        let fresh = LibraryStore(api: api, settings: settings, player: PlayerStore(api: api, settings: settings), strings: english)
+        #expect(fresh.marks.tracks.isEmpty)
+        #expect(await fresh.folderAfter(last)?.paths == [next])
+    }
+
     @Test func nothingFollowsWhatIsNoFolder() async throws {
         let settings = UiSettings(values: ["folderPlayOn": .bool(false)])
         let (store, _) = try await makeLibrary(settings: settings)

@@ -1020,14 +1020,7 @@ fn expand_paths(paths: Vec<String>) -> Vec<ExpandedDto> {
     }
     // An album ripped to one file with a CUE sheet goes in as its tracks, an archive as its music,
     // each in its place among the others.
-    let mut queued = Vec::new();
-    for run in out.chunk_by(|a, b| !hifi_engine::archive::is_archive(a) && !hifi_engine::archive::is_archive(b)) {
-        match run {
-            [one] if hifi_engine::archive::is_archive(one) => queued.extend(hifi_engine::archive::expand(one)),
-            files => queued.extend(hifi_engine::cue::expand(files.to_vec())),
-        }
-    }
-    queued
+    hifi_engine::cue::expand(out)
         .into_iter()
         .map(|(path, meta)| {
             let meta = meta.unwrap_or_default();

@@ -400,8 +400,8 @@
   function failed(e: unknown, server: NetServer, folder: string | undefined, retry: (s: NetServer) => void) {
     // (By the name in the list only: a pin restored from a backup brings a name of its own, and an
     // account is given to the computer at the address.)
-    const named = server.kind === "smb" && servers.some((s) => s.id === server.id);
-    if (isCode(e, "networkLogin")) signIn(e.server, named ? server.name : "", retry, true, server.kind === "smb" ? folder?.split("/")[0] : undefined);
+    const name = server.kind === "smb" ? servers.find((s) => s.id === server.id)?.name : undefined;
+    if (isCode(e, "networkLogin")) signIn(e.server, name ?? "", retry, true, server.kind === "smb" ? folder?.split("/")[0] : undefined);
     else error = errorText(e);
   }
 
