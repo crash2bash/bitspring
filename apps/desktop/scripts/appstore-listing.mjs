@@ -57,34 +57,39 @@ const upsert = async (existing, type, attributes, relationships) =>
     : asc("POST", `/v1/${type}`, { data: { type, attributes, relationships } });
 
 // App-level information: categories, and name/subtitle/privacy link per locale.
-const [appInfo] = await all(`/v1/apps/${APP_ID}/appInfos`);
-await asc("PATCH", `/v1/appInfos/${appInfo.id}`, {
-  data: {
-    type: "appInfos",
-    id: appInfo.id,
-    relationships: {
-      primaryCategory: { data: { type: "appCategories", id: "MUSIC" } },
-      secondaryCategory: { data: { type: "appCategories", id: "UTILITIES" } },
+// (Only one being prepared takes changes: with the app live and nothing of this to change there is
+// none, and the live one answers 409.)
+const EDITABLE = ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"];
+const appInfo = (await all(`/v1/apps/${APP_ID}/appInfos`)).find((i) => EDITABLE.includes(i.attributes.appStoreState));
+if (appInfo) {
+  await asc("PATCH", `/v1/appInfos/${appInfo.id}`, {
+    data: {
+      type: "appInfos",
+      id: appInfo.id,
+      relationships: {
+        primaryCategory: { data: { type: "appCategories", id: "MUSIC" } },
+        secondaryCategory: { data: { type: "appCategories", id: "UTILITIES" } },
+      },
     },
-  },
-});
-await asc("PATCH", `/v1/apps/${APP_ID}`, {
-  data: { type: "apps", id: APP_ID, attributes: { contentRightsDeclaration: "DOES_NOT_USE_THIRD_PARTY_CONTENT" } },
-});
-const infoLocs = await all(`/v1/appInfos/${appInfo.id}/appInfoLocalizations`);
-for (const [loc, t] of Object.entries(locales)) {
-  const have = infoLocs.find((l) => l.attributes.locale === loc);
-  await upsert(have, "appInfoLocalizations", { ...(have ? {} : { locale: loc }), name: t.name, subtitle: t.subtitle, privacyPolicyUrl: PRIVACY }, {
-    appInfo: { data: { type: "appInfos", id: appInfo.id } },
   });
-  console.log(`app info ${loc}: ${t.name} / ${t.subtitle}`);
-}
+  await asc("PATCH", `/v1/apps/${APP_ID}`, {
+    data: { type: "apps", id: APP_ID, attributes: { contentRightsDeclaration: "DOES_NOT_USE_THIRD_PARTY_CONTENT" } },
+  });
+  const infoLocs = await all(`/v1/appInfos/${appInfo.id}/appInfoLocalizations`);
+  for (const [loc, t] of Object.entries(locales)) {
+    const have = infoLocs.find((l) => l.attributes.locale === loc);
+    await upsert(have, "appInfoLocalizations", { ...(have ? {} : { locale: loc }), name: t.name, subtitle: t.subtitle, privacyPolicyUrl: PRIVACY }, {
+      appInfo: { data: { type: "appInfos", id: appInfo.id } },
+    });
+    console.log(`app info ${loc}: ${t.name} / ${t.subtitle}`);
+  }
+} else console.log("app info: none being prepared, left as it is");
 
 // The platform's version being prepared: its number, copyright, and texts per locale.
 const versions = (await all(`/v1/apps/${APP_ID}/appStoreVersions`)).filter(
   (v) =>
     v.attributes.platform === platform &&
-    ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"].includes(v.attributes.appStoreState),
+    EDITABLE.includes(v.attributes.appStoreState),
 );
 if (!versions.length) throw new Error(`no ${platform} version is being prepared: make one first`);
 for (const v of versions) {
