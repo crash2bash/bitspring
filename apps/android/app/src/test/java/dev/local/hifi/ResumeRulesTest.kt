@@ -8,6 +8,7 @@ import dev.local.hifi.core.SavedPosition
 import dev.local.hifi.core.Spot
 import dev.local.hifi.core.Waiting
 import dev.local.hifi.core.WaitingMove
+import dev.local.hifi.core.archivesOf
 import dev.local.hifi.core.dropGone
 import dev.local.hifi.core.shuffledOrder
 import dev.local.hifi.core.spotToKeep
@@ -118,6 +119,21 @@ class ResumeRulesTest {
         val disk = setOf("/m/b.flac", "/m/other.flac")
         assertTrue(stillThere("/m/b.flac", known, emptySet()) { it in disk })
         assertTrue(stillThere("/m/other.flac#cue:1-2", known, emptySet()) { it in disk })
+    }
+
+    @Test
+    fun aTrackInAnArchiveIsThereWhileItsArchiveIs() {
+        val files = setOf("/m/Album.zip", "/m/old.ZIP/Live.rar", "/m/plain.zip/01.flac")
+        val isFile = { p: String -> p in files }
+        assertTrue(stillThere("/m/Album.zip/CD 1/01.flac", emptySet(), emptySet(), isFile))
+        assertTrue(stillThere("/m/Album.zip/image.flac#cue:3-4", emptySet(), emptySet(), isFile))
+        // (a folder named as an archive, with an archive inside, and with a plain file inside)
+        assertTrue(stillThere("/m/old.ZIP/Live.rar/01.flac", emptySet(), emptySet(), isFile))
+        assertTrue(stillThere("/m/plain.zip/01.flac", emptySet(), emptySet(), isFile))
+        assertFalse(stillThere("/m/Gone.zip/01.flac", emptySet(), emptySet(), isFile))
+        assertFalse(stillThere("/m/plain.zip/02.flac", emptySet(), emptySet(), isFile))
+        assertEquals(listOf("/m/old.ZIP", "/m/old.ZIP/Live.rar"), archivesOf("/m/old.ZIP/Live.rar/01.flac#cue:1-2"))
+        assertEquals(emptyList<String>(), archivesOf("/m/Album.zip"))
     }
 
     @Test

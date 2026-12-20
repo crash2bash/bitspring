@@ -2428,6 +2428,7 @@ dependencies = [
  "ape-decoder",
  "coreaudio-sys",
  "encoding_rs",
+ "flate2",
  "jni 0.21.1",
  "libc",
  "lofty",
@@ -2439,6 +2440,7 @@ dependencies = [
  "objc2-avf-audio",
  "objc2-foundation",
  "oxideav-tta",
+ "rar-reader",
  "realfft",
  "roxmltree",
  "rustfft",
@@ -4657,6 +4659,12 @@ checksum = "eb95882a1e14462c69aea9984bb261293ccfe6022ef8de0eda18bd5afb0052df"
 dependencies = [
  "rand_core 0.10.1",
 ]
+
+[[package]]
+name = "rar-reader"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c7fe14c4af845152fdef04b4b16be2745c7539d946972cd6c72f7fae58982f7"
 
 [[package]]
 name = "raw-window-handle"

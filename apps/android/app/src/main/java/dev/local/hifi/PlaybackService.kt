@@ -121,6 +121,14 @@ class PlaybackService : Service() {
     private var live = false
     /** A session is on ([live]); main thread. */
     internal val isLive: Boolean get() = live
+    /**
+     * Music started now, with the app out of sight and nothing the user touched, would keep
+     * its foreground service: a session is on and its service still foreground. Android takes
+     * the foreground away from a session paused for 10 minutes and then stops the service
+     * (see [playing]), and from Android 12 nothing in the background may bring it back.
+     */
+    internal val keepsPlayingUnseen: Boolean
+      get() = live && (Build.VERSION.SDK_INT < 31 || running?.foregroundServiceType?.let { it != 0 } == true)
     /** [update] asked for the service and it hasn't started yet (see [onStartCommand]). */
     private var starting = false
     /**
