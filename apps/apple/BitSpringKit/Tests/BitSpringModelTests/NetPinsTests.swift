@@ -84,4 +84,20 @@ private let jazz = NetPin(server: "uuid:4d696e69", kind: "dlna", serverName: "Mi
         await network.forget(nas).value
         #expect(network.pins.isEmpty)
     }
+
+    /// A pin brings a name of its own (a backup's): until its computer is in the list, the form
+    /// names it by its address.
+    @Test func aComputerNotInTheListIsNamedByItsAddress() async throws {
+        let backend = FakeBackend(scene: .network, platform: .mac)
+        backend.quick = true
+        let api = PlayerApi(backend: backend)
+        let settings = UiSettings(values: [:])
+        let network = NetworkStore(api: api, settings: settings, player: PlayerStore(api: api, settings: settings, platform: .mac))
+        let host = FakeNetwork.studioHost
+        network.open(NetPin(server: "smb://\(host)", kind: "smb", serverName: "Living room NAS", path: [PinStep(folder: "Projects", title: "Projects")]))
+        try await waitFor { network.form != nil }
+        #expect(network.form?.host == host)
+        #expect(network.form?.name == "")
+        #expect(network.form?.share == "Projects")
+    }
 }

@@ -398,7 +398,10 @@
    *  is said. The form has the folder's share (a pinned one, restored on another computer, comes
    *  without its server's saved share: one that hides its list of shares needs it named). */
   function failed(e: unknown, server: NetServer, folder: string | undefined, retry: (s: NetServer) => void) {
-    if (isCode(e, "networkLogin")) signIn(e.server, server.kind === "smb" ? server.name : "", retry, true, server.kind === "smb" ? folder?.split("/")[0] : undefined);
+    // (By the name in the list only: a pin restored from a backup brings a name of its own, and an
+    // account is given to the computer at the address.)
+    const named = server.kind === "smb" && servers.some((s) => s.id === server.id);
+    if (isCode(e, "networkLogin")) signIn(e.server, named ? server.name : "", retry, true, server.kind === "smb" ? folder?.split("/")[0] : undefined);
     else error = errorText(e);
   }
 

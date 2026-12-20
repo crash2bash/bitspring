@@ -266,7 +266,10 @@ class NetworkState(
      *  its server's saved share: one that hides its list of shares needs it named). */
     fun signIn(s: NetServer) {
         val share = path.getOrNull(1)?.folder?.takeIf { server?.id == s.id }?.substringBefore('/').orEmpty()
-        form = SmbForm(host = s.host, name = s.name.takeIf { it != s.host }.orEmpty(), share = share, server = s)
+        // (By the name in the list only: a pin restored from a backup brings a name of its own, and
+        // an account is given to the computer at the address.)
+        val asked = if (servers.any { it.id == s.id }) s else s.copy(name = s.host)
+        form = SmbForm(host = s.host, name = asked.name.takeIf { it != s.host }.orEmpty(), share = share, server = asked)
     }
 
     fun editForm(change: SmbForm.() -> SmbForm) {

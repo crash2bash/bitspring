@@ -400,9 +400,11 @@ public sealed partial class NetworkStore : ObservableObject
             }
             if (error.Code == "networkLogin" && (error.Server ?? server.Host) is { Length: > 0 } host)
             {
-                var known = ServerOf(host) ?? server;
+                // (By the name in the list only: a pin restored from a backup brings a name of its
+                // own, and an account is given to the computer at the address.)
+                string? name = Servers.FirstOrDefault(s => s.Id == server.Id || string.Equals(s.Host, host, StringComparison.OrdinalIgnoreCase))?.Name;
                 wanted = path.Count > 0 ? (server.Id, path) : null;
-                SignIn = new NetSignIn(host, known.Name != host ? known.Name : null, path.Count > 0 ? path[0].Folder.Split('/')[0] : null);
+                SignIn = new NetSignIn(host, name != host ? name : null, path.Count > 0 ? path[0].Folder.Split('/')[0] : null);
             }
             else
             {

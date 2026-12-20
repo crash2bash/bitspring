@@ -197,4 +197,16 @@ public sealed class NetworkPinsTests
         await net.OpenSignedInAsync(studio!);
         Assert.Equal(["Masters"], net.FolderRows.Select(f => f.Title));
     }
+
+    /// <summary>A pin brings a name of its own (a backup's): until its computer is in the list, the form names it by its address.</summary>
+    [Fact]
+    public async Task AComputerNotInTheListIsNamedByItsAddress()
+    {
+        var (w, _) = await Opened();
+        var pin = new NetPin { Server = "smb://" + FakeBackend.StudioHost, Kind = "smb", ServerName = "Living room NAS", Path = [new PinStep { Folder = "Masters", Title = "Masters" }] };
+        w.Settings.Put("net.pins", [pin], ModelJson.Default.ListNetPin);
+        var net = Network(w);
+        await net.OpenPinAsync(pin);
+        Assert.Equal(new NetSignIn(FakeBackend.StudioHost, null, "Masters"), net.SignIn);
+    }
 }

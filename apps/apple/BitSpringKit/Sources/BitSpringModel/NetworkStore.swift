@@ -415,7 +415,10 @@ public final class NetworkStore {
         guard let host = server.host else { return }
         forms += 1
         formError = nil
-        var f = NetForm(id: forms, asked: true, host: host, name: server.name == host ? "" : server.name)
+        // (By the name in the list only: a pin restored from a backup brings a name of its own,
+        // and an account is given to the computer at the address.)
+        let listed = servers.contains { $0.id == server.id }
+        var f = NetForm(id: forms, asked: true, host: host, name: !listed || server.name == host ? "" : server.name)
         if let place, place.server.id == server.id, place.steps.count > 1, let folder = place.steps[1].folder {
             f.share = String(folder.prefix { $0 != "/" })
         }
