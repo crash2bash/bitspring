@@ -1061,6 +1061,15 @@ class PlayerState(
                 }
                 if (back != null || selected != standIn) forgetLeftBehind()
             }
+            // Headphones connected before the start: no plug will tell of them. (A plug or a
+            // pick made meanwhile comes first. Before what follows: an earlier version's
+            // settings go to the output picked here.)
+            if (!devicesSettled.isCompleted && plugs == 0) {
+                headphonesAtStart(devices, selected, settings.stringList(SPEAKER_OVER))?.let {
+                    Log.i(TAG, "outputs: ${it.name} connected before the start, picked")
+                    selectOutput(it.uid)
+                }
+            }
             // (The picked output's settings key may only be known now: DoP goes by it.) After
             // the output is settled: a DAC unplugged while it played DSD over DoP must not have
             // its track restarted on the uid that is gone (selectOutput moved the track on).
@@ -1147,10 +1156,16 @@ class PlayerState(
         runCatching { catchUp() }.onFailure { status = status.copy(paused = true) }
     }
 
+    /** The phone was started again since the last time (AppCore, before [load]): Android counts
+     *  its outputs' ids anew, so the ones kept in [SPEAKER_OVER] could be other headphones'. */
+    fun rebooted() = settings.remove(SPEAKER_OVER)
+
     /** Play on output [uid] from now on (a track playing goes on there). */
     fun pickDevice(uid: String) {
         plugs++
         forgetLeftBehind()
+        // The speaker picked with headphones connected stays picked at the next start.
+        settings.putStringList(SPEAKER_OVER, headphonesBeside(devices, uid))
         selectOutput(uid)
     }
 
@@ -1165,9 +1180,9 @@ class PlayerState(
     var blindTest = false
 
     /**
-     * Headphones or a USB DAC were plugged in (AppCore): what plays moves to it, its own
-     * processing and Bit-perfect choice with it (they are kept per output), as Android itself
-     * routes to what was plugged in last. Whatever was picked before: plugging in is the choice.
+     * Headphones (wired or Bluetooth) or a USB DAC were plugged in (AppCore): what plays moves
+     * to it, its own processing and Bit-perfect choice with it (they are kept per output), as
+     * Android itself routes to what was plugged in last. Whatever was picked before: plugging in is the choice.
      * Not away from a network player, which the phone only steers, nor during a blind test.
      * With [mayPlay] true once the output is there ("Play when headphones are connected", and a
      * session or the screens to play with), what is paused or stopped plays on there.
@@ -1966,6 +1981,9 @@ class PlayerState(
         /** How long a plug or an unplug waits for a track being opened (a USB DAC's access
          *  question can take a minute). */
         const val START_WAIT_MS = 90_000L
+
+        /** Setting: the headphones the speaker was picked over, by uid ([headphonesAtStart]). */
+        const val SPEAKER_OVER = "speakerOver"
     }
 }
 
