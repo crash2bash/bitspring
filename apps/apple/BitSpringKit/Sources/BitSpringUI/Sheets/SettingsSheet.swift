@@ -307,7 +307,6 @@ private struct WebLink: View {
                 Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold))
             }
             .foregroundStyle(Palette.on)
-            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
     }
@@ -330,7 +329,7 @@ private struct LibraryTabsPage: View {
                     Toggle(isOn: Binding(get: { tab.shown }, set: { on in withAnimation(Motion.content) { library.show(tab: tab.view, on) } })) {
                         Text(name).font(BrandType.bodyLarge).foregroundStyle(Palette.on)
                     }
-                    .tint(Palette.brass)
+                    .tint(Palette.porcelain)
                     .disabled(tab.shown && last)
                     .accessibilityAction(named: Text(s.t("settings.libTabUp", ["name": name]))) { library.move(tab: tab.view, by: -1) }
                     .accessibilityAction(named: Text(s.t("settings.libTabDown", ["name": name]))) { library.move(tab: tab.view, by: 1) }
