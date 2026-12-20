@@ -128,9 +128,12 @@ The cover image of an album, or of the track that plays now. `404` when there is
 
 ### `GET /api/v1/volume`
 
-`{ "volume": 40 }`, 0 to 100, when the output is a network player (UPnP, Chromecast) that has
-a volume of its own. `{ "volume": null }` otherwise: BitSpring doesn't scale the samples it
-sends to a DAC.
+`{ "volume": 40 }`, 0 to 100, when the output has a volume of its own: a network player
+(UPnP, Chromecast); on a Mac, a device whose own volume the computer sets (a USB DAC with no
+knob, the same volume as the system's slider moves); on Android, a USB DAC that BitSpring
+plays on itself. `{ "volume": null }` otherwise: BitSpring doesn't scale the
+samples it sends to a DAC (except on Android, for a USB DAC with no volume of its own, below
+100).
 
 ## Events
 
@@ -170,7 +173,7 @@ with missing or impossible values gets `400`.
 | `/api/v1/seek` | `{"position": 90}` | Jumps to that second of the track. |
 | `/api/v1/shuffle` | `{"on": true}` | Shuffle on or off. Without a body: the other one. |
 | `/api/v1/repeat` | `{"mode": "all"}` | `off`, `all` or `one`. Without a body: the next one. |
-| `/api/v1/volume` | `{"volume": 40}` | The network player's volume, 0 to 100. |
+| `/api/v1/volume` | `{"volume": 40}` | The output's own volume, 0 to 100 (see `GET volume`). |
 | `/api/v1/queue/jump` | `{"index": 3}` | Plays that entry of the queue. |
 | `/api/v1/queue/play` | `{"paths": [...], "index": 0}` | Replaces the queue with these library tracks and plays from `index`. |
 | `/api/v1/queue/add` | `{"paths": [...]}` | Adds these library tracks to the end of the queue. |

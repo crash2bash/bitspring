@@ -1066,10 +1066,10 @@ pub(crate) struct VolumeDto {
     kind: &'static str,
 }
 
-/// An output's volume: a network player's, or (Android) that of a USB DAC our USB driver plays
-/// on: the DAC's own where it has one, else the player's software volume. None for other
-/// outputs. Local outputs are never listed for this: the picker asks every second while it is
-/// open.
+/// An output's volume: a network player's; (Android) that of a USB DAC our USB driver plays
+/// on: the DAC's own where it has one, else the player's software volume; or (Mac) a device's
+/// own, where it has one we may set. None for other outputs. Local outputs are never listed
+/// for this: the picker asks every second while it is open.
 #[tauri::command(async)]
 fn output_volume(uid: String) -> Option<VolumeDto> {
     if !hifi_engine::net::is_network_uid(&uid) {
