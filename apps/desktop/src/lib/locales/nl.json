@@ -1064,5 +1064,15 @@
   "dsdOutNote.nativeRefused": "{device} weigerde native {dsd}",
   "step.pcmToNative5": "PCM → {dsd} (modulator van de 5e orde), Native DSD op {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd} (modulator van de 7e orde), Native DSD op {rate} kHz",
-  "listen.start": "Het volume staat laag: starten"
+  "listen.start": "Het volume staat laag: starten",
+  "net.pinned": "Vastgezette mappen",
+  "net.servers": "Servers",
+  "net.pin": "Vastzetten in Netwerk",
+  "net.unpin": "Losmaken",
+  "net.pinnedOne": "Vastgezet",
+  "settings.libTabs": "Bibliotheektabbladen",
+  "settings.libTabsHelp": "Verberg tabbladen die je niet gebruikt en zet de rest in je eigen volgorde. Een verborgen onderdeel opent nog steeds vanuit een album of de speler; zolang het open is, is het tabblad te zien.",
+  "settings.libTabUp": "{name} omhoog",
+  "settings.libTabDown": "{name} omlaag",
+  "settings.libTabsReset": "Standaard herstellen"
 }

@@ -1067,5 +1067,15 @@
   "dsdOutNote.nativeRefused": "{device} refused native {dsd}",
   "step.pcmToNative5": "PCM → {dsd} (5th-order modulator), Native DSD at {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd} (7th-order modulator), Native DSD at {rate} kHz",
-  "listen.start": "The volume is down: start"
+  "listen.start": "The volume is down: start",
+  "net.pinned": "Pinned folders",
+  "net.servers": "Servers",
+  "net.pin": "Pin to Network",
+  "net.unpin": "Unpin",
+  "net.pinnedOne": "Pinned",
+  "settings.libTabs": "Library tabs",
+  "settings.libTabsHelp": "Hide the tabs you don't use and put the rest in your order. A hidden section still opens from an album or the player, with its tab shown while it is open.",
+  "settings.libTabUp": "Move {name} up",
+  "settings.libTabDown": "Move {name} down",
+  "settings.libTabsReset": "Restore the default"
 }

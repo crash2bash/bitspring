@@ -1064,5 +1064,15 @@
   "dsdOutNote.nativeRefused": "{device} recusou {dsd} nativo",
   "step.pcmToNative5": "PCM → {dsd} (modulador de 5ª ordem), DSD nativo a {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd} (modulador de 7ª ordem), DSD nativo a {rate} kHz",
-  "listen.start": "O volume está baixo: começar"
+  "listen.start": "O volume está baixo: começar",
+  "net.pinned": "Pastas fixadas",
+  "net.servers": "Servidores",
+  "net.pin": "Fixar em Rede",
+  "net.unpin": "Desafixar",
+  "net.pinnedOne": "Fixada",
+  "settings.libTabs": "Abas da biblioteca",
+  "settings.libTabsHelp": "Oculte as abas que você não usa e organize as outras na sua ordem. Uma seção oculta ainda abre a partir de um álbum ou do player, e a aba dela aparece enquanto estiver aberta.",
+  "settings.libTabUp": "Mover {name} para cima",
+  "settings.libTabDown": "Mover {name} para baixo",
+  "settings.libTabsReset": "Restaurar padrão"
 }

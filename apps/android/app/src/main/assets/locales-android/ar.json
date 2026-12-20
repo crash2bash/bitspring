@@ -42,15 +42,5 @@
   "settings.backupConfirm": "استبدال الإعدادات الحالية بالتي حفظها BitSpring {version}؟ سيُعاد تشغيل التطبيق.",
   "settings.backupRestoreNow": "استعادة",
   "settings.backupFailed": "تعذّر ذلك: {detail}",
-  "lib.wholeStorage": "كل المجلدات",
-  "net.pinned": "المجلدات المثبّتة",
-  "net.servers": "الخوادم",
-  "net.pin": "تثبيت في الشبكة",
-  "net.unpin": "إلغاء التثبيت",
-  "net.pinnedOne": "مثبّت",
-  "settings.libTabs": "علامات تبويب المكتبة",
-  "settings.libTabsHelp": "أخفِ علامات التبويب التي لا تستخدمها ورتّب الباقي كما تريد. يظل القسم المخفي يُفتح من ألبوم أو من المشغّل، وتظهر علامة تبويبه ما دام مفتوحًا.",
-  "settings.libTabUp": "نقل {name} لأعلى",
-  "settings.libTabDown": "نقل {name} لأسفل",
-  "settings.libTabsReset": "استعادة الافتراضي"
+  "lib.wholeStorage": "كل المجلدات"
 }

@@ -1064,5 +1064,15 @@
   "dsdOutNote.nativeRefused": "{device}がネイティブ{dsd}を拒否しました",
   "step.pcmToNative5": "PCM → {dsd}（5次モジュレーター）、ネイティブDSD {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd}（7次モジュレーター）、ネイティブDSD {rate} kHz",
-  "listen.start": "音量を下げました：開始"
+  "listen.start": "音量を下げました：開始",
+  "net.pinned": "ピン留めしたフォルダ",
+  "net.servers": "サーバー",
+  "net.pin": "ネットワークにピン留め",
+  "net.unpin": "ピン留めを外す",
+  "net.pinnedOne": "ピン留め済み",
+  "settings.libTabs": "ライブラリのタブ",
+  "settings.libTabsHelp": "使わないタブを隠し、残りを好きな順に並べます。隠したセクションもアルバムやプレーヤーから開け、開いている間はそのタブが表示されます。",
+  "settings.libTabUp": "{name}を上へ",
+  "settings.libTabDown": "{name}を下へ",
+  "settings.libTabsReset": "初期設定に戻す"
 }

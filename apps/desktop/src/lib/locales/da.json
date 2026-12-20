@@ -1064,5 +1064,15 @@
   "dsdOutNote.nativeRefused": "{device} afviste native {dsd}",
   "step.pcmToNative5": "PCM → {dsd} (modulator af 5. orden), Native DSD ved {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd} (modulator af 7. orden), Native DSD ved {rate} kHz",
-  "listen.start": "Lydstyrken er skruet ned: start"
+  "listen.start": "Lydstyrken er skruet ned: start",
+  "net.pinned": "Fastgjorte mapper",
+  "net.servers": "Servere",
+  "net.pin": "Fastgør i Netværk",
+  "net.unpin": "Frigør",
+  "net.pinnedOne": "Fastgjort",
+  "settings.libTabs": "Biblioteksfaner",
+  "settings.libTabsHelp": "Skjul de faner, du ikke bruger, og sæt resten i din egen rækkefølge. En skjult sektion åbner stadig fra et album eller afspilleren, og dens fane vises, mens den er åben.",
+  "settings.libTabUp": "Flyt {name} op",
+  "settings.libTabDown": "Flyt {name} ned",
+  "settings.libTabsReset": "Gendan standard"
 }

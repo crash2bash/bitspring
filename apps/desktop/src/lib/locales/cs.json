@@ -1069,5 +1069,15 @@
   "dsdOutNote.nativeRefused": "{device} odmítl nativní {dsd}",
   "step.pcmToNative5": "PCM → {dsd} (modulátor 5. řádu), Nativní DSD na {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd} (modulátor 7. řádu), Nativní DSD na {rate} kHz",
-  "listen.start": "Hlasitost je ztlumená: začít"
+  "listen.start": "Hlasitost je ztlumená: začít",
+  "net.pinned": "Připnuté složky",
+  "net.servers": "Servery",
+  "net.pin": "Připnout do Sítě",
+  "net.unpin": "Odepnout",
+  "net.pinnedOne": "Připnuto",
+  "settings.libTabs": "Karty knihovny",
+  "settings.libTabsHelp": "Skryjte karty, které nepoužíváte, a zbylé seřaďte podle sebe. Skrytá sekce se dál otevírá z alba nebo přehrávače a její karta je vidět, dokud je otevřená.",
+  "settings.libTabUp": "{name} výš",
+  "settings.libTabDown": "{name} níž",
+  "settings.libTabsReset": "Obnovit výchozí"
 }

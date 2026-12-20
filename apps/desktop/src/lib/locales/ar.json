@@ -1097,5 +1097,15 @@
   "dsdOutNote.nativeRefused": "رفض {device} صيغة {dsd} الأصلية",
   "step.pcmToNative5": "PCM ← {dsd} (مُعدِّل من الرتبة الخامسة)، DSD أصلي بمعدل {rate} كيلوهرتز",
   "step.pcmToNative7": "PCM ← {dsd} (مُعدِّل من الرتبة السابعة)، DSD أصلي بمعدل {rate} كيلوهرتز",
-  "listen.start": "خُفِّض الصوت: ابدأ"
+  "listen.start": "خُفِّض الصوت: ابدأ",
+  "net.pinned": "المجلدات المثبّتة",
+  "net.servers": "الخوادم",
+  "net.pin": "تثبيت في الشبكة",
+  "net.unpin": "إلغاء التثبيت",
+  "net.pinnedOne": "مثبّت",
+  "settings.libTabs": "علامات تبويب المكتبة",
+  "settings.libTabsHelp": "أخفِ علامات التبويب التي لا تستخدمها ورتّب الباقي كما تريد. يظل القسم المخفي يُفتح من ألبوم أو من المشغّل، وتظهر علامة تبويبه ما دام مفتوحًا.",
+  "settings.libTabUp": "نقل {name} لأعلى",
+  "settings.libTabDown": "نقل {name} لأسفل",
+  "settings.libTabsReset": "استعادة الافتراضي"
 }

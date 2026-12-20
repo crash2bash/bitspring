@@ -47,20 +47,6 @@ const PICTURE_LIMIT: u64 = 16 << 20;
 const SHEETS_LIMIT: usize = 32;
 const SHEETS_BYTES_LIMIT: usize = 4 << 20;
 
-/// Whether a library scan lists the music inside archives. On where the app's screens were
-/// checked with such tracks (Android); the other apps turn it on when theirs are.
-static LISTED: AtomicBool = AtomicBool::new(cfg!(any(test, target_os = "android")));
-
-/// Have library scans list the music inside archives, or not (see [`LISTED`]). A track listed
-/// before plays either way.
-pub fn list_in_library(on: bool) {
-    LISTED.store(on, Ordering::Relaxed);
-}
-
-pub fn listed_in_library() -> bool {
-    LISTED.load(Ordering::Relaxed)
-}
-
 // ---------------------------------------------------------------------------------------------
 // Paths
 // ---------------------------------------------------------------------------------------------
@@ -1064,6 +1050,35 @@ pub(crate) fn scan(archive: &Path, size: u64, mtime: u64, skip: &[PathBuf], know
     Ok(out)
 }
 
+/// The music in `archive` as a queue takes it (the archive dropped on the window, opened, or in a
+/// folder that was): its tracks in path order, an image with a CUE sheet as the sheet's, with
+/// the titles and artists the sheet gives. What [`cue::expand`] is for files on disk. Nothing
+/// for an archive that can't be read or has no music in it.
+pub fn expand(archive: &Path) -> Vec<(String, Option<cue::TrackMeta>)> {
+    let Ok(list) = listing(archive) else { return Vec::new() };
+    let mut folders: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, e) in list.entries.iter().enumerate().filter(|(_, e)| !hidden(&e.name)) {
+        folders.entry(dir_of(&e.name)).or_default().push(i);
+    }
+    let mut out = Vec::new();
+    for here in folders.into_values() {
+        let mut audio: Vec<usize> = here.iter().copied().filter(|&i| plays(&list.entries[i].name)).collect();
+        if audio.is_empty() {
+            continue;
+        }
+        audio.sort_by(|&a, &b| list.entries[a].name.cmp(&list.entries[b].name));
+        let images = list.images(&here);
+        for i in audio {
+            let path = track_path(archive, &list.entries[i].name);
+            match images.get(&i) {
+                Some(sheet) => out.extend(sheet.ranges().into_iter().enumerate().map(|(n, r)| (cue::track_path(&path, r), Some(sheet.meta(n))))),
+                None => out.push((path, None)),
+            }
+        }
+    }
+    out
+}
+
 /// The library entry and the cover of one file in an archive: what
 /// [`crate::library::scan_file`] gives for a file on disk (the cover: the picture inside the
 /// file, else the one in its folder of the archive).
@@ -1532,6 +1547,11 @@ mod tests {
         let image = dir.join("Rip.zip").join("Rip").join("Image.wav");
         assert_eq!(Path::new(crate::library::file_of(&r.tracks[1].path)), image);
         assert_eq!(Path::new(crate::source_file(&r.tracks[1].path)), dir.join("Rip.zip"));
+        // Dropped on the queue, the archive is the same tracks, named by the sheet.
+        let queued = expand(&dir.join("Rip.zip"));
+        assert_eq!(queued.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), r.tracks.iter().map(|t| t.path.as_str()).collect::<Vec<_>>());
+        assert_eq!(queued.iter().map(|(_, m)| m.as_ref().unwrap().title.as_deref()).collect::<Vec<_>>(), [Some("One"), Some("Two")]);
+        assert!(expand(&dir.join("none.zip")).is_empty());
         // A track plays as its part of the image, tagged as the sheet says.
         let t = opened(&r.tracks[1].path, 0.0);
         assert_eq!((t.frames(), t.meta.title.as_deref(), t.meta.artist.as_deref()), (6 * 44_100, Some("Two"), Some("Band")));

@@ -1077,5 +1077,15 @@
   "dsdOutNote.nativeRefused": "{device} отказался от нативного {dsd}",
   "step.pcmToNative5": "PCM → {dsd} (модулятор 5-го порядка), Нативный DSD {rate} кГц",
   "step.pcmToNative7": "PCM → {dsd} (модулятор 7-го порядка), Нативный DSD {rate} кГц",
-  "listen.start": "Громкость убавлена: начать"
+  "listen.start": "Громкость убавлена: начать",
+  "net.pinned": "Закреплённые папки",
+  "net.servers": "Серверы",
+  "net.pin": "Закрепить в «Сети»",
+  "net.unpin": "Открепить",
+  "net.pinnedOne": "Закреплена",
+  "settings.libTabs": "Вкладки медиатеки",
+  "settings.libTabsHelp": "Скройте ненужные вкладки и расставьте остальные в своём порядке. Скрытый раздел всё равно открывается из альбома или плеера, и пока он открыт, его вкладка видна.",
+  "settings.libTabUp": "{name}: выше",
+  "settings.libTabDown": "{name}: ниже",
+  "settings.libTabsReset": "Вернуть как было"
 }

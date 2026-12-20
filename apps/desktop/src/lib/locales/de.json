@@ -1064,5 +1064,15 @@
   "dsdOutNote.nativeRefused": "{device} hat natives {dsd} abgelehnt",
   "step.pcmToNative5": "PCM → {dsd} (Modulator 5. Ordnung), Natives DSD mit {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd} (Modulator 7. Ordnung), Natives DSD mit {rate} kHz",
-  "listen.start": "Lautstärke ist leiser: starten"
+  "listen.start": "Lautstärke ist leiser: starten",
+  "net.pinned": "Angeheftete Ordner",
+  "net.servers": "Server",
+  "net.pin": "An „Netzwerk“ anheften",
+  "net.unpin": "Loslösen",
+  "net.pinnedOne": "Angeheftet",
+  "settings.libTabs": "Mediathek-Tabs",
+  "settings.libTabsHelp": "Blende nicht genutzte Tabs aus und ordne die übrigen nach deinem Wunsch. Ein ausgeblendeter Bereich lässt sich weiterhin aus einem Album oder dem Player öffnen; solange er offen ist, ist sein Tab zu sehen.",
+  "settings.libTabUp": "{name} nach oben",
+  "settings.libTabDown": "{name} nach unten",
+  "settings.libTabsReset": "Standard wiederherstellen"
 }

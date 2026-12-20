@@ -42,15 +42,5 @@
   "settings.backupConfirm": "Korvataanko nykyiset asetukset BitSpring {version}:n tallentamilla? Sovellus käynnistyy uudelleen.",
   "settings.backupRestoreNow": "Palauta",
   "settings.backupFailed": "Ei onnistunut: {detail}",
-  "lib.wholeStorage": "Kaikki kansiot",
-  "net.pinned": "Kiinnitetyt kansiot",
-  "net.servers": "Palvelimet",
-  "net.pin": "Kiinnitä Verkkoon",
-  "net.unpin": "Irrota",
-  "net.pinnedOne": "Kiinnitetty",
-  "settings.libTabs": "Kirjaston välilehdet",
-  "settings.libTabsHelp": "Piilota välilehdet, joita et käytä, ja järjestä loput haluamaasi järjestykseen. Piilotettu osio aukeaa yhä albumista tai soittimesta, ja sen välilehti näkyy, kun se on auki.",
-  "settings.libTabUp": "{name} ylös",
-  "settings.libTabDown": "{name} alas",
-  "settings.libTabsReset": "Palauta oletus"
+  "lib.wholeStorage": "Kaikki kansiot"
 }

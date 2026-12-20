@@ -1069,5 +1069,15 @@
   "dsdOutNote.nativeRefused": "{device} odrzucił natywne {dsd}",
   "step.pcmToNative5": "PCM → {dsd} (modulator 5. rzędu), Natywne DSD {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd} (modulator 7. rzędu), Natywne DSD {rate} kHz",
-  "listen.start": "Głośność ściszona: zacznij"
+  "listen.start": "Głośność ściszona: zacznij",
+  "net.pinned": "Przypięte foldery",
+  "net.servers": "Serwery",
+  "net.pin": "Przypnij w Sieci",
+  "net.unpin": "Odepnij",
+  "net.pinnedOne": "Przypięty",
+  "settings.libTabs": "Karty biblioteki",
+  "settings.libTabsHelp": "Ukryj nieużywane karty, a pozostałe ułóż we własnej kolejności. Ukryta sekcja nadal otwiera się z albumu lub odtwarzacza, a jej karta jest widoczna, dopóki jest otwarta.",
+  "settings.libTabUp": "{name} wyżej",
+  "settings.libTabDown": "{name} niżej",
+  "settings.libTabsReset": "Przywróć domyślne"
 }

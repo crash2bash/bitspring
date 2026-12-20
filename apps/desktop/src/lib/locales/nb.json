@@ -1064,5 +1064,15 @@
   "dsdOutNote.nativeRefused": "{device} avviste native {dsd}",
   "step.pcmToNative5": "PCM → {dsd} (modulator av 5. orden), Native DSD på {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd} (modulator av 7. orden), Native DSD på {rate} kHz",
-  "listen.start": "Volumet er skrudd ned: start"
+  "listen.start": "Volumet er skrudd ned: start",
+  "net.pinned": "Festede mapper",
+  "net.servers": "Servere",
+  "net.pin": "Fest i Nettverk",
+  "net.unpin": "Løsne",
+  "net.pinnedOne": "Festet",
+  "settings.libTabs": "Bibliotekfaner",
+  "settings.libTabsHelp": "Skjul fanene du ikke bruker, og sett resten i din egen rekkefølge. En skjult del åpnes fortsatt fra et album eller spilleren, og fanen vises mens den er åpen.",
+  "settings.libTabUp": "Flytt {name} opp",
+  "settings.libTabDown": "Flytt {name} ned",
+  "settings.libTabsReset": "Gjenopprett standard"
 }

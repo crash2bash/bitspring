@@ -42,15 +42,5 @@
   "settings.backupConfirm": "Huidige instellingen vervangen door die van BitSpring {version}? De app start opnieuw.",
   "settings.backupRestoreNow": "Herstellen",
   "settings.backupFailed": "Niet gelukt: {detail}",
-  "lib.wholeStorage": "Alle mappen",
-  "net.pinned": "Vastgezette mappen",
-  "net.servers": "Servers",
-  "net.pin": "Vastzetten in Netwerk",
-  "net.unpin": "Losmaken",
-  "net.pinnedOne": "Vastgezet",
-  "settings.libTabs": "Bibliotheektabbladen",
-  "settings.libTabsHelp": "Verberg tabbladen die je niet gebruikt en zet de rest in je eigen volgorde. Een verborgen onderdeel opent nog steeds vanuit een album of de speler; zolang het open is, is het tabblad te zien.",
-  "settings.libTabUp": "{name} omhoog",
-  "settings.libTabDown": "{name} omlaag",
-  "settings.libTabsReset": "Standaard herstellen"
+  "lib.wholeStorage": "Alle mappen"
 }

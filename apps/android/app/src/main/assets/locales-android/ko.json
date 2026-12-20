@@ -42,15 +42,5 @@
   "settings.backupConfirm": "현재 설정을 BitSpring {version}에서 저장한 설정으로 바꿀까요? 앱이 다시 시작됩니다.",
   "settings.backupRestoreNow": "복원",
   "settings.backupFailed": "실패했습니다: {detail}",
-  "lib.wholeStorage": "모든 폴더",
-  "net.pinned": "고정한 폴더",
-  "net.servers": "서버",
-  "net.pin": "네트워크에 고정",
-  "net.unpin": "고정 해제",
-  "net.pinnedOne": "고정됨",
-  "settings.libTabs": "보관함 탭",
-  "settings.libTabsHelp": "쓰지 않는 탭은 숨기고 나머지는 원하는 순서로 배치하세요. 숨긴 섹션도 앨범이나 플레이어에서 열 수 있고, 열려 있는 동안에는 탭이 보입니다.",
-  "settings.libTabUp": "{name} 위로",
-  "settings.libTabDown": "{name} 아래로",
-  "settings.libTabsReset": "기본값으로 되돌리기"
+  "lib.wholeStorage": "모든 폴더"
 }

@@ -1064,5 +1064,15 @@
   "dsdOutNote.nativeRefused": "{device} a refusé le {dsd} natif",
   "step.pcmToNative5": "PCM → {dsd} (modulateur d’ordre 5), DSD natif à {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd} (modulateur d’ordre 7), DSD natif à {rate} kHz",
-  "listen.start": "Le volume est baissé : commencer"
+  "listen.start": "Le volume est baissé : commencer",
+  "net.pinned": "Dossiers épinglés",
+  "net.servers": "Serveurs",
+  "net.pin": "Épingler dans Réseau",
+  "net.unpin": "Désépingler",
+  "net.pinnedOne": "Épinglé",
+  "settings.libTabs": "Onglets de la bibliothèque",
+  "settings.libTabsHelp": "Masquez les onglets inutiles et rangez les autres dans votre ordre. Une section masquée s'ouvre toujours depuis un album ou le lecteur, et son onglet s'affiche tant qu'elle est ouverte.",
+  "settings.libTabUp": "Monter {name}",
+  "settings.libTabDown": "Descendre {name}",
+  "settings.libTabsReset": "Rétablir par défaut"
 }

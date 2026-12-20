@@ -1064,5 +1064,15 @@
   "dsdOutNote.nativeRefused": "{device} 拒绝了原生 {dsd}",
   "step.pcmToNative5": "PCM → {dsd}（5 阶调制器），原生 DSD {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd}（7 阶调制器），原生 DSD {rate} kHz",
-  "listen.start": "音量已调低：开始"
+  "listen.start": "音量已调低：开始",
+  "net.pinned": "已固定的文件夹",
+  "net.servers": "服务器",
+  "net.pin": "固定到网络",
+  "net.unpin": "取消固定",
+  "net.pinnedOne": "已固定",
+  "settings.libTabs": "资料库标签页",
+  "settings.libTabsHelp": "隐藏不用的标签页，其余按你的顺序排列。隐藏的部分仍可从专辑或播放器打开，打开时会显示它的标签页。",
+  "settings.libTabUp": "上移{name}",
+  "settings.libTabDown": "下移{name}",
+  "settings.libTabsReset": "恢复默认"
 }

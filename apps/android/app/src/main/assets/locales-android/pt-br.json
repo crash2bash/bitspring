@@ -42,15 +42,5 @@
   "settings.backupConfirm": "Substituir as configurações atuais pelas salvas no BitSpring {version}? O app reinicia.",
   "settings.backupRestoreNow": "Restaurar",
   "settings.backupFailed": "Não deu certo: {detail}",
-  "lib.wholeStorage": "Todas as pastas",
-  "net.pinned": "Pastas fixadas",
-  "net.servers": "Servidores",
-  "net.pin": "Fixar em Rede",
-  "net.unpin": "Desafixar",
-  "net.pinnedOne": "Fixada",
-  "settings.libTabs": "Abas da biblioteca",
-  "settings.libTabsHelp": "Oculte as abas que você não usa e organize as outras na sua ordem. Uma seção oculta ainda abre a partir de um álbum ou do player, e a aba dela aparece enquanto estiver aberta.",
-  "settings.libTabUp": "Mover {name} para cima",
-  "settings.libTabDown": "Mover {name} para baixo",
-  "settings.libTabsReset": "Restaurar padrão"
+  "lib.wholeStorage": "Todas as pastas"
 }

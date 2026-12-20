@@ -371,7 +371,7 @@ struct Found {
     audio: Vec<PathBuf>,
     sheets: Vec<PathBuf>,
     /// Zip and rar archives, whose music the library lists as a folder's (see
-    /// [`crate::archive`]); empty where the library doesn't list them.
+    /// [`crate::archive`]).
     archives: Vec<PathBuf>,
 }
 
@@ -396,7 +396,7 @@ fn find_files_counting(
     on_found: impl Fn(usize) + Sync,
 ) -> Found {
     /// One folder's files, and the folders in it to walk next.
-    fn list(dir: &Path, skip: &[PathBuf], archives: bool) -> (Vec<PathBuf>, Found) {
+    fn list(dir: &Path, skip: &[PathBuf]) -> (Vec<PathBuf>, Found) {
         let (mut subdirs, mut found) = (Vec::new(), Found::default());
         // `Path` compares by components: "/a/b/" and "/a/b" are the same folder, "/a/bc" is not.
         if skip.iter().any(|s| s == dir) {
@@ -418,7 +418,7 @@ fn find_files_counting(
                 found.audio.push(p);
             } else if crate::cue::is_sheet(&p) {
                 found.sheets.push(p);
-            } else if archives && crate::archive::is_archive(&p) && !skip.contains(&p) {
+            } else if crate::archive::is_archive(&p) && !skip.contains(&p) {
                 // (an archive is a folder of the library: skipped as one)
                 found.archives.push(p);
             }
@@ -450,7 +450,6 @@ fn find_files_counting(
     }
     let walk = Mutex::new(Walk { waiting: folders.iter().rev().cloned().collect(), listing: 0, seen: Default::default() });
     let turn = std::sync::Condvar::new();
-    let archives = crate::archive::listed_in_library();
     let found = Mutex::new(Found::default());
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(4, 8);
     std::thread::scope(|s| {
@@ -477,7 +476,7 @@ fn find_files_counting(
                     break;
                 };
                 let mut listing = Listing(&walk, &turn, Vec::new());
-                let (subdirs, here) = list(&dir, skip, archives);
+                let (subdirs, here) = list(&dir, skip);
                 listing.2 = subdirs;
                 if !here.audio.is_empty() || !here.sheets.is_empty() || !here.archives.is_empty() {
                     let mut f = found.lock().unwrap();
@@ -1097,7 +1096,7 @@ mod tests {
     fn a_library_folder_inside_another_is_counted_once() {
         let dir = tree("walk-nested", &["a.wav", "In/b.wav", "In/c.wav"]);
         let last = Mutex::new(0);
-        let (audio, _) = find_files_counting(&[dir.clone(), dir.join("In"), dir.clone()], &[], |n| *last.lock().unwrap() = n);
+        let Found { audio, .. } = find_files_counting(&[dir.clone(), dir.join("In"), dir.clone()], &[], |n| *last.lock().unwrap() = n);
         assert_eq!(audio.len(), 3);
         assert_eq!(*last.lock().unwrap(), 3);
         std::fs::remove_dir_all(&dir).unwrap();

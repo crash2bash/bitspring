@@ -1069,5 +1069,15 @@
   "dsdOutNote.nativeRefused": "{device} відмовився від нативного {dsd}",
   "step.pcmToNative5": "PCM → {dsd} (модулятор 5-го порядку), Нативний DSD {rate} кГц",
   "step.pcmToNative7": "PCM → {dsd} (модулятор 7-го порядку), Нативний DSD {rate} кГц",
-  "listen.start": "Гучність зменшено: почати"
+  "listen.start": "Гучність зменшено: почати",
+  "net.pinned": "Закріплені папки",
+  "net.servers": "Сервери",
+  "net.pin": "Закріпити в «Мережі»",
+  "net.unpin": "Відкріпити",
+  "net.pinnedOne": "Закріплена",
+  "settings.libTabs": "Вкладки медіатеки",
+  "settings.libTabsHelp": "Сховайте непотрібні вкладки й розставте решту у своєму порядку. Схований розділ усе одно відкривається з альбому чи плеєра, і поки він відкритий, його вкладку видно.",
+  "settings.libTabUp": "{name}: вище",
+  "settings.libTabDown": "{name}: нижче",
+  "settings.libTabsReset": "Повернути як було"
 }

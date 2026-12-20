@@ -42,15 +42,5 @@
   "settings.backupConfirm": "Nahradit současné nastavení tím, které uložil BitSpring {version}? Aplikace se znovu spustí.",
   "settings.backupRestoreNow": "Obnovit",
   "settings.backupFailed": "Nepovedlo se: {detail}",
-  "lib.wholeStorage": "Všechny složky",
-  "net.pinned": "Připnuté složky",
-  "net.servers": "Servery",
-  "net.pin": "Připnout do Sítě",
-  "net.unpin": "Odepnout",
-  "net.pinnedOne": "Připnuto",
-  "settings.libTabs": "Karty knihovny",
-  "settings.libTabsHelp": "Skryjte karty, které nepoužíváte, a zbylé seřaďte podle sebe. Skrytá sekce se dál otevírá z alba nebo přehrávače a její karta je vidět, dokud je otevřená.",
-  "settings.libTabUp": "{name} výš",
-  "settings.libTabDown": "{name} níž",
-  "settings.libTabsReset": "Obnovit výchozí"
+  "lib.wholeStorage": "Všechny složky"
 }

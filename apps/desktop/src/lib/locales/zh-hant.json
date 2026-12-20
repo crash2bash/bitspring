@@ -1064,5 +1064,15 @@
   "dsdOutNote.nativeRefused": "{device} 拒絕了原生 {dsd}",
   "step.pcmToNative5": "PCM → {dsd}（5 階調變器），原生 DSD {rate} kHz",
   "step.pcmToNative7": "PCM → {dsd}（7 階調變器），原生 DSD {rate} kHz",
-  "listen.start": "音量已調低：開始"
+  "listen.start": "音量已調低：開始",
+  "net.pinned": "已釘選的資料夾",
+  "net.servers": "伺服器",
+  "net.pin": "釘選到網路",
+  "net.unpin": "取消釘選",
+  "net.pinnedOne": "已釘選",
+  "settings.libTabs": "資料庫分頁",
+  "settings.libTabsHelp": "隱藏不用的分頁，其餘依你的順序排列。隱藏的部分仍可從專輯或播放器開啟，開啟時會顯示它的分頁。",
+  "settings.libTabUp": "上移{name}",
+  "settings.libTabDown": "下移{name}",
+  "settings.libTabsReset": "恢復預設"
 }
