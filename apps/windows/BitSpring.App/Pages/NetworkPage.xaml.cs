@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using BitSpring.Model;
 using Microsoft.UI.Xaml;
@@ -116,11 +117,28 @@ public sealed partial class NetworkPage : Page
         }
     }
 
-    /// <summary>The folder's folders, then its tracks: the rows of the one list.</summary>
+    /// <summary>
+    /// The folder's folders, then its tracks: the rows of the one list. With the same entries as
+    /// before (a folder pinned), only the rows that changed are put anew: the list stays where it
+    /// is scrolled to.
+    /// </summary>
     private void ShowRows()
     {
         List<object> rows = [.. Network.FolderRows, .. Network.TrackRows];
-        FolderPane.ItemsSource = rows;
+        if (FolderPane.ItemsSource is ObservableCollection<object> shown && shown.Select(EntryOf).SequenceEqual(rows.Select(EntryOf)))
+        {
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (!shown[i].Equals(rows[i]))
+                {
+                    shown[i] = rows[i];
+                }
+            }
+            return;
+        }
+        FolderPane.ItemsSource = new ObservableCollection<object>(rows);
+
+        static NetEntry? EntryOf(object row) => (row as NetFolderItem)?.Entry ?? (row as NetTrackItem)?.Entry;
     }
 
     private static ScrollViewer? ScrollerOf(DependencyObject root)

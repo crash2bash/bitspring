@@ -338,7 +338,7 @@ pub fn expand(files: Vec<PathBuf>) -> Vec<(String, Option<TrackMeta>)> {
     let mut out = Vec::new();
     for f in &files {
         if crate::archive::is_archive(f) {
-            out.extend(crate::archive::expand(f));
+            out.extend(crate::archive::expand_readable(f));
             continue;
         }
         let name = f.to_string_lossy();
@@ -350,6 +350,10 @@ pub fn expand(files: Vec<PathBuf>) -> Vec<(String, Option<TrackMeta>)> {
             }
             None => out.push((name.into_owned(), None)),
         }
+    }
+    // (Nothing but archives that can't be read: what is in them, for playing it to say why.)
+    if out.is_empty() {
+        out = files.iter().filter(|f| crate::archive::is_archive(f)).flat_map(|f| crate::archive::expand(f)).collect();
     }
     out
 }

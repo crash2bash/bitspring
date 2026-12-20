@@ -134,6 +134,25 @@ private func t(_ path: String) -> LibTrack {
         #expect(next?.paths == after.tracks.map(\.path))
     }
 
+    /// No folder followed in the lists as they were (a launch's, before its scan): asked again
+    /// when they change.
+    @Test func anotherLibraryIsAskedAgain() async throws {
+        let (store, _) = try await makeLibrary()
+        let player = store.player
+        let (first, after) = try await twoFolders(store)
+        var ready = false
+        let next = PlayOnNext(folder: after.path, tracks: after.tracks)
+        player.folderAfter = { _ in ready ? next : nil }
+        store.play(inFolders: first.tracks, from: first.tracks.count - 1)
+        try await waitFor { player.now?.path == first.tracks.last?.path }
+        await settled(store)
+        #expect(player.queue.count == first.tracks.count)
+        ready = true
+        player.libraryChanged()
+        try await waitFor { player.queue.count > first.tracks.count }
+        #expect(player.queue == (first.tracks + after.tracks).map(\.path))
+    }
+
     /// Only the favourites shown, and the queue come back before the marks are fetched.
     @Test func theFavouritesAreWaitedFor() async throws {
         let (store, _) = try await makeLibrary()

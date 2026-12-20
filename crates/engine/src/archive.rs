@@ -93,6 +93,11 @@ pub fn split(path: &str) -> Option<(&str, &str)> {
     spelled(path).find(|(archive, _)| Path::new(archive).is_file())
 }
 
+/// Whether the file at `path`, on disk or in an archive, is there.
+pub fn is_there(path: &str) -> bool {
+    Path::new(path).is_file() || split(path).is_some_and(|(archive, inside)| listing(Path::new(archive)).is_ok_and(|l| l.find(inside).is_some()))
+}
+
 /// The archive a track inside one is read from; any other path as it is.
 pub fn file_of(path: &str) -> &str {
     split(path).map_or(path, |(archive, _)| archive)
@@ -158,8 +163,8 @@ struct Entry {
 enum Data {
     /// `header`: where its local header starts. `method`: 0 stored, 8 deflated.
     Zip { header: u64, packed: u64, method: u16, encrypted: bool },
-    /// `index`: its place among `rar_reader`'s entries.
-    Rar { index: usize, encrypted: bool },
+    /// `index`: its place among `rar_reader`'s entries. `refused`: packed in a way it doesn't read.
+    Rar { index: usize, encrypted: bool, refused: Option<&'static str> },
 }
 
 /// An archive's files, as they were when it had this size and time.
@@ -409,12 +414,26 @@ fn rar_limits() -> rar_reader::Limits {
 
 fn list_rar(path: &Path) -> Result<Vec<Entry>> {
     let a = rar_reader::Archive::open_path(path, rar_limits()).map_err(|e| anyhow!("{e}"))?;
+    let rar4 = a.format() == rar_reader::Format::Rar4;
     Ok(a.entries()
         .iter()
         .enumerate()
         .filter(|(_, e)| e.is_file())
-        .filter_map(|(index, e)| Some(Entry { name: clean_name(&e.name)?, size: e.size, data: Data::Rar { index, encrypted: e.encrypted } }))
+        .filter_map(|(index, e)| Some(Entry { name: clean_name(&e.name)?, size: e.size, data: Data::Rar { index, encrypted: e.encrypted, refused: rar_refuses(rar4, e.method, e.solid, e.unpack_version) } }))
         .collect())
+}
+
+/// What `rar_reader` doesn't unpack, told from a file's header: the rules of its `extract`, so
+/// that a queue leaves such files out instead of stopping at them.
+fn rar_refuses(rar4: bool, method: rar_reader::Method, solid: bool, version: u8) -> Option<&'static str> {
+    match method {
+        rar_reader::Method::Store => None,
+        rar_reader::Method::Unknown(_) => Some("unknown method"),
+        _ if rar4 && solid => Some("a solid RAR 4 archive: only its first file is"),
+        _ if rar4 && version < 29 => Some("RAR before 2.9"),
+        _ if !rar4 && version != 50 => Some("RAR 7"),
+        _ => None,
+    }
 }
 
 /// How many rar entries unpack at once: each holds its dictionary, and a scan runs on every
@@ -849,6 +868,7 @@ impl Listing {
         let e = &self.entries[i];
         match e.data {
             Data::Zip { encrypted: true, .. } | Data::Rar { encrypted: true, .. } => bail!("it is encrypted: a password-protected archive can't be read"),
+            Data::Rar { refused: Some(why), .. } => bail!("packed in a way that isn't read ({why})"),
             // (Stored: as long packed as not.)
             Data::Zip { packed, method: 0, .. } if packed != e.size => bail!("a damaged zip archive: a file in it isn't where it says"),
             Data::Zip { method: 0, .. } => Ok(()),
@@ -1094,19 +1114,27 @@ pub(crate) fn scan(archive: &Path, size: u64, mtime: u64, skip: &[PathBuf], know
 /// are left out, unless that is all there is: playing one then says why. A list that would take
 /// more than [`MOST_LISTED`] stops there.
 pub fn expand(archive: &Path) -> Vec<(String, Option<crate::TrackMeta>)> {
+    let found = expand_readable(archive);
+    if found.is_empty() { listed(archive, false) } else { found }
+}
+
+/// [`expand`], with nothing for an archive whose files can't be read: for one among other music.
+pub(crate) fn expand_readable(archive: &Path) -> Vec<(String, Option<crate::TrackMeta>)> {
+    listed(archive, true)
+}
+
+fn listed(archive: &Path, readable: bool) -> Vec<(String, Option<crate::TrackMeta>)> {
     let Ok(list) = listing(archive) else { return Vec::new() };
     let mut folders: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, e) in list.entries.iter().enumerate().filter(|(_, e)| !hidden(&e.name)) {
         folders.entry(dir_of(&e.name)).or_default().push(i);
     }
-    let music = |i: usize| plays(&list.entries[i].name);
-    let any = folders.values().flatten().any(|&i| music(i) && list.readable(i).is_ok());
     // Each track with its entry: a folder at a time (its sheets are let go before the next
     // one's are read), in path order once all are there.
     let mut out: Vec<(usize, (String, Option<crate::TrackMeta>))> = Vec::new();
     let mut left = MOST_LISTED;
     'folders: for here in folders.into_values() {
-        let audio: Vec<usize> = here.iter().copied().filter(|&i| music(i) && (!any || list.readable(i).is_ok())).collect();
+        let audio: Vec<usize> = here.iter().copied().filter(|&i| plays(&list.entries[i].name) && (!readable || list.readable(i).is_ok())).collect();
         if audio.is_empty() {
             continue;
         }
@@ -1688,6 +1716,15 @@ mod tests {
         let none = dir.join("None.zip");
         std::fs::write(&none, &bytes).unwrap();
         assert_eq!(inside(&none), ["01.wav", "02.wav"]);
+        // Among other music it isn't: that plays.
+        let loose = dir.join("B.wav");
+        std::fs::write(&loose, &w).unwrap();
+        assert_eq!(cue::expand(vec![none.clone(), loose.clone()]).iter().map(|t| Path::new(&t.0)).collect::<Vec<_>>(), [loose.as_path()]);
+        assert_eq!(cue::expand(vec![none.clone()]).len(), 2);
+        // A playlist finds the files inside by their paths, in the library or not.
+        let at = |name: &str| crate::playlist::Entry { location: Some(mixed.join(name).to_string_lossy().into_owned()), ..Default::default() };
+        let found = crate::playlist::resolve(&[at("02.wav"), at("03.wav")], &crate::playlist::Index::new(&[]), None);
+        assert_eq!(found, [Some(crate::playlist::Found::File(mixed.join("02.wav").to_string_lossy().into_owned())), None]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1710,6 +1747,23 @@ mod tests {
         assert!(mixed[1].0.contains("B.zip"));
         assert_eq!(mixed[2..].iter().map(|t| &t.0).collect::<Vec<_>>(), alone[1..].iter().map(|t| &t.0).collect::<Vec<_>>());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_rar_file_packed_as_it_is_not_read_is_known_by_its_header() {
+        use rar_reader::Method::{Best, Normal, Store, Unknown};
+        for (rar4, method, solid, version, read) in [
+            (true, Normal, false, 29, true),
+            (true, Store, true, 20, true),
+            (true, Normal, true, 29, false),
+            (true, Normal, false, 20, false),
+            (false, Best, true, 50, true),
+            (false, Best, false, 51, false),
+            (false, Store, false, 51, true),
+            (false, Unknown(7), false, 50, false),
+        ] {
+            assert_eq!(rar_refuses(rar4, method, solid, version).is_none(), read, "{rar4} {method:?} {solid} {version}");
+        }
     }
 
     #[test]

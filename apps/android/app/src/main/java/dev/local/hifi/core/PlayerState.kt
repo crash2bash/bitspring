@@ -741,7 +741,9 @@ class PlayerState(
             snapshotFlow {
                 // (Not while a track starts: a queue just replaced still has the old one's index
                 // until the new one plays, and that may point at the new queue's last entry.)
-                val settled = !loading && (waiting != null || now?.path == q.paths.getOrNull(q.index))
+                // (Nor once the queue has ended: the engine lets the output go a little later, and
+                // the last track stays shown.)
+                val settled = !loading && (waiting != null || (status.active && now?.path == q.paths.getOrNull(q.index)))
                 val ask = playsOn(folderPlayOn, q.index, q.paths, playOnTail, repeat, shuffle) && settled && !testing && !status.finished
                 if (ask) q else null
             }.collectLatest { asked ->

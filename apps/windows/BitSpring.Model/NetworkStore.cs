@@ -561,7 +561,12 @@ public sealed partial class NetworkStore : ObservableObject
         if (Open is not null && levels.Count > 0)
         {
             var level = levels[^1];
-            Crumbs = [network, .. levels.Select(l => l.Title)];
+            IReadOnlyList<string> crumbs = [network, .. levels.Select(l => l.Title)];
+            // (Told only when it moves: the page scrolls to the top then, not for a folder pinned.)
+            if (!crumbs.SequenceEqual(Crumbs))
+            {
+                Crumbs = crumbs;
+            }
             Heading = level.Title;
             var entries = level.Entries ?? [];
             var folders = entries.Where(e => e.IsFolder).ToList();

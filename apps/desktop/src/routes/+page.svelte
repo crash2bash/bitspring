@@ -680,7 +680,7 @@
    *  one plays, and that may point at the new queue's last entry.) */
   let playOnNow = $derived(
     playsOn(folderPlayOn, index, queue, playOnTail, repeat, shuffle) &&
-      !loading && !testing && !abx.request && !status.finished && now?.path === queue[index],
+      !loading && !testing && !abx.request && status.active && !status.finished && now?.path === queue[index],
   );
   $effect(() => {
     // (Asked again if the queue changes while the next folder is looked for.)

@@ -128,7 +128,11 @@ public sealed class NetworkPinsTests
         var (w, net) = await Opened();
         await WalkAsync(net, Nas, "Music");
         Assert.True(net.CanPin);
+        // (The page goes to its top when the crumbs change: not for a pin.)
+        bool moved = false;
+        net.PropertyChanged += (_, e) => moved |= e.PropertyName == nameof(NetworkStore.Crumbs);
         net.TogglePin();
+        Assert.False(moved);
         Assert.True(net.OpenPinned);
         Assert.Equal(Nas, net.PinRows.Single().Where);
         net.TogglePin();

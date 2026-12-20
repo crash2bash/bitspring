@@ -837,7 +837,7 @@ pub fn resolve(entries: &[Entry], index: &Index, base: Option<&Path>) -> Vec<Opt
                     if let Some(i) = index.by_location(&p) {
                         return Some(Found::Library(i));
                     }
-                    if is_local_path(&p) && p.is_file() {
+                    if is_local_path(&p) && (p.is_file() || p.to_str().is_some_and(|s| crate::archive::is_there(crate::library::file_of(s)))) {
                         return Some(Found::File(p.to_string_lossy().into_owned()));
                     }
                 }

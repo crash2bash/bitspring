@@ -52,10 +52,11 @@ public sealed partial class PlayerStore
             return;
         }
         // (Not while a track starts, nor between a track and its place in the queue; nor while the
-        // channel check or a blind test has the player; nor once the queue has ended.)
+        // channel check or a blind test has the player; nor once the queue has ended: the
+        // core lets the output go a little later, and the last track stays shown.)
         bool settled = replacing == 0 && !Loading && !Testing && !InBlindTest && !Status.Finished
             && PlayOn.Goes(FolderPlayOn, q.Index, q.Paths, playOnTail, Repeat, Shuffle)
-            && (waiting is not null || Now?.Path == q.Paths[q.Index]);
+            && (waiting is not null || (Status.Active && Now?.Path == q.Paths[q.Index]));
         var ask = settled ? q : null;
         if (ReferenceEquals(ask, playOnAsked))
         {

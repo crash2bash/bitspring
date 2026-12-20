@@ -114,7 +114,9 @@ public final class PlayerStore {
     /// when the next one was looked for. Looked at after every change of the queue, the track,
     /// the modes or the status; none of it needs a screen up.
     private func playOnIfDue() {
-        let settled = !loading && replacing == 0 && (waiting != nil || (q.paths.indices.contains(q.index) && now?.path == q.paths[q.index]))
+        // (Nor once the queue has ended: the core lets the output go a little later, and the last
+        // track stays shown.)
+        let settled = !loading && replacing == 0 && (waiting != nil || (status.active && q.paths.indices.contains(q.index) && now?.path == q.paths[q.index]))
         guard settled, !testing, !inBlindTest, !status.finished,
               playsOn(on: folderPlayOn, index: q.index, paths: q.paths, tail: playOnTail, repeatMode: repeatMode, shuffle: shuffle),
               let last = q.paths.last, let folderAfter
@@ -811,6 +813,10 @@ public final class PlayerStore {
     /// The library's lists changed: the track waiting to resume is shown as it knows it now.
     public func libraryChanged() {
         if waiting != nil { showWaiting() }
+        // (No folder may have followed in the lists as they were: a launch's first, before its
+        // scan.)
+        playOnAsked = nil
+        playOnIfDue()
     }
 
     /// The library's first whole look at this start is in (`known`: its tracks' paths): the
