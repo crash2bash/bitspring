@@ -527,19 +527,22 @@ struct MacOutputPopover: View {
                 .padding(.top, 8)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(s.t("dev.list"))
-                PopRule()
-                Text(s.t("dev.network"))
-                    .font(Web.font(.medium, 14))
-                    .foregroundStyle(Web.mist)
-                    .accessibilityAddTraits(.isHeader)
-                VStack(alignment: .leading, spacing: 0) {
-                    if network.isEmpty {
-                        PopHint(s.t("dev.networkSearching")).padding(.top, 2)
-                    } else {
-                        ForEach(network) { row($0) }
+                // (None in the Mac App Store build: it can't serve them the music.)
+                if store.networkPlayers {
+                    PopRule()
+                    Text(s.t("dev.network"))
+                        .font(Web.font(.medium, 14))
+                        .foregroundStyle(Web.mist)
+                        .accessibilityAddTraits(.isHeader)
+                    VStack(alignment: .leading, spacing: 0) {
+                        if network.isEmpty {
+                            PopHint(s.t("dev.networkSearching")).padding(.top, 2)
+                        } else {
+                            ForEach(network) { row($0) }
+                        }
                     }
+                    .padding(.top, 6)
                 }
-                .padding(.top, 6)
                 if let current {
                     PopRule()
                     MacBitPerfectLine(device: current)

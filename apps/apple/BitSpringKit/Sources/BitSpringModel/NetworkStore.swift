@@ -107,6 +107,10 @@ public final class NetworkStore {
     /// Computers looking for which the core can't (the iPhone: its mDNS needs Apple's multicast
     /// entitlement, Bonjour doesn't): those found, merged into the list.
     @ObservationIgnored private let findShares: (@Sendable () async -> [FoundShare])?
+    /// The core looks too (`network_discover`: mDNS and SSDP from its own UDP sockets). Not in
+    /// the Mac App Store build, whose sandbox allows it no UDP socket (``LocalServing``): there
+    /// Bonjour alone finds shared folders, and the core only lists what it knows.
+    @ObservationIgnored private let coreSearch: Bool
     @ObservationIgnored private var found: [FoundShare] = []
     /// Each folder's entries, as last listed this session.
     public private(set) var listings: [String: [NetEntry]] = [:]
@@ -115,7 +119,7 @@ public final class NetworkStore {
     @ObservationIgnored private var forms = 0
     @ObservationIgnored private var loaded = false
 
-    public init(api: PlayerApi, settings: UiSettings, player: PlayerStore, findShares: (@Sendable () async -> [FoundShare])? = nil) {
+    public init(api: PlayerApi, settings: UiSettings, player: PlayerStore, findShares: (@Sendable () async -> [FoundShare])? = nil, coreSearch: Bool = true) {
         self.api = api
         self.settings = settings
         self.player = player
@@ -123,6 +127,7 @@ public final class NetworkStore {
         let kept = FolderSort.of(settings.string("net.sort", FolderSort.name.rawValue))
         sort = FolderSort.network.contains(kept) ? kept : .name
         self.findShares = findShares
+        self.coreSearch = coreSearch
     }
 
     // MARK: The servers
@@ -150,8 +155,9 @@ public final class NetworkStore {
         guard !searching else { return Task {} }
         searching = true
         let finder = findShares
+        let coreSearch = coreSearch
         return Task {
-            async let core = api.networkDiscover()
+            async let core = coreSearch ? api.networkDiscover() : api.networkServers()
             async let shares = finder?() ?? []
             var list = try? await core
             found = await shares

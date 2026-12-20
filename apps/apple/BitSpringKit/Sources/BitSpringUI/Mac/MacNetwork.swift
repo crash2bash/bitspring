@@ -40,16 +40,28 @@ private struct MacNetServers: View {
     @Environment(\.strings) private var s
 
     private static let top = "net.top"
+    /// Media servers are looked for: not in the Mac App Store build (``LocalServing``).
+    private static let findsMediaServers = LocalServing.allowed
 
     var body: some View {
         let network = model.network
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Text(s.t("native.netIntro"))
-                    .font(Web.font(.regular, 14))
-                    .foregroundStyle(Web.mist)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 620, alignment: .leading)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(s.t("native.netIntro"))
+                        .font(Web.font(.regular, 14))
+                        .foregroundStyle(Web.mist)
+                    // The Mac App Store build looks for shared folders only: the media servers'
+                    // search (SSDP) needs a UDP socket its sandbox doesn't allow without
+                    // network.server.
+                    if !Self.findsMediaServers {
+                        Text(s.t("native.netDlnaStore"))
+                            .font(Web.font(.regular, 13))
+                            .foregroundStyle(Web.mockMistDim)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 620, alignment: .leading)
                 Spacer(minLength: 12)
                 HStack(spacing: 10) {
                     GlassKey(action: { network.discover() }) {
@@ -89,9 +101,12 @@ private struct MacNetServers: View {
                                 Text(s.t("net.none"))
                                     .font(Web.font(.regular, 15))
                                     .foregroundStyle(Web.porcelain)
-                                Text(s.t("net.noneHint"))
-                                    .font(Web.font(.regular, 14))
-                                    .foregroundStyle(Web.mist)
+                                // (It names media servers: not where none are looked for.)
+                                if Self.findsMediaServers {
+                                    Text(s.t("net.noneHint"))
+                                        .font(Web.font(.regular, 14))
+                                        .foregroundStyle(Web.mist)
+                                }
                             }
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: 620, alignment: .leading)

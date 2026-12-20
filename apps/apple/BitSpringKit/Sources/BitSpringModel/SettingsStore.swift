@@ -32,10 +32,10 @@ public final class SettingsStore {
     @ObservationIgnored private let api: PlayerApi
     @ObservationIgnored private let settings: UiSettings
 
-    public init(api: PlayerApi, settings: UiSettings, platform: Platform = .current) {
+    public init(api: PlayerApi, settings: UiSettings, platform: Platform = .current, serves: Bool = LocalServing.allowed) {
         self.api = api
         self.settings = settings
-        self.options = EnhancerOptions(platform: platform)
+        self.options = EnhancerOptions(platform: platform, serves: serves)
     }
 
     /// What the page asks once, at its start: the remote, a crash report, the updates.

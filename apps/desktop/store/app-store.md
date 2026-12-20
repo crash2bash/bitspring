@@ -6,6 +6,16 @@ two platforms). English is the primary language; the Russian listing follows.
 Both App Store builds leave out streaming (Qobuz, TIDAL) and self-updating: they play the
 user's own files only. Don't mention streaming anywhere in the listing.
 
+The Mac App Store build also goes without network players (UPnP/DLNA, Chromecast) and the
+phone remote: both take connections from the local network, and App Review refused
+`com.apple.security.network.server` for 0.28.1 (2.4.5, an automated check that found no use
+for it; our reply went unanswered for a week). The entitlement is gone (AppStore.entitlements)
+and the Swift app hides both when its signature lacks it (owner's decision, 2026-12-16).
+Without it the sandbox lets the core bind no UDP socket either, so media servers (DLNA, found
+by SSDP) are gone too (owner's decision, same day); shared folders (SMB) stay, found through
+Bonjour (ShareFinder) as on the iPhone, or added by address. Don't mention network players,
+the remote or media servers in the Mac listing.
+
 Bit-perfect is promised on the Mac only. On iPhone the listing calls BitSpring a music
 player and says plainly that it isn't bit-perfect there (owner's decision, 2026-12-02). Name
 and subtitle are shared by both platforms, so they don't say "bit-perfect" at all; the Mac
@@ -35,10 +45,10 @@ App Privacy: **Data Not Collected**.
 Keywords are set per platform (100 characters max; words already in the name and subtitle
 are indexed anyway).
 
-Mac (96):
+Mac (91):
 
 ```
-bitperfect,hifi,audiophile,dac,lossless,alac,usb,exclusive,crossfeed,upsampling,cue,wav,dop,upnp
+bitperfect,hifi,audiophile,dac,lossless,alac,usb,exclusive,crossfeed,upsampling,cue,wav,dop
 ```
 
 iPhone (86):
@@ -108,8 +118,6 @@ BIT-PERFECT
 • Exclusive (hog) mode: no other app or system sound gets mixed in.
 • A clear indicator shows whether the signal is bit-perfect or being processed, and why.
 • Gapless playback for live albums, operas and DJ mixes.
-• Network players: Sonos, WiiM, Bluesound and other UPnP/DLNA streamers, and Chromecast and Google Cast devices, get your music as FLAC, sample for sample and without gaps.
-• Phone remote: browse the library and control playback from any phone on your network, no app to install.
 
 EVERY FORMAT YOU OWN
 • FLAC, ALAC, WAV, AIFF, CAF, MKA, APE, WavPack, TTA, MP3, AAC, Ogg Vorbis and Opus.
@@ -141,7 +149,7 @@ First release in the App Store.
 ## Notes for App Review
 
 ```
-BitSpring is a music player for the user's own audio files. It has no account and no in-app purchases. Its only internet use is the equalizer's headphone profiles: when the user opens them, it downloads a catalog of AutoEQ headphone corrections (a public JSON file) from the BitSpring website, at most once a month; nothing is sent besides the request itself. Everything else is on the local network: it finds UPnP/DLNA and Google Cast network players (Sonos, WiiM, Chromecast and the like) and streams the user's music to them, which is why it asks for local network access. When the user turns on the phone remote in Settings, it also serves a small control page to phones on the same network (off by default, protected by a random address).
+BitSpring is a music player for the user's own audio files. It has no account and no in-app purchases. It uses the internet for two things only: the equalizer's headphone profiles (when the user opens them, it downloads a catalog of AutoEQ headphone corrections, a public JSON file, from the BitSpring website, at most once a month; nothing is sent besides the request itself), and lyrics a track doesn't carry, asked of LRCLIB by the track's artist, title, album and length only when the user turns on online lyrics in Settings (off by default). Everything else is on the local network: it plays music from shared folders (SMB) on computers on the user's network, which is why it asks for local network access; it only connects out. The Mac app takes no incoming connections: it has no com.apple.security.network.server entitlement.
 
 To try it: on iPhone, add audio files with the "Add files" button in the library (any FLAC, WAV, MP3 or AAC file works) or copy them into Files → On My iPhone → BitSpring. On Mac, press "Choose folder" in the Library and pick any folder with music, or "Add files" on the player. The Mac app reads only the folders and files the user picks in the Open panel or drops on its window, and saves EQ presets and playlists only through the Save panel; it uses no other file access entitlements.
 
@@ -270,3 +278,10 @@ API_PRIVATE_KEYS_DIR=~/.appstore/private_keys xcrun altool --upload-app -f <file
 Each upload needs a new build number (CFBundleVersion) per platform: a new app version, or
 `--build-number` on the iPhone build. After processing (status VALID), attach the build to the
 version: `node scripts/asc.mjs PATCH /v1/appStoreVersions/<version id>/relationships/build '{"data":{"type":"builds","id":"<build id>"}}'`.
+
+After a rejection the submission stays `UNRESOLVED_ISSUES` and the website's resubmit button may
+stay grey. Through the API it goes: mark the rejected item resolved (`PATCH
+/v1/reviewSubmissionItems/<item id>` with `{"resolved":true}`), then `PATCH
+/v1/reviewSubmissions/<id>` with `{"submitted":true}` (Mac 0.30.1, 2026-12-16).
+`appstore-listing.mjs` stops at the categories once the app is live (409 on the live
+`appInfos`): a version's texts alone go through `appStoreVersionLocalizations`.

@@ -8,9 +8,12 @@ import Foundation
 /// network player, a DSD file are said after the fact (``DsdNotice``, from the core's notes).
 public struct EnhancerOptions: Sendable, Hashable {
     public let platform: Platform
+    /// The build may serve on the local network (``LocalServing``): not the Mac App Store's.
+    public let serves: Bool
 
-    public init(platform: Platform) {
+    public init(platform: Platform, serves: Bool = LocalServing.allowed) {
         self.platform = platform
+        self.serves = serves
     }
 
     /// "Upsample to": off, or at most this rate (kHz). The core takes the highest rate of the
@@ -56,8 +59,9 @@ public struct EnhancerOptions: Sendable, Hashable {
         settings.upsampleKhz != nil || settings.dsdOut != nil
     }
 
-    /// The phone remote is a computer's (a phone is the remote).
-    public var hasRemote: Bool { platform == .mac }
+    /// The phone remote is a computer's (a phone is the remote), and a page the app serves: none
+    /// in the Mac App Store build.
+    public var hasRemote: Bool { platform == .mac && serves }
 
     /// Exclusive access is the Mac's to choose (the output sheet).
     public var hasExclusive: Bool { platform == .mac }
