@@ -10,6 +10,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.local.hifi.core.AlbumChecks
@@ -85,6 +86,11 @@ class AppCore(private val app: App, val backend: Backend) {
 
     init {
         if (backend is FakeBackend) player.adoptQueue(backend.sampleQueue, 0)
+        val boot = runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT) }.getOrDefault(0).toString()
+        if (settings.string("boot", "") != boot) {
+            player.rebooted()
+            settings.putString("boot", boot)
+        }
         player.load()
         scope.launch {
             // The remembered queue loses what is gone, once the library has been looked at whole
@@ -305,8 +311,8 @@ class AppCore(private val app: App, val backend: Backend) {
      * Android's own outputs coming and going. Headphones pulled out or Bluetooth ones gone:
      * Android's "becoming noisy" (sent before the sound moves to the speaker) pauses what plays,
      * as in other players. Any output coming or going: the list is read again at once, so it
-     * never keeps one that is gone (nor misses one back). Headphones in the jack: the player
-     * moves to them ([plugged]); a USB DAC's plug is left to [watchUsb]. See
+     * never keeps one that is gone (nor misses one back). Headphones, wired or Bluetooth: the
+     * player moves to them ([plugged]); a USB DAC's plug is left to [watchUsb]. See
      * PlayerState.becomingNoisy, refreshDevices and outputPlugged.
      */
     private fun watchOutputs(app: App) {
@@ -324,13 +330,13 @@ class AppCore(private val app: App, val backend: Backend) {
         val callback = object : AudioDeviceCallback() {
             private var first = true
             override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
-                val jack = added.filter { known.add(it.id) && it.isSink && isJack(it) }
+                val headphones = added.filter { known.add(it.id) && it.isSink && (isJack(it) || isBluetooth(it)) }
                 if (first) {
                     first = false
-                    if (jack.isEmpty()) return
+                    if (headphones.isEmpty()) return
                 }
                 if (added.any { it.isSink }) player.outputsChanged()
-                for (d in jack) plugged(Plugged.Wired(d.id))
+                for (d in headphones) plugged(Plugged.Headphones(d.id))
             }
 
             override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
@@ -363,6 +369,12 @@ class AppCore(private val app: App, val backend: Backend) {
         /** A headset or headphones in the jack. */
         fun isJack(d: AudioDeviceInfo): Boolean =
             d.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || d.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+
+        /** Bluetooth headphones or a speaker, for music: the types the engine lists as Bluetooth
+         *  (android_out.rs, classify; not the call profile, SCO). */
+        fun isBluetooth(d: AudioDeviceInfo): Boolean =
+            d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || d.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                d.type == AudioDeviceInfo.TYPE_BLE_SPEAKER || d.type == AudioDeviceInfo.TYPE_BLE_BROADCAST
 
         /** With the app swiped away, a pause this long ends the session (see [taskRemoved]). */
         const val AWAY_PAUSE_MS = 10 * 60 * 1000L
