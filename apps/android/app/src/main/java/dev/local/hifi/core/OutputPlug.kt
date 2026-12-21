@@ -12,8 +12,8 @@ var UiSettings.playOnPlug: Boolean
  * back each time our own driver gives a DAC back to Android).
  */
 sealed interface Plugged {
-    /** Headphones in the jack, or Bluetooth ones (or a Bluetooth speaker) connected. */
-    data class Headphones(val androidId: Int) : Plugged
+    /** Headphones in the jack, or Bluetooth ones (or a Bluetooth speaker) connected ([wireless]). */
+    data class Headphones(val androidId: Int, val wireless: Boolean = false) : Plugged
 
     /** A USB DAC, by the uid the engine lists it under (UsbAudio.outputUid). */
     data class Usb(val uid: String) : Plugged
@@ -31,23 +31,38 @@ fun pluggedOutput(p: Plugged, devices: List<Device>): Device? = when (p) {
 }
 
 /**
+ * A wire comes before Bluetooth: [plugged], a Bluetooth output that has just connected, does not
+ * take the sound from [selected] while that is a wired one still there (a USB DAC, the jack, a
+ * line or HDMI output). Picked by hand, it plays as any other.
+ */
+fun wireKeepsSound(plugged: Device, devices: List<Device>, selected: String): Boolean =
+    plugged.transport == "Bluetooth" && devices.find { it.uid == selected }?.isWired == true
+
+/**
  * Headphones connected before the player started, which no plug told of: the output to start
  * on instead of the phone's own speaker, or null to stay on [selected]. Only away from the
- * speaker: any other output kept from last time is the user's. [speakerOver]: the headphones
- * the speaker was picked over ([headphonesBeside]); still connected, they are passed over
- * (connected again they have a new uid, and are taken).
+ * speaker: any other output kept from last time is the user's. Wired ones come before Bluetooth
+ * ones, and so does a USB DAC (which alone doesn't take over from the speaker here).
+ * [speakerOver]: the outputs the speaker was picked over ([headphonesBeside]); still connected,
+ * they are passed over (headphones connected again have a new uid, and are taken).
  */
 fun headphonesAtStart(devices: List<Device>, selected: String, speakerOver: List<String>): Device? {
     if (devices.find { it.uid == selected }?.isSpeaker != true) return null
     val there = devices.filter { it.isHeadphones && it.uid !in speakerOver }
-    return there.find { it.isDefault } ?: there.firstOrNull()
+    if (there.isEmpty()) return null
+    return there.find { it.isWired }
+        ?: devices.find { it.transport == "Usb" && it.uid !in speakerOver }
+        ?: there.find { it.isDefault }
+        ?: there.first()
 }
 
-/** The headphones connected while the output [uid] is picked by hand, when that is the phone's
- *  speaker: the choice [headphonesAtStart] keeps to. Empty for any other output. */
+/** The headphones and USB DACs connected while the output [uid] is picked by hand, when that is
+ *  the phone's speaker: the choice [headphonesAtStart] keeps to. Empty for any other output. */
 fun headphonesBeside(devices: List<Device>, uid: String): List<String> =
-    if (devices.find { it.uid == uid }?.isSpeaker == true) devices.filter { it.isHeadphones }.map { it.uid } else emptyList()
+    if (devices.find { it.uid == uid }?.isSpeaker != true) emptyList()
+    else devices.filter { it.isHeadphones || it.transport == "Usb" }.map { it.uid }
 
 // (The engine's own names for Android's built-in outputs: android_out.rs, classify.)
 private val Device.isSpeaker get() = transport == "BuiltIn" && name == "Speaker"
+private val Device.isWired get() = !network && transport != "Bluetooth" && !isSpeaker
 private val Device.isHeadphones get() = transport == "Bluetooth" || (transport == "BuiltIn" && name == "Headphones")

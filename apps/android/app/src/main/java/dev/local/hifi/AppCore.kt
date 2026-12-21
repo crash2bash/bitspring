@@ -312,7 +312,7 @@ class AppCore(private val app: App, val backend: Backend) {
      * Android's "becoming noisy" (sent before the sound moves to the speaker) pauses what plays,
      * as in other players. Any output coming or going: the list is read again at once, so it
      * never keeps one that is gone (nor misses one back). Headphones, wired or Bluetooth: the
-     * player moves to them ([plugged]); a USB DAC's plug is left to [watchUsb]. See
+     * player moves to them ([plugged]; Bluetooth ones not from a wired output); a USB DAC's plug is left to [watchUsb]. See
      * PlayerState.becomingNoisy, refreshDevices and outputPlugged.
      */
     private fun watchOutputs(app: App) {
@@ -336,7 +336,7 @@ class AppCore(private val app: App, val backend: Backend) {
                     if (headphones.isEmpty()) return
                 }
                 if (added.any { it.isSink }) player.outputsChanged()
-                for (d in headphones) plugged(Plugged.Headphones(d.id))
+                for (d in headphones) plugged(Plugged.Headphones(d.id, wireless = isBluetooth(d)))
             }
 
             override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
