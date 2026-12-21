@@ -1054,12 +1054,14 @@ class PlayerState(
                 // (Not under a blind test, which has the player: the next look does it.)
                 val back = if (blindTest) null else OutputsGone.back(devices, leftBehind, standIn, selected, leftWith)
                 if (back != null) {
-                    Log.i(TAG, "outputs: ${back.name} is back, picked again")
                     // (The track goes on there from where it is now: out of sight, the last
                     // status can be long out of date.)
                     runCatching { catchUp() }
-                    // (Unless another one was picked during that look.)
-                    if (selected == standIn) selectOutput(back.uid)
+                    // (Unless another one was picked during that look, or the user plays on
+                    // over the wire that stood in for Bluetooth headphones.)
+                    val stays = status.playing && wireKeepsSound(back, devices, selected)
+                    Log.i(TAG, "outputs: ${back.name} is back" + if (stays) ", the wired output plays on" else ", picked again")
+                    if (selected == standIn && !stays) selectOutput(back.uid)
                 }
                 if (back != null || selected != standIn) forgetLeftBehind()
             }
@@ -1178,19 +1180,34 @@ class PlayerState(
      *  for its output gives way to whatever came after it. */
     private var plugs = 0
 
+    /** The plug ([plugs]) of a wired output still waited for; 0 for none. [afterWire]: Bluetooth
+     *  headphones connected meanwhile, looked at once that is over (the wire may never come up). */
+    private var wirePlug = 0
+    private var afterWire: (() -> Unit)? = null
+
     /** A blind test (AbxState) has the engine's player: no plug moves the output under it. */
     var blindTest = false
 
     /**
      * Headphones (wired or Bluetooth) or a USB DAC were plugged in (AppCore): what plays moves
      * to it, its own processing and Bit-perfect choice with it (they are kept per output), as
-     * Android itself routes to what was plugged in last. Whatever was picked before: plugging in is the choice.
+     * Android itself routes to what was plugged in last. Whatever was picked before: plugging in
+     * is the choice, but for Bluetooth, which doesn't take the sound from a wired output
+     * ([wireKeepsSound]), nor from one just plugged in and still waited for.
      * Not away from a network player, which the phone only steers, nor during a blind test.
      * With [mayPlay] true once the output is there ("Play when headphones are connected", and a
      * session or the screens to play with), what is paused or stopped plays on there.
      */
     fun outputPlugged(p: Plugged, mayPlay: () -> Boolean) {
+        val wireless = p is Plugged.Headphones && p.wireless
+        if (wireless && wirePlug != 0 && wirePlug == plugs) {
+            afterWire = { outputPlugged(p, mayPlay) }
+            return
+        }
+        // (Another output was picked since they connected: that stands.)
+        if (wirePlug != plugs) afterWire = null
         val mine = ++plugs
+        if (!wireless) wirePlug = mine
         // (Looking at the outputs below may pick this one already, as the one that went and is
         // back, see [refreshDevices]: that switch is then the one waited for.)
         val before = switching
@@ -1219,6 +1236,10 @@ class PlayerState(
             // the last event, and the switch restarts it at the status's position.
             runCatching { catchUp() }
             if (!there() || blindTest) return@launch
+            if (wireKeepsSound(d, devices, selected)) {
+                Log.i(TAG, "outputs: ${d.name} connected, the wired output stays")
+                return@launch
+            }
             if (selected != d.uid) {
                 forgetLeftBehind()
                 selectOutput(d.uid)
@@ -1238,6 +1259,13 @@ class PlayerState(
                 // not go on from the speaker. Another output picked meanwhile is the user's.)
                 if (devices.none { it.uid == d.uid }) pauseForGoneOutput("${d.name} went as it was to play")
             }
+        }.invokeOnCompletion {
+            if (wirePlug != mine) return@invokeOnCompletion
+            wirePlug = 0
+            val next = afterWire
+            afterWire = null
+            // (Not once another output was picked meanwhile.)
+            if (mine == plugs) next?.invoke()
         }
     }
 
