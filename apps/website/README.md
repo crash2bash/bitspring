@@ -31,11 +31,11 @@ texts in `src/i18n/locales/<code>.json` (`en.json` is the source; missing keys f
 - iPhone / iPad: straight to the App Store. The exception is the site's own "Other platforms"
   button, which links to `/download/#all` so iPhone visitors can look around.
 - Mac: a choice between the Mac App Store and the .dmg file.
-- Windows: the .exe installer; Android: Google Play or .apk.
+- Windows: Microsoft Store or the .exe installer; Android: Google Play or the .apk.
 - `/download/#windows` etc. features that platform; `?platform=mac` overrides detection.
 
 The home page's main button does the same in one step (iPhone → App Store, Windows →
-Microsoft Store, Mac → the choice on `/download/`). The Windows .exe, the build with streaming,
+Microsoft Store, Mac and Android → the choice on `/download/`). The Windows .exe, the build with streaming,
 stays on `/download/`.
 
 ## Release notes

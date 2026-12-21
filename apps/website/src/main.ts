@@ -26,7 +26,8 @@ const $$ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = doc
 // The main button offers the build for the visitor's device: an iPhone goes straight to the
 // App Store, Windows to the Microsoft Store (the .exe installer, the build with streaming, is one
 // click further, on the download page), a Mac goes to the download page to choose between the
-// App Store and a .dmg, Linux to choose between the AppImage and a .deb. "Other platforms" always leads to that page.
+// App Store and a .dmg, Android between Google Play and the .apk, Linux between the AppImage and a
+// .deb. "Other platforms" always leads to that page.
 
 const platform: Platform = detectPlatform();
 
@@ -39,8 +40,9 @@ function primaryDownload(p: Platform): { href: string; label: string; direct: bo
       const href = LINKS.windowsStore || LINKS.windowsFile;
       return href ? { href, label: t("cta.windows"), direct: true } : soon("cta.windows_soon");
     }
+    // The hash keeps ?platform=android: the download page would detect the real device again.
     case "android":
-      return LINKS.android ? { href: LINKS.android, label: t("cta.android"), direct: true } : soon("cta.android_soon");
+      return { href: downloadUrl + "#android", label: t(isAvailable("android") ? "cta.android" : "cta.android_soon"), direct: false };
     case "mac":
       return { href: downloadUrl, label: t(isAvailable("mac") ? "cta.mac" : "cta.mac_soon"), direct: false };
     // Two formats (AppImage, .deb): the download page explains which.
@@ -66,9 +68,7 @@ for (const li of $$<HTMLElement>("[data-platform]")) {
   const status = li.querySelector("[data-status]");
   if (status) status.textContent = t("dl.soon");
 }
-const androidStatus = document.querySelector('[data-platform="android"] [data-status]');
-if (androidStatus && LINKS.android) androidStatus.textContent = /play\.google\./.test(LINKS.android) ? "Google Play" : "APK";
-// Mac and Windows: name the store and/or the file, whichever are actually out.
+// Mac, Windows and Android: name the store and/or the file, whichever are actually out.
 const both = (store: string | null, storeName: string, file: string | null, fileName: string) =>
   [store && storeName, file && fileName].filter(Boolean).join(" · ");
 const macStatus = document.querySelector('[data-platform="mac"] [data-status]');
@@ -76,6 +76,9 @@ if (macStatus && isAvailable("mac")) macStatus.textContent = both(LINKS.macAppSt
 const winStatus = document.querySelector('[data-platform="windows"] [data-status]');
 if (winStatus && isAvailable("windows"))
   winStatus.textContent = both(LINKS.windowsStore, "Microsoft Store", LINKS.windowsFile, ".exe");
+const androidStatus = document.querySelector('[data-platform="android"] [data-status]');
+if (androidStatus && isAvailable("android"))
+  androidStatus.textContent = both(LINKS.androidStore, "Google Play", LINKS.android, ".apk");
 
 // ---- smooth scroll -------------------------------------------------------------------------
 // Lenis interpolates wheel input, which is what makes notched Windows mice glide like a trackpad.

@@ -17,7 +17,9 @@ export const LINKS: {
   windowsStore: string | null;
   /** Direct installer .exe download. */
   windowsFile: string | null;
-  /** Google Play page or a direct .apk download. */
+  /** Google Play page: updates through the store, without streaming or "All files access". */
+  androidStore: string | null;
+  /** Direct .apk download. */
   android: string | null;
   /** AppImage: runs on any distribution; updates itself. */
   linuxFile: string | null;
@@ -30,6 +32,7 @@ export const LINKS: {
   iosAppStore: "https://apps.apple.com/app/id6841891518",
   windowsStore: "https://apps.microsoft.com/detail/9NDVJBXLSHVM",
   windowsFile: downloads.windowsFile.url,
+  androidStore: "https://play.google.com/store/apps/details?id=app.bitspring.player",
   android: downloads.android.url,
   linuxFile: downloads.linuxFile.url,
   linuxDeb: downloads.linuxDeb.url,
