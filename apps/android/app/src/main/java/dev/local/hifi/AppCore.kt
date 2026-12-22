@@ -74,7 +74,11 @@ class AppCore(private val app: App, val backend: Backend) {
     /** Where listening stopped, kept across starts; not by the stand-in engine, whose demo
      *  queue is no one's (and which shares the settings' folder in a debug build). */
     private val resume = if (backend is FakeBackend) null else ResumeStore(app.filesDir)
-    val player = PlayerState(api, settings, scope, marks, labels, resume, { library.trackOf(it) }) { uid -> usbAccessOverride ?: UsbAccess.granted(app, uid) }
+    val player = PlayerState(
+        api, settings, scope, marks, labels, resume, { library.trackOf(it) },
+        usbAccess = { uid -> usbAccessOverride ?: UsbAccess.granted(app, uid) },
+        usbRequest = { uid -> UsbAccess.ask(app, uid) },
+    )
     val library = LibraryState(api, scope, labels)
     val updates = Updates(api, scope)
     val checks = AlbumChecks(api, scope, library)

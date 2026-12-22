@@ -4,24 +4,26 @@ import android.content.Context
 import android.hardware.usb.UsbManager
 
 /**
- * Whether the app may open the USB DAC behind an output, as Android's UsbManager says: what the
+ * The app's access to the USB DAC behind an output, as Android's UsbManager has it: what the
  * screens go by to say that "Bit-perfect for USB DACs" can't work because access was refused or
- * never answered. Read-only: asking is [UsbAudio.requestPermission]'s, which Rust calls.
+ * never answered, and how "Ask again" has Android ask with nothing playing. (A track that starts
+ * asks by itself: Rust calls [UsbAudio.requestPermission].)
  */
 object UsbAccess {
-    /** The output's uid names its DAC: `android:usb:<vendor>:<product>[:<version>][#<device id>]`
-     *  (hex ids; crates/engine/src/usb_audio/listing.rs `stable_uid`). */
-    private val UID = Regex("^android:usb:([0-9a-f]{4}):([0-9a-f]{4})(?::[^#]*)?(?:#(\\d+))?$")
+    /** Longest wait for the user's answer, as the engine's own (android_out.rs, PERMISSION_WAIT). */
+    private const val ANSWER_WAIT_MS = 60_000L
 
     /** True: the app has access; false: it hasn't; null: [uid] is no USB DAC attached now. */
     fun granted(ctx: Context, uid: String): Boolean? {
-        val m = UID.find(uid) ?: return null
-        val vendor = m.groupValues[1].toInt(16)
-        val product = m.groupValues[2].toInt(16)
-        val id = m.groupValues[3].toIntOrNull()
-        val manager = ctx.getSystemService(Context.USB_SERVICE) as UsbManager? ?: return null
-        val device = manager.deviceList.values.firstOrNull { it.vendorId == vendor && it.productId == product && (id == null || it.deviceId == id) }
-            ?: return null
-        return manager.hasPermission(device)
+        val device = UsbAudio.attachedAs(ctx, uid) ?: return null
+        return (ctx.getSystemService(Context.USB_SERVICE) as UsbManager?)?.hasPermission(device)
+    }
+
+    /** Bring up Android's question about output [uid]'s DAC and wait for the answer (at
+     *  once when the app has access already, or the DAC is gone): the id of the USB
+     *  device access wasn't given to, or null. Blocks: never on the main thread. */
+    fun ask(ctx: Context, uid: String): Int? {
+        val device = UsbAudio.attachedAs(ctx, uid) ?: return null
+        return device.deviceId.takeIf { UsbAudio.requestPermission(ctx, it, ANSWER_WAIT_MS) != 1 }
     }
 }

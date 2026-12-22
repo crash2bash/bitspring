@@ -63,6 +63,10 @@ class PlayerState(
     /** Whether the app may open output uid's USB DAC (null: no USB DAC), as Android says. A
      *  call to the system: made off the main thread ([recheckUsbAccess]). */
     private val usbAccess: (String) -> Boolean? = { null },
+    /** Has Android ask the user for access to output uid's USB DAC and waits for the answer (a
+     *  minute at most): the USB device it wasn't given for, or null (given, or the DAC is gone).
+     *  Blocks: made off the main thread ([askUsbAgain]). */
+    private val usbRequest: (String) -> Int? = { null },
 ) {
     var status by mutableStateOf(Status())
         private set
@@ -256,13 +260,26 @@ class PlayerState(
 
     /** Ask Android for the DAC again: the engine forgets the refusal, and what plays starts
      *  again where it was (as it was, paused or not), which brings up Android's question. With
-     *  nothing playing, the next track asks. Not during the channel test, which is no track of
-     *  the queue's to restart (the queue's track starts after it, and asks then). */
+     *  no track of the queue's to restart (nothing loaded, the queue's end, the channel test),
+     *  the question comes up by itself and nothing starts; a track started while it is up waits
+     *  for the same answer. */
     fun askUsbAgain() {
+        val uid = selected
         scope.launch {
-            runCatching { api.usbAskAgain(selected) }
-            if (canRestartQueueTrack) playIndexNow(q.index, status.position, status.paused)
+            runCatching { api.usbAskAgain(uid) }
+            if (canRestartQueueTrack) {
+                playIndexNow(q.index, status.position, status.paused)
+            } else {
+                val denied = withContext(Dispatchers.IO) {
+                    runCatching { usbRequest(uid) }.onFailure { Log.w(TAG, "asking for access to the USB DAC: $it") }.getOrNull()
+                }
+                // (Else the next track would put the same question again, over this one if it
+                // was left unanswered.)
+                if (denied != null) runCatching { api.usbNotAllowed(denied) }
+            }
             recheckUsbAccess()
+            // (The list has the DAC's own rates again, unless it was refused again.)
+            refreshDevicesSoon()
         }
     }
 

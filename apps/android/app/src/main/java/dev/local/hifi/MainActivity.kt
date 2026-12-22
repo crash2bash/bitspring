@@ -172,6 +172,12 @@ class MainActivity : ComponentActivity() {
      *  Android hid, or no longer. (App.onCreate notes what the first scan sees.) */
     override fun onResume() {
         super.onResume()
+        // (Android's question about a USB DAC only pauses the activity: its answer may be new.)
+        // (Once the app has started: the first resume can come before the settings are in.)
+        lifecycleScope.launch {
+            (application as App).awaitStart()
+            model.player.recheckUsbAccess()
+        }
         val now = AllFilesAccess.readsAll(this)
         if (now == AllFilesAccess.granted.value) return
         AllFilesAccess.granted.value = now
