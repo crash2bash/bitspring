@@ -32,7 +32,7 @@ export function isAvailable(p: Platform): boolean {
     case "windows":
       return !!(LINKS.windowsStore || LINKS.windowsFile);
     case "android":
-      return !!LINKS.android;
+      return !!(LINKS.androidStore || LINKS.android);
     case "linux":
       return !!(LINKS.linuxFile || LINKS.linuxDeb);
     default:

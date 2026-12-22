@@ -89,7 +89,7 @@ them, and off means bit-perfect again.
 | **Mac**, Apple Silicon and Intel | [BitSpring-mac.dmg](https://bitspring.app/download/#mac) |
 | **Windows** 10 and 11 | [Microsoft Store](https://apps.microsoft.com/detail/9NDVJBXLSHVM) (no Qobuz or TIDAL) or [BitSpring-windows-setup.exe](https://bitspring.app/download/#windows) |
 | **Linux**, any distribution | [AppImage or .deb](https://bitspring.app/download/#linux) (the AppImage updates itself; the .deb is for Ubuntu, Debian and Mint) |
-| **Android** 9 and later | [BitSpring-android.apk](https://bitspring.app/download/#android) |
+| **Android** 9 and later | [Google Play](https://play.google.com/store/apps/details?id=app.bitspring.player) (no Qobuz or TIDAL) or [BitSpring-android.apk](https://bitspring.app/download/#android), which also reads DSD, SACD images, CUE sheets and zip or rar archives from the phone's storage |
 | **iPhone** | [App Store](https://apps.apple.com/app/id6841891518) (free; no Qobuz or TIDAL) |
 
 Install notes for each platform are at [bitspring.app/download](https://bitspring.app/download/).
