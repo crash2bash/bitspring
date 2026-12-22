@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.30.9",
+    "tag": "android-v0.30.9",
+    "name": "BitSpring 0.30.9 for Android",
+    "date": "2026-12-22T09:28:43Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/android-v0.30.9",
+    "notes": "- **Bluetooth headphones**: when they connect, the sound moves to them by itself.\n- **Wired comes first**: while the sound goes to wired headphones or a USB DAC, Bluetooth headphones connecting don't take it over. Pick them in the output list to listen through them.\n- **Headphones connected before the start** are picked when you open the player.\n- **The speaker stays chosen**: pick it while headphones are connected, and it is still chosen after a restart.\n- **Scanning the library** shows how many files have been found so far.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.30.2",
     "tag": "linux-v0.30.2",
     "name": "BitSpring 0.30.2 for Linux",
