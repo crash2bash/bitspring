@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.30.10",
+    "tag": "android-v0.30.10",
+    "name": "BitSpring 0.30.10 for Android",
+    "date": "2026-12-24T13:58:07Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/android-v0.30.10",
+    "notes": "- **Calls**: an incoming call pauses the music, and it goes on from the same place after the call. Paused before the call, it stays paused.\n- **Other players and videos**: when another app starts playing, the music pauses until you press Play.\n- **A track started during a call** waits and plays when the call ends.\n- **USB DAC**: during a call or while another app plays, BitSpring lets go of the DAC, and takes it back when the music goes on.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.30.9",
     "tag": "android-v0.30.9",
     "name": "BitSpring 0.30.9 for Android",
