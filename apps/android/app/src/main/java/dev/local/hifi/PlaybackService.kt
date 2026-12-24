@@ -14,6 +14,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.VolumeProvider
@@ -32,6 +33,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import dev.local.hifi.core.AudioFocusRules
 import dev.local.hifi.core.VolumeKeyHold
 import dev.local.hifi.core.VolumeUndo
 
@@ -51,6 +53,10 @@ import dev.local.hifi.core.VolumeUndo
  * away from Recents while nothing is heard (paused, finished, nothing loaded) stops playback and
  * takes the controls away ([onTaskRemoved], [AppCore.taskRemoved]); while music plays it goes on,
  * with the controls, until it stops for good.
+ *
+ * Android's audio focus is kept here too ([AudioFocusRules]): a call or another app's sound
+ * pauses the music, a USB DAC our driver holds goes back to Android at once (so the ringtone and
+ * the call can be heard on it), and after a call the music goes on where it stopped.
  */
 class PlaybackService : Service() {
   companion object {
@@ -70,6 +76,10 @@ class PlaybackService : Service() {
     /** The previous queue entry however far into the track (a long press of the volume down
      *  key; CMD_PREV restarts a track past its first 3 s, as the button does). */
     private const val CMD_PREV_ENTRY = 6
+    /** Pause and give the output back to Android at once: another app is to be heard. */
+    private const val CMD_YIELD = 7
+    /** That app is done: what was paused for it plays on (where it is gone, nothing starts). */
+    private const val CMD_RESUME = 8
 
     @JvmStatic external fun nativeCommand(cmd: Int, arg: Double)
     /** The volume keys or the system's volume panel set the volume of what our USB driver
@@ -198,7 +208,10 @@ class PlaybackService : Service() {
       val s = MediaSession(ctx.applicationContext, "BitSpring")
       s.setCallback(object : MediaSession.Callback() {
         override fun onPlay() = nativeCommand(CMD_PLAY, 0.0)
-        override fun onPause() = nativeCommand(CMD_PAUSE, 0.0)
+        override fun onPause() {
+          staysPaused()
+          nativeCommand(CMD_PAUSE, 0.0)
+        }
         override fun onSkipToNext() = nativeCommand(CMD_NEXT, 0.0)
         override fun onSkipToPrevious() = nativeCommand(CMD_PREV, 0.0)
         override fun onSeekTo(pos: Long) = nativeCommand(CMD_SEEK, pos / 1000.0)
@@ -736,11 +749,91 @@ class PlaybackService : Service() {
       }
     }
 
-    /** Position and play state; Android runs the clock on from here by itself. */
-    @JvmStatic fun progress(ctx: Context, positionMs: Long, isPlaying: Boolean) = onMain {
+    /** (Asked from Rust's threads too, [mayPlay]: used only in [follow] and under its lock.
+     *  Nothing done under it waits for Rust.) */
+    private val focus = AudioFocusRules()
+    /** What plays is on a network player, which the phone only steers ([progress]): a call on the
+     *  phone doesn't pause the living room. */
+    private var onNetwork = false
+    private var focusRequest: AudioFocusRequest? = null
+    /** How long music that has the focus may take to be heard, at a start or after a call (its
+     *  DAC taken again, its file opened from a network folder). */
+    private const val START_MS = 30_000L
+    /** Runs [START_MS] after the last such start: each has the whole time to itself. */
+    private var startTimer: Runnable? = null
+
+    /**
+     * Rust, on its own thread, before music starts on an output of this phone: true if it may.
+     * False during a call: it stays paused, and starts by itself after it ([AudioFocusRules]).
+     * Asked before the start rather than on its report: a DAC our driver took for a moment
+     * would be gone from the call.
+     */
+    @JvmStatic fun mayPlay(ctx: Context): Boolean = synchronized(focus) {
+      follow(ctx) { asks() }
+      !focus.waits
+    }
+
+    /** Let the audio focus go as the music stops being heard on this phone (and ask for it, where
+     *  the start didn't: [mayPlay]). */
+    private fun syncFocus(ctx: Context) = follow(ctx) { sounds(live && playing && !onNetwork) }
+
+    /** Tell [focus] what happened, and do what it answers. */
+    private fun follow(ctx: Context, event: AudioFocusRules.() -> AudioFocusRules.Do): Unit = synchronized(focus) {
+      val app = ctx.applicationContext
+      val audio = app.getSystemService(AudioManager::class.java)
+      val before = focus.starting
+      val what = focus.event()
+      if (focus.starting != before) {
+        startTimer?.let(main::removeCallbacks)
+        startTimer = if (focus.starting) Runnable { follow(app) { startTimedOut() } }.also { main.postDelayed(it, START_MS) } else null
+      }
+      when (what) {
+        AudioFocusRules.Do.Nothing -> {}
+        AudioFocusRules.Do.Request -> {
+          val request = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(MEDIA)
+            // Music started during a call waits for its end.
+            .setAcceptsDelayedFocusGain(true)
+            .setOnAudioFocusChangeListener({ change ->
+              Log.i("BitSpring", "audio focus: $change")
+              follow(app) { changed(change) }
+            }, main)
+            .build().also { focusRequest = it }
+          val result = audio.requestAudioFocus(request)
+          if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) Log.i("BitSpring", "audio focus: asked, answer $result")
+          follow(app) { answered(result) }
+        }
+        AudioFocusRules.Do.Abandon -> focusRequest?.let { audio.abandonAudioFocusRequest(it) }
+        AudioFocusRules.Do.Yield -> nativeCommand(CMD_YIELD, 0.0)
+        // (After more than 10 minutes Android has taken the service's foreground away, and music
+        // started now with no screen up would be frozen or muted within seconds: it stays paused.)
+        AudioFocusRules.Do.Resume ->
+          if (keepsPlayingUnseen || (app as? App)?.let { it.isStarted && it.core.player.onScreen } == true) {
+            nativeCommand(CMD_RESUME, 0.0)
+          } else {
+            Log.i("BitSpring", "audio focus: back after a long while, the music stays paused")
+            follow(app) { ended() }
+          }
+      }
+    }
+
+    /** What is paused for a call or another app stays paused after it: the listener paused it, or
+     *  its output went (AppCore). */
+    internal fun staysPaused() {
+      app?.let { ctx -> follow(ctx) { staysPaused() } }
+    }
+
+    /** Position and play state; Android runs the clock on from here by itself. [network]: a
+     *  network player plays it. */
+    @JvmStatic fun progress(ctx: Context, positionMs: Long, isPlaying: Boolean, network: Boolean) = onMain {
       // (A report from before the session ended, see [live].)
       if (!live) return@onMain
       playing = isPlaying
+      if (network != onNetwork) {
+        onNetwork = network
+        // (The end of a call doesn't start the network player for what was paused here.)
+        if (network) follow(ctx) { ended() }
+      }
       // (A long press held while the music paused or stopped doesn't skip on its release.)
       if (!isPlaying) forgetPress()
       syncWakeLock(ctx)
@@ -766,6 +859,8 @@ class PlaybackService : Service() {
       // or stopped it: a headset's or the lock screen's Play may bring it back; from elsewhere
       // it is refused, and logged.)
       if (isPlaying) backToForeground(ctx)
+      // (After it: Android 15 on refuses the focus to a service that isn't foreground.)
+      syncFocus(ctx)
       if (running != null) notifyNow(ctx)
       showOnWidgets(ctx, positionMs)
     }
@@ -793,6 +888,7 @@ class PlaybackService : Service() {
       stopPreparing()
       live = false
       playing = false
+      follow(ctx) { ended() }
       syncWakeLock(ctx, now = true)
       main.removeCallbacks(toLocal)
       // (One still starting is stopped by its onStartCommand, once it is foreground as owed.)
@@ -874,6 +970,9 @@ class PlaybackService : Service() {
       val n = build(this)
       if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
       else startForeground(NOTIFICATION_ID, n)
+      // (Android 15 on gives the focus only to an app in sight or with a foreground service, and
+      // the track's own report can come before this.)
+      follow(this) { if (refused) AudioFocusRules.Do.Request else AudioFocusRules.Do.Nothing }
     }
     if (!live && !preparing) {
       // The session ended while the service was starting, or a key of a notification already

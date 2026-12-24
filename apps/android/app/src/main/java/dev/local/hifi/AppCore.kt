@@ -104,6 +104,9 @@ class AppCore(private val app: App, val backend: Backend) {
         watchOutputs(app)
         // Settings' "Skip tracks with volume keys", for the media session (on unless switched off).
         scope.launch { snapshotFlow { settings.volumeSkip }.collect { PlaybackService.volumeSkip(app, it) } }
+        // Headphones gone during a call: the music doesn't go on from the speaker after it.
+        // (Android says "becoming noisy" only while something plays.)
+        player.onOutputGone = { PlaybackService.staysPaused() }
         watchWidgets(app)
         crashes.load()
         // (The stand-in has no updates to look for.)
@@ -280,6 +283,7 @@ class AppCore(private val app: App, val backend: Backend) {
                     usbAttached(intent)
                 } else {
                     // (A detached device may come without its interfaces: any one counts.)
+                    PlaybackService.staysPaused()
                     player.outputUnplugged()
                 }
             }
@@ -319,7 +323,10 @@ class AppCore(private val app: App, val backend: Backend) {
         if (backend is FakeBackend) return
         val noisy = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
-                if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) player.becomingNoisy()
+                if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                    PlaybackService.staysPaused()
+                    player.becomingNoisy()
+                }
             }
         }
         runCatching { ContextCompat.registerReceiver(app, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED) }
@@ -342,7 +349,10 @@ class AppCore(private val app: App, val backend: Backend) {
             override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
                 for (d in removed) known.remove(d.id)
                 if (removed.any { it.isSink }) player.outputsChanged()
-                if (removed.any { it.isSink && isJack(it) }) player.outputUnplugged()
+                if (removed.any { it.isSink && isJack(it) }) {
+                    PlaybackService.staysPaused()
+                    player.outputUnplugged()
+                }
             }
         }
         // (On the main thread, as the player's state is.)

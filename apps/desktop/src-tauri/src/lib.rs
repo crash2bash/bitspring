@@ -1189,17 +1189,35 @@ fn begin(
         dsd_out_note = None;
     }
     let bit_perfect_mode = in_bit_perfect_mode(state, &device_key::of(device));
+    // During a call: loaded paused, and through Android, as our own driver would take a USB DAC
+    // from the call by just opening it. Play, by itself after the call, starts it anew on the
+    // output as asked for (`current` keeps that).
+    let waits = !start_paused && !may_sound(device.uid());
+    let aside = waits && exclusive;
+    let track = if aside && track.is_dop() {
+        let pcm = open_for_at(&file, DsdMode::Pcm, start_at)?;
+        set_level(&dsp, &file, &pcm);
+        pcm
+    } else {
+        track
+    };
+    if aside {
+        dsp.dsd_out = None;
+    }
     let opts = PlayOptions {
-        exclusive,
+        exclusive: exclusive && !aside,
         dsp,
         start_at,
-        start_paused,
+        start_paused: start_paused || waits,
         // (Bit-perfect mode changes no sample, a seek's included.)
         fades: !state.fades_off.load(Ordering::Relaxed) && !bit_perfect_mode,
-        native_dsd: wire == DsdWire::Native,
+        native_dsd: wire == DsdWire::Native && !aside,
         bit_perfect_mode,
     };
     let (track, mut signal, dsd_note) = start_or_pcm(state, device, &file, track, opts, dsd_out_note, dsd_note)?;
+    if aside && let Some(p) = state.player.lock().unwrap().as_mut() {
+        p.let_go();
+    }
     signal.dsd_note = dsd_note.clone();
     signal.dsd_native = wire == DsdWire::Native;
     let current = Current {
@@ -1215,6 +1233,19 @@ fn begin(
     Ok(record_now(state, current, device.name().trim().to_string(), signal))
 }
 
+/// Whether music may start on output `uid` now. Android: not during a call, unless a network
+/// player plays it; it stays paused then, and starts after the call. Call with no lock on the
+/// player held.
+fn may_sound(uid: &str) -> bool {
+    #[cfg(target_os = "android")]
+    return hifi_engine::net::is_network_uid(uid) || media::may_play();
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = uid;
+        true
+    }
+}
+
 /// Make `current` what plays now: for the UI (a new `now_rev`) and the lock screen.
 /// Call with `play_lock` held.
 fn record_now(state: &AppState, current: Current, device_name: String, signal: SignalDto) -> NowPlayingDto {
@@ -1228,6 +1259,10 @@ fn record_now(state: &AppState, current: Current, device_name: String, signal: S
         album: meta.album.clone(),
         duration,
         cover: meta.cover.as_ref().map(|(_, b)| b.clone()),
+        #[cfg(target_os = "android")]
+        paused: state.player.lock().unwrap().as_ref().is_some_and(|p| p.is_paused()),
+        #[cfg(target_os = "android")]
+        network: hifi_engine::net::is_network_uid(&current.device_uid),
     };
     let path = file.to_string_lossy().into_owned();
     let file_stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1524,6 +1559,29 @@ fn release_paused_output(state: &AppState) -> Option<bool> {
     }
     let released = state.player.lock().unwrap().as_mut().is_some_and(|p| p.release_output());
     Some(released)
+}
+
+/// Android: a call or another app is to be heard now (the audio focus went to it). Pause, and
+/// give the output back at once rather than after [`PAUSE_RELEASE`]: a USB DAC our own driver
+/// holds, or that Android's bit-perfect mixer keeps for this app alone, would let nothing else be
+/// heard on it. Play, by the listener or once the focus is back, starts the track anew where it
+/// stands. A blind or channel test only pauses: Play couldn't start it again.
+#[cfg(target_os = "android")]
+pub(crate) fn yield_output(state: &AppState) {
+    let _one = state.play_lock.lock().unwrap();
+    let restartable = state.current.lock().unwrap().is_some();
+    let released = {
+        let mut player = state.player.lock().unwrap();
+        let Some(p) = player.as_mut().filter(|p| !p.is_finished()) else { return };
+        // (The fade reaches the output before the stream stops: no click.)
+        p.fade_out();
+        p.set_paused(true);
+        restartable && p.yield_output()
+    };
+    if released {
+        outputs::release_outputs_now();
+    }
+    log::info!("another app is to be heard: paused{}", if released { ", the output given back" } else { "" });
 }
 
 /// How long before the end of a track the next one in the queue is opened and lined up
@@ -2004,6 +2062,14 @@ fn play_action(play: bool, output_gone: bool) -> PlayAction {
 /// started anew the same way: it has no error to show, only no output any more.
 pub(crate) fn set_playing(state: &AppState, play: bool) {
     let _one = state.play_lock.lock().unwrap();
+    if play {
+        // (A channel check has no `current`: it asks nothing, as at its start.)
+        let uid = state.current.lock().unwrap().as_ref().map(|c| c.device_uid.clone());
+        let loaded = state.player.lock().unwrap().as_ref().is_some_and(|p| !p.is_finished());
+        if loaded && uid.is_some_and(|uid| !may_sound(&uid)) {
+            return;
+        }
+    }
     {
         let player = state.player.lock().unwrap();
         let Some(p) = player.as_ref() else { return };
@@ -2602,6 +2668,15 @@ fn start_up(app: &tauri::AppHandle) -> std::io::Result<()> {
                     .map(|p| (resume_at.unwrap_or_else(|| p.position_secs()), p.is_paused() || p.is_finished()));
                 if let Some((position, paused)) = now {
                     media::sync(&handle, rev, position, paused);
+                }
+                // No player, and none on its way: a track that didn't start. Without a word of
+                // it the session would go on "playing", with the audio focus held for nothing.
+                #[cfg(target_os = "android")]
+                if now.is_none()
+                    && let Ok(_one) = state.play_lock.try_lock()
+                    && state.player.lock().unwrap().is_none()
+                {
+                    media::stopped(rev);
                 }
             }
         }

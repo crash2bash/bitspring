@@ -9,7 +9,7 @@
 //!
 //! Same shape as `apple_media.rs` and `windows_media.rs`, so `lib.rs` drives both the same way.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::{Instant, SystemTime};
 
 use jni::objects::{JClass, JObject, JString, JValue};
@@ -28,6 +28,10 @@ pub struct TrackInfo {
     pub album: Option<String>,
     pub duration: f64,
     pub cover: Option<Vec<u8>>,
+    /// It is loaded paused (another output picked during a pause).
+    pub paused: bool,
+    /// A network player plays it, which the phone only steers.
+    pub network: bool,
 }
 
 pub(crate) fn with_env<R>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<R>) -> Option<R> {
@@ -434,6 +438,7 @@ pub extern "system" fn Java_dev_local_hifi_MainActivity_nativeFolderPicked(mut e
 struct Published {
     rev: u64,
     paused: bool,
+    network: bool,
     position: f64,
     at: Instant,
 }
@@ -472,8 +477,19 @@ pub fn set_track(_app: &AppHandle, rev: u64, t: TrackInfo) {
         )?;
         Ok(())
     });
-    *PUBLISHED.lock().unwrap() = Some(Published { rev, paused: false, position: 0.0, at: Instant::now() });
-    progress(0.0, true);
+    *PUBLISHED.lock().unwrap() = Some(Published { rev, paused: t.paused, network: t.network, position: 0.0, at: Instant::now() });
+    progress(0.0, !t.paused, t.network);
+}
+
+/// Music is about to start on an output of this phone: whether it may (see `mayPlay` in
+/// PlaybackService.kt). False during a call: it is to stay paused, and Android's audio focus
+/// starts it after the call.
+pub fn may_play() -> bool {
+    with_env(|env, ctx| {
+        let class = service_class(env, ctx)?;
+        env.call_static_method(&class, "mayPlay", "(Landroid/content/Context;)Z", &[JValue::Object(ctx)])?.z()
+    })
+    .unwrap_or(true)
 }
 
 /// The cover for the track `set_track` gave without one, found since (the album's): added to
@@ -491,14 +507,14 @@ pub fn set_cover(_app: &AppHandle, rev: u64, cover: Vec<u8>) {
     });
 }
 
-fn progress(position: f64, playing: bool) {
+fn progress(position: f64, playing: bool, network: bool) {
     with_env(|env, ctx| {
         let class = service_class(env, ctx)?;
         env.call_static_method(
             &class,
             "progress",
-            "(Landroid/content/Context;JZ)V",
-            &[JValue::Object(ctx), JValue::Long((position * 1000.0) as i64), JValue::Bool(playing.into())],
+            "(Landroid/content/Context;JZZ)V",
+            &[JValue::Object(ctx), JValue::Long((position * 1000.0) as i64), JValue::Bool(playing.into()), JValue::Bool(network.into())],
         )?;
         Ok(())
     });
@@ -526,44 +542,84 @@ pub fn sync(_app: &AppHandle, rev: u64, position: f64, paused: bool) {
                     p.paused = paused;
                     p.position = position;
                     p.at = Instant::now();
-                    true
+                    Some(p.network)
                 } else {
-                    false
+                    None
                 }
             }
-            _ => false,
+            _ => None,
         }
     };
-    if push {
-        progress(position, !paused);
+    if let Some(network) = push {
+        progress(position, !paused, network);
     }
+}
+
+/// The player is gone without a word to the session (the queue's next track didn't open):
+/// what was shown as playing has stopped where it was.
+pub fn stopped(rev: u64) {
+    let (position, network) = {
+        let mut g = PUBLISHED.lock().unwrap();
+        let Some(p) = g.as_mut().filter(|p| p.rev == rev && !p.paused) else { return };
+        p.position += p.at.elapsed().as_secs_f64();
+        p.paused = true;
+        p.at = Instant::now();
+        (p.position, p.network)
+    };
+    progress(position, false, network);
 }
 
 pub fn install(_app: &AppHandle) {}
 
+/// Play, pause and a call's pause one after another, in the order they were asked: a call that
+/// ends at once mustn't have its Play overtaken by its pause, with nothing to start the music
+/// again.
+fn in_turn(app: AppHandle, cmd: jint) {
+    static TURNS: OnceLock<mpsc::Sender<(AppHandle, jint)>> = OnceLock::new();
+    let turns = TURNS.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<(AppHandle, jint)>();
+        std::thread::spawn(move || {
+            for (app, cmd) in rx {
+                play_or_pause(&app, cmd);
+            }
+        });
+        tx
+    });
+    let _ = turns.send((app, cmd));
+}
+
+/// Commands 0, 1, 2, 7 and 8 of `nativeCommand`.
+fn play_or_pause(app: &AppHandle, cmd: jint) {
+    let state = app.state::<AppState>();
+    if cmd == 7 {
+        return crate::yield_output(&state);
+    }
+    let playing = state.player.lock().unwrap().as_ref().filter(|p| !p.is_finished()).map(|p| !p.is_paused() && p.output_error().is_none());
+    if let Some(playing) = playing {
+        // Play after the DAC went away starts the track anew there (see `set_playing`).
+        crate::set_playing(&state, matches!(cmd, 1 | 8) || (cmd == 0 && !playing));
+    } else if cmd < 2 {
+        // A finished track needs to start again, even after the engine has released it.
+        crate::remote_command(app, "resume");
+    }
+}
+
 /// Buttons in the media notification, on the lock screen, on headphones.
 /// 0 toggle, 1 play, 2 pause, 3 next, 4 previous (restarts the track past 3 s), 5 seek to
-/// `arg` seconds, 6 the previous queue entry (a long press of the volume down key).
+/// `arg` seconds, 6 the previous queue entry (a long press of the volume down key), 7 a call or
+/// another app is to be heard: pause and let the output go (see [`crate::yield_output`]), 8 it is
+/// over: what was paused for it plays on (nothing else starts, where that is gone).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeCommand(_env: JNIEnv, _class: JClass, cmd: jint, arg: jdouble) {
     let Some(app) = crate::APP.get() else { return };
     let app = app.clone();
+    if matches!(cmd, 0..=2 | 7 | 8) {
+        return in_turn(app, cmd);
+    }
     // Track changes open files: never on the UI thread that called us.
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
         match cmd {
-            0..=2 => {
-                let playing = state.player.lock().unwrap().as_ref().filter(|p| !p.is_finished()).map(|p| {
-                    !p.is_paused() && p.output_error().is_none()
-                });
-                if let Some(playing) = playing {
-                    // Play after the DAC went away starts the track anew there (see `set_playing`).
-                    crate::set_playing(&state, cmd == 1 || (cmd == 0 && !playing));
-                } else if cmd != 2 {
-                    // A finished track needs to start again, even after the engine has released it.
-                    crate::remote_command(&app, "resume");
-                }
-            }
             3 => crate::jump(&state, 1),
             4 => crate::jump(&state, -1),
             // A long press of the volume down key: the previous entry, not the button's restart.
