@@ -212,9 +212,10 @@ pub fn output_volume(uid: &str) -> Option<OutputVolume> {
     }
 }
 
-/// The app is about to end, its player already dropped: let go at once of whatever an output
-/// keeps for a few seconds after a playback for the next one. On Android that is the USB DAC our
-/// own driver holds (see `android_out::give_back_now`); nothing elsewhere.
+/// The app is about to end, its player already dropped, or another app is to be heard: let go at
+/// once of whatever an output keeps for a few seconds after a playback for the next one. On
+/// Android that is the USB DAC our own driver holds (see `android_out::give_back_now`); nothing
+/// elsewhere.
 pub fn release_outputs_now() {
     #[cfg(target_os = "android")]
     crate::android_out::give_back_now();
@@ -411,6 +412,22 @@ impl Player {
             #[cfg(target_os = "android")]
             Kind::Device(p) => p.release_output(),
             _ => false,
+        }
+    }
+    /// Another app is to be heard on this output now: as [`Player::release_output`], and also an
+    /// output Android's bit-perfect mixer keeps for this app alone.
+    pub fn yield_output(&mut self) -> bool {
+        match &mut self.kind {
+            #[cfg(target_os = "android")]
+            Kind::Device(p) => p.yield_output(),
+            _ => false,
+        }
+    }
+    /// Android: this player only holds the track's place, paused; Play starts the track anew.
+    pub fn let_go(&mut self) {
+        #[cfg(target_os = "android")]
+        if let Kind::Device(p) = &mut self.kind {
+            p.let_go();
         }
     }
     /// The output was given back during a pause ([`Player::release_output`]): this player plays

@@ -1037,6 +1037,9 @@ class PlayerState(
             // before the default takes over, so the music doesn't go on from the speaker.
             val gone = OutputsGone.gone(devices, list, selected)
             if (gone != null) {
+                // (A USB DAC's unplugging Android tells of by itself; one given back to Android
+                // for a call may leave the list for a moment.)
+                if (gone.transport != "Usb") onOutputGone?.invoke()
                 pauseForGoneOutput("${gone.name} is gone")
                 // (A stand-in gone in turn leaves the first one awaited, not itself.)
                 if (leftBehind == null || selected != standIn) {
@@ -1172,6 +1175,9 @@ class PlayerState(
         settings.putStringList(SPEAKER_OVER, headphonesBeside(devices, uid))
         selectOutput(uid)
     }
+
+    /** The output picked went away (not a USB DAC): told before another takes its place (AppCore). */
+    var onOutputGone: (() -> Unit)? = null
 
     /** The screens are up (the timer polls): a track may be started without a session on. */
     val onScreen: Boolean get() = visible

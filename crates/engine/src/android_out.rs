@@ -710,13 +710,13 @@ fn take_held(usb_id: i32) -> Option<(UsbDac<Usbfs>, Option<NativeSession>)> {
     }
 }
 
-/// The app is about to end: give back the DAC we still hold now, rather than after
-/// [`IDLE_RELEASE`]. The release timer would never get to run, and a DAC left without its
-/// kernel driver has no sound card for any other app until it is replugged (or until our next
-/// start finds it, see [`give_back_orphans`]).
+/// The app is about to end, or another app is to be heard (a call): give back the DAC we still
+/// hold now, rather than after [`IDLE_RELEASE`]. At the app's end the release timer would never
+/// get to run, and a DAC left without its kernel driver has no sound card for any other app
+/// until it is replugged (or until our next start finds it, see [`give_back_orphans`]).
 pub fn give_back_now() {
     if release_held().is_some() {
-        log::info!("USB direct: the app is closing: the DAC went back to Android at once");
+        log::info!("USB direct: the DAC went back to Android at once");
     }
 }
 
@@ -2860,7 +2860,43 @@ impl Player {
         true
     }
 
-    /// The output was given back during a long pause ([`Player::release_output`]).
+    /// Another app is to be heard now (a call): give the output back, as [`Player::release_output`]
+    /// does, and also one whose bit-perfect mixer Android keeps for us alone: while our stream
+    /// runs there, even paused, Android may leave other sound out of it. True if it was given
+    /// back now.
+    pub fn yield_output(&mut self) -> bool {
+        let Out::Android { stream, android_id, bit_perfect: true } = &mut self.out else { return self.release_output() };
+        if self.released || self.failure.lock().unwrap().is_some() {
+            return false;
+        }
+        self.io.playback.set_paused(true);
+        let _ = stream.request_stop();
+        clear_bit_perfect(*android_id);
+        self.released = true;
+        true
+    }
+
+    /// Loaded paused during a call, through Android: the stream stops, and Play starts the track
+    /// anew, on the output as the listener set it.
+    pub fn let_go(&mut self) {
+        self.io.playback.set_paused(true);
+        match &mut self.out {
+            Out::Android { stream, .. } => {
+                let _ = stream.request_stop();
+            }
+            Out::Native(stream) => {
+                stream.request_stop();
+            }
+            Out::Usb(_) => {
+                self.release_output();
+                return;
+            }
+        }
+        self.released = true;
+    }
+
+    /// The output was given back: in a long pause ([`Player::release_output`]), or for another
+    /// app ([`Player::yield_output`], [`Player::let_go`]).
     pub fn output_released(&self) -> bool {
         self.released
     }
@@ -2886,7 +2922,8 @@ impl Drop for Player {
         match &mut self.out {
             Out::Android { stream, android_id, bit_perfect } => {
                 let _ = stream.request_stop();
-                if *bit_perfect {
+                // (Given back already: the mixer may be the next playback's by now.)
+                if *bit_perfect && !self.released {
                     clear_bit_perfect(*android_id);
                 }
                 // Then the stream closes (its field drops first), then `io` joins the render thread.
