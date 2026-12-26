@@ -509,6 +509,7 @@ pub(crate) fn read_tags(path: &Path) -> Result<TrackMeta> {
             m.genre = m.genre.take().or_else(|| clean(id3.genre()));
             m.year = m.year.take().or_else(|| clean(id3.year()).map(|y| y.chars().take(4).collect()));
             m.track_number = m.track_number.or_else(|| clean(id3.track()).and_then(|t| t.split('/').next()?.trim().parse().ok()));
+            crate::cyrillic::fix(&mut m);
         }
     }
     Ok(m)

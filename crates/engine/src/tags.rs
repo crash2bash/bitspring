@@ -79,6 +79,7 @@ pub(crate) fn fill_from_file(path: &Path, meta: &mut crate::TrackMeta) {
     meta.year = meta.year.take().or_else(|| text(ItemKey::RecordingDate).or_else(|| text(ItemKey::Year)).map(|y| y.chars().take(4).collect()));
     meta.track_number = meta.track_number.or_else(|| tag.track().map(u64::from));
     meta.disc_number = meta.disc_number.or_else(|| tag.disk().map(u64::from));
+    crate::cyrillic::fix(meta);
 }
 
 /// Apply `edit` to the file at `path`, safely (see the module notes).
