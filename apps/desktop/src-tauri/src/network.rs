@@ -29,7 +29,7 @@ use tauri::{AppHandle, Manager};
 type Res<T> = Result<T, UserError>;
 
 /// Formats played from a copy in the cache: their decoders read a file, not a stream.
-const NEEDS_FILE: [&str; 7] = ["dsf", "dff", "iso", "ape", "wv", "tta", "dts"];
+const NEEDS_FILE: [&str; 6] = ["dsf", "dff", "iso", "wv", "tta", "dts"];
 /// The cache of those copies is kept under this size (oldest go first).
 const CACHE_LIMIT: u64 = 4 << 30;
 /// A file larger than this isn't copied (a whole SACD image is up to about this).

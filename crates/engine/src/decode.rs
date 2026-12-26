@@ -1617,6 +1617,9 @@ pub fn open_seekable_range_at(
     cover: Option<CoverFallback>,
     reopen: Option<Reopen>,
 ) -> Result<Arc<Track>> {
+    if ext.is_some_and(crate::lossless::streams) {
+        return crate::lossless::open_source_at(source, range, start_secs, meta, cover);
+    }
     let mut hint = Hint::new();
     if let Some(e) = ext {
         hint.with_extension(e);

@@ -127,8 +127,11 @@ pub(crate) fn header_duration(path: &Path) -> Option<f64> {
 }
 
 /// [`header_duration`] of a file read through `source` (one on a share), for the formats the
-/// PCM decoders read (`ext` its extension): None for the others, and when the header doesn't say.
+/// PCM decoders read and APE (`ext` its extension): None for the others, and when the header doesn't say.
 pub fn source_header_duration(source: Box<dyn symphonia::core::io::MediaSource>, ext: Option<&str>) -> Option<f64> {
+    if ext.is_some_and(crate::lossless::streams) {
+        return crate::lossless::source_seconds(source);
+    }
     let mss = MediaSourceStream::new(source, Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = ext {

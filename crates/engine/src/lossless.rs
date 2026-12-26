@@ -7,11 +7,13 @@
 //! `examples/`): the samples come out exactly as they went in.
 
 use std::fs::File;
-use std::io::{BufReader, Seek, SeekFrom};
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
+
+use symphonia::core::io::MediaSource;
 
 use crate::decode::{Track, TrackMeta, WINDOW_BYTES};
 
@@ -85,7 +87,6 @@ pub fn probe(path: &Path) -> Result<Info> {
 /// read: APE's header (and seek table), WavPack's first block header, TTA's stream header.
 /// None when the header doesn't say (a WavPack file of unknown length or an unusual rate).
 pub(crate) fn header_length(path: &Path) -> Option<(u64, u32)> {
-    use std::io::Read;
     match Kind::of(path)? {
         Kind::Ape => {
             let dec = ape_decoder::ApeDecoder::new(BufReader::new(File::open(path).ok()?)).ok()?;
@@ -120,13 +121,25 @@ pub(crate) fn header_length(path: &Path) -> Option<(u64, u32)> {
 /// Bytes of the ID3v2 tag a file starts with (10 bytes, a syncsafe size, and a footer when
 /// flagged), or 0.
 fn leading_tag(f: &mut File) -> u64 {
-    use std::io::Read;
     let mut b = [0u8; 10];
     if f.read_exact(&mut b).is_err() || &b[..3] != b"ID3" {
         return 0;
     }
     let size = b[6..10].iter().fold(0u64, |n, &x| n << 7 | (x & 0x7f) as u64);
     10 + size + if b[5] & 0x10 != 0 { 10 } else { 0 }
+}
+
+/// Formats played straight from a source elsewhere (a share, a media server): each frame of
+/// an APE file is found by the table in its header. The others are read whole.
+pub(crate) fn streams(ext: &str) -> bool {
+    ext.eq_ignore_ascii_case("ape")
+}
+
+/// The length in seconds of the APE file `source` holds, by its header.
+pub(crate) fn source_seconds(source: Box<dyn MediaSource>) -> Option<f64> {
+    let dec = ape_decoder::ApeDecoder::new(Elsewhere::new(source)).ok()?;
+    let i = dec.info();
+    (i.sample_rate > 0).then(|| i.total_samples as f64 / i.sample_rate as f64)
 }
 
 fn open_source(path: &Path, kind: Kind) -> Result<(Info, Box<dyn Source>)> {
@@ -143,7 +156,6 @@ fn open_source(path: &Path, kind: Kind) -> Result<(Info, Box<dyn Source>)> {
 /// file (otherwise read whole) past an ID3v2 tag in front, for what its start decodes to; the
 /// blocks or frames cut off at the end are left out.
 fn open_audio(path: &Path, kind: Kind, head: Option<u64>) -> Result<(Info, Box<dyn Source>)> {
-    use std::io::Read;
     let read = || -> Result<Vec<u8>> {
         let Some(n) = head else { return std::fs::read(path).with_context(|| format!("open {}", path.display())) };
         let mut f = File::open(path).with_context(|| format!("open {}", path.display()))?;
@@ -158,13 +170,8 @@ fn open_audio(path: &Path, kind: Kind, head: Option<u64>) -> Result<(Info, Box<d
     match kind {
         Kind::Ape => {
             let file = BufReader::new(File::open(path).with_context(|| format!("open {}", path.display()))?);
-            let dec = ape_decoder::ApeDecoder::new(file).map_err(|e| anyhow!("APE: {e}"))?;
-            let i = dec.info().clone();
-            if i.is_floating_point {
-                bail!("APE: floating-point files aren't supported");
-            }
-            let info = Info { kind, sample_rate: i.sample_rate, channels: i.channels as usize, bits: i.bits_per_sample as u32, float: false, frames: i.total_samples, meta };
-            Ok((info, Box::new(Ape { dec, next: 0, bytes: i.bytes_per_sample as usize, unsigned8: i.bits_per_sample == 8 && !i.is_signed_8bit })))
+            let (info, ape) = Ape::open(file)?;
+            Ok((info, Box::new(ape)))
         }
         Kind::WavPack => {
             let w = WavPack::new(read()?)?;
@@ -192,7 +199,37 @@ pub fn open_at(path: &Path, start_secs: f64) -> Result<Arc<Track>> {
 /// of that part, decoding stops at its end, and the sheet's tags (`meta`) win over the file's.
 pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: f64, meta: TrackMeta) -> Result<Arc<Track>> {
     let kind = Kind::of(path).ok_or_else(|| anyhow!("not an APE, WavPack or TTA file"))?;
-    let (info, mut source) = open_source(path, kind)?;
+    let (info, source) = open_source(path, kind)?;
+    play(info, source, range, start_secs, meta, |track, _| crate::dts::sniff_track(path, track))
+}
+
+/// [`open_range_at`] for an APE file read through `source` as it plays (one on a share or a
+/// media server). `cover`: where to get a picture if neither `meta` nor the file has one.
+pub(crate) fn open_source_at(source: Box<dyn MediaSource>, range: Option<crate::cue::Range>, start_secs: f64, mut meta: TrackMeta, cover: Option<crate::CoverFallback>) -> Result<Arc<Track>> {
+    let mut source = Elsewhere::new(source);
+    let tags = read_tags_of(&mut source).unwrap_or_default();
+    // The file's own picture is its own; one from elsewhere is asked for only without it.
+    if meta.cover.is_none() && tags.cover.is_none() {
+        meta.cover = cover.and_then(|f| f());
+    }
+    let (mut info, ape) = Ape::open(source)?;
+    info.meta = tags;
+    play(info, Box::new(ape), range, start_secs, meta, |track, source| {
+        crate::dts::sniff_track_with(track, |feed| feed_pcm16(source, feed))
+    })
+}
+
+/// Play what `source` decodes to (see [`open_range_at`]). `sniff` looks for DTS hidden in its
+/// PCM; it may read from the source.
+fn play(
+    info: Info,
+    mut source: Box<dyn Source>,
+    range: Option<crate::cue::Range>,
+    start_secs: f64,
+    meta: TrackMeta,
+    sniff: impl FnOnce(&Track, &mut dyn Source) -> Option<crate::dts::Found>,
+) -> Result<Arc<Track>> {
+    let kind = info.kind;
     if info.channels == 0 || info.sample_rate == 0 || !(8..=32).contains(&info.bits) {
         bail!("{}: implausible format ({} Hz, {} ch, {} bit)", kind.name(), info.sample_rate, info.channels, info.bits);
     }
@@ -220,7 +257,7 @@ pub fn open_range_at(path: &Path, range: Option<crate::cue::Range>, start_secs: 
     track.float = info.float;
     // DTS hidden in the PCM (DTS-CD): the track is what the DTS stream decodes to. Decoding
     // then starts a little ahead of the point, for the DTS decoder to settle.
-    let mut cd = crate::dts::sniff_track(path, &track).map(|found| crate::dts::Cd::new(found, &mut track));
+    let mut cd = sniff(&track, &mut *source).map(|found| crate::dts::Cd::new(found, &mut track));
     let back = cd.as_ref().map_or(0, |cd| (cd.pre_roll() as u64).min(first + start));
     let mut skip = source.seek(first + start - back)? + back as usize;
     let track = Arc::new(track.starting_at(start as usize).windowed(WINDOW_BYTES));
@@ -299,6 +336,11 @@ pub(crate) fn pcm16(path: &Path, each: impl FnMut(&[i16]) -> bool) -> Result<()>
 fn pcm16_within(path: &Path, head: u64, mut each: impl FnMut(&[i16]) -> bool) -> Result<()> {
     let kind = Kind::of(path).ok_or_else(|| anyhow!("not an APE, WavPack or TTA file"))?;
     let (_, mut source) = open_audio(path, kind, Some(head))?;
+    feed_pcm16(&mut *source, &mut each)
+}
+
+/// What `source` goes on to decode to, as [`pcm16`] hands it on.
+fn feed_pcm16(source: &mut dyn Source, each: &mut dyn FnMut(&[i16]) -> bool) -> Result<()> {
     let mut pcm: Vec<i16> = Vec::new();
     while let Some(block) = source.next()? {
         pcm.clear();
@@ -314,16 +356,125 @@ fn pcm16_within(path: &Path, head: u64, mut each: impl FnMut(&[i16]) -> bool) ->
 // Monkey's Audio
 // ---------------------------------------------------------------------------------------------
 
-struct Ape {
-    dec: ape_decoder::ApeDecoder<BufReader<File>>,
+/// A file on a share or a media server, as the APE decoder needs it read. It takes a frame's
+/// bytes in one call, and all of them (a source gives what it has at hand); and it goes a few
+/// bytes back from the end of one frame for the next, which would be a new request each time.
+struct Elsewhere {
+    source: Box<dyn MediaSource>,
+    pos: u64,
+    /// What was read last, and where in the file it starts. The source stands at its end.
+    held: Vec<u8>,
+    held_at: u64,
+}
+
+impl Elsewhere {
+    /// Asked of the source in one go.
+    const PIECE: usize = 64 << 10;
+    /// Kept of what was read before, for the way back.
+    const KEEP: usize = 4 << 10;
+
+    fn new(source: Box<dyn MediaSource>) -> Self {
+        // (Where the source stands isn't known: the first read goes to its place.)
+        Self { source, pos: 0, held: Vec::new(), held_at: u64::MAX }
+    }
+
+    fn held_end(&self) -> u64 {
+        self.held_at.saturating_add(self.held.len() as u64)
+    }
+
+    /// Hold the bytes at `pos`; false at the end of the file.
+    fn fetch(&mut self) -> io::Result<bool> {
+        if self.pos == self.held_end() {
+            let old = self.held.len().saturating_sub(Self::KEEP);
+            self.held.drain(..old);
+            self.held_at += old as u64;
+        } else {
+            self.held.clear();
+            self.held_at = u64::MAX;
+            self.source.seek(SeekFrom::Start(self.pos))?;
+            self.held_at = self.pos;
+        }
+        let from = self.held.len();
+        self.held.resize(from + Self::PIECE, 0);
+        let got = loop {
+            match self.source.read(&mut self.held[from..]) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                got => break got,
+            }
+        };
+        self.held.truncate(from + *got.as_ref().unwrap_or(&0));
+        if got.is_err() {
+            // Where that left the source isn't known.
+            self.held.clear();
+            self.held_at = u64::MAX;
+        }
+        Ok(got? > 0)
+    }
+}
+
+impl Read for Elsewhere {
+    /// Fills `out`, short only at the end of the file.
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let mut done = 0;
+        while done < out.len() {
+            if !(self.held_at..self.held_end()).contains(&self.pos) && !self.fetch()? {
+                break;
+            }
+            let held = &self.held[(self.pos - self.held_at) as usize..];
+            let n = held.len().min(out.len() - done);
+            out[done..done + n].copy_from_slice(&held[..n]);
+            done += n;
+            self.pos += n as u64;
+        }
+        Ok(done)
+    }
+}
+
+impl Seek for Elsewhere {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.pos = match to {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
+            SeekFrom::End(d) => self.source.byte_len().and_then(|l| l.checked_add_signed(d)),
+        }
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "can't seek there"))?;
+        Ok(self.pos)
+    }
+}
+
+struct Ape<R: Read + Seek> {
+    dec: ape_decoder::ApeDecoder<R>,
     next: u32,
     bytes: usize,
     unsigned8: bool,
+    /// The file's first frame, while it is the last decoded: read to look for DTS, then played.
+    first: Option<Vec<i32>>,
 }
 
-impl Source for Ape {
+impl<R: Read + Seek> Ape<R> {
+    fn open(file: R) -> Result<(Info, Self)> {
+        let dec = ape_decoder::ApeDecoder::new(file).map_err(|e| anyhow!("APE: {e}"))?;
+        let i = dec.info().clone();
+        if i.is_floating_point {
+            bail!("APE: floating-point files aren't supported");
+        }
+        let info = Info {
+            kind: Kind::Ape,
+            sample_rate: i.sample_rate,
+            channels: i.channels as usize,
+            bits: i.bits_per_sample as u32,
+            float: false,
+            frames: i.total_samples,
+            meta: TrackMeta::default(),
+        };
+        Ok((info, Self { dec, next: 0, bytes: i.bytes_per_sample as usize, unsigned8: i.bits_per_sample == 8 && !i.is_signed_8bit, first: None }))
+    }
+}
+
+impl<R: Read + Seek + Send> Source for Ape<R> {
     fn seek(&mut self, frame: u64) -> Result<usize> {
         if frame == 0 {
+            self.next = 0;
             return Ok(0);
         }
         let p = self.dec.seek(frame).map_err(|e| anyhow!("APE: {e}"))?;
@@ -335,11 +486,17 @@ impl Source for Ape {
         if self.next >= self.dec.total_frames() {
             return Ok(None);
         }
+        if self.next == 0
+            && let Some(first) = self.first.take()
+        {
+            self.next = 1;
+            return Ok(Some(first));
+        }
         let raw = self.dec.decode_frame(self.next).map_err(|e| anyhow!("APE frame {}: {e}", self.next))?;
         self.next += 1;
         let b = self.bytes;
-        Ok(Some(
-            raw.chunks_exact(b)
+        let block: Vec<i32> = raw
+            .chunks_exact(b)
                 .map(|s| match b {
                     1 if self.unsigned8 => s[0] as i32 - 128,
                     1 => s[0] as i8 as i32,
@@ -347,8 +504,9 @@ impl Source for Ape {
                     3 => ((s[2] as i32) << 24 | (s[1] as i32) << 16 | (s[0] as i32) << 8) >> 8,
                     _ => i32::from_le_bytes([s[0], s[1], s[2], s[3]]),
                 })
-                .collect(),
-        ))
+                .collect();
+        self.first = (self.next == 1).then(|| block.clone());
+        Ok(Some(block))
     }
 }
 
@@ -476,7 +634,11 @@ impl Source for Tta {
 
 /// APEv2 tags (all three formats use them), else ID3v2 (some TTA files).
 pub(crate) fn read_tags(path: &Path) -> Result<TrackMeta> {
-    let mut f = File::open(path)?;
+    read_tags_of(&mut File::open(path)?)
+}
+
+/// [`read_tags`] of what `f` holds.
+fn read_tags_of<R: Read + Seek>(mut f: &mut R) -> Result<TrackMeta> {
     let mut m = TrackMeta::default();
     if let Some(tag) = ape_decoder::read_tag(&mut f).ok().flatten() {
         let text = |k: &str| tag.get(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
@@ -518,6 +680,125 @@ pub(crate) fn read_tags(path: &Path) -> Result<TrackMeta> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file on a server: gives what is left of a piece of `PIECE` bytes at a time, as a share's
+    /// does, and counts what is asked of it (bytes given, jumps).
+    struct Far<R> {
+        file: R,
+        len: u64,
+        pos: u64,
+        seen: Arc<[std::sync::atomic::AtomicU64; 2]>,
+    }
+
+    impl<R: Read + Seek> Far<R> {
+        const PIECE: u64 = 10_007;
+
+        fn new(mut file: R) -> (Self, Arc<[std::sync::atomic::AtomicU64; 2]>) {
+            let len = file.seek(SeekFrom::End(0)).unwrap();
+            file.seek(SeekFrom::Start(0)).unwrap();
+            let seen = Arc::new([const { std::sync::atomic::AtomicU64::new(0) }; 2]);
+            (Self { file, len, pos: 0, seen: seen.clone() }, seen)
+        }
+    }
+
+    impl<R: Read + Seek> Read for Far<R> {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            let left = (Self::PIECE - self.pos % Self::PIECE) as usize;
+            let n = out.len().min(left);
+            let n = self.file.read(&mut out[..n])?;
+            self.pos += n as u64;
+            self.seen[0].fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+            Ok(n)
+        }
+    }
+
+    impl<R: Read + Seek> Seek for Far<R> {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.pos = self.file.seek(to)?;
+            self.seen[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(self.pos)
+        }
+    }
+
+    impl<R: Read + Seek + Send + Sync> MediaSource for Far<R> {
+        fn is_seekable(&self) -> bool {
+            true
+        }
+        fn byte_len(&self) -> Option<u64> {
+            Some(self.len)
+        }
+    }
+
+    #[test]
+    fn a_file_elsewhere_is_read_in_full_and_without_jumping_about() {
+        let bytes: Vec<u8> = (0..400_000u32).map(|i| ((i * 7919) >> 5) as u8).collect();
+        let (far, seen) = Far::new(io::Cursor::new(bytes.clone()));
+        let mut f = Elsewhere::new(Box::new(far));
+        // As the decoder takes frames: each in one read, from a few bytes before the last's end.
+        let mut at = 0;
+        while at < bytes.len() {
+            let from = at.saturating_sub(7);
+            f.seek(SeekFrom::Start(from as u64)).unwrap();
+            let mut frame = vec![0; 90_001];
+            let n = f.read(&mut frame).unwrap();
+            assert_eq!(n, frame.len().min(bytes.len() - from), "all of it, or up to the end");
+            assert!(frame[..n] == bytes[from..from + n]);
+            at = from + n;
+        }
+        assert_eq!(f.read(&mut [0; 8]).unwrap(), 0, "the end");
+        assert_eq!(seen[1].load(std::sync::atomic::Ordering::Relaxed), 1, "straight through");
+        // From anywhere, and by the file's end.
+        f.seek(SeekFrom::End(-5)).unwrap();
+        let mut tail = Vec::new();
+        f.read_to_end(&mut tail).unwrap();
+        assert_eq!(tail, bytes[bytes.len() - 5..]);
+        f.seek(SeekFrom::Start(123)).unwrap();
+        let mut b = [0; 3];
+        f.read_exact(&mut b).unwrap();
+        assert_eq!(b, bytes[123..126]);
+    }
+
+    /// Each APE file in $BITSPRING_LOSSLESS_SAMPLES played from a server comes out as it does
+    /// from the disk: from its start and from the middle, tags and length too; and it starts
+    /// long before all of it is read. Ignored by default.
+    #[test]
+    #[ignore]
+    fn ape_from_a_server_plays_as_from_the_disk() {
+        let dir = std::env::var("BITSPRING_LOSSLESS_SAMPLES").expect("BITSPRING_LOSSLESS_SAMPLES");
+        let samples = |t: &Arc<Track>, from: usize| {
+            let end = from + 10 * t.sample_rate as usize;
+            while t.ready_frames() < end && !t.is_complete() {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            (from..end).flat_map(|f| (0..t.channels).map(move |c| (f, c))).map(|(f, c)| t.sample(f, c)).collect::<Vec<f32>>()
+        };
+        let mut n = 0;
+        for p in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| Kind::of(p) == Some(Kind::Ape)) {
+            let size = std::fs::metadata(&p).unwrap().len();
+            for secs in [0.0, 61.7] {
+                let (far, seen) = Far::new(File::open(&p).unwrap());
+                let t = crate::decode::open_seekable_at(Box::new(far), Some("ape"), secs, TrackMeta::default(), None, None).unwrap();
+                let from = (secs * t.sample_rate as f64) as usize;
+                while t.ready_frames() <= from && !t.is_complete() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                let [read, jumps] = [0, 1].map(|i| seen[i].load(std::sync::atomic::Ordering::Relaxed));
+                eprintln!("{:?} from {secs} s: sound after {read} of {size} bytes, {jumps} jumps", p.file_name().unwrap());
+                assert!(jumps < 12);
+                let disk = open_at(&p, secs).unwrap();
+                assert_eq!((t.meta.title.as_ref(), t.sample_rate, t.frames()), (disk.meta.title.as_ref(), disk.sample_rate, disk.frames()));
+                let (a, b) = (samples(&t, from), samples(&disk, from));
+                assert!(a == b, "the same samples");
+                assert!(a.iter().any(|&v| v != 0.0));
+                assert!(t.error().is_none());
+            }
+            let (far, _) = Far::new(File::open(&p).unwrap());
+            let (frames, rate) = header_length(&p).unwrap();
+            assert_eq!(crate::library::source_header_duration(Box::new(far), Some("APE")), Some(frames as f64 / rate as f64));
+            n += 1;
+        }
+        assert!(n > 0, "no APE files there");
+    }
 
     /// What the library makes of each sample file (tags, format). Ignored by default.
     #[test]
