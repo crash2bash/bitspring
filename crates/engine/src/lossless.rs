@@ -212,8 +212,9 @@ pub(crate) fn open_source_at(source: Box<dyn MediaSource>, range: Option<crate::
     if meta.cover.is_none() && tags.cover.is_none() {
         meta.cover = cover.and_then(|f| f());
     }
-    let (mut info, ape) = Ape::open(source)?;
+    let (mut info, mut ape) = Ape::open(source)?;
     info.meta = tags;
+    ape.keep_first = crate::dts::may_hide_dts(info.sample_rate, info.channels, Some(info.bits), false);
     play(info, Box::new(ape), range, start_secs, meta, |track, source| {
         crate::dts::sniff_track_with(track, |feed| feed_pcm16(source, feed))
     })
@@ -447,7 +448,9 @@ struct Ape<R: Read + Seek> {
     next: u32,
     bytes: usize,
     unsigned8: bool,
-    /// The file's first frame, while it is the last decoded: read to look for DTS, then played.
+    /// Whether to keep the file's first frame while it is the last decoded: read to look for
+    /// DTS, then played, it isn't fetched twice.
+    keep_first: bool,
     first: Option<Vec<i32>>,
 }
 
@@ -467,7 +470,7 @@ impl<R: Read + Seek> Ape<R> {
             frames: i.total_samples,
             meta: TrackMeta::default(),
         };
-        Ok((info, Self { dec, next: 0, bytes: i.bytes_per_sample as usize, unsigned8: i.bits_per_sample == 8 && !i.is_signed_8bit, first: None }))
+        Ok((info, Self { dec, next: 0, bytes: i.bytes_per_sample as usize, unsigned8: i.bits_per_sample == 8 && !i.is_signed_8bit, keep_first: false, first: None }))
     }
 }
 
@@ -505,7 +508,7 @@ impl<R: Read + Seek + Send> Source for Ape<R> {
                     _ => i32::from_le_bytes([s[0], s[1], s[2], s[3]]),
                 })
                 .collect();
-        self.first = (self.next == 1).then(|| block.clone());
+        self.first = (self.keep_first && self.next == 1).then(|| block.clone());
         Ok(Some(block))
     }
 }
@@ -665,13 +668,15 @@ fn read_tags_of<R: Read + Seek>(mut f: &mut R) -> Result<TrackMeta> {
         f.seek(SeekFrom::Start(0))?;
         if let Some(id3) = ape_decoder::read_id3v2(&mut f).ok().flatten() {
             let clean = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-            m.title = clean(id3.title());
-            m.artist = m.artist.take().or_else(|| clean(id3.artist()));
-            m.album = m.album.take().or_else(|| clean(id3.album()));
-            m.genre = m.genre.take().or_else(|| clean(id3.genre()));
+            // (Put right by themselves: APE tags are UTF-8.)
+            let mut own = TrackMeta { title: clean(id3.title()), artist: clean(id3.artist()), album: clean(id3.album()), genre: clean(id3.genre()), ..Default::default() };
+            crate::cyrillic::fix(&mut own);
+            m.title = own.title;
+            m.artist = m.artist.take().or(own.artist);
+            m.album = m.album.take().or(own.album);
+            m.genre = m.genre.take().or(own.genre);
             m.year = m.year.take().or_else(|| clean(id3.year()).map(|y| y.chars().take(4).collect()));
             m.track_number = m.track_number.or_else(|| clean(id3.track()).and_then(|t| t.split('/').next()?.trim().parse().ok()));
-            crate::cyrillic::fix(&mut m);
         }
     }
     Ok(m)
@@ -756,6 +761,20 @@ mod tests {
         let mut b = [0; 3];
         f.read_exact(&mut b).unwrap();
         assert_eq!(b, bytes[123..126]);
+    }
+
+    /// An APE tag without a title, and an ID3 one in Windows-1251: what the first says is kept
+    /// as it is, and doesn't keep the second from being put right.
+    #[test]
+    fn id3_tags_are_put_right_apart_from_the_ape_ones() {
+        let garbled = crate::cyrillic::tests::garbled;
+        let latin = |s: &str| s.chars().map(|c| c as u8).collect::<Vec<u8>>();
+        let mut bytes = crate::cyrillic::tests::mp3(&[("TIT2", &latin(&garbled("Песня"))), ("TPE1", &latin(&garbled("Кино"))), ("TALB", &latin(&garbled("Ночь")))]);
+        let mut tag = ape_decoder::ApeTag::new();
+        tag.set("Artist", "ÀÉÎ Björk Sigur Rós");
+        bytes.extend(tag.to_bytes());
+        let m = read_tags_of(&mut io::Cursor::new(bytes)).unwrap();
+        assert_eq!([m.title, m.artist, m.album].map(Option::unwrap), ["Песня", "ÀÉÎ Björk Sigur Rós", "Ночь"]);
     }
 
     /// Each APE file in $BITSPRING_LOSSLESS_SAMPLES played from a server comes out as it does

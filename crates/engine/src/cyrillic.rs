@@ -10,10 +10,17 @@ use crate::TrackMeta;
 /// Read a file's words again as Windows-1251 where that is what they are. For tags whose
 /// encoding can't be trusted only (ID3): Vorbis comments, MP4 and APE tags are
 /// UTF-8, and say what they mean.
+///
+/// ID3v2 names the encoding of each field, so one may be right among the misread: a field with
+/// Western words and no Cyrillic ones ("Björk") stays.
 pub(crate) fn fix(meta: &mut TrackMeta) {
     let mut fields = [&mut meta.title, &mut meta.artist, &mut meta.album, &mut meta.album_artist, &mut meta.genre];
     if misread(fields.iter().filter_map(|f| f.as_deref())) {
         for text in fields.iter_mut().filter_map(|f| f.as_mut()).filter(|t| one_byte(t)) {
+            let w = Words::of([text.as_str()]);
+            if w.western > 0 && w.cyrillic == 0 {
+                continue;
+            }
             *text = reread(text);
         }
     }
@@ -25,28 +32,49 @@ pub(crate) fn fix(meta: &mut TrackMeta) {
 /// A Cyrillic word is accented letters throughout ("Êèíî"); a Western one has a few among plain
 /// ones ("créée"), and hardly ever more than two in a word of nothing else ("Öö").
 pub(crate) fn misread<'a>(texts: impl IntoIterator<Item = &'a str>) -> bool {
-    let (mut cyrillic, mut western, mut odd, mut letters, mut longest) = (0, 0, 0, 0, 0);
-    for text in texts.into_iter().filter(|t| one_byte(t)) {
-        let chars: Vec<char> = text.chars().collect();
-        // A sign where a letter should be: the bytes of some other encoding (Chinese).
-        odd += chars.windows(3).filter(|w| is_letter(w[0]) && is_sign(w[1]) && is_letter(w[2])).count();
-        for word in chars.split(|&c| !is_letter(c)) {
-            let high = word.iter().filter(|&&c| c >= '\u{c0}').count();
-            if high == 0 {
-                continue;
+    let w = Words::of(texts);
+    w.longest >= 2 && w.letters >= 3 && w.cyrillic > w.western && w.odd * 2 < w.cyrillic
+}
+
+/// The words with letters past plain Latin, counted.
+#[derive(Default)]
+struct Words {
+    /// Of such letters throughout.
+    cyrillic: usize,
+    /// With plain letters among them.
+    western: usize,
+    /// Things no text in Windows-1251 has.
+    odd: usize,
+    /// Letters of the `cyrillic` words, and of the longest of them.
+    letters: usize,
+    longest: usize,
+}
+
+impl Words {
+    fn of<'a>(texts: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut n = Self::default();
+        for text in texts.into_iter().filter(|t| one_byte(t)) {
+            let chars: Vec<char> = text.chars().collect();
+            // A sign where a letter should be: the bytes of some other encoding (Chinese).
+            n.odd += chars.windows(3).filter(|w| is_letter(w[0]) && is_sign(w[1]) && is_letter(w[2])).count();
+            for word in chars.split(|&c| !is_letter(c)) {
+                let high = word.iter().filter(|&&c| c >= '\u{c0}').count();
+                if high == 0 {
+                    continue;
+                }
+                if word.iter().any(char::is_ascii) {
+                    n.western += 1;
+                    continue;
+                }
+                n.cyrillic += 1;
+                n.letters += high;
+                n.longest = n.longest.max(high);
+                // A capital after a small letter: not a word in this encoding.
+                n.odd += usize::from(word.windows(2).any(|w| !is_capital(w[0]) && is_capital(w[1])));
             }
-            if word.iter().any(char::is_ascii) {
-                western += 1;
-                continue;
-            }
-            cyrillic += 1;
-            letters += high;
-            longest = longest.max(high);
-            // A capital after a small letter: not a word in this encoding.
-            odd += usize::from(word.windows(2).any(|w| !is_capital(w[0]) && is_capital(w[1])));
         }
+        n
     }
-    longest >= 2 && letters >= 3 && cyrillic > western && odd * 2 < cyrillic
 }
 
 /// Text that was one byte a character: nothing in it is past Latin-1, but for the sign that
@@ -168,6 +196,13 @@ pub(crate) mod tests {
         let latin = |s: &str| s.chars().map(|c| c as u8).collect::<Vec<u8>>();
         let t = scanned("west", &mp3(&[("TIT2", &latin("Année créée à Orléans")), ("TPE1", &latin("Björk")), ("TALB", &latin("Öö"))]));
         assert_eq!((t.title.as_str(), t.artist.as_deref(), t.album.as_deref()), ("Année créée à Orléans", Some("Björk"), Some("Öö")));
+    }
+
+    #[test]
+    fn a_field_with_its_encoding_right_stays_among_misread_ones() {
+        let mut m = TrackMeta { title: Some(garbled("Группа крови")), artist: Some("Björk".into()), album: Some("Кино".into()), genre: Some("Rock".into()), ..Default::default() };
+        fix(&mut m);
+        assert_eq!([m.title, m.artist, m.album, m.genre].map(Option::unwrap), ["Группа крови", "Björk", "Кино", "Rock"]);
     }
 
     #[test]

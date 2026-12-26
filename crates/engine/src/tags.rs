@@ -70,6 +70,7 @@ pub(crate) fn fill_from_file(path: &Path, meta: &mut crate::TrackMeta) {
     }
     let Ok(file) = lofty::read_from_path(path) else { return };
     let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) else { return };
+    let id3 = tag.tag_type() == lofty::tag::TagType::Id3v2;
     let text = |k: ItemKey| tag.get_string(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     meta.title = meta.title.take().or_else(|| tag.title().map(|s| s.to_string()));
     meta.artist = meta.artist.take().or_else(|| tag.artist().map(|s| s.to_string()));
@@ -79,7 +80,9 @@ pub(crate) fn fill_from_file(path: &Path, meta: &mut crate::TrackMeta) {
     meta.year = meta.year.take().or_else(|| text(ItemKey::RecordingDate).or_else(|| text(ItemKey::Year)).map(|y| y.chars().take(4).collect()));
     meta.track_number = meta.track_number.or_else(|| tag.track().map(u64::from));
     meta.disc_number = meta.disc_number.or_else(|| tag.disk().map(u64::from));
-    crate::cyrillic::fix(meta);
+    if id3 {
+        crate::cyrillic::fix(meta);
+    }
 }
 
 /// Apply `edit` to the file at `path`, safely (see the module notes).
