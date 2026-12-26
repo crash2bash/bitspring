@@ -27,6 +27,8 @@ pub mod native_rate;
 pub mod net;
 pub mod opus;
 pub mod output;
+#[cfg(any(test, target_os = "macos", windows))]
+pub mod output_watch;
 #[cfg(any(test, target_os = "android"))]
 mod native_feed;
 mod perf_hint;

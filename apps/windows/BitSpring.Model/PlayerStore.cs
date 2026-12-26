@@ -642,6 +642,7 @@ public sealed partial class PlayerStore : ObservableObject
             // (Read again at the first poll.)
         }
         await ApplyDspAsync(DspOf(SelectedKey));
+        loaded.TrySetResult();
         await marks;
         await CatchUpQuietlyAsync();
     }
@@ -708,6 +709,13 @@ public sealed partial class PlayerStore : ObservableObject
                 if (ReadRemote(e.PayloadJson) is { } command)
                 {
                     _ = OnRemoteAsync(command);
+                }
+                break;
+            // A DAC or headphones plugged in or pulled out.
+            case "outputs":
+                if (ReadOutputs(e.PayloadJson) is { } change)
+                {
+                    _ = OutputsChangedAsync(change.Arrived);
                 }
                 break;
         }
@@ -978,7 +986,9 @@ public sealed partial class PlayerStore : ObservableObject
             {
                 return;
             }
-            n = await OnUi(api.PlayFileAsync(path, Selected, Exclusive, startAt, Dop, i, paused, mine));
+            string uid = Selected;
+            n = await OnUi(api.PlayFileAsync(path, uid, Exclusive, startAt, Dop, i, paused, mine));
+            playedOn = uid;
         }
         catch (Exception e)
         {
@@ -1366,25 +1376,50 @@ public sealed partial class PlayerStore : ObservableObject
     // MARK: Outputs
 
     /// <summary>
-    /// Reads the outputs again; the picked one gone, the system's default takes its place.
-    /// <paramref name="search"/>: also look for network players (the output picker's open).
+    /// Reads the outputs again; the picked one gone, what plays there pauses and the system's
+    /// default takes its place, until the one gone is back (<see cref="leftBehind"/>).
+    /// <paramref name="search"/>: also look for network players (the output picker's open). False
+    /// when they couldn't be read.
     /// </summary>
-    public async Task RefreshDevicesAsync(bool? search = null)
+    public async Task<bool> RefreshDevicesAsync(bool? search = null)
     {
         try
         {
+            int mine = ++deviceAsks;
             var list = await OnUi(api.ListDevicesAsync(search ?? IsNetworkUid(Selected)));
+            // (A list asked for before the one we have: an output plugged in since would seem gone.)
+            if (mine < devicesFrom)
+            {
+                return true;
+            }
+            devicesFrom = mine;
             // The open output panel asks every few seconds: its lists are made again only when
             // the outputs did change (a list made again loses the pointer's hover).
+            bool gone = OutputPlug.Gone(Devices, list, Selected);
             if (!list.SequenceEqual(Devices))
             {
                 Devices = list;
+            }
+            if (gone)
+            {
+                // (A stand-in gone in turn leaves the first one awaited, not itself.)
+                if (leftBehind is null || Selected != standIn)
+                {
+                    leftBehind = Selected;
+                }
+                pausing = PauseForGoneOutputAsync();
             }
         }
         catch (Exception e)
         {
             Error = new UiError("err.devices", null, PlayerApi.EngineErrorOf(e));
-            return;
+            return false;
+        }
+        // (Another look at the outputs, meanwhile, waits for the pause too: the default must not
+        // take over what still plays.)
+        if (pausing is { IsCompleted: false } pause)
+        {
+            await OnUi(pause);
         }
         // A network player answers a few seconds after start-up: don't give up on it.
         if (!Devices.Any(d => d.Uid == Selected) && !IsNetworkUid(Selected))
@@ -1399,12 +1434,22 @@ public sealed partial class PlayerStore : ObservableObject
                 lastOutput = $"{fallback}|{Exclusive}";
                 settings.Put("device", fallback, byUser: false);
             }
-            else
+            else if ((Devices.FirstOrDefault(d => d.IsDefault) ?? Devices.FirstOrDefault(d => !d.Network))?.Uid is { } local)
             {
+                // (No output of this computer's left: the one that went stays picked until there
+                // is one. Never a network player, which may be in another room.)
                 // (The listener's pick is gone, not changed by them: a settings import still owed
                 // may set the output.)
-                SelectOutput(fallback, byUser: false);
+                SelectOutput(local, byUser: false);
+                if (leftBehind is not null)
+                {
+                    standIn = local;
+                }
             }
+        }
+        else
+        {
+            PickAgainOnceBack();
         }
         // Settings kept for an output take its name as the list has it now (they may have been
         // stored while it was away, or it was renamed).
@@ -1421,11 +1466,18 @@ public sealed partial class PlayerStore : ObservableObject
         {
             settings.Put("dspByDevice", dspByDevice, ModelJson.Default.DictionaryStringDspEntry, byUser: false);
         }
+        return true;
     }
 
     /// <summary>Plays on output <paramref name="uid"/> from now on (a track playing goes on there).</summary>
     [RelayCommand]
-    public void PickDevice(string uid) => SelectOutput(uid);
+    public void PickDevice(string uid)
+    {
+        plugs++;
+        leftBehind = null;
+        testOutput = uid;
+        SelectOutput(uid);
+    }
 
     /// <summary>WASAPI exclusive mode on or off (a track playing goes on in the new mode).</summary>
     public void PickExclusive(bool on)
@@ -1470,7 +1522,7 @@ public sealed partial class PlayerStore : ObservableObject
         lastOutput = key;
         bool moved = Selected != lastSelected;
         lastSelected = Selected;
-        _ = SwitchOutputAsync(Selected, moved);
+        switching = SwitchOutputAsync(Selected, moved);
     }
 
     /// <summary>
@@ -1486,8 +1538,18 @@ public sealed partial class PlayerStore : ObservableObject
             FilterStepped = null;
             DsdStepped = null;
             await ApplyDspAsync(DspOf(KeyOf(uid)), uid);
+            // (A track started meanwhile goes first: opened for the output before, it moves too.)
+            if (mine == switches && Loading)
+            {
+                await TrackOpenedAsync();
+                if (playedOn == uid)
+                {
+                    return;
+                }
+            }
         }
-        if (mine != switches || Testing || !Status.HasLiveSignal || q.Index < 0)
+        // (A blind test begun meanwhile has the player.)
+        if (mine != switches || Testing || InBlindTest || Loading || !Status.HasLiveSignal || q.Index < 0)
         {
             return;
         }

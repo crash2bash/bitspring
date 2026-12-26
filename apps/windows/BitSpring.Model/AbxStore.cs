@@ -355,6 +355,7 @@ public sealed partial class AbxStore(PlayerApi api, PlayerStore player, IUiDispa
         }
         await ui.Resume();
         player.HandOver(false);
+        bool outputGone = await player.LookAtOutputsMissedAsync();
         bool active;
         try
         {
@@ -367,7 +368,8 @@ public sealed partial class AbxStore(PlayerApi api, PlayerStore player, IUiDispa
         await ui.Resume();
         if (resume && was is not null && Abx.ResumeAfter(was, player.Queue, active))
         {
-            await player.ResumeAsync(was);
+            // (Its output went during the test: not out loud on another one.)
+            await player.ResumeAsync(outputGone ? was with { Paused = true } : was);
         }
     }
 }

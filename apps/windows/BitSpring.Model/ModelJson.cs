@@ -28,6 +28,7 @@ namespace BitSpring.Model;
 [JsonSerializable(typeof(EqFormat))]
 [JsonSerializable(typeof(Lyrics))]
 [JsonSerializable(typeof(RemoteCommand))]
+[JsonSerializable(typeof(OutputsChange))]
 [JsonSerializable(typeof(EngineError))]
 [JsonSerializable(typeof(List<ExpandedFile>))]
 [JsonSerializable(typeof(SavedPlace))]

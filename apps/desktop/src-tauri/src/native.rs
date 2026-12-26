@@ -15,7 +15,9 @@
 //!   is done, and some take seconds (a device switching rates, a sign-in page left open). A
 //!   command that panics ends the process, as a crash of the Tauri app would (see [`invoke`]).
 //! - `on_event(name, payload)` for every event, on whatever thread sends it: `player`,
-//!   `library`, `marks`, `remote`, and here also `streaming-login` (below).
+//!   `library`, `marks`, `remote`, and here also `streaming-login` (below) and, on the Mac and
+//!   Windows, `outputs` `{ arrived }`: the system's outputs changed; `arrived`: the uids of those
+//!   just plugged in or switched on (none when some only went, or are back after a moment).
 //! - [`shutdown`] when the process ends: lets go of the DAC.
 //!
 //! Five commands exist only here, for what the web view did itself or the native UI alone offers:

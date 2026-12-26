@@ -564,6 +564,38 @@ pub fn output_devices() -> Result<Vec<DeviceInfo>> {
         .collect())
 }
 
+/// The uids of the outputs there now, and nothing more about them (see `output_watch`).
+pub(crate) fn present_outputs() -> Result<Vec<String>> {
+    let ids = get_vec::<u32>(ca::kAudioObjectSystemObject as u32, ca::kAudioHardwarePropertyDevices as u32, GLOBAL)?;
+    Ok(ids
+        .into_iter()
+        .filter(|&id| Device { id }.output_streams().is_ok_and(|s| !s.is_empty()))
+        .filter_map(|id| get_string(id, ca::kAudioDevicePropertyDeviceUID as u32).ok())
+        .collect())
+}
+
+/// A notice on `tx` whenever a device comes or goes, until the process ends.
+pub(crate) fn notify_outputs(tx: std::sync::mpsc::Sender<()>) -> Result<()> {
+    unsafe extern "C" fn changed(
+        _object: ca::AudioObjectID,
+        _count: u32,
+        _addresses: *const ca::AudioObjectPropertyAddress,
+        tx: *mut c_void,
+    ) -> ca::OSStatus {
+        // SAFETY: the sender given at the registration, which is never freed; sending needs
+        // only a shared reference.
+        let _ = unsafe { &*tx.cast::<std::sync::mpsc::Sender<()>>() }.send(());
+        0
+    }
+    let a = addr(ca::kAudioHardwarePropertyDevices as u32, GLOBAL);
+    // (Leaked: the listener stays for the life of the process, and a notice may come on any
+    // thread of CoreAudio's.)
+    let tx: *mut std::sync::mpsc::Sender<()> = Box::into_raw(Box::new(tx));
+    // SAFETY: the address is read during the call; `changed` and `tx` live as long as the process.
+    let st = unsafe { ca::AudioObjectAddPropertyListener(ca::kAudioObjectSystemObject as u32, &a, Some(changed), tx.cast()) };
+    check(st, "listen for devices")
+}
+
 // Playback
 // ---------------------------------------------------------------------------------------------
 
