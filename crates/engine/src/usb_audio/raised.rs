@@ -9,7 +9,7 @@
 //! most, so they don't pile up. Its lock is a leaf: it may be used under any other, as a DAC is
 //! given back wherever its last handle drops.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -54,11 +54,15 @@ fn lower(a: &Unit, b: &Unit) -> Unit {
     u
 }
 
-fn add_lower(units: &mut Vec<Unit>, more: &[Unit]) {
+/// `more`, of one more DAC, to those left at full level.
+fn leave(left: &mut Vec<(Unit, u32)>, more: &[Unit]) {
     for m in more {
-        match units.iter_mut().find(|u| u.unit == m.unit) {
-            Some(u) => *u = lower(u, m),
-            None => units.push(m.clone()),
+        match left.iter_mut().find(|(u, _)| u.unit == m.unit) {
+            Some((u, dacs)) => {
+                *u = lower(u, m);
+                *dacs += 1;
+            }
+            None => left.push((m.clone(), 1)),
         }
     }
 }
@@ -72,9 +76,9 @@ struct Record {
     /// Two DACs of the model were attached at once: one found elsewhere than at full level may
     /// not be the one this is about, so it doesn't end `left`.
     twins: bool,
-    /// Left at full level by a run that was killed, or unplugged at it; of several DACs, the
-    /// lower levels.
-    left: Vec<Unit>,
+    /// Left at full level by a run that was killed, or unplugged at it, and how many DACs were;
+    /// of several, the lower levels.
+    left: Vec<(Unit, u32)>,
     /// Held at full level now, by USB id.
     held: Vec<(i32, Vec<Unit>)>,
 }
@@ -84,13 +88,13 @@ struct Record {
 struct Saved {
     #[serde(default)]
     twins: bool,
-    units: Vec<Unit>,
+    units: Vec<(Unit, u32)>,
 }
 
 impl Record {
     fn saved(&self) -> Saved {
         let mut units = self.left.clone();
-        self.held.iter().for_each(|(_, h)| add_lower(&mut units, h));
+        self.held.iter().for_each(|(_, h)| leave(&mut units, h));
         Saved { twins: self.twins, units }
     }
 
@@ -104,6 +108,8 @@ struct State {
     file: Option<PathBuf>,
     loaded: bool,
     by_model: HashMap<String, Record>,
+    /// Models two DACs of were attached at once in this run (see [`Record::twins`]).
+    twins: HashSet<String>,
 }
 
 impl State {
@@ -147,14 +153,16 @@ impl Raised {
     /// The DACs attached now, (USB id, model).
     pub fn attached(&self, dacs: &[(i32, String)]) {
         let mut s = self.state();
+        let s = &mut *s;
+        s.twins.extend(dacs.iter().filter(|d| dacs.iter().any(|o| o.1 == d.1 && o.0 != d.0)).map(|d| d.1.clone()));
         let mut changed = false;
         for (model, r) in s.by_model.iter_mut() {
             let ids: Vec<i32> = dacs.iter().filter(|d| d.1 == *model).map(|d| d.0).collect();
             // (Unplugged at full level: whichever DAC of the model comes back at it.)
             let (held, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut r.held).into_iter().partition(|h| ids.contains(&h.0));
             r.held = held;
-            gone.iter().for_each(|(_, units)| add_lower(&mut r.left, units));
-            if ids.len() > 1 && !r.twins {
+            gone.iter().for_each(|(_, units)| leave(&mut r.left, units));
+            if s.twins.contains(model) && !r.twins {
                 r.twins = true;
                 changed = true;
             }
@@ -168,8 +176,7 @@ impl Raised {
     /// [`Raised::attached`] takes them).
     pub fn of(&self, usb_id: i32, model: &str, attached: &[(i32, String)]) -> Keeper {
         self.attached(attached);
-        let twins = attached.iter().any(|(id, m)| *id != usb_id && m == model);
-        Keeper { all: self.clone(), usb_id, model: model.to_string(), twins }
+        Keeper { all: self.clone(), usb_id, model: model.to_string() }
     }
 }
 
@@ -179,8 +186,6 @@ pub struct Keeper {
     all: Raised,
     usb_id: i32,
     model: String,
-    /// Another DAC of the model was attached as this one was opened.
-    twins: bool,
 }
 
 impl Keeper {
@@ -193,34 +198,52 @@ impl Keeper {
         let s = self.all.state();
         let r = s.by_model.get(&self.model)?;
         let own = r.held.iter().find(|h| h.0 == self.usb_id).and_then(|h| h.1.iter().find(|u| u.unit == unit));
-        own.or_else(|| r.left.iter().find(|u| u.unit == unit)).cloned()
+        own.or_else(|| r.left.iter().map(|l| &l.0).find(|u| u.unit == unit)).cloned()
     }
 
     /// Note `unit`: true once it is on disk. If it can't be, nothing is noted.
     #[must_use]
     pub(super) fn put(&self, unit: Unit) -> bool {
-        self.change(|r| {
-            r.twins |= self.twins;
-            match r.held.iter_mut().find(|h| h.0 == self.usb_id) {
-                Some((_, units)) => {
-                    units.retain(|u| u.unit != unit.unit);
-                    units.push(unit);
-                }
-                None => r.held.push((self.usb_id, vec![unit])),
+        self.change(|r| self.hold(r, unit))
+    }
+
+    fn hold(&self, r: &mut Record, unit: Unit) {
+        match r.held.iter_mut().find(|h| h.0 == self.usb_id) {
+            Some((_, units)) => {
+                units.retain(|u| u.unit != unit.unit);
+                units.push(unit);
             }
-        })
+            None => r.held.push((self.usb_id, vec![unit])),
+        }
+    }
+
+    /// This DAC was found left at full level: what is noted is its own from here on, at the
+    /// levels in `unit`, and one fewer is still to come back.
+    pub(super) fn claim(&self, unit: Unit) {
+        self.change(|r| {
+            let own = r.held.iter().any(|h| h.0 == self.usb_id && h.1.iter().any(|u| u.unit == unit.unit));
+            if !own {
+                let twins = r.twins;
+                r.left.retain_mut(|(u, dacs)| {
+                    let this = u.unit == unit.unit;
+                    *dacs = dacs.saturating_sub(u32::from(this));
+                    !this || (twins && *dacs > 0)
+                });
+            }
+            self.hold(r, unit);
+        });
     }
 
     /// `unit` was given back at its levels, or stands anywhere else than at full level.
     pub(super) fn remove(&self, unit: u8) {
         // (One that can't be saved stays noted: no harm, while the DAC isn't at full level.)
-        let _ = self.change(|r| {
+        self.change(|r| {
             for h in r.held.iter_mut().filter(|h| h.0 == self.usb_id) {
                 h.1.retain(|u| u.unit != unit);
             }
             r.held.retain(|h| !h.1.is_empty());
-            if !(r.twins || self.twins) {
-                r.left.retain(|u| u.unit != unit);
+            if !r.twins {
+                r.left.retain(|(u, _)| u.unit != unit);
             }
         });
     }
@@ -230,6 +253,7 @@ impl Keeper {
         let mut s = self.all.state();
         let old = s.by_model.get(&self.model).cloned();
         let mut new = old.clone().unwrap_or_default();
+        new.twins |= s.twins.contains(&self.model);
         f(&mut new);
         if old.as_ref().is_some_and(|o| *o == new) || (old.is_none() && new.is_empty()) {
             return true;
@@ -358,8 +382,30 @@ mod tests {
             assert_eq!(r.of(9, "m", &m(&[8, 9])).get(2), Some(unit(&[(0, -256)])));
             // Both unplugged at full level, there is no telling them apart: the lower.
             assert!(b.put(unit(&[(0, -1024)])));
-            assert_eq!(r.of(10, "m", &m(&[10])).get(2), Some(unit(&[(0, -1024)])));
+            let c = r.of(10, "m", &m(&[10]));
+            assert_eq!(c.get(2), Some(unit(&[(0, -1024)])));
+            // One back at full level and given back: the other is still to come. Then it ends.
+            c.claim(unit(&[(0, -1024)]));
+            c.claim(unit(&[(0, -1024)]));
+            c.remove(2);
+            let d = r.of(11, "m", &m(&[10, 11]));
+            assert!(d.any());
+            d.claim(unit(&[(0, -1024)]));
+            assert!(!c.any());
+            d.remove(2);
+            assert!(r.state().by_model.is_empty());
         }
+    }
+
+    #[test]
+    fn another_seen_before_anything_is_noted_counts() {
+        let r = Raised::default();
+        let a = r.of(7, "m", &m(&[7]));
+        r.attached(&m(&[7, 8]));
+        r.attached(&m(&[7]));
+        assert!(a.put(unit(&[(0, -256)])));
+        r.of(9, "m", &m(&[9])).remove(2);
+        assert!(r.of(10, "m", &m(&[10])).any());
     }
 
     #[test]

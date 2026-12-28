@@ -550,6 +550,9 @@ mod device {
             let was_left = before.is_some();
             if let Some(before) = before {
                 log::info!("USB audio: unit {unit} was left at full level by a run that was killed: back to {} as first found", db(before[0].1));
+                if let Some((k, u)) = &left {
+                    k.claim(Unit { levels: before.clone(), ..u.clone() });
+                }
                 levels = before;
             } else if let Some((k, _)) = left {
                 log::info!("USB audio: unit {unit} no longer stands at the full level it was left at: taken as it is");
