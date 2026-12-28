@@ -297,6 +297,10 @@ public final class FakeBackend: Backend {
         var dsp: [String: DspSettings] = [:]
         /// `set_fades` and `set_crossfade` as sent, in order, for tests.
         var fadesSent: [Bool] = []
+        /// `play_file` has begun and doesn't answer yet (``holdOpening()``).
+        var opening = false
+        /// The access each `play_file` asked for, in order, for tests.
+        var exclusiveSent: [Bool] = []
         var crossfadeSent: [Double] = []
         /// The outputs in Bit-perfect mode (settings keys), and every `set_bit_perfect_outputs`
         /// as sent, in order, for tests.
@@ -580,6 +584,7 @@ public final class FakeBackend: Backend {
     public var dspSent: [(uid: String, settings: DspSettings, dop: Bool?)] { state.withLock { $0.dspSent } }
 
     /// `set_fades` and `set_crossfade` as sent, in order, for tests.
+    public var exclusiveSent: [Bool] { state.withLock { $0.exclusiveSent } }
     public var fadesSent: [Bool] { state.withLock { $0.fadesSent } }
     public var crossfadeSent: [Double] { state.withLock { $0.crossfadeSent } }
     /// Every `set_bit_perfect_outputs` so far, in order, for tests.
@@ -617,6 +622,10 @@ public final class FakeBackend: Backend {
 
     /// The outputs from now on, with no word of it (listed later than announced).
     public func relist(_ outputs: [Device]) { state.withLock { $0.outputs = outputs } }
+
+    /// The next `play_file` answers only once ``letOpen()`` says so (a slow disk), for tests.
+    public func holdOpening() { state.withLock { $0.opening = true } }
+    public func letOpen() { state.withLock { $0.opening = false } }
 
     /// Outputs that are listed and won't open (another app has them).
     public func wontOpen(_ uids: Set<String>) { state.withLock { $0.wontOpen = uids } }
@@ -708,6 +717,7 @@ public final class FakeBackend: Backend {
             defer { s.announce = [] }
             return (a, s.announce)
         }
+        while command == "play_file", state.withLock({ $0.opening }) { try await Task.sleep(for: .milliseconds(5)) }
         for name in announced { announce(name) }
         return answer
     }
@@ -986,6 +996,7 @@ public final class FakeBackend: Backend {
             }
             guard s.queue.indices.contains(i) else { throw CoreError.other("not in the queue: \(path)") }
             s.playFiles += 1
+            if case .bool(let alone) = args["exclusive"] { s.exclusiveSent.append(alone) }
             // A service's track: only while signed in (and on the Mac, the only build with them).
             if let svc = serviceOf(path) {
                 guard platform == .mac else { throw FakeStreaming.off }

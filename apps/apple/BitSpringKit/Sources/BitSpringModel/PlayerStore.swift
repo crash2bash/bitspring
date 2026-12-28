@@ -983,11 +983,13 @@ public final class PlayerStore {
         let from = q.index
         loading = true
         testing = false
+        var asked: String?
         do {
             try await api.setQueue(q.paths, index: i, rev: knownRev)
-            let uid = selected
-            let n = try await api.playFile(path, deviceUid: uid, exclusive: exclusive, startAt: startAt, dop: dop, index: i, paused: paused)
-            playedOn = uid
+            let (uid, alone) = (selected, exclusive)
+            asked = uid
+            let n = try await api.playFile(path, deviceUid: uid, exclusive: alone, startAt: startAt, dop: dop, index: i, paused: paused)
+            (playedOn, playedAlone) = (uid, alone)
             showNow(n)
             knownRev = n.rev
             // Where the new track starts, until the next poll says more: the position, the
@@ -1004,6 +1006,7 @@ public final class PlayerStore {
             setIndexIfStill(i, path)
             error = nil
         } catch {
+            if let asked { refusedOn = asked }
             self.error = UiError(key: "err.play", name: label(of: path), cause: engineError(error))
             // Waiting to resume, the place stays; another entry that didn't start waits in its
             // stead, from its start (as the play key would try it next).
@@ -1372,12 +1375,17 @@ public final class PlayerStore {
             } else if let back = leftBehind {
                 // Back, and the stand-in still picked: picked again. (Not under a blind test,
                 // which has the player: the look after it does it.)
+                // (The music's place now: with no window on screen the last look can be long past.)
+                if selected == standIn, !inBlindTest, devices.contains(where: { $0.uid == back }) { try? await catchUp() }
                 if selected != standIn {
-                    leftBehind = nil
-                } else if !inBlindTest, let d = devices.first(where: { $0.uid == back }),
-                    let again = comesBack(d, to: picked, plays: playing) {
-                    leftBehind = nil
-                    if again { selectOutput(back) }
+                    if leftBehind == back { leftBehind = nil }
+                } else if !inBlindTest, leftBehind == back, let d = devices.first(where: { $0.uid == back }) {
+                    if let again = comesBack(d, to: picked, plays: playing) {
+                        leftBehind = nil
+                        if again { moveByItself(to: back) }
+                    } else {
+                        lookAgainAfterCall()
+                    }
                 }
             }
             // An update from a version with one set of settings, where they couldn't be given
@@ -1470,18 +1478,55 @@ public final class PlayerStore {
                 let d = pluggedOutput(arrived, devices: devices, selected: selected)
             else { return }
             leftBehind = nil
-            let (from, i, at, paused, live) = (selected, q.index, position(), status.paused, canRestart)
-            selectOutput(d.uid)
-            await switching?.value
-            // Listed, but it wouldn't open (another app has it, say), and the track had to end
-            // for the try: the music goes on where it was. Nobody asked for this output by name.
-            guard live, playedOn != d.uid, selected == d.uid, mine == plugs, !loading, !testing, !inBlindTest else { return }
+            await moveByItself(to: d.uid).value
+        }
+    }
+
+    /// Move to output `uid`, plugged in or back, which nobody asked for by name. Listed, it may
+    /// still refuse to open (another app has it, say), and the track had to end for the try: the
+    /// music then goes on where it was. (Only then: a move that found nothing left to take along,
+    /// the track over meanwhile, leaves the output picked.)
+    @discardableResult
+    private func moveByItself(to uid: String) -> Task<Void, Never> {
+        let mine = plugs
+        let (from, before, live) = (selected, (index: q.index, at: position(), paused: status.paused), canRestart)
+        refusedOn = ""
+        tried = nil
+        selectOutput(uid)
+        let moving = switching
+        return Task {
+            @MainActor func ours() -> Bool { refusedOn == uid && selected == uid && mine == plugs && !loading && !testing && !inBlindTest }
+            await moving?.value
+            guard live, ours() else { return }
+            // (What the try itself took along: the music may have gone on, or paused, before it.)
+            let (i, at, paused) = tried ?? before
             try? await catchUp()
+            guard ours() else { return }
             selectOutput(from)
             await switching?.value
             if !status.hasLiveSignal, selected == from, !loading, !inBlindTest { await playIndexNow(i, startAt: at, paused: paused) }
         }
     }
+
+    /// The headset left behind is back, but in a call (``comesBack(_:to:plays:)``). Its end isn't
+    /// told as an output coming or going: looked at again every few seconds until then.
+    private func lookAgainAfterCall() {
+        guard callLook == nil else { return }
+        callLook = Task { [weak self] in
+            try? await Task.sleep(for: Self.callWait)
+            guard let self else { return }
+            callLook = nil
+            // (A blind test has the player: the look after it does this.)
+            if inBlindTest {
+                outputsMissed = true
+            } else if await !refreshDevices(), leftBehind != nil {
+                lookAgainAfterCall()
+            }
+        }
+    }
+
+    @ObservationIgnored private var callLook: Task<Void, Never>?
+    static let callWait: Duration = .seconds(3)
 
     /// After a blind test (``AbxStore``), before what it interrupted plays on: outputs that went
     /// or came meanwhile. True when the output picked went: the music must then wait, paused.
@@ -1619,8 +1664,13 @@ public final class PlayerStore {
 
     /// The latest switch of output, until what plays has moved.
     @ObservationIgnored private var switching: Task<Void, Never>?
-    /// The output the last track started here plays on.
+    /// The output the last track started here plays on, and whether with exclusive access.
     @ObservationIgnored private var playedOn = ""
+    @ObservationIgnored private var playedAlone = false
+    /// The output that last refused a track.
+    @ObservationIgnored private var refusedOn = ""
+    /// What the latest switch of output started again there: the entry, its place, paused or not.
+    @ObservationIgnored private var tried: (index: Int, at: Double, paused: Bool)?
 
     /// Another output (`moved`) or access mode: on another output, its own processing goes in
     /// first (the old output plays on meanwhile, untouched); then the track continues there.
@@ -1632,16 +1682,19 @@ public final class PlayerStore {
             dsdStepped = nil
             await applyDsp(dspOf(key(of: uid)), uid: uid)
             guard mine == switches else { return }
-            // (A track started meanwhile goes first: opened for the output before, it moves too.)
-            if loading {
-                await trackOpened()
-                if playedOn == uid { return }
-            }
+        }
+        // (A track being opened goes first: opened for the output or the access before, it moves
+        // too.)
+        if loading {
+            await trackOpened()
+            if playedOn == uid && playedAlone == exclusive { return }
         }
         // Same position, same pause state: switching outputs while paused stays paused. (A blind
         // test begun meanwhile has the player.)
         guard mine == switches, canRestart, !inBlindTest, !loading else { return }
-        await playIndexNow(q.index, startAt: position(), paused: status.paused)
+        let now = (index: q.index, at: position(), paused: status.paused)
+        tried = now
+        await playIndexNow(now.index, startAt: now.at, paused: now.paused)
     }
 
     @ObservationIgnored private var lastDop: Bool

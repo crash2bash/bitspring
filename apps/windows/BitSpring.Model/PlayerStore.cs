@@ -979,6 +979,7 @@ public sealed partial class PlayerStore : ObservableObject
         Testing = false;
         int from = q.Index;
         NowPlaying n;
+        string? asked = null;
         try
         {
             await OnUi(api.SetQueueAsync(q.Paths, i, knownRev));
@@ -986,9 +987,10 @@ public sealed partial class PlayerStore : ObservableObject
             {
                 return;
             }
-            string uid = Selected;
-            n = await OnUi(api.PlayFileAsync(path, uid, Exclusive, startAt, Dop, i, paused, mine));
-            playedOn = uid;
+            (string uid, bool alone) = (Selected, Exclusive);
+            asked = uid;
+            n = await OnUi(api.PlayFileAsync(path, uid, alone, startAt, Dop, i, paused, mine));
+            (playedOn, playedAlone) = (uid, alone);
         }
         catch (Exception e)
         {
@@ -1004,6 +1006,10 @@ public sealed partial class PlayerStore : ObservableObject
                 Loading = false;
                 PollNow();
                 return;
+            }
+            if (asked is not null)
+            {
+                refusedOn = asked;
             }
             Error = new UiError("err.play", Label(path), PlayerApi.EngineErrorOf(e));
             // Waiting to resume, the place stays; another entry that didn't start waits in its
@@ -1449,7 +1455,7 @@ public sealed partial class PlayerStore : ObservableObject
         }
         else
         {
-            PickAgainOnceBack();
+            await PickAgainOnceBackAsync();
         }
         // Settings kept for an output take its name as the list has it now (they may have been
         // stored while it was away, or it was renamed).
@@ -1538,14 +1544,14 @@ public sealed partial class PlayerStore : ObservableObject
             FilterStepped = null;
             DsdStepped = null;
             await ApplyDspAsync(DspOf(KeyOf(uid)), uid);
-            // (A track started meanwhile goes first: opened for the output before, it moves too.)
-            if (mine == switches && Loading)
+        }
+        // (A track being opened goes first: opened for the output or the mode before, it moves too.)
+        if (mine == switches && Loading)
+        {
+            await TrackOpenedAsync();
+            if (playedOn == uid && playedAlone == Exclusive)
             {
-                await TrackOpenedAsync();
-                if (playedOn == uid)
-                {
-                    return;
-                }
+                return;
             }
         }
         // (A blind test begun meanwhile has the player.)
@@ -1553,7 +1559,9 @@ public sealed partial class PlayerStore : ObservableObject
         {
             return;
         }
-        await PlayIndexNowAsync(q.Index, PositionNow(), Status.Paused);
+        var now = (Index: q.Index, At: PositionNow(), Status.Paused);
+        tried = now;
+        await PlayIndexNowAsync(now.Index, now.At, now.Paused);
     }
 
     // MARK: Processing

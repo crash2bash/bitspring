@@ -204,6 +204,54 @@ private let wiim = output("upnp:wiim", "Network", rate: 0, network: true)
         #expect(abs(store.position() - at) < 3)
     }
 
+    @Test func aDacBackButTakenLeavesTheMusicOnTheStandIn() async {
+        let (store, backend, settings) = await start([speakers, dac], on: dac)
+        backend.setOutputs([speakers])
+        await until { store.selected == speakers.uid && backend.playFileCalls == 1 && !store.loading }
+        await store.togglePause().value
+        #expect(store.playing)
+        // Another app took the DAC as it came back.
+        backend.wontOpen([dac.uid])
+        backend.setOutputs([speakers, dac])
+        await until { backend.playFileCalls == 3 && !store.loading }
+        await store.refresh()
+        #expect(store.selected == speakers.uid)
+        #expect(settings.string("device", "") == speakers.uid)
+        #expect(store.playing)
+        #expect(store.error == nil)
+    }
+
+    @Test func exclusiveAccessChangedWhileATrackOpensIsNotLost() async {
+        let (store, backend, _) = await start([speakers], on: speakers)
+        let was = store.exclusive
+        backend.holdOpening()
+        let opening = store.playIndex(1)
+        await until { backend.exclusiveSent == [was] }
+        store.pickExclusive(!was)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(backend.exclusiveSent == [was])
+        backend.letOpen()
+        await opening.value
+        await until { backend.exclusiveSent == [was, !was] && !store.loading }
+        #expect(store.index == 1)
+        #expect(store.playing)
+    }
+
+    @Test func aHeadsetIsPickedAgainOnceItsCallIsOver() async {
+        let (store, backend, _) = await start([speakers, airPods], on: airPods)
+        backend.setOutputs([speakers])
+        await until { store.selected == speakers.uid }
+        // (The looks that follow every change are over: only the one after a call is left.)
+        await store.outputsChanged([]).value
+        try? await Task.sleep(for: .milliseconds(200))
+        backend.relist([speakers, output(airPods.uid, "Bluetooth", rate: 16000)])
+        await store.refreshDevices()
+        #expect(store.selected == speakers.uid)
+        // The call ends: nothing says so, no output came or went.
+        backend.relist([speakers, airPods])
+        await until { store.selected == airPods.uid }
+    }
+
     @Test func aNetworkPlayerNeverStandsIn() async {
         let (store, backend, _) = await start([dac, wiim], on: dac)
         backend.setOutputs([wiim])
