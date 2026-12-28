@@ -15,8 +15,6 @@ import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import androidx.core.content.ContextCompat
 import java.io.IOException
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * The door to Android's UsbManager for our own USB Audio driver (Rust: crates/engine/src/
@@ -38,6 +36,7 @@ object UsbAudio {
   private var eventHandler: Handler? = null
   /** Devices Rust has open, by device id: closing a connection closes its file descriptor. */
   private val connections = HashMap<Int, UsbDeviceConnection>()
+  private val asks = UsbAsks()
 
   private fun manager(ctx: Context): UsbManager? = ctx.getSystemService(Context.USB_SERVICE) as UsbManager?
 
@@ -96,6 +95,11 @@ object UsbAudio {
     return if (first == null || first == d.deviceId) "android:usb:$key" else "android:usb:$key#${d.deviceId}"
   }
 
+  /** The attached DAC the engine lists under [uid] ([outputUid]), or null. */
+  internal fun attachedAs(ctx: Context, uid: String): UsbDevice? =
+    if (!uid.startsWith("android:usb:")) null
+    else manager(ctx)?.deviceList?.values?.firstOrNull { isAudio(it) && outputUid(ctx, it) == uid }
+
   /** One field of a [list] line: no tabs or line breaks inside. */
   private fun field(s: String?): String = (s ?: "").replace('\t', ' ').replace('\n', ' ').trim()
 
@@ -118,8 +122,9 @@ object UsbAudio {
   }
 
   /**
-   * Rust: ask the user for access to the device (the system's "Allow BitSpring to access …?"
-   * dialog) and wait for the answer, up to [timeoutMs]. 1: allowed (or was already), 0: denied,
+   * Rust, and "Ask again" with nothing playing ([UsbAccess.ask]): ask the user for access to the
+   * device (the system's "Allow BitSpring to access …?" dialog) and wait for the answer, up to
+   * [timeoutMs]. Asked by both at once, there is one dialog ([UsbAsks]). 1: allowed (or was already), 0: denied,
    * -1: no answer in time, or the device is gone. Blocks: never call it on the main thread.
    */
   @JvmStatic
@@ -128,17 +133,24 @@ object UsbAudio {
     val m = manager(app) ?: return -1
     val device = find(m, deviceId) ?: return -1
     if (m.hasPermission(device)) return 1
-    val answered = CountDownLatch(1)
-    var granted = false
+    val granted = asks.ask(deviceId, timeoutMs) { answer -> showRequest(app, m, device, answer) }
+    // (Asked of Android again: the answer may have come another way, or just after the wait.)
+    return if (granted == true || m.hasPermission(device)) 1 else if (granted == false) 0 else -1
+  }
+
+  /** Bring up the system's dialog for [device]; [answer] gets what the user says. Returns what
+   *  ends the listening for it. */
+  private fun showRequest(app: Context, m: UsbManager, device: UsbDevice, answer: (Boolean) -> Unit): () -> Unit {
+    val deviceId = device.deviceId
     val action = "$ACTION_PERMISSION.$deviceId"
     val receiver = object : BroadcastReceiver() {
       override fun onReceive(c: Context, intent: Intent) {
         val d = deviceOf(intent)
         if (d != null && d.deviceId != deviceId) return
-        granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-        answered.countDown()
+        answer(intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false))
       }
     }
+    val stop = { runCatching { app.unregisterReceiver(receiver) }; Unit }
     ContextCompat.registerReceiver(app, receiver, IntentFilter(action), null, events(), ContextCompat.RECEIVER_NOT_EXPORTED)
     try {
       // Explicit (our package) and mutable: UsbManager adds the device and the answer to it,
@@ -146,11 +158,11 @@ object UsbAudio {
       val intent = Intent(action).setPackage(app.packageName)
       val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
       m.requestPermission(device, PendingIntent.getBroadcast(app, deviceId, intent, flags))
-      if (!answered.await(timeoutMs, TimeUnit.MILLISECONDS)) return if (m.hasPermission(device)) 1 else -1
-      return if (granted || m.hasPermission(device)) 1 else 0
-    } finally {
-      runCatching { app.unregisterReceiver(receiver) }
+    } catch (e: Throwable) {
+      stop()
+      throw e
     }
+    return stop
   }
 
   /**
@@ -223,7 +235,10 @@ object UsbAudio {
         // (A detached device may come without its interfaces: Rust ignores ids it doesn't know.)
         if (attached && !isAudio(d)) return
         try { nativeUsbChanged(d.deviceId, attached) } catch (_: UnsatisfiedLinkError) {}
-        if (!attached) close(d.deviceId)
+        if (!attached) {
+          close(d.deviceId)
+          asks.gone(d.deviceId)
+        }
       }
     }
     // (System broadcasts reach a receiver that isn't exported.)

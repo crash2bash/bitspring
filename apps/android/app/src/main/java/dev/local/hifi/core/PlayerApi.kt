@@ -84,6 +84,9 @@ class PlayerApi(private val backend: Backend) {
     /** Android: forget that our USB driver was refused output [uid]'s DAC: the next playback
      *  there asks for access again (native only). */
     suspend fun usbAskAgain(uid: String?): Unit = run("usb_ask_again") { put("uid", uid) }
+    /** Android: the user was asked for USB device [usbId] with nothing playing and didn't allow
+     *  it: the next playback there doesn't ask once more (native only). */
+    suspend fun usbNotAllowed(usbId: Int): Unit = run("usb_not_allowed") { put("usbId", usbId) }
     /** Android: whether to play through Android's own audio at the file's own rate, for DACs
      *  that pass such a stream through ("off" | "auto" | "always", see [NATIVE_RATE_MODES]).
      *  Takes effect from the next track that starts (native only). */

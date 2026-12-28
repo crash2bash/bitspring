@@ -540,9 +540,11 @@ enum LiveVolume {
 #[derive(Default)]
 struct UsbState {
     known: HashMap<i32, Known>,
-    /// Played through Android until replugged (or the app restarts): access was denied, or our
-    /// driver failed on it.
+    /// Played through Android until replugged (or the app restarts): our driver failed on it.
     refused: HashSet<i32>,
+    /// Access was denied, or the question left unanswered: played through Android, unasked,
+    /// until replugged or access is given after all (see [`UsbState::through_android`]).
+    denied: HashSet<i32>,
     held: Option<Held>,
     live: Vec<Live>,
     /// Playbacks on our driver whose output was given back during a long pause
@@ -618,6 +620,12 @@ impl UsbState {
         self.listen_cap.take()
     }
 
+    /// The DAC plays through Android: our driver failed on it, or it was denied access and
+    /// still has none (the user may have allowed it since, answering late).
+    fn through_android(&self, usb: &UsbEntry) -> bool {
+        self.refused.contains(&usb.usb_id) || (!usb.permitted && self.denied.contains(&usb.usb_id))
+    }
+
     /// The DACs we hold or play on.
     fn ours(&self) -> HashSet<i32> {
         self.held.iter().map(|h| h.usb_id).chain(self.live.iter().map(|l| l.usb_id)).collect()
@@ -658,17 +666,37 @@ fn refuse(usb_id: i32) {
     usb_state().refused.insert(usb_id);
 }
 
+/// Access to `usb_id` wasn't given: through Android, without asking again, while that is so.
+fn deny(usb_id: i32) {
+    usb_state().denied.insert(usb_id);
+}
+
 /// Try our driver again on output `uid` (every USB DAC for None) after a refusal: the next
 /// playback there asks Android for access again if it has none (the user may have tapped the
 /// wrong answer), instead of playing through Android until the DAC is replugged.
 pub fn forget_refusal(uid: Option<&str>) {
     let ids: Vec<i32> = match uid {
-        None => usb_state().refused.drain().collect(),
+        None => {
+            let mut u = usb_state();
+            u.refused.clear();
+            u.denied.clear();
+            return;
+        }
         Some(uid) => list().unwrap_or_default().into_iter().filter(|d| d.uid == uid).filter_map(|d| d.usb.map(|u| u.usb_id)).collect(),
     };
     let mut u = usb_state();
     for id in ids {
         u.refused.remove(&id);
+        u.denied.remove(&id);
+    }
+}
+
+/// The app asked for access to USB device `usb_id` itself, with nothing playing, and didn't get
+/// it: as when a playback asked, the next track plays through Android without asking once more.
+/// (Nothing to note if the device is gone: its id may come back as another plug's.)
+pub fn note_denied(usb_id: i32) {
+    if usb_devices().iter().any(|e| e.usb_id == usb_id) {
+        deny(usb_id);
     }
 }
 
@@ -780,6 +808,7 @@ fn usb_changed(usb_id: i32, attached: bool) {
     let (held, volume_gone) = {
         let mut u = usb_state();
         u.refused.remove(&usb_id);
+        u.denied.remove(&usb_id);
         if attached {
             (None, false)
         } else {
@@ -1064,7 +1093,7 @@ fn list() -> Result<Vec<DeviceInfo>> {
         let e = slot.usb.map(|i| &usb[i]);
         let known = e.and_then(|e| u.known.get(&e.usb_id)).cloned();
         let caps = e.and_then(|e| {
-            let refused = u.refused.contains(&e.usb_id);
+            let refused = u.through_android(e);
             listing::driver_caps(e, known.as_ref(), &mut u.memory, refused)
         });
         let bit_perfect = r.map(|r| r.bit_perfect.clone()).unwrap_or_default();
@@ -1504,11 +1533,11 @@ fn start_direct(device: &Device, info: &DeviceInfo, usb: &UsbEntry, track: &Arc<
                 match usb_request_permission(usb_id, PERMISSION_WAIT) {
                     Some(true) => log::info!("USB direct: access to {name} allowed"),
                     Some(false) => {
-                        refuse(usb_id);
+                        deny(usb_id);
                         return Err(Direct::Fallback { why: format!("access to {name} denied"), claimed: false });
                     }
                     None => {
-                        refuse(usb_id);
+                        deny(usb_id);
                         return Err(Direct::Fallback { why: format!("no answer to the access request for {name}"), claimed: false });
                     }
                 }
@@ -2636,7 +2665,7 @@ impl Player {
         let info = device.info()?;
         let mut claimed = false;
         if let Some(usb) = info.usb.clone().filter(|_| opts.exclusive) {
-            let refused = usb_state().refused.contains(&usb.usb_id);
+            let refused = usb_state().through_android(&usb);
             if refused {
                 log::info!("USB direct: {} plays through Android until it is plugged in again", info.name.trim());
             } else {
