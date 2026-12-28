@@ -16,15 +16,30 @@ import kotlinx.coroutines.sync.withLock
 fun canFixVolume(d: Device?, driver: Boolean, throughAndroid: Boolean): Boolean =
     // (The engine's uid of a DAC UsbManager lists: listing::stable_uid. Android's other outputs
     // go by a number, a USB one our driver can't take among them.)
-    d != null && d.transport == "Usb" && d.uid.startsWith("android:usb:") && driver && !throughAndroid
+    d?.fixedVolumeKey != null && driver && !throughAndroid
+
+/**
+ * What a yes to full volume on this USB DAC is kept under: its settings key and its model, both
+ * ("android:Usb:QX13@2972:0101:1.00"). The key alone is a name, and another DAC may have the same
+ * ("USB Audio"): it is asked about anew. Null for an output that is no DAC our driver can take, or
+ * whose model isn't known. (The engine compares both itself: usb_audio/fixed.rs, `Dac::id`.)
+ */
+val Device.fixedVolumeKey: String? get() {
+    if (transport != "Usb" || !uid.startsWith(DAC_UID)) return null
+    // (A second one of the same model has its USB id behind a "#".)
+    val model = uid.removePrefix(DAC_UID).substringBefore('#')
+    return if (model.isEmpty()) null else "$key@$model"
+}
+
+private const val DAC_UID = "android:usb:"
 
 /** [answered], the DAC the listener was asked about, is the output picked now: the list may have
  *  moved on to another while the question stood, and a yes is never for that one. */
 fun stillAsked(answered: Device, picked: Device?): Boolean = picked != null && picked.uid == answered.uid && picked.key == answered.key
 
 /**
- * The outputs (settings keys) held at full volume while our USB driver plays on them, saved as
- * `fixedVolumeOutputs`: DACs with a volume control of their own. The engine keeps them there; it
+ * The DACs ([fixedVolumeKey]) held at full volume while our USB driver plays on them, saved as
+ * `fixedVolumeOutputs`: those with a volume control of their own. The engine keeps them there; it
  * has the list from [sync], which whatever starts a track waits for.
  */
 class FixedVolume(saved: List<String>, private val save: (List<String>) -> Unit, private val send: suspend (List<String>) -> Unit) {
@@ -38,7 +53,7 @@ class FixedVolume(saved: List<String>, private val save: (List<String>) -> Unit,
 
     operator fun contains(key: String): Boolean = key in keys
 
-    /** Output [key] held at full volume from now on, or let go. The engine has yet to be told ([sync]). */
+    /** DAC [key] held at full volume from now on, or let go. The engine has yet to be told ([sync]). */
     fun set(key: String, on: Boolean) {
         if (on == (key in keys)) return
         keys = if (on) keys + key else keys - key

@@ -1099,8 +1099,9 @@ fn set_output_volume(uid: String, volume: u32) {
 /// The outputs the listener wants at full volume, by settings key (all of them: those not named
 /// are let go): a DAC with a volume control of its own. While something plays on one, its volume
 /// is held at 100 %. On a Mac, where the key is the uid, one let go stays where it is. On
-/// Android only USB DACs our own driver plays on, by the name in the key (any other is passed
-/// over); one let go is back at the level last set for it. Elsewhere it does nothing.
+/// Android only USB DACs our own driver plays on, each by its settings key, `@` and its model
+/// ("android:Usb:QX13@2972:0101:1.00"; any other, and one with no model, is passed over); one let
+/// go is back at the level last set for it. Elsewhere it does nothing.
 #[tauri::command(async)]
 fn set_fixed_volume_outputs(keys: Vec<String>) {
     #[cfg(target_os = "android")]

@@ -870,7 +870,8 @@ export const api = {
   /** The network player's own volume (0…100), or null. */
   outputVolume: (uid: string) => call<OutputVolume | null>("output_volume", { uid }),
   setOutputVolume: (uid: string, volume: number) => call<void>("set_output_volume", { uid, volume }),
-  /** The outputs (settings keys) held at full volume while something plays on them, all of them (Mac, Android). */
+  /** The outputs (settings keys; on Android with the DAC's model, `<key>@<model>`) held at full
+   *  volume while something plays on them, all of them (Mac, Android). */
   setFixedVolumeOutputs: (keys: string[]) => call<void>("set_fixed_volume_outputs", { keys }),
   systemLocales: () => call<string[]>("system_locales"),
   setMenuLabels: (labels: Record<string, string>) => call<void>("set_menu_labels", { labels }),

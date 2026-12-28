@@ -511,7 +511,7 @@ struct Live {
     usb_id: i32,
     /// The output's uid, which the app's volume commands name it by.
     uid: String,
-    /// The DAC, by the name the listener's choice of full volume is kept under.
+    /// The DAC, as the listener's choice of full volume knows it.
     dac: Dac,
     failure: Arc<Mutex<Option<UserError>>>,
     unplugged: Arc<AtomicBool>,
@@ -2147,7 +2147,7 @@ pub fn set_listening_cap(uid: &str, cap: Option<u32>, token: u64) -> bool {
 fn put_back_before(lifted: Option<ListenCap>) {
     let Some(ListenCap { uid, usb_id, name, model, cap, mut before, asked, .. }) = lifted else { return };
     let mut lv = levels();
-    if lv.wants(&name) {
+    if lv.wants(&Dac { usb_id, name, model: model.clone() }) {
         {
             // (Where one not put at full level yet stood before the check: what it goes back to.)
             let mut u = usb_state();
@@ -2398,7 +2398,7 @@ fn dac_volume(lv: &mut Levels, dac: &UsbDac<Usbfs>, si: &StreamInfo, at: &Dac) -
 /// The listener wants this DAC at full volume, and no listening check runs on it: the check's
 /// cap is there for the listener's ears, and comes first.
 fn wants_full(lv: &Levels, at: &Dac) -> bool {
-    lv.wants(&at.name) && usb_state().cap_on(&at.model).is_none()
+    lv.wants(at) && usb_state().cap_on(&at.model).is_none()
 }
 
 /// The DAC's own volume to full level (see [`Fixed::hold`]).
@@ -2446,19 +2446,20 @@ fn leave_to_check(pending: Vec<Pending>) {
     }
 }
 
-/// The USB DACs, by name, the listener wants at full volume: all of them, those not named are let
-/// go. One our driver plays on goes to full level now: the DAC's own volume, or, where it has
-/// none, the player's, which then scales nothing. Nothing moves it from there: not the volume
-/// keys, the system's volume panel, the app or its remotes ([`set_volume`]); only a listening
-/// check's cap comes before it. One let go is back at the level the listener last set for the
-/// model, else where it stood before, never louder than it was held.
+/// The USB DACs, by name and model ([`Dac::id`]), the listener wants at full volume: all of them,
+/// those not named are let go, and another DAC of the same name isn't one of them. One our driver
+/// plays on goes to full level now: the DAC's own volume, or, where it has none, the player's,
+/// which then scales nothing. Nothing moves it from there: not the volume keys, the system's
+/// volume panel, the app or its remotes ([`set_volume`]); only a listening check's cap comes
+/// before it. One let go is back at the level the listener last set for the model, else where it
+/// stood before, never louder than it was held.
 ///
 /// Only a playback on our own driver ever looks here, so an output of Android's (the speaker,
 /// headphones, Bluetooth, a DAC played through Android) keeps Android's volume, whatever name a
 /// restored settings backup brings.
-pub fn set_fixed_volume_outputs(names: HashSet<String>) {
+pub fn set_fixed_volume_outputs(dacs: HashSet<String>) {
     let mut lv = levels();
-    let pending = lv.set(names, |model| usb_state().memory.volume(model), |model| usb_state().cap_on(model));
+    let pending = lv.set(dacs, |model| usb_state().memory.volume(model), |model| usb_state().cap_on(model));
     leave_to_check(pending);
     apply_fixed(&mut lv);
 }
@@ -2473,7 +2474,7 @@ fn apply_fixed(lv: &mut Levels) {
     let mut changed = false;
     for (id, at, volume, was) in live {
         let full = match &volume {
-            _ if was => lv.wants(&at.name),
+            _ if was => lv.wants(&at),
             LiveVolume::Dac { handle, .. } => wants_full(lv, &at) && hold_full(lv, &at, handle),
             LiveVolume::Software { .. } => wants_full(lv, &at),
             LiveVolume::Fixed => false,

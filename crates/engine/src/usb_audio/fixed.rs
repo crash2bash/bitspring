@@ -44,10 +44,19 @@ impl<T: super::Transport> Own for super::Volume<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dac {
     pub usb_id: i32,
-    /// The output's name, which the listener's choice is kept under.
+    /// The output's name, as its settings are kept under.
     pub name: String,
     /// `UsbEntry::model_key`: what its remembered level is kept under.
     pub model: String,
+}
+
+impl Dac {
+    /// What the listener's yes to full volume is kept under: the name and the model, both. A name
+    /// alone won't do: many a DAC calls itself "USB Audio", and one with no volume control of its
+    /// own is at its loudest there. (A model has no `@` in it, whatever is in the name.)
+    pub fn id(&self) -> String {
+        format!("{}@{}", self.name.trim(), self.model)
+    }
 }
 
 /// A volume control put at full level.
@@ -67,26 +76,27 @@ pub struct Pending {
 }
 
 pub struct Fixed<V> {
-    names: HashSet<String>,
+    /// [`Dac::id`] of each the listener said yes for.
+    wanted: HashSet<String>,
     held: Vec<Held<V>>,
 }
 
 impl<V> Default for Fixed<V> {
     fn default() -> Self {
-        Self { names: HashSet::new(), held: Vec::new() }
+        Self { wanted: HashSet::new(), held: Vec::new() }
     }
 }
 
 impl<V: Own> Fixed<V> {
-    /// The listener wants the output of this name at full volume.
-    pub fn wants(&self, name: &str) -> bool {
-        self.names.contains(name.trim())
+    /// The listener wants this DAC at full volume.
+    pub fn wants(&self, dac: &Dac) -> bool {
+        self.wanted.contains(&dac.id())
     }
 
-    /// These outputs from now on, and no others. The DACs no longer among them go back at once,
-    /// also between two playbacks (see [`Fixed::settle`]).
-    pub fn set(&mut self, names: HashSet<String>, remembered: impl Fn(&str) -> Option<u32>, cap: impl Fn(&str) -> Option<u32>) -> Vec<Pending> {
-        self.names = names;
+    /// These DACs ([`Dac::id`]) from now on, and no others. The ones no longer among them go
+    /// back at once, also between two playbacks (see [`Fixed::settle`]).
+    pub fn set(&mut self, wanted: HashSet<String>, remembered: impl Fn(&str) -> Option<u32>, cap: impl Fn(&str) -> Option<u32>) -> Vec<Pending> {
+        self.wanted = wanted;
         self.settle(remembered, cap)
     }
 
@@ -98,7 +108,7 @@ impl<V: Own> Fixed<V> {
     #[must_use]
     pub fn settle(&mut self, remembered: impl Fn(&str) -> Option<u32>, cap: impl Fn(&str) -> Option<u32>) -> Vec<Pending> {
         let mut pending = Vec::new();
-        let (stay, go): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held).into_iter().partition(|h| self.names.contains(h.dac.name.trim()));
+        let (stay, go): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held).into_iter().partition(|h| self.wanted.contains(&h.dac.id()));
         self.held = stay;
         for h in go {
             let scale = h.volume.scale();
@@ -249,30 +259,53 @@ mod tests {
     }
 
     fn qx13() -> Dac {
-        Dac { usb_id: 7, name: "QX13".into(), model: "2972:0101".into() }
+        Dac { usb_id: 7, name: "QX13".into(), model: "2972:0101:1.00".into() }
     }
 
-    fn only(name: &str) -> HashSet<String> {
-        HashSet::from([name.to_string()])
+    const QX13: &str = "QX13@2972:0101:1.00";
+
+    fn only(id: &str) -> HashSet<String> {
+        HashSet::from([id.to_string()])
     }
 
     fn fixed() -> Fixed<Fake> {
         let mut f = Fixed::default();
-        f.set(only("QX13"), |_| None, |_| None);
+        f.set(only(QX13), |_| None, |_| None);
         f
     }
 
     /// The levels a listening check is to put back.
     fn off(f: &mut Fixed<Fake>, remembered: Option<u32>, cap: Option<u32>) -> Vec<Vec<i16>> {
-        let pending = f.set(HashSet::new(), |m| remembered.filter(|_| m == "2972:0101"), |m| cap.filter(|_| m == "2972:0101"));
+        let pending = f.set(HashSet::new(), |m| remembered.filter(|_| m == "2972:0101:1.00"), |m| cap.filter(|_| m == "2972:0101:1.00"));
         pending.into_iter().map(|p| p.levels).collect()
     }
 
     #[test]
-    fn known_by_the_name_the_list_shows() {
+    fn the_yes_is_for_the_name_and_the_model() {
         let f = fixed();
-        assert!(f.wants("QX13") && f.wants(" QX13 "));
-        assert!(!f.wants("FiiO Q7") && !f.wants(""));
+        assert!(f.wants(&qx13()));
+        // Plugged in again (another id); the name as Android gives it, with a stray space.
+        assert!(f.wants(&Dac { usb_id: 9, name: " QX13 ".into(), ..qx13() }));
+        assert!(!f.wants(&Dac { model: "0d8c:0014:1.00".into(), ..qx13() }), "another DAC of that name");
+        assert!(!f.wants(&Dac { name: "USB Audio".into(), ..qx13() }));
+        // An entry with no model is no yes for any DAC.
+        let mut f: Fixed<Fake> = Fixed::default();
+        f.set(HashSet::from(["QX13".into(), "QX13@".into(), "".into(), "@".into()]), |_| None, |_| None);
+        assert!(!f.wants(&qx13()));
+    }
+
+    #[test]
+    fn two_dacs_of_one_name_each_have_their_own() {
+        let dongle = Dac { usb_id: 8, name: "USB Audio".into(), model: "0d8c:0014:1.00".into() };
+        let desk = Dac { usb_id: 7, model: "2972:0101:1.00".into(), ..dongle.clone() };
+        let mut f = Fixed::default();
+        f.set(HashSet::from([dongle.id(), desk.id()]), |_| None, |_| None);
+        let (a, b) = (Fake::at(2, &[-30 * 256]), Fake::at(2, &[-20 * 256]));
+        assert!(f.hold(&dongle, &a, None) && f.hold(&desk, &b, None));
+        // Off for one: the other stays.
+        f.set(only(&desk.id()), |_| None, |_| None);
+        assert!(!f.wants(&dongle) && f.wants(&desk));
+        assert_eq!((a.levels(), b.levels()), (vec![-30 * 256], vec![0]));
     }
 
     #[test]
@@ -304,7 +337,7 @@ mod tests {
         off(&mut f, None, None);
         assert_eq!(v.levels(), [-30 * 256, -24 * 256]);
         // Levels a listening check found it at count, not where the check left it.
-        f.set(only("QX13"), |_| None, |_| None);
+        f.set(only(QX13), |_| None, |_| None);
         assert!(f.hold(&qx13(), &v, Some(vec![-10 * 256, -10 * 256])));
         off(&mut f, None, None);
         assert_eq!(v.levels(), [-10 * 256, -10 * 256]);
@@ -313,10 +346,10 @@ mod tests {
     #[test]
     fn another_dac_let_go_leaves_this_one() {
         let mut f = Fixed::default();
-        f.set(HashSet::from(["QX13".into(), "FiiO Q7".into()]), |_| None, |_| None);
+        f.set(HashSet::from([QX13.into(), "FiiO Q7@2972:0047:1.04".into()]), |_| None, |_| None);
         let v = Fake::at(2, &[-30 * 256]);
         assert!(f.hold(&qx13(), &v, None));
-        f.set(only("QX13"), |_| Some(10), |_| None);
+        f.set(only(QX13), |_| Some(10), |_| None);
         assert_eq!((v.levels(), v.writes()), (vec![0], 1));
     }
 
@@ -395,7 +428,7 @@ mod tests {
         off(&mut f, Some(40), None);
         assert_eq!(v.writes(), 1);
         // Plugged in again (another id): where it stands then is what it goes back to.
-        f.set(only("QX13"), |_| None, |_| None);
+        f.set(only(QX13), |_| None, |_| None);
         let v = Fake::at(2, &[-12 * 256]);
         assert!(f.hold(&Dac { usb_id: 8, ..qx13() }, &v, None));
         assert_eq!(f.back(8, v.control()), Some(&[-12 * 256][..]));

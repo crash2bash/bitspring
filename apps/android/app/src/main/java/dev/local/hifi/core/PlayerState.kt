@@ -1982,9 +1982,6 @@ class PlayerState(
         send = api::setFixedVolumeOutputs,
     )
 
-    /** The outputs (settings keys) held at full volume, for DACs with a volume control of their own. */
-    val fixedVolumeOutputs: List<String> get() = fixedVolumes.keys
-
     /** The picked output can be held at full volume (see [canFixVolume]). */
     val canFixVolume: Boolean get() {
         val d = picked
@@ -1994,14 +1991,14 @@ class PlayerState(
     }
 
     /** The picked output is held at full volume while something plays on it. */
-    val fixedVolume: Boolean get() = canFixVolume && picked?.let { it.key in fixedVolumes } == true
+    val fixedVolume: Boolean get() = canFixVolume && picked?.fixedVolumeKey?.let { it in fixedVolumes } == true
 
     /** [dac], the one the listener was asked about, held at full volume from now on, or let go (back
      *  at the level last set for it). Nothing unless it is still the output picked. On only when
      *  asked for: with no volume control of its own, a DAC is at its loudest there. */
     fun setFixedVolume(dac: Device, on: Boolean) {
         if (!stillAsked(dac, picked) || (on && !canFixVolume)) return
-        fixedVolumes.set(dac.key, on)
+        fixedVolumes.set(dac.fixedVolumeKey ?: return, on)
         scope.launch { syncFixedVolume() }
     }
 

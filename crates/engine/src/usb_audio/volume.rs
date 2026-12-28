@@ -790,8 +790,9 @@ mod tests {
         let fake = Fake::with(|s| s.units = vec![uac2_unit(0x0A, &[(0, -20 * DB), (1, 0), (2, 0)], &[(-127 * DB, 0, DB)])]);
         let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
         let at = Dac { usb_id: 7, name: "Q7".into(), model: "2972:0047".into() };
+        let yes = || std::collections::HashSet::from([at.id()]);
         let mut fixed = Fixed::default();
-        fixed.set(["Q7".to_string()].into(), |_| None, |_| None);
+        fixed.set(yes(), |_| None, |_| None);
         let v = dac.volume(1, 1).unwrap().unwrap();
         assert!(fixed.hold(&at, &v, None));
         // Another alt on the same path is there already.
@@ -800,7 +801,7 @@ mod tests {
         fixed.set(Default::default(), |_| Some(50), |_| None);
         assert_eq!(sets(&fake, 0x0A, 0), [0, -30 * DB]);
 
-        fixed.set(["Q7".to_string()].into(), |_| None, |_| None);
+        fixed.set(yes(), |_| None, |_| None);
         assert!(fixed.hold(&at, &v, None));
         drop(dac);
         assert_eq!(cur(&fake, 0x0A, 0), -20 * DB);

@@ -232,7 +232,7 @@ pub fn release_outputs_now() {
 /// when something else moves it. In a pause and between playbacks it isn't touched, and one let
 /// go stays where it is.
 ///
-/// On Android, USB DACs by name (as the app keeps their settings):
+/// On Android, USB DACs by name and model (`usb_audio::fixed::Dac::id`, "QX13@2972:0101:1.00"):
 /// while our USB driver plays on one, the DAC's own volume is at 100 %, or the player's software
 /// volume scales nothing where it has none. One let go is back at the level last set for it (see
 /// `android_out::set_fixed_volume_outputs`).
