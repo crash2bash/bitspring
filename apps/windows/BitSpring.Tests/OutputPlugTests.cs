@@ -210,6 +210,23 @@ public sealed class OutputPlugTests
     }
 
     [Fact]
+    public async Task ADacBackButTakenLeavesTheMusicOnTheStandIn()
+    {
+        var (store, core, settings) = await Start(FakeBackend.Q7);
+        core.SetOutputsAway([FakeBackend.Q7]);
+        Assert.Equal(FakeBackend.Speakers, store.Selected);
+        await store.TogglePauseAsync();
+        Assert.True(store.Playing);
+        // Another app took the DAC as it came back.
+        core.WontOpen.Add(FakeBackend.Q7);
+        core.SetOutputsAway([]);
+        Assert.Equal(FakeBackend.Speakers, store.Selected);
+        Assert.Equal(FakeBackend.Speakers, settings.String("device", ""));
+        Assert.True(store.Playing);
+        Assert.Null(store.Error);
+    }
+
+    [Fact]
     public void AHeadsetBackInACallWaitsAndAWireKeepsTheMusic()
     {
         Assert.Null(OutputPlug.ComesBack(Output("wireless", "Bluetooth", rate: 16000), Speakers, plays: false));

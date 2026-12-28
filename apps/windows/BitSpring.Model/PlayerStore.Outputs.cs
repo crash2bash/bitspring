@@ -25,8 +25,19 @@ public sealed partial class PlayerStore
     /// <summary>The latest switch of output, until what plays has moved.</summary>
     private Task switching = Task.CompletedTask;
 
-    /// <summary>The output the last track started here plays on.</summary>
+    /// <summary>The output the last track started here plays on, and whether in exclusive mode.</summary>
     private string playedOn = "";
+    private bool playedAlone;
+
+    /// <summary>The output that last refused a track.</summary>
+    private string refusedOn = "";
+
+    /// <summary>What the latest switch of output started again there: the entry, its place, paused or not.</summary>
+    private (int Index, double At, bool Paused)? tried;
+
+    /// <summary>A look at the outputs is due after a headset's call (<see cref="LookAgainAfterCallAsync"/>).</summary>
+    private bool callLook;
+    private static readonly TimeSpan CallWait = TimeSpan.FromSeconds(3);
 
     /// <summary>The outputs changed during a blind test: looked at once it is over.</summary>
     private bool outputsMissed;
@@ -109,18 +120,37 @@ public sealed partial class PlayerStore
             return;
         }
         leftBehind = null;
+        await MoveByItselfAsync(plugged.Uid);
+    }
+
+    /// <summary>
+    /// Moves to output <paramref name="uid"/>, plugged in or back, which nobody asked for by name.
+    /// Listed, it may still refuse to open (another app has it, say), and the track had to end for
+    /// the try: the music then goes on where it was. (Only then: a move that found nothing left to
+    /// take along, the track over meanwhile, leaves the output picked.)
+    /// </summary>
+    private async Task MoveByItselfAsync(string uid)
+    {
+        int mine = plugs;
         // (Not changed by the listener: a settings import still owed may set the output.)
-        var (from, i, at, paused) = (Selected, q.Index, PositionNow(), Status.Paused);
-        bool live = Status.HasLiveSignal && q.Index >= 0;
-        SelectOutput(plugged.Uid, byUser: false);
+        var (from, before) = (Selected, (Index: q.Index, At: PositionNow(), Status.Paused));
+        bool live = Status.HasLiveSignal && q.Index >= 0 && !Testing;
+        refusedOn = "";
+        tried = null;
+        SelectOutput(uid, byUser: false);
         await OnUi(switching);
-        // Listed, but it wouldn't open (another app has it, say), and the track had to end for the
-        // try: the music goes on where it was. Nobody asked for this output by name.
-        if (!live || playedOn == plugged.Uid || Selected != plugged.Uid || mine != plugs || Loading || Testing || InBlindTest)
+        bool Ours() => refusedOn == uid && Selected == uid && mine == plugs && !Loading && !Testing && !InBlindTest;
+        if (!live || !Ours())
         {
             return;
         }
+        // (What the try itself took along: the music may have gone on, or paused, before it.)
+        var (i, at, paused) = tried ?? before;
         await CatchUpQuietlyAsync();
+        if (!Ours())
+        {
+            return;
+        }
         SelectOutput(from, byUser: false);
         await OnUi(switching);
         if (!Status.HasLiveSignal && Selected == from && !Loading && !InBlindTest)
@@ -167,9 +197,18 @@ public sealed partial class PlayerStore
     /// The outputs were read: the one left behind is back, and the stand-in still picked: picked
     /// again. (Not under a blind test, which has the player: the look after it does it.)
     /// </summary>
-    private void PickAgainOnceBack()
+    private async Task PickAgainOnceBackAsync()
     {
         if (leftBehind is not { } back)
+        {
+            return;
+        }
+        if (Selected == standIn && !InBlindTest && Devices.Any(d => d.Uid == back))
+        {
+            // (The music's place now: with no window on screen the last look can be long past.)
+            await CatchUpQuietlyAsync();
+        }
+        if (leftBehind != back)
         {
             return;
         }
@@ -177,14 +216,42 @@ public sealed partial class PlayerStore
         {
             leftBehind = null;
         }
-        else if (!InBlindTest && Devices.FirstOrDefault(d => d.Uid == back) is { } d
-            && OutputPlug.ComesBack(d, Devices.FirstOrDefault(o => o.Uid == Selected), Playing) is { } again)
+        else if (!InBlindTest && Devices.FirstOrDefault(d => d.Uid == back) is { } d)
         {
+            if (OutputPlug.ComesBack(d, Devices.FirstOrDefault(o => o.Uid == Selected), Playing) is not { } again)
+            {
+                _ = LookAgainAfterCallAsync();
+                return;
+            }
             leftBehind = null;
             if (again)
             {
-                SelectOutput(back, byUser: false);
+                _ = MoveByItselfAsync(back);
             }
+        }
+    }
+
+    /// <summary>
+    /// The headset left behind is back, but in a call (<see cref="OutputPlug.ComesBack"/>). Its end
+    /// isn't told as an output coming or going: looked at again every few seconds until then.
+    /// </summary>
+    private async Task LookAgainAfterCallAsync()
+    {
+        if (callLook)
+        {
+            return;
+        }
+        callLook = true;
+        await OnUi(Task.Delay(CallWait));
+        callLook = false;
+        // (A blind test has the player: the look after it does this.)
+        if (InBlindTest)
+        {
+            outputsMissed = true;
+        }
+        else if (!await RefreshDevicesAsync() && leftBehind is not null)
+        {
+            _ = LookAgainAfterCallAsync();
         }
     }
 
