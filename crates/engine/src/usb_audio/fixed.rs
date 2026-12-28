@@ -23,6 +23,8 @@ pub trait Own: Clone {
     /// Every channel's level now.
     fn raws(&self) -> Result<Vec<i16>, UsbAudioError>;
     fn set_raws(&self, raws: &[i16]) -> Result<(), UsbAudioError>;
+    /// Before the first write to full level: see [`super::Volume::note_found`].
+    fn note_found(&self) -> Option<Vec<i16>>;
 }
 
 impl<T: super::Transport> Own for super::Volume<T> {
@@ -37,6 +39,9 @@ impl<T: super::Transport> Own for super::Volume<T> {
     }
     fn set_raws(&self, raws: &[i16]) -> Result<(), UsbAudioError> {
         super::Volume::set_raws(self, raws)
+    }
+    fn note_found(&self) -> Option<Vec<i16>> {
+        super::Volume::note_found(self)
     }
 }
 
@@ -165,11 +170,17 @@ impl<V: Own> Fixed<V> {
             }
         };
         let at = self.held.iter().position(|h| h.dac.usb_id == dac.usb_id && h.volume.control() == volume.control());
+        let full = vec![volume.scale().raw(100); now.len()];
+        let found = volume.note_found().filter(|f| f.len() == now.len());
         let back = match at {
             Some(i) => self.held.remove(i).back,
-            None => before.filter(|b| b.len() == now.len()).unwrap_or_else(|| now.clone()),
+            None => before.filter(|b| b.len() == now.len()).unwrap_or_else(|| {
+                // (A channel at full level already, that wouldn't go down after a kill: not
+                // its own level.)
+                let own = |i: usize, l: i16| found.as_ref().filter(|_| l == full[i]).map_or(l, |f| f[i].min(l));
+                now.iter().enumerate().map(|(i, &l)| own(i, l)).collect()
+            }),
         };
-        let full = vec![volume.scale().raw(100); now.len()];
         if now != full
             && let Err(e) = volume.set_raws(&full)
         {
@@ -219,6 +230,10 @@ mod tests {
         /// Doesn't tell its levels.
         mum: bool,
         gone: bool,
+        /// The levels it is to be given back at, where they aren't the ones it stands at.
+        found: Option<Vec<i16>>,
+        /// How many writes there had been when they were noted last.
+        noted: usize,
     }
 
     #[derive(Clone)]
@@ -267,6 +282,11 @@ mod tests {
             }
             s.levels = raws.to_vec();
             Ok(())
+        }
+        fn note_found(&self) -> Option<Vec<i16>> {
+            let mut s = self.0.borrow_mut();
+            s.noted = s.written.len();
+            s.found.clone()
         }
     }
 
@@ -353,6 +373,23 @@ mod tests {
         assert!(f.hold(&qx13(), &v, Some(vec![-10 * 256, -10 * 256])));
         off(&mut f, None, None);
         assert_eq!(v.levels(), [-10 * 256, -10 * 256]);
+    }
+
+    #[test]
+    fn its_levels_are_noted_before_it_goes_to_full() {
+        let mut f = fixed();
+        let v = Fake::at(2, &[-30 * 256]);
+        v.0.borrow_mut().noted = 9;
+        assert!(f.hold(&qx13(), &v, None));
+        assert_eq!((v.0.borrow().noted, v.writes()), (0, 1));
+        // At full level already, where a killed run left it and it wouldn't go down: back to
+        // what was noted then. A channel that stands lower has that for its own.
+        let mut f = fixed();
+        let v = Fake::at(2, &[0, -40 * 256]);
+        v.0.borrow_mut().found = Some(vec![-30 * 256, -20 * 256]);
+        assert!(f.hold(&qx13(), &v, None));
+        off(&mut f, None, None);
+        assert_eq!(v.levels(), [-30 * 256, -40 * 256]);
     }
 
     #[test]

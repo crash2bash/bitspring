@@ -56,6 +56,7 @@ use crate::player::{OutputVolume, VolumeKind};
 use crate::rate::RateRange;
 use crate::usb_audio::fixed::{Dac, Fixed, Pending};
 use crate::usb_audio::listing::{self, Caps, Known, Memory, UsbEntry, direct_id};
+use crate::usb_audio::raised::Raised;
 use crate::usb_audio::requests::{rate_ranges, volume_to_db};
 use crate::usb_audio::dsd::report::{NativeLines, function_lines, wire_line};
 use crate::usb_audio::dsd::{self as native, Answer, DacReport, DsdProfile, DsdRate, Heard, NativeSpec, Trust};
@@ -695,14 +696,20 @@ static LEVELS: LazyLock<Mutex<Levels>> = LazyLock::new(Default::default);
 
 type Levels = Fixed<Volume<Usbfs>>;
 
+/// The levels a DAC held at full volume goes back to Android at, should the app be killed
+/// meanwhile.
+static RAISED: LazyLock<Raised> = LazyLock::new(Default::default);
+
 fn levels() -> std::sync::MutexGuard<'static, Levels> {
     LEVELS.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// Keep what our driver learns of each DAC model (its rates, its DoP rates) in `file`, so a
 /// DAC plugged in again is listed with them before it is opened. The app calls this at
-/// start-up; without it they are remembered only while the app runs.
+/// start-up; without it they are remembered only while the app runs. The levels a DAC held at full
+/// volume goes back to are kept beside it.
 pub fn remember_dacs_in(file: std::path::PathBuf) {
+    RAISED.set_file(file.with_file_name("usb-raised.json"));
     usb_state().memory.set_file(file);
 }
 
@@ -879,6 +886,7 @@ fn usb_changed(usb_id: i32, attached: bool) {
     };
     if !attached {
         levels().forget(usb_id);
+        RAISED.unplugged(usb_id);
     }
     if volume_gone {
         tell_volume_gone();
@@ -963,7 +971,8 @@ static ORPHAN_CHECK: Mutex<()> = Mutex::new(());
 /// died while it held it (see [`crate::usb_audio::stream::reattach_orphan`]): its sound card
 /// stays gone until it is replugged otherwise. Each attached DAC is checked once: at the first
 /// listing of the process, or when it is first seen after that. Only DACs we may open without
-/// asking (never a permission dialog for this) and don't hold or play on. Returns the ids of
+/// asking (never a permission dialog for this) and don't hold or play on. One that was held at
+/// full volume goes back at the level it had before that. Returns the ids of
 /// those given back. Failures are only logged.
 fn give_back_orphans(usb: &[UsbEntry]) -> HashSet<i32> {
     let _one = ORPHAN_CHECK.lock().unwrap_or_else(|p| p.into_inner());
@@ -978,7 +987,9 @@ fn give_back_orphans(usb: &[UsbEntry]) -> HashSet<i32> {
     let mut given_back = HashSet::new();
     for e in todo {
         let name = e.name.trim();
-        let r = usb_open(e.usb_id).and_then(|(fd, _)| crate::usb_audio::stream::reattach_orphan_fd(fd).map_err(anyhow::Error::from));
+        let r = usb_open(e.usb_id).and_then(|(fd, _)| {
+            crate::usb_audio::stream::give_back_orphan_fd(fd, RAISED.of(e.usb_id, &e.model_key())).map_err(anyhow::Error::from)
+        });
         usb_close(e.usb_id);
         match r {
             Ok(true) => {
@@ -1460,6 +1471,7 @@ fn open_dac(usb: &UsbEntry, name: &str) -> Result<UsbDac<Usbfs>, Direct> {
             });
         }
     };
+    dac.keep_levels(RAISED.of(usb_id, &usb.model_key()));
     // The report from here on has what the descriptors say, also if what follows fails.
     let mut report = report_of(usb, name, &raw);
     report.bcd = Some(dac.device().bcd_device);
