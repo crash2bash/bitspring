@@ -302,6 +302,8 @@ public final class FakeBackend: Backend {
         /// as sent, in order, for tests.
         var bitPerfect: [String] = []
         var bitPerfectSent: [(keys: [String], restart: Bool)] = []
+        /// Every `set_fixed_volume_outputs` as sent, in order, for tests.
+        var fixedVolumeSent: [[String]] = []
         var loudness = LoudnessStatus()
         var remote = RemoteStatus(enabled: false)
         var crash: String?
@@ -582,6 +584,8 @@ public final class FakeBackend: Backend {
     public var crossfadeSent: [Double] { state.withLock { $0.crossfadeSent } }
     /// Every `set_bit_perfect_outputs` so far, in order, for tests.
     public var bitPerfectSent: [(keys: [String], restart: Bool)] { state.withLock { $0.bitPerfectSent } }
+    /// Every `set_fixed_volume_outputs` so far, in order, for tests.
+    public var fixedVolumeSent: [[String]] { state.withLock { $0.fixedVolumeSent } }
     /// The channel tests started, for tests.
     public var channelTests: Int { state.withLock { $0.channelTests } }
     /// The EQ state as the stand-in keeps it, and how many saves were written, for tests.
@@ -1167,6 +1171,10 @@ public final class FakeBackend: Backend {
         case "import_files":
             // (Kept where they are: the stand-in has no music folder.)
             return try json.encode(args["paths"] ?? .array([]))
+        case "set_fixed_volume_outputs":
+            guard case .array(let items) = args["keys"] else { throw CoreError.other("set_fixed_volume_outputs: arguments") }
+            s.fixedVolumeSent.append(items.compactMap { if case .string(let k) = $0 { k } else { nil } })
+            return Data("null".utf8)
         // Taken and forgotten: the stand-in has no output volume.
         case "output_volume", "set_output_volume":
             return Data("null".utf8)

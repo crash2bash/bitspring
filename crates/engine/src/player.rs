@@ -187,7 +187,8 @@ pub enum VolumeKind {
     /// The player's, for a DAC with none of its own: below 100 % the samples are scaled.
     Software,
     /// None that can be changed: DSD going out as DoP to such a DAC, at full level (the bits
-    /// can't be scaled).
+    /// can't be scaled); or (Mac) the device's own, which the listener wants at full level
+    /// (see [`set_fixed_volume_outputs`]).
     Fixed,
 }
 
@@ -202,9 +203,12 @@ pub fn output_volume(uid: &str) -> Option<OutputVolume> {
     #[cfg(target_os = "android")]
     return crate::android_out::output_volume(uid);
     #[cfg(target_os = "macos")]
-    return crate::coreaudio::Device::by_uid(uid)?
-        .volume()
-        .map(|v| OutputVolume { percent: (v * 100.0).round() as u32, kind: VolumeKind::Device });
+    return crate::coreaudio::Device::by_uid(uid).and_then(|d| {
+        Some(OutputVolume {
+            percent: (d.volume()? * 100.0).round() as u32,
+            kind: if crate::fixed_volume::is_fixed(d) { VolumeKind::Fixed } else { VolumeKind::Device },
+        })
+    });
     #[cfg(not(any(target_os = "android", target_os = "macos")))]
     {
         let _ = uid;
@@ -221,12 +225,25 @@ pub fn release_outputs_now() {
     crate::android_out::give_back_now();
 }
 
+/// The outputs (uids) whose own volume the listener wants at full level, for a DAC with a
+/// volume control of its own: all of them, those not named are left where they are. While
+/// music sounds on one, its volume is at 100 % and goes back there when something else moves
+/// it. In a pause and between playbacks it isn't touched. [`set_output_volume`] leaves it alone. Mac only so far: nothing
+/// on other systems.
+pub fn set_fixed_volume_outputs(uids: Vec<String>) {
+    #[cfg(target_os = "macos")]
+    crate::fixed_volume::set_fixed(uids.into_iter().collect());
+    #[cfg(not(target_os = "macos"))]
+    let _ = uids;
+}
+
 /// Set the volume of output `uid` (see [`output_volume`]). False when it has none to set.
 pub fn set_output_volume(uid: &str, percent: u32) -> bool {
     #[cfg(target_os = "android")]
     return crate::android_out::set_output_volume(uid, percent);
     #[cfg(target_os = "macos")]
-    return crate::coreaudio::Device::by_uid(uid).is_some_and(|d| d.set_volume(percent.min(100) as f32 / 100.0));
+    return crate::coreaudio::Device::by_uid(uid)
+        .is_some_and(|d| !crate::fixed_volume::is_fixed(d) && d.set_volume(percent.min(100) as f32 / 100.0));
     #[cfg(not(any(target_os = "android", target_os = "macos")))]
     {
         let _ = (uid, percent);

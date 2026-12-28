@@ -150,6 +150,12 @@ public struct PlayerApi: Sendable {
         try await backend.call("set_output_volume", SetVolume(uid: uid, volume: volume))
     }
 
+    /// The outputs (settings keys) held at full volume while something plays on them, all of
+    /// them: those not named are let go, and stay where they are. The Mac's own outputs only.
+    public func setFixedVolumeOutputs(_ keys: [String]) async throws {
+        try await backend.call("set_fixed_volume_outputs", ["keys": keys])
+    }
+
     /// A low tone on the left, then a high one on the right, on output `deviceUid`, at a rate
     /// it runs at already, past every processing: answers the test's signal path.
     public func channelTest(_ deviceUid: String) async throws -> Signal {

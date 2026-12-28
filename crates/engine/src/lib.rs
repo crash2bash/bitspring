@@ -18,6 +18,8 @@ pub mod dts;
 pub mod dts_core;
 mod dts_tables;
 pub mod error;
+#[cfg(any(test, target_os = "macos"))]
+mod fixed_volume;
 pub mod fpu;
 pub mod library;
 pub mod lyrics;

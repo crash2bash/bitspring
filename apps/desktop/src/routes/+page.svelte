@@ -166,6 +166,16 @@
    *  DSD goes to them as DoP, not PCM. */
   let dopDevices = $state<string[]>(load("dopDevices", []));
   let dop = $derived(dopDevices.includes(selectedKey));
+  /** (Mac) The outputs (settings keys) held at full volume while something plays on them: DACs
+   *  with a volume control of their own. The core has them at the start and on every change, one
+   *  send after another. */
+  let fixedVolumeOutputs = $state<string[]>(savedBitPerfect(load<unknown>("fixedVolumeOutputs", [])));
+  let fixedVolumeSends: Promise<unknown> = Promise.resolve();
+  $effect(() => {
+    const keys = $state.snapshot(fixedVolumeOutputs);
+    save("fixedVolumeOutputs", keys);
+    if (isMac) fixedVolumeSends = fixedVolumeSends.then(() => api.setFixedVolumeOutputs(keys)).catch(() => {});
+  });
 
   let queue = $state<string[]>([]);
   let index = $state(-1);
@@ -537,6 +547,7 @@
     try {
       // Not before the core has the outputs in Bit-perfect mode (see `sendBitPerfect`).
       await bitPerfectSends;
+      await fixedVolumeSends;
       await api.setQueue($state.snapshot(queue), i, knownRev);
       now = await api.playFile(queue[i], selected, accessExclusive, startAt, dop, i, paused);
       knownRev = now.rev;
@@ -812,6 +823,7 @@
   async function channelTest() {
     try {
       await bitPerfectSends;
+      await fixedVolumeSends;
       const signal = await api.channelTest(selected);
       testing = true;
       error = null;
@@ -1270,7 +1282,7 @@
     </nav>
     <div class="controls">
       <Enhancers settings={dsp} bypassed={bitPerfectMode} onbypassoff={() => setBitPerfectMode(false)} {eqName} {ir} track={now && !testing ? { path: now.path, title: now.title } : null} signal={now && !testing ? now.signal : null} load={status.load} stepped={filterStepped} {dsdStepped} device={dspDeviceName} others={dspOthers} onchange={(s) => applyDsp(s)} oncopy={copyDspFrom} onopeneq={() => (screen = "eq")} />
-      <DevicePicker {devices} bind:selected bind:exclusive bind:dopDevices bind:open={pickerOpen} bitPerfect={{ offer: bpOffer, on: bitPerfectMode }} onbitperfect={setBitPerfectMode} playing={liveRate} dsdEncoded={!!now?.signal.dsdOut} onrefresh={() => refreshDevices(true)} onchanneltest={channelTest} />
+      <DevicePicker {devices} bind:selected bind:exclusive bind:dopDevices bind:fixedVolumeOutputs bind:open={pickerOpen} bitPerfect={{ offer: bpOffer, on: bitPerfectMode }} onbitperfect={setBitPerfectMode} playing={liveRate} dsdEncoded={!!now?.signal.dsdOut} onrefresh={() => refreshDevices(true)} onchanneltest={channelTest} />
       <RemoteButton />
       <button class="trigger gear" class:open={screen === "settings"} onclick={toggleSettings} aria-pressed={screen === "settings"} aria-label={t("settings.label")} title={t("settings.label")}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">

@@ -166,6 +166,10 @@ public final class PlayerStore {
     /// and keeps those as they are for when the mode is off again (see ``bitPerfectOffer``).
     public private(set) var bitPerfectOutputs: [String]
 
+    /// The Mac's outputs (settings keys) held at full volume while something plays on them, saved
+    /// as `fixedVolumeOutputs`: DACs with a volume control of their own.
+    public private(set) var fixedVolumeOutputs: [String]
+
     /// The settings key of output `uid` (see `Device.key`): the list's, else the uid itself.
     public func key(of uid: String) -> String { devices.first { $0.uid == uid }?.key ?? uid }
     /// The settings key of the output picked.
@@ -331,6 +335,7 @@ public final class PlayerStore {
         let kept = platform == .mac && !exclusive ? saved.filter(Self.isNetworkUid) : saved
         if kept != saved { settings.put("bitPerfectOutputs", kept) }
         bitPerfectOutputs = kept
+        fixedVolumeOutputs = settings.stringList("fixedVolumeOutputs")
         lastOutput = "\(device)|\(exclusive)"
         lastSelected = device
         lastDop = dopDevices.contains(device)
@@ -427,6 +432,7 @@ public final class PlayerStore {
             _ = try? await api.setBitPerfectOutputs(keys)
             self.bitPerfectDone(mine)
         }
+        if platform == .mac && !fixedVolumeOutputs.isEmpty { sendFixedVolume() }
         if !settings.bool("fades", false) { quietly { try await $0.setFades(false) } }
         let crossfade = settings.double("crossfade", 0)
         if crossfade > 0 { quietly { try await $0.setCrossfade(crossfade) } }
@@ -970,6 +976,8 @@ public final class PlayerStore {
         // while a send is under way: awaiting even a finished task leaves the main actor for a
         // moment, and a queue change could come in between.)
         if let sends = bitPerfectSends { await sends.value }
+        // (Nor before it knows which are held at full volume: not to jump there in the music.)
+        if let sends = fixedVolumeSends { await sends.value }
         guard q.paths.indices.contains(i), !selected.isEmpty else { return }
         let path = q.paths[i]
         let from = q.index
@@ -1548,6 +1556,42 @@ public final class PlayerStore {
         quietly { try await $0.setOutputVolume(uid, volume) }
     }
 
+    /// The picked output is held at full volume while something plays on it. (Never one that
+    /// can't be, whatever a restored backup names: the core leaves it alone, too.)
+    public var fixedVolume: Bool { picked.map { $0.canFixVolume && fixedVolumeOutputs.contains($0.key) } == true }
+
+    /// Output `key` (settings key) held at full volume from now on, or let go (it stays where it
+    /// is). Nothing unless it is still the one picked: the listener said yes for that DAC, and
+    /// the list may have moved on to another. On only where ``Device/canFixVolume`` says so, and
+    /// asked for: with no volume control of its own, a DAC is at its loudest there.
+    @discardableResult
+    public func setFixedVolume(_ on: Bool, for key: String) -> Task<Void, Never> {
+        guard platform == .mac, let d = picked, d.key == key, d.canFixVolume, on != fixedVolume else { return Task {} }
+        let rest = fixedVolumeOutputs.filter { $0 != d.key }
+        fixedVolumeOutputs = on ? rest + [d.key] : rest
+        settings.put("fixedVolumeOutputs", fixedVolumeOutputs)
+        return sendFixedVolume()
+    }
+
+    /// The outputs held at full volume to the core, one send at a time in the order made.
+    @discardableResult
+    private func sendFixedVolume() -> Task<Void, Never> {
+        let (before, keys) = (fixedVolumeSends, fixedVolumeOutputs)
+        fixedVolumeSent += 1
+        let mine = fixedVolumeSent
+        let sent = Task { [api] in
+            await before?.value
+            try? await api.setFixedVolumeOutputs(keys)
+            if mine == fixedVolumeSent { fixedVolumeSends = nil }
+        }
+        fixedVolumeSends = sent
+        return sent
+    }
+
+    /// The latest send while it is under way: the next one, and a track to start, wait for it.
+    @ObservationIgnored private var fixedVolumeSends: Task<Void, Never>?
+    @ObservationIgnored private var fixedVolumeSent = 0
+
     private func selectOutput(_ uid: String) {
         guard uid != selected else { return }
         selected = uid
@@ -1851,6 +1895,7 @@ public final class PlayerStore {
     public func channelTest(title: String, subtitle: String) -> Task<Void, Never> {
         Task {
             guard !selected.isEmpty else { return }
+            if let sends = fixedVolumeSends { await sends.value }
             do {
                 let signal = try await api.channelTest(selected)
                 testing = true

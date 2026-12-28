@@ -27,6 +27,11 @@ public struct Device: Codable, Sendable, Hashable, Identifiable {
 
     public var id: String { uid }
 
+    /// The Mac's volume of it may be held at full level (`PlayerStore.setFixedVolume`), for a
+    /// DAC with a control of its own: not the Mac's speakers, its headphone jack or Bluetooth
+    /// headphones, where the Mac's volume is the only one there is.
+    public var canFixVolume: Bool { !network && bitPerfectCapable && transport != "BuiltIn" }
+
     public init(
         uid: String, key: String, name: String, transport: String, channels: Int, rates: [Double],
         nominalRate: Double, isDefault: Bool, bitPerfectCapable: Bool, maxDop: Int? = nil,

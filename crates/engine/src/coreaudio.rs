@@ -22,6 +22,7 @@ use coreaudio_sys as ca;
 
 use crate::channels::Speaker;
 use crate::decode::Track;
+use crate::fixed_volume;
 use crate::output::{self, OutBuf, OutFormat, PlayOptions, Playback, Shared, SignalPath, StreamFormat, Transport};
 use crate::rate::RateRange;
 
@@ -167,7 +168,7 @@ fn transport_from_raw(t: u32) -> Transport {
     match t {
         x if x == ca::kAudioDeviceTransportTypeBuiltIn as u32 => BuiltIn,
         x if x == ca::kAudioDeviceTransportTypeUSB as u32 => Usb,
-        x if x == ca::kAudioDeviceTransportTypeBluetooth as u32 => Bluetooth,
+        x if x == ca::kAudioDeviceTransportTypeBluetooth as u32 || x == ca::kAudioDeviceTransportTypeBluetoothLE as u32 => Bluetooth,
         x if x == ca::kAudioDeviceTransportTypeHDMI as u32 => Hdmi,
         x if x == ca::kAudioDeviceTransportTypeDisplayPort as u32 => DisplayPort,
         x if x == ca::kAudioDeviceTransportTypeThunderbolt as u32 => Thunderbolt,
@@ -244,7 +245,7 @@ pub struct DeviceInfo {
     pub is_default: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Device {
     pub id: ca::AudioObjectID,
 }
@@ -479,13 +480,30 @@ impl Device {
         all
     }
 
+    /// Volume levels as [`Device::volume_levels`] read them, set again.
+    fn put_back(&self, levels: &[(u32, f32)]) {
+        for &(e, v) in levels {
+            let _ = set_f32_on(self.id, ca::kAudioDevicePropertyVolumeScalar as u32, OUTPUT, e, v);
+        }
+    }
+
     /// The output device with this UID, without reading anything else of the others (the
     /// output picker asks for the volume every second while it is open).
     pub fn by_uid(uid: &str) -> Option<Self> {
         let ids = get_vec::<u32>(ca::kAudioObjectSystemObject as u32, ca::kAudioHardwarePropertyDevices as u32, GLOBAL).ok()?;
         ids.into_iter()
             .map(|id| Device { id })
-            .find(|d| get_string(d.id, ca::kAudioDevicePropertyDeviceUID as u32).is_ok_and(|u| u == uid))
+            .find(|d| d.uid().is_ok_and(|u| u == uid))
+    }
+
+    /// How it is connected.
+    pub fn transport(&self) -> Result<Transport> {
+        Ok(transport_from_raw(get::<u32>(self.id, ca::kAudioDevicePropertyTransportType as u32, GLOBAL)?))
+    }
+
+    /// The name the system knows it by from one connection to the next.
+    pub fn uid(&self) -> Result<String> {
+        get_string(self.id, ca::kAudioDevicePropertyDeviceUID as u32)
     }
 
     /// Take exclusive ("hog") access. Released when the guard drops — or by the OS if the
@@ -507,6 +525,50 @@ impl Device {
             bail!(crate::UserError::DeviceBusy);
         }
         Ok(HogGuard { device: *self, owned: true })
+    }
+}
+
+/// While it lives, every change of the device's own volume (ours included) has
+/// [`fixed_volume`] look at it. Nothing for a device whose volume we can't set.
+pub(crate) struct VolumeNotices {
+    device: Device,
+    elements: Vec<u32>,
+}
+
+impl VolumeNotices {
+    /// The device goes along as the listener's data, by its number: a notice under way while
+    /// the listener is taken off reads no memory of ours.
+    unsafe extern "C" fn changed(
+        _object: ca::AudioObjectID,
+        _count: u32,
+        _addresses: *const ca::AudioObjectPropertyAddress,
+        device: *mut c_void,
+    ) -> ca::OSStatus {
+        fixed_volume::look_soon(Device { id: device as usize as u32 });
+        0
+    }
+
+    fn address(element: u32) -> ca::AudioObjectPropertyAddress {
+        ca::AudioObjectPropertyAddress { mSelector: ca::kAudioDevicePropertyVolumeScalar as u32, mScope: OUTPUT, mElement: element }
+    }
+
+    pub(crate) fn of(device: Device) -> Self {
+        let mut elements = device.volume_elements();
+        elements.retain(|&e| {
+            // SAFETY: the address is read during the call; `changed` takes its data as a number.
+            let st = unsafe { ca::AudioObjectAddPropertyListener(device.id, &Self::address(e), Some(Self::changed), device.id as usize as *mut c_void) };
+            check(st, "listen for the volume").inspect_err(|err| log::warn!("device {}: {err:#}", device.id)).is_ok()
+        });
+        Self { device, elements }
+    }
+}
+
+impl Drop for VolumeNotices {
+    fn drop(&mut self) {
+        for &e in &self.elements {
+            // SAFETY: as it was added. (A device that is gone has none any more: an error, ignored.)
+            unsafe { ca::AudioObjectRemovePropertyListener(self.device.id, &Self::address(e), Some(Self::changed), self.device.id as usize as *mut c_void) };
+        }
     }
 }
 
@@ -674,6 +736,8 @@ pub struct Player {
     proc_id: ca::AudioDeviceIOProcID,
     /// Boxed: the IOProc holds its address.
     io: Box<IoContext>,
+    /// The device at full volume while this sounds, if the listener wants it so.
+    volume: fixed_volume::Playing,
     // Field order = drop order after Player::drop: rate restored first, then hog released.
     _restore: DeviceRestore,
     _hog: Option<HogGuard>,
@@ -725,23 +789,65 @@ impl Player {
         let playback = Playback::new(track, opts, &plan, device_rate)?;
         let io = Box::new(IoContext { playback, formats });
 
+        // At full volume before the first sound, if the listener wants the device there; put
+        // back should it not start.
+        let volume = fixed_volume::Playing::on(device);
+        let levels = if fixed_volume::is_fixed(device) { device.volume_levels() } else { None };
+        volume.sounds(!opts.start_paused);
+        let not_started = |e| {
+            volume.sounds(false);
+            device.put_back(levels.as_deref().unwrap_or_default());
+            e
+        };
+
         let mut proc_id: ca::AudioDeviceIOProcID = None;
         let client = &*io as *const IoContext as *mut c_void;
         // SAFETY: `io` is boxed (stable address) and outlives the IOProc: Drop stops and
         // destroys the proc before the box is freed.
         unsafe {
-            check(ca::AudioDeviceCreateIOProcID(device.id, Some(io_proc), client, &mut proc_id), "create IOProc")?;
+            check(ca::AudioDeviceCreateIOProcID(device.id, Some(io_proc), client, &mut proc_id), "create IOProc").map_err(not_started)?;
             if let Err(e) = check(ca::AudioDeviceStart(device.id, proc_id), "start device") {
                 ca::AudioDeviceDestroyIOProcID(device.id, proc_id);
-                return Err(e);
+                return Err(not_started(e));
             }
         }
 
-        Ok(Self { device, proc_id, io, _restore: restore, _hog: hog, path })
+        Ok(Self { device, proc_id, io, volume, _restore: restore, _hog: hog, path })
     }
 
     pub fn device(&self) -> Device {
         self.device
+    }
+
+    /// [`Playback::set_paused`], the device's volume with it: held while music sounds, the
+    /// listener's (and other apps') in a pause.
+    pub fn set_paused(&self, paused: bool) {
+        // (At its end it stays silent, paused or not.)
+        if !paused && !self.io.playback.is_finished() {
+            self.volume.sounds(true);
+        }
+        self.io.playback.set_paused(paused);
+        if paused {
+            self.volume.sounds(false);
+        }
+    }
+
+    /// [`Playback::seek`]. Back from the end it sounds at once: the volume first.
+    pub fn seek(&self, secs: f64) -> bool {
+        self.volume.sounds(!self.is_paused());
+        let done = self.io.playback.seek(secs);
+        if !done {
+            self.is_finished();
+        }
+        done
+    }
+
+    /// [`Playback::is_finished`]. Asked whenever the app reads the status, so the volume is let
+    /// go at the end.
+    pub fn is_finished(&self) -> bool {
+        let finished = self.io.playback.is_finished();
+        self.volume.sounds(!finished && !self.is_paused());
+        finished
     }
 
     /// The device went away mid-stream (unplugged, switched off). CoreAudio says nothing to
@@ -832,9 +938,7 @@ mod volume_tests {
     struct PutBack(Device, Vec<(u32, f32)>);
     impl Drop for PutBack {
         fn drop(&mut self) {
-            for &(e, v) in &self.1 {
-                let _ = set_f32_on(self.0.id, ca::kAudioDevicePropertyVolumeScalar as u32, OUTPUT, e, v);
-            }
+            self.0.put_back(&self.1);
         }
     }
 
@@ -861,6 +965,81 @@ mod volume_tests {
             assert!((now - other).abs() < 0.05, "{} set to {other}, reads {now}", d.name);
             moved = true;
         }
+    }
+
+    /// The default output, muted meanwhile (and left alone if anything plays on it), goes to
+    /// full volume as a playback begins on it, back there when moved, and is free again after.
+    #[test]
+    #[ignore = "needs this Mac's audio devices"]
+    fn a_playing_device_is_held_at_full_volume() {
+        const MUTE: u32 = ca::kAudioDevicePropertyMute as u32;
+        struct Unmute(Device, u32);
+        impl Drop for Unmute {
+            fn drop(&mut self) {
+                let _ = set(self.0.id, MUTE, OUTPUT, &self.1);
+            }
+        }
+        let d = Device::default_output().unwrap();
+        let (uid, Some(levels)) = (d.uid().unwrap(), d.volume_levels()) else { return println!("no volume: nothing checked") };
+        if get::<u32>(d.id, ca::kAudioDevicePropertyDeviceIsRunningSomewhere as u32, GLOBAL).unwrap() != 0 {
+            return println!("something plays on {uid}: nothing checked");
+        }
+        // (Dropped in the reverse order: the levels are back before the sound is.)
+        let _unmute = Unmute(d, get(d.id, MUTE, OUTPUT).unwrap());
+        set(d.id, MUTE, OUTPUT, &1u32).unwrap();
+        let _put_back = PutBack(d, levels);
+        let reads = |want: f32| {
+            let until = Instant::now() + Duration::from_secs(2);
+            while (d.volume().unwrap() - want).abs() > 0.02 {
+                if Instant::now() > until {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            true
+        };
+        assert!(d.set_volume(0.3) && reads(0.3));
+        fixed_volume::set_fixed([uid.clone()].into());
+        // Nothing plays: it stays.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(reads(0.3));
+        assert!(!crate::player::set_output_volume(&uid, 50), "not to be moved from the app");
+        {
+            let playing = fixed_volume::Playing::on(d);
+            assert!(reads(0.3), "opened paused: not yet");
+            playing.sounds(true);
+            assert!((d.volume().unwrap() - 1.0).abs() < 0.02, "before the first sound");
+            // As the volume keys do, past the app.
+            for level in [0.94, 0.5, 0.0] {
+                assert!(d.set_volume(level));
+                std::thread::sleep(Duration::from_millis(100));
+                assert!(reads(1.0), "back from {level}: {:?}", d.volume());
+            }
+            fixed_volume::set_fixed(Default::default());
+            assert!(d.set_volume(0.3));
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(reads(0.3), "let go while it plays");
+            fixed_volume::set_fixed([uid].into());
+            assert!(reads(1.0), "switched on while it plays");
+            // With exclusive access, as a rule.
+            {
+                let _hog = d.hog().unwrap();
+                playing.sounds(false);
+                assert!(d.set_volume(0.3) && reads(0.3), "moved while hogged");
+                playing.sounds(true);
+                assert!(reads(1.0), "while hogged: {:?}", d.volume());
+            }
+            playing.sounds(false);
+            assert!(d.set_volume(0.3));
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(reads(0.3), "free in a pause");
+            playing.sounds(true);
+            assert!((d.volume().unwrap() - 1.0).abs() < 0.02, "and back before it goes on");
+        }
+        assert!(d.set_volume(0.3));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(reads(0.3), "free after the playback");
+        fixed_volume::set_fixed(Default::default());
     }
 }
 

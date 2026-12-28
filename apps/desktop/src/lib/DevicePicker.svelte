@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, deviceLabel, isAndroid, isIOS, khz, transportLabel, type Device, type OutputVolume } from "./api";
+  import { api, deviceLabel, isAndroid, isIOS, isMac, khz, transportLabel, type Device, type OutputVolume } from "./api";
   import { bitPerfectHelp, bitPerfectPossible, type BitPerfectOffer } from "./bitPerfect";
   import { list, t } from "./i18n.svelte";
   import SheetBar from "./SheetBar.svelte";
@@ -11,6 +11,7 @@
     selected = $bindable(),
     exclusive = $bindable(),
     dopDevices = $bindable(),
+    fixedVolumeOutputs = $bindable(),
     open = $bindable(false),
     bitPerfect,
     onbitperfect,
@@ -24,6 +25,8 @@
     exclusive: boolean;
     /** The settings keys of the devices DoP is switched on for. */
     dopDevices: string[];
+    /** (Mac) The settings keys of the outputs held at full volume while something plays there. */
+    fixedVolumeOutputs: string[];
     /** The panel is open (the signal's way to Bit-perfect mode opens it from outside). */
     open?: boolean;
     /** Bit-perfect mode on the picked output: what it does there or why it can't be, and
@@ -73,6 +76,7 @@
     const uid = currentUid;
     if (!open || !uid) {
       volume = null;
+      askFixed = null;
       return;
     }
     const read = () => {
@@ -94,6 +98,24 @@
     const uid = current?.uid;
     clearTimeout(volumeTimer);
     if (uid) volumeTimer = setTimeout(() => api.setOutputVolume(uid, v), 120);
+  }
+
+  // (Mac) Fixed volume: a DAC with a volume control of its own is held at full level while
+  // something plays on it. Not for the Mac's own speakers and jack, nor for Bluetooth: the
+  // Mac's volume is the only one there is. Turned on once the listener says yes to full level.
+  let canFixVolume = $derived(isMac && !!current && !current.network && current.bitPerfectCapable && current.transport !== "BuiltIn");
+  let fixedVolume = $derived(canFixVolume && !!current && fixedVolumeOutputs.includes(current.key));
+  /** The output the listener is asked about. */
+  let askFixed = $state<string | null>(null);
+  function setFixedVolume(on: boolean) {
+    askFixed = null;
+    if (!current) return;
+    const key = current.key;
+    clearTimeout(volumeTimer);
+    // (The slider is the listener's again at once; a read could still say "fixed" for a moment.)
+    if (!on && volume) volume = { ...volume, kind: "device" };
+    lastInput = Date.now();
+    fixedVolumeOutputs = on ? [...fixedVolumeOutputs.filter((k) => k !== key), key] : fixedVolumeOutputs.filter((k) => k !== key);
   }
 
   function choose(uid: string) {
@@ -162,7 +184,7 @@
         {/if}
       {/if}
 
-      {#if current && volume !== null}
+      {#if current && volume !== null && !fixedVolume}
         <label class="option volume">
           <span>
             <strong>{t("dev.volume")}</strong>
@@ -176,6 +198,35 @@
           </span>
           <span class="num">{volume.level}</span>
         </label>
+      {/if}
+      {#if current && volume !== null && canFixVolume}
+        <label class="option">
+          <input
+            type="checkbox"
+            checked={fixedVolume}
+            onchange={(e) => {
+              if (!e.currentTarget.checked) return setFixedVolume(false);
+              e.currentTarget.checked = false;
+              askFixed = current.key;
+            }}
+          />
+          <span>
+            <strong>{t("dev.fixedVolume")}</strong>
+            <small>{t("dev.fixedVolumeHelp", { device: deviceLabel(current.name) })}</small>
+          </span>
+        </label>
+        {#if askFixed === current.key && !fixedVolume}
+          <div class="option ask" role="alertdialog" aria-label={t("dev.fixedVolumeAsk", { device: deviceLabel(current.name) })}>
+            <span>
+              <strong>{t("dev.fixedVolumeAsk", { device: deviceLabel(current.name) })}</strong>
+              <small>{t("dev.fixedVolumeConfirm")}</small>
+              <span class="answers">
+                <button class="test" onclick={() => setFixedVolume(true)}>{t("dev.fixedVolumeYes")}</button>
+                <button class="test" onclick={() => (askFixed = null)}>{t("pl.cancel")}</button>
+              </span>
+            </span>
+          </div>
+        {/if}
       {/if}
       <!-- Bit-perfect mode for the picked output, one switch: no processing (kept for when it is
            off again). Where it can't be had, why. -->
@@ -388,6 +439,23 @@
   }
   .option.unavailable strong {
     color: var(--mist);
+  }
+  .option.ask {
+    cursor: default;
+    border-top: 0;
+    margin-top: 0;
+    padding-top: 0;
+  }
+  .option .answers {
+    flex-direction: row;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .answers .test {
+    width: auto;
+    padding: 6px 12px;
+    border: 1px solid var(--slate-600);
+    border-radius: var(--r-md);
   }
   .option span,
   .test {

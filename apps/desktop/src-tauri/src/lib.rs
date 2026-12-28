@@ -1055,7 +1055,8 @@ pub(crate) struct VolumeDto {
     pub(crate) level: u32,
     /// "device": the output's own volume. "software": the player's, for a USB DAC with none
     /// of its own (below 100 the samples are scaled). "fixed": shown, but it can't be moved
-    /// (DSD as DoP to such a DAC plays at full level).
+    /// (DSD as DoP to such a DAC plays at full level; Mac: the listener wants the device at
+    /// full level, see `set_fixed_volume_outputs`).
     kind: &'static str,
 }
 
@@ -1088,6 +1089,15 @@ fn set_output_volume(uid: String, volume: u32) {
     } else if let Ok(Some(Output::Network(t))) = outputs::find(&uid) {
         let _ = t.set_volume(volume);
     }
+}
+
+/// The outputs the listener wants at full volume, by settings key (all of them: those not named
+/// are let go, and stay where they are): a DAC with a volume control of its own. While
+/// something plays on one, its volume is held at 100 %. Mac only so far, where the key is the
+/// uid; elsewhere it is taken and does nothing.
+#[tauri::command(async)]
+fn set_fixed_volume_outputs(keys: Vec<String>) {
+    outputs::set_fixed_volume_outputs(keys);
 }
 
 /// The processing of an output the UI has sent no settings for: what the UI starts every
@@ -2772,6 +2782,7 @@ macro_rules! with_commands {
             lyrics::lyrics,
             output_volume,
             set_output_volume,
+            set_fixed_volume_outputs,
             remote::remote_status,
             remote::remote_enable,
             remote::remote_new_address,
