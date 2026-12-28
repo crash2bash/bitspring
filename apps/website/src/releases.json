@@ -1,5 +1,49 @@
 [
   {
+    "version": "0.30.3",
+    "tag": "linux-v0.30.3",
+    "name": "BitSpring 0.30.3 for Linux",
+    "date": "2026-12-28T07:31:47Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/linux-v0.30.3",
+    "notes": "- **Cyrillic tags**: older MP3 files with Russian, Ukrainian and other Cyrillic tags in Windows-1251 show their real titles instead of “Êèíî”. Files already in the library are read again at the next scan.\n- **APE over the network starts at once**: a track on a media server or a shared folder plays while it is still being read. Before, the whole file was copied first, up to a minute on a slow network.",
+    "platforms": [
+      "Linux"
+    ]
+  },
+  {
+    "version": "0.30.4",
+    "tag": "mac-v0.30.4",
+    "name": "BitSpring 0.30.4 for Mac",
+    "date": "2026-12-28T07:27:14Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/mac-v0.30.4",
+    "notes": "- **The sound follows a DAC or headphones**: plug one in, and the music goes on there from the same place. Pull it out, and the music pauses instead of going on from the speakers; back in, the output is picked again. USB comes before the headphone jack, and wires before Bluetooth. Displays, AirPlay, virtual outputs and network players don't take part.\n- **Fixed volume, for each DAC**: for a DAC with a volume control of its own. While music plays, the Mac keeps that DAC at 100 % and the slider is gone. It is off until you turn it on in the output picker; turn the volume down on the DAC first.\n- **Cyrillic tags**: older MP3 files with Russian, Ukrainian and other Cyrillic tags in Windows-1251 show their real titles instead of “Êèíî”. Files already in the library are read again at the next scan.\n- **APE over the network starts at once**: a track on a media server or a shared folder plays while it is still being read. Before, the whole file was copied first, up to a minute on a slow network.",
+    "platforms": [
+      "macOS"
+    ]
+  },
+  {
+    "version": "0.30.3",
+    "tag": "windows-v0.30.3",
+    "name": "BitSpring 0.30.3 for Windows",
+    "date": "2026-12-28T07:18:39Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/windows-v0.30.3",
+    "notes": "- **The sound follows a DAC or headphones**: plug one in, and the music goes on there from the same place. Pull it out, and the music pauses instead of going on from the speakers; back in, the output is picked again. USB comes before the other outputs, and Bluetooth doesn't take the sound from a USB DAC. Displays, virtual outputs and network players don't take part.\n- **Cyrillic tags**: older MP3 files with Russian, Ukrainian and other Cyrillic tags in Windows-1251 show their real titles instead of “Êèíî”. Files already in the library are read again at the next scan.\n- **APE over the network starts at once**: a track on a media server or a shared folder plays while it is still being read. Before, the whole file was copied first, up to a minute on a slow network.",
+    "platforms": [
+      "Windows"
+    ]
+  },
+  {
+    "version": "0.30.11",
+    "tag": "android-v0.30.11",
+    "name": "BitSpring 0.30.11 for Android",
+    "date": "2026-12-28T07:18:16Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/android-v0.30.11",
+    "notes": "- **Cyrillic tags**: older MP3 files with Russian, Ukrainian and other Cyrillic tags in Windows-1251 show their real titles instead of “Êèíî”. Files already in the library are read again at the next scan.\n- **APE over the network starts at once**: a track on a media server or a shared folder plays while it is still being read. Before, the whole file was copied first, up to a minute on a slow network.\n- **“Ask again” for a USB DAC** brings up Android's question at once, also when nothing is playing.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.30.10",
     "tag": "android-v0.30.10",
     "name": "BitSpring 0.30.10 for Android",

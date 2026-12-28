@@ -1,22 +1,22 @@
 {
-  "version": "0.30.2",
-  "notes": "- **Music inside zip and rar archives**: an album kept as an archive is in Albums, Tracks and Folders (the archive is a folder there) and plays without being unpacked, with its tags, cover and CUE sheet. FLAC, WAV, AIFF, ALAC, AAC, MP3, Vorbis and Opus play from an archive; DSD, APE, WavPack, TTA, DTS and SACD images need unpacking first. Archives with a password, the oldest RAR compression (1.5, 2.x), RAR 7's new one and solid RAR 4 archives (past their first file) are not read.\n- **Folders play through**: when music started in Folders reaches a folder's last track, the next folder follows instead of silence. On by default, **Settings → Playback → Play folders through**; not with repeat or shuffle.\n- **Library tabs**: hide the ones you don't use and put the rest in your order, in **Settings → Library tabs**.\n- **Pinned network folders**: a folder on a media server or a shared computer can be pinned to the top of Network and opened in one go.\n- **CUE sheets on network shares**: an album ripped to one image with a CUE sheet on an SMB share now shows as its separate tracks, with their titles, artists and lengths, instead of one long track.\n- **A library on a network drive shows at once** after the app starts, while it is checked for changes in the background. Before, that could take up to a minute.\n- **A much smaller cover cache**: it keeps a 512 px copy of each album's cover for the grid and reads the full one from the file when it is shown. An existing cache shrinks once, after the next library scan.\n- **Faster checks of a library on a network drive**: several folders are looked through at once, and the count of files found shows while it goes.\n- **Album covers in the system's player**: a track without art of its own now shows its album's cover there, as it does in the app.\n- **Privacy policy**: a link in Settings → About.",
-  "pub_date": "2026-12-20T14:24:30Z",
+  "version": "0.30.3",
+  "notes": "- **The sound follows a DAC or headphones**: plug one in, and the music goes on there from the same place. Pull it out, and the music pauses instead of going on from the speakers; back in, the output is picked again. USB comes before the other outputs, and Bluetooth doesn't take the sound from a USB DAC. Displays, virtual outputs and network players don't take part.\n- **Cyrillic tags**: older MP3 files with Russian, Ukrainian and other Cyrillic tags in Windows-1251 show their real titles instead of “Êèíî”. Files already in the library are read again at the next scan.\n- **APE over the network starts at once**: a track on a media server or a shared folder plays while it is still being read. Before, the whole file was copied first, up to a minute on a slow network.",
+  "pub_date": "2026-12-28T07:17:26Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dENCNjlvODdWeTA4YXBid2lDZGpoeFRiYkswUEREck53SkM4SitwY0V4cmhpZXRFZFNCNmlFdVRhQlFaQ2hsV2tic1BhSDJpWTA2TU5VS255MWpXNmdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Nzc2NjY5CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC4yClpEb1N3NHE1NDFVMDJneDJRVnkreXdZekhGU2dpclNKOU9vNVlhYTJ5RVQ3VHI4U2tUU1Rxa3lWT3IvOEUxTTZRVWE5cjBhbHVUaDdFTjVSTUVaK0FRPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.2/BitSpring-windows-setup.exe",
-      "changed_in": "0.30.2"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dE16RFZIWXQ4eUlRbGdYend0cnl3UGIvVy84RFRjeGZLRVQyWVJxSFdTTVdraEJneEd5aWN1bW52V2ZXYVRLVWVQSndZNWJpQXNsektIS3p3aUdHaUFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDQyMjQ2CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC4zCkQ4MXVQSEVhZlFISWY2WGlCNEs1NFVrRUZxUnZrQ3BrRkxFZ3lzU3pzVVd2bWVtRjZ2WUUwd1ZLTUFyTzdYQlZpVFM4ZXJBS1pzTlk2cjFIZkYyMEFRPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.3/BitSpring-windows-setup.exe",
+      "changed_in": "0.30.3"
     },
     "windows-native-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dENCNjlvODdWeTA4YXBid2lDZGpoeFRiYkswUEREck53SkM4SitwY0V4cmhpZXRFZFNCNmlFdVRhQlFaQ2hsV2tic1BhSDJpWTA2TU5VS255MWpXNmdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Nzc2NjY5CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC4yClpEb1N3NHE1NDFVMDJneDJRVnkreXdZekhGU2dpclNKOU9vNVlhYTJ5RVQ3VHI4U2tUU1Rxa3lWT3IvOEUxTTZRVWE5cjBhbHVUaDdFTjVSTUVaK0FRPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.2/BitSpring-windows-setup.exe",
-      "changed_in": "0.30.2"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dE16RFZIWXQ4eUlRbGdYend0cnl3UGIvVy84RFRjeGZLRVQyWVJxSFdTTVdraEJneEd5aWN1bW52V2ZXYVRLVWVQSndZNWJpQXNsektIS3p3aUdHaUFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDQyMjQ2CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC4zCkQ4MXVQSEVhZlFISWY2WGlCNEs1NFVrRUZxUnZrQ3BrRkxFZ3lzU3pzVVd2bWVtRjZ2WUUwd1ZLTUFyTzdYQlZpVFM4ZXJBS1pzTlk2cjFIZkYyMEFRPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.3/BitSpring-windows-setup.exe",
+      "changed_in": "0.30.3"
     },
     "windows": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dENCNjlvODdWeTA4YXBid2lDZGpoeFRiYkswUEREck53SkM4SitwY0V4cmhpZXRFZFNCNmlFdVRhQlFaQ2hsV2tic1BhSDJpWTA2TU5VS255MWpXNmdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Nzc2NjY5CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC4yClpEb1N3NHE1NDFVMDJneDJRVnkreXdZekhGU2dpclNKOU9vNVlhYTJ5RVQ3VHI4U2tUU1Rxa3lWT3IvOEUxTTZRVWE5cjBhbHVUaDdFTjVSTUVaK0FRPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.2/BitSpring-windows-setup.exe",
-      "changed_in": "0.30.2"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dE16RFZIWXQ4eUlRbGdYend0cnl3UGIvVy84RFRjeGZLRVQyWVJxSFdTTVdraEJneEd5aWN1bW52V2ZXYVRLVWVQSndZNWJpQXNsektIS3p3aUdHaUFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDQyMjQ2CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC4zCkQ4MXVQSEVhZlFISWY2WGlCNEs1NFVrRUZxUnZrQ3BrRkxFZ3lzU3pzVVd2bWVtRjZ2WUUwd1ZLTUFyTzdYQlZpVFM4ZXJBS1pzTlk2cjFIZkYyMEFRPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.3/BitSpring-windows-setup.exe",
+      "changed_in": "0.30.3"
     }
   }
 }
