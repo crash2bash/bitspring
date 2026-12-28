@@ -6,6 +6,7 @@ pub mod abx;
 pub mod archive;
 pub mod channels;
 pub mod cue;
+mod cyrillic;
 pub mod decode;
 pub mod dsd;
 pub mod dsdiff_dst;

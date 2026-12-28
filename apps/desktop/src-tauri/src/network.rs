@@ -29,7 +29,7 @@ use tauri::{AppHandle, Manager};
 type Res<T> = Result<T, UserError>;
 
 /// Formats played from a copy in the cache: their decoders read a file, not a stream.
-const NEEDS_FILE: [&str; 7] = ["dsf", "dff", "iso", "ape", "wv", "tta", "dts"];
+const NEEDS_FILE: [&str; 6] = ["dsf", "dff", "iso", "wv", "tta", "dts"];
 /// The cache of those copies is kept under this size (oldest go first).
 const CACHE_LIMIT: u64 = 4 << 30;
 /// A file larger than this isn't copied (a whole SACD image is up to about this).
@@ -945,10 +945,17 @@ pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Tra
         return open_copy(&n, &path, range, mode, start_secs, sheet.unwrap_or(meta), cover);
     }
     let mut kind = kind;
+    // The server can't be asked: a copy from before plays (see `copy_there_is`).
+    let from_copy = |(e, refused): (anyhow::Error, bool), sheet: Option<TrackMeta>| {
+        let Some(path) = copy_there_is(&n, uri, &e, refused) else { return Err(e) };
+        let (meta, cover) = copy_extras(&n, uri);
+        open_copy(&n, &path, range, mode, start_secs, sheet.unwrap_or(meta), cover)
+    };
     let (source, meta, cover, reopen): (Box<dyn MediaSource>, TrackMeta, Option<CoverFallback>, Reopen) = if hifi_shares::is_smb_uri(uri) {
-        let u = SmbUri::parse(uri)?;
-        let acc = n.account(&u.host)?;
-        let src = n.shares.open(&acc, &u.share, &u.path).map_err(|e| anyhow::Error::new(smb_error(&u.host, &e)))?;
+        let (src, acc, u) = match open_smb(&n, uri) {
+            Ok(opened) => opened,
+            Err(e) => return from_copy(e, sheet),
+        };
         let (shares, dir) = (n.shares.clone(), u.path.rsplit_once('/').map_or(String::new(), |(d, _)| d.to_string()));
         let reopen: Reopen = {
             let (shares, acc, u) = (shares.clone(), acc.clone(), u.clone());
@@ -957,7 +964,10 @@ pub fn open(uri: &str, mode: DsdMode, start_secs: f64) -> anyhow::Result<Arc<Tra
         let cover: CoverFallback = Box::new(move || smb_folder_cover(&shares, &acc, &u.share, &dir));
         (Box::new(src), sheet.unwrap_or_default(), Some(cover), reopen)
     } else {
-        let src = HttpSource::open(uri).map_err(|e| anyhow::Error::new(UserError::NetworkUnreachable { server: host_of(uri), detail: format!("{e:#}") }))?;
+        let src = match open_http(uri) {
+            Ok(src) => src,
+            Err(e) => return from_copy(e, sheet),
+        };
         let item = n.metas.lock().unwrap().by_url.get(uri).cloned();
         if kind.is_none() {
             // An address that doesn't say what it is (a media server's, after a restart): the
@@ -1184,49 +1194,55 @@ fn local_copy(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
     copied
 }
 
+/// Why a file couldn't be opened, and whether the server refused us (a file no longer ours to
+/// read, or gone).
+type NotOpened = (anyhow::Error, bool);
+
+fn open_smb(n: &Network, uri: &str) -> Result<(hifi_shares::SmbSource, Account, SmbUri), NotOpened> {
+    let u = SmbUri::parse(uri).map_err(|e| (e, false))?;
+    let acc = n.account(&u.host).map_err(|e| (anyhow::Error::new(e), false))?;
+    let s = n.shares.open(&acc, &u.share, &u.path).map_err(|e| (anyhow::Error::new(smb_error(&u.host, &e)), hifi_shares::refusal(&e).is_some()))?;
+    Ok((s, acc, u))
+}
+
+fn open_http(uri: &str) -> Result<HttpSource, NotOpened> {
+    HttpSource::open(uri).map_err(|e| {
+        let refused = hifi_engine::net::source::http_status(&e).is_some_and(|s| matches!(s, 401 | 403 | 404 | 410));
+        (anyhow::Error::new(UserError::NetworkUnreachable { server: host_of(uri), detail: format!("{e:#}") }), refused)
+    })
+}
+
+/// The copy to play when the server can't be asked now (gone, its password locked away): still
+/// the file as it was. Not one it refused us, or no longer has.
+fn copy_there_is(n: &Network, uri: &str, why: &anyhow::Error, refused: bool) -> Option<PathBuf> {
+    let path = find_copy(n, uri).filter(|_| !refused)?;
+    log::info!("network: {why:#}; playing the copy there is");
+    touch(&path);
+    Some(path)
+}
+
 fn copy_into(n: &Network, uri: &str) -> anyhow::Result<PathBuf> {
     let era = n.copies_era.load(std::sync::atomic::Ordering::SeqCst);
     // The sign-in changed (or the computer was forgotten) since this began: not ours to keep.
     let moved_on = || n.copies_era.load(std::sync::atomic::Ordering::SeqCst) != era;
-    // The file, its length if said, what it is now (its length and when it last changed); or the
-    // error, and whether the server refused us (a file no longer ours to read).
+    // The file, its length if said, what it is now (its length and when it last changed).
     type Opened = (Box<dyn Read>, Option<u64>, String);
-    let opened: Result<Opened, (anyhow::Error, bool)> = if hifi_shares::is_smb_uri(uri) {
-        (|| {
-            let u = SmbUri::parse(uri).map_err(|e| (e, false))?;
-            let acc = n.account(&u.host).map_err(|e| (anyhow::Error::new(e), false))?;
-            let s = n.shares.open(&acc, &u.share, &u.path).map_err(|e| (anyhow::Error::new(smb_error(&u.host, &e)), hifi_shares::refusal(&e).is_some()))?;
+    let opened: Result<Opened, NotOpened> = if hifi_shares::is_smb_uri(uri) {
+        open_smb(n, uri).map(|(s, ..)| {
             let (len, stamp) = (s.len(), format!("{}|{}", s.len(), s.modified()));
-            Ok((Box::new(s) as Box<dyn Read>, Some(len), stamp))
-        })()
+            (Box::new(s) as Box<dyn Read>, Some(len), stamp)
+        })
     } else {
-        match HttpSource::open(uri) {
-            Ok(s) => {
-                told(n, uri, s.mime());
-                let stamp = format!("{:?}|{}", s.byte_len(), s.modified().unwrap_or(""));
-                let len = s.byte_len();
-                Ok((Box::new(s) as Box<dyn Read>, len, stamp))
-            }
-            Err(e) => {
-                let refused = hifi_engine::net::source::http_status(&e).is_some_and(|s| matches!(s, 401 | 403 | 404 | 410));
-                Err((anyhow::Error::new(UserError::NetworkUnreachable { server: host_of(uri), detail: format!("{e:#}") }), refused))
-            }
-        }
+        open_http(uri).map(|s| {
+            told(n, uri, s.mime());
+            let stamp = format!("{:?}|{}", s.byte_len(), s.modified().unwrap_or(""));
+            let len = s.byte_len();
+            (Box::new(s) as Box<dyn Read>, len, stamp)
+        })
     };
     let (mut src, size, stamp) = match opened {
         Ok(o) => o,
-        Err((e, refused)) => {
-            // The server can't be asked now (gone, its password locked away): the copy there is
-            // still the file as it was. Not one it refused us, or no longer has.
-            return match find_copy(n, uri).filter(|_| !refused) {
-                Some(p) => {
-                    log::info!("network: {e:#}; playing the copy there is");
-                    touch(&p);
-                    Ok(p)
-                }
-                None => Err(e),
-            };
-        }
+        Err((e, refused)) => return copy_there_is(n, uri, &e, refused).ok_or(e),
     };
     let path = cache_path(n, uri, &stamp).ok_or_else(|| anyhow::anyhow!("no cache folder"))?;
     if path.is_file() && !moved_on() {
@@ -1747,6 +1763,10 @@ mod tests {
         let path = n.cache.as_ref().unwrap().join(format!("{}x.wv", copy_prefix(&gone)));
         std::fs::copy(&copy, &path).unwrap();
         assert_eq!(local_copy(&n, &gone).unwrap(), path);
+        // So does one of a file that is read straight from the server (an APE copied before).
+        let Err((e, refused)) = open_http(&gone) else { panic!("nobody is there") };
+        assert_eq!(copy_there_is(&n, &gone, &e, refused), Some(path.clone()));
+        assert_eq!(copy_there_is(&n, &gone, &e, true), None, "refused: no longer ours to read");
         // Forgetting the server takes its copies.
         n.forget_copies(&host_of(&url));
         assert!(!copy.exists() && path.exists());

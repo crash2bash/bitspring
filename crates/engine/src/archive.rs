@@ -1036,9 +1036,11 @@ pub(crate) fn scan(archive: &Path, size: u64, mtime: u64, skip: &[PathBuf], know
     }
     // What was listed before, by the file inside (an image with a sheet is several tracks).
     let mut before: HashMap<&str, Vec<&TrackInfo>> = HashMap::new();
-    for t in known.iter().copied().filter(|t| (t.size, t.mtime) == (size, mtime) && !t.stale()) {
+    for t in known.iter().copied().filter(|t| (t.size, t.mtime) == (size, mtime)) {
         before.entry(crate::library::file_of(&t.path)).or_default().push(t);
     }
+    // A file is read again whole: kept in part, the rest of an image's tracks would be gone.
+    before.retain(|_, tracks| !tracks.iter().any(|t| t.stale()));
     let mut out = Scanned::default();
     let mut left = MOST_LISTED;
     let full = |mut out: Scanned| {
@@ -1513,6 +1515,24 @@ mod tests {
         std::fs::write(dir.join("Empty.zip"), zip_of(&[("readme.txt", b"music now", true), ("4.wav", &one, true)])).unwrap();
         let (fourth, _) = scan_dir(&dir, &third.tracks);
         assert_eq!(names(&dir, &fourth.tracks), ["A.zip/2.wav", "A.zip/3.wav", "Empty.zip/4.wav"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// One track of an image listed as an older scanner misread it: all of the image is read
+    /// again, not that track lost.
+    #[test]
+    fn an_image_listed_partly_wrong_is_read_again_whole() {
+        let dir = temp("stale-image");
+        let sheet = "FILE \"Image.wav\" WAVE\n TRACK 01 AUDIO\n  TITLE \"One\"\n  INDEX 01 00:00:00\n TRACK 02 AUDIO\n  TITLE \"Two\"\n  INDEX 01 00:01:00\n";
+        std::fs::write(dir.join("A.zip"), zip_of(&[("Image.wav", &wav(88_200), true), ("Image.cue", sheet.as_bytes(), true)])).unwrap();
+        let (first, _) = scan_dir(&dir, &[]);
+        let titles = |r: &crate::library::ScanResult| r.tracks.iter().map(|t| t.title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(&first), ["One", "Two"]);
+        let mut known: Vec<TrackInfo> = first.tracks.iter().map(|t| TrackInfo { scanner: 1, ..t.clone() }).collect();
+        known[0].artist = Some(crate::cyrillic::tests::garbled("Кино"));
+        let (second, _) = scan_dir(&dir, &known);
+        assert_eq!(titles(&second), ["One", "Two"]);
+        assert!(second.tracks.iter().all(|t| t.artist.is_none() && t.scanner == crate::library::SCANNER));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

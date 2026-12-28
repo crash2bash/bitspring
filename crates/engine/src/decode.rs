@@ -21,6 +21,7 @@ use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
+use symphonia::core::meta::well_known::{METADATA_ID_ID3V1, METADATA_ID_ID3V2};
 use symphonia::core::meta::{MetadataOptions, MetadataRevision, StandardTag, StandardVisualKey};
 
 use crate::cue::Range;
@@ -297,6 +298,10 @@ pub(crate) fn meta_from_revision(rev: &MetadataRevision) -> TrackMeta {
             }
             _ => continue,
         };
+    }
+    // The encoding ID3 names can't be trusted; the other kinds of tags are UTF-8.
+    if matches!(rev.info.metadata, METADATA_ID_ID3V1 | METADATA_ID_ID3V2) {
+        crate::cyrillic::fix(&mut m);
     }
     m.gain.track_db = m.gain.track_db.or(r128_track);
     m.gain.album_db = m.gain.album_db.or(r128_album);
@@ -1612,6 +1617,9 @@ pub fn open_seekable_range_at(
     cover: Option<CoverFallback>,
     reopen: Option<Reopen>,
 ) -> Result<Arc<Track>> {
+    if ext.is_some_and(crate::lossless::streams) {
+        return crate::lossless::open_source_at(source, range, start_secs, meta, cover);
+    }
     let mut hint = Hint::new();
     if let Some(e) = ext {
         hint.with_extension(e);

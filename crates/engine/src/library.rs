@@ -60,14 +60,23 @@ pub struct TrackInfo {
     pub scanner: u32,
 }
 
-/// Goes up when [`scan_file`] comes to make more of some files: 1, DTS-CDs found.
-pub const SCANNER: u32 = 1;
+/// Goes up when [`scan_file`] comes to make more of some files: 1, DTS-CDs found;
+/// 2, Cyrillic tags in Windows-1251.
+pub const SCANNER: u32 = 2;
 
 impl TrackInfo {
     /// Read by an older [`SCANNER`] that may have missed something in this file, though it
-    /// hasn't changed: before 1, a DTS-CD listed as the stereo PCM it hides in.
+    /// hasn't changed: before 1, a DTS-CD listed as the stereo PCM it hides in; before 2,
+    /// Cyrillic tags listed as Western letters.
     pub fn stale(&self) -> bool {
-        self.scanner < 1 && crate::dts::may_hide_dts(self.sample_rate, self.channels, self.bits, !self.lossless)
+        (self.scanner < 1 && crate::dts::may_hide_dts(self.sample_rate, self.channels, self.bits, !self.lossless))
+            || (self.scanner < 2 && crate::cyrillic::misread(self.words()))
+    }
+
+    /// What its tags say, in words.
+    fn words(&self) -> impl Iterator<Item = &str> {
+        let more = [&self.artist, &self.album_artist, &self.album, &self.genre];
+        std::iter::once(self.title.as_str()).chain(more.into_iter().filter_map(|w| w.as_deref()))
     }
 
     /// The entry of a file whose PCM turned out to be a DTS stream (DTS-CD): listed as what
@@ -118,8 +127,11 @@ pub(crate) fn header_duration(path: &Path) -> Option<f64> {
 }
 
 /// [`header_duration`] of a file read through `source` (one on a share), for the formats the
-/// PCM decoders read (`ext` its extension): None for the others, and when the header doesn't say.
+/// PCM decoders read and APE (`ext` its extension): None for the others, and when the header doesn't say.
 pub fn source_header_duration(source: Box<dyn symphonia::core::io::MediaSource>, ext: Option<&str>) -> Option<f64> {
+    if ext.is_some_and(crate::lossless::streams) {
+        return crate::lossless::source_seconds(source);
+    }
     let mss = MediaSourceStream::new(source, Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = ext {
@@ -1303,6 +1315,35 @@ mod tests {
         assert!(!old.stale());
         (old.bits, old.scanner) = (Some(16), SCANNER);
         assert!(!old.stale());
+    }
+
+    /// An index saved before Windows-1251 tags were told: the files listed in Western letters
+    /// are read once more, though they haven't changed; the rest are kept.
+    #[test]
+    fn an_older_index_has_its_cyrillic_tags_read_again() {
+        use crate::cyrillic::tests::{garbled, mp3};
+        let dir = tree("cyrillic-upgrade", &[]);
+        std::fs::create_dir_all(&dir).unwrap();
+        let latin = |s: &str| s.chars().map(|c| c as u8).collect::<Vec<u8>>();
+        std::fs::write(dir.join("ru.mp3"), mp3(&[("TIT2", &latin(&garbled("Группа крови"))), ("TPE1", &latin(&garbled("Кино")))])).unwrap();
+        std::fs::write(dir.join("fr.mp3"), mp3(&[("TIT2", &latin("Année créée")), ("TPE1", &latin("Zaz"))])).unwrap();
+        let roots = [dir.clone()];
+        let (_, first) = found(&dir, &roots, &[], &[]);
+        // As an older index had them; the year marks a kept entry.
+        let old: Vec<TrackInfo> = first
+            .tracks
+            .iter()
+            .map(|t| {
+                let t = TrackInfo { scanner: 1, year: Some("kept".into()), ..t.clone() };
+                if t.path.ends_with("ru.mp3") { TrackInfo { title: garbled("Группа крови"), artist: Some(garbled("Кино")), ..t } } else { t }
+            })
+            .collect();
+        let (_, second) = found(&dir, &roots, &[], &old);
+        let get = |r: &ScanResult, name: &str| r.tracks.iter().find(|t| t.path.ends_with(name)).unwrap().clone();
+        let ru = get(&second, "ru.mp3");
+        assert_eq!((ru.title.as_str(), ru.artist.as_deref(), ru.year, ru.scanner), ("Группа крови", Some("Кино"), None, SCANNER));
+        assert_eq!((get(&second, "fr.mp3").year.as_deref(), get(&second, "fr.mp3").scanner), (Some("kept"), SCANNER));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
