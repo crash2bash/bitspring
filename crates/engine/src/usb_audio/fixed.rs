@@ -23,8 +23,10 @@ pub trait Own: Clone {
     /// Every channel's level now.
     fn raws(&self) -> Result<Vec<i16>, UsbAudioError>;
     fn set_raws(&self, raws: &[i16]) -> Result<(), UsbAudioError>;
-    /// Before the first write to full level: see [`super::Volume::note_found`].
-    fn note_found(&self) -> Option<Vec<i16>>;
+    /// See [`super::Volume::held_at_full`].
+    fn held_at_full(&self) -> Option<Vec<i16>>;
+    /// Before a write to full level: see [`super::Volume::note_found`].
+    fn note_found(&self) -> bool;
 }
 
 impl<T: super::Transport> Own for super::Volume<T> {
@@ -40,7 +42,10 @@ impl<T: super::Transport> Own for super::Volume<T> {
     fn set_raws(&self, raws: &[i16]) -> Result<(), UsbAudioError> {
         super::Volume::set_raws(self, raws)
     }
-    fn note_found(&self) -> Option<Vec<i16>> {
+    fn held_at_full(&self) -> Option<Vec<i16>> {
+        super::Volume::held_at_full(self)
+    }
+    fn note_found(&self) -> bool {
         super::Volume::note_found(self)
     }
 }
@@ -70,6 +75,8 @@ struct Held<V> {
     volume: V,
     /// Its levels, channel by channel, before it was.
     back: Vec<i16>,
+    /// Let go under a listening check's cap (percent), but not down yet.
+    capped: Option<u32>,
 }
 
 /// A control let go under a listening check, and the levels it goes back to once that is over.
@@ -115,7 +122,7 @@ impl<V: Own> Fixed<V> {
         let mut pending = Vec::new();
         let (stay, go): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held).into_iter().partition(|h| self.wanted.contains(&h.dac.id()));
         self.held = stay;
-        for h in go {
+        for mut h in go {
             let scale = h.volume.scale();
             let mut levels = match remembered(&h.dac.model) {
                 Some(p) => vec![scale.raw(p); h.back.len()],
@@ -130,12 +137,22 @@ impl<V: Own> Fixed<V> {
                     Err(UsbAudioError::DeviceGone) => continue,
                     Err(e) => {
                         log::warn!("USB direct: reading {}'s own volume: {e}; it goes back later", h.dac.name);
+                        h.capped = Some(c);
                         self.held.push(h);
                         continue;
                     }
                 };
                 for (l, now) in levels.iter_mut().zip(now) {
                     *l = if now <= scale.raw(c) { now } else { (*l).min(scale.raw(c)) };
+                }
+            } else if let Some(c) = h.capped {
+                // The check it was let go under is over: a channel turned down below its cap
+                // meanwhile stays there. (Not told: no louder than the check had it.)
+                let ceiling = scale.raw(c);
+                match h.volume.raws() {
+                    Ok(now) => levels.iter_mut().zip(now).filter(|(_, now)| *now < ceiling).for_each(|(l, now)| *l = (*l).min(now)),
+                    Err(UsbAudioError::DeviceGone) => continue,
+                    Err(_) => levels.iter_mut().for_each(|l| *l = (*l).min(ceiling)),
                 }
             }
             match h.volume.set_raws(&levels) {
@@ -171,26 +188,27 @@ impl<V: Own> Fixed<V> {
         };
         let at = self.held.iter().position(|h| h.dac.usb_id == dac.usb_id && h.volume.control() == volume.control());
         let full = vec![volume.scale().raw(100); now.len()];
-        let found = volume.note_found().filter(|f| f.len() == now.len());
+        if now != full && !volume.note_found() {
+            log::warn!("USB direct: {}'s own levels can't be saved, and a kill would leave it at full level: not set to it", dac.name);
+            return false;
+        }
+        // (A channel at full level already that wouldn't go down after a kill: that isn't its own.)
+        let found = volume.held_at_full().filter(|f| f.len() == now.len()).unwrap_or_else(|| now.clone());
+        let own = || (0..now.len()).map(|i| if now[i] == full[i] { found[i].min(now[i]) } else { now[i] }).collect();
         let back = match at {
             Some(i) => self.held.remove(i).back,
-            None => before.filter(|b| b.len() == now.len()).unwrap_or_else(|| {
-                // (A channel at full level already, that wouldn't go down after a kill: not
-                // its own level.)
-                let own = |i: usize, l: i16| found.as_ref().filter(|_| l == full[i]).map_or(l, |f| f[i].min(l));
-                now.iter().enumerate().map(|(i, &l)| own(i, l)).collect()
-            }),
+            None => before.filter(|b| b.len() == now.len()).unwrap_or_else(own),
         };
         if now != full
             && let Err(e) = volume.set_raws(&full)
         {
             log::warn!("USB direct: setting {}'s own volume to full level: {e}", dac.name);
             if volume.set_raws(&back).is_err() {
-                self.held.push(Held { dac: dac.clone(), volume: volume.clone(), back });
+                self.held.push(Held { dac: dac.clone(), volume: volume.clone(), back, capped: None });
             }
             return false;
         }
-        self.held.push(Held { dac: dac.clone(), volume: volume.clone(), back });
+        self.held.push(Held { dac: dac.clone(), volume: volume.clone(), back, capped: None });
         true
     }
 
@@ -232,6 +250,8 @@ mod tests {
         gone: bool,
         /// The levels it is to be given back at, where they aren't the ones it stands at.
         found: Option<Vec<i16>>,
+        /// They can't be saved.
+        full_disk: bool,
         /// How many writes there had been when they were noted last.
         noted: usize,
     }
@@ -283,10 +303,13 @@ mod tests {
             s.levels = raws.to_vec();
             Ok(())
         }
-        fn note_found(&self) -> Option<Vec<i16>> {
+        fn held_at_full(&self) -> Option<Vec<i16>> {
+            self.0.borrow().found.clone()
+        }
+        fn note_found(&self) -> bool {
             let mut s = self.0.borrow_mut();
             s.noted = s.written.len();
-            s.found.clone()
+            !s.full_disk
         }
     }
 
@@ -383,13 +406,22 @@ mod tests {
         assert!(f.hold(&qx13(), &v, None));
         assert_eq!((v.0.borrow().noted, v.writes()), (0, 1));
         // At full level already, where a killed run left it and it wouldn't go down: back to
-        // what was noted then. A channel that stands lower has that for its own.
+        // what was noted then.
         let mut f = fixed();
-        let v = Fake::at(2, &[0, -40 * 256]);
-        v.0.borrow_mut().found = Some(vec![-30 * 256, -20 * 256]);
-        assert!(f.hold(&qx13(), &v, None));
-        off(&mut f, None, None);
-        assert_eq!(v.levels(), [-30 * 256, -40 * 256]);
+        for (now, back) in [([0, 0], [-30 * 256, -20 * 256]), ([0, -40 * 256], [-30 * 256, -40 * 256])] {
+            let _ = f.set(only(QX13), |_| None, |_| None);
+            let v = Fake::at(2, &now);
+            v.0.borrow_mut().found = Some(vec![-30 * 256, -20 * 256]);
+            assert!(f.hold(&qx13(), &v, None));
+            off(&mut f, None, None);
+            assert_eq!(v.levels(), back);
+        }
+        // They can't be: it stays where it is, and isn't held.
+        let mut f = fixed();
+        let v = Fake::at(2, &[-30 * 256]);
+        v.0.borrow_mut().full_disk = true;
+        assert!(!f.hold(&qx13(), &v, None));
+        assert_eq!((v.levels(), v.writes()), (vec![-30 * 256], 0));
     }
 
     #[test]
@@ -435,10 +467,18 @@ mod tests {
         v.0.borrow_mut().mum = true;
         assert!(off(&mut f, Some(80), Some(25)).is_empty());
         assert_eq!(v.levels(), [scale().raw(25), -60 * 256]);
-        // The check over, it goes back as any other.
+        // The check over, it goes back as any other, but for the channel turned down.
         v.0.borrow_mut().mum = false;
         let _ = f.settle(|_| Some(80), |_| None);
-        assert_eq!(v.levels(), vec![scale().raw(80); 2]);
+        assert_eq!(v.levels(), [scale().raw(80), -60 * 256]);
+        // One that doesn't tell even then: not at full level any more, nor above the cap.
+        let mut f = fixed();
+        let v = Fake::at(2, &[-30 * 256]);
+        assert!(f.hold(&qx13(), &v, None));
+        v.0.borrow_mut().mum = true;
+        assert!(off(&mut f, Some(80), Some(25)).is_empty());
+        let _ = f.settle(|_| Some(80), |_| None);
+        assert_eq!(v.levels(), [scale().raw(25)]);
     }
 
     #[test]

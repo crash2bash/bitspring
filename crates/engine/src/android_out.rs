@@ -56,7 +56,7 @@ use crate::player::{OutputVolume, VolumeKind};
 use crate::rate::RateRange;
 use crate::usb_audio::fixed::{Dac, Fixed, Pending};
 use crate::usb_audio::listing::{self, Caps, Known, Memory, UsbEntry, direct_id};
-use crate::usb_audio::raised::Raised;
+use crate::usb_audio::raised::{Keeper, Raised};
 use crate::usb_audio::requests::{rate_ranges, volume_to_db};
 use crate::usb_audio::dsd::report::{NativeLines, function_lines, wire_line};
 use crate::usb_audio::dsd::{self as native, Answer, DacReport, DsdProfile, DsdRate, Heard, NativeSpec, Trust};
@@ -700,6 +700,11 @@ type Levels = Fixed<Volume<Usbfs>>;
 /// meanwhile.
 static RAISED: LazyLock<Raised> = LazyLock::new(Default::default);
 
+/// [`RAISED`] for `usb`, one of the DACs `attached`.
+fn raised_of(usb: &UsbEntry, attached: &[UsbEntry]) -> Keeper {
+    RAISED.of(usb.usb_id, &usb.model_key(), attached.iter().map(|o| o.usb_id).filter(|&id| id != usb.usb_id).collect())
+}
+
 fn levels() -> std::sync::MutexGuard<'static, Levels> {
     LEVELS.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -988,7 +993,7 @@ fn give_back_orphans(usb: &[UsbEntry]) -> HashSet<i32> {
     for e in todo {
         let name = e.name.trim();
         let r = usb_open(e.usb_id).and_then(|(fd, _)| {
-            crate::usb_audio::stream::give_back_orphan_fd(fd, RAISED.of(e.usb_id, &e.model_key())).map_err(anyhow::Error::from)
+            crate::usb_audio::stream::give_back_orphan_fd(fd, raised_of(e, usb)).map_err(anyhow::Error::from)
         });
         usb_close(e.usb_id);
         match r {
@@ -1471,7 +1476,7 @@ fn open_dac(usb: &UsbEntry, name: &str) -> Result<UsbDac<Usbfs>, Direct> {
             });
         }
     };
-    dac.keep_levels(RAISED.of(usb_id, &usb.model_key()));
+    dac.keep_levels(raised_of(usb, &usb_devices()));
     // The report from here on has what the descriptors say, also if what follows fails.
     let mut report = report_of(usb, name, &raw);
     report.bcd = Some(dac.device().bcd_device);
