@@ -1088,7 +1088,7 @@ mod tests {
         fn keeper(&self) -> Keeper {
             let r = Raised::default();
             r.set_file(self.dir.join("usb-raised.json"));
-            r.of(7, "m", vec![])
+            r.of(7, "m", &[(7, "m".into())])
         }
 
         /// A run of the app that wants the DAC at full volume, with the DAC opened.
@@ -1216,6 +1216,96 @@ mod tests {
         assert!(!k.keeper().any());
         drop(dac);
         assert_eq!(k.level(), 0);
+    }
+
+    /// A DAC with a battery, unplugged while held at full level in the middle of a stream, with
+    /// the app running on.
+    struct Unplugged {
+        raised: Raised,
+        fake: Fake,
+        fixed: Fixed<super::Volume<Fake>>,
+    }
+
+    impl Unplugged {
+        fn new() -> Self {
+            let fake = Fake::with(|s| s.units = vec![uac2_unit(0x0A, &[(0, -20 * DB)], &[(-127 * DB, 0, DB)])]);
+            let mut u = Self { raised: Raised::default(), fake, fixed: Fixed::default() };
+            let _ = u.fixed.set([at_full().id()].into(), |_| None, |_| None);
+            let dac = u.plugged(7);
+            assert!(u.hold(7, &dac));
+            u.fake.st().gone = true;
+            drop(dac);
+            u.fixed.forget(7);
+            u.fake.st().gone = false;
+            assert_eq!(u.level(), 0);
+            u
+        }
+
+        fn plugged(&self, usb_id: i32) -> UsbDac<Fake> {
+            let dac = open(&self.fake, &fixtures::q7_like(), UsbSpeed::High);
+            dac.keep_levels(self.raised.of(usb_id, "m", &[(usb_id, "m".into())]));
+            dac
+        }
+
+        fn hold(&mut self, usb_id: i32, dac: &UsbDac<Fake>) -> bool {
+            self.fixed.hold(&Dac { usb_id, ..at_full() }, &dac.volume(1, 1).unwrap().unwrap(), None)
+        }
+
+        fn level(&self) -> i16 {
+            cur(&self.fake, 0x0A, 0)
+        }
+    }
+
+    #[test]
+    fn unplugged_at_full_level_and_back_at_it() {
+        // Still wanted there: up again, and its own level is what is given back, once more too.
+        let mut u = Unplugged::new();
+        for id in [8, 9] {
+            let dac = u.plugged(id);
+            assert_eq!(u.level(), -20 * DB);
+            assert!(u.hold(id, &dac));
+            assert_eq!(u.level(), 0);
+            drop(dac);
+            assert_eq!(u.level(), -20 * DB);
+        }
+        // Let go while it plays, with no level remembered; or with one, and then given back.
+        for remembered in [None, Some(50)] {
+            let mut u = Unplugged::new();
+            let dac = u.plugged(8);
+            assert!(u.hold(8, &dac));
+            let _ = u.fixed.set(Default::default(), |_| remembered, |_| None);
+            assert_eq!(u.level(), if remembered.is_some() { -30 * DB } else { -20 * DB });
+            drop(dac);
+            assert_eq!(u.level(), -20 * DB);
+        }
+        // Let go while it was unplugged.
+        let mut u = Unplugged::new();
+        let _ = u.fixed.set(Default::default(), |_| None, |_| None);
+        let dac = u.plugged(8);
+        assert_eq!(dac.volume(1, 1).unwrap().unwrap().raw(), Ok(-20 * DB));
+        drop(dac);
+        assert_eq!(u.level(), -20 * DB);
+        // Put right: at full level by itself from here on, it stays there.
+        u.fake.st().units[0].cur[0].1 = 0;
+        drop(u.plugged(9));
+        assert_eq!(u.level(), 0);
+    }
+
+    #[test]
+    fn unplugged_at_full_level_and_back_elsewhere() {
+        for wanted in [true, false] {
+            let mut u = Unplugged::new();
+            u.fake.st().units[0].cur[0].1 = -40 * DB;
+            u.fake.clear();
+            let dac = u.plugged(8);
+            assert!(sets(&u.fake, 0x0A, 0).is_empty());
+            assert!(!u.raised.of(8, "m", &[(8, "m".into())]).any());
+            if wanted {
+                assert!(u.hold(8, &dac));
+            }
+            drop(dac);
+            assert_eq!(u.level(), -40 * DB);
+        }
     }
 
     /// The levels are on disk before the DAC gets the first write to full level.

@@ -702,7 +702,11 @@ static RAISED: LazyLock<Raised> = LazyLock::new(Default::default);
 
 /// [`RAISED`] for `usb`, one of the DACs `attached`.
 fn raised_of(usb: &UsbEntry, attached: &[UsbEntry]) -> Keeper {
-    RAISED.of(usb.usb_id, &usb.model_key(), attached.iter().map(|o| o.usb_id).filter(|&id| id != usb.usb_id).collect())
+    RAISED.of(usb.usb_id, &usb.model_key(), &by_id(attached))
+}
+
+fn by_id(attached: &[UsbEntry]) -> Vec<(i32, String)> {
+    attached.iter().map(|e| (e.usb_id, e.model_key())).collect()
 }
 
 fn levels() -> std::sync::MutexGuard<'static, Levels> {
@@ -891,7 +895,6 @@ fn usb_changed(usb_id: i32, attached: bool) {
     };
     if !attached {
         levels().forget(usb_id);
-        RAISED.unplugged(usb_id);
     }
     if volume_gone {
         tell_volume_gone();
@@ -981,6 +984,7 @@ static ORPHAN_CHECK: Mutex<()> = Mutex::new(());
 /// those given back. Failures are only logged.
 fn give_back_orphans(usb: &[UsbEntry]) -> HashSet<i32> {
     let _one = ORPHAN_CHECK.lock().unwrap_or_else(|p| p.into_inner());
+    RAISED.attached(&by_id(usb));
     let todo: Vec<&UsbEntry> = {
         let mut u = usb_state();
         let ours = u.ours();
