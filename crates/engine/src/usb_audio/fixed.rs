@@ -119,12 +119,18 @@ impl<V: Own> Fixed<V> {
             let after = levels.clone();
             let cap = cap(&h.dac.model);
             if let Some(c) = cap {
-                let now = h.volume.raws().unwrap_or_default();
-                for (i, l) in levels.iter_mut().enumerate() {
-                    *l = match now.get(i) {
-                        Some(&now) if now <= scale.raw(c) => now,
-                        _ => (*l).min(scale.raw(c)),
-                    };
+                // (Not written blind: a channel turned down further would come up.)
+                let now = match h.volume.raws() {
+                    Ok(now) => now,
+                    Err(UsbAudioError::DeviceGone) => continue,
+                    Err(e) => {
+                        log::warn!("USB direct: reading {}'s own volume: {e}; it goes back later", h.dac.name);
+                        self.held.push(h);
+                        continue;
+                    }
+                };
+                for (l, now) in levels.iter_mut().zip(now) {
+                    *l = if now <= scale.raw(c) { now } else { (*l).min(scale.raw(c)) };
                 }
             }
             match h.volume.set_raws(&levels) {
@@ -210,6 +216,8 @@ mod tests {
         refuses: bool,
         /// Refuses the second channel, once the first is set.
         half: bool,
+        /// Doesn't tell its levels.
+        mum: bool,
         gone: bool,
     }
 
@@ -238,7 +246,11 @@ mod tests {
         }
         fn raws(&self) -> Result<Vec<i16>, UsbAudioError> {
             let s = self.0.borrow();
-            if s.gone { Err(UsbAudioError::DeviceGone) } else { Ok(s.levels.clone()) }
+            match (s.gone, s.mum) {
+                (true, _) => Err(UsbAudioError::DeviceGone),
+                (_, true) => Err(UsbAudioError::Io { op: "volume", errno: 32 }),
+                _ => Ok(s.levels.clone()),
+            }
         }
         fn set_raws(&self, raws: &[i16]) -> Result<(), UsbAudioError> {
             let mut s = self.0.borrow_mut();
@@ -374,6 +386,22 @@ mod tests {
             off(&mut f, Some(remembered), Some(25));
             assert_eq!(v.levels(), [under]);
         }
+    }
+
+    #[test]
+    fn under_a_check_nothing_is_written_blind() {
+        let mut f = fixed();
+        let v = Fake::at(2, &[-30 * 256, -30 * 256]);
+        assert!(f.hold(&qx13(), &v, None));
+        // One channel turned down during the check, and the DAC doesn't tell for a moment.
+        v.set_raws(&[scale().raw(25), -60 * 256]).unwrap();
+        v.0.borrow_mut().mum = true;
+        assert!(off(&mut f, Some(80), Some(25)).is_empty());
+        assert_eq!(v.levels(), [scale().raw(25), -60 * 256]);
+        // The check over, it goes back as any other.
+        v.0.borrow_mut().mum = false;
+        let _ = f.settle(|_| Some(80), |_| None);
+        assert_eq!(v.levels(), vec![scale().raw(80); 2]);
     }
 
     #[test]

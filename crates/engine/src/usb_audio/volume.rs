@@ -405,9 +405,12 @@ mod device {
         /// [`UsbDac::volume`] before a stream runs on that alt: a DAC that has none to give yet is
         /// asked again once one does.
         pub fn volume_beforehand(&self, interface: u8, alt_setting: u8) -> Result<Option<Volume<T>>, UsbAudioError> {
+            let link = self.function.streams.iter().find(|a| a.interface == interface && a.alt_setting == alt_setting).map(|a| a.terminal_link);
+            let known = lock(&self.volumes).iter().any(|v| Some(v.0) == link);
             let found = self.volume(interface, alt_setting)?;
-            if found.is_none() {
-                lock(&self.volumes).retain(|(_, spec)| spec.is_some());
+            // (An answer had while a stream ran stands.)
+            if found.is_none() && !known {
+                lock(&self.volumes).retain(|v| Some(v.0) != link);
             }
             Ok(found)
         }
@@ -891,6 +894,17 @@ mod tests {
         fake.clear();
         assert!(dac.volume_beforehand(1, 1).unwrap().is_some());
         assert!(fake.events().is_empty(), "what it answered is kept");
+
+        // Silent with a stream running, too: that answer stands, and it isn't asked at every start.
+        let mut unit = uac2_unit(0x0A, &[(0, -20 * DB)], &[(-127 * DB, 0, DB)]);
+        unit.stall = true;
+        let fake = Fake::with(|s| s.units = vec![unit]);
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        assert!(dac.volume(1, 1).unwrap().is_none());
+        fake.clear();
+        assert!(dac.volume_beforehand(1, 1).unwrap().is_none());
+        assert!(dac.volume(1, 1).unwrap().is_none());
+        assert!(fake.events().is_empty());
     }
 
     /// Ranges that make no sense, and requests the DAC refuses: no control, asked once.

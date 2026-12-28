@@ -159,7 +159,11 @@ class PlayerApi(private val backend: Backend) {
 
     /** A low tone on the left, then a high one on the right, on output [deviceUid] (the processing
      *  bypassed); answers its signal path. What played is stopped. */
-    suspend fun channelTest(deviceUid: String): Signal = call("channel_test") { put("deviceUid", deviceUid) }
+    /** [exclusive]: on a USB DAC through our own driver, as [playFile]. */
+    suspend fun channelTest(deviceUid: String, exclusive: Boolean): Signal = call("channel_test") {
+        put("deviceUid", deviceUid)
+        put("exclusive", exclusive)
+    }
 
     /** How much of the library has its loudness measured (for volume levelling). */
     suspend fun loudnessStatus(): LoudnessStatus = call("loudness_status")

@@ -1898,8 +1898,10 @@ fn restart_from_top(state: &AppState) {
 
 /// `generation`: the check's number, from a UI that numbers what it starts: a track still
 /// opening that was asked for before it doesn't begin over it ([`PlayGenerations`]).
+/// `exclusive`: as for a track (true unless said). On Android false leaves a USB DAC to Android,
+/// where our own driver would take it, at full volume if the listener wants it there.
 #[tauri::command(async)]
-fn channel_test(state: State<'_, AppState>, device_uid: String, generation: Option<u64>) -> CmdResult<SignalDto> {
+fn channel_test(state: State<'_, AppState>, device_uid: String, generation: Option<u64>, exclusive: Option<bool>) -> CmdResult<SignalDto> {
     if let Some(g) = generation {
         state.play_gens.taken(g);
     }
@@ -1913,7 +1915,8 @@ fn channel_test(state: State<'_, AppState>, device_uid: String, generation: Opti
     // The test bypasses processing: crossfeed would blur exactly what it checks.
     let _one = state.play_lock.lock().unwrap();
     *state.current.lock().unwrap() = None;
-    start(&state, &device, Arc::new(testsignal::channel_test(rate)), PlayOptions::default(), None)
+    let opts = PlayOptions { exclusive: exclusive.unwrap_or(true), ..Default::default() };
+    start(&state, &device, Arc::new(testsignal::channel_test(rate)), opts, None)
 }
 
 impl StatusDto {

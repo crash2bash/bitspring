@@ -1791,7 +1791,7 @@ class PlayerState(
             try {
                 nativeRateSent.await()
                 syncFixedVolume()
-                val signal = api.channelTest(uid)
+                val signal = api.channelTest(uid, exclusive)
                 testing = true
                 error = null
                 now = NowPlaying(
