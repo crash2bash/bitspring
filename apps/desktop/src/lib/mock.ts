@@ -373,6 +373,8 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
     case "output_volume":
       // Network players, and the USB DAC (its own volume, as on Android with our driver).
       return ((devices.find((d) => d.uid === args.uid)?.network || args.uid === "q7" ? { level: mockVolume, kind: "device" } : null) as unknown) as T;
+    case "set_fixed_volume_outputs":
+      return undefined as T;
     case "set_output_volume":
       mockVolume = Number(args.volume);
       return undefined as T;

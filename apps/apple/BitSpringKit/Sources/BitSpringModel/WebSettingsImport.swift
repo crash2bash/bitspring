@@ -211,6 +211,7 @@ public enum WebSettingsImport {
         "device": .text(nil),
         "exclusive": .bool,
         "dopDevices": .texts,
+        "fixedVolumeOutputs": .texts,
         "fades": .bool,
         "crossfade": .number,
         "shuffle": .bool,

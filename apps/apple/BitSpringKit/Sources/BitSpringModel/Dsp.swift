@@ -127,8 +127,8 @@ public struct ExpandedFile: Codable, Sendable, Hashable {
     }
 }
 
-/// An output's own volume (`output_volume`): a network player's, 0...100. `kind`: "device",
-/// "software" or "fixed".
+/// An output's own volume (`output_volume`): a network player's, or a Mac output's where it has
+/// one, 0...100. `kind`: "device", "software" or "fixed" (held there: it can't be moved).
 public struct OutputVolume: Codable, Sendable, Hashable {
     public var level: Int
     public var kind: String

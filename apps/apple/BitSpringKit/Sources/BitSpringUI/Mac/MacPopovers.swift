@@ -545,7 +545,7 @@ struct MacOutputPopover: View {
                     MacBitPerfectLine(device: current)
                 }
                 if let current {
-                    MacOutputVolume(uid: current.uid, network: current.network)
+                    MacOutputVolume(device: current)
                 }
                 if current?.network != true || current?.maxDop != nil {
                     PopRule()
@@ -655,20 +655,28 @@ private struct MacBitPerfectLine: View {
 /// a flood of requests): a network player's, read when the popover opens; or a local device's
 /// where it has one (a DAC that leaves its volume to the computer), read again every second, as
 /// the keyboard's volume keys and the system's slider move it too. Nothing for a local device
-/// without one.
+/// without one. On a DAC it can be held at full level instead (Fixed volume, once the listener
+/// says yes to that): a switch then, and no slider.
 private struct MacOutputVolume: View {
-    let uid: String
-    let network: Bool
+    let device: Device
+    private var uid: String { device.uid }
+    private var network: Bool { device.network }
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
     @State private var level: Double?
     @State private var sending: Task<Void, Never>?
     @State private var lastInput = Date.distantPast
+    /// The DAC the listener is asked about: the answer is for that one, whatever is picked by then.
+    @State private var asking: Device?
 
     var body: some View {
+        let fixed = model.store.fixedVolume
+        let name = s.deviceLabel(device.name)
         VStack(alignment: .leading, spacing: 0) {
             if network || level != nil {
                 PopRule()
+            }
+            if network || (level != nil && !fixed) {
                 HStack(spacing: 12) {
                     PopHeading(s.t("dev.volume"))
                     if let level {
@@ -687,6 +695,23 @@ private struct MacOutputVolume: View {
                     PopHint(s.t("dev.networkHelp")).padding(.top, 6)
                 }
             }
+            if !network, level != nil, device.canFixVolume {
+                PopSwitchLine(title: s.t("dev.fixedVolume"), help: s.t("dev.fixedVolumeHelp", ["device": name]), isOn: fixed) { on in
+                    if on { asking = device } else { model.store.setFixedVolume(false, for: device.key) }
+                }
+                .padding(.top, fixed ? 0 : 12)
+            }
+        }
+        .onChange(of: uid) { asking = nil }
+        .alert(s.t("dev.fixedVolumeAsk", ["device": s.deviceLabel((asking ?? device).name)]), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { asked in
+            Button(s.t("dev.fixedVolumeYes")) {
+                // (A move of the slider still on its way would be refused, or come too late.)
+                sending?.cancel()
+                model.store.setFixedVolume(true, for: asked.key)
+            }
+            Button(s.t("pl.cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(s.t("dev.fixedVolumeConfirm"))
         }
         .task(id: uid) {
             level = nil

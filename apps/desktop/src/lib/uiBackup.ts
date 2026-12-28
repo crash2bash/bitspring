@@ -94,6 +94,7 @@ const KINDS: Record<string, Kind> = {
   exclusive: "bool",
   bitPerfectOutputs: "texts",
   dopDevices: "texts",
+  fixedVolumeOutputs: "texts",
   shuffle: "bool",
   repeat: "text",
   folderPlayOn: "bool",
