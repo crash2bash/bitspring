@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
+use super::volume::at_full;
+
 /// One feature unit put at full level.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Unit {
@@ -29,9 +31,7 @@ impl Unit {
     /// nothing about it. With one that is (the kill may have come between two channels), no
     /// channel is louder than it was, nor than it stands.
     pub fn before(&self, now: &[(u8, i16)], res: i16) -> Option<Vec<(u8, i16)>> {
-        // (Less than a step below: a DAC that rounds.)
-        let at_full = |level: i16| i32::from(level) > i32::from(self.full) - i32::from(res.max(1));
-        now.iter().any(|&(_, l)| at_full(l)).then(|| {
+        now.iter().any(|&(_, l)| at_full(l, self.full, res)).then(|| {
             now.iter()
                 .map(|&(channel, l)| (channel, self.levels.iter().find(|s| s.0 == channel).map_or(l, |s| s.1.min(l))))
                 .collect()

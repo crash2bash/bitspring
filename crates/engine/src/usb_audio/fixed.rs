@@ -14,7 +14,7 @@
 use std::collections::HashSet;
 
 use super::UsbAudioError;
-use super::volume::{Scale, VolumeControl};
+use super::volume::{Scale, VolumeControl, at_full};
 
 /// A DAC's own volume, as this module needs it.
 pub trait Own: Clone {
@@ -194,7 +194,7 @@ impl<V: Own> Fixed<V> {
         }
         // (A channel at full level already that wouldn't go down after a kill: that isn't its own.)
         let found = volume.held_at_full().filter(|f| f.len() == now.len()).unwrap_or_else(|| now.clone());
-        let own = || (0..now.len()).map(|i| if now[i] == full[i] { found[i].min(now[i]) } else { now[i] }).collect();
+        let own = || (0..now.len()).map(|i| if at_full(now[i], full[i], volume.scale().res) { found[i].min(now[i]) } else { now[i] }).collect();
         let back = match at {
             Some(i) => self.held.remove(i).back,
             None => before.filter(|b| b.len() == now.len()).unwrap_or_else(own),
@@ -408,7 +408,7 @@ mod tests {
         // At full level already, where a killed run left it and it wouldn't go down: back to
         // what was noted then.
         let mut f = fixed();
-        for (now, back) in [([0, 0], [-30 * 256, -20 * 256]), ([0, -40 * 256], [-30 * 256, -40 * 256])] {
+        for (now, back) in [([0, 0], [-30 * 256, -20 * 256]), ([0, -40 * 256], [-30 * 256, -40 * 256]), ([-100, -100], [-30 * 256, -20 * 256])] {
             let _ = f.set(only(QX13), |_| None, |_| None);
             let v = Fake::at(2, &now);
             v.0.borrow_mut().found = Some(vec![-30 * 256, -20 * 256]);

@@ -143,6 +143,13 @@ impl Scale {
     }
 }
 
+/// `level` is the full one, `full`, as a DAC with steps of `res` may tell it: one that rounds is
+/// less than a step below.
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+pub(super) fn at_full(level: i16, full: i16, res: i16) -> bool {
+    i32::from(level) > i32::from(full) - i32::from(res.max(1))
+}
+
 /// Where a DAC's own volume goes, channel by channel, when a listening check's cap is lifted
 /// while it still plays: `target` (the level the listener last set; None = none set, so the
 /// channel's level before the check), but never louder than the channel stood before the check
@@ -422,12 +429,17 @@ mod device {
                 return Ok(None);
             };
             let link = alt.terminal_link;
-            let cached = lock(&self.volumes).iter().find(|v| v.0 == link).map(|v| v.1.clone());
+            // (None to be found once is none, unless we know of one left at full level: a DAC may
+            // not have answered for a moment.)
+            let left = || self.shared.keeper.get().is_some_and(Keeper::any);
+            let cached = lock(&self.volumes).iter().find(|v| v.0 == link).map(|v| v.1.clone()).filter(|v| v.is_some() || !left());
             let spec = match cached {
                 Some(spec) => spec,
                 None => {
                     let spec = self.find_volume(alt)?;
-                    lock(&self.volumes).push((link, spec.clone()));
+                    let mut volumes = lock(&self.volumes);
+                    volumes.retain(|v| v.0 != link);
+                    volumes.push((link, spec.clone()));
                     spec
                 }
             };
@@ -1177,6 +1189,20 @@ mod tests {
         assert_eq!(k.level(), 0, "no dip as the next track starts");
         let _ = f.set(Default::default(), |_| None, |_| None);
         assert_eq!(k.level(), -20 * DB);
+    }
+
+    /// One that didn't answer as a stream ran, either, is still looked for at the next.
+    #[test]
+    fn one_that_doesnt_answer_is_looked_for_again() {
+        let k = Killed::new("mum", -20 * DB);
+        k.fake.st().units[0].stall = true;
+        let (_, dac) = k.run();
+        assert!(dac.volume(1, 1).unwrap().is_none());
+        k.fake.st().units[0].stall = false;
+        assert!(dac.volume(1, 1).unwrap().is_some());
+        assert_eq!(k.level(), -20 * DB);
+        drop(dac);
+        assert!(k.level() == -20 * DB && !k.keeper().any());
     }
 
     /// At full level by itself, and held there: we never write, so there is nothing to put right.
