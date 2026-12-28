@@ -329,6 +329,10 @@ public final class FakeBackend: Backend {
         var loginWaiting: CheckedContinuation<String?, Never>?
         /// The media servers and shares (every build's).
         var network = FakeNetwork()
+        /// The outputs listed from now on, in place of the scene's (tests).
+        var outputs: [Device]?
+        /// Outputs that are listed and won't open (tests).
+        var wontOpen: Set<String> = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -605,6 +609,19 @@ public final class FakeBackend: Backend {
     /// Announce `name` to every subscriber, as the core does (`library`, `marks`).
     public func announce(_ name: String) {
         hub.send(CoreEvent(name: name, payloadJSON: "null"))
+    }
+
+    /// The outputs from now on, with no word of it (listed later than announced).
+    public func relist(_ outputs: [Device]) { state.withLock { $0.outputs = outputs } }
+
+    /// Outputs that are listed and won't open (another app has them).
+    public func wontOpen(_ uids: Set<String>) { state.withLock { $0.wontOpen = uids } }
+
+    /// The outputs from now on, announced as the core does: `arrived` were plugged in.
+    public func setOutputs(_ outputs: [Device], arrived: [String] = []) {
+        relist(outputs)
+        let uids = arrived.map { "\"\($0)\"" }.joined(separator: ",")
+        hub.send(CoreEvent(name: "outputs", payloadJSON: "{\"arrived\":[\(uids)]}"))
     }
 
     /// The library from now on (a scan found new files, or lost some), its revision moved;
@@ -942,7 +959,7 @@ public final class FakeBackend: Backend {
         case "now_playing":
             return try json.encode(s.now)
         case "list_devices":
-            return try json.encode(devices)
+            return try json.encode(s.outputs ?? devices)
         case "system_locales":
             return Data("[]".utf8)
         case "meter":
@@ -972,6 +989,12 @@ public final class FakeBackend: Backend {
             }
             // A file that isn't audio: the decoder's refusal.
             if path.lowercased().contains("broken") { throw CoreError.other("unsupported feature: core (probe): no suitable format reader found") }
+            // (As in the core, what played has ended by the time the output refuses.)
+            if case .string(let uid) = args["deviceUid"], s.wontOpen.contains(uid) {
+                s.now = nil
+                s.rev += 1
+                throw FakeEq.error("deviceBusy")
+            }
             var at = 0.0
             if case .number(let n) = args["startAt"] { at = n }
             var paused = false

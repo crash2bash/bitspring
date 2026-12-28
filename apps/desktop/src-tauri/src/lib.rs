@@ -2606,6 +2606,16 @@ fn start_up(app: &tauri::AppHandle) -> std::io::Result<()> {
     media::install(app);
     #[cfg(target_os = "linux")]
     pad::install(app);
+    // The Mac's and the Windows app's own UIs move the music to a DAC or headphones plugged in
+    // (native.rs has the event). (Android's hears of them from Android.)
+    #[cfg(all(native_shell, any(target_os = "macos", windows)))]
+    {
+        use tauri::Emitter;
+        let handle = app.clone();
+        hifi_engine::output_watch::start(move |arrived| {
+            let _ = handle.emit("outputs", serde_json::json!({ "arrived": arrived }));
+        })?;
+    }
     let handle = app.clone();
     std::thread::Builder::new().name("hifi-queue".into()).spawn(move || {
         use tauri::Emitter;

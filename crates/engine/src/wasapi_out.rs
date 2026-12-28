@@ -202,6 +202,34 @@ pub fn output_devices() -> Result<Vec<DeviceInfo>> {
     Ok(out)
 }
 
+/// The uids of the outputs there now, and nothing more about them (see `output_watch`).
+pub(crate) fn present_outputs() -> Result<Vec<String>> {
+    com();
+    let e = wasapi::DeviceEnumerator::new().map_err(wasapi_err)?;
+    let list = e.get_device_collection(Direction::Render).map_err(wasapi_err)?;
+    Ok((&list).into_iter().filter_map(|d| d.ok()?.get_id().ok()).collect())
+}
+
+/// A notice on `tx` whenever an endpoint comes, goes or changes its state (headphones in the
+/// jack are an endpoint that turns active), for as long as what this answers is kept.
+pub(crate) fn notify_outputs(tx: mpsc::Sender<()>) -> Result<wasapi::DeviceEventRegistration> {
+    com();
+    let mut on = wasapi::DeviceEventCallbacks::new();
+    // (Windows calls these on a thread of its own and waits for them: they only pass it on.)
+    let (state, added, removed) = (tx.clone(), tx.clone(), tx);
+    on.set_device_state_callback(move |_, _| {
+        let _ = state.send(());
+    });
+    on.set_device_added_callback(move |_| {
+        let _ = added.send(());
+    });
+    on.set_device_removed_callback(move |_| {
+        let _ = removed.send(());
+    });
+    let e = wasapi::DeviceEnumerator::new().map_err(wasapi_err)?;
+    e.register_notification_callback(on).map_err(wasapi_err)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Playback
 // ---------------------------------------------------------------------------------------------

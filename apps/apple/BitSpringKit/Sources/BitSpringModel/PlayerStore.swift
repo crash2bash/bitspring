@@ -446,13 +446,16 @@ public final class PlayerStore {
                     if let command = try? event.payload(as: RemoteCommand.self) {
                         Task { await onRemote(command) }
                     }
+                // A DAC or headphones plugged in or pulled out (the Mac).
+                case "outputs":
+                    if let change = try? event.payload(as: OutputsChange.self) { outputsChanged(change.arrived) }
                 default: break
                 }
             }
         }
         let cameBack = Task { await comeBack() }
         self.cameBack = cameBack
-        return Task {
+        let loaded = Task {
             // The place kept last time first: what follows goes by the queue it brings back.
             await cameBack.value
             async let marks: Void = marks.load()
@@ -469,8 +472,12 @@ public final class PlayerStore {
             await marks
             try? await catchUp()
         }
+        self.loaded = loaded
+        return loaded
     }
 
+    /// The start (``load()``) is over: the outputs, their settings and the queue are there.
+    @ObservationIgnored private var loaded: Task<Void, Never>?
     @ObservationIgnored private var events: Task<Void, Never>?
 
     private func setQueue(_ next: QueueState) {
@@ -970,7 +977,9 @@ public final class PlayerStore {
         testing = false
         do {
             try await api.setQueue(q.paths, index: i, rev: knownRev)
-            let n = try await api.playFile(path, deviceUid: selected, exclusive: exclusive, startAt: startAt, dop: dop, index: i, paused: paused)
+            let uid = selected
+            let n = try await api.playFile(path, deviceUid: uid, exclusive: exclusive, startAt: startAt, dop: dop, index: i, paused: paused)
+            playedOn = uid
             showNow(n)
             knownRev = n.rev
             // Where the new track starts, until the next poll says more: the position, the
@@ -1310,11 +1319,29 @@ public final class PlayerStore {
 
     // MARK: Outputs
 
-    /// Read the outputs again; the picked one gone, the system's default takes its place.
-    public func refreshDevices(search: Bool? = nil) async {
+    /// Read the outputs again; the picked one gone, what plays there pauses and the system's
+    /// default takes its place, until the one gone is back (see ``leftBehind``). False when they
+    /// couldn't be read.
+    @discardableResult
+    public func refreshDevices(search: Bool? = nil) async -> Bool {
         do {
-            devices = try await api.listDevices(search: search ?? Self.isNetworkUid(selected))
+            deviceAsks += 1
+            let mine = deviceAsks
+            let list = try await api.listDevices(search: search ?? Self.isNetworkUid(selected))
+            // (A list asked for before the one we have: an output plugged in since would seem gone.)
+            guard mine > devicesFrom else { return true }
+            devicesFrom = mine
+            let gone = platform == .mac ? goneOutput(before: devices, after: list, selected: selected) : nil
+            devices = list
             dopChanged()
+            if let gone {
+                // (A stand-in gone in turn leaves the first one awaited, not itself.)
+                if leftBehind == nil || selected != standIn { leftBehind = gone.uid }
+                pausing = Task { await pauseForGoneOutput() }
+            }
+            // (Another look at the outputs, meanwhile, waits for the pause too: the default must
+            // not take over what still plays.)
+            await pausing?.value
             // A network player answers a few seconds after start-up: don't give up on it. (The
             // iPhone has none: one named by a computer's settings backup gives way at once.)
             let awaited = platform == .mac && Self.isNetworkUid(selected)
@@ -1328,8 +1355,21 @@ public final class PlayerStore {
                     lastOutput = "\(fallback)|\(exclusive)"
                     settings.put("device", fallback)
                     dopChanged()
-                } else {
-                    selectOutput(fallback)
+                } else if let local = devices.first(where: \.isDefault) ?? devices.first(where: { !$0.network }) {
+                    // (No output of this computer's left: the one that went stays picked until
+                    // there is one. Never a network player, which may be in another room.)
+                    selectOutput(local.uid)
+                    if leftBehind != nil { standIn = local.uid }
+                }
+            } else if let back = leftBehind {
+                // Back, and the stand-in still picked: picked again. (Not under a blind test,
+                // which has the player: the look after it does it.)
+                if selected != standIn {
+                    leftBehind = nil
+                } else if !inBlindTest, let d = devices.first(where: { $0.uid == back }),
+                    let again = comesBack(d, to: picked, plays: playing) {
+                    leftBehind = nil
+                    if again { selectOutput(back) }
                 }
             }
             // An update from a version with one set of settings, where they couldn't be given
@@ -1350,14 +1390,117 @@ public final class PlayerStore {
                 }
             }
             if renamed { settings.put("dspByDevice", encoding: dspByDevice) }
+            return true
         } catch {
             self.error = UiError(key: "err.devices", cause: engineError(error))
+            return false
         }
     }
 
     /// Play on output `uid` from now on (a track playing goes on there).
     public func pickDevice(_ uid: String) {
+        plugs += 1
+        leftBehind = nil
+        testOutput = uid
         selectOutput(uid)
+    }
+
+    /// The picked output that went away: listed again, it is picked again, while ``standIn`` (the
+    /// default that took its place) is still the one picked.
+    @ObservationIgnored private var leftBehind: String?
+    @ObservationIgnored private var standIn: String?
+    /// The pause of what played on an output that went.
+    @ObservationIgnored private var pausing: Task<Void, Never>?
+    /// Bumped on every plug and every output picked by hand: a plug still waiting for its output
+    /// gives way to whatever came after it.
+    @ObservationIgnored private var plugs = 0
+    /// The outputs changed during a blind test: looked at once it is over.
+    @ObservationIgnored private var outputsMissed = false
+    /// The output a blind test took the player on (or one picked by hand since).
+    @ObservationIgnored private var testOutput = ""
+    /// Reads of the outputs asked for so far, and the one ``devices`` came from.
+    @ObservationIgnored private var deviceAsks = 0
+    @ObservationIgnored private var devicesFrom = 0
+
+    /// How long to wait for an output plugged in to be listed, before each look.
+    static let plugWaits: [Duration] = [.zero, .milliseconds(500), .seconds(1), .seconds(2)]
+
+    /// The system's outputs changed (the core's `outputs`): the list follows at once, and what
+    /// plays moves to a DAC or headphones among the `arrived` (``pluggedOutput(_:devices:selected:)``),
+    /// at its place, paused if it was, with that output's own processing. Not during a blind
+    /// test, nor the channel check.
+    @discardableResult
+    func outputsChanged(_ arrived: [String]) -> Task<Void, Never> {
+        if !arrived.isEmpty { plugs += 1 }
+        let mine = plugs
+        return Task {
+            await loaded?.value
+            // (An output left behind may be on its way back, listed a little later: looked for
+            // as one plugged in is.)
+            for wait in Self.plugWaits {
+                try? await Task.sleep(for: wait)
+                await trackOpened()
+                if inBlindTest {
+                    outputsMissed = true
+                    return
+                }
+                let read = await refreshDevices()
+                if arrived.isEmpty {
+                    if read && leftBehind == nil { return }
+                    continue
+                }
+                guard mine == plugs else { return }
+                if arrived.allSatisfy({ uid in devices.contains { $0.uid == uid } }) { break }
+            }
+            // (The one picked is among them: it was left behind, and is back. That is the choice,
+            // whatever other outputs came with it.)
+            if arrived.isEmpty || arrived.contains(selected) { return }
+            await trackOpened()
+            // (Its place now: with no window on screen the last look can be long past.)
+            try? await catchUp()
+            guard mine == plugs, !loading, !testing, !inBlindTest,
+                let d = pluggedOutput(arrived, devices: devices, selected: selected)
+            else { return }
+            leftBehind = nil
+            let (from, i, at, paused, live) = (selected, q.index, position(), status.paused, canRestart)
+            selectOutput(d.uid)
+            await switching?.value
+            // Listed, but it wouldn't open (another app has it, say), and the track had to end
+            // for the try: the music goes on where it was. Nobody asked for this output by name.
+            guard live, playedOn != d.uid, selected == d.uid, mine == plugs, !loading, !testing, !inBlindTest else { return }
+            try? await catchUp()
+            selectOutput(from)
+            await switching?.value
+            if !status.hasLiveSignal, selected == from, !loading, !inBlindTest { await playIndexNow(i, startAt: at, paused: paused) }
+        }
+    }
+
+    /// After a blind test (``AbxStore``), before what it interrupted plays on: outputs that went
+    /// or came meanwhile. True when the output picked went: the music must then wait, paused.
+    func lookAtOutputsMissed() async -> Bool {
+        if outputsMissed {
+            outputsMissed = false
+            // (The test's sound is over: the status still says it plays.)
+            try? await catchUp()
+            await refreshDevices()
+        }
+        // (Any other look at the outputs may have come first and taken the default.)
+        return selected != testOutput
+    }
+
+    /// A track being opened goes to the output picked when it started: a switch of output waits
+    /// for it (5 seconds at most), so that it moves that track, not the one before.
+    private func trackOpened() async {
+        for _ in 0..<100 where loading { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    /// Pause what plays: its output went. It stays paused on the output that takes over, and
+    /// Play goes on there, as the listener chooses.
+    private func pauseForGoneOutput() async {
+        guard status.active, !status.finished, !testing, !inBlindTest else { return }
+        try? await api.setPaused(true)
+        // (The place the core paused at, before the other output takes the track on from there.)
+        do { try await catchUp() } catch { status.paused = true }
     }
 
     /// Exclusive access (the Mac's switch): the DAC's rate follows each track, other apps are
@@ -1427,8 +1570,13 @@ public final class PlayerStore {
         let moved = selected != lastSelected
         lastSelected = selected
         let uid = selected
-        Task { await switchOutput(uid, moved: moved) }
+        switching = Task { await switchOutput(uid, moved: moved) }
     }
+
+    /// The latest switch of output, until what plays has moved.
+    @ObservationIgnored private var switching: Task<Void, Never>?
+    /// The output the last track started here plays on.
+    @ObservationIgnored private var playedOn = ""
 
     /// Another output (`moved`) or access mode: on another output, its own processing goes in
     /// first (the old output plays on meanwhile, untouched); then the track continues there.
@@ -1440,9 +1588,15 @@ public final class PlayerStore {
             dsdStepped = nil
             await applyDsp(dspOf(key(of: uid)), uid: uid)
             guard mine == switches else { return }
+            // (A track started meanwhile goes first: opened for the output before, it moves too.)
+            if loading {
+                await trackOpened()
+                if playedOn == uid { return }
+            }
         }
-        // Same position, same pause state: switching outputs while paused stays paused.
-        guard mine == switches, canRestart else { return }
+        // Same position, same pause state: switching outputs while paused stays paused. (A blind
+        // test begun meanwhile has the player.)
+        guard mine == switches, canRestart, !inBlindTest, !loading else { return }
         await playIndexNow(q.index, startAt: position(), paused: status.paused)
     }
 
@@ -1724,6 +1878,7 @@ public final class PlayerStore {
     /// A blind test takes the player (`true`) or gives it back.
     public func handOver(_ on: Bool) {
         inBlindTest = on
+        if on { testOutput = selected }
         keepIfChanged()
         pollNow()
     }

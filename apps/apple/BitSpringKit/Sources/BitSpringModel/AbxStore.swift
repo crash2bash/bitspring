@@ -190,8 +190,11 @@ public final class AbxStore {
             }
             end?()
             player.handOver(false)
+            let outputGone = await player.lookAtOutputsMissed()
             let active = (try? await api.status())?.active ?? false
-            guard resume, let was, resumeAfterAbx(was, queue: player.queue, active: active) else { return }
+            guard resume, var was, resumeAfterAbx(was, queue: player.queue, active: active) else { return }
+            // (Its output went during the test: not out loud on another one.)
+            if outputGone { was.paused = true }
             await player.resume(was).value
         }
     }

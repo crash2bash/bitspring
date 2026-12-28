@@ -58,6 +58,10 @@ public sealed partial class PlayerStore
             starting = -1;
             Loading = false;
         }
+        if (on)
+        {
+            testOutput = Selected;
+        }
         InBlindTest = on;
         PollNow();
     }

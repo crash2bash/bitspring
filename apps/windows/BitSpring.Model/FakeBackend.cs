@@ -259,6 +259,25 @@ public sealed partial class FakeBackend : IBackend
         }
     }
 
+    /// <summary>The outputs not listed now (their uids), as if pulled out.</summary>
+    private HashSet<string> Away { get; set; } = [];
+
+    /// <summary>Outputs that are listed and won't open (another app has them): a test sets it.</summary>
+    public HashSet<string> WontOpen { get; } = [];
+
+    /// <summary>
+    /// From now on the outputs <paramref name="away"/> aren't listed, announced as the core does:
+    /// <paramref name="arrived"/> were plugged in.
+    /// </summary>
+    public void SetOutputsAway(IEnumerable<string> away, params string[] arrived)
+    {
+        lock (gate)
+        {
+            Away = [.. away];
+        }
+        Announce("outputs", $$"""{"arrived":[{{string.Join(",", arrived.Select(uid => $"\"{uid}\""))}}]}""");
+    }
+
     /// <summary>The queue the stand-in plays from: hand it to <see cref="PlayerStore.AdoptQueue"/> with <see cref="StartIndex"/>.</summary>
     public IReadOnlyList<string> SampleQueue => [.. tracks.Select(t => t.Path)];
 
@@ -331,7 +350,7 @@ public sealed partial class FakeBackend : IBackend
             case "list_devices":
                 // The network player answers only when looked for (the picker open, or picked).
                 bool search = args.TryGetProperty("search", out var s) && s.ValueKind == JsonValueKind.True;
-                return JsonSerializer.SerializeToUtf8Bytes([.. DeviceList.Where(d => search || !d.Network)], Json.ListDevice);
+                return JsonSerializer.SerializeToUtf8Bytes([.. DeviceList.Where(d => (search || !d.Network) && !Away.Contains(d.Uid))], Json.ListDevice);
             case "system_locales":
                 return JsonSerializer.SerializeToUtf8Bytes(["en-US"], Json.ListString);
             case "meter":
@@ -666,6 +685,13 @@ public sealed partial class FakeBackend : IBackend
         if (DeviceList.All(d => d.Uid != device))
         {
             throw CoreException.FromJson("""{"code":"openFailed","device":"?","detail":"no such output"}"""u8);
+        }
+        // (As in the core, what played has ended by the time the output refuses.)
+        if (WontOpen.Contains(device))
+        {
+            active = false;
+            nowRev++;
+            throw CoreException.FromJson("""{"code":"deviceBusy"}"""u8);
         }
         exclusive = args.GetProperty("exclusive").GetBoolean();
         int at = queue.IndexOf(path);
