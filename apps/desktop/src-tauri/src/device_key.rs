@@ -19,6 +19,13 @@ pub fn settings_key(uid: &str, transport: Transport, name: &str) -> String {
     }
 }
 
+/// The name of the USB DAC of Android's that `key` is the settings key of; None for any other
+/// output's.
+#[cfg(any(target_os = "android", test))]
+pub fn usb_dac(key: &str) -> Option<&str> {
+    key.strip_prefix("android:Usb:").filter(|name| !name.is_empty())
+}
+
 /// [`settings_key`] of `device`.
 pub fn of(device: &Output) -> String {
     settings_key(device.uid(), device.transport(), device.name())
@@ -45,6 +52,17 @@ mod tests {
         // The same name over another connection is another output.
         assert_ne!(settings_key("android:5", Transport::Bluetooth, "Q7"), settings_key("android:6", Transport::Usb, "Q7"));
         assert_eq!(of_uid("android:17"), None);
+    }
+
+    #[test]
+    fn a_usb_dac_by_its_key() {
+        assert_eq!(usb_dac(&settings_key("android:usb:2972:0047:1.04", Transport::Usb, " FiiO Q7 ")), Some("FiiO Q7"));
+        // Nothing else a settings backup may name: other outputs, another system's.
+        for (transport, name) in [(Transport::BuiltIn, "Speaker"), (Transport::Bluetooth, "Q7"), (Transport::Hdmi, "TV")] {
+            assert_eq!(usb_dac(&settings_key("android:3", transport, name)), None);
+        }
+        assert_eq!(usb_dac("AppleUSBAudioEngine:FiiO:Q7:1234:1"), None);
+        assert_eq!(usb_dac("android:Usb:"), None);
     }
 
     #[test]

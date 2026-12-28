@@ -99,6 +99,11 @@ class PlayerApi(private val backend: Backend) {
         putJsonArray("keys") { keys.forEach { add(it) } }
         put("restart", restart)
     }
+    /** The outputs (settings keys) held at full volume while our USB driver plays on them, all of
+     *  them: one no longer among them is back at the level last set for it. */
+    suspend fun setFixedVolumeOutputs(keys: List<String>): Unit = run("set_fixed_volume_outputs") {
+        putJsonArray("keys") { keys.forEach { add(it) } }
+    }
     /** [text] reads as the core's store [name] ("eq.json", "playlists.json") does at a start, by
      *  that store's own reader (a settings backup's file, before it replaces a working one). */
     suspend fun storeReads(name: String, text: String): Boolean = call("store_reads") {

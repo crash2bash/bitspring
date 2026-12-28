@@ -402,6 +402,16 @@ mod device {
             }))
         }
 
+        /// [`UsbDac::volume`] before a stream runs on that alt: a DAC that has none to give yet is
+        /// asked again once one does.
+        pub fn volume_beforehand(&self, interface: u8, alt_setting: u8) -> Result<Option<Volume<T>>, UsbAudioError> {
+            let found = self.volume(interface, alt_setting)?;
+            if found.is_none() {
+                lock(&self.volumes).retain(|(_, spec)| spec.is_some());
+            }
+            Ok(found)
+        }
+
         fn find_volume(&self, alt: &StreamAlt) -> Result<Option<Spec>, UsbAudioError> {
             let Some(control) = find_control(&alt.feature_units) else { return Ok(None) };
             let unit = control.unit;
@@ -771,6 +781,34 @@ mod tests {
         assert!(dac.volume(1, 9).unwrap().is_none());
     }
 
+    /// A DAC the listener wants at full volume, on the DAC itself (see [`super::super::fixed`]):
+    /// full before the first stream, back at the level last set once let go, with nothing playing;
+    /// and given back to Android at the level it was found at all the same.
+    #[test]
+    fn full_volume_on_the_dac() {
+        use super::super::fixed::{Dac, Fixed};
+        let fake = Fake::with(|s| s.units = vec![uac2_unit(0x0A, &[(0, -20 * DB), (1, 0), (2, 0)], &[(-127 * DB, 0, DB)])]);
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        let at = Dac { usb_id: 7, name: "Q7".into(), model: "2972:0047".into() };
+        let mut fixed = Fixed::default();
+        fixed.set(["Q7".to_string()].into(), |_| None, |_| None);
+        let v = dac.volume(1, 1).unwrap().unwrap();
+        assert!(fixed.hold(&at, &v, None));
+        // Another alt on the same path is there already.
+        assert!(fixed.hold(&at, &dac.volume(1, 2).unwrap().unwrap(), None));
+        assert_eq!(sets(&fake, 0x0A, 0), [0]);
+        fixed.set(Default::default(), |_| Some(50), |_| None);
+        assert_eq!(sets(&fake, 0x0A, 0), [0, -30 * DB]);
+
+        fixed.set(["Q7".to_string()].into(), |_| None, |_| None);
+        assert!(fixed.hold(&at, &v, None));
+        drop(dac);
+        assert_eq!(cur(&fake, 0x0A, 0), -20 * DB);
+        // Let go only now: Android's, and left alone.
+        fixed.set(Default::default(), |_| Some(50), |_| None);
+        assert_eq!(cur(&fake, 0x0A, 0), -20 * DB);
+    }
+
     /// UAC 1.0, master channel, silence settable (MIN = 0x8000) and no RES answer (1/256 dB).
     #[test]
     fn uac1_master_volume() {
@@ -836,6 +874,22 @@ mod tests {
         fake.clear();
         assert!(dac.volume(1, 1).unwrap().is_none());
         assert!(fake.events().is_empty());
+    }
+
+    /// A DAC that answers about its volume only once a stream runs: asked before one, it is
+    /// asked again after; one asked once a stream runs isn't.
+    #[test]
+    fn a_dac_silent_beforehand_is_asked_again() {
+        let mut unit = uac2_unit(0x0A, &[(0, -20 * DB)], &[(-127 * DB, 0, DB)]);
+        unit.stall = true;
+        let fake = Fake::with(|s| s.units = vec![unit]);
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        assert!(dac.volume_beforehand(1, 1).unwrap().is_none());
+        fake.st().units[0].stall = false;
+        assert_eq!(dac.volume(1, 1).unwrap().unwrap().get(), Ok(67));
+        fake.clear();
+        assert!(dac.volume_beforehand(1, 1).unwrap().is_some());
+        assert!(fake.events().is_empty(), "what it answered is kept");
     }
 
     /// Ranges that make no sense, and requests the DAC refuses: no control, asked once.

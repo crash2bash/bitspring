@@ -720,6 +720,16 @@ impl<T: Transport> UsbDac<T> {
         out_format_for(alt).ok_or(UsbAudioError::NoAlt { rate: want.rate, dop: want.dop })
     }
 
+    /// The interface and alt setting a stream for `want` will take, known before starting it: the
+    /// same choice [`UsbDac::start`] makes.
+    #[cfg_attr(
+        not(any(test, target_os = "android")),
+        expect(dead_code, reason = "only android_out drives USB DACs itself so far")
+    )]
+    pub(crate) fn alt_for(&self, want: Want) -> Result<(u8, u8), UsbAudioError> {
+        choose_alt(&self.function.streams, self.speed, want).map(|a| (a.interface, a.alt_setting))
+    }
+
     /// Set the DAC up for `want` and start streaming. `render` fills each transfer: it gets
     /// the bytes of `frames` interleaved stereo frames in [`UsbStream::out_format`] and must
     /// fill them all, with silence of the stream's format for [`Fill::Idle`] (the lead-in, see
@@ -2793,6 +2803,19 @@ pub(super) mod tests {
             UsbAudioError::ImplicitFeedback.to_string(),
             "the DAC needs implicit feedback, which this driver doesn't do yet"
         );
+    }
+
+    /// The alt setting told before a stream starts is the one it takes: what is set on its path
+    /// beforehand (the DAC's own volume) is set on the right one.
+    #[test]
+    fn the_alt_is_known_before_the_stream() {
+        let fake = q7_fake(0);
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        for w in [want(48_000, 16), want(48_000, 24), want(96_000, 32), Want { rate: 176_400, source_bits: 24, dop: true }] {
+            let before = dac.alt_for(w).unwrap();
+            let stream = dac.start(w, silence(), errors().1).unwrap();
+            assert_eq!(before, (stream.info().interface, stream.info().alt_setting), "{w:?}");
+        }
     }
 
     /// A stream that starts on a new rate, alt setting or DoP gets a lead-in of silence while

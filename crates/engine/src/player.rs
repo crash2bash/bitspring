@@ -187,8 +187,8 @@ pub enum VolumeKind {
     /// The player's, for a DAC with none of its own: below 100 % the samples are scaled.
     Software,
     /// None that can be changed: DSD going out as DoP to such a DAC, at full level (the bits
-    /// can't be scaled); or (Mac) the device's own, which the listener wants at full level
-    /// (see [`set_fixed_volume_outputs`]).
+    /// can't be scaled); or one of the two above that the listener wants at full level (see
+    /// [`set_fixed_volume_outputs`]).
     Fixed,
 }
 
@@ -225,16 +225,26 @@ pub fn release_outputs_now() {
     crate::android_out::give_back_now();
 }
 
-/// The outputs (uids) whose own volume the listener wants at full level, for a DAC with a
-/// volume control of its own: all of them, those not named are left where they are. While
-/// music sounds on one, its volume is at 100 % and goes back there when something else moves
-/// it. In a pause and between playbacks it isn't touched. [`set_output_volume`] leaves it alone. Mac only so far: nothing
-/// on other systems.
-pub fn set_fixed_volume_outputs(uids: Vec<String>) {
+/// The outputs the listener wants at full volume, for a DAC with a volume control of its own:
+/// all of them, those not named are let go. [`set_output_volume`] leaves them alone.
+///
+/// On a Mac, by uid: while music sounds on one, its own volume is at 100 % and goes back there
+/// when something else moves it. In a pause and between playbacks it isn't touched, and one let
+/// go stays where it is.
+///
+/// On Android, USB DACs by name (as the app keeps their settings):
+/// while our USB driver plays on one, the DAC's own volume is at 100 %, or the player's software
+/// volume scales nothing where it has none. One let go is back at the level last set for it (see
+/// `android_out::set_fixed_volume_outputs`).
+///
+/// Nothing on other systems.
+pub fn set_fixed_volume_outputs(outputs: Vec<String>) {
+    #[cfg(target_os = "android")]
+    crate::android_out::set_fixed_volume_outputs(outputs.into_iter().collect());
     #[cfg(target_os = "macos")]
-    crate::fixed_volume::set_fixed(uids.into_iter().collect());
-    #[cfg(not(target_os = "macos"))]
-    let _ = uids;
+    crate::fixed_volume::set_fixed(outputs.into_iter().collect());
+    #[cfg(not(any(target_os = "android", target_os = "macos")))]
+    let _ = outputs;
 }
 
 /// Set the volume of output `uid` (see [`output_volume`]). False when it has none to set.

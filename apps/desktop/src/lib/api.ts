@@ -355,8 +355,8 @@ export interface Level {
 
 /** An output's volume. `kind`: "device" = the output's own; "software" = the player's, for a
  *  USB DAC with none of its own (below 100 the samples are scaled); "fixed" = it can't be
- *  moved (DSD as DoP to such a DAC plays at full level; Mac: the listener wants the device
- *  there, see `setFixedVolumeOutputs`). */
+ *  moved (DSD as DoP to such a DAC plays at full level; Mac and Android: the listener wants
+ *  the output there, see `setFixedVolumeOutputs`). */
 export interface OutputVolume {
   level: number;
   kind: "device" | "software" | "fixed";
@@ -870,7 +870,7 @@ export const api = {
   /** The network player's own volume (0…100), or null. */
   outputVolume: (uid: string) => call<OutputVolume | null>("output_volume", { uid }),
   setOutputVolume: (uid: string, volume: number) => call<void>("set_output_volume", { uid, volume }),
-  /** The outputs (settings keys) held at full volume while something plays on them, all of them (Mac). */
+  /** The outputs (settings keys) held at full volume while something plays on them, all of them (Mac, Android). */
   setFixedVolumeOutputs: (keys: string[]) => call<void>("set_fixed_volume_outputs", { keys }),
   systemLocales: () => call<string[]>("system_locales"),
   setMenuLabels: (labels: Record<string, string>) => call<void>("set_menu_labels", { labels }),

@@ -140,7 +140,10 @@ fun OutputSheetContent(player: PlayerState, onPicked: () -> Unit) {
         network.forEach { d -> DeviceRow(d, d.uid == selected) { player.pickDevice(d.uid); onPicked() } }
     }
     if (current != null) BitPerfectRow(player, current)
-    if (current != null) OutputVolumeRow(player, current)
+    if (current != null) {
+        OutputVolumeRow(player, current)
+        FixedVolumeRow(player, current)
+    }
     if (current?.network == true) {
         Text(s.t("dev.networkHelp"), style = Type.small, color = c.mist, modifier = Modifier.padding(top = 12.dp))
     } else {
@@ -421,17 +424,20 @@ private fun DeviceRow(d: Device, on: Boolean, onPick: () -> Unit) {
  * The output's own volume, when it has one: a network player's, or a USB DAC's while our driver
  * plays on it (the DAC's own, or the player's where the DAC has none). Read again every second
  * (the volume keys move it too, and it comes and goes with playback), not while it is being
- * moved; a move goes out 120 ms after the finger stops.
+ * moved; a move goes out 120 ms after the finger stops. Not there while the DAC is held at full
+ * volume ([FixedVolumeRow]).
  */
 @Composable
 private fun OutputVolumeRow(player: PlayerState, device: Device) {
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
-    var volume by remember(device.uid) { mutableStateOf<OutputVolume?>(null) }
-    var lastInput by remember { mutableLongStateOf(0L) }
+    // (Read anew when the switch below moves: a slider still being moved then ends there.)
+    val fixed = player.fixedVolume
+    var volume by remember(device.uid, fixed) { mutableStateOf<OutputVolume?>(null) }
+    var lastInput by remember(device.uid, fixed) { mutableLongStateOf(0L) }
     // (In sight only, as the device search above.)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(device.uid, lifecycle) {
+    LaunchedEffect(device.uid, fixed, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 if (SystemClock.uptimeMillis() - lastInput >= 1500) volume = runCatching { player.outputVolume(device.uid) }.getOrNull()
@@ -440,7 +446,9 @@ private fun OutputVolumeRow(player: PlayerState, device: Device) {
             }
         }
     }
-    val v = volume ?: return
+    // (Still there when the engine doesn't hold the DAC at full level now: during a listening
+    // check, which caps it, or when the DAC refused.)
+    val v = volume?.takeUnless { fixed && it.kind == "fixed" } ?: return
     LaunchedEffect(v.level, lastInput) {
         if (lastInput == 0L) return@LaunchedEffect
         delay(120)
@@ -469,5 +477,39 @@ private fun OutputVolumeRow(player: PlayerState, device: Device) {
             else -> null
         }
         if (note != null) Text(note, style = Type.small, color = c.mist)
+    }
+}
+
+/**
+ * "Fixed volume" for a USB DAC our driver plays on: held at 100 %, for one with a volume control
+ * of its own. It asks first (a DAC without one is at its loudest there), and the answer is for
+ * the DAC asked about only: the question goes when another output is picked, or this one unplugged.
+ */
+@Composable
+private fun FixedVolumeRow(player: PlayerState, device: Device) {
+    if (!player.canFixVolume) return
+    val s = LocalStrings.current
+    val c = LocalTokens.current.colors
+    val on = player.fixedVolume
+    val label = s.deviceLabel(device.name)
+    var asking by remember(device.uid, device.key) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        SwitchRow(s.t("dev.fixedVolume"), s.t("dev.fixedVolumeHelp", "device" to label), null, on || asking, padded = false) { want ->
+            asking = want && !on
+            if (!want) player.setFixedVolume(device, false)
+        }
+        if (asking && !on) {
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(16.dp)).background(c.control).padding(14.dp)) {
+                Text(s.t("dev.fixedVolumeAsk", "device" to label), style = Type.bodyLarge, color = c.on)
+                Text(s.t("dev.fixedVolumeConfirm"), style = Type.small, color = c.mist, modifier = Modifier.padding(top = 4.dp))
+                FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton(s.t("dev.fixedVolumeYes"), primary = true) {
+                        asking = false
+                        player.setFixedVolume(device, true)
+                    }
+                    PillButton(s.t("pl.cancel"), primary = false) { asking = false }
+                }
+            }
+        }
     }
 }

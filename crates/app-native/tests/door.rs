@@ -148,7 +148,7 @@ fn the_simple_queries_answer_as_api_ts_says() {
     assert!(ok("set_bit_perfect_outputs", json!({ "keys": [], "restart": false })).is_null());
 
     // The outputs held at full volume, for every app: with nothing playing, none is touched.
-    assert!(ok("set_fixed_volume_outputs", json!({ "keys": ["coreaudio:Some DAC"] })).is_null());
+    assert!(ok("set_fixed_volume_outputs", json!({ "keys": ["coreaudio:Some DAC", "android:Usb:Some DAC", "android:BuiltIn:Speaker"] })).is_null());
     assert!(ok("set_fixed_volume_outputs", json!({ "keys": [] })).is_null());
 
     // A settings backup's store, checked by the core's own reader before it is put in place.

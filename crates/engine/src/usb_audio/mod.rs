@@ -29,7 +29,8 @@
 //!   up for a track and the thread that streams to it.
 //!
 //! On Android, [`listing`] matches the DACs UsbManager lists with Android's own outputs, and
-//! remembers what the driver learned of each DAC model.
+//! remembers what the driver learned of each DAC model; [`fixed`] has the DACs the listener wants
+//! at full volume.
 //!
 //! Spec references: USB 2.0, USB Audio Class 1.0 (`audio10.pdf`, `frmts10.pdf`) and 2.0
 //! (`Audio20 final.pdf`, `Frmts20 final.pdf`).
@@ -47,6 +48,8 @@ pub mod usbfs;
 
 #[cfg(test)]
 mod fixtures;
+#[cfg(any(target_os = "android", test))]
+pub mod fixed;
 #[cfg(any(target_os = "android", test))]
 pub mod listing;
 
