@@ -1311,6 +1311,35 @@ mod tests {
         }
     }
 
+    /// Two DACs of one model: the one that stays plugged in stands at full level by itself, and
+    /// is opened while the other, unplugged as it was held there, is away.
+    #[test]
+    fn one_of_two_back_after_the_other_at_full_level_by_itself_was_opened() {
+        let dac_at = |at| Fake::with(|s| s.units = vec![uac2_unit(0x0A, &[(0, at)], &[(-127 * DB, 0, DB)])]);
+        let (a, b) = (dac_at(-20 * DB), dac_at(0));
+        let raised = Raised::default();
+        let plugged = |fake: &Fake, id: i32, all: &[i32]| {
+            let dac = open(fake, &fixtures::q7_like(), UsbSpeed::High);
+            dac.keep_levels(raised.of(id, "m", &all.iter().map(|&i| (i, "m".into())).collect::<Vec<_>>()));
+            dac
+        };
+        let mut f = Fixed::default();
+        let _ = f.set([at_full().id()].into(), |_| None, |_| None);
+        let dac = plugged(&a, 7, &[7, 8]);
+        assert!(f.hold(&at_full(), &dac.volume(1, 1).unwrap().unwrap(), None));
+        a.st().gone = true;
+        drop(dac);
+        f.forget(7);
+        a.st().gone = false;
+
+        let dac = plugged(&b, 8, &[8]);
+        assert!(f.hold(&Dac { usb_id: 8, ..at_full() }, &dac.volume(1, 1).unwrap().unwrap(), None));
+        drop(dac);
+        assert_eq!(cur(&b, 0x0A, 0), 0, "left where it stood by itself");
+        drop(plugged(&a, 9, &[8, 9]));
+        assert_eq!(cur(&a, 0x0A, 0), -20 * DB, "back at its own level");
+    }
+
     /// The levels are on disk before the DAC gets the first write to full level.
     #[test]
     fn noted_before_the_write() {

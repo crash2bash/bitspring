@@ -894,6 +894,7 @@ fn usb_changed(usb_id: i32, attached: bool) {
         }
     };
     if !attached {
+        RAISED.detached(usb_id);
         levels().forget(usb_id);
     }
     if volume_gone {
