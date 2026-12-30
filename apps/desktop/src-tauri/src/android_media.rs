@@ -493,12 +493,12 @@ pub fn may_play() -> bool {
     .unwrap_or(true)
 }
 
-/// The sleep timer has paused the music (`staysPaused` in PlaybackService.kt): what a call
-/// paused before it doesn't go on after the call.
-pub fn stays_paused() {
+/// The sleep timer has ended the music (`fellAsleep` in PlaybackService.kt): no call's end starts
+/// it again, whether the call paused it before or comes before the pause is reported.
+pub fn fell_asleep() {
     with_env(|env, ctx| {
         let class = service_class(env, ctx)?;
-        env.call_static_method(&class, "staysPaused", "()V", &[])?;
+        env.call_static_method(&class, "fellAsleep", "()V", &[])?;
         Ok(())
     });
 }
@@ -601,7 +601,7 @@ fn in_turn(app: AppHandle, cmd: jint) {
 }
 
 /// Commands 0, 1, 2, 7 and 8 of `nativeCommand`. `slept`: the sleep timer's count when it was
-/// asked.
+/// asked: what waited its turn past the timer's end starts nothing any more.
 fn play_or_pause(app: &AppHandle, cmd: jint, slept: u64) {
     let state = app.state::<AppState>();
     if cmd == 7 {
@@ -609,12 +609,9 @@ fn play_or_pause(app: &AppHandle, cmd: jint, slept: u64) {
     }
     let playing = state.player.lock().unwrap().as_ref().filter(|p| !p.is_finished()).map(|p| !p.is_paused() && p.output_error().is_none());
     if let Some(playing) = playing {
-        if cmd == 8 {
-            return crate::resume_after_call(&state, slept);
-        }
         // Play after the DAC went away starts the track anew there (see `set_playing`).
-        crate::set_playing(&state, cmd == 1 || (cmd == 0 && !playing));
-    } else if cmd < 2 {
+        crate::set_playing_unless_asleep(&state, matches!(cmd, 1 | 8) || (cmd == 0 && !playing), slept);
+    } else if cmd < 2 && state.slept.load(Ordering::Acquire) == slept {
         // A finished track needs to start again, even after the engine has released it.
         crate::remote_command(app, "resume");
     }

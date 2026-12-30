@@ -18,6 +18,7 @@ import dev.local.hifi.core.abxNotes
 import dev.local.hifi.core.canTestFilter
 import dev.local.hifi.core.canTestProcessing
 import dev.local.hifi.core.chancePercent
+import dev.local.hifi.core.pausedAfterAbx
 import dev.local.hifi.core.resumeAfterAbx
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -141,6 +142,15 @@ class AbxRulesTest {
         assertFalse(resumeAfterAbx(null, listOf("/m/a.flac"), active = false))
         assertFalse(resumeAfterAbx(was, listOf("/m/b.flac", "/m/a.flac"), active = false))
         assertFalse(resumeAfterAbx(was, listOf("/m/a.flac", "/m/b.flac"), active = true))
+    }
+
+    @Test
+    fun theSleepTimerHoldsAfterATest() {
+        val was = Interrupted("/m/b.flac", 1, 75.0, false)
+        assertFalse(pausedAfterAbx(was, sleepsAt = null, now = 9_000))
+        assertFalse(pausedAfterAbx(was, sleepsAt = 10_000, now = 9_000))
+        assertTrue(pausedAfterAbx(was, sleepsAt = 10_000, now = 10_000))
+        assertTrue(pausedAfterAbx(was.copy(paused = true), sleepsAt = null, now = 9_000))
     }
 
     @Test

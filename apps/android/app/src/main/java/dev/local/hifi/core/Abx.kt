@@ -155,6 +155,11 @@ data class Interrupted(val path: String, val index: Int, val position: Double, v
 fun resumeAfterAbx(was: Interrupted?, queue: List<String>, active: Boolean): Boolean =
     was != null && queue.getOrNull(was.index) == was.path && !active
 
+/** Whether [was] comes back paused: it was, or the sleep timer it was playing under ([sleepsAt],
+ *  on SystemClock.elapsedRealtime, as [now]) ran out during the test. */
+fun pausedAfterAbx(was: Interrupted, sleepsAt: Long?, now: Long): Boolean =
+    was.paused || (sleepsAt != null && now >= sleepsAt)
+
 /** The chance in percent at two significant digits (the web's `maximumSignificantDigits: 2`):
  *  the value and how many decimals to show it with. */
 fun chancePercent(p: Double): Pair<Double, Int> {

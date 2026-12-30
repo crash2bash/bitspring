@@ -11,6 +11,7 @@ import dev.local.hifi.core.Interrupted
 import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.engineError
+import dev.local.hifi.core.pausedAfterAbx
 import dev.local.hifi.core.resumeAfterAbx
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -43,6 +44,8 @@ class AbxState(private val api: PlayerApi, private val player: PlayerState, priv
 
     /** What the test interrupted. */
     private var interrupted: Interrupted? = null
+    /** When the sleep timer set before the test pauses the music (SystemClock.elapsedRealtime). */
+    private var sleepsAt: Long? = null
     /** Each test its own number: answers for a closed one are dropped. */
     private var generation = 0
     private var timer: Job? = null
@@ -50,6 +53,7 @@ class AbxState(private val api: PlayerApi, private val player: PlayerState, priv
     fun start(next: AbxRequest) {
         if (request != null) return
         interrupted = player.interruption()
+        sleepsAt = player.sleep?.endsAt
         player.blindTest = true
         val mine = ++generation
         view = AbxView()
@@ -164,7 +168,7 @@ class AbxState(private val api: PlayerApi, private val player: PlayerState, priv
             // (Closed before the test had taken the output: the music never stopped.)
             val active = runCatching { api.status().active }.getOrDefault(false)
             if (!resumeAfterAbx(was, player.queue, active)) return@launch
-            player.resumeAt(was!!.index, was.position, was.paused)
+            player.resumeAt(was!!.index, was.position, pausedAfterAbx(was, sleepsAt, SystemClock.elapsedRealtime()))
         }
     }
 }
