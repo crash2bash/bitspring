@@ -115,6 +115,18 @@ class ShellState(private val settings: UiSettings, api: PlayerApi, scope: Corout
     val streaming = StreamingState(api, scope, settings, labels, player).also { it.refresh() }
     val network = NetworkState(api, scope, labels, player, settings)
 
+    /**
+     * The Library tab with nothing open over it and nothing being looked for: no settings, sheet,
+     * form or notice, no album or playlist, no search. Where a rating may be asked for
+     * (MainActivity.offerRating).
+     */
+    val restsInLibrary: Boolean
+        get() = tab == Tab.Library && !settingsOpen && sheet == null &&
+            library.album == null && library.query.isEmpty() && !library.foldersOpen && library.folderMenu == null &&
+            playlists.open == null && !playlists.pasting && playlists.smartEdit == null && picker.request == null &&
+            eq.picking == null && !eq.pasting && eq.hint == null &&
+            abx.request == null && streaming.login == null && network.form == null
+
     /** The Streaming tab was open and the build has no services (the web page's `refreshStreaming`). */
     fun leaveStreaming() {
         if (tab == Tab.Streaming) show(Tab.Library)

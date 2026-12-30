@@ -79,6 +79,9 @@ class PlayerState(
     var error by mutableStateOf<UiError?>(null)
         private set
 
+    /** Something is wrong with the playback just now: a track that didn't play, an output that failed. */
+    val troubled: Boolean by derivedStateOf { error != null || status.error != null }
+
     /** A track is being started: play/pause waits for it, from every key ([togglePause]), as
      *  the web page's play key did. A second press would start the track again and open the
      *  DAC twice; one during Next could leave the new track paused. */
@@ -658,6 +661,7 @@ class PlayerState(
     /** Fetch the status; when the backend has moved on to another track by itself, show it. */
     private suspend fun catchUp() {
         val s = api.status()
+        notePlayedOut(s)
         status = s
         statusAt = SystemClock.uptimeMillis()
         checkUsbAccess()
@@ -676,6 +680,27 @@ class PlayerState(
         // (Waiting to resume with nothing loaded, the entry waited at stays the queue's.)
         if (n != null || waiting == null) s.queueIndex?.let(::setIndex)
         s.advanceError?.let { error = UiError("err.play", it.name, it.error) }
+    }
+
+    /** A track of the queue played to its end (once for each start of it): AppCore, for the rating. */
+    var onPlayedOut: (() -> Unit)? = null
+
+    /** The start ([NowPlaying.rev]) of the track last told of as played out. */
+    private var playedOutRev = -1L
+
+    /** Before [s] takes the place of [status]: has the track shown so far played to its end?
+     *  (Both a track's end and the notification's Next move the engine on by itself: the place it
+     *  was left at tells them apart, see [playedOut].) */
+    private fun notePlayedOut(s: Status) {
+        val n = now ?: return
+        if (testing || blindTest || loading || waiting != null || n.rev == playedOutRev) return
+        val left = s.nowRev != knownRev
+        if (!left && !s.finished) return
+        // (A source that broke off, or an output that failed, ends a track too.)
+        if ((if (left) status else s).error != null) return
+        if (left && !status.finished && !playedOut(positionAt(SystemClock.uptimeMillis()), status.duration, crossfadeSecs)) return
+        playedOutRev = n.rev
+        onPlayedOut?.invoke()
     }
 
     private fun showNow(n: NowPlaying?) {
