@@ -40,14 +40,13 @@ pub struct Parsed {
 
 /// Bytes to text: UTF-8 or UTF-16 (with or without BOM), else the 8-bit code page an old
 /// Windows player would have written — Cyrillic 1251 or Western 1252, guessed from the bytes.
+/// A file may hold both, line by line: a tag editor that rewrites the head of a CUE sheet in
+/// UTF-8 leaves its tracks as they were.
 pub fn decode_text(bytes: &[u8]) -> String {
     let utf16 = |b: &[u8], le: bool| {
         let units = b.chunks_exact(2).map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) });
         char::decode_utf16(units).map(|c| c.unwrap_or('\u{FFFD}')).collect::<String>()
     };
-    if let Some(b) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return String::from_utf8_lossy(b).into_owned();
-    }
     if let Some(b) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         return utf16(b, true);
     }
@@ -66,14 +65,46 @@ pub fn decode_text(bytes: &[u8]) -> String {
             return utf16(bytes, false);
         }
     }
+    let marked = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]);
+    let bytes = marked.unwrap_or(bytes);
     if let Ok(s) = std::str::from_utf8(bytes) {
         return s.to_string();
     }
+    // Each line, and its text where that is UTF-8 (no character runs over a line's end).
+    let utf8 = |l| std::str::from_utf8(l).ok().filter(|s| s.is_ascii() || marked.is_some() || written_in_utf8(s));
+    let lines: Vec<(&[u8], Option<&str>)> = bytes.split_inclusive(|&b| b == b'\n').map(|l| (l, utf8(l))).collect();
     // Cyrillic words are runs of high bytes; Western accents sit alone between ASCII letters.
-    let high = bytes.iter().filter(|&&b| b >= 0xC0).count();
-    let paired = bytes.windows(2).filter(|w| w[0] >= 0xC0 && w[1] >= 0xC0).count();
+    let (mut high, mut paired) = (0, 0);
+    for (l, _) in lines.iter().filter(|(_, utf8)| utf8.is_none()) {
+        high += l.iter().filter(|&&b| b >= 0xC0).count();
+        paired += l.windows(2).filter(|w| w[0] >= 0xC0 && w[1] >= 0xC0).count();
+    }
     let enc = if high > 0 && paired * 2 >= high { encoding_rs::WINDOWS_1251 } else { encoding_rs::WINDOWS_1252 };
-    enc.decode_without_bom_handling(bytes).0.into_owned()
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for (l, utf8) in lines {
+        match utf8 {
+            Some(s) => out.push_str(s),
+            None => out.push_str(&enc.decode_without_bom_handling(l).0),
+        }
+    }
+    out
+}
+
+/// Whether a line that reads as UTF-8, in a file with others in a Windows code page, is UTF-8.
+/// A capital with a sign or a "ё" after it reads so by chance: "Её" as "Ÿ", "Ні" as "ͳ", "CAFÉ’S"
+/// as "CAFɒS", "В" and a no-break space as another space.
+fn written_in_utf8(line: &str) -> bool {
+    let chars: Vec<char> = line.chars().collect();
+    let beside = |i: usize, is: fn(char) -> bool| [i.checked_sub(1), Some(i + 1)].into_iter().flatten().filter_map(|j| chars.get(j)).any(|&c| is(c));
+    chars.iter().enumerate().any(|(i, &c)| match c {
+        ..='\u{a0}' | '»' => false,
+        // Western letters and signs, Cyrillic, and all that takes three bytes ("’", "–").
+        '\u{a1}'..='\u{ff}' | '\u{400}'..='\u{45f}' | '\u{800}'.. => true,
+        // Polish, Czech, Turkish: in a word.
+        '\u{100}'..='\u{17f}' => beside(i, char::is_alphabetic),
+        // Greek, Hebrew: in a word of such letters.
+        _ => c.is_alphabetic() && beside(i, |c| !c.is_ascii() && c.is_alphabetic()),
+    })
 }
 
 /// Read a playlist file of any supported kind. `name` is the file name (its extension picks
@@ -1039,6 +1070,51 @@ mod tests {
             track("/Music/Other/Intro/01 Intro.flac", "Intro", "Someone", "Intro", 60.0),
             track("/Music/Else/Intro/01 Intro.flac", "Intro", "Someone Else", "Intro", 61.0),
         ]
+    }
+
+    #[test]
+    fn decodes_old_code_pages_and_utf_16() {
+        assert_eq!(decode_text(b"caf\xe9"), "café");
+        assert_eq!(decode_text(&[0xff, 0xfe, b'h', 0, b'i', 0]), "hi");
+    }
+
+    #[test]
+    fn a_file_in_two_encodings_is_read_line_by_line() {
+        let cp1251 = |s: &str| encoding_rs::WINDOWS_1251.encode(s).0.into_owned();
+        let mixed = |utf8: &str, old: &str| [utf8.as_bytes(), &cp1251(old)].concat();
+        for (utf8, old) in [
+            ("Чиж & Co\r\n", "Вечная молодость\r\n"),
+            // Either kind may be the smaller part, or a single letter.
+            ("Я\n", "Ещё одна песня\nИ ещё одна\n"),
+            ("Лучшие песни. Новая коллекция\nГруппа крови\nЗвезда по имени Солнце\n", "Кино\n"),
+            // Western words, a dash and a curly quote are UTF-8 too.
+            ("Café del Mar\nBjörk – Jóga\nDon’t\n", "Группа крови\n"),
+            ("Dvořák\nŠkoda\nΑθήνα\n", "Группа крови\n"),
+        ] {
+            assert_eq!(decode_text(&mixed(utf8, old)), format!("{utf8}{old}"));
+            assert_eq!(decode_text(&[cp1251(old), utf8.as_bytes().to_vec()].concat()), format!("{old}{utf8}"));
+        }
+        // All of it in 1251, with words that read as UTF-8 by chance.
+        let old = "Моё\nЕё\n\"Её\"\nЕЁ (live)\nНі\nВ\u{a0}New York\nК\u{a0}Elise\nГруппа крови\n";
+        assert_eq!(decode_text(&cp1251(old)), old);
+        // Western: the head in UTF-8, the rest in 1252.
+        assert_eq!(decode_text(b"Beyonc\xc3\xa9\n\xc3\x80 la carte\nD\xe9j\xe0 vu\n"), "Beyoncé\nÀ la carte\nDéjà vu\n");
+        // All of it in 1252: capitals before a sign, and accents side by side in short words.
+        let cp1252 = |s: &str| encoding_rs::WINDOWS_1252.encode(s).0.into_owned();
+        for old in [
+            "CAFÉ\u{a0}!.flac\nCAFÉ’S\nOLÉ…\nDéjà vu.flac\n",
+            "CAFÉ’S.flac\nCAFÉ’S (live).flac\nÞú.flac\n",
+            "Þú ert hér\nog ég er þar\nþú sérð mig ekki\nen það er allt í lagi\n",
+        ] {
+            assert_eq!(decode_text(&cp1252(old)), old);
+        }
+    }
+
+    #[test]
+    fn a_utf_8_mark_does_not_vouch_for_every_line() {
+        assert_eq!(decode_text(b"\xef\xbb\xbfNew\xc2\xa0York\n\xca\xe8\xed\xee\n"), "New\u{a0}York\nКино\n");
+        assert_eq!(decode_text(b"\xef\xbb\xbfcaf\xc3\xa9\ncaf\xe9\n"), "café\ncafé\n");
+        assert_eq!(decode_text("\u{feff}Кино".as_bytes()), "Кино");
     }
 
     #[test]

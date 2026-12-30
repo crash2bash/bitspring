@@ -124,7 +124,7 @@ pub(crate) fn clipped(s: &str) -> String {
 }
 
 /// Read a sheet (any encoding [`crate::playlist::decode_text`] knows: rippers write UTF-8,
-/// or the Windows code page of the day).
+/// or the Windows code page of the day; a sheet edited later may hold both).
 pub fn parse(bytes: &[u8]) -> Vec<CueFile> {
     let text = crate::playlist::decode_text(bytes);
     let mut head = CueFile::default();
@@ -736,6 +736,18 @@ mod tests {
         let r = f.ranges();
         assert_eq!(r[1], Range { start: f.tracks[1].start, end: Some(f.tracks[2].start) });
         assert_eq!(r[2].end, None);
+    }
+
+    #[test]
+    fn reads_a_sheet_with_its_head_in_utf_8_and_its_tracks_in_windows_1251() {
+        // A sheet whose head a tag editor has rewritten: album, file and first track are UTF-8.
+        let at = EAC.find("  TRACK 02").unwrap();
+        let bytes = [EAC[..at].replace("Image_CD", "Би-2 - Мяу Кисс Ми").as_bytes(), &encoding_rs::WINDOWS_1251.encode(&EAC[at..]).0].concat();
+        let f = &parse(&bytes)[0];
+        assert_eq!(f.name, "Би-2 - Мяу Кисс Ми.flac");
+        assert_eq!((f.album.as_deref(), f.performer.as_deref()), (Some("Мяу Кисс Ми"), Some("Би-2")));
+        let titles: Vec<_> = f.tracks.iter().map(|t| t.title.as_deref().unwrap()).collect();
+        assert_eq!(titles, ["Мяу Кисс Ми", "Моя любовь", "Ёлочный сок"]);
     }
 
     #[test]

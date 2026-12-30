@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use lofty::prelude::*;
+use lofty::tag::TagType;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -51,7 +52,8 @@ pub fn read_local(path: &Path) -> Option<Lyrics> {
     sidecar(path).or_else(|| embedded(path))
 }
 
-/// `Song.lrc` for `Song.flac` (and `Song.flac.lrc`, which some tools write).
+/// `Song.lrc` for `Song.flac` (and `Song.flac.lrc`, which some tools write), in any encoding
+/// [`crate::playlist::decode_text`] knows.
 fn sidecar(path: &Path) -> Option<Lyrics> {
     let candidates = [path.with_extension("lrc"), path.with_extension(format!("{}.lrc", path.extension()?.to_str()?))];
     candidates.iter().find_map(|p| {
@@ -60,31 +62,22 @@ fn sidecar(path: &Path) -> Option<Lyrics> {
             return None;
         }
         let bytes = std::fs::read(p).ok()?;
-        parse(&decode_text(&bytes), Source::Sidecar)
+        parse(&crate::playlist::decode_text(&bytes), Source::Sidecar)
     })
-}
-
-/// UTF-8 (with or without BOM), UTF-16 with a BOM, or else the Windows code page old LRC
-/// files were saved in.
-fn decode_text(bytes: &[u8]) -> String {
-    let (enc, bom) = encoding_rs::Encoding::for_bom(bytes).unwrap_or((encoding_rs::UTF_8, 0));
-    let body = &bytes[bom..];
-    if enc == encoding_rs::UTF_8 {
-        if let Ok(s) = std::str::from_utf8(body) {
-            return s.to_string();
-        }
-        return encoding_rs::WINDOWS_1252.decode(body).0.into_owned();
-    }
-    enc.decode_without_bom_handling(body).0.into_owned()
 }
 
 fn embedded(path: &Path) -> Option<Lyrics> {
     let file = lofty::read_from_path(path).ok()?;
     file.tags().iter().find_map(|tag| {
+        // ID3's "Latin-1" may be Windows-1251, as in the names (see [`crate::cyrillic`]).
+        let id3 = tag.tag_type() == TagType::Id3v2;
         [ItemKey::Lyrics, ItemKey::UnsyncLyrics]
             .into_iter()
             .filter_map(|k| tag.get_string(k))
-            .find_map(|text| parse(text, Source::Embedded))
+            .find_map(|text| {
+                let fixed = id3.then(|| crate::cyrillic::fixed(text)).flatten();
+                parse(fixed.as_deref().unwrap_or(text), Source::Embedded)
+            })
     })
 }
 
@@ -317,12 +310,6 @@ mod tests {
     }
 
     #[test]
-    fn decodes_old_code_pages_and_utf16() {
-        assert_eq!(decode_text(b"caf\xe9"), "café");
-        assert_eq!(decode_text(&[0xff, 0xfe, b'h', 0, b'i', 0]), "hi");
-    }
-
-    #[test]
     fn finds_sidecar_beside_the_track() {
         let dir = std::env::temp_dir().join(format!("bitspring-lyrics-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -337,10 +324,24 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_cyrillic_sidecar_in_windows_1251() {
+        let dir = std::env::temp_dir().join(format!("bitspring-lyrics-1251-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let track = dir.join("01 Song.flac");
+        let cp1251 = |s: &str| encoding_rs::WINDOWS_1251.encode(s).0.into_owned();
+        std::fs::write(dir.join("01 Song.lrc"), cp1251("[ar:Кино]\r\n[00:01.00]Тёплое место, но улицы ждут\r\n[00:05.50]Отпечатков наших ног\r\n")).unwrap();
+        assert_eq!(texts(&read_local(&track).unwrap()), ["Тёплое место, но улицы ждут", "Отпечатков наших ног"]);
+        // Its head written over in UTF-8, the words as they were.
+        std::fs::write(dir.join("01 Song.lrc"), ["[00:00.50]Кино\n".as_bytes(), &cp1251("[00:01.00]Тёплое место\n")].concat()).unwrap();
+        assert_eq!(texts(&read_local(&track).unwrap()), ["Кино", "Тёплое место"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn reads_lyrics_from_the_files_tags() {
         use crate::net::encode::{Codec, Encoder, Format};
         use lofty::config::WriteOptions;
-        use lofty::tag::{Tag, TagType};
+        use lofty::tag::Tag;
         let dir = std::env::temp_dir().join(format!("bitspring-lyrics-tag-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // A small real FLAC file from our own encoder, with a LYRICS comment in LRC.
@@ -366,6 +367,26 @@ mod tests {
         // A track of a CUE image has neither.
         assert!(read_local(Path::new(&format!("{}#cue:0-44100", track.display()))).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reads_cyrillic_lyrics_in_an_mp3_tagged_in_windows_1251() {
+        let track = std::env::temp_dir().join(format!("bitspring-lyrics-uslt-{}.mp3", std::process::id()));
+        // A USLT frame that says "Latin-1": the language, an empty description, the words.
+        let read = |words: &[u8]| {
+            std::fs::write(&track, crate::cyrillic::tests::mp3(&[("USLT", &[b"rus\0", words].concat())])).unwrap();
+            read_local(&track).unwrap()
+        };
+        let cp1251 = |s: &str| encoding_rs::WINDOWS_1251.encode(s).0.into_owned();
+        let l = read(&cp1251("Тёплое место – но улицы\r\nЖдут отпечатков ног\r\n"));
+        assert_eq!(texts(&l), ["Тёплое место – но улицы", "Ждут отпечатков ног"]);
+        let l = read(&cp1251("[00:01.00]Тёплое место\n[00:05.00]Rock and roll\n"));
+        assert!(l.synced);
+        assert_eq!(texts(&l), ["Тёплое место", "Rock and roll"]);
+        // Western words are Latin-1 as they say.
+        assert_eq!(texts(&read(b"Une ann\xe9e cr\xe9\xe9e\n\xc0 Orl\xe9ans\n")), ["Une année créée", "À Orléans"]);
+        assert_eq!(texts(&read(b"\xde\xfa, \xe9g og \xfe\xfa\n")), ["Þú, ég og þú"]);
+        std::fs::remove_file(&track).unwrap();
     }
 
     #[test]
