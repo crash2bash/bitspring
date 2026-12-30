@@ -51,7 +51,8 @@ pub fn read_local(path: &Path) -> Option<Lyrics> {
     sidecar(path).or_else(|| embedded(path))
 }
 
-/// `Song.lrc` for `Song.flac` (and `Song.flac.lrc`, which some tools write).
+/// `Song.lrc` for `Song.flac` (and `Song.flac.lrc`, which some tools write), in any encoding
+/// [`crate::playlist::decode_text`] knows.
 fn sidecar(path: &Path) -> Option<Lyrics> {
     let candidates = [path.with_extension("lrc"), path.with_extension(format!("{}.lrc", path.extension()?.to_str()?))];
     candidates.iter().find_map(|p| {
@@ -60,22 +61,8 @@ fn sidecar(path: &Path) -> Option<Lyrics> {
             return None;
         }
         let bytes = std::fs::read(p).ok()?;
-        parse(&decode_text(&bytes), Source::Sidecar)
+        parse(&crate::playlist::decode_text(&bytes), Source::Sidecar)
     })
-}
-
-/// UTF-8 (with or without BOM), UTF-16 with a BOM, or else the Windows code page old LRC
-/// files were saved in.
-fn decode_text(bytes: &[u8]) -> String {
-    let (enc, bom) = encoding_rs::Encoding::for_bom(bytes).unwrap_or((encoding_rs::UTF_8, 0));
-    let body = &bytes[bom..];
-    if enc == encoding_rs::UTF_8 {
-        if let Ok(s) = std::str::from_utf8(body) {
-            return s.to_string();
-        }
-        return encoding_rs::WINDOWS_1252.decode(body).0.into_owned();
-    }
-    enc.decode_without_bom_handling(body).0.into_owned()
 }
 
 fn embedded(path: &Path) -> Option<Lyrics> {
@@ -317,12 +304,6 @@ mod tests {
     }
 
     #[test]
-    fn decodes_old_code_pages_and_utf16() {
-        assert_eq!(decode_text(b"caf\xe9"), "café");
-        assert_eq!(decode_text(&[0xff, 0xfe, b'h', 0, b'i', 0]), "hi");
-    }
-
-    #[test]
     fn finds_sidecar_beside_the_track() {
         let dir = std::env::temp_dir().join(format!("bitspring-lyrics-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -333,6 +314,20 @@ mod tests {
         let l = read_local(&track).unwrap();
         assert_eq!(l.source, Source::Sidecar);
         assert_eq!(texts(&l), ["Hi"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reads_a_cyrillic_sidecar_in_windows_1251() {
+        let dir = std::env::temp_dir().join(format!("bitspring-lyrics-1251-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let track = dir.join("01 Song.flac");
+        let cp1251 = |s: &str| encoding_rs::WINDOWS_1251.encode(s).0.into_owned();
+        std::fs::write(dir.join("01 Song.lrc"), cp1251("[ar:Кино]\r\n[00:01.00]Тёплое место, но улицы ждут\r\n[00:05.50]Отпечатков наших ног\r\n")).unwrap();
+        assert_eq!(texts(&read_local(&track).unwrap()), ["Тёплое место, но улицы ждут", "Отпечатков наших ног"]);
+        // Its head written over in UTF-8, the words as they were.
+        std::fs::write(dir.join("01 Song.lrc"), ["[00:00.50]Кино\n".as_bytes(), &cp1251("[00:01.00]Тёплое место\n")].concat()).unwrap();
+        assert_eq!(texts(&read_local(&track).unwrap()), ["Кино", "Тёплое место"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
