@@ -1586,9 +1586,12 @@ fn sleep_if_due(state: &AppState) {
     // In turn with a start: what is starting is loaded paused (`play_queue_at`), or paused once
     // it plays. It can take a slow share a minute to open: what plays until then is paused now.
     let _one = state.play_lock.try_lock().unwrap_or_else(|_| {
-        if let Some(p) = state.player.lock().unwrap().as_ref().filter(|p| !p.is_finished()) {
+        let player = state.player.lock().unwrap();
+        // (Taken off or set anew while a DAC started?)
+        if sleep_is_due(state) && let Some(p) = player.as_ref().filter(|p| !p.is_finished()) {
             p.set_paused(true);
         }
+        drop(player);
         state.play_lock.lock().unwrap()
     });
     let next = {

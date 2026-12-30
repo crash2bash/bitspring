@@ -158,6 +158,7 @@ pub async fn abx_start(
     generation: Option<u64>,
 ) -> CmdResult<AbxInfo> {
     let state = app.state::<AppState>();
+    let slept = state.slept.load(Ordering::Acquire);
     if let Some(g) = generation {
         state.play_gens.taken(g);
     }
@@ -197,6 +198,10 @@ pub async fn abx_start(
     // (Two identical tracks: there is nothing to listen for, and the window says so.)
     if !pair.prepared.identical {
         play(&state, &session, 0.0)?;
+        // (The sleep timer's time came while the two were being prepared.)
+        if state.slept.load(Ordering::Acquire) != slept {
+            crate::set_playing(&state, false);
+        }
     }
     *slot = Some(session);
     Ok(AbxInfo { prepared: pair.prepared, trials: total })
