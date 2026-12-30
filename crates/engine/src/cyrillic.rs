@@ -26,6 +26,12 @@ pub(crate) fn fix(meta: &mut TrackMeta) {
     }
 }
 
+/// [`fix`] for one long text, the lyrics: read again as Windows-1251, or None where it is not that.
+/// No Cyrillic song does without a word of three letters; Icelandic has many of two ("þú").
+pub(crate) fn fixed(text: &str) -> Option<String> {
+    (misread([text]) && Words::of([text]).longest >= 3).then(|| reread(text))
+}
+
 /// Whether `texts`, the words of one file, are Windows-1251 read as Latin-1. Told by all of
 /// them together: a title may be one letter long.
 ///
