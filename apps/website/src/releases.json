@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.30.12",
+    "tag": "android-v0.30.12",
+    "name": "BitSpring 0.30.12 for Android",
+    "date": "2026-12-30T09:53:26Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/android-v0.30.12",
+    "notes": "- **Sleep timer**: tap the moon under the cover, and the music pauses by itself after 10 to 120 minutes or when the track ends, with the screen off too. The time left shows beside the moon.\n- **Queue**: when you remove everything after the current track, the track that was next no longer plays.",
+    "platforms": [
+      "Android"
+    ]
+  },
+  {
     "version": "0.30.3",
     "tag": "linux-v0.30.3",
     "name": "BitSpring 0.30.3 for Linux",
