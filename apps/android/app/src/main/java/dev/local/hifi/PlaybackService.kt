@@ -817,11 +817,17 @@ class PlaybackService : Service() {
       }
     }
 
-    /** What is paused for a call or another app stays paused after it: the listener paused it,
-     *  its output went (AppCore), or the sleep timer's time came meanwhile (Rust, on its own
-     *  thread). */
-    @JvmStatic fun staysPaused() {
+    /** What is paused for a call or another app stays paused after it: the listener paused it, or
+     *  its output went (AppCore). */
+    internal fun staysPaused() {
       app?.let { ctx -> follow(ctx) { staysPaused() } }
+    }
+
+    /** The sleep timer has ended the music (Rust, on its own thread): the focus goes back at
+     *  once. The pause itself is reported later, and until then a call would count as having
+     *  interrupted music, and start it again at its end. */
+    @JvmStatic fun fellAsleep() {
+      app?.let { ctx -> follow(ctx) { ended() } }
     }
 
     /** Position and play state; Android runs the clock on from here by itself. [network]: a

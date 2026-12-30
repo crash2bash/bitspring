@@ -155,7 +155,7 @@ internal class AudioFocusRules {
         return Do.Abandon
     }
 
-    /** The session ended, or the music moved to a network player. */
+    /** The session ended, the music moved to a network player, or the sleep timer ended it. */
     fun ended(): Do {
         val had = hold != Hold.None
         hold = Hold.None

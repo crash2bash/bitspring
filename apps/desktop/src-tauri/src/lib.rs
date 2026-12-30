@@ -1517,6 +1517,8 @@ fn play_queue_at(state: &AppState, i: usize, paused: bool) {
                 t
             }
         };
+        // (Opening can take a slow share a minute: the sleep timer's time may have come.)
+        let paused = paused || sleep_is_due(state);
         begin(state, &device, file.clone(), track, exclusive, 0.0, paused, wire, note)
     });
     state.queue.lock().unwrap().index = Some(i);
@@ -1566,26 +1568,38 @@ fn fell_asleep(state: &AppState) {
     // (First: a call that ended before this has asked for its music under the old count, one
     // that ends after it asks for nothing.)
     #[cfg(target_os = "android")]
-    media::stays_paused();
+    media::fell_asleep();
     state.slept.fetch_add(1, Ordering::AcqRel);
+}
+
+/// A sleep timer by minutes is set, and they are over.
+fn sleep_is_due(state: &AppState) -> bool {
+    state.queue.lock().unwrap().sleep.is_some_and(|s| s.due(boot_clock::now()))
 }
 
 /// The sleep timer's time is up: pause what plays, and leave it paused (also after a call it
 /// was paused for already, and what is still opening to play).
 fn sleep_if_due(state: &AppState) {
-    let due = |q: &Queue| q.sleep.is_some_and(|s| s.due(boot_clock::now()));
-    if !due(&state.queue.lock().unwrap()) {
+    if !sleep_is_due(state) {
         return;
     }
-    // (In turn with a start: what is starting is paused once it plays.)
-    let _one = state.play_lock.lock().unwrap();
+    // In turn with a start: what is starting is loaded paused (`play_queue_at`), or paused once
+    // it plays. It can take a slow share a minute to open: what plays until then is paused now.
+    let _one = state.play_lock.try_lock().unwrap_or_else(|_| {
+        let player = state.player.lock().unwrap();
+        // (Taken off or set anew while a DAC started?)
+        if sleep_is_due(state) && let Some(p) = player.as_ref().filter(|p| !p.is_finished()) {
+            p.set_paused(true);
+        }
+        drop(player);
+        state.play_lock.lock().unwrap()
+    });
     let next = {
         let mut q = state.queue.lock().unwrap();
         // (Set anew while we waited?)
-        if !due(&q) {
+        if q.sleep.take_if(|s| s.due(boot_clock::now())).is_none() {
             return;
         }
-        q.sleep = None;
         q.after()
     };
     log::info!("sleep timer: time is up, pausing");
@@ -1956,6 +1970,7 @@ fn take_lined_up(state: &AppState, i: usize, path: &str) -> Option<Arc<Track>> {
 /// "Previous" more than 3 s into a track restarts it, like the UI's button.
 #[cfg_attr(desktop, allow(dead_code))]
 pub(crate) fn jump(state: &AppState, delta: i64) {
+    let slept = state.slept.load(Ordering::Acquire);
     let _one = state.play_lock.lock().unwrap();
     // (A player given back its output in a pause may be due to start elsewhere: see `resume_at`.)
     let resume_at = *state.resume_at.lock().unwrap();
@@ -1968,7 +1983,8 @@ pub(crate) fn jump(state: &AppState, delta: i64) {
         return;
     }
     let Some(i) = state.queue.lock().unwrap().step(delta) else { return };
-    play_queue_at(state, i, false);
+    // (Asked for before the sleep timer ended the music, and only now in turn: paused.)
+    play_queue_at(state, i, state.slept.load(Ordering::Acquire) != slept);
 }
 
 /// The previous queue entry, however far into the track (Android's long press of the volume
@@ -1976,10 +1992,11 @@ pub(crate) fn jump(state: &AppState, delta: i64) {
 /// buttons' previous does; at the first entry with nowhere before it the track starts over.
 #[cfg_attr(desktop, allow(dead_code))]
 pub(crate) fn previous_entry(state: &AppState) {
+    let slept = state.slept.load(Ordering::Acquire);
     let _one = state.play_lock.lock().unwrap();
     let before = state.queue.lock().unwrap().step(-1);
     match before {
-        Some(i) => play_queue_at(state, i, false),
+        Some(i) => play_queue_at(state, i, state.slept.load(Ordering::Acquire) != slept),
         None => restart_from_top(state),
     }
 }
@@ -2188,18 +2205,17 @@ fn play_action(play: bool, output_gone: bool) -> PlayAction {
 /// A player whose output was given back during a long pause (see [`PAUSE_RELEASE`]) is
 /// started anew the same way: it has no error to show, only no output any more.
 pub(crate) fn set_playing(state: &AppState, play: bool) {
-    let _one = state.play_lock.lock().unwrap();
-    set_playing_now(state, play);
+    set_playing_unless_asleep(state, play, state.slept.load(Ordering::Acquire));
 }
 
-/// A call is over: what was paused for it plays on, unless the sleep timer's time has come since
-/// Android said so (`slept`: the count then).
-#[cfg(target_os = "android")]
-pub(crate) fn resume_after_call(state: &AppState, slept: u64) {
+/// [`set_playing`], but nothing plays when the sleep timer has ended the music since this was
+/// asked for (`slept`: the count then): a Play that had to wait its turn, the end of a call.
+pub(crate) fn set_playing_unless_asleep(state: &AppState, play: bool, slept: u64) {
     let _one = state.play_lock.lock().unwrap();
-    if state.slept.load(Ordering::Acquire) == slept {
-        set_playing_now(state, true);
+    if play && state.slept.load(Ordering::Acquire) != slept {
+        return;
     }
+    set_playing_now(state, play);
 }
 
 /// [`set_playing`], with `play_lock` held.

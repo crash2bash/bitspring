@@ -49,6 +49,17 @@ class AudioFocusRulesTest {
         assertEquals(Do.Nothing, f.changed(gain))
     }
 
+    /** A call right after the sleep timer's end, before the player has said that it paused. */
+    @Test fun aCallAfterTheSleepTimerStartsNothing() {
+        val f = playing()
+        assertEquals(Do.Abandon, f.ended())
+        assertEquals(Do.Nothing, f.changed(call))
+        assertEquals(Do.Nothing, f.changed(gain))
+        assertEquals(Do.Nothing, f.sounds(false))
+        // Play asks for the focus as ever.
+        assertEquals(Do.Request, f.sounds(true))
+    }
+
     @Test fun anotherPlayerPausesForGood() {
         val f = playing()
         assertEquals(Do.Yield, f.changed(otherPlayer))
