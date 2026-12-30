@@ -371,7 +371,7 @@ class MainActivity : ComponentActivity() {
      * language (auto|en|ru|ar|…), tab (player|library|streaming|network|eq|queue), face (cover|signal|lyrics),
      * signal (bitperfect|processed|lossy|none|empty: the stand-in only), fakeDac (the stand-in's DAC
      * name, e.g. "USB-Audio - FiiO Q7"; shown from the next `signal`), settings (true|false),
-     * sheet (output|enhancers|none), blur (true|false: the no-blur fallback's fill), paneBlur (true|false:
+     * sheet (output|enhancers|sleep|none), sleep (minutes|track|off: the sleep timer), blur (true|false: the no-blur fallback's fill), paneBlur (true|false:
      * the glass panes' blur on or left out entirely, nothing in its place, to measure its cost),
      * blurScale (0 < s <= 1: the resolution the panes blur the backdrop at, 1 = full; the build's
      * own is PANE_BLUR_INPUT_SCALE), glassShadows (true|false: the glass panes' and keys' shadows, for
@@ -442,6 +442,13 @@ class MainActivity : ComponentActivity() {
         x.getString("tab")?.let { Tab.of(it)?.let(model.shell::open) }
         if (x.containsKey("settings")) model.shell.settingsOpen = x.getString("settings") == "true"
         x.getString("sheet")?.let { s -> model.shell.sheet = Sheet.entries.find { it.name.equals(s, ignoreCase = true) } }
+        x.getString("sleep")?.let {
+            when (it) {
+                "track" -> player.sleepAfterTrack()
+                "off" -> player.sleepOff()
+                else -> it.toIntOrNull()?.let(player::sleepIn)
+            }
+        }
         x.getString("blur")?.let { blur = it == "true" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }
         x.getString("paneBlur")?.let { glassTuning = glassTuning.copy(paneBlur = it == "true") }
         x.getString("glassShadows")?.let { glassTuning = glassTuning.copy(shadows = it == "true") }

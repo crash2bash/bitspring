@@ -152,6 +152,13 @@ class PlayerApi(private val backend: Backend) {
     /** Crossfades between tracks of different albums, [secs] long; 0 = off. */
     suspend fun setCrossfade(secs: Double): Unit = run("set_crossfade") { put("secs", secs) }
 
+    /** The sleep timer: the music pauses [minutes] from now, or when the track that plays ends;
+     *  neither takes it off. It shows in [Status.sleep]. */
+    suspend fun setSleepTimer(minutes: Int? = null, endOfTrack: Boolean = false): Unit = run("set_sleep_timer") {
+        put("minutes", minutes)
+        put("endOfTrack", endOfTrack)
+    }
+
     /** A low tone on the left, then a high one on the right, on output [deviceUid] (the processing
      *  bypassed); answers its signal path. What played is stopped. */
     suspend fun channelTest(deviceUid: String): Signal = call("channel_test") { put("deviceUid", deviceUid) }

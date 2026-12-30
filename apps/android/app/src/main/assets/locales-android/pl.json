@@ -42,5 +42,12 @@
   "settings.backupConfirm": "Zastąpić obecne ustawienia zapisanymi w BitSpring {version}? Aplikacja uruchomi się ponownie.",
   "settings.backupRestoreNow": "Przywróć",
   "settings.backupFailed": "Nie udało się: {detail}",
-  "lib.wholeStorage": "Wszystkie foldery"
+  "lib.wholeStorage": "Wszystkie foldery",
+  "sleep.title": "Wyłącznik czasowy",
+  "sleep.help": "Sam wstrzymuje muzykę, także przy wyłączonym ekranie.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "Po zakończeniu utworu",
+  "sleep.left": "Pauza za {time}",
+  "sleep.leftTrack": "Pauza po zakończeniu utworu",
+  "sleep.off": "Wyłącz"
 }

@@ -42,5 +42,12 @@
   "settings.backupConfirm": "Huidige instellingen vervangen door die van BitSpring {version}? De app start opnieuw.",
   "settings.backupRestoreNow": "Herstellen",
   "settings.backupFailed": "Niet gelukt: {detail}",
-  "lib.wholeStorage": "Alle mappen"
+  "lib.wholeStorage": "Alle mappen",
+  "sleep.title": "Slaaptimer",
+  "sleep.help": "Pauzeert de muziek vanzelf, ook met het scherm uit.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "Als het nummer afloopt",
+  "sleep.left": "De muziek pauzeert over {time}",
+  "sleep.leftTrack": "De muziek pauzeert als het nummer afloopt",
+  "sleep.off": "Uitschakelen"
 }

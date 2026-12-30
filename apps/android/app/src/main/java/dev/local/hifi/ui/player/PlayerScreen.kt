@@ -108,7 +108,7 @@ fun UiSettings.pickFace(f: Face) {
 
 /** The Player tab: what plays, how it reaches the DAC, and the keys. */
 @Composable
-fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, modifier: Modifier = Modifier, onGoto: (LibraryGoto.Kind) -> Unit = {}, onOutput: () -> Unit = {}) {
+fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, modifier: Modifier = Modifier, onGoto: (LibraryGoto.Kind) -> Unit = {}, onOutput: () -> Unit = {}, onSleep: () -> Unit = {}) {
     CountCompositions("PlayerScreen")
     val s = LocalStrings.current
     // What the engine plays, for the signal; what is shown, for the rest: the same track, or the
@@ -165,7 +165,14 @@ fun PlayerScreen(player: PlayerState, settings: UiSettings, landscape: Boolean, 
             }
         }
     }
-    val dots = @Composable { m: Modifier -> FaceDots(pager, lyricsOn, settings::pickFace, m) }
+    val dots = @Composable { m: Modifier ->
+        // (The timer's key has the room beside the icons, never over them.)
+        Row(m.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.weight(1f))
+            FaceDots(pager, lyricsOn, settings::pickFace)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { SleepKey(player.sleep, enabled = !testing, onSleep) }
+        }
+    }
     val signalStrip = @Composable {
         SignalStrip(
             readout,
@@ -292,7 +299,7 @@ private fun FaceDots(pager: PagerState, lyrics: Boolean, onPick: (Face) -> Unit,
     val s = LocalStrings.current
     val c = LocalTokens.current.colors
     Row(
-        modifier.fillMaxWidth().height(32.dp).groupLabel(s.t("np.faces")).selectableGroup(),
+        modifier.height(32.dp).groupLabel(s.t("np.faces")).selectableGroup(),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {

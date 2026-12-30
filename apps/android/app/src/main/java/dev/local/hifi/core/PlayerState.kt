@@ -105,7 +105,7 @@ class PlayerState(
 
     /** The queue played to its end (the last track finished, and its player may be gone since):
      *  what is kept is its first track from the start. Until a track starts again. */
-    private var ended = false
+    private var ended by mutableStateOf(false)
 
     /** The place is kept from now on (after the start's look at the place kept before). */
     private var keeping = false
@@ -870,6 +870,8 @@ class PlayerState(
         plugs++
         val place = placeNow()
         if (keeping) resume?.saveNow(place)
+        // (A sleep timer was for this listening: it doesn't pause what is played after it.)
+        runCatching { api.setSleepTimer() }
         runCatching { api.stop() }
         runCatching { api.releaseOutputs() }
         showNow(null)
@@ -884,6 +886,26 @@ class PlayerState(
         }
         // (Out of sight the status is as old as the last look: the play key reads it.)
         runCatching { catchUp() }
+    }
+
+    /** The sleep timer while one is set; the core pauses the music and takes it off. */
+    val sleep: SleepTimer? by derivedStateOf { status.sleep }
+
+    /** There is a track whose end the timer can wait for (none once the queue has played out,
+     *  though its last one is still shown). */
+    val canSleepAfterTrack: Boolean get() = shown != null && !ended
+
+    /** The music pauses [minutes] from now. */
+    fun sleepIn(minutes: Int) = setSleep { api.setSleepTimer(minutes = minutes) }
+
+    /** The music pauses when the track that plays ends; the one after it waits, paused. */
+    fun sleepAfterTrack() = setSleep { api.setSleepTimer(endOfTrack = true) }
+
+    fun sleepOff() = setSleep { api.setSleepTimer() }
+
+    private fun setSleep(set: suspend () -> Unit) = quietly {
+        set()
+        pollNow()
     }
 
     fun togglePause() {

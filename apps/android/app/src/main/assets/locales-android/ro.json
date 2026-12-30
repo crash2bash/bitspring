@@ -42,5 +42,12 @@
   "settings.backupConfirm": "Înlocuiești setările actuale cu cele salvate de BitSpring {version}? Aplicația repornește.",
   "settings.backupRestoreNow": "Restaurează",
   "settings.backupFailed": "Nu a reușit: {detail}",
-  "lib.wholeStorage": "Toate dosarele"
+  "lib.wholeStorage": "Toate dosarele",
+  "sleep.title": "Temporizator de somn",
+  "sleep.help": "Pune singur muzica pe pauză, chiar și cu ecranul stins.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "La sfârșitul piesei",
+  "sleep.left": "Muzica intră în pauză în {time}",
+  "sleep.leftTrack": "Muzica intră în pauză la sfârșitul piesei",
+  "sleep.off": "Dezactivează"
 }

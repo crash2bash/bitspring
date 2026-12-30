@@ -42,5 +42,12 @@
   "settings.backupConfirm": "現在の設定を BitSpring {version} で保存した設定に置き換えますか？アプリが再起動します。",
   "settings.backupRestoreNow": "復元",
   "settings.backupFailed": "できませんでした：{detail}",
-  "lib.wholeStorage": "すべてのフォルダ"
+  "lib.wholeStorage": "すべてのフォルダ",
+  "sleep.title": "スリープタイマー",
+  "sleep.help": "画面がオフでも、音楽を自動で一時停止します。",
+  "sleep.minutes": "{n}分",
+  "sleep.track": "曲が終わったら",
+  "sleep.left": "{time}後に一時停止",
+  "sleep.leftTrack": "曲が終わったら一時停止",
+  "sleep.off": "オフにする"
 }

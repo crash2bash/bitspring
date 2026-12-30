@@ -60,6 +60,7 @@ import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.i18n.Strings
 import dev.local.hifi.i18n.resolveLocale
 import dev.local.hifi.ui.player.PlayerScreen
+import dev.local.hifi.ui.player.SleepSheetContent
 import dev.local.hifi.ui.eq.EqualizerScreen
 import dev.local.hifi.ui.eq.EqualizerState
 import dev.local.hifi.ui.eq.EqFilePicker
@@ -201,6 +202,11 @@ fun AppShell(player: PlayerState, library: LibraryState, settings: UiSettings, s
                     }
                     PlaylistPickerSheet(shell.picker, library.api, shell.toasts)
                     SmartEditorSheet(shell.playlists, player.marks)
+                    if (shell.sheet == Sheet.Sleep) {
+                        AppSheet(onDismiss = { shell.sheet = null }) {
+                            SleepSheetContent(player, onPicked = { shell.sheet = null })
+                        }
+                    }
                     if (shell.sheet == Sheet.Output) {
                         AppSheet(onDismiss = { shell.sheet = null }) {
                             OutputSheetContent(player) { shell.sheet = null }
@@ -273,7 +279,7 @@ private fun Main(player: PlayerState, library: LibraryState, settings: UiSetting
     val content = @Composable { m: Modifier ->
         Box(m) {
             when (shell.tab) {
-                Tab.Player -> PlayerScreen(player, settings, landscape, onGoto = goTo, onOutput = { shell.sheet = Sheet.Output })
+                Tab.Player -> PlayerScreen(player, settings, landscape, onGoto = goTo, onOutput = { shell.sheet = Sheet.Output }, onSleep = { shell.sheet = Sheet.Sleep })
                 Tab.Library -> LibraryScreen(library, player, shell.library, shell.picker, shell.playlists, shell.toasts, checks)
                 Tab.Streaming -> StreamingScreen(shell.streaming, player, shell.picker)
                 Tab.Network -> NetworkScreen(shell.network, player)
