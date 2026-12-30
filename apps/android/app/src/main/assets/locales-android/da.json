@@ -42,5 +42,12 @@
   "settings.backupConfirm": "Erstat de nuværende indstillinger med dem, BitSpring {version} gemte? Appen starter igen.",
   "settings.backupRestoreNow": "Gendan",
   "settings.backupFailed": "Det lykkedes ikke: {detail}",
-  "lib.wholeStorage": "Alle mapper"
+  "lib.wholeStorage": "Alle mapper",
+  "sleep.title": "Sleeptimer",
+  "sleep.help": "Sætter selv musikken på pause, også med skærmen slukket.",
+  "sleep.minutes": "{n} min.",
+  "sleep.track": "Når nummeret slutter",
+  "sleep.left": "Musikken sættes på pause om {time}",
+  "sleep.leftTrack": "Musikken sættes på pause, når nummeret slutter",
+  "sleep.off": "Slå fra"
 }

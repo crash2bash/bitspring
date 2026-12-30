@@ -4,6 +4,7 @@
 
 pub mod abx;
 pub mod archive;
+pub mod boot_clock;
 pub mod channels;
 pub mod cue;
 mod cyrillic;

@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::sleep::Sleep;
+
 /// What happens at the end of a track.
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -28,11 +30,19 @@ pub struct Queue {
     pub repeat: Repeat,
     /// The UI shuffled `paths`: tracks of different albums follow each other.
     pub shuffle: bool,
+    /// The sleep timer, while one is set.
+    pub sleep: Option<Sleep>,
 }
 
 impl Queue {
-    /// The entry that plays by itself when the current track ends (None: the queue stops).
+    /// The entry that plays by itself when the current track ends (None: the queue stops, or
+    /// the sleep timer ends the music with this track).
     pub fn following(&self) -> Option<usize> {
+        if self.sleep == Some(Sleep::AfterTrack) { None } else { self.after() }
+    }
+
+    /// The entry after the current track in the order of play, the sleep timer aside.
+    pub fn after(&self) -> Option<usize> {
         let (i, len) = (self.index?, self.paths.len());
         let next = match self.repeat {
             Repeat::One => i,
@@ -62,7 +72,7 @@ mod tests {
     use super::*;
 
     fn queue(len: usize, index: Option<usize>, repeat: Repeat) -> Queue {
-        Queue { paths: (0..len).map(|i| format!("{i}.flac")).collect(), index, repeat, shuffle: false }
+        Queue { paths: (0..len).map(|i| format!("{i}.flac")).collect(), index, repeat, shuffle: false, sleep: None }
     }
 
     #[test]
@@ -86,6 +96,23 @@ mod tests {
     fn repeating_one_track_follows_it_with_itself() {
         assert_eq!(queue(3, Some(1), Repeat::One).following(), Some(1));
         assert_eq!(queue(3, Some(2), Repeat::One).following(), Some(2));
+    }
+
+    /// With the sleep timer at the end of the track nothing follows it by itself, but the queue
+    /// knows where it goes on; the buttons lead where they did.
+    #[test]
+    fn the_sleep_timer_ends_the_music_with_the_track() {
+        for repeat in [Repeat::Off, Repeat::All, Repeat::One] {
+            let mut q = queue(3, Some(1), repeat);
+            let after = q.following();
+            q.sleep = Some(Sleep::AfterTrack);
+            assert_eq!(q.following(), None);
+            assert_eq!(q.after(), after);
+            assert_eq!(q.step(1), Some(2));
+            // One by the clock lets the tracks follow each other until then.
+            q.sleep = Some(Sleep::after(15, std::time::Duration::ZERO));
+            assert_eq!(q.following(), after);
+        }
     }
 
     /// The queue shrank under the playing track (the UI removed entries): nothing follows an

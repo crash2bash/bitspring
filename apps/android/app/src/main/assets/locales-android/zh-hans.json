@@ -42,5 +42,12 @@
   "settings.backupConfirm": "用 BitSpring {version} 保存的设置替换当前设置？应用将重新启动。",
   "settings.backupRestoreNow": "恢复",
   "settings.backupFailed": "未能完成：{detail}",
-  "lib.wholeStorage": "所有文件夹"
+  "lib.wholeStorage": "所有文件夹",
+  "sleep.title": "睡眠定时器",
+  "sleep.help": "自动暂停音乐，屏幕关闭时也有效。",
+  "sleep.minutes": "{n} 分钟",
+  "sleep.track": "当前歌曲结束时",
+  "sleep.left": "{time} 后暂停",
+  "sleep.leftTrack": "当前歌曲结束时暂停",
+  "sleep.off": "关闭"
 }

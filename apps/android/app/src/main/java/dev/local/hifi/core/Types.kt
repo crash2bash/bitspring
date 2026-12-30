@@ -201,6 +201,7 @@ data class Status(
      *  nothing plays or the track heard isn't now_playing's yet. */
     val bitPerfect: Boolean? = null,
     val sourceTruncated: Boolean? = null,
+    val sleep: SleepTimer? = null,
 ) {
     // A finished track can still hold its output briefly, but it is no longer playing.
     val playing: Boolean get() = active && !paused && !finished

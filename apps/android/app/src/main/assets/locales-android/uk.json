@@ -42,5 +42,12 @@
   "settings.backupConfirm": "Замінити поточні налаштування збереженими в BitSpring {version}? Застосунок перезапуститься.",
   "settings.backupRestoreNow": "Відновити",
   "settings.backupFailed": "Не вдалося: {detail}",
-  "lib.wholeStorage": "Усі теки"
+  "lib.wholeStorage": "Усі теки",
+  "sleep.title": "Таймер сну",
+  "sleep.help": "Сам ставить музику на паузу, навіть із вимкненим екраном.",
+  "sleep.minutes": "{n} хв",
+  "sleep.track": "Коли закінчиться трек",
+  "sleep.left": "Пауза через {time}",
+  "sleep.leftTrack": "Пауза, коли закінчиться трек",
+  "sleep.off": "Вимкнути"
 }

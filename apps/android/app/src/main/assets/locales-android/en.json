@@ -42,5 +42,12 @@
   "settings.backupConfirm": "Replace the current settings with the ones saved by BitSpring {version}? The app starts again.",
   "settings.backupRestoreNow": "Restore",
   "settings.backupFailed": "Couldn't do it: {detail}",
-  "lib.wholeStorage": "All folders"
+  "lib.wholeStorage": "All folders",
+  "sleep.title": "Sleep timer",
+  "sleep.help": "Pauses the music by itself, with the screen off too.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "When the track ends",
+  "sleep.left": "The music pauses in {time}",
+  "sleep.leftTrack": "The music pauses when the track ends",
+  "sleep.off": "Turn off"
 }

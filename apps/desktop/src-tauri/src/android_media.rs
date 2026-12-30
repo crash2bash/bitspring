@@ -9,6 +9,7 @@
 //!
 //! Same shape as `apple_media.rs` and `windows_media.rs`, so `lib.rs` drives both the same way.
 
+use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::{Instant, SystemTime};
 
@@ -492,6 +493,16 @@ pub fn may_play() -> bool {
     .unwrap_or(true)
 }
 
+/// The sleep timer has paused the music (`staysPaused` in PlaybackService.kt): what a call
+/// paused before it doesn't go on after the call.
+pub fn stays_paused() {
+    with_env(|env, ctx| {
+        let class = service_class(env, ctx)?;
+        env.call_static_method(&class, "staysPaused", "()V", &[])?;
+        Ok(())
+    });
+}
+
 /// The cover for the track `set_track` gave without one, found since (the album's): added to
 /// what the notification shows, nothing else about it touched. Call in turn with `set_track`
 /// (the service applies both in the order they came).
@@ -575,29 +586,34 @@ pub fn install(_app: &AppHandle) {}
 /// ends at once mustn't have its Play overtaken by its pause, with nothing to start the music
 /// again.
 fn in_turn(app: AppHandle, cmd: jint) {
-    static TURNS: OnceLock<mpsc::Sender<(AppHandle, jint)>> = OnceLock::new();
+    static TURNS: OnceLock<mpsc::Sender<(AppHandle, jint, u64)>> = OnceLock::new();
     let turns = TURNS.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<(AppHandle, jint)>();
+        let (tx, rx) = mpsc::channel::<(AppHandle, jint, u64)>();
         std::thread::spawn(move || {
-            for (app, cmd) in rx {
-                play_or_pause(&app, cmd);
+            for (app, cmd, slept) in rx {
+                play_or_pause(&app, cmd, slept);
             }
         });
         tx
     });
-    let _ = turns.send((app, cmd));
+    let slept = app.state::<AppState>().slept.load(Ordering::Acquire);
+    let _ = turns.send((app, cmd, slept));
 }
 
-/// Commands 0, 1, 2, 7 and 8 of `nativeCommand`.
-fn play_or_pause(app: &AppHandle, cmd: jint) {
+/// Commands 0, 1, 2, 7 and 8 of `nativeCommand`. `slept`: the sleep timer's count when it was
+/// asked.
+fn play_or_pause(app: &AppHandle, cmd: jint, slept: u64) {
     let state = app.state::<AppState>();
     if cmd == 7 {
         return crate::yield_output(&state);
     }
     let playing = state.player.lock().unwrap().as_ref().filter(|p| !p.is_finished()).map(|p| !p.is_paused() && p.output_error().is_none());
     if let Some(playing) = playing {
+        if cmd == 8 {
+            return crate::resume_after_call(&state, slept);
+        }
         // Play after the DAC went away starts the track anew there (see `set_playing`).
-        crate::set_playing(&state, matches!(cmd, 1 | 8) || (cmd == 0 && !playing));
+        crate::set_playing(&state, cmd == 1 || (cmd == 0 && !playing));
     } else if cmd < 2 {
         // A finished track needs to start again, even after the engine has released it.
         crate::remote_command(app, "resume");

@@ -80,7 +80,7 @@ import dev.local.hifi.ui.theme.Look
 import dev.local.hifi.ui.theme.Type
 
 /** The header's sheets (the processing one covers the whole screen: EnhancersSheet). */
-enum class Sheet { Output, Enhancers }
+enum class Sheet { Output, Enhancers, Sleep }
 
 /**
  * A sheet from the bottom. In the glass look it is opaque: blurring behind a sheet that covers

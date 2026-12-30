@@ -817,9 +817,10 @@ class PlaybackService : Service() {
       }
     }
 
-    /** What is paused for a call or another app stays paused after it: the listener paused it, or
-     *  its output went (AppCore). */
-    internal fun staysPaused() {
+    /** What is paused for a call or another app stays paused after it: the listener paused it,
+     *  its output went (AppCore), or the sleep timer's time came meanwhile (Rust, on its own
+     *  thread). */
+    @JvmStatic fun staysPaused() {
       app?.let { ctx -> follow(ctx) { staysPaused() } }
     }
 

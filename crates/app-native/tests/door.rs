@@ -281,6 +281,33 @@ fn a_folder_added_is_scanned_and_listed_with_its_cover() {
     assert!(ok("cover_path", json!({ "id": "../../etc", "small": false })).is_null());
 }
 
+/// The sleep timer shows in `status` from the moment it is set to when it is taken off, as the
+/// time it ends at (on the engine's clock) or, for the end of the track, with none.
+#[test]
+fn the_sleep_timer_shows_in_the_status() {
+    let sleep = || ok("status", json!({}))["sleep"].clone();
+    assert!(sleep().is_null());
+
+    let before = hifi_engine::boot_clock::now().as_millis() as u64;
+    ok("set_sleep_timer", json!({ "minutes": 30 }));
+    let ends_at = sleep()["endsAt"].as_u64().unwrap();
+    assert!((before + 1_800_000..before + 1_830_000).contains(&ends_at), "{ends_at} from {before}");
+    assert!(wait_for_event(|(name, _)| name == "player", Duration::from_secs(5)));
+
+    // The end of a track wins over minutes, and goes with what was playing.
+    ok("set_sleep_timer", json!({ "minutes": 30, "endOfTrack": true }));
+    assert_eq!(sleep(), json!({ "endsAt": null }));
+    ok("stop", json!({}));
+    assert!(sleep().is_null());
+
+    // One by the clock outlives a stop.
+    ok("set_sleep_timer", json!({ "minutes": 30 }));
+    ok("stop", json!({}));
+    assert!(sleep()["endsAt"].is_u64());
+    ok("set_sleep_timer", json!({}));
+    assert!(sleep().is_null());
+}
+
 /// Every `#[tauri::command]` in the sources is in the command list (lib.rs `with_commands!`):
 /// one missing would be unknown to both shells.
 #[test]

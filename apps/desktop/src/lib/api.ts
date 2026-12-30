@@ -344,6 +344,10 @@ export interface Status {
    *  when nothing plays or the track heard isn't nowPlaying's yet. */
   bitPerfect?: boolean | null;
   sourceTruncated?: boolean | null;
+  /** The sleep timer while one is set (`set_sleep_timer`; only the Android app has it so far):
+   *  when the music pauses, in ms on the engine's clock (`boot_clock.rs`), or null for the end
+   *  of the track. */
+  sleep?: { endsAt: number | null } | null;
 }
 
 /** A track's gain (volume levelling or peak headroom): what `Signal`'s level fields say, as it stands now. */

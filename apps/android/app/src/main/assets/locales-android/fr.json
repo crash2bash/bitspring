@@ -42,5 +42,12 @@
   "settings.backupConfirm": "Remplacer les réglages actuels par ceux enregistrés par BitSpring {version} ? L'app redémarre.",
   "settings.backupRestoreNow": "Restaurer",
   "settings.backupFailed": "Échec : {detail}",
-  "lib.wholeStorage": "Tous les dossiers"
+  "lib.wholeStorage": "Tous les dossiers",
+  "sleep.title": "Minuterie de sommeil",
+  "sleep.help": "Met la musique en pause toute seule, même écran éteint.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "À la fin du morceau",
+  "sleep.left": "Pause dans {time}",
+  "sleep.leftTrack": "Pause à la fin du morceau",
+  "sleep.off": "Désactiver"
 }

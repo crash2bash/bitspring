@@ -153,6 +153,9 @@ class FakeBackend(coverDir: File) : Backend {
         setPosition(at)
     }
 
+    /** Shown, and no more: the stand-in's music plays on past it. */
+    private var sleep: SleepTimer? = null
+
     private fun status(): Status {
         advanceIfDone()
         val n = now
@@ -165,6 +168,7 @@ class FakeBackend(coverDir: File) : Backend {
             peakDb = if (n != null && !paused) -6.0 else null,
             queueIndex = index,
             nowRev = rev,
+            sleep = sleep,
         )
     }
 
@@ -232,6 +236,15 @@ class FakeBackend(coverDir: File) : Backend {
             "set_play_modes" -> {
                 shuffle = args.getValue("shuffle").jsonPrimitive.boolean
                 repeat = args.str("repeat")
+                "null"
+            }
+            "set_sleep_timer" -> {
+                val minutes = args["minutes"]?.jsonPrimitive?.intOrNull
+                sleep = when {
+                    args["endOfTrack"]?.jsonPrimitive?.booleanOrNull == true -> SleepTimer()
+                    minutes != null -> SleepTimer(SystemClock.elapsedRealtime() + minutes * 60_000L)
+                    else -> null
+                }
                 "null"
             }
             "marks" -> json.encodeToString(marks)

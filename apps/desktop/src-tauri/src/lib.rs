@@ -41,6 +41,7 @@ mod remote_api;
 mod ripcheck;
 mod secrets;
 mod settings_backup;
+mod sleep;
 mod upsampling;
 /// Qobuz and TIDAL: the real thing outside the App Store, a stand-in inside it.
 #[cfg_attr(all(feature = "streaming", not(target_os = "ios")), path = "stream_on.rs")]
@@ -78,9 +79,10 @@ use hifi_engine::dsp::loudness::{Basis, LevelMode, LevelSettings};
 use hifi_engine::dsp::upsample;
 use hifi_engine::dsp::{Convolution, DspSettings, Upsample};
 use hifi_engine::dsd::{self, DsdMode};
-use hifi_engine::{Track, UserError, open_file_at, testsignal};
+use hifi_engine::{Track, UserError, boot_clock, open_file_at, testsignal};
 use dsd_out::DsdOutNote;
 use queue::{Queue, Repeat};
+use sleep::{Sleep, SleepDto};
 use serde::Serialize;
 use tauri::State;
 
@@ -224,6 +226,12 @@ struct AppState {
     /// is to start again, when a seek there couldn't be done in place: Play starts it there.
     /// Cleared whenever a player starts. Locked on its own, never while taking another lock.
     resume_at: Mutex<Option<f64>>,
+    /// How many times the sleep timer has ended the music (changes under `play_lock`): what was
+    /// asked to play before it and is only getting there now stays paused.
+    slept: AtomicU64,
+    /// The `now_rev` of the track the timer last paused by the clock: should that track end all
+    /// the same (its last samples were on their way out), the next one doesn't start.
+    slept_in: AtomicU64,
 }
 
 /// A queue entry opened ahead of time, to join on after the current track (gapless).
@@ -264,12 +272,17 @@ struct Pulse {
     volume_mdb: Option<i64>,
     filter_step_seq: u64,
     dsd_step_seq: u64,
+    /// The sleep timer: over, the UI stops showing it.
+    sleep: Option<Sleep>,
 }
 
 /// The [`Pulse`] now; None while a track is starting (the next tick sees how it went).
 fn pulse(state: &AppState) -> Option<Pulse> {
     // (The other locks first, as `status` takes them: never one of them while holding the player.)
-    let queue_index = state.queue.lock().unwrap().index;
+    let (queue_index, sleep) = {
+        let q = state.queue.lock().unwrap();
+        (q.index, q.sleep)
+    };
     let advance_error = state.advance_error.lock().unwrap().is_some();
     let player = player_now(state)?;
     let p = player.as_ref();
@@ -286,6 +299,7 @@ fn pulse(state: &AppState) -> Option<Pulse> {
         volume_mdb: p.and_then(|p| p.volume_db()).map(|db| (db * 1000.0).round() as i64),
         filter_step_seq: state.filter_step_seq.load(Ordering::Acquire),
         dsd_step_seq: state.dsd_step_seq.load(Ordering::Acquire),
+        sleep,
     };
     Some(pulse)
 }
@@ -618,6 +632,8 @@ struct StatusDto {
     /// `now_playing`'s yet; then the signal's own count.
     bit_perfect: Option<bool>,
     source_truncated: Option<bool>,
+    /// The sleep timer, while one is set (see `set_sleep_timer`).
+    sleep: Option<SleepDto>,
 }
 
 /// A track's gain as the readout shows it (see `SignalDto`'s `level_*`).
@@ -1405,6 +1421,7 @@ async fn play_file(
     if let Some(g) = generation {
         state.play_gens.arrived(g);
     }
+    let slept = state.slept.load(Ordering::Acquire);
     let device = find_device(&device_uid)?;
     let file = PathBuf::from(&path);
     // A file on the network that plays from a copy (DSD and the like): fetched first, so the
@@ -1435,7 +1452,9 @@ async fn play_file(
     if generation.is_some_and(|g| !state.play_gens.may_begin(g)) {
         return Err(UserError::PlaySuperseded);
     }
-    let now = begin(&state, &device, file, track, exclusive, start_at.unwrap_or(0.0), paused.unwrap_or(false), wire, dsd_note)?;
+    // The sleep timer's time came while it opened (a slow share): loaded, but not a sound.
+    let paused = paused.unwrap_or(false) || state.slept.load(Ordering::Acquire) != slept;
+    let now = begin(&state, &device, file, track, exclusive, start_at.unwrap_or(0.0), paused, wire, dsd_note)?;
     if let Some(i) = index {
         state.queue.lock().unwrap().index = Some(i);
     }
@@ -1470,9 +1489,10 @@ fn now_playing(state: State<'_, AppState>) -> Option<NowPlayingDto> {
     state.now.lock().unwrap().clone()
 }
 
-/// Start queue entry `i` on the output the current track plays on. On failure the queue
-/// stops there, with the reason for the UI. Call with `play_lock` held.
-fn play_queue_at(state: &AppState, i: usize) {
+/// Start queue entry `i` on the output the current track plays on (`paused`: only load it, for
+/// Play to start). On failure the queue stops there, with the reason for the UI. Call with
+/// `play_lock` held.
+fn play_queue_at(state: &AppState, i: usize, paused: bool) {
     let Some((device_uid, exclusive, wire)) =
         state.current.lock().unwrap().as_ref().map(|c| (c.device_uid.clone(), c.exclusive, c.wire))
     else {
@@ -1497,7 +1517,7 @@ fn play_queue_at(state: &AppState, i: usize) {
                 t
             }
         };
-        begin(state, &device, file.clone(), track, exclusive, 0.0, false, wire, note)
+        begin(state, &device, file.clone(), track, exclusive, 0.0, paused, wire, note)
     });
     state.queue.lock().unwrap().index = Some(i);
     if let Err(e) = result {
@@ -1510,21 +1530,94 @@ fn play_queue_at(state: &AppState, i: usize) {
 }
 
 /// At the end of a track, start the one that follows it in the queue (with repeat on, that
-/// may be the first track, or the same one) on the same output. True when the last track has
-/// played out and nothing follows (the player sits finished).
+/// may be the first track, or the same one) on the same output. With the sleep timer at the end
+/// of the track the next one is only loaded, paused: Play goes on from there. True when the last
+/// track has played out and nothing follows (the player sits finished).
 fn advance(state: &AppState) -> bool {
     let _one = state.play_lock.lock().unwrap();
-    if !state.player.lock().unwrap().as_ref().is_some_and(|p| p.is_finished()) {
+    let Some(paused) = state.player.lock().unwrap().as_ref().filter(|p| p.is_finished()).map(|p| p.is_paused()) else {
         return false;
+    };
+    // (A channel check or a blind test has no `current`: its end isn't a track's.)
+    let of_queue = state.current.lock().unwrap().is_some();
+    let (next, ends) = {
+        let mut q = state.queue.lock().unwrap();
+        let ends = of_queue && q.sleep.take_if(|s| *s == Sleep::AfterTrack).is_some();
+        (q.after(), ends)
+    };
+    if ends {
+        log::info!("sleep timer: the track has ended, the music stays paused");
+        fell_asleep(state);
     }
-    let next = state.queue.lock().unwrap().following();
+    // Paused by the timer as it ended?
+    let asleep = paused && state.slept_in.load(Ordering::Acquire) == state.now_rev.load(Ordering::Acquire);
     match next {
         Some(i) => {
-            play_queue_at(state, i);
+            play_queue_at(state, i, ends || asleep);
             false
         }
         None => true,
     }
+}
+
+/// The sleep timer has ended the music: nothing asked for before starts it again by itself, a
+/// call's end or a track still opening. Call with `play_lock` held.
+fn fell_asleep(state: &AppState) {
+    // (First: a call that ended before this has asked for its music under the old count, one
+    // that ends after it asks for nothing.)
+    #[cfg(target_os = "android")]
+    media::stays_paused();
+    state.slept.fetch_add(1, Ordering::AcqRel);
+}
+
+/// The sleep timer's time is up: pause what plays, and leave it paused (also after a call it
+/// was paused for already, and what is still opening to play).
+fn sleep_if_due(state: &AppState) {
+    let due = |q: &Queue| q.sleep.is_some_and(|s| s.due(boot_clock::now()));
+    if !due(&state.queue.lock().unwrap()) {
+        return;
+    }
+    // (In turn with a start: what is starting is paused once it plays.)
+    let _one = state.play_lock.lock().unwrap();
+    let next = {
+        let mut q = state.queue.lock().unwrap();
+        // (Set anew while we waited?)
+        if !due(&q) {
+            return;
+        }
+        q.sleep = None;
+        q.after()
+    };
+    log::info!("sleep timer: time is up, pausing");
+    fell_asleep(state);
+    state.slept_in.store(state.now_rev.load(Ordering::Acquire), Ordering::Release);
+    let ended = {
+        let player = state.player.lock().unwrap();
+        let Some(p) = player.as_ref() else { return };
+        if !p.is_finished() {
+            p.set_paused(true);
+        }
+        p.is_finished()
+    };
+    // Between two tracks: the next one waits, instead of starting.
+    if ended && let Some(i) = next {
+        play_queue_at(state, i, true);
+    }
+}
+
+/// Sees to `timer` beside the queue thread, which may be busy when its time comes: opening the
+/// next track ahead from a slow share can take it a minute. Ends with the timer.
+fn watch_sleep(app: tauri::AppHandle, timer: Sleep) {
+    use tauri::Manager;
+    let watch = move || {
+        let state = app.state::<AppState>();
+        while state.queue.lock().unwrap().sleep == Some(timer) {
+            std::thread::sleep(Duration::from_millis(500));
+            sleep_if_due(&state);
+        }
+    };
+    // (Without it the queue thread's own look is what there is.)
+    let _ = std::thread::Builder::new().name("hifi-sleep".into()).spawn(watch);
 }
 
 /// How long a finished queue keeps the DAC: a quick replay or a new track right after reuses
@@ -1748,10 +1841,17 @@ fn wanted_next(state: &AppState, before: f64) -> Option<WantNext> {
     if p.is_finished() {
         return None;
     }
-    let (index, path) = {
+    let next = {
         let q = state.queue.lock().unwrap();
-        let i = q.following()?;
-        (i, q.paths.get(i)?.clone())
+        q.following().and_then(|i| Some((i, q.paths.get(i)?.clone())))
+    };
+    let Some((index, path)) = next else {
+        // Nothing follows any more (the sleep timer was set to this track's end, the rest of the
+        // queue removed): one lined up already doesn't either, unless the player has taken it in.
+        if p.upcoming().is_some() {
+            p.clear_next();
+        }
+        return None;
     };
     // Forget what was lined up for a queue (or a DSD mode) that has changed since, but not
     // what the player has taken in already: that plays, and is shown when it does.
@@ -1799,6 +1899,14 @@ fn took_over(state: &AppState) {
         cur.track = heard;
         return;
     };
+    // The sleep timer was set to the end of the track before so near that end that the player
+    // had taken this one in already: it stops where it has just begun, at its start.
+    let ends = state.queue.lock().unwrap().sleep.take_if(|s| *s == Sleep::AfterTrack).is_some();
+    if ends {
+        log::info!("sleep timer: the track has ended, the next one pauses at its start");
+        p.set_paused(true);
+        p.seek(0.0);
+    }
     p.path = p.path.for_next(&heard);
     let mut signal = SignalDto::from(&p.path);
     signal.dsd_note = e.dsd_note.clone();
@@ -1826,12 +1934,15 @@ fn took_over(state: &AppState) {
         // the listener removed or moved after the player took it in plays all the same (it
         // can't be taken back), but names no place now: the queue goes on from where it stood.
         let mut q = state.queue.lock().unwrap();
-        let place = Some(e.index).filter(|&i| q.paths.get(i) == Some(&e.path)).or(q.following().filter(|&i| q.paths.get(i) == Some(&e.path)));
+        let place = Some(e.index).filter(|&i| q.paths.get(i) == Some(&e.path)).or(q.after().filter(|&i| q.paths.get(i) == Some(&e.path)));
         if place.is_some() {
             q.index = place;
         }
     }
     record_now(state, next, device_name, signal);
+    if ends {
+        fell_asleep(state);
+    }
 }
 
 /// The lined-up track for queue entry `i`, if it was opened ahead.
@@ -1857,7 +1968,7 @@ pub(crate) fn jump(state: &AppState, delta: i64) {
         return;
     }
     let Some(i) = state.queue.lock().unwrap().step(delta) else { return };
-    play_queue_at(state, i);
+    play_queue_at(state, i, false);
 }
 
 /// The previous queue entry, however far into the track (Android's long press of the volume
@@ -1868,7 +1979,7 @@ pub(crate) fn previous_entry(state: &AppState) {
     let _one = state.play_lock.lock().unwrap();
     let before = state.queue.lock().unwrap().step(-1);
     match before {
-        Some(i) => play_queue_at(state, i),
+        Some(i) => play_queue_at(state, i, false),
         None => restart_from_top(state),
     }
 }
@@ -1917,6 +2028,7 @@ impl StatusDto {
         wired_volume: Option<f32>,
         filter_step: Option<upsampling::FilterStep>,
         dsd_step: Option<dsd_out::DsdStep>,
+        sleep: Option<SleepDto>,
     ) -> Self {
         Self {
             active: false,
@@ -1942,13 +2054,17 @@ impl StatusDto {
             level: None,
             bit_perfect: None,
             source_truncated: None,
+            sleep,
         }
     }
 }
 
 #[tauri::command]
 fn status(state: State<'_, AppState>) -> StatusDto {
-    let queue_index = state.queue.lock().unwrap().index;
+    let (queue_index, sleep) = {
+        let q = state.queue.lock().unwrap();
+        (q.index, q.sleep.map(SleepDto::from))
+    };
     let now_rev = state.now_rev.load(Ordering::Acquire);
     let advance_error = state.advance_error.lock().unwrap().clone();
     let system_volume = output::system_volume();
@@ -1962,8 +2078,8 @@ fn status(state: State<'_, AppState>) -> StatusDto {
         let last = state.last_status.lock().unwrap().clone();
         return match last {
             // (Not its signal: that may be the track before's.)
-            Some(s) => StatusDto { buffering: true, finished: false, queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step, bit_perfect: None, source_truncated: None, ..s },
-            None => StatusDto { buffering: true, ..StatusDto::idle(queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step) },
+            Some(s) => StatusDto { buffering: true, finished: false, queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step, bit_perfect: None, source_truncated: None, sleep, ..s },
+            None => StatusDto { buffering: true, ..StatusDto::idle(queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step, sleep) },
         };
     };
     let mut heard = None;
@@ -2004,9 +2120,10 @@ fn status(state: State<'_, AppState>) -> StatusDto {
                 level,
                 bit_perfect: Some(bit_perfect),
                 source_truncated: Some(source_truncated),
+                sleep,
             }
         }
-        None => StatusDto::idle(queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step),
+        None => StatusDto::idle(queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step, sleep),
     };
     drop(player);
     // Only for the track `now_playing` names (one that just joined on isn't yet); then its
@@ -2072,6 +2189,21 @@ fn play_action(play: bool, output_gone: bool) -> PlayAction {
 /// started anew the same way: it has no error to show, only no output any more.
 pub(crate) fn set_playing(state: &AppState, play: bool) {
     let _one = state.play_lock.lock().unwrap();
+    set_playing_now(state, play);
+}
+
+/// A call is over: what was paused for it plays on, unless the sleep timer's time has come since
+/// Android said so (`slept`: the count then).
+#[cfg(target_os = "android")]
+pub(crate) fn resume_after_call(state: &AppState, slept: u64) {
+    let _one = state.play_lock.lock().unwrap();
+    if state.slept.load(Ordering::Acquire) == slept {
+        set_playing_now(state, true);
+    }
+}
+
+/// [`set_playing`], with `play_lock` held.
+fn set_playing_now(state: &AppState, play: bool) {
     if play {
         // (A channel check has no `current`: it asks nothing, as at its start.)
         let uid = state.current.lock().unwrap().as_ref().map(|c| c.device_uid.clone());
@@ -2146,6 +2278,8 @@ fn stop(state: State<'_, AppState>, generation: Option<u64>) {
         p.fade_out();
     }
     state.lined_up.lock().unwrap().clear();
+    // (A sleep timer for the end of the track: that track is gone. One by the clock goes on.)
+    state.queue.lock().unwrap().sleep.take_if(|s| *s == Sleep::AfterTrack);
     *state.current.lock().unwrap() = None;
     *state.now.lock().unwrap() = None;
     #[cfg(system_media)]
@@ -2173,6 +2307,22 @@ fn set_fades(state: State<'_, AppState>, on: bool) {
 #[tauri::command]
 fn set_crossfade(state: State<'_, AppState>, secs: f64) {
     state.crossfade_secs.store(crossfade::secs_from(secs), Ordering::Relaxed);
+}
+
+/// The sleep timer: the music pauses `minutes` from now, or when the track that plays ends
+/// (`end_of_track`); neither takes it off. Setting it again starts it over. It shows in
+/// `status`, and is over once it has paused the music.
+#[tauri::command]
+fn set_sleep_timer(state: State<'_, AppState>, minutes: Option<u32>, end_of_track: Option<bool>) {
+    let sleep = match minutes {
+        _ if end_of_track == Some(true) => Some(Sleep::AfterTrack),
+        Some(m) if m > 0 => Some(Sleep::after(m, boot_clock::now())),
+        _ => None,
+    };
+    state.queue.lock().unwrap().sleep = sleep;
+    if let (Some(timer @ Sleep::At(_)), Some(app)) = (sleep, APP.get()) {
+        watch_sleep(app.clone(), timer);
+    }
 }
 
 /// Replace the processing settings of the output `device_uid`. Everything off = bit-perfect.
@@ -2660,6 +2810,7 @@ fn start_up(app: &tauri::AppHandle) -> std::io::Result<()> {
                     None => {}
                 }
             }
+            sleep_if_due(&state);
             follow_queue(&state);
             if advance(&state) {
                 let since = *ended.get_or_insert_with(std::time::Instant::now);
@@ -2742,6 +2893,7 @@ macro_rules! with_commands {
             stop,
             set_fades,
             set_crossfade,
+            set_sleep_timer,
             set_dsp,
             set_bit_perfect_outputs,
             store_reads,
