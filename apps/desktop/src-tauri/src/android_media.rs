@@ -596,7 +596,13 @@ fn in_turn(app: AppHandle, cmd: jint) {
         });
         tx
     });
-    let slept = app.state::<AppState>().slept.load(Ordering::Acquire);
+    let state = app.state::<AppState>();
+    match cmd {
+        0 => _ = crate::key_pressed(&state, None),
+        1 | 2 => _ = crate::key_pressed(&state, Some(cmd == 1)),
+        _ => {}
+    }
+    let slept = state.slept.load(Ordering::Acquire);
     let _ = turns.send((app, cmd, slept));
 }
 

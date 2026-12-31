@@ -58,14 +58,11 @@ fn does(play: Option<bool>, playing: Option<bool>) -> Does {
 /// Play (`Some(true)`), Pause (`Some(false)`), or the one key for both (None).
 pub(crate) fn play(app: &AppHandle, play: Option<bool>) {
     let app = app.clone();
-    if play == Some(false) {
-        app.state::<AppState>().pauses.fetch_add(1, Ordering::AcqRel);
-    }
-    #[cfg(target_os = "ios")]
-    let pauses = app.state::<AppState>().pauses.load(Ordering::Acquire);
     #[cfg(target_os = "ios")]
     let play = now(&app, play);
     let slept = pressed(&app.state::<AppState>(), play);
+    #[cfg(target_os = "ios")]
+    let word = app.state::<AppState>().word.now();
     in_turn(move || {
         let state = app.state::<AppState>();
         // (A player whose output failed shows as paused: see `status`. iPhone: a queue played to
@@ -78,7 +75,7 @@ pub(crate) fn play(app: &AppHandle, play: Option<bool>) {
             #[cfg(target_os = "ios")]
             Does::Queue => {
                 if !crate::play_entry_again(&state, slept) {
-                    ask_ui_to_play(&app, pauses);
+                    ask_ui_to_play(&app, word);
                 }
             }
             Does::Nothing => {}
@@ -86,11 +83,11 @@ pub(crate) fn play(app: &AppHandle, play: Option<bool>) {
     });
 }
 
-/// The sleep timer's count as a key is pressed: the timer ending the music before the press has its
-/// turn has the last word. Not a timer that was over by the press (it can be, an iPhone's app was
+/// What a press leaves behind at once: the last word (`AppState::word`), and the sleep timer's count
+/// as it is pressed: the timer ending the music before the press has its turn goes before it. Not a timer that was over by the press (it can be, an iPhone's app was
 /// asleep at the time): the listener wants music after it. Never waits.
 fn pressed(state: &AppState, play: Option<bool>) -> u64 {
-    if play.unwrap_or_else(|| crate::player_now(state).is_some_and(|p| p.as_ref().is_none_or(|p| p.is_paused()))) {
+    if crate::key_pressed(state, play) == Some(true) {
         crate::drop_overdue_sleep(state);
     }
     state.slept.load(Ordering::Acquire)
@@ -123,10 +120,10 @@ fn now(app: &AppHandle, play: Option<bool>) -> Option<bool> {
 }
 
 /// iPhone: Play where the core has nothing to go by: the UI knows what waits (the place kept of
-/// the last time, say). The app stays awake until that is loaded. `pauses`: the count of Pauses as
-/// Play was pressed: one pressed since, with nothing loaded yet to pause, has the last word.
+/// the last time, say). The app stays awake until that is loaded. `word`: the last word as
+/// Play was pressed: a Pause since then, with nothing loaded yet to pause, goes before it.
 #[cfg(target_os = "ios")]
-fn ask_ui_to_play(app: &AppHandle, pauses: u64) {
+fn ask_ui_to_play(app: &AppHandle, word: u64) {
     let (app, awake) = (app.clone(), crate::apple_media::stay_awake());
     std::thread::spawn(move || {
         crate::remote_command(&app, "resume");
@@ -134,7 +131,7 @@ fn ask_ui_to_play(app: &AppHandle, pauses: u64) {
             std::thread::sleep(std::time::Duration::from_millis(100));
             let state = app.state::<AppState>();
             if state.player.lock().unwrap().is_some() {
-                if state.pauses.load(Ordering::Acquire) != pauses {
+                if state.word.paused_since(word) {
                     crate::set_playing(&state, false);
                 }
                 break;

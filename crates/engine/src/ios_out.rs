@@ -480,6 +480,8 @@ pub fn activate() -> Result<()> {
     let mut s = SESSION.lock().unwrap();
     if s.away && s.taken == taken {
         s.away = false;
+        // (Ours again because it was asked for.)
+        s.may_resume = true;
         s.back = Some(Instant::now());
     }
     Ok(())

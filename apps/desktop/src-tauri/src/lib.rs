@@ -244,9 +244,44 @@ struct AppState {
     /// The `now_rev` of the track the timer last paused by the clock: should that track end all
     /// the same (its last samples were on their way out), the next one doesn't start.
     slept_in: AtomicU64,
-    /// How many times Pause was pressed on the system's controls (media_keys.rs): a track the UI
-    /// asked for before it, still opening then, is loaded paused.
-    pauses: AtomicU64,
+    /// The last word from the system's controls (media keys, the lock screen, headphones): a track
+    /// asked for before a Pause, and still opening then, is loaded paused.
+    word: LastWord,
+}
+
+/// Play or Pause, whichever was pressed last, and how many presses there were.
+#[derive(Default)]
+struct LastWord(AtomicU64);
+
+impl LastWord {
+    fn said(&self, play: bool) {
+        let mut was = self.now();
+        while let Err(now) = self.0.compare_exchange_weak(was, (((was >> 1) + 1) << 1) | u64::from(!play), Ordering::AcqRel, Ordering::Acquire) {
+            was = now;
+        }
+    }
+
+    /// Where it stands, for [`Self::paused_since`].
+    fn now(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+
+    /// Something was pressed since `then`, and the last of it was Pause.
+    fn paused_since(&self, then: u64) -> bool {
+        let now = self.now();
+        now != then && now & 1 == 1
+    }
+}
+
+/// Play (`Some(true)`), Pause (`Some(false)`) or the one key for both was pressed: what it means
+/// goes down as the last word. None: the one key while a track is starting, which its turn tells.
+/// Never waits.
+fn key_pressed(state: &AppState, play: Option<bool>) -> Option<bool> {
+    let means = play.or_else(|| player_now(state).map(|p| p.as_ref().is_none_or(|p| p.is_paused() || p.is_finished() || p.output_error().is_some())));
+    if let Some(play) = means {
+        state.word.said(play);
+    }
+    means
 }
 
 /// A queue entry opened ahead of time, to join on after the current track (gapless).
@@ -1531,7 +1566,7 @@ async fn play_file(
         state.play_gens.arrived(g);
     }
     let taken = audio_taken();
-    let (slept, pauses) = (state.slept.load(Ordering::Acquire), state.pauses.load(Ordering::Acquire));
+    let (slept, word) = (state.slept.load(Ordering::Acquire), state.word.now());
     let device = find_device(&device_uid)?;
     let file = PathBuf::from(&path);
     // A file on the network that plays from a copy (DSD and the like): fetched first, so the
@@ -1566,7 +1601,7 @@ async fn play_file(
     }
     // The sleep timer's time came while it opened (a slow share), or Pause was pressed on the
     // lock screen or the keyboard: loaded, but not a sound.
-    let paused = paused.unwrap_or(false) || state.slept.load(Ordering::Acquire) != slept || state.pauses.load(Ordering::Acquire) != pauses;
+    let paused = paused.unwrap_or(false) || state.slept.load(Ordering::Acquire) != slept || state.word.paused_since(word);
     let now = begin(&state, taken, &device, file, track, exclusive, start_at.unwrap_or(0.0), paused, wire, dsd_note)?;
     if let Some(i) = index {
         state.queue.lock().unwrap().index = Some(i);
@@ -3476,6 +3511,25 @@ mod tests {
         assert!(matches!(restart_with(&state, Some(12.0), None, None), Ok(None)));
         assert_eq!(seek_in_place(&state, 12.0), None);
         assert_eq!(*state.resume_at.lock().unwrap(), None);
+    }
+
+    /// A track that opens while the keys are pressed goes by the last of them.
+    #[test]
+    fn the_last_key_pressed_has_the_word() {
+        let word = LastWord::default();
+        let asked = word.now();
+        assert!(!word.paused_since(asked));
+        word.said(false);
+        assert!(word.paused_since(asked));
+        word.said(true);
+        assert!(!word.paused_since(asked));
+        word.said(false);
+        // Asked for after the Pause: it plays.
+        assert!(word.paused_since(asked) && !word.paused_since(word.now()));
+        // With nothing loaded the one key means Play.
+        let state = AppState::default();
+        assert_eq!((key_pressed(&state, None), key_pressed(&state, Some(false))), (Some(true), Some(false)));
+        assert!(state.word.paused_since(0));
     }
 
     /// Play on an iPhone's lock screen with nothing played since the app came up, or after a

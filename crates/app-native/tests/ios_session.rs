@@ -210,6 +210,8 @@ fn within(secs: f64, what: &str, mut is: impl FnMut() -> bool) {
 #[track_caller]
 fn stays_paused(secs: f64) {
     within(1.0, "paused", || status()["paused"] == true);
+    // (The buffer the output is on, and the fade in it, still play out.)
+    std::thread::sleep(Duration::from_millis(80));
     let (at, until) = (position(), Instant::now() + Duration::from_secs_f64(secs));
     while Instant::now() < until {
         let s = status();

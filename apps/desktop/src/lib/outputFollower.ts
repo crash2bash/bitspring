@@ -75,8 +75,8 @@ export class OutputFollower {
   private pausing: Promise<void> = Promise.resolve();
   /** The latest move made here, until it is over. */
   private moving: Promise<void> = Promise.resolve();
-  /** The stand-in picked last couldn't open the track. */
-  private standInRefused = false;
+  /** The stand-in that couldn't open the track, the last time one was picked. */
+  private refusedOn: string | null = null;
   /** Bumped on every plug and every output picked by hand: a plug still waiting for its output
    *  gives way to whatever came after it. */
   private plugs = 0;
@@ -127,7 +127,7 @@ export class OutputFollower {
         if (this.leftBehind !== null) this.standIn = local.uid;
         // (What follows waits for it: a DAC just plugged in may be the one that stands in.)
         this.moving = h.select(local.uid).then((refused) => {
-          this.standInRefused = !!refused;
+          this.refusedOn = refused ? local.uid : null;
         });
       }
     }
@@ -141,7 +141,7 @@ export class OutputFollower {
     const h = this.host;
     if (arrived.length) this.plugs++;
     const mine = this.plugs;
-    this.standInRefused = false;
+    this.refusedOn = null;
     await this.started;
     const before = h.selected;
     // (An output left behind may be on its way back, listed a little later: looked for as one
@@ -175,7 +175,7 @@ export class OutputFollower {
     await this.moving;
     // (Not on an output that refused the track: the music is back where it was.)
     const there = mine === this.plugs && arrived.includes(h.selected) && isDac(h.devices.find((d) => d.uid === h.selected));
-    if (there && !this.standInRefused && h.playOnPlug && !h.loading && !h.testing && !h.blindTest) await h.resume();
+    if (there && this.refusedOn !== h.selected && h.playOnPlug && !h.loading && !h.testing && !h.blindTest) await h.resume();
   }
 
   /** The listener picked output `uid` by hand (said before it is selected). */

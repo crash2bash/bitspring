@@ -462,6 +462,23 @@ test("one DAC pulled out as another is plugged in: the track moves first, then i
   assert.ok(p.playing);
 });
 
+test("plugged in again while the stand-in still tries to open, it plays on all the same", async () => {
+  const p = new Player([system, dac, other], dac);
+  p.playOnPlug = true;
+  p.wontOpen.add(other.uid);
+  let open;
+  p.holdOpening = new Promise((done) => (open = done));
+  const gone = p.change([system, other]);
+  await settled();
+  assert.equal(p.selected, other.uid);
+  const back = p.change([system, dac, other], dac);
+  await settled();
+  open();
+  await Promise.all([gone, back]);
+  assert.equal(p.selected, dac.uid);
+  assert.equal(p.resumes, 1);
+});
+
 test("it plays nowhere else: not where the DAC refused, nor for a display", async () => {
   const p = new Player([system], system);
   p.playOnPlug = true;
