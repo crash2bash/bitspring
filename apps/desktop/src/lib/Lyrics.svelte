@@ -16,7 +16,7 @@
     status,
     onseek,
   }: {
-    now: NowPlaying;
+    now: Pick<NowPlaying, "path" | "title" | "artist" | "album" | "duration">;
     status: Status;
     onseek: (seconds: number) => void;
   } = $props();

@@ -158,3 +158,19 @@ test("library tabs, pinned folders and folders played through go between the app
   assert.ok(restoreUi(there, { "lib.tabs": "folders", "net.pins": { pin } }));
   assert.equal(there.length, 0);
 });
+
+test("play on a plug goes between the apps, and only as a switch", () => {
+  const there = store();
+  assert.ok(restoreUi(there, { playOnPlug: true, deviceByHand: "alsa:Q7:0" }));
+  assert.deepEqual(packUi(there), { playOnPlug: true, deviceByHand: "alsa:Q7:0" });
+  assert.ok(restoreUi(there, { playOnPlug: "yes", deviceByHand: ["alsa:Q7:0"] }));
+  assert.equal(there.length, 0);
+});
+
+test("where the queue was started goes between the apps, as a text", () => {
+  const there = store();
+  assert.ok(restoreUi(there, { playedFrom: "folder\t/Music/Halvorsen Quartet" }));
+  assert.deepEqual(packUi(there), { playedFrom: "folder\t/Music/Halvorsen Quartet" });
+  assert.ok(restoreUi(there, { playedFrom: { kind: "folder" } }));
+  assert.equal(there.length, 0);
+});

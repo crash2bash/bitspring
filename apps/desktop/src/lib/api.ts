@@ -1,10 +1,11 @@
 // Typed wrapper over the Rust commands in src-tauri/src/lib.rs.
 // Outside Tauri (plain browser, for layout work) it falls back to mock data.
 import { invoke } from "@tauri-apps/api/core";
-import { mock, mockCover } from "./mock";
+import { mock, mockCover, mockListen } from "./mock";
 import { num, t, tn } from "./i18n.svelte";
 import type { Repeat } from "./playOrder";
-import { filePath, folderName } from "./paths";
+import { filePath, folderName, isNetworkPath } from "./paths";
+import { isNetworkUid } from "./outputPlug";
 
 export interface Device {
   uid: string;
@@ -760,11 +761,6 @@ export interface NetEntry {
   art?: string | null;
 }
 
-/** A track on the network: a media server's file (http://…) or one on a share (smb://…). */
-export function isNetworkPath(path: string | null | undefined): boolean {
-  return !!path && /^(http|smb):\/\//i.test(path);
-}
-
 /** A track that is no file here (a streaming service's, or one on the network): the tag
  *  editor, the folder, the heart, the quality and rip checks and the blind test are not for it. */
 export function isRemoteTrack(path: string | null | undefined): boolean {
@@ -799,9 +795,12 @@ export const isIOS =
 export const isAndroid =
   typeof navigator !== "undefined" &&
   (/Android/.test(navigator.userAgent) || (!("__TAURI_INTERNALS__" in window) && new URLSearchParams(location.search).has("android")));
-/** Linux desktops. */
-export const isLinux = typeof navigator !== "undefined" && navigator.userAgent.includes("Linux") && !navigator.userAgent.includes("Android");
-export const isMac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac") && !isIOS && !isAndroid;
+/** Linux desktops (or, for layout work in a browser elsewhere, ?linux). */
+export const isLinux =
+  typeof navigator !== "undefined" &&
+  ((navigator.userAgent.includes("Linux") && !navigator.userAgent.includes("Android")) ||
+    (!("__TAURI_INTERNALS__" in window) && new URLSearchParams(location.search).has("linux")));
+export const isMac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac") && !isIOS && !isAndroid && !isLinux;
 /** Below maximum iOS may scale the samples. The engine reports the volume only where it can
  *  (the speaker, Bluetooth…): on a wired DAC iOS hands it to the DAC or locks it at full scale,
  *  and there it is null. Full from 0.999, as the engine counts it for DoP. */
@@ -842,6 +841,14 @@ export function osMixer(): string {
 
 function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   return inTauri ? invoke<T>(cmd, args) : mock<T>(cmd, args);
+}
+
+/** Hears `event` of the core's from now on; answers with what stops it. (In a browser: the
+ *  stand-in's, see mock.ts.) */
+export async function listenTo<T>(event: string, run: (payload: T) => void): Promise<() => void> {
+  if (!inTauri) return mockListen(event, run as (payload: unknown) => void);
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<T>(event, ({ payload }) => run(payload));
 }
 
 /** What the quality check concludes about a file (see the engine's quality.rs). */
@@ -898,6 +905,9 @@ export const api = {
   setFades: (on: boolean) => call<void>("set_fades", { on }),
   /** Crossfades between tracks of different albums, `secs` long; 0 = off. */
   setCrossfade: (secs: number) => call<void>("set_crossfade", { secs }),
+  /** The sleep timer: the music pauses `minutes` from now, or when the track that plays ends;
+   *  neither turns it off. It runs in the core and shows in the status (`sleep`). */
+  setSleepTimer: (minutes: number | null, endOfTrack = false) => call<void>("set_sleep_timer", { minutes, endOfTrack }),
   /** The outputs (settings keys) in Bit-perfect mode, all of them: no processing, no EQ, no
    *  crossfade or fades there, whatever is kept for them. What plays restarts in place if its
    *  output came in or left: its new signal path, else null. `restart` false: what plays isn't
@@ -1052,7 +1062,7 @@ export function clock(secs: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-export { filePath };
+export { filePath, isNetworkPath, isNetworkUid };
 
 export function fileName(p: string): string {
   // (A backslash parts folders in a Windows path only: see paths.ts.)
@@ -1137,11 +1147,6 @@ export type RemoteCommand =
   | { kind: "seek"; secs: number }
   | { kind: "jump"; index: number }
   | { kind: "play" | "enqueue"; paths: string[]; index: number };
-
-/** The uid of a network player (UPnP or Chromecast), which may take a moment to be found. */
-export function isNetworkUid(uid: string): boolean {
-  return uid.startsWith("upnp:") || uid.startsWith("cast:");
-}
 
 /** A device name as shown. */
 export function deviceLabel(name: string): string {

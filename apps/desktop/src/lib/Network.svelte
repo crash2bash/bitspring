@@ -598,13 +598,19 @@
         <ul class="list" aria-label={t("lib.folders")} bind:this={listEl}>
           {#if from > 0}<li class="rest" aria-hidden="true" style:height="{from * rowHeight}px"></li>{/if}
           {#each drawn as f, k (f.id)}
+            <!-- A media server's album folder names its artist. (With that line or without, a row
+                 is as tall as its picture: the window below counts on it.) -->
+            {@const artist = f.artist ?? f.albumArtist}
             <li aria-setsize={windowed ? folders.length : undefined} aria-posinset={windowed ? from + k + 1 : undefined}>
               <button class="open" onclick={() => openFolder(f)} use:hold={(x, y) => openPinMenu(pinOf(f), x, y)} aria-label={t("lib.openFolder", { name: f.title })}>
                 <span class="thumb" aria-hidden="true" use:seen={() => wantArt(f.art)}>
                   {@render folderSign()}
                   {#if f.art && art.get(f.art)}<img src={art.get(f.art)} alt="" decoding="async" />{/if}
                 </span>
-                <span class="words"><span class="name">{f.title}</span></span>
+                <span class="words">
+                  <span class="name">{f.title}</span>
+                  {#if artist}<span class="facts-line"><span class="fx">{artist}</span></span>{/if}
+                </span>
               </button>
               {#if pinnedHere.has(f.id)}<span class="pinned" role="img" aria-label={t("net.pinnedOne")} title={t("net.pinnedOne")}>{@render pinSign(true, 14)}</span>{/if}
               {@render more(t("lib.folderActions"), (e) => pinMenuFrom(pinOf(f), e))}

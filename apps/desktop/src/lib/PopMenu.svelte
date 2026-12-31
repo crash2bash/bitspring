@@ -8,12 +8,15 @@
 
   let {
     at,
+    above = false,
     label,
     onclose,
     children,
   }: {
     /** Where it was asked for (window coordinates): its top corner goes there. */
     at: { x: number; y: number };
+    /** It stands on that point instead, where it fits: over the key that opened it. */
+    above?: boolean;
     /** What the menu is, for a screen reader. */
     label: string;
     onclose: () => void;
@@ -40,7 +43,8 @@
     const [w, h] = [el.offsetWidth, el.offsetHeight];
     const m = 8;
     const left = Math.max(m, Math.min(at.x, innerWidth - w - m));
-    const top = at.y + h + m <= innerHeight ? at.y : at.y - h >= m ? at.y - h : Math.max(m, innerHeight - h - m);
+    const fitsAbove = at.y - h >= m;
+    const top = above && fitsAbove ? at.y - h : at.y + h + m <= innerHeight ? at.y : fitsAbove ? at.y - h : Math.max(m, innerHeight - h - m);
     if (left !== pos.left || top !== pos.top || !pos.shown) pos = { left, top, shown: true };
   }
 
