@@ -1470,7 +1470,13 @@ public sealed partial class PlayerStore : ObservableObject
         Shuffle = on;
         settings.Put("shuffle", on);
         MirrorModes();
-        SetQueue(q.Reordered(on ? PlayOrder.Shuffled(q.Paths.Count, q.Index, Random.Shared) : PlayOrder.Straight(q.Straight)));
+        var order = on ? PlayOrder.Shuffled(q.Paths.Count, q.Index, Random.Shared) : PlayOrder.Straight(q.Straight);
+        if (starting >= 0)
+        {
+            // (The entry still opening moves with the others: see Move.)
+            starting = (q with { Index = starting }).Reordered(order).Index;
+        }
+        SetQueue(q.Reordered(order));
         // (The queue may stand as it did, when its order was the straight one already.)
         WatchPlayOn();
     }

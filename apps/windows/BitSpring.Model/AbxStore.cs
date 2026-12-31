@@ -20,6 +20,9 @@ public sealed partial class AbxStore(PlayerApi api, PlayerStore player, IUiDispa
     public static readonly TimeSpan Follow = TimeSpan.FromMilliseconds(200);
 
     private Interrupted? interrupted;
+
+    /// <summary>The sleep timer there was as the test began.</summary>
+    private SleepTimer? sleep;
     private int generation;
     private CancellationTokenSource? timer;
     private Task? starting;
@@ -69,6 +72,7 @@ public sealed partial class AbxStore(PlayerApi api, PlayerStore player, IUiDispa
             return Task.CompletedTask;
         }
         interrupted = player.Interruption();
+        sleep = player.Status.Sleep;
         int mine = ++generation;
         View = new AbxView();
         Position = Duration = 0;
@@ -325,7 +329,7 @@ public sealed partial class AbxStore(PlayerApi api, PlayerStore player, IUiDispa
         {
             return;
         }
-        var was = interrupted;
+        var (was, slept) = (interrupted, sleep);
         interrupted = null;
         Request = null;
         generation++;
@@ -356,20 +360,21 @@ public sealed partial class AbxStore(PlayerApi api, PlayerStore player, IUiDispa
         await ui.Resume();
         player.HandOver(false);
         bool outputGone = await player.LookAtOutputsMissedAsync();
-        bool active;
+        bool active = false, asleep = false;
         try
         {
-            active = (await api.StatusAsync().ConfigureAwait(false)).Active;
+            var s = await api.StatusAsync().ConfigureAwait(false);
+            (active, asleep) = (s.Active, SleepTimer.RanOut(slept, s.Sleep));
         }
         catch (Exception)
         {
-            active = false;
         }
         await ui.Resume();
         if (resume && was is not null && Abx.ResumeAfter(was, player.Queue, active))
         {
-            // (Its output went during the test: not out loud on another one.)
-            await player.ResumeAsync(outputGone ? was with { Paused = true } : was);
+            // (Its output went during the test: not out loud on another one. Nor after the sleep
+            // timer's time, which came during it.)
+            await player.ResumeAsync(outputGone || asleep ? was with { Paused = true } : was);
         }
     }
 }

@@ -17,6 +17,13 @@ public sealed record SleepTimer
 
     /// <summary>How long that is from the core's answer on, in milliseconds (0 once it is over); null as <see cref="EndsAt"/> is.</summary>
     public long? LeftMs { get; set; }
+
+    /// <summary>
+    /// Whether the timer <paramref name="was"/> ended the music since: one by the clock that is
+    /// there no more (<paramref name="now"/>), or whose time is up. (One set anew is another.)
+    /// </summary>
+    public static bool RanOut(SleepTimer? was, SleepTimer? now) =>
+        was?.EndsAt is not null && (now is null || now.LeftMs is <= 0);
 }
 
 /// <summary>

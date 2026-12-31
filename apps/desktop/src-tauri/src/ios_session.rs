@@ -87,18 +87,17 @@ fn go_on(state: &AppState, slept: u64) {
         // (A blind or channel test has no `current`: nothing here started it.)
         let loaded = state.current.lock().unwrap().is_some();
         // (Ours first: what route there is without that says little.)
-        let back = loaded
-            && ios_out::activate().is_ok()
-            && state.player.lock().unwrap().as_ref().is_some_and(|p| p.route_is_back(!last));
-        if back || last || !loaded {
+        let back = (loaded && ios_out::activate().is_ok()).then(|| state.player.lock().unwrap().as_ref()?.route_is_back(!last)).flatten();
+        if back.is_some() || last || !loaded {
             break back;
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    if back {
+    if let Some(there) = back {
         // (Asked once more in turn: the listener may have paused it, or loaded another track paused,
-        // while iOS was asked for the audio.)
-        crate::set_playing_if(state, true, slept, || rules().starting());
+        // while iOS was asked for the audio. And there only: headphones gone again by then must not
+        // leave the music to the speaker.)
+        crate::set_playing_if(state, true, slept, Some(&there), || rules().starting());
     }
     rules().settled();
 }

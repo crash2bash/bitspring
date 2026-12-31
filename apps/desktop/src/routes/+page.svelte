@@ -47,7 +47,7 @@
   import { OutputFollower, type Place } from "$lib/outputFollower";
   import { dropGone, seekWaiting, spotToKeep, stillThere, type SavedPlace, type SavedQueue, type Shown, type Waiting } from "$lib/resume";
   import { databaseShelf, PlaceStore } from "$lib/resumeStore";
-  import { secondsLeft, sleepFrom, untilNextSecond, type SleepTimer } from "$lib/sleepTimer";
+  import { ranOut, secondsLeft, sleepFrom, untilNextSecond, type SleepTimer } from "$lib/sleepTimer";
   import SleepMenu from "$lib/SleepMenu.svelte";
   import { bitPerfectOffer, bitPerfectPossible, keptWithoutExclusive, modeNeedsExclusive, offersModeHint, savedBitPerfect, withBitPerfect } from "$lib/bitPerfect";
 
@@ -1084,14 +1084,14 @@
   }
 
   /** What a blind test interrupted: it plays on from there when the test is closed. */
-  let interrupted: { path: string; index: number; position: number; paused: boolean } | null = null;
+  let interrupted: { path: string; index: number; position: number; paused: boolean; sleep: Status["sleep"] } | null = null;
   $effect(() => {
     if (!abx.request) return;
     untrack(() => {
       keep();
       blindTest = true;
       const playing = status.active && !status.finished && !testing && index >= 0 && index < queue.length;
-      interrupted = playing ? { path: queue[index], index, position: status.position, paused: status.paused } : null;
+      interrupted = playing ? { path: queue[index], index, position: status.position, paused: status.paused, sleep: status.sleep } : null;
       outputs.testBegins();
     });
   });
@@ -1105,8 +1105,11 @@
       // (Its output went meanwhile: it waits, paused, on the one that took its place.)
       const outputGone = await outputs.testEnded();
       // (Closed before the test had taken the output: the music never stopped.)
-      if (!was || queue[was.index] !== was.path || (await api.status()).active) return;
-      await playIndex(was.index, was.position, was.paused || outputGone);
+      if (!was || queue[was.index] !== was.path) return;
+      const s = await api.status();
+      if (s.active) return;
+      // (The sleep timer's time came during the test: the music doesn't start again after it.)
+      await playIndex(was.index, was.position, was.paused || outputGone || ranOut(was.sleep, s.sleep));
     } finally {
       blindTest = false;
     }

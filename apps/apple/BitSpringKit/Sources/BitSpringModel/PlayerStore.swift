@@ -1581,6 +1581,8 @@ public final class PlayerStore {
             if arrived.contains(selected) {
                 let back = selected
                 await movingByItself?.value
+                // (Or it stands in for one that went at the same moment.)
+                await switching?.value
                 await playIfPlugged(back, mine)
                 return
             }

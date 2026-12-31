@@ -37,6 +37,14 @@ public struct SleepTimer: Codable, Sendable, Hashable {
     }
 }
 
+/// Whether the timer `was` ended the music since: one by the clock that is there no more, or whose
+/// time is up at `now`. (One set anew meanwhile is another.)
+public func ranOut(_ was: SleepTimer?, now timer: SleepTimer?, at now: Int64 = SleepTimer.clock()) -> Bool {
+    guard was?.endsAt != nil else { return false }
+    guard let timer else { return true }
+    return timer.endsAt.map { $0 <= now } ?? false
+}
+
 extension Strings {
     /// What the timer will do, with `left` seconds to go: "The music pauses in 24:10", or when
     /// the track ends. Nil: none is set.

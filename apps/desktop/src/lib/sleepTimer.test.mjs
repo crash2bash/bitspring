@@ -1,7 +1,7 @@
 // The sleep timer as the page counts it down (sleepTimer.ts), as the Android app's SleepTimerTest. Run: npm test
 import assert from "node:assert/strict";
 import test from "node:test";
-import { secondsLeft, sleepFrom, untilNextSecond } from "./sleepTimer.ts";
+import { ranOut, secondsLeft, sleepFrom, untilNextSecond } from "./sleepTimer.ts";
 
 test("the status says none, a time left or the end of the track", () => {
   assert.equal(sleepFrom(null, 0, null), null);
@@ -9,6 +9,15 @@ test("the status says none, a time left or the end of the track", () => {
   assert.equal(sleepFrom(undefined, 0, null), null);
   assert.deepEqual(sleepFrom({ endsAt: 1_860_000, leftMs: 1_800_000 }, 5000, null), { ends: 1_805_000 });
   assert.deepEqual(sleepFrom({ endsAt: null, leftMs: null }, 5000, null), { ends: null });
+});
+
+test("a timer that ran out during a blind test is told from one still set", () => {
+  assert.ok(ranOut({ leftMs: 60_000 }, null));
+  assert.ok(ranOut({ leftMs: 60_000 }, { leftMs: 0 }));
+  assert.ok(!ranOut({ leftMs: 60_000 }, { leftMs: 100 }));
+  assert.ok(!ranOut({ leftMs: 60_000 }, { leftMs: null }));
+  assert.ok(!ranOut({ leftMs: null }, null));
+  assert.ok(!ranOut(null, null));
 });
 
 test("the time left reaches zero only at the end", () => {

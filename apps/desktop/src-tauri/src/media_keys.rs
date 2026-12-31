@@ -58,6 +58,11 @@ fn does(play: Option<bool>, playing: Option<bool>) -> Does {
 /// Play (`Some(true)`), Pause (`Some(false)`), or the one key for both (None).
 pub(crate) fn play(app: &AppHandle, play: Option<bool>) {
     let app = app.clone();
+    if play == Some(false) {
+        app.state::<AppState>().pauses.fetch_add(1, Ordering::AcqRel);
+    }
+    #[cfg(target_os = "ios")]
+    let pauses = app.state::<AppState>().pauses.load(Ordering::Acquire);
     #[cfg(target_os = "ios")]
     let play = now(&app, play);
     let slept = pressed(&app.state::<AppState>(), play);
@@ -73,7 +78,7 @@ pub(crate) fn play(app: &AppHandle, play: Option<bool>) {
             #[cfg(target_os = "ios")]
             Does::Queue => {
                 if !crate::play_entry_again(&state, slept) {
-                    ask_ui_to_play(&app);
+                    ask_ui_to_play(&app, pauses);
                 }
             }
             Does::Nothing => {}
@@ -118,15 +123,20 @@ fn now(app: &AppHandle, play: Option<bool>) -> Option<bool> {
 }
 
 /// iPhone: Play where the core has nothing to go by: the UI knows what waits (the place kept of
-/// the last time, say). The app stays awake until that is loaded.
+/// the last time, say). The app stays awake until that is loaded. `pauses`: the count of Pauses as
+/// Play was pressed: one pressed since, with nothing loaded yet to pause, has the last word.
 #[cfg(target_os = "ios")]
-fn ask_ui_to_play(app: &AppHandle) {
+fn ask_ui_to_play(app: &AppHandle, pauses: u64) {
     let (app, awake) = (app.clone(), crate::apple_media::stay_awake());
     std::thread::spawn(move || {
         crate::remote_command(&app, "resume");
         for _ in 0..100 {
             std::thread::sleep(std::time::Duration::from_millis(100));
-            if app.state::<AppState>().player.lock().unwrap().is_some() {
+            let state = app.state::<AppState>();
+            if state.player.lock().unwrap().is_some() {
+                if state.pauses.load(Ordering::Acquire) != pauses {
+                    crate::set_playing(&state, false);
+                }
                 break;
             }
         }

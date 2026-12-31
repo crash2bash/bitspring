@@ -24,6 +24,14 @@ export function sleepFrom(said: { leftMs: number | null } | null | undefined, no
   return was && was.ends !== null && Math.abs(was.ends - ends) < JITTER_MS ? was : { ends };
 }
 
+/** Whether the timer `was` (a status's) ended the music since: by the clock, and there is none any
+ *  more, or its time is up. (One set anew meanwhile is another; at the end of the track none ends a
+ *  blind test's sound.) */
+export function ranOut(was: SleepSaid, now: SleepSaid): boolean {
+  return !!was && was.leftMs !== null && (!now || now.leftMs === 0);
+}
+type SleepSaid = { leftMs: number | null } | null | undefined;
+
 /** Whole seconds left, rounded up: 0 only once it is over. */
 export function secondsLeft(ends: number, now: number): number {
   return Math.ceil(Math.max(0, ends - now) / 1000);

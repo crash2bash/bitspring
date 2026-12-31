@@ -444,6 +444,24 @@ test("\"Play when headphones are connected\" plays what is paused, on the DAC", 
   assert.ok(!p.playing);
 });
 
+test("one DAC pulled out as another is plugged in: the track moves first, then it plays there", async () => {
+  const p = new Player([system, dac], dac);
+  p.playOnPlug = true;
+  let open;
+  p.holdOpening = new Promise((done) => (open = done));
+  const change = p.change([system, other], other);
+  await settled();
+  // (The new one is the stand-in too, and still opening the track.)
+  assert.equal(p.selected, other.uid);
+  assert.equal(p.resumes, 0);
+  open();
+  await change;
+  assert.deepEqual(p.starts, [{ on: other.uid, position: 77, paused: true }]);
+  assert.equal(p.resumes, 1);
+  assert.equal(p.track.on, other.uid);
+  assert.ok(p.playing);
+});
+
 test("it plays nowhere else: not where the DAC refused, nor for a display", async () => {
   const p = new Player([system], system);
   p.playOnPlug = true;

@@ -102,6 +102,22 @@ public sealed class CrashNotesTests : IDisposable
         Assert.True(CrashNotes.Compose("1", "W", "UI", new string('x', 20_000), when).Length < 6_200);
     }
 
+    /// <summary>The core's own examples (crash.rs), and .NET's stack.</summary>
+    [Theory]
+    [InlineData("can't open /Users/anna/Music/Björk/Homogenic/01 Hunter.flac: No such file", "can't open <path>")]
+    [InlineData("Could not find file 'C:\\Users\\Anna\\Music\\a b.flac'.", "Could not find file '<path>'.")]
+    [InlineData("D:/Music/x.flac", "<path>")]
+    [InlineData("GET https://streaming.example/track?token=abc123 → 403", "GET <path>")]
+    [InlineData("\\\\nas\\music\\x.flac", "<path>")]
+    [InlineData("   at A.B() in C:\\Users\\Anna\\src\\A.cs:line 12\n   at C.D()", "   at A.B() in <path>\n   at C.D()")]
+    [InlineData("rate 44.1/48 kHz and/or 16/24 bit, ratio 3:2, time 12:40", "rate 44.1/48 kHz and/or 16/24 bit, ratio 3:2, time 12:40")]
+    [InlineData("can't open <path>", "can't open <path>")]
+    public void NoPathOrAddressIsWritten(string error, string clean)
+    {
+        Assert.Equal(clean, CrashNotes.Scrub(error));
+        Assert.EndsWith(clean, CrashNotes.Compose("1", "W", "UI", "x " + error, DateTimeOffset.UtcNow));
+    }
+
     [Fact]
     public void TheyGoIntoTheCoresFileOneAfterAnother()
     {

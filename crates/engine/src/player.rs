@@ -477,8 +477,11 @@ impl Player {
     /// iPhone: after a call, whether its music may go on by itself on the route there is (see
     /// `ios_out::Player::route_is_back`).
     #[cfg(target_os = "ios")]
-    pub fn route_is_back(&self, soon: bool) -> bool {
-        matches!(&self.kind, Kind::Device(p) if p.route_is_back(soon))
+    pub fn route_is_back(&self, soon: bool) -> Option<String> {
+        match &self.kind {
+            Kind::Device(p) => p.route_is_back(soon),
+            _ => None,
+        }
     }
     /// Android: this player only holds the track's place, paused; Play starts the track anew.
     pub fn let_go(&mut self) {

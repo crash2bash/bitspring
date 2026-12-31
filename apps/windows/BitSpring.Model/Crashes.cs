@@ -153,8 +153,8 @@ public sealed partial class CrashStore : ObservableObject
 
 /// <summary>
 /// A note of what brought the app down, for the next start (App.kt's noteCrashes): an exception
-/// nothing caught, appended to the file the core keeps its own reports in, as it writes them. The
-/// core takes the paths out when it hands the reports over.
+/// nothing caught, appended to the file the core keeps its own reports in, as it writes them: with
+/// no path or address in it.
 /// </summary>
 public static class CrashNotes
 {
@@ -192,11 +192,65 @@ public static class CrashNotes
     /// <summary>One report, as the listener reads it (crash.rs's <c>compose</c>).</summary>
     public static string Compose(string version, string system, string thread, string error, DateTimeOffset when)
     {
-        string text = error.ReplaceLineEndings("\n").Trim();
+        string text = Scrub(error.ReplaceLineEndings("\n").Trim());
         return $"BitSpring {version} — error report\n"
             + $"Time: {when.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC\n"
             + $"System: {system}\nThread: {thread}\n"
             + $"Error (Windows app):\n{(text.Length > MaxText ? text[..MaxText] : text)}";
+    }
+
+    /// <summary>
+    /// Takes out whatever looks like a path or an address, from where it starts to the end of the
+    /// line, or to the closing quote when it is quoted (crash.rs's <c>scrub</c>, rule for rule).
+    /// </summary>
+    public static string Scrub(string text) => string.Join('\n', text.Split('\n').Select(ScrubLine));
+
+    private static string ScrubLine(string line)
+    {
+        var clean = new StringBuilder();
+        int i = 0;
+        while (i < line.Length)
+        {
+            if (!PathStarts(line, i))
+            {
+                clean.Append(line[i++]);
+                continue;
+            }
+            clean.Append("<path>");
+            char? close = i > 0 ? line[i - 1] switch { '“' => '”', '«' => '»', '"' or '\'' or '`' => line[i - 1], _ => null } : null;
+            int end = close is char c ? line.IndexOf(c, i) : -1;
+            if (end < 0)
+            {
+                break;
+            }
+            i = end;
+        }
+        return clean.ToString();
+    }
+
+    private static bool PathStarts(string line, int i)
+    {
+        if (i > 0 && (char.IsLetterOrDigit(line[i - 1]) || line[i - 1] is '_' or '.' or '-' or '/' or '\\' or '<'))
+        {
+            return false;
+        }
+        var rest = line.AsSpan(i);
+        char At(int n) => i + n < line.Length ? line[i + n] : '\0';
+        // /Users/…; ~/Music/…; C:\Users\…, D:/Music/…; \\server\share
+        if ((rest[0] == '/' && (char.IsLetterOrDigit(At(1)) || At(1) is '.' or '_' or '~') && rest[1..].Contains('/'))
+            || (rest[0] == '~' && At(1) == '/')
+            || (char.IsAsciiLetter(rest[0]) && At(1) == ':' && (At(2) is '\\' or '/') && At(3) != '/')
+            || (rest[0] == '\\' && At(1) == '\\'))
+        {
+            return true;
+        }
+        // file://…, https://…
+        int n = 0;
+        while (n < rest.Length && (char.IsAsciiLetterOrDigit(rest[n]) || rest[n] is '+' or '-' or '.'))
+        {
+            n++;
+        }
+        return n >= 2 && char.IsAsciiLetter(rest[0]) && rest[n..].StartsWith("://");
     }
 
     /// <summary><paramref name="report"/> after those in the file already, parted from them as the core parts its own.</summary>

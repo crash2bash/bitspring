@@ -244,6 +244,9 @@ struct AppState {
     /// The `now_rev` of the track the timer last paused by the clock: should that track end all
     /// the same (its last samples were on their way out), the next one doesn't start.
     slept_in: AtomicU64,
+    /// How many times Pause was pressed on the system's controls (media_keys.rs): a track the UI
+    /// asked for before it, still opening then, is loaded paused.
+    pauses: AtomicU64,
 }
 
 /// A queue entry opened ahead of time, to join on after the current track (gapless).
@@ -810,7 +813,7 @@ const PLACE_STAYS: bool = cfg!(not(target_os = "android"));
 /// call has the audio): it still has the place, and Play can be pressed again.
 fn start(state: &AppState, device: &Output, track: Arc<Track>, opts: PlayOptions, dsd_out_note: Option<DsdOutNote>, resuming: bool) -> CmdResult<SignalDto> {
     // (Whatever was to resume has been read by now: the new player has its own position.)
-    *state.resume_at.lock().unwrap() = None;
+    let resume_at = state.resume_at.lock().unwrap().take();
     let mut slot = state.player.lock().unwrap();
     // (It holds nothing of the device any more. Android's driver still keeps books on it.)
     let waiting = slot.take_if(|p| resuming && PLACE_STAYS && p.output_released());
@@ -825,7 +828,9 @@ fn start(state: &AppState, device: &Output, track: Arc<Track>, opts: PlayOptions
         }
         Err(e) => {
             if waiting.is_some() {
-                *state.resume_at.lock().unwrap() = Some(opts.start_at);
+                // (As it was: without a jump the player itself has the place, and a crossfade under
+                // way there goes on at the next try.)
+                *state.resume_at.lock().unwrap() = resume_at;
                 *slot = waiting;
             }
             Err(e)
@@ -1526,7 +1531,7 @@ async fn play_file(
         state.play_gens.arrived(g);
     }
     let taken = audio_taken();
-    let slept = state.slept.load(Ordering::Acquire);
+    let (slept, pauses) = (state.slept.load(Ordering::Acquire), state.pauses.load(Ordering::Acquire));
     let device = find_device(&device_uid)?;
     let file = PathBuf::from(&path);
     // A file on the network that plays from a copy (DSD and the like): fetched first, so the
@@ -1554,12 +1559,14 @@ async fn play_file(
     };
     let _one = state.play_lock.lock().unwrap();
     // Overtaken while it opened: what plays goes on, and the track opened is let go.
-    let changed = if_rev.is_some_and(|rev| rev != state.now_rev.load(Ordering::Acquire));
+    // (Stopped meanwhile, nothing is loaded that could be loaded again.)
+    let changed = if_rev.is_some_and(|rev| rev != state.now_rev.load(Ordering::Acquire) || state.current.lock().unwrap().is_none());
     if changed || generation.is_some_and(|g| !state.play_gens.may_begin(g)) {
         return Err(UserError::PlaySuperseded);
     }
-    // The sleep timer's time came while it opened (a slow share): loaded, but not a sound.
-    let paused = paused.unwrap_or(false) || state.slept.load(Ordering::Acquire) != slept;
+    // The sleep timer's time came while it opened (a slow share), or Pause was pressed on the
+    // lock screen or the keyboard: loaded, but not a sound.
+    let paused = paused.unwrap_or(false) || state.slept.load(Ordering::Acquire) != slept || state.pauses.load(Ordering::Acquire) != pauses;
     let now = begin(&state, taken, &device, file, track, exclusive, start_at.unwrap_or(0.0), paused, wire, dsd_note)?;
     if let Some(i) = index {
         state.queue.lock().unwrap().index = Some(i);
@@ -2199,7 +2206,7 @@ pub(crate) fn play_entry_again(state: &AppState, slept: u64) -> bool {
     let Some(i) = entry else { return false };
     // (Something else was started meanwhile: that is what plays.)
     if state.player.lock().unwrap().as_ref().is_some_and(|p| !p.is_finished()) {
-        set_playing_now(state, true);
+        set_playing_now(state, true, None);
         return true;
     }
     play_queue_at(state, i, state.slept.load(Ordering::Acquire) != slept, true);
@@ -2436,21 +2443,22 @@ pub(crate) fn set_playing(state: &AppState, play: bool) {
 /// [`set_playing`], but nothing plays when the sleep timer has ended the music since this was
 /// asked for (`slept`: the count then): a Play that had to wait its turn, the end of a call.
 pub(crate) fn set_playing_unless_asleep(state: &AppState, play: bool, slept: u64) {
-    set_playing_if(state, play, slept, || true);
+    set_playing_if(state, play, slept, None, || true);
 }
 
 /// [`set_playing_unless_asleep`], and only if `still`, asked once nothing can start, pause or
-/// load a track any more.
-pub(crate) fn set_playing_if(state: &AppState, play: bool, slept: u64, still: impl FnOnce() -> bool) {
+/// load a track any more. `there`: what has to be started anew starts on this output or not at
+/// all (see [`start_anew`]).
+pub(crate) fn set_playing_if(state: &AppState, play: bool, slept: u64, there: Option<&str>, still: impl FnOnce() -> bool) {
     let _one = state.play_lock.lock().unwrap();
     if (play && state.slept.load(Ordering::Acquire) != slept) || !still() {
         return;
     }
-    set_playing_now(state, play);
+    set_playing_now(state, play, there);
 }
 
 /// [`set_playing`], with `play_lock` held.
-fn set_playing_now(state: &AppState, play: bool) {
+fn set_playing_now(state: &AppState, play: bool, there: Option<&str>) {
     #[cfg(target_os = "ios")]
     if !play {
         ios_session::stays_paused();
@@ -2477,7 +2485,7 @@ fn set_playing_now(state: &AppState, play: bool) {
             PlayAction::StartAnew => {}
         }
     }
-    start_anew(state, None);
+    start_anew(state, there);
 }
 
 /// What is loaded, whose player has no output any more, plays on from where it stands on a player
@@ -2804,8 +2812,10 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>, there: 
     };
     let Some((heard_at, paused, false, released, crossfade)) = resume else { return Ok(None) };
     if released && paused {
-        if at.is_some() {
-            *state.resume_at.lock().unwrap() = at;
+        if let Some(at) = at {
+            // (Within the track, as the player keeps a jump of its own.)
+            let end = state.current.lock().unwrap().as_ref().map(|c| c.track.duration_secs()).filter(|s| *s > 0.0);
+            *state.resume_at.lock().unwrap() = Some(at.clamp(0.0, end.unwrap_or(f64::MAX)));
         }
         return Ok(None);
     }

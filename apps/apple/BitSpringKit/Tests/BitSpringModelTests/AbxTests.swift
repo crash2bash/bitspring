@@ -191,6 +191,27 @@ import Testing
         #expect(backend.playFileCalls == plays + 1)
     }
 
+    /// The sleep timer's time came during the test: the music doesn't start again after it.
+    @Test func overTheSleepTimersTimeTheMusicStaysPaused() async {
+        let (abx, player, backend) = await make()
+        try? await PlayerApi(backend: backend).setSleepTimer(minutes: 10)
+        await player.refresh()
+        abx.start(request(player))
+        await waitUntil { abx.view.ready }
+        backend.sleepTimeIsUp()
+        await abx.close().value
+        await player.refresh()
+        #expect(player.status.paused && player.now != nil)
+        // One that still runs changes nothing.
+        await player.togglePause().value
+        try? await PlayerApi(backend: backend).setSleepTimer(minutes: 10)
+        await player.refresh()
+        abx.start(request(player))
+        await waitUntil { abx.view.ready }
+        await abx.close().value
+        #expect(player.playing)
+    }
+
     @Test func pausedStaysPaused() async {
         let (abx, player, _) = await make()
         await player.togglePause().value

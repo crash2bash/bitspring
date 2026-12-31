@@ -623,4 +623,44 @@ public sealed class PlayerStoreTests
         Assert.False((await new PlayerApi(core).StatusAsync()).Active);
         Assert.False(s.Playing);
     }
+
+    [Fact]
+    public async Task ShuffledWhileATrackOpensTheRowsKeepTheirPlaces()
+    {
+        var (core, slow, s, _) = await SlowStarts();
+        string opening = s.Queue[2];
+        var start = s.PlayIndexAsync(2);
+        await s.ToggleShuffleAsync();
+        // Another row taken out: the one that opens is still wanted, and begins.
+        s.Remove(Enumerable.Range(0, s.Queue.Count).Last(i => s.Queue[i] != opening && i != s.Index));
+        slow.Held.Clear();
+        await slow.ReleaseAllAsync();
+        await start;
+        await s.RefreshAsync();
+        Assert.Equal(1, core.Plays);
+        Assert.Equal(opening, s.Now?.Path);
+        Assert.Equal(opening, s.Queue[s.Index]);
+    }
+
+    [Fact]
+    public async Task TheSleepTimersTimeDuringABlindTestKeepsTheMusicPaused()
+    {
+        foreach (bool over in new[] { true, false })
+        {
+            var time = new ManualTime();
+            var core = new FakeBackend(FakeScene.BitPerfect, time);
+            var s = new PlayerStore(new PlayerApi(core), new UiSettings(core.UiSettingsValues()), Texts.English, InlineDispatcher.Instance) { Clock = time };
+            s.AdoptQueue(core.SampleQueue, core.StartIndex);
+            await s.LoadAsync();
+            await s.SleepInAsync(10);
+            await s.RefreshAsync();
+            var abx = new AbxStore(new PlayerApi(core), s, InlineDispatcher.Instance) { Polling = false };
+            await abx.StartAsync(new AbxRequest(AbxKind.Processing, s.Queue[s.Index], "x"));
+            time.Advance(TimeSpan.FromMinutes(over ? 11 : 1));
+            await abx.CloseAsync();
+            await s.RefreshAsync();
+            Assert.True(s.Status.Active);
+            Assert.Equal(!over, s.Playing);
+        }
+    }
 }

@@ -133,6 +133,8 @@ public sealed partial class PlayerStore
         {
             string back = Selected;
             await OnUi(comingBack);
+            // (Or it stands in for one that went at the same moment.)
+            await OnUi(switching);
             await PlayOnPlugAsync(back, mine);
             return;
         }

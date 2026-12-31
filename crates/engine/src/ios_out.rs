@@ -675,9 +675,9 @@ impl Player {
     }
 
     /// After a call: the route is one where this player's music may go on by itself (see
-    /// [`Place::goes_on_at`]).
-    pub fn route_is_back(&self, soon: bool) -> bool {
-        current_route().is_some_and(|r| self.place.goes_on_at(&r.place(), soon))
+    /// [`Place::goes_on_at`]). That route's uid; None while it isn't.
+    pub fn route_is_back(&self, soon: bool) -> Option<String> {
+        current_route().filter(|r| self.place.goes_on_at(&r.place(), soon)).map(|r| r.uid)
     }
 
     fn close_unit(&mut self) {
