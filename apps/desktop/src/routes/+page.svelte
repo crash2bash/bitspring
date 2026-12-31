@@ -647,6 +647,10 @@
   /** Tracks started so far: `loading` lasts until the latest of them is open. */
   let starts = 0;
 
+  /** The latest "couldn't play": it goes once the core could start the track after all. */
+  let playError = "";
+  const couldNotPlay = (name: string, cause: Parameters<typeof errorText>[0]) => (error = playError = t("err.play", { name, error: errorText(cause) }));
+
   /** Starts entry `i`; false when it couldn't be. */
   async function playIndex(i: number, startAt = 0, paused = false): Promise<boolean> {
     if (i < 0 || i >= queue.length || !selected) return false;
@@ -671,10 +675,19 @@
       sweepKey++;
       return true;
     } catch (e) {
-      error = t("err.play", { name: labelOf(queue[i]), error: errorText(e) });
+      couldNotPlay(labelOf(queue[i]), e);
       // Waiting to resume, the place stays; another entry that didn't start waits in its stead.
       if (waiting && (i !== index || queue[i] !== waiting.track.path)) waitAt(i);
       index = i;
+      // The output refused it in mid-track, and the core let the track go for the try: it waits
+      // at its place, for Play or for its output to come back.
+      if (!waiting && startAt > 0) {
+        await lookNow();
+        if (mine === starts && !status.active && index === i) {
+          waiting = { position: startAt, track: now?.path === queue[i] ? now : trackOf(queue[i]) };
+          now = null;
+        }
+      }
       return false;
     } finally {
       if (mine === starts) loading = false;
@@ -1277,7 +1290,9 @@
       sweepKey++;
     }
     if (status.queueIndex !== null) index = status.queueIndex;
-    if (status.advanceError) error = t("err.play", { name: status.advanceError.name, error: errorText(status.advanceError.error) });
+    if (status.advanceError) couldNotPlay(status.advanceError.name, status.advanceError.error);
+    // (Refused before, after a long pause say: Play pressed again, and the core could start it.)
+    else if (status.active && n && !testing && error === playError) error = null;
   }
 
   // Switching device or access mode mid-track: continue the same track on the new output.

@@ -108,6 +108,8 @@ test("a file the library should list and doesn't is gone", () => {
   assert.ok(there("/m/skipped/x.flac"));
   // Nothing at all found in a folder: its drive may not be there now.
   assert.ok(there("/drive/x.flac"));
+  // Nor one that is mounted below a folder of the library's.
+  assert.ok(there("/m/other drive/Album/x.flac"));
 });
 
 test("streaming and network tracks stay", () => {

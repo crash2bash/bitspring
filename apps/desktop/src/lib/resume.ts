@@ -4,7 +4,7 @@
 // Windows' Resume.cs, the same rules.) resumeStore.ts keeps the place; the page applies the rules.
 
 import type { NowPlaying } from "./api.ts";
-import { filePath, isInside } from "./paths.ts";
+import { filePath, isInside, parentOf } from "./paths.ts";
 
 /** What the player shows of a track: as the core said it, or as the queue and the library know it. */
 export type Shown = Pick<NowPlaying, "path" | "title" | "artist" | "album" | "year" | "cover" | "duration">;
@@ -108,16 +108,27 @@ export function seekWaiting(w: Waiting, seconds: number): Waiting {
 /**
  * Whether a remembered entry can still play, as far as the library can tell (its folders, those it
  * skips, and its tracks' paths after a whole look through them): a file in one of its folders that
- * it doesn't list is gone. Anything else it knows nothing of is kept, and says so if it can't play:
- * a file outside the library, a streaming track, one on the network. So is all of a folder it lists
- * nothing in, which may be on a drive that isn't there now. (A track in an archive is listed, and
- * goes, as any other.)
+ * it doesn't list is gone, when it lists others where that file was. Anything else it knows
+ * nothing of is kept, and says so if it can't play: a file outside the library, a streaming track,
+ * one on the network. So is all of a folder it lists nothing in: that may be on a drive that isn't
+ * there now, which can be anywhere below a folder of the library's. (An archive goes as a file does.)
  */
 export function stillThere(folders: readonly string[], skipped: readonly string[], tracks: readonly string[]): (path: string) => boolean {
   // (By file: a CUE sheet edited since cuts its image into other tracks, and the old ones still play.)
   const files = new Set(tracks.map(filePath));
-  const seen = folders.filter((f) => tracks.some((p) => isInside(p, f)));
-  return (path) => files.has(filePath(path)) || !seen.some((f) => isInside(path, f)) || skipped.some((f) => isInside(path, f));
+  // The folders with something listed in them, however deep.
+  const seen = new Set<string>();
+  for (const p of tracks) {
+    for (let f = holder(p); !seen.has(f); f = parentOf(f)) seen.add(f);
+  }
+  return (path) => files.has(filePath(path)) || !folders.some((f) => isInside(path, f)) || !seen.has(holder(path)) || skipped.some((f) => isInside(path, f));
+}
+
+/** The folder on the disk that holds a track's file, or the archive the track is in. */
+function holder(path: string): string {
+  const file = filePath(path);
+  const archive = /^.*?\.(zip|rar)(?=[\\/])/i.exec(file);
+  return parentOf(archive ? archive[0] : file);
 }
 
 /** What is left of a remembered queue after `dropGone`. `same`: the entry waited at is still there. */

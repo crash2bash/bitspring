@@ -46,6 +46,13 @@ public static class OutputPlug
     }
 
     /// <summary>
+    /// "Play when headphones are connected" is meant for <paramref name="d"/>: headphones or a
+    /// DAC (Windows doesn't tell the headphone jack from the speakers). Not a display that is back.
+    /// </summary>
+    public static bool PlaysWhenPlugged(Device d) =>
+        !d.Network && !IsVoiceOnly(d) && d.Transport is "Usb" or "Thunderbolt" or "Bluetooth" or "BuiltIn";
+
+    /// <summary>
     /// The output left behind, back as <paramref name="d"/>: picked again? Null: not yet (a headset
     /// in a call). Not when Bluetooth would take music that <paramref name="plays"/> by now over
     /// a wire (<paramref name="current"/>).

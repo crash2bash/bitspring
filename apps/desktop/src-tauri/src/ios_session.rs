@@ -105,8 +105,11 @@ fn go_on(state: &AppState, slept: u64) {
 /// on after it. Another player's audio is taken from it: the listener pressed Play here. (A call
 /// that iOS told us nothing of, as it began before anything played here, has no end we would
 /// hear of either: true, and the start says that the audio is taken.)
-pub fn may_play() -> bool {
-    let may = !ios_out::audio_away() || ios_out::activate().is_ok();
+///
+/// `taken`: how many times the audio had been taken when the music was asked for. Taken again
+/// since, it isn't taken back: the listener turned to the other app while the file opened.
+pub fn may_play(taken: u64) -> bool {
+    let may = !ios_out::audio_away() || (ios_out::times_taken() == taken && ios_out::activate().is_ok());
     if may {
         rules().ours();
     } else {

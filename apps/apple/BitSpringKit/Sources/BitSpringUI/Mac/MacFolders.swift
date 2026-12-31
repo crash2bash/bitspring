@@ -66,8 +66,11 @@ struct MacFolderList: View {
                                 .id(f.path)
                             }
                             if !tracks.isEmpty {
+                                // (Named: under a header without an id the system doesn't find
+                                // its way back to a track.)
                                 MacTableHeader(cols: cols)
                                     .padding(.top, folders.isEmpty ? 0 : 22)
+                                    .id("folders.header")
                                 ForEach(Array(tracks.enumerated()), id: \.element.path) { i, track in
                                     let current = track.path == now
                                     let previous = i > 0 ? tracks[i - 1].path : nil

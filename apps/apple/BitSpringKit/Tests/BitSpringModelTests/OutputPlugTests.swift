@@ -329,6 +329,39 @@ private let wiim = output("upnp:wiim", "Network", rate: 0, network: true)
         #expect(abs(store.position() - at) < 3)
     }
 
+    /// A display that was the choice is picked again once it is on, and stays silent: the switch
+    /// is for headphones and DACs.
+    @Test func aDisplayBackStartsNothing() async {
+        let (store, backend) = await startPaused([speakers, display], on: display)
+        backend.setOutputs([speakers])
+        await until { store.selected == speakers.uid && !store.loading }
+        backend.setOutputs([speakers, display])
+        await store.outputsChanged([display.uid]).value
+        await until { store.selected == display.uid && !store.loading }
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(store.selected == display.uid)
+        #expect(!store.playing)
+    }
+
+    /// Picked by hand, an output that won't open takes the track from the core: its place stays.
+    @Test func anOutputThatWontOpenLosesNoPlace() async {
+        let (store, backend, _) = await start([speakers, dac], on: speakers)
+        let at = store.position()
+        #expect(at > 10)
+        backend.wontOpen([dac.uid])
+        store.pickDevice(dac.uid)
+        await until { store.error != nil && !store.loading }
+        await store.refresh()
+        #expect(store.error?.key == "err.play")
+        #expect(!store.playing && abs(store.position() - at) < 3)
+        // Free again: Play goes on from there.
+        backend.wontOpen([])
+        await store.togglePause().value
+        await store.refresh()
+        #expect(store.playing && store.error == nil)
+        #expect(abs(store.position() - at) < 3)
+    }
+
     @Test func aDacBackButTakenLeavesTheMusicOnTheStandIn() async {
         let (store, backend, settings) = await start([speakers, dac], on: dac)
         backend.setOutputs([speakers])

@@ -306,6 +306,18 @@ pub fn audio_away() -> bool {
     SESSION.lock().unwrap().away
 }
 
+/// How many times it was taken so far.
+pub fn times_taken() -> u64 {
+    SESSION.lock().unwrap().taken
+}
+
+/// Another app plays right now. iOS may not have told of it as taking the audio from us: not an
+/// app that was asleep, with its output given back. Bringing our session up would stop it.
+pub fn other_audio_playing() -> bool {
+    // SAFETY: a plain property call on the shared session.
+    unsafe { session().isOtherAudioPlaying() }
+}
+
 /// The strongest reason iOS gave for a change of route `since` then.
 fn reason_since(since: Instant) -> Option<Reason> {
     SESSION.lock().unwrap().notices.iter().filter(|(at, _)| *at >= since).map(|(_, reason)| *reason).max()

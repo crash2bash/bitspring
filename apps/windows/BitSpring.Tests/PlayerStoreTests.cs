@@ -544,6 +544,10 @@ public sealed class PlayerStoreTests
     public async Task ATrackTakenOutWhileItOpensNeverBegins()
     {
         var (core, slow, s, _) = await SlowStarts();
+        // (Nothing plays meanwhile.)
+        core.Announce("remote", """{"kind":"stop"}""");
+        await s.RefreshAsync();
+        Assert.False(s.Status.Active);
         var start = s.PlayIndexAsync(2);
         s.Remove(2);
         Assert.False(s.Loading);
@@ -556,5 +560,29 @@ public sealed class PlayerStoreTests
         Assert.Equal(3, s.QueueRows.Count);
         Assert.Equal(-1, s.Index);
         Assert.False((await new PlayerApi(core).StatusAsync()).Active);
+    }
+
+    [Fact]
+    public async Task TakenOutWhileItOpensItLeavesWhatPlaysAtItsPlace()
+    {
+        var (core, slow, s, _) = await SlowStarts();
+        string plays = s.Now!.Path;
+        await s.SeekAsync(100);
+        var start = s.PlayIndexAsync(2);
+        s.Remove(2);
+        // The one taken out, open at last, doesn't begin.
+        await slow.ReleaseAsync();
+        await start;
+        Assert.Equal(0, core.Plays);
+        slow.Held.Clear();
+        await slow.ReleaseAsync();
+        await s.RefreshAsync();
+        Assert.False(s.Loading);
+        Assert.True(s.Playing);
+        Assert.Null(s.Error);
+        Assert.Equal(3, s.QueueRows.Count);
+        Assert.Equal(plays, s.Now?.Path);
+        Assert.Equal(plays, s.Queue[s.Index]);
+        Assert.Equal("1:40", s.PositionText);
     }
 }

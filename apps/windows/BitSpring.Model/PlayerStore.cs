@@ -871,9 +871,19 @@ public sealed partial class PlayerStore : ObservableObject
         statusFrom = Math.Max(statusFrom, asked);
         bool released = Status.Active && !s.Active && Now is not null && s.AdvanceError is null;
         statusAt = Stopwatch.GetTimestamp();
-        if (s.Finished)
+        // (Waiting to resume, what has finished in the core was a test. And a jump back from the
+        // queue's end plays its last track again. While the core lets the output go its answer is
+        // the one before, "buffering": nothing to go by.)
+        if (!Testing && !InBlindTest && waiting is null)
         {
-            ended = true;
+            if (s.Finished)
+            {
+                ended = true;
+            }
+            else if (s.Active && !s.Buffering)
+            {
+                ended = false;
+            }
         }
         Status = s;
         // At the end of the queue the core lets the DAC go and its rate goes back to the
@@ -888,6 +898,7 @@ public sealed partial class PlayerStore : ObservableObject
         {
             return;
         }
+        bool started = s.NowRev != knownRev;
         knownRev = s.NowRev;
         nowStale = false;
         int seq = signalSeq;
@@ -919,6 +930,12 @@ public sealed partial class PlayerStore : ObservableObject
         if (s.AdvanceError is { } advance)
         {
             Error = new UiError("err.play", advance.Name, advance.Error);
+        }
+        else if (started && s.Active && n is not null && Error?.Key == "err.play")
+        {
+            // (Refused before, after a long pause say: Play pressed again, and the core could
+            // start it this time.)
+            Error = null;
         }
     }
 
@@ -1028,6 +1045,18 @@ public sealed partial class PlayerStore : ObservableObject
                 waiting = Waiting.Start;
             }
             SetIndex(i);
+            // The output refused it in mid-track, and the core let the track go for the try: it
+            // waits at its place, for Play or for its output to come back.
+            if (waiting is null && startAt > 0 && !await ActiveAsync())
+            {
+                if (mine != playSeq)
+                {
+                    return;
+                }
+                double length = Now?.Path == path ? Now.Duration : 0;
+                ShowNow(null);
+                waiting = new Waiting(startAt, length);
+            }
             Refresh();
             Loading = false;
             PollNow();
@@ -1072,6 +1101,19 @@ public sealed partial class PlayerStore : ObservableObject
         Loading = false;
         // (The core's `player` event follows too; this shows the new state at once.)
         PollNow();
+    }
+
+    /// <summary>Whether the core has a track loaded (yes, too, when it can't say).</summary>
+    private async Task<bool> ActiveAsync()
+    {
+        try
+        {
+            return (await OnUi(api.StatusAsync())).Active;
+        }
+        catch (Exception)
+        {
+            return true;
+        }
     }
 
     /// <summary>Plays queue entry <paramref name="index"/> from its start.</summary>
@@ -1238,6 +1280,15 @@ public sealed partial class PlayerStore : ObservableObject
         }
         var (rest, current) = q.Removing(index);
         bool opening = index == starting;
+        if (opening && !current && waiting is null && Status.HasLiveSignal && rest.Index >= 0)
+        {
+            // Another track plays on until this one is open. It starts again where it is: newer,
+            // that keeps the one taken out from beginning, and what plays is the queue's either way.
+            var (at, paused) = (PositionNow(), Status.Paused);
+            SetQueue(rest);
+            _ = PlayIndexNowAsync(rest.Index, at, paused);
+            return;
+        }
         if (opening)
         {
             // No longer wanted: numbered, the stop keeps it from beginning in the core once its

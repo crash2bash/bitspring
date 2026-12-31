@@ -1262,9 +1262,12 @@ fn level_for(dsp: &DspSettings, shuffled: bool) -> std::borrow::Cow<'_, DspSetti
     std::borrow::Cow::Borrowed(dsp)
 }
 
-/// Start `file` (already opened as `track`) and record it as what plays now.
+/// Start `file` (already opened as `track`) and record it as what plays now. `taken`: the
+/// [`audio_taken`] of when it was asked for, before its file was opened.
+#[allow(clippy::too_many_arguments)]
 fn begin(
     state: &AppState,
+    taken: u64,
     device: &Output,
     file: PathBuf,
     track: Arc<Track>,
@@ -1285,7 +1288,7 @@ fn begin(
     // During a call: loaded paused, and through Android, as our own driver would take a USB DAC
     // from the call by just opening it (iPhone: with no output at all, iOS gives none). Play, by
     // itself after the call, starts it anew on the output as asked for (`current` keeps that).
-    let waits = !start_paused && !may_sound(device.uid());
+    let waits = !start_paused && !may_sound(device.uid(), taken);
     let aside = waits && exclusive && cfg!(target_os = "android");
     // (Nor does a track that is only to wait take the audio back from another app.)
     #[cfg(target_os = "ios")]
@@ -1293,7 +1296,7 @@ fn begin(
         if start_paused {
             ios_session::stays_paused();
         }
-        waits || (start_paused && hifi_engine::ios_out::audio_away())
+        waits || (start_paused && (hifi_engine::ios_out::audio_away() || hifi_engine::ios_out::other_audio_playing()))
     };
     #[cfg(not(target_os = "ios"))]
     let no_output = false;
@@ -1339,18 +1342,33 @@ fn begin(
 }
 
 /// Whether music may start on output `uid` now. The phones: not during a call, unless a network
-/// player plays it; it stays paused then, and starts after the call. Call with no lock on the
-/// player held.
-fn may_sound(uid: &str) -> bool {
+/// player plays it; it stays paused then, and starts after the call. `taken`: the [`audio_taken`]
+/// of when the music was asked for. Call with no lock on the player held.
+fn may_sound(uid: &str, taken: u64) -> bool {
     #[cfg(target_os = "android")]
-    return hifi_engine::net::is_network_uid(uid) || media::may_play();
+    {
+        let _ = taken;
+        hifi_engine::net::is_network_uid(uid) || media::may_play()
+    }
     #[cfg(target_os = "ios")]
-    return hifi_engine::net::is_network_uid(uid) || ios_session::may_play();
+    {
+        hifi_engine::net::is_network_uid(uid) || ios_session::may_play(taken)
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        let _ = uid;
+        let _ = (uid, taken);
         true
     }
+}
+
+/// iPhone: how many times a call or another app has taken the audio so far. A track asked for
+/// before the last time doesn't take it back once its file is open: what the listener turned to
+/// since goes first. 0 elsewhere.
+fn audio_taken() -> u64 {
+    #[cfg(target_os = "ios")]
+    return hifi_engine::ios_out::times_taken();
+    #[cfg(not(target_os = "ios"))]
+    0
 }
 
 /// Make `current` what plays now: for the UI (a new `now_rev`) and the lock screen.
@@ -1487,6 +1505,8 @@ impl PlayGenerations {
 
 /// `generation`: the start's number, from a UI that numbers them ([`PlayGenerations`]). One
 /// overtaken while its file opened doesn't begin: the answer is [`UserError::PlaySuperseded`].
+/// `if_rev`: only if what is loaded is still what the UI saw as this `now_rev` (a track it loads
+/// again by itself, paused): Play pressed while the file opened has started it already.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn play_file(
@@ -1500,10 +1520,12 @@ async fn play_file(
     paused: Option<bool>,
     generation: Option<u64>,
     native: Option<bool>,
+    if_rev: Option<u64>,
 ) -> CmdResult<NowPlayingDto> {
     if let Some(g) = generation {
         state.play_gens.arrived(g);
     }
+    let taken = audio_taken();
     let slept = state.slept.load(Ordering::Acquire);
     let device = find_device(&device_uid)?;
     let file = PathBuf::from(&path);
@@ -1532,12 +1554,13 @@ async fn play_file(
     };
     let _one = state.play_lock.lock().unwrap();
     // Overtaken while it opened: what plays goes on, and the track opened is let go.
-    if generation.is_some_and(|g| !state.play_gens.may_begin(g)) {
+    let changed = if_rev.is_some_and(|rev| rev != state.now_rev.load(Ordering::Acquire));
+    if changed || generation.is_some_and(|g| !state.play_gens.may_begin(g)) {
         return Err(UserError::PlaySuperseded);
     }
     // The sleep timer's time came while it opened (a slow share): loaded, but not a sound.
     let paused = paused.unwrap_or(false) || state.slept.load(Ordering::Acquire) != slept;
-    let now = begin(&state, &device, file, track, exclusive, start_at.unwrap_or(0.0), paused, wire, dsd_note)?;
+    let now = begin(&state, taken, &device, file, track, exclusive, start_at.unwrap_or(0.0), paused, wire, dsd_note)?;
     if let Some(i) = index {
         state.queue.lock().unwrap().index = Some(i);
     }
@@ -1586,6 +1609,7 @@ fn now_playing(state: State<'_, AppState>) -> Option<NowPlayingDto> {
 /// [`find_device_to_play_on`]); the queue moving on by itself never turns to another output.
 /// Call with `play_lock` held.
 fn play_queue_at(state: &AppState, i: usize, paused: bool, asked: bool) {
+    let taken = audio_taken();
     let Some((device_uid, exclusive, wire)) =
         state.current.lock().unwrap().as_ref().map(|c| (c.device_uid.clone(), c.exclusive, c.wire))
     else {
@@ -1613,7 +1637,7 @@ fn play_queue_at(state: &AppState, i: usize, paused: bool, asked: bool) {
         };
         // (Opening can take a slow share a minute: the sleep timer's time may have come.)
         let paused = paused || sleep_is_due(state);
-        begin(state, &device, file.clone(), track, exclusive, 0.0, paused, wire, note)
+        begin(state, taken, &device, file.clone(), track, exclusive, 0.0, paused, wire, note)
     });
     state.queue.lock().unwrap().index = Some(i);
     if let Err(e) = result {
@@ -2183,7 +2207,7 @@ pub(crate) fn play_entry_again(state: &AppState, slept: u64) -> bool {
 /// The previous queue entry, however far into the track (Android's long press of the volume
 /// down key: "previous track", not the button's restart). Shuffle and repeat lead where the
 /// buttons' previous does; at the first entry with nowhere before it the track starts over.
-#[cfg_attr(desktop, allow(dead_code))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn previous_entry(state: &AppState) {
     let slept = state.slept.load(Ordering::Acquire);
     let _one = state.play_lock.lock().unwrap();
@@ -2427,7 +2451,7 @@ fn set_playing_now(state: &AppState, play: bool) {
         // (A channel check has no `current`: it asks nothing, as at its start.)
         let uid = state.current.lock().unwrap().as_ref().map(|c| c.device_uid.clone());
         let loaded = state.player.lock().unwrap().as_ref().is_some_and(|p| !p.is_finished());
-        if loaded && uid.is_some_and(|uid| !may_sound(&uid)) {
+        if loaded && uid.is_some_and(|uid| !may_sound(&uid, audio_taken())) {
             return;
         }
     }
@@ -2827,7 +2851,8 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
         fades: !state.fades_off.load(Ordering::Relaxed) && !bit_perfect_mode,
         native_dsd: wire == DsdWire::Native,
         bit_perfect_mode,
-        crossfade,
+        // (Nothing is mixed on an output in Bit-perfect mode, which may be new since the pause.)
+        crossfade: crossfade.filter(|_| !bit_perfect_mode),
         no_output: false,
     };
     let (track, mut signal, note) = start_or_pcm(state, &device, &cur.path, cur.track.clone(), opts, dsd_out_note, cur.dsd_note.clone(), play)?;
@@ -3473,7 +3498,7 @@ mod tests {
         state.queue.lock().unwrap().index = Some(0);
         let device = find_device(&default.uid().unwrap()).unwrap();
         let track = open_for(&files[0], DsdMode::Pcm).unwrap();
-        begin(&state, &device, files[0].clone(), track, true, 0.0, false, DsdWire::Pcm, None).unwrap();
+        begin(&state, 0, &device, files[0].clone(), track, true, 0.0, false, DsdWire::Pcm, None).unwrap();
         let is = |what: fn(&Player) -> bool| state.player.lock().unwrap().as_ref().is_some_and(what);
         let moves = || {
             let from = position_now(&state);

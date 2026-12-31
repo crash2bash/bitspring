@@ -702,7 +702,16 @@ public final class PlayerStore {
         let released = status.active && !s.active && now != nil && s.advanceError == nil && waiting == nil
         status = s
         statusAt = .now
-        if s.finished && !testing && !ended { ended = true }
+        // (Waiting to resume, what has finished in the core was a test. And a jump back from the
+        // queue's end plays its last track again. While the core lets the output go its answer is
+        // the one before, "buffering": nothing to go by.)
+        if !testing, !inBlindTest, waiting == nil {
+            if s.finished {
+                if !ended { ended = true }
+            } else if s.active, !s.buffering, ended {
+                ended = false
+            }
+        }
         defer {
             keepIfChanged()
             playOnIfDue()
@@ -1038,7 +1047,8 @@ public final class PlayerStore {
     // MARK: Playing
 
     /// `again`: a second try, on the route found after the first (see below).
-    private func playIndexNow(_ i: Int, startAt: Double = 0, paused: Bool = false, again: Bool = false) async {
+    /// `ifRev`: only if the core still has what it had at that `now_rev` (see ``loadOnRoute()``).
+    private func playIndexNow(_ i: Int, startAt: Double = 0, paused: Bool = false, again: Bool = false, ifRev: Int64? = nil) async {
         // (Not before the core has the outputs in Bit-perfect mode as they were chosen. Only
         // while a send is under way: awaiting even a finished task leaves the main actor for a
         // moment, and a queue change could come in between.)
@@ -1055,7 +1065,7 @@ public final class PlayerStore {
             try await api.setQueue(q.paths, index: i, rev: knownRev)
             let (uid, alone) = (selected, exclusive)
             asked = uid
-            let n = try await api.playFile(path, deviceUid: uid, exclusive: alone, startAt: startAt, dop: dop, index: i, paused: paused)
+            let n = try await api.playFile(path, deviceUid: uid, exclusive: alone, startAt: startAt, dop: dop, index: i, paused: paused, ifRev: ifRev)
             (playedOn, playedAlone) = (uid, alone)
             showNow(n)
             knownRev = n.rev
@@ -1074,12 +1084,18 @@ public final class PlayerStore {
             error = nil
         } catch {
             let cause = engineError(error)
+            // (Play was pressed while the file opened: the core has started the track already.)
+            if ifRev != nil, cause.code == "playSuperseded" {
+                loading = false
+                pollNow()
+                return
+            }
             // iPhone: the route changed with no one to tell of it. The one there is now is the
             // one picked, and the track starts there.
             if platform == .iPhone, cause.code == "deviceNotFound", !again {
                 await refreshDevices()
                 if selected != asked, q.paths.indices.contains(i), q.paths[i] == path {
-                    await playIndexNow(i, startAt: startAt, paused: paused, again: true)
+                    await playIndexNow(i, startAt: startAt, paused: paused, again: true, ifRev: ifRev)
                     return
                 }
             }
@@ -1089,6 +1105,11 @@ public final class PlayerStore {
             // stead, from its start (as the play key would try it next).
             if waiting != nil && i != from { setWaiting(.start) }
             setIndexIfStill(i, path)
+            // The output refused it in mid-track, and the core let the track go for the try: it
+            // waits at its place, for Play or for its output to come back.
+            if waiting == nil, startAt > 0, let s = try? await api.status(), !s.active, q.paths.indices.contains(q.index), q.paths[q.index] == path {
+                setWaiting(Waiting(position: startAt, duration: now?.path == path ? now?.duration ?? 0 : 0))
+            }
         }
         loading = false
         keepIfChanged()
@@ -1578,7 +1599,9 @@ public final class PlayerStore {
     /// Not if the output refused it (the one before is picked again then), went meanwhile, or
     /// another one was picked by hand since.
     private func playIfPlugged(_ uid: String, _ plug: Int) async {
-        func there() -> Bool { plug == plugs && selected == uid && devices.contains { $0.uid == uid } }
+        // (An output that is back is picked again whatever it is; only headphones and DACs start
+        // the music.)
+        func there() -> Bool { plug == plugs && selected == uid && devices.contains { $0.uid == uid && playsWhenPlugged($0) } }
         guard playOnPlug, there() else { return }
         // (With no window on screen the last look can be long past.)
         try? await catchUp()
@@ -1888,7 +1911,7 @@ public final class PlayerStore {
         guard canRestart, status.paused, status.error != nil, !status.buffering, !inBlindTest, !loading,
             let on = now?.deviceUid, on != selected, devices.contains(where: { $0.uid == selected })
         else { return }
-        await playIndexNow(q.index, startAt: position(), paused: true)
+        await playIndexNow(q.index, startAt: position(), paused: true, ifRev: knownRev)
     }
 
     /// How long the core is given to go on by itself after an output's error.

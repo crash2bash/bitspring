@@ -398,6 +398,34 @@ public sealed class OutputPlugTests
         Assert.False(store.Playing);
     }
 
+    [Theory]
+    [InlineData("Usb", true)]
+    [InlineData("Bluetooth", true)]
+    [InlineData("BuiltIn", true)]
+    [InlineData("Hdmi", false)]
+    [InlineData("Virtual", false)]
+    public void OnlyHeadphonesAndDacsStartTheMusic(string transport, bool plays) =>
+        Assert.Equal(plays, OutputPlug.PlaysWhenPlugged(Output("x", transport)));
+
+    [Fact]
+    public async Task AnOutputThatWontOpenLosesNoPlace()
+    {
+        var (store, core, _) = await Start(playOnPlug: false, FakeBackend.Speakers);
+        await store.SeekAsync(100);
+        core.WontOpen.Add(FakeBackend.Q7);
+        store.PickDevice(FakeBackend.Q7);
+        await store.RefreshAsync();
+        Assert.Equal("err.play", store.Error?.Key);
+        Assert.False(store.Playing);
+        Assert.Equal("1:40", store.PositionText);
+        // Free again: Play goes on from there.
+        core.WontOpen.Clear();
+        await store.TogglePauseAsync();
+        Assert.True(store.Playing);
+        Assert.Null(store.Error);
+        Assert.Equal("1:40", store.PositionText);
+    }
+
     [Fact]
     public async Task PulledOutAgainWhileTheTrackOpensItStaysSilent()
     {

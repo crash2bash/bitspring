@@ -46,13 +46,16 @@ public struct PlayerApi: Sendable {
         let dop: Bool
         let index: Int?
         let paused: Bool
+        let ifRev: Int64?
     }
 
+    /// `ifRev`: only while what is loaded is still what `now_rev` said then; else the core
+    /// answers `playSuperseded` and what plays goes on.
     public func playFile(
         _ path: String, deviceUid: String, exclusive: Bool, startAt: Double = 0, dop: Bool = false,
-        index: Int? = nil, paused: Bool = false
+        index: Int? = nil, paused: Bool = false, ifRev: Int64? = nil
     ) async throws -> NowPlaying {
-        try await backend.call("play_file", PlayFile(path: path, deviceUid: deviceUid, exclusive: exclusive, startAt: startAt, dop: dop, index: index, paused: paused))
+        try await backend.call("play_file", PlayFile(path: path, deviceUid: deviceUid, exclusive: exclusive, startAt: startAt, dop: dop, index: index, paused: paused, ifRev: ifRev))
     }
 
     /// Fade over a few ms at pause, seek, stop and a change of track (applies at once).

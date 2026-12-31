@@ -156,7 +156,9 @@ public sealed partial class PlayerStore
     /// </summary>
     private async Task PlayOnPlugAsync(string uid, int mine)
     {
-        bool There() => mine == plugs && Selected == uid && Devices.Any(d => d.Uid == uid);
+        // (An output that is back is picked again whatever it is; only headphones and DACs start
+        // the music.)
+        bool There() => mine == plugs && Selected == uid && Devices.Any(d => d.Uid == uid && OutputPlug.PlaysWhenPlugged(d));
         if (!PlayOnPlug || !There())
         {
             return;
