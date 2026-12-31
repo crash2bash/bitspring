@@ -12,6 +12,9 @@ mod windows_media;
 #[cfg(target_os = "linux")]
 mod linux_media;
 mod abx;
+/// The computer doesn't go to sleep while music plays.
+#[cfg(any(target_os = "linux", test))]
+mod awake;
 mod bookmarks;
 mod crash;
 mod crossfade;
@@ -20,6 +23,9 @@ mod dsd_out;
 mod eq;
 mod folders;
 mod headphone_hint;
+/// Calls, other apps and changes of route on the iPhone.
+#[cfg(target_os = "ios")]
+mod ios_session;
 mod library;
 /// The logger's last lines, for the output log a tester sends (Android; tested everywhere).
 #[cfg(any(target_os = "android", test))]
@@ -27,6 +33,9 @@ mod log_ring;
 mod loudness;
 mod lyrics;
 mod marks;
+/// What media keys and the system's player ask for, in turn.
+#[cfg(not(target_os = "android"))]
+mod media_keys;
 mod network;
 /// The door for a native UI (Jetpack Compose, SwiftUI, WinUI 3) in the build without Tauri.
 #[cfg(native_shell)]
@@ -226,6 +235,9 @@ struct AppState {
     /// is to start again, when a seek there couldn't be done in place: Play starts it there.
     /// Cleared whenever a player starts. Locked on its own, never while taking another lock.
     resume_at: Mutex<Option<f64>>,
+    /// The output is being given back after a long pause, with the player's lock held: a DAC going
+    /// back to another rate takes its time. No track is starting then (see `status`).
+    releasing: AtomicBool,
     /// How many times the sleep timer has ended the music (changes under `play_lock`): what was
     /// asked to play before it and is only getting there now stays paused.
     slept: AtomicU64,
@@ -331,10 +343,14 @@ type CmdResult<T> = Result<T, UserError>;
 static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
 /// Hand a system media command to the UI, which handles it the same way as its own buttons.
-#[cfg(any(desktop, target_os = "android"))]
 pub(crate) fn remote_command(app: &tauri::AppHandle, kind: &str) {
+    remote_command_with(app, serde_json::json!({ "kind": kind }));
+}
+
+/// The same for a command with more to it than its kind (`remote::checked` has them all).
+pub(crate) fn remote_command_with(app: &tauri::AppHandle, command: serde_json::Value) {
     use tauri::Emitter;
-    let _ = app.emit("remote", serde_json::json!({ "kind": kind }));
+    let _ = app.emit("remote", command);
 }
 
 fn err(e: impl Into<anyhow::Error>) -> UserError {
@@ -674,8 +690,9 @@ fn find_device(uid: &str) -> CmdResult<Output> {
 
 /// Output `uid` for Play, which starts a track anew there (see [`set_playing`]). iPhone: the
 /// route may have changed while the app slept through a long pause (AirPods back in their case),
-/// with no one to notice. iOS has one route at a time and chooses it itself, so Play goes to the
-/// one there is now, as in any player. With how DSD goes to it (see [`wire_on`]).
+/// with no one to notice, or as it played (see `follow_route`). iOS has one route at a time and
+/// chooses it itself, so Play goes to the one there is now, as in any player. With how DSD goes
+/// to it (see [`wire_on`]).
 fn find_device_to_play_on(uid: &str, wire: DsdWire) -> CmdResult<(Output, DsdWire)> {
     let device = match find_device(uid) {
         #[cfg(target_os = "ios")]
@@ -778,22 +795,48 @@ fn confirm_playing_native(state: &AppState, device_uid: &str) {
     }
 }
 
+/// Where a Play that can't start leaves the track loaded, paused, with the reason (see [`start`]).
+const PLACE_STAYS: bool = cfg!(not(target_os = "android"));
+
 /// Stop whatever plays and start `track` on `device`. The old player is dropped *first*, so
 /// its hog mode is released and the device restored before we claim it again.
 ///
 /// `dsd_out_note`: why the DSD output asked for doesn't run (see [`dsp_for`]), for the signal
 /// path. A device that was opened for DSD output and failed to start (for any reason) gets
 /// one more try with PCM, and the signal path says why.
-fn start(state: &AppState, device: &Output, track: Arc<Track>, opts: PlayOptions, dsd_out_note: Option<DsdOutNote>) -> CmdResult<SignalDto> {
+///
+/// `resuming`: Play on what is loaded, not another track. Should it not start, a player whose
+/// output was given back in a long pause stays (another app may have the DAC by now; iPhone: a
+/// call has the audio): it still has the place, and Play can be pressed again.
+fn start(state: &AppState, device: &Output, track: Arc<Track>, opts: PlayOptions, dsd_out_note: Option<DsdOutNote>, resuming: bool) -> CmdResult<SignalDto> {
     // (Whatever was to resume has been read by now: the new player has its own position.)
     *state.resume_at.lock().unwrap() = None;
     let mut slot = state.player.lock().unwrap();
+    // (It holds nothing of the device any more. Android's driver still keeps books on it.)
+    let waiting = slot.take_if(|p| resuming && PLACE_STAYS && p.output_released());
     if let Some(p) = slot.take() {
         // What sounds now ends in a short fade, not a click.
         p.fade_out();
     }
+    match start_player(device, &track, &opts, dsd_out_note) {
+        Ok((player, signal)) => {
+            *slot = Some(player);
+            Ok(signal)
+        }
+        Err(e) => {
+            if waiting.is_some() {
+                *state.resume_at.lock().unwrap() = Some(opts.start_at);
+                *slot = waiting;
+            }
+            Err(e)
+        }
+    }
+}
+
+/// [`start`]'s own: a player for `track` on `device`, and its signal path.
+fn start_player(device: &Output, track: &Arc<Track>, opts: &PlayOptions, dsd_out_note: Option<DsdOutNote>) -> CmdResult<(Player, SignalDto)> {
     let mut refused = None;
-    let player = match (Player::start(device, track.clone(), &opts).map_err(err), opts.dsp.dsd_out) {
+    let player = match (Player::start(device, track.clone(), opts).map_err(err), opts.dsp.dsd_out) {
         // Opened for DSD output and failed, whatever the reason (the device refused DoP, or
         // the format, or the rate, or didn't open at that rate at all): once more with PCM.
         // Should that fail too, its error is the one to show: it is about plain playback.
@@ -813,14 +856,14 @@ fn start(state: &AppState, device: &Output, track: Arc<Track>, opts: PlayOptions
     };
     let mut signal = SignalDto::from(&player.path);
     signal.dsd_out_note = if signal.dsd_out.is_some() || track.is_dop() { None } else { refused.or(dsd_out_note) };
-    *slot = Some(player);
-    Ok(signal)
+    Ok((player, signal))
 }
 
 /// [`start`], and for a DSD file the DAC turned down as native DSD, once more as PCM (never as
 /// DoP: in Native a rate native can't carry plays as PCM), with no DSD output either: the note
 /// says it plays as PCM. Returns what plays and the DSD note for it (`dsd_note` if it started
 /// as asked).
+#[allow(clippy::too_many_arguments)]
 fn start_or_pcm(
     state: &AppState,
     device: &Output,
@@ -829,8 +872,9 @@ fn start_or_pcm(
     opts: PlayOptions,
     dsd_out_note: Option<DsdOutNote>,
     dsd_note: Option<DsdNote>,
+    resuming: bool,
 ) -> CmdResult<(Arc<Track>, SignalDto, Option<DsdNote>)> {
-    match start(state, device, track.clone(), opts.clone(), dsd_out_note) {
+    match start(state, device, track.clone(), opts.clone(), dsd_out_note, resuming) {
         Err(UserError::NativeRefused { device: name, dsd, remembered }) if track.is_dop() => {
             #[cfg(target_os = "android")]
             log::warn!("{name} turned native {dsd} down: PCM instead");
@@ -838,7 +882,7 @@ fn start_or_pcm(
             let pcm = open_for_at(file, DsdMode::Pcm, opts.start_at)?;
             // (Its gain for the PCM decode, under the settings it plays with.)
             set_level(&dsp, file, &pcm);
-            let signal = start(state, device, pcm.clone(), PlayOptions { dsp, ..opts }, None)?;
+            let signal = start(state, device, pcm.clone(), PlayOptions { dsp, ..opts }, None, resuming)?;
             Ok((pcm, signal, Some(DsdNote::NativeRefused { device: name, dsd, remembered })))
         }
         // PCM encoded to native DSD that the DAC can't take now: the PCM plays as it is, and
@@ -848,7 +892,7 @@ fn start_or_pcm(
             log::warn!("{name} turned native {dsd} down: PCM without the DSD encoder");
             let dsp = DspSettings { dsd_out: None, ..opts.dsp.clone() };
             let note = DsdOutNote::NativeRefused { device: name, dsd };
-            let signal = start(state, device, track.clone(), PlayOptions { dsp, ..opts }, Some(note))?;
+            let signal = start(state, device, track.clone(), PlayOptions { dsp, ..opts }, Some(note), resuming)?;
             Ok((track, signal, dsd_note))
         }
         r => Ok((track, r?, dsd_note)),
@@ -1239,10 +1283,20 @@ fn begin(
     }
     let bit_perfect_mode = in_bit_perfect_mode(state, &device_key::of(device));
     // During a call: loaded paused, and through Android, as our own driver would take a USB DAC
-    // from the call by just opening it. Play, by itself after the call, starts it anew on the
-    // output as asked for (`current` keeps that).
+    // from the call by just opening it (iPhone: with no output at all, iOS gives none). Play, by
+    // itself after the call, starts it anew on the output as asked for (`current` keeps that).
     let waits = !start_paused && !may_sound(device.uid());
-    let aside = waits && exclusive;
+    let aside = waits && exclusive && cfg!(target_os = "android");
+    // (Nor does a track that is only to wait take the audio back from another app.)
+    #[cfg(target_os = "ios")]
+    let no_output = {
+        if start_paused {
+            ios_session::stays_paused();
+        }
+        waits || (start_paused && hifi_engine::ios_out::audio_away())
+    };
+    #[cfg(not(target_os = "ios"))]
+    let no_output = false;
     let track = if aside && track.is_dop() {
         let pcm = open_for_at(&file, DsdMode::Pcm, start_at)?;
         set_level(&dsp, &file, &pcm);
@@ -1262,8 +1316,10 @@ fn begin(
         fades: !state.fades_off.load(Ordering::Relaxed) && !bit_perfect_mode,
         native_dsd: wire == DsdWire::Native && !aside,
         bit_perfect_mode,
+        crossfade: None,
+        no_output,
     };
-    let (track, mut signal, dsd_note) = start_or_pcm(state, device, &file, track, opts, dsd_out_note, dsd_note)?;
+    let (track, mut signal, dsd_note) = start_or_pcm(state, device, &file, track, opts, dsd_out_note, dsd_note, false)?;
     if aside && let Some(p) = state.player.lock().unwrap().as_mut() {
         p.let_go();
     }
@@ -1282,13 +1338,15 @@ fn begin(
     Ok(record_now(state, current, device.name().trim().to_string(), signal))
 }
 
-/// Whether music may start on output `uid` now. Android: not during a call, unless a network
+/// Whether music may start on output `uid` now. The phones: not during a call, unless a network
 /// player plays it; it stays paused then, and starts after the call. Call with no lock on the
 /// player held.
 fn may_sound(uid: &str) -> bool {
     #[cfg(target_os = "android")]
     return hifi_engine::net::is_network_uid(uid) || media::may_play();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    return hifi_engine::net::is_network_uid(uid) || ios_session::may_play();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let _ = uid;
         true
@@ -1505,8 +1563,16 @@ fn set_queue(state: State<'_, AppState>, paths: Vec<String>, index: Option<usize
 #[tauri::command]
 fn set_play_modes(state: State<'_, AppState>, shuffle: bool, repeat: Repeat) {
     let mut q = state.queue.lock().unwrap();
+    #[cfg(target_os = "linux")]
+    let changed = (q.shuffle, q.repeat) != (shuffle, repeat);
     q.shuffle = shuffle;
     q.repeat = repeat;
+    // (The other systems' players have no keys for them.)
+    #[cfg(target_os = "linux")]
+    if changed {
+        drop(q);
+        media::modes_changed();
+    }
 }
 
 #[tauri::command]
@@ -1597,6 +1663,8 @@ fn fell_asleep(state: &AppState) {
     // that ends after it asks for nothing.)
     #[cfg(target_os = "android")]
     media::fell_asleep();
+    #[cfg(target_os = "ios")]
+    ios_session::stays_paused();
     state.slept.fetch_add(1, Ordering::AcqRel);
 }
 
@@ -1684,15 +1752,16 @@ fn release_if_still_finished(state: &AppState) {
 }
 
 /// How long a pause keeps the output. After that the output goes back to the system, where
-/// the engine can do that. Android, our own USB driver: otherwise the DAC stays taken from
-/// every other app, which then plays through the phone's speaker, for as long as the pause
-/// lasts. iPhone: otherwise iOS sees an app that plays, never lets it sleep, and the pause
+/// the engine can do that. Mac, Windows, Linux, and Android's own USB driver: otherwise the DAC
+/// stays taken from every other app for as long as the pause lasts (on a phone they then play
+/// through its speaker), and the computer doesn't go to sleep while a stream runs, silent or
+/// not. iPhone: otherwise iOS sees an app that plays, never lets it sleep, and the pause
 /// drains the battery. It also goes by the output, not by what we tell it, for the button on
 /// the lock screen and in Control Center: until the output stops that stays Pause, and pressing
 /// it sends a Pause to a player paused already. So only long enough there for a pause and Play
 /// in quick succession to do without a new start. Measured from the pause on: seeking or
 /// anything else meanwhile doesn't count, playing again starts it over. Play then starts the
-/// track anew where it stands.
+/// track anew where it stands. (A network player keeps what it was sent: nothing to give back.)
 const PAUSE_RELEASE: Duration = Duration::from_secs(if cfg!(target_os = "ios") { 2 } else { 30 });
 
 /// What is loaded sits paused holding its output: paused (not finished), the output working
@@ -1716,33 +1785,85 @@ fn release_paused_output(state: &AppState) -> Option<bool> {
         return Some(false);
     }
     let mut player = state.player.lock().unwrap();
-    // (Asked again under the lock the output goes under: the system's Play lets a paused player
-    // play on without `play_lock`.)
+    // (Asked again under the lock the output goes under.)
     let Some(p) = player.as_mut().filter(|p| p.is_paused()) else { return Some(false) };
-    Some(p.release_output())
+    state.releasing.store(true, Ordering::Release);
+    let released = p.release_output();
+    state.releasing.store(false, Ordering::Release);
+    Some(released)
 }
 
-/// Android: a call or another app is to be heard now (the audio focus went to it). Pause, and
-/// give the output back at once rather than after [`PAUSE_RELEASE`]: a USB DAC our own driver
-/// holds, or that Android's bit-perfect mixer keeps for this app alone, would let nothing else be
-/// heard on it. Play, by the listener or once the focus is back, starts the track anew where it
-/// stands. A blind or channel test only pauses: Play couldn't start it again.
-#[cfg(target_os = "android")]
-pub(crate) fn yield_output(state: &AppState) {
+/// The phones: a call or another app is to be heard now (Android: the audio focus went to it).
+/// Pause, and give the output back at once rather than after [`PAUSE_RELEASE`]: a USB DAC our own
+/// driver holds, or that Android's bit-perfect mixer keeps for this app alone, would let nothing
+/// else be heard on it; and iOS has stopped the output already, for good. Play, by the listener
+/// or once the call is over, starts the track anew where it stands. A blind or channel test only
+/// pauses: Play couldn't start it again. `was_playing` hears first whether a track was playing,
+/// in turn with whatever starts or pauses one.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn yield_output(state: &AppState, was_playing: impl FnOnce(bool)) {
     let _one = state.play_lock.lock().unwrap();
     let restartable = state.current.lock().unwrap().is_some();
     let released = {
         let mut player = state.player.lock().unwrap();
-        let Some(p) = player.as_mut().filter(|p| !p.is_finished()) else { return };
+        let p = player.as_mut().filter(|p| !p.is_finished());
+        was_playing(restartable && p.as_ref().is_some_and(|p| !p.is_paused() && p.output_error().is_none()));
+        let Some(p) = p else { return };
         // (The fade reaches the output before the stream stops: no click.)
+        #[cfg(target_os = "android")]
         p.fade_out();
         p.set_paused(true);
+        #[cfg(target_os = "ios")]
+        if !restartable {
+            p.stop_output();
+        }
         restartable && p.yield_output()
     };
     if released {
         outputs::release_outputs_now();
     }
     log::info!("another app is to be heard: paused{}", if released { ", the output given back" } else { "" });
+}
+
+/// iPhone: the route changed under what plays, and the music goes on there (see
+/// `Player::output_moved`): started anew where it stands, as by Play after a long pause, with
+/// that output's own settings. Paused, it only lets go of the output: Play goes to the route
+/// there is by then. A blind or channel test can't be started anew: paused, as when its output
+/// goes.
+#[cfg(target_os = "ios")]
+pub(crate) fn follow_route(state: &AppState) {
+    let _one = state.play_lock.lock().unwrap();
+    // (A call, which moves the route too: what it comes to is next in turn.)
+    if hifi_engine::ios_out::audio_away() {
+        return;
+    }
+    // (The player may just have gone on to the next track: that one is started anew.)
+    took_over(state);
+    let restartable = state.current.lock().unwrap().is_some();
+    let playing = {
+        let mut player = state.player.lock().unwrap();
+        // (Started anew by something else meanwhile?)
+        let Some(p) = player.as_mut().filter(|p| p.output_moved()) else { return };
+        if !restartable {
+            return p.output_lost();
+        }
+        let playing = !p.is_paused() && !p.is_finished();
+        p.release_output();
+        playing
+    };
+    if playing {
+        start_anew(state);
+    }
+}
+
+/// iPhone: the system's audio service started over, and what the player held of it is dead. It is
+/// paused without its output, as in a long pause: Play starts the track anew.
+#[cfg(target_os = "ios")]
+pub(crate) fn drop_output(state: &AppState) {
+    let _one = state.play_lock.lock().unwrap();
+    if let Some(p) = state.player.lock().unwrap().as_mut() {
+        p.release_output();
+    }
 }
 
 /// How long before the end of a track the next one in the queue is opened and lined up
@@ -2010,25 +2131,53 @@ fn take_lined_up(state: &AppState, i: usize, path: &str) -> Option<Arc<Track>> {
     Some(l.remove(at).track)
 }
 
+/// Where what is loaded stands, in seconds (0 with nothing loaded). A player that gave its output
+/// back in a pause may be due to start elsewhere than it stands itself (see `resume_at`).
+pub(crate) fn position_now(state: &AppState) -> f64 {
+    let resume_at = *state.resume_at.lock().unwrap();
+    let player = state.player.lock().unwrap();
+    player.as_ref().map_or(0.0, |p| resume_at.unwrap_or_else(|| p.position_secs()))
+}
+
 /// Next (+1) or previous (−1) track, for controls outside the UI (lock screen, headphones).
 /// "Previous" more than 3 s into a track restarts it, like the UI's button.
 #[cfg_attr(desktop, allow(dead_code))]
 pub(crate) fn jump(state: &AppState, delta: i64) {
     let slept = state.slept.load(Ordering::Acquire);
     let _one = state.play_lock.lock().unwrap();
-    // (A player given back its output in a pause may be due to start elsewhere: see `resume_at`.)
-    let resume_at = *state.resume_at.lock().unwrap();
-    let past_start = {
-        let player = state.player.lock().unwrap();
-        player.as_ref().is_some_and(|p| resume_at.unwrap_or_else(|| p.position_secs()) > 3.0)
-    };
-    if delta < 0 && past_start {
+    if delta < 0 && position_now(state) > 3.0 {
         restart_from_top(state);
         return;
     }
     let Some(i) = state.queue.lock().unwrap().step(delta) else { return };
     // (Asked for before the sleep timer ended the music, and only now in turn: paused.)
     play_queue_at(state, i, state.slept.load(Ordering::Acquire) != slept, true);
+}
+
+/// iPhone: Play on the lock screen or headphones, with nothing loaded that could play on. The
+/// queue has played to its end (its player may be gone since, see [`RELEASE_AFTER`]): the entry it
+/// stands at starts again, as by the UI's own play key, where Play would go. False when the core
+/// has nothing to go by (a track that didn't start, nothing played since the app came up): the
+/// UI knows what waits then. `slept`: the sleep timer's count when it was pressed.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(crate) fn play_entry_again(state: &AppState, slept: u64) -> bool {
+    let _one = state.play_lock.lock().unwrap();
+    if state.current.lock().unwrap().is_none() {
+        return false;
+    }
+    let entry = {
+        let q = state.queue.lock().unwrap();
+        q.index.filter(|&i| i < q.paths.len())
+    };
+    let Some(i) = entry else { return false };
+    drop_overdue_sleep(state);
+    // (Something else was started meanwhile: that is what plays.)
+    if state.player.lock().unwrap().as_ref().is_some_and(|p| !p.is_finished()) {
+        set_playing_now(state, true);
+        return true;
+    }
+    play_queue_at(state, i, state.slept.load(Ordering::Acquire) != slept, true);
+    true
 }
 
 /// The previous queue entry, however far into the track (Android's long press of the volume
@@ -2076,7 +2225,7 @@ fn channel_test(state: State<'_, AppState>, device_uid: String, generation: Opti
     // The test bypasses processing: crossfeed would blur exactly what it checks.
     let _one = state.play_lock.lock().unwrap();
     *state.current.lock().unwrap() = None;
-    start(&state, &device, Arc::new(testsignal::channel_test(rate)), PlayOptions::default(), None)
+    start(&state, &device, Arc::new(testsignal::channel_test(rate)), PlayOptions::default(), None, false)
 }
 
 impl StatusDto {
@@ -2135,11 +2284,12 @@ fn status(state: State<'_, AppState>) -> StatusDto {
     let resume_at = *state.resume_at.lock().unwrap();
     let Some(player) = player_now(&state) else {
         // A track is starting: the last answer, as waiting for audio (and not finished: what
-        // was finished is being replaced).
+        // was finished is being replaced). Or a paused one gives its output back: nothing waits.
+        let buffering = !state.releasing.load(Ordering::Acquire);
         let last = state.last_status.lock().unwrap().clone();
         return match last {
             // (Not its signal: that may be the track before's.)
-            Some(s) => StatusDto { buffering: true, finished: false, queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step, bit_perfect: None, source_truncated: None, sleep, ..s },
+            Some(s) => StatusDto { buffering, finished: false, queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step, bit_perfect: None, source_truncated: None, sleep, ..s },
             None => StatusDto { buffering: true, ..StatusDto::idle(queue_index, now_rev, advance_error, system_volume, wired_volume, filter_step, dsd_step, sleep) },
         };
     };
@@ -2247,7 +2397,9 @@ fn play_action(play: bool, output_gone: bool) -> PlayAction {
 /// the error. When the output is still missing, the player and its error stay as they are;
 /// when it is there and won't start, the reason shows as for a track that couldn't play.
 /// A player whose output was given back during a long pause (see [`PAUSE_RELEASE`]) is
-/// started anew the same way: it has no error to show, only no output any more.
+/// started anew the same way: it has no error to show, only no output any more. On a computer
+/// and an iPhone it stays where it is should that fail (another app plays on the DAC by now, a
+/// call has the audio), with the reason.
 pub(crate) fn set_playing(state: &AppState, play: bool) {
     if play {
         drop_overdue_sleep(state);
@@ -2267,6 +2419,10 @@ pub(crate) fn set_playing_unless_asleep(state: &AppState, play: bool, slept: u64
 
 /// [`set_playing`], with `play_lock` held.
 fn set_playing_now(state: &AppState, play: bool) {
+    #[cfg(target_os = "ios")]
+    if !play {
+        ios_session::stays_paused();
+    }
     if play {
         // (A channel check has no `current`: it asks nothing, as at its start.)
         let uid = state.current.lock().unwrap().as_ref().map(|c| c.device_uid.clone());
@@ -2276,13 +2432,25 @@ fn set_playing_now(state: &AppState, play: bool) {
         }
     }
     {
-        let player = state.player.lock().unwrap();
+        #[allow(unused_mut)] // (iPhone)
+        let mut player = state.player.lock().unwrap();
+        // (A test that was stopped for a call: iOS may still keep the audio.)
+        #[cfg(target_os = "ios")]
+        if play && player.as_mut().is_some_and(|p| p.start_output().is_err()) {
+            return;
+        }
         let Some(p) = player.as_ref() else { return };
         match play_action(play, p.output_error().is_some() || p.output_released()) {
             PlayAction::Pause(paused) => return p.set_paused(paused),
             PlayAction::StartAnew => {}
         }
     }
+    start_anew(state);
+}
+
+/// What is loaded, whose player has no output any more, plays on from where it stands on a player
+/// of its own: see [`set_playing`]. Call with `play_lock` held.
+fn start_anew(state: &AppState) {
     // (Android only has `log` collected: logcat.)
     #[cfg(target_os = "android")]
     log::info!("playing again after an output error or a long pause: starting the track anew where it stopped");
@@ -2300,13 +2468,21 @@ fn set_playing_now(state: &AppState, play: bool) {
         Err(e) => {
             #[cfg(target_os = "android")]
             log::warn!("playing again after an output error: {e:?}");
-            // Started and failed: the old player is gone, so say why as for any track.
-            if state.player.lock().unwrap().is_none() {
-                let path = state.current.lock().unwrap().take().map(|c| c.path);
-                let name = path.and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_default();
-                *state.advance_error.lock().unwrap() = Some(AdvanceError { name, error: e });
-                state.now_rev.fetch_add(1, Ordering::AcqRel);
+            // Started and failed: say why, as for any track. The old player is gone, and what was
+            // loaded with it; or it waits on where it stands, paused (see `start`).
+            let gone = state.player.lock().unwrap().as_ref().map(|p| p.output_released() && p.output_error().is_none());
+            let name = |c: &Current| c.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = match gone {
+                None => state.current.lock().unwrap().take().as_ref().map(name),
+                Some(true) if PLACE_STAYS => state.current.lock().unwrap().as_ref().map(name),
+                Some(_) => return,
+            };
+            let rev = state.now_rev.load(Ordering::Acquire) + 1;
+            if gone.is_some() && let Some(now) = state.now.lock().unwrap().as_mut() {
+                now.rev = rev;
             }
+            *state.advance_error.lock().unwrap() = Some(AdvanceError { name: name.unwrap_or_default(), error: e });
+            state.now_rev.store(rev, Ordering::Release);
         }
     }
 }
@@ -2352,6 +2528,8 @@ fn stop(state: State<'_, AppState>, generation: Option<u64>) {
     state.queue.lock().unwrap().sleep.take_if(|s| *s == Sleep::AfterTrack);
     *state.current.lock().unwrap() = None;
     *state.now.lock().unwrap() = None;
+    #[cfg(target_os = "ios")]
+    ios_session::stays_paused();
     #[cfg(system_media)]
     if let Some(app) = APP.get() {
         media::clear(app);
@@ -2572,23 +2750,27 @@ fn restart_locked(state: &AppState, at: Option<f64>) -> CmdResult<Option<SignalD
 ///
 /// A player whose output was given back during a long pause (see [`PAUSE_RELEASE`]) stays
 /// without one until Play: a restart that would leave it paused (new settings, a seek it
-/// couldn't do in place, a step down) starts nothing, so the DAC stays with Android; it only
+/// couldn't do in place, a step down) starts nothing, so the DAC stays with the system; it only
 /// notes where to start (`resume_at`). Play then starts it there with the settings as they are
 /// by then (`set_playing`).
 fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdResult<Option<SignalDto>> {
     let play = paused == Some(false);
     let resume = {
         let player = state.player.lock().unwrap();
-        player.as_ref().map(|p| (p.position_secs(), paused.unwrap_or_else(|| p.is_paused()), p.is_finished(), p.output_released()))
+        player.as_ref().map(|p| (p.position_secs(), paused.unwrap_or_else(|| p.is_paused()), p.is_finished(), p.output_released(), p.crossfade_rest()))
     };
-    let Some((heard_at, paused, false, released)) = resume else { return Ok(None) };
+    let Some((heard_at, paused, false, released, crossfade)) = resume else { return Ok(None) };
     if released && paused {
         if at.is_some() {
             *state.resume_at.lock().unwrap() = at;
         }
         return Ok(None);
     }
-    let pos = at.or(*state.resume_at.lock().unwrap()).unwrap_or(heard_at);
+    let elsewhere = at.or(*state.resume_at.lock().unwrap());
+    let pos = elsewhere.unwrap_or(heard_at);
+    // The long pause came in the middle of a crossfade: it goes on where it was. (Somewhere else
+    // only this track plays on, as after any jump.)
+    let crossfade = crossfade.filter(|_| released && elsewhere.is_none());
     let mut current = state.current.lock().unwrap();
     let Some(cur) = current.as_mut() else { return Ok(None) };
     let (device, wire) = if play { find_device_to_play_on(&cur.device_uid, cur.wire)? } else { (find_device(&cur.device_uid)?, cur.wire) };
@@ -2645,8 +2827,10 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
         fades: !state.fades_off.load(Ordering::Relaxed) && !bit_perfect_mode,
         native_dsd: wire == DsdWire::Native,
         bit_perfect_mode,
+        crossfade,
+        no_output: false,
     };
-    let (track, mut signal, note) = start_or_pcm(state, &device, &cur.path, cur.track.clone(), opts, dsd_out_note, cur.dsd_note.clone())?;
+    let (track, mut signal, note) = start_or_pcm(state, &device, &cur.path, cur.track.clone(), opts, dsd_out_note, cur.dsd_note.clone(), play)?;
     cur.track = track;
     cur.device_uid = device.uid().to_string();
     cur.key = key;
@@ -2855,11 +3039,15 @@ fn start_up(app: &tauri::AppHandle) -> std::io::Result<()> {
     let _ = APP.set(app.clone());
     #[cfg(system_media)]
     media::install(app);
+    #[cfg(target_os = "ios")]
+    ios_session::install(app);
     #[cfg(target_os = "linux")]
     pad::install(app);
     // The Mac's and the Windows app's own UIs move the music to a DAC or headphones plugged in
-    // (native.rs has the event). (Android's hears of them from Android.)
-    #[cfg(all(native_shell, any(target_os = "macos", windows)))]
+    // (native.rs has the event), and so does the web page on Linux. (Android's hears of them from
+    // Android; for the iPhone's see ios_session.rs. The Tauri app for macOS 12 and 13 isn't told:
+    // the page's rules are Linux', where headphones and Bluetooth are no outputs of their own.)
+    #[cfg(any(target_os = "linux", all(native_shell, any(target_os = "macos", windows))))]
     {
         use tauri::Emitter;
         let handle = app.clone();
@@ -2877,6 +3065,8 @@ fn start_up(app: &tauri::AppHandle) -> std::io::Result<()> {
         // was asked to let go of it in this pause yet (see PAUSE_RELEASE).
         let mut paused_since: Option<std::time::Instant> = None;
         let mut release_asked = false;
+        #[cfg(target_os = "linux")]
+        let mut awake = awake::Awake::default();
         loop {
             std::thread::sleep(Duration::from_millis(40));
             let state = handle.state::<AppState>();
@@ -2884,22 +3074,19 @@ fn start_up(app: &tauri::AppHandle) -> std::io::Result<()> {
                 load_checked = std::time::Instant::now();
                 step_down(&state);
             }
-            // (Only Android's own USB driver and the iPhone give their output back.)
-            if cfg!(any(target_os = "android", target_os = "ios")) {
-                match paused_holding(&state) {
-                    Some(true) => {
-                        let since = *paused_since.get_or_insert_with(std::time::Instant::now);
-                        if !release_asked && since.elapsed() >= PAUSE_RELEASE {
-                            release_asked = release_paused_output(&state).is_some();
-                        }
+            match paused_holding(&state) {
+                Some(true) => {
+                    let since = *paused_since.get_or_insert_with(std::time::Instant::now);
+                    if !release_asked && since.elapsed() >= PAUSE_RELEASE {
+                        release_asked = release_paused_output(&state).is_some();
                     }
-                    Some(false) => {
-                        paused_since = None;
-                        release_asked = false;
-                    }
-                    // A track is starting: the pause goes on as far as we know.
-                    None => {}
                 }
+                Some(false) => {
+                    paused_since = None;
+                    release_asked = false;
+                }
+                // A track is starting: the pause goes on as far as we know.
+                None => {}
             }
             sleep_if_due(&state);
             follow_queue(&state);
@@ -2927,9 +3114,15 @@ fn start_up(app: &tauri::AppHandle) -> std::io::Result<()> {
                     .lock()
                     .unwrap()
                     .as_ref()
-                    .map(|p| (resume_at.unwrap_or_else(|| p.position_secs()), p.is_paused() || p.is_finished()));
+                    // (A computer's output that failed plays no more, though nobody paused it: see
+                    // `status`. On a phone it is paused with it.)
+                    .map(|p| (resume_at.unwrap_or_else(|| p.position_secs()), p.is_paused() || p.is_finished() || (cfg!(desktop) && p.output_error().is_some())));
                 if let Some((position, paused)) = now {
                     media::sync(&handle, rev, position, paused);
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(keep) = awake.look(now.is_some_and(|(_, paused)| !paused), std::time::Instant::now()) {
+                    awake::keep(keep);
                 }
                 // No player, and none on its way: a track that didn't start. Without a word of
                 // it the session would go on "playing", with the audio focus held for nothing.
@@ -3225,6 +3418,137 @@ mod tests {
         assert!(matches!(restart_with(&state, Some(12.0), None), Ok(None)));
         assert_eq!(seek_in_place(&state, 12.0), None);
         assert_eq!(*state.resume_at.lock().unwrap(), None);
+    }
+
+    /// Play on an iPhone's lock screen with nothing played since the app came up, or after a
+    /// track that didn't start: not the core's to start, even with a queue. The UI is asked.
+    #[test]
+    fn play_with_nothing_played_yet_is_the_uis() {
+        let state = AppState::default();
+        assert!(!play_entry_again(&state, 0));
+        *state.queue.lock().unwrap() = Queue { paths: vec!["a.flac".into()], index: Some(0), ..Default::default() };
+        assert!(!play_entry_again(&state, 0));
+        assert!(state.player.lock().unwrap().is_none() && state.advance_error.lock().unwrap().is_none());
+    }
+
+    /// The whole round on this Mac's default output, with silence (and left alone if anything
+    /// plays there): a long pause, seeks and new settings meanwhile, another app on the device
+    /// when Play is pressed, Play, a crossfade due and one under way, and another track straight
+    /// from a long pause.
+    /// `cargo test -p hifi-desktop --lib a_long_pause -- --ignored --nocapture`
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "needs this Mac's audio devices"]
+    fn a_long_pause_on_a_real_output() {
+        use std::io::{BufRead, Read};
+        const HOLD: &str = "BITSPRING_TEST_HOLD";
+        let default = hifi_engine::coreaudio::Device::default_output().unwrap();
+        if std::env::var_os(HOLD).is_some() {
+            // The other app: it has the device for itself until its input ends.
+            let _hog = default.hog().unwrap();
+            println!("\nheld");
+            let _ = std::io::stdin().read(&mut [0]);
+            return;
+        }
+        if default.is_running() {
+            return println!("something plays there: nothing checked");
+        }
+        let dir = std::env::temp_dir().join(format!("bitspring-long-pause-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = ["1.wav", "2.wav"].map(|name| dir.join(name));
+        for file in &files {
+            // 30 s of silence, 44.1 kHz, 16 bits, stereo.
+            let data = vec![0u8; 44_100 * 4 * 30];
+            let mut wav = b"RIFF".to_vec();
+            wav.extend((36 + data.len() as u32).to_le_bytes());
+            wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+            wav.extend([44_100u32, 44_100 * 4].iter().flat_map(|v| v.to_le_bytes()));
+            wav.extend(b"\x04\0\x10\0data");
+            wav.extend((data.len() as u32).to_le_bytes());
+            wav.extend(data);
+            std::fs::write(file, wav).unwrap();
+        }
+        let state = AppState::default();
+        state.queue.lock().unwrap().paths = files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
+        state.queue.lock().unwrap().index = Some(0);
+        let device = find_device(&default.uid().unwrap()).unwrap();
+        let track = open_for(&files[0], DsdMode::Pcm).unwrap();
+        begin(&state, &device, files[0].clone(), track, true, 0.0, false, DsdWire::Pcm, None).unwrap();
+        let is = |what: fn(&Player) -> bool| state.player.lock().unwrap().as_ref().is_some_and(what);
+        let moves = || {
+            let from = position_now(&state);
+            std::thread::sleep(Duration::from_millis(400));
+            position_now(&state) > from + 0.1
+        };
+        assert!(moves() && default.is_running());
+        assert_eq!(paused_holding(&state), Some(false));
+
+        set_playing(&state, false);
+        assert_eq!(paused_holding(&state), Some(true));
+        assert_eq!(release_paused_output(&state), Some(true));
+        assert_eq!((paused_holding(&state), release_paused_output(&state)), (Some(false), Some(false)));
+        assert!(is(|p| p.output_released() && p.is_paused() && p.output_error().is_none()));
+        assert!(!default.is_running() && !moves());
+        // New settings and a seek: nothing starts, and Play goes there.
+        assert!(matches!(restart(&state), Ok(None)));
+        seek_to(&state, 12.0);
+        assert!(!default.is_running() && is(|p| p.output_released()));
+        assert_eq!(position_now(&state), 12.0);
+
+        // Another app has the device: it says so, and the place stays.
+        let mut other = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--nocapture", "--exact", "tests::a_long_pause_on_a_real_output"])
+            .env(HOLD, "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = std::io::BufReader::new(other.stdout.take().unwrap());
+        assert!(said.by_ref().lines().any(|l| l.unwrap() == "held"));
+        let rev = state.now_rev.load(Ordering::Acquire);
+        set_playing(&state, true);
+        let error = state.advance_error.lock().unwrap().take().unwrap();
+        assert_eq!((error.name.as_str(), error.error), ("1", UserError::DeviceBusy));
+        assert!(state.now_rev.load(Ordering::Acquire) > rev && is(|p| p.output_released() && p.is_paused()));
+        assert_eq!(position_now(&state), 12.0);
+        drop(other.stdin.take());
+        other.wait().unwrap();
+
+        set_playing(&state, true);
+        assert!(moves() && default.is_running() && is(|p| !p.output_released()));
+        assert!((12.0..14.0).contains(&position_now(&state)), "at {}", position_now(&state));
+        assert!(state.advance_error.lock().unwrap().is_none() && state.resume_at.lock().unwrap().is_none());
+
+        // The next track lined up to cross over, and then in the middle of that.
+        let pause_long_and_play = || {
+            set_playing(&state, false);
+            assert_eq!(release_paused_output(&state), Some(true));
+            set_playing(&state, true);
+        };
+        state.crossfade_secs.store(4, Ordering::Relaxed);
+        seek_to(&state, 25.0);
+        follow_queue(&state);
+        assert!(is(|p| p.upcoming().is_some()));
+        pause_long_and_play();
+        assert!(is(|p| p.upcoming().is_none()));
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while state.queue.lock().unwrap().index != Some(1) {
+            assert!(std::time::Instant::now() < until);
+            follow_queue(&state);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(is(|p| p.crossfading()));
+        pause_long_and_play();
+        assert!(moves() && is(|p| p.crossfading()) && position_now(&state) < 3.0);
+
+        set_playing(&state, false);
+        assert_eq!(release_paused_output(&state), Some(true));
+        jump(&state, -1);
+        assert!(moves() && position_now(&state) < 2.0);
+        assert_eq!(state.queue.lock().unwrap().index, Some(0));
+        drop(state.player.lock().unwrap().take());
+        assert!(!default.is_running());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// `status` asks whether the heard track is the current one without waiting for a

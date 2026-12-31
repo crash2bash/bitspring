@@ -123,11 +123,34 @@ pub struct PlayOptions {
     /// Android's own outputs try the track's own rate as `native_rate::Mode::Always` does,
     /// whatever the native-rate setting is. Android only; every other output ignores it.
     pub bit_perfect_mode: bool,
+    /// Take up a crossfade the playback before this one was in the middle of (see
+    /// [`Playback::crossfade_rest`]), where this track starts inside its overlap.
+    pub crossfade: Option<CrossfadeRest>,
+    /// Open no output: the player only holds the track and its place, paused, as one whose output
+    /// was given back in a long pause, and Play starts it anew. iPhone only, for a track loaded
+    /// while a call or another app has the audio; every other output ignores it.
+    pub no_output: bool,
 }
 
 impl Default for PlayOptions {
     fn default() -> Self {
-        Self { exclusive: true, dsp: DspSettings::default(), start_at: 0.0, start_paused: false, fades: true, native_dsd: false, bit_perfect_mode: false }
+        Self { exclusive: true, dsp: DspSettings::default(), start_at: 0.0, start_paused: false, fades: true, native_dsd: false, bit_perfect_mode: false, crossfade: None, no_output: false }
+    }
+}
+
+/// The end of the track before, still to sound under the start of the one that plays: what is
+/// left of a crossfade when its playback has to be started anew.
+#[derive(Clone)]
+pub struct CrossfadeRest {
+    before: Arc<Track>,
+    /// The overlap, as in [`Slots`]: its first frame in the track before, and its length.
+    from: usize,
+    len: usize,
+}
+
+impl std::fmt::Debug for CrossfadeRest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CrossfadeRest").field("from", &self.from).field("len", &self.len).finish_non_exhaustive()
     }
 }
 
@@ -739,6 +762,17 @@ fn crossfade_gains(pos: usize, len: usize) -> (f32, f32) {
     (t.cos(), t.sin())
 }
 
+/// Whether `next` can follow `prev` in one playback without a break, or cross into it: the
+/// device keeps its rate and format, and the processing treats it the same way
+/// (`lossy_enhancers`: see [`Shared::lossy_enhancers`]).
+fn joins(prev: &Track, next: &Track, lossy_enhancers: bool) -> bool {
+    prev.sample_rate == next.sample_rate
+        && prev.channels == next.channels
+        && prev.layout == next.layout
+        && prev.is_dop() == next.is_dop()
+        && !(lossy_enhancers && (prev.lossy || next.lossy))
+}
+
 /// Frame `frame` of `track` for `device_channel`, with the end of the track before under it
 /// while a crossfade is under way.
 #[inline(always)]
@@ -973,6 +1007,9 @@ impl Playback {
     /// Set up state (and the render thread when `plan.processing`) for a device running at
     /// `device_rate`. Returns once the ring has a head start, so IO can begin right away.
     pub(crate) fn new(track: Arc<Track>, opts: &PlayOptions, plan: &Plan, device_rate: f64) -> Result<Self> {
+        let rest = opts.crossfade.as_ref().filter(|r| {
+            plan.start_frame < r.len && !track.is_dop() && joins(&r.before, &track, opts.dsp.lossy.any())
+        });
         let slots = Arc::new(Slots {
             cur: AtomicPtr::new(ptr(&track)),
             next: AtomicPtr::new(std::ptr::null_mut()),
@@ -982,10 +1019,12 @@ impl Playback {
             seek_track: AtomicPtr::new(std::ptr::null_mut()),
             swap: AtomicPtr::new(std::ptr::null_mut()),
             next_overlap: AtomicUsize::new(0),
-            fading: AtomicPtr::new(std::ptr::null_mut()),
-            xf_from: AtomicUsize::new(0),
-            xf_len: AtomicUsize::new(0),
+            fading: AtomicPtr::new(rest.map_or(std::ptr::null_mut(), |r| ptr(&r.before))),
+            xf_from: AtomicUsize::new(rest.map_or(0, |r| r.from)),
+            xf_len: AtomicUsize::new(rest.map_or(0, |r| r.len)),
         });
+        // (Before the render thread starts: it reads both.)
+        let tracks = Mutex::new(rest.map(|r| r.before.clone()).into_iter().chain([track.clone()]).collect());
         let (ring, render) = if plan.processing {
             // What runs is what the plan decided, not what was asked for (see `effective`).
             let dsp = effective(&opts.dsp, plan.encode);
@@ -1103,7 +1142,7 @@ impl Playback {
             volume_now: AtomicU32::new(1f32.to_bits()),
             volume_step: if plan.dop { 0.0 } else { (1.0 / (device_rate * VOLUME_RAMP_SECS).max(1.0)) as f32 },
         });
-        Ok(Self { shared, render, tracks: Mutex::new(vec![track]) })
+        Ok(Self { shared, render, tracks })
     }
 
     /// Stable pointer for an OS callback's user data. Valid until this `Playback` drops;
@@ -1160,14 +1199,9 @@ impl Playback {
         self.shared.slots.switches.load(Ordering::Acquire)
     }
 
-    /// Whether `next` can follow `prev` in this playback without a break: the device keeps its
-    /// rate and format, and the processing treats it the same way.
+    /// Whether `next` can follow `prev` in this playback without a break (see [`joins`]).
     fn can_follow(&self, prev: &Track, next: &Track) -> bool {
-        prev.sample_rate == next.sample_rate
-            && prev.channels == next.channels
-            && prev.layout == next.layout
-            && prev.is_dop() == next.is_dop()
-            && !(self.shared.lossy_enhancers && (prev.lossy || next.lossy))
+        joins(prev, next, self.shared.lossy_enhancers)
     }
 
     /// Line up `track` to follow the current one without a break (replacing one lined up
@@ -1193,6 +1227,19 @@ impl Playback {
     /// A crossfade is under way: the end of the track before still sounds under this one.
     pub fn crossfading(&self) -> bool {
         !self.shared.slots.fading.load(Ordering::Acquire).is_null()
+    }
+
+    /// The crossfade under way, for the playback that is to go on where this one stands (see
+    /// [`PlayOptions::crossfade`]). For one whose output was given back: nothing moves on there
+    /// any more. (None in the last half second of one on the processed path, where the render
+    /// thread is through with it already; next to nothing of the track before is left then.
+    /// None too while the track before is still the one heard: that one starts anew, and
+    /// crosses over when its end comes.)
+    pub fn crossfade_rest(&self) -> Option<CrossfadeRest> {
+        let (tracks, [heard, cur, _]) = self.tidy();
+        let s = &self.shared.slots;
+        let before = Self::owned(&tracks, s.fading.load(Ordering::Acquire)).filter(|_| cur == heard)?;
+        Some(CrossfadeRest { before, from: s.xf_from.load(Ordering::Relaxed), len: s.xf_len.load(Ordering::Relaxed) })
     }
 
     fn line_up(&self, track: Arc<Track>, overlap: usize) -> bool {
@@ -1431,7 +1478,6 @@ impl Playback {
 
     /// A seek asked for that the device's callback hasn't taken up yet: a few buffers at most
     /// while it runs and isn't muted.
-    #[cfg(any(target_os = "ios", target_os = "android", test))]
     fn seek_pending(&self) -> bool {
         // (In this order: a request no longer there was taken by a render thread that said so.)
         self.shared.slots.seek_req.load(Ordering::Acquire) != NO_SEEK
@@ -1443,7 +1489,6 @@ impl Playback {
     /// hadn't yet, which would stay half done otherwise (the position wrong, the render thread
     /// looking for the answer every millisecond). Call only once the callback has stopped: the
     /// ring has one reader.
-    #[cfg(any(target_os = "ios", target_os = "android", test))]
     pub(crate) fn settle_seek(&self) {
         // (Played straight from the track, a seek still asked for is where it stands.)
         let Some(rs) = &self.shared.ring else { return };
@@ -1516,6 +1561,35 @@ impl Drop for Playback {
     }
 }
 
+/// Looks out for a device that was given back in a long pause (`Player::release_output` of the
+/// Windows and Linux outputs): no stream runs on it that would break when it is unplugged. Asked
+/// whenever the app reads the status, it looks only every [`ReleasedWatch::EVERY`]; and one look
+/// is not enough: a computer waking up, a hub starting over take their devices away for a moment.
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) struct ReleasedWatch {
+    next: Instant,
+    missed: bool,
+}
+
+#[cfg(any(windows, target_os = "linux", test))]
+impl ReleasedWatch {
+    const EVERY: Duration = Duration::from_secs(2);
+
+    pub(crate) fn new(now: Instant) -> Self {
+        Self { next: now + Self::EVERY, missed: false }
+    }
+
+    /// True when `there` says no for the second look in a row.
+    pub(crate) fn gone(&mut self, now: Instant, there: impl FnOnce() -> bool) -> bool {
+        if now < self.next {
+            return false;
+        }
+        self.next = now + Self::EVERY;
+        let missing = !there();
+        std::mem::replace(&mut self.missed, missing) && missing
+    }
+}
+
 /// What `track` (whole in memory) sounds like through `dsp` at its own rate, as interleaved
 /// samples: the live path itself — the render thread, and the callback with its equaliser —
 /// pulled as fast as it runs instead of by a device's clock. No fades, no device, nothing
@@ -1523,7 +1597,7 @@ impl Drop for Playback {
 pub(crate) fn render_offline(track: Arc<Track>, dsp: &DspSettings) -> Result<Vec<f32>> {
     let rate = track.sample_rate as f64;
     let ch = track.channels;
-    let opts = PlayOptions { exclusive: true, dsp: dsp.clone(), start_at: 0.0, start_paused: false, fades: false, native_dsd: false, bit_perfect_mode: false };
+    let opts = PlayOptions { exclusive: true, dsp: dsp.clone(), start_at: 0.0, start_paused: false, fades: false, native_dsd: false, bit_perfect_mode: false, crossfade: None, no_output: false };
     let plan = Plan {
         target: rate,
         start_frame: 0,
@@ -2996,6 +3070,22 @@ pub(crate) mod tests {
             assert!(turns() - before <= 20);
         }
 
+        /// A device given back is looked for now and then, and gone only when it stays away.
+        #[test]
+        fn a_released_device_is_gone_at_the_second_look() {
+            let t0 = Instant::now();
+            let at = |secs: u64| t0 + Duration::from_secs(secs);
+            let mut w = ReleasedWatch::new(t0);
+            assert!(!w.gone(at(1), || unreachable!("too early to look")));
+            assert!(!w.gone(at(2), || true));
+            // Away for a moment, and back.
+            assert!(!w.gone(at(4), || false));
+            assert!(!w.gone(at(5), || unreachable!("looked a second ago")));
+            assert!(!w.gone(at(6), || true));
+            assert!(!w.gone(at(8), || false));
+            assert!(w.gone(at(10), || false));
+        }
+
         /// A seek is pending from the moment it is asked for until the device has taken it up,
         /// with no gap between.
         #[test]
@@ -3510,6 +3600,74 @@ pub(crate) mod tests {
             for (i, &v) in up.iter().enumerate().skip(fade) {
                 assert!((v - want[at + i]).abs() < 1e-6, "frame {}: {v} vs {}", at + i, want[at + i]);
             }
+        }
+
+        /// The output given back in a pause in the middle of an overlap, and Play: a new playback
+        /// from there on goes on with the mix.
+        #[test]
+        fn a_playback_started_anew_in_the_overlap_goes_on_with_the_mix() {
+            for processing in [false, true] {
+                // (Longer than the ring: the render thread is not through with the overlap yet.)
+                let (a, b) = (ramp(44_100, 0, 100_000), ramp(44_100, 200_000, 90_000));
+                let anew = |start_frame, crossfade| {
+                    let plan = Plan { target: 44_100.0, start_frame, lossy: None, resampled: false, processing, dop: false, encode: None, route: stereo_route() };
+                    Playback::new(b.clone(), &PlayOptions { crossfade, ..PlayOptions::default() }, &plan, 44_100.0).unwrap()
+                };
+                let full = |p: &Playback, frames: usize| {
+                    if let Some(rs) = &p.shared().ring {
+                        while rs.ring.available() < frames * 2 && !rs.render_done.load(Ordering::Acquire) {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                    }
+                };
+                let p = playback(a.clone(), processing);
+                assert!(p.queue_next_crossfading(b.clone(), 1.0));
+                assert!(p.crossfade_rest().is_none());
+                let mut out = Vec::new();
+                while out.len() < 60_000 {
+                    full(&p, 500);
+                    out.extend(callback(&p, 500));
+                }
+                assert!(p.crossfading() && Arc::ptr_eq(&p.heard(), &b));
+                p.set_paused(true);
+                callback(&p, 500);
+                let at = (p.position_secs() * 44_100.0).round() as usize;
+                let rest = p.crossfade_rest();
+                assert!(rest.is_some());
+                drop(p);
+
+                let want = crossed(&a, &b, 44_100);
+                let q = anew(at, rest.clone());
+                assert!(q.crossfading() && Arc::ptr_eq(&q.heard(), &b));
+                let mut out = Vec::new();
+                while out.len() < 90_000 {
+                    full(&q, 500);
+                    out.extend(callback(&q, 500));
+                }
+                let fade = (44_100.0 * FADE_SECS) as usize;
+                let from = 100_000 - 44_100 + at;
+                for i in fade..want.len() - from {
+                    assert!((out[i] - want[from + i]).abs() < 1e-6, "processing {processing}, frame {i}: {} vs {}", out[i], want[from + i]);
+                }
+                assert!(!q.crossfading());
+                q.heard();
+                drop((q, rest));
+                assert_eq!(Arc::strong_count(&a), 1, "A is no longer kept");
+            }
+        }
+
+        /// Only where the new playback starts inside the overlap, and can mix the two.
+        #[test]
+        fn a_crossfade_is_taken_up_only_inside_its_overlap() {
+            let (a, b) = (ramp(44_100, 0, 10_000), ramp(44_100, 50_000, 8_000));
+            let start = |track: &Arc<Track>, start_frame| {
+                let rest = CrossfadeRest { before: a.clone(), from: 6_000, len: 4_000 };
+                let plan = Plan { target: 44_100.0, start_frame, lossy: None, resampled: false, processing: false, dop: false, encode: None, route: stereo_route() };
+                Playback::new(track.clone(), &PlayOptions { crossfade: Some(rest), ..PlayOptions::default() }, &plan, 44_100.0).unwrap()
+            };
+            assert!(start(&b, 3_999).crossfading());
+            assert!(!start(&b, 4_000).crossfading());
+            assert!(!start(&ramp(48_000, 0, 8_000), 0).crossfading());
         }
 
         #[test]

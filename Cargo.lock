@@ -2426,6 +2426,7 @@ dependencies = [
  "alsa",
  "anyhow",
  "ape-decoder",
+ "block2",
  "coreaudio-sys",
  "encoding_rs",
  "flate2",

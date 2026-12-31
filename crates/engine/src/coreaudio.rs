@@ -496,6 +496,11 @@ impl Device {
             .find(|d| d.uid().is_ok_and(|u| u == uid))
     }
 
+    /// Some app's sound runs on it, ours or another's.
+    pub fn is_running(&self) -> bool {
+        get::<u32>(self.id, ca::kAudioDevicePropertyDeviceIsRunningSomewhere as u32, GLOBAL).is_ok_and(|r| r != 0)
+    }
+
     /// How it is connected.
     pub fn transport(&self) -> Result<Transport> {
         Ok(transport_from_raw(get::<u32>(self.id, ca::kAudioDevicePropertyTransportType as u32, GLOBAL)?))
@@ -733,15 +738,21 @@ struct IoContext {
 
 pub struct Player {
     device: Device,
-    proc_id: ca::AudioDeviceIOProcID,
+    /// None once the output was given back ([`Player::release_output`]).
+    held: Option<Held>,
     /// Boxed: the IOProc holds its address.
     io: Box<IoContext>,
     /// The device at full volume while this sounds, if the listener wants it so.
     volume: fixed_volume::Playing,
-    // Field order = drop order after Player::drop: rate restored first, then hog released.
+    pub path: SignalPath,
+}
+
+/// What a playback has of the device: the IOProc that runs on it, and how it was before.
+struct Held {
+    proc_id: ca::AudioDeviceIOProcID,
+    // Field order = drop order: rate restored first, then hog released.
     _restore: DeviceRestore,
     _hog: Option<HogGuard>,
-    pub path: SignalPath,
 }
 
 impl Deref for Player {
@@ -802,8 +813,8 @@ impl Player {
 
         let mut proc_id: ca::AudioDeviceIOProcID = None;
         let client = &*io as *const IoContext as *mut c_void;
-        // SAFETY: `io` is boxed (stable address) and outlives the IOProc: Drop stops and
-        // destroys the proc before the box is freed.
+        // SAFETY: `io` is boxed (stable address) and outlives the IOProc: `let_go` stops and
+        // destroys the proc, in Drop at the latest, before the box is freed.
         unsafe {
             check(ca::AudioDeviceCreateIOProcID(device.id, Some(io_proc), client, &mut proc_id), "create IOProc").map_err(not_started)?;
             if let Err(e) = check(ca::AudioDeviceStart(device.id, proc_id), "start device") {
@@ -812,7 +823,7 @@ impl Player {
             }
         }
 
-        Ok(Self { device, proc_id, io, volume, _restore: restore, _hog: hog, path })
+        Ok(Self { device, held: Some(Held { proc_id, _restore: restore, _hog: hog }), io, volume, path })
     }
 
     pub fn device(&self) -> Device {
@@ -862,16 +873,48 @@ impl Player {
         self.set_paused(true);
         Some(crate::UserError::DeviceUnplugged)
     }
+
+    /// A long pause: give the device back as at the end of a playback (its rate and format as
+    /// they were, open to other apps again), keeping the playback itself: the track, the
+    /// position, paused. A paused IOProc runs on, on silence: with exclusive access it keeps
+    /// every other app off the device, and in either mode the Mac from going to sleep. The
+    /// player plays no more after this: Play has to start the track anew where it stands. True
+    /// if it was released now, false for one released already.
+    pub fn release_output(&mut self) -> bool {
+        if self.held.is_none() {
+            return false;
+        }
+        // (Paused already, as the caller saw it: nothing sounds, so nothing to fade, and the
+        // device's volume is the listener's.)
+        self.set_paused(true);
+        self.let_go();
+        // (A seek a moment ago: no callback is left to take it up.)
+        self.io.playback.settle_seek();
+        true
+    }
+
+    /// The output was given back in a long pause ([`Player::release_output`]).
+    pub fn output_released(&self) -> bool {
+        self.held.is_none()
+    }
+
+    fn let_go(&mut self) {
+        let Some(held) = self.held.take() else { return };
+        // SAFETY: proc_id came from AudioDeviceCreateIOProcID on this device; after Stop the
+        // callback no longer runs.
+        unsafe {
+            ca::AudioDeviceStop(self.device.id, held.proc_id);
+            ca::AudioDeviceDestroyIOProcID(self.device.id, held.proc_id);
+        }
+        self.volume.sounds(false);
+        // Then `held` drops: `_restore`, `_hog`, in field order.
+    }
 }
 
 impl Drop for Player {
     fn drop(&mut self) {
-        // SAFETY: proc_id came from AudioDeviceCreateIOProcID on this device.
-        unsafe {
-            ca::AudioDeviceStop(self.device.id, self.proc_id);
-            ca::AudioDeviceDestroyIOProcID(self.device.id, self.proc_id);
-        }
-        // Then `io` (joins the render thread), `_restore`, `_hog`, in field order.
+        self.let_go();
+        // Then `io` drops, joining the render thread.
     }
 }
 
@@ -981,7 +1024,7 @@ mod volume_tests {
         }
         let d = Device::default_output().unwrap();
         let (uid, Some(levels)) = (d.uid().unwrap(), d.volume_levels()) else { return println!("no volume: nothing checked") };
-        if get::<u32>(d.id, ca::kAudioDevicePropertyDeviceIsRunningSomewhere as u32, GLOBAL).unwrap() != 0 {
+        if d.is_running() {
             return println!("something plays on {uid}: nothing checked");
         }
         // (Dropped in the reverse order: the levels are back before the sound is.)
@@ -1019,7 +1062,7 @@ mod volume_tests {
             assert!(d.set_volume(0.3));
             std::thread::sleep(Duration::from_millis(300));
             assert!(reads(0.3), "let go while it plays");
-            fixed_volume::set_fixed([uid].into());
+            fixed_volume::set_fixed([uid.clone()].into());
             assert!(reads(1.0), "switched on while it plays");
             // With exclusive access, as a rule.
             {
@@ -1039,6 +1082,20 @@ mod volume_tests {
         assert!(d.set_volume(0.3));
         std::thread::sleep(Duration::from_millis(300));
         assert!(reads(0.3), "free after the playback");
+        // Given back in a long pause: the volume stays the listener's, until Play.
+        {
+            let mut p = Player::start(d, silence(48_000), &PlayOptions::default()).unwrap();
+            assert!(reads(1.0), "a playback");
+            p.set_paused(true);
+            assert!(d.set_volume(0.3) && p.release_output() && p.is_paused());
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!p.is_finished() && p.output_error().is_none() && reads(0.3), "given back: {:?}", d.volume());
+            let at = p.position_secs();
+            drop(p);
+            assert!(reads(0.3));
+            let _p = Player::start(d, silence(48_000), &PlayOptions { start_at: at, ..Default::default() }).unwrap();
+            assert!((d.volume().unwrap() - 1.0).abs() < 0.02, "and back as it plays on");
+        }
         fixed_volume::set_fixed(Default::default());
     }
 }
@@ -1061,5 +1118,73 @@ mod layout_tests {
         assert_eq!(parse_channel_layout(&[(123 << 16) | 6, 0, 0]).unwrap()[1], FrontCenter);
         assert_eq!(parse_channel_layout(&[(999 << 16) | 6, 0, 0]), None);
         assert_eq!(parse_channel_layout(&[0, 0, 2, 1, 0, 0, 0, 0]), None, "short");
+    }
+}
+
+/// 20 s of nothing, for the tests on a real output.
+#[cfg(test)]
+fn silence(rate: u32) -> Arc<Track> {
+    Arc::new(Track::from_samples(rate, 2, Some(24), &vec![0.0; rate as usize * 2 * 20], Default::default()))
+}
+
+/// On this Mac's default output, with a track of nothing but silence (and left alone if anything
+/// plays there).
+/// `cargo test --lib coreaudio::release_tests -- --ignored --nocapture`
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+
+    /// A long pause gives the device back as it was, exclusive or shared, and a new playback
+    /// from there on takes it again.
+    #[test]
+    #[ignore = "needs this Mac's audio devices"]
+    fn a_long_pause_gives_the_device_back() {
+        let d = Device::default_output().unwrap();
+        let info = d.info().unwrap();
+        let hogged_by = || get::<i32>(d.id, ca::kAudioDevicePropertyHogMode as u32, GLOBAL).unwrap();
+        if d.is_running() || hogged_by() != NO_HOG {
+            return println!("something plays on {}: nothing checked", info.name);
+        }
+        let state = || (d.nominal_rate().unwrap(), d.current_physical_format().unwrap());
+        let before = state();
+        let free = |what: &str| {
+            let until = Instant::now() + Duration::from_secs(3);
+            while d.is_running() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(!d.is_running(), "{what}: still running");
+            assert_eq!(hogged_by(), NO_HOG, "{what}");
+            assert_eq!(state(), before, "{what}");
+        };
+        // At another rate than the device's own, where it has one.
+        let rates = crate::rate::candidate_rates(&info.rates);
+        let rate = rates.iter().copied().find(|r| (r - before.0).abs() > 0.5).unwrap_or(before.0) as u32;
+        println!("{} at {} Hz, {:?}: silence at {rate} Hz", info.name, before.0, before.1);
+        for exclusive in [true, false] {
+            let start = |start_at| Player::start(d, silence(rate), &PlayOptions { exclusive, start_at, ..Default::default() }).unwrap();
+            let mut p = start(0.0);
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(d.is_running() && p.position_secs() > 0.1);
+            assert_eq!(hogged_by() == std::process::id() as i32, exclusive);
+            assert_eq!(state().0, rate as f64);
+            assert!(p.seek(5.0));
+            p.set_paused(true);
+            // (Seeked a moment ago: maybe not taken up yet.)
+            let taken = Instant::now();
+            assert!(p.release_output());
+            println!("exclusive {exclusive}: given back in {:?}", taken.elapsed());
+            free("given back");
+            assert!(p.output_released() && p.is_paused() && !p.is_finished() && p.output_error().is_none());
+            assert!((p.position_secs() - 5.0).abs() < 0.3, "at {}", p.position_secs());
+            assert!(!p.release_output(), "once");
+            let at = p.position_secs();
+            drop(p);
+            let p = start(at);
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(d.is_running() && p.position_secs() > at + 0.1, "plays on from {at}: {}", p.position_secs());
+            assert_eq!(hogged_by() == std::process::id() as i32, exclusive);
+            drop(p);
+            free("the playback ended");
+        }
     }
 }

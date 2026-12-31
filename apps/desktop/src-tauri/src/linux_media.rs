@@ -3,7 +3,8 @@
 //! Bluetooth headphones' buttons, `playerctl`.
 //!
 //! Same shape as `windows_media.rs`, so `lib.rs` drives every platform the same way: track
-//! changes go to the window like the phone remote's commands.
+//! changes, shuffle and repeat go to the window like the phone remote's commands; play, pause and
+//! seeks are carried out in turn (media_keys.rs).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -16,6 +17,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
 use crate::AppState;
+use crate::queue::Repeat;
 
 const PATH: &str = "/org/mpris/MediaPlayer2";
 /// Our bus name; `.instance<pid>` would be added if a second copy ran, as the spec asks.
@@ -32,6 +34,11 @@ pub struct TrackInfo {
 
 /// The session bus connection that serves our objects (dropping it would take them away).
 static BUS: OnceLock<Connection> = OnceLock::new();
+
+/// The connection to the desktop's session, if there is one.
+pub(crate) fn session_bus() -> Option<&'static Connection> {
+    BUS.get()
+}
 
 /// What we last told the desktop, so status/position updates go out only when something changed.
 struct Published {
@@ -119,30 +126,6 @@ struct Player {
     paused: bool,
 }
 
-impl Player {
-    fn position_now(&self) -> f64 {
-        let state = self.app.state::<AppState>();
-        let player = state.player.lock().unwrap();
-        player.as_ref().map(|p| p.position_secs()).unwrap_or(0.0)
-    }
-}
-
-/// Play or pause what is loaded; "play" with nothing loaded starts the window's queue, as its
-/// own play button does.
-fn set_paused(app: &AppHandle, value: bool) {
-    let state = app.state::<AppState>();
-    let loaded = match state.player.lock().unwrap().as_ref() {
-        Some(p) => {
-            p.set_paused(value);
-            true
-        }
-        None => false,
-    };
-    if !loaded && !value {
-        crate::remote_command(app, "toggle");
-    }
-}
-
 #[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
 impl Player {
     fn next(&self) {
@@ -154,23 +137,19 @@ impl Player {
     }
 
     fn pause(&self) {
-        set_paused(&self.app, true);
+        crate::media_keys::play(&self.app, Some(false));
     }
 
     fn play(&self) {
-        set_paused(&self.app, false);
+        crate::media_keys::play(&self.app, Some(true));
     }
 
     fn play_pause(&self) {
-        if self.loaded {
-            set_paused(&self.app, !self.paused);
-        } else {
-            crate::remote_command(&self.app, "toggle");
-        }
+        crate::media_keys::play(&self.app, None);
     }
 
     fn stop(&self) {
-        set_paused(&self.app, true);
+        crate::media_keys::play(&self.app, Some(false));
     }
 
     /// Relative seek, in microseconds.
@@ -178,14 +157,15 @@ impl Player {
         if !self.loaded {
             return;
         }
-        let to = (self.position_now() + offset as f64 / 1_000_000.0).clamp(0.0, self.duration);
-        crate::seek_to(&self.app.state::<AppState>(), to);
+        let duration = self.duration;
+        crate::media_keys::seek(&self.app, move |at| (at + offset as f64 / 1_000_000.0).clamp(0.0, duration));
     }
 
     /// Absolute seek, for the track `track_id` (ignored if another one plays by now).
     fn set_position(&self, track_id: ObjectPath<'_>, position: i64) {
         if self.loaded && track_id.as_str() == track_path(self.rev) && position >= 0 {
-            crate::seek_to(&self.app.state::<AppState>(), (position as f64 / 1_000_000.0).min(self.duration));
+            let to = (position as f64 / 1_000_000.0).min(self.duration);
+            crate::media_keys::seek(&self.app, move |_| to);
         }
     }
 
@@ -202,6 +182,32 @@ impl Player {
             (true, false) => "Playing",
         }
         .into()
+    }
+
+    // Shuffle and repeat are the window's: it reorders the queue itself. One set here is asked of
+    // it, and announced once it has switched ([`modes_changed`]); until then the old one stands.
+    #[zbus(property)]
+    fn shuffle(&self) -> bool {
+        self.app.state::<AppState>().queue.lock().unwrap().shuffle
+    }
+
+    #[zbus(property)]
+    fn set_shuffle(&self, on: bool) {
+        crate::remote_command_with(&self.app, serde_json::json!({ "kind": "shuffle", "on": on }));
+    }
+
+    #[zbus(property)]
+    fn loop_status(&self) -> String {
+        self.app.state::<AppState>().queue.lock().unwrap().repeat.loop_status().into()
+    }
+
+    #[zbus(property)]
+    fn set_loop_status(&self, status: String) -> zbus::fdo::Result<()> {
+        let Some(mode) = Repeat::from_loop_status(&status) else {
+            return Err(zbus::fdo::Error::InvalidArgs(format!("no such LoopStatus: {status}")));
+        };
+        crate::remote_command_with(&self.app, serde_json::json!({ "kind": "repeat", "mode": mode }));
+        Ok(())
     }
 
     #[zbus(property)]
@@ -230,7 +236,7 @@ impl Player {
 
     #[zbus(property)]
     fn position(&self) -> i64 {
-        micros(self.position_now())
+        micros(crate::position_now(&self.app.state::<AppState>()))
     }
 
     #[zbus(property)]
@@ -448,6 +454,20 @@ pub fn clear(_app: &AppHandle) {
             p.metadata_changed(e).await?;
             p.playback_status_changed(e).await?;
             p.can_seek_changed(e).await
+        });
+    });
+}
+
+/// Shuffle or repeat was switched, in the window or from outside: show how they stand now.
+pub fn modes_changed() {
+    std::thread::spawn(|| {
+        let Some(iface) = player_ref() else { return };
+        let _one = SHOWING.lock().unwrap_or_else(|e| e.into_inner());
+        let p = iface.get();
+        let e = iface.signal_emitter();
+        let _ = zbus::block_on(async {
+            p.shuffle_changed(e).await?;
+            p.loop_status_changed(e).await
         });
     });
 }

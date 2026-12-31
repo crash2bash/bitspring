@@ -10,6 +10,7 @@ on:
     paths:
       - .github/workflows/linux.yml
       - crates/engine/src/linux_out.rs
+      - crates/engine/src/asound.rs # one of its tests runs only on Linux
       - apps/desktop/src-tauri/src/main.rs
       - apps/desktop/src-tauri/src/pad.rs
       - apps/desktop/src-tauri/src/linux_media.rs

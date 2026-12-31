@@ -14,9 +14,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
-use wasapi::{Direction, SampleType, StreamMode, WasapiError, WaveFormat};
+use wasapi::{DeviceState, Direction, SampleType, StreamMode, WasapiError, WaveFormat};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_EnumeratorName;
 use windows::Win32::Media::Audio::{
     AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED, AUDCLNT_E_DEVICE_IN_USE, AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED,
@@ -31,7 +32,7 @@ use windows::core::w;
 use crate::channels::Speaker;
 use crate::UserError;
 use crate::decode::Track;
-use crate::output::{self, OutBuf, OutFormat, PlayOptions, Playback, SignalPath, StreamFormat, Transport};
+use crate::output::{self, OutBuf, OutFormat, PlayOptions, Playback, ReleasedWatch, SignalPath, StreamFormat, Transport};
 use crate::rate::RateRange;
 
 /// Rates worth probing: every common rate of both families.
@@ -141,6 +142,11 @@ impl Device {
         let Ok(d) = self.open() else { return false };
         let Ok(client) = d.get_iaudioclient() else { return false };
         exclusive_format(&client, dsd_rate / 16, 2, None, true).is_some()
+    }
+
+    /// It is there to play on: plugged in and switched on.
+    fn present(&self) -> bool {
+        self.open().is_ok_and(|d| matches!(d.get_state(), Ok(DeviceState::Active)))
     }
 }
 
@@ -258,6 +264,9 @@ pub struct Player {
     thread: Option<JoinHandle<()>>,
     /// Why the stream thread stopped early (device unplugged), if it did.
     failure: Arc<Mutex<Option<UserError>>>,
+    /// Since the output was given back ([`Player::release_output`]): looks out for the device in
+    /// the stream thread's place.
+    released: Option<Mutex<ReleasedWatch>>,
     pub path: SignalPath,
 }
 
@@ -342,25 +351,58 @@ impl Player {
             }
         };
         let _ = pb_tx.send(Some(playback.clone()));
-        Ok(Self { device, playback, stop, thread: Some(thread), failure, path })
+        Ok(Self { device, playback, stop, thread: Some(thread), failure, released: None, path })
     }
 
     pub fn device(&self) -> Device {
         self.device.clone()
     }
 
-    /// The device went away mid-stream (unplugged, or taken by another app).
+    /// The device went away mid-stream (unplugged, or taken by another app), or was unplugged
+    /// after it was given back.
     pub fn output_error(&self) -> Option<UserError> {
-        self.failure.lock().unwrap().clone()
+        let mut failure = self.failure.lock().unwrap();
+        if failure.is_none() && let Some(watch) = &self.released && watch.lock().unwrap().gone(Instant::now(), || self.device.present()) {
+            *failure = Some(UserError::DeviceUnplugged);
+        }
+        failure.clone()
+    }
+
+    /// A long pause: end the stream, exclusive or shared, keeping the playback itself: the
+    /// track, the position, paused. A paused stream runs on, on silence: in exclusive mode it
+    /// keeps every other app off the device, and in either mode the PC from going to sleep. The
+    /// player plays no more after this: Play has to start the track anew where it stands. True
+    /// if it was released now, false for one released already, or one that failed.
+    pub fn release_output(&mut self) -> bool {
+        if self.released.is_some() || self.failure.lock().unwrap().is_some() {
+            return false;
+        }
+        // (Paused already, as the caller saw it: nothing sounds, so nothing to fade.)
+        self.playback.set_paused(true);
+        self.end_stream();
+        // (A seek a moment ago: the stream is no longer there to take it up.)
+        self.playback.settle_seek();
+        self.released = Some(Mutex::new(ReleasedWatch::new(Instant::now())));
+        true
+    }
+
+    /// The output was given back in a long pause ([`Player::release_output`]).
+    pub fn output_released(&self) -> bool {
+        self.released.is_some()
+    }
+
+    /// The stream thread stops the stream and lets the device go as it ends.
+    fn end_stream(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
     }
 }
 
 impl Drop for Player {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+        self.end_stream();
         // `playback` drops after this, joining the render thread.
     }
 }

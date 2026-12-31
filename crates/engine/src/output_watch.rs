@@ -1,5 +1,5 @@
-//! Outputs coming and going (a DAC plugged in, headphones pulled out), told as it happens: Mac
-//! and Windows. The system says that something changed; what did is found by reading which
+//! Outputs coming and going (a DAC plugged in, headphones pulled out), told as it happens: Mac,
+//! Windows and Linux. The system says that something changed; what did is found by reading which
 //! outputs are there. Nothing is polled at rest.
 
 use std::collections::{HashMap, HashSet};
@@ -88,10 +88,12 @@ fn follow(notices: &Receiver<()>, read: impl Fn() -> Result<Vec<String>>, mut te
 /// From now until the process ends, `tell` is called (on a thread of its own) whenever an output
 /// of the system's came or went, with the uids of those that were plugged in or switched on:
 /// empty when some only went, or are back after a moment. Network players aren't part of it.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 pub fn start(tell: impl FnMut(Vec<String>) + Send + 'static) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     use crate::coreaudio as system;
+    #[cfg(target_os = "linux")]
+    use crate::linux_out as system;
     #[cfg(windows)]
     use crate::wasapi_out as system;
 

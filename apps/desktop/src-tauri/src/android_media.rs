@@ -605,7 +605,7 @@ fn in_turn(app: AppHandle, cmd: jint) {
 fn play_or_pause(app: &AppHandle, cmd: jint, slept: u64) {
     let state = app.state::<AppState>();
     if cmd == 7 {
-        return crate::yield_output(&state);
+        return crate::yield_output(&state, |_| {});
     }
     let playing = state.player.lock().unwrap().as_ref().filter(|p| !p.is_finished()).map(|p| !p.is_paused() && p.output_error().is_none());
     if let Some(playing) = playing {

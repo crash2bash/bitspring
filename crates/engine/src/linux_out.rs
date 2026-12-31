@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::ops::Deref;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -23,9 +24,10 @@ use alsa::{Direction, ValueOr};
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::UserError;
+use crate::asound::{self, Caps, WriteFailed};
 use crate::channels::Speaker;
 use crate::decode::Track;
-use crate::output::{self, OutBuf, OutFormat, PlayOptions, Playback, SignalPath, StreamFormat, Transport};
+use crate::output::{self, OutBuf, OutFormat, PlayOptions, Playback, ReleasedWatch, SignalPath, StreamFormat, Transport};
 use crate::rate::RateRange;
 
 /// Rates worth probing: every common rate of both families.
@@ -74,16 +76,8 @@ pub struct DeviceInfo {
     pub is_default: bool,
 }
 
-/// What a card's device can do, found by opening it once. Kept, because the device can't be
-/// opened again while we (or PipeWire) play on it.
-#[derive(Debug, Clone)]
-struct Caps {
-    rates: Vec<u32>,
-    max_channels: u32,
-    /// An integer format of 24 bits or more exists (needed for DoP).
-    wide_int: bool,
-}
-
+/// What each card's device can do, once known. Kept, because where that is found by opening the
+/// device, it can't be opened again while we (or PipeWire) play on it.
 fn caps_cache() -> &'static Mutex<HashMap<String, Caps>> {
     static CACHE: OnceLock<Mutex<HashMap<String, Caps>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
@@ -105,7 +99,7 @@ impl Device {
     fn uid(&self) -> String {
         match self {
             Self::System => SYSTEM_UID.into(),
-            Self::Hw { card, dev } => format!("alsa:{card}:{dev}"),
+            Self::Hw { card, dev } => asound::uid(card, *dev),
         }
     }
 
@@ -132,6 +126,13 @@ impl Device {
         let Some(caps) = cached.or_else(|| probe(self)) else { return false };
         caps.wide_int && caps.rates.contains(&(dsd_rate / 16))
     }
+
+    /// It is there to play on: the card is plugged in (the system mixer always is). Read from
+    /// the kernel's list, which opens nothing.
+    fn present(&self) -> bool {
+        let Self::Hw { card, .. } = self else { return true };
+        asound::card_there(Path::new(asound::CARDS), card)
+    }
 }
 
 /// Open the device just to see what it can do (without blocking if another app has it).
@@ -150,30 +151,11 @@ fn probe(device: &Device) -> Option<Caps> {
     Some(caps)
 }
 
-/// A USB card's rates as the kernel lists them (`/proc/asound/cardN/stream0`): readable even
-/// while another app has the card open.
-fn usb_stream_caps(card_index: i32) -> Option<Caps> {
-    let text = std::fs::read_to_string(format!("/proc/asound/card{card_index}/stream0")).ok()?;
-    // Only the "Playback:" part: capture interfaces come after it.
-    let playback = text.split("Capture:").next()?;
-    let mut rates = Vec::new();
-    let mut max_channels = 2;
-    let mut wide_int = false;
-    for line in playback.lines().map(str::trim) {
-        if let Some(list) = line.strip_prefix("Rates:") {
-            for r in list.split(',').filter_map(|r| r.trim().parse::<u32>().ok()) {
-                if RATES.contains(&r) && !rates.contains(&r) {
-                    rates.push(r);
-                }
-            }
-        } else if let Some(c) = line.strip_prefix("Channels:") {
-            max_channels = max_channels.max(c.trim().parse().unwrap_or(2));
-        } else if let Some(f) = line.strip_prefix("Format:") {
-            wide_int |= f.contains("S32_LE") || f.contains("S24_3LE") || f.contains("S24_LE");
-        }
-    }
-    rates.sort_unstable();
-    (!rates.is_empty()).then_some(Caps { rates, max_channels, wide_int })
+/// What device `dev` of a USB card can do, as the kernel lists it: readable even while another
+/// app has the card open.
+fn usb_stream_caps(card_index: i32, dev: u32) -> Option<Caps> {
+    let list = std::fs::read_to_string(format!("{}/card{card_index}/stream{dev}", asound::CARDS)).ok()?;
+    asound::usb_caps(&list, &RATES)
 }
 
 fn exact(hz: u32) -> RateRange {
@@ -230,8 +212,19 @@ pub fn output_devices() -> Result<Vec<DeviceInfo>> {
             } else {
                 Transport::BuiltIn
             };
-            let cached = caps_cache().lock().unwrap().get(&uid).cloned();
-            let caps = cached.or_else(|| probe(&device)).or_else(|| if usb { usb_stream_caps(index) } else { None });
+            // (A USB card isn't opened for this if the kernel's list will do. The list of outputs
+            // is read as soon as a DAC is plugged in, just when PipeWire opens it to see what it
+            // can do: whichever came second would find it busy.)
+            let caps = match usb.then(|| usb_stream_caps(index, dev)).flatten() {
+                Some(caps) => {
+                    caps_cache().lock().unwrap().insert(uid.clone(), caps.clone());
+                    Some(caps)
+                }
+                None => {
+                    let cached = caps_cache().lock().unwrap().get(&uid).cloned();
+                    cached.or_else(|| probe(&device))
+                }
+            };
             // An HDMI port with nothing plugged in (or a device that won't open) has no rates.
             let Some(caps) = caps else { continue };
             let name = match transport {
@@ -275,6 +268,18 @@ pub fn output_devices() -> Result<Vec<DeviceInfo>> {
     Ok(out)
 }
 
+/// The uids of the outputs there now, and nothing more about them (see `output_watch`). No card
+/// is opened. Without System sound, which doesn't come and go; and with the HDMI ports nothing
+/// is plugged into, which `output_devices` leaves out.
+pub(crate) fn present_outputs() -> Result<Vec<String>> {
+    Ok(asound::outputs(Path::new(asound::CARDS))?)
+}
+
+/// A notice on `tx` whenever a sound card comes or goes, for as long as something listens.
+pub(crate) fn notify_outputs(tx: mpsc::Sender<()>) -> Result<()> {
+    Ok(asound::watch("/dev".into(), tx)?)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Playback
 // ---------------------------------------------------------------------------------------------
@@ -295,6 +300,9 @@ pub struct Player {
     thread: Option<JoinHandle<()>>,
     /// Why the stream thread stopped early (device unplugged), if it did.
     failure: Arc<Mutex<Option<UserError>>>,
+    /// Since the output was given back ([`Player::release_output`]): looks out for the device in
+    /// the stream thread's place.
+    released: Option<Mutex<ReleasedWatch>>,
     pub path: SignalPath,
 }
 
@@ -373,25 +381,57 @@ impl Player {
             }
         };
         let _ = pb_tx.send(Some(playback.clone()));
-        Ok(Self { device, playback, stop, thread: Some(thread), failure, path })
+        Ok(Self { device, playback, stop, thread: Some(thread), failure, released: None, path })
     }
 
     pub fn device(&self) -> Device {
         self.device.clone()
     }
 
-    /// The device went away mid-stream (unplugged).
+    /// The device went away mid-stream (unplugged), or after it was given back.
     pub fn output_error(&self) -> Option<UserError> {
-        self.failure.lock().unwrap().clone()
+        let mut failure = self.failure.lock().unwrap();
+        if failure.is_none() && let Some(watch) = &self.released && watch.lock().unwrap().gone(Instant::now(), || self.device.present()) {
+            *failure = Some(UserError::DeviceUnplugged);
+        }
+        failure.clone()
+    }
+
+    /// A long pause: close the device, keeping the playback itself: the track, the position,
+    /// paused. A paused stream runs on, on silence: a card's own device stays closed to every
+    /// other app and to PipeWire, and either kind keeps the sound card from going to sleep. The
+    /// player plays no more after this: Play has to start the track anew where it stands. True
+    /// if it was released now, false for one released already, or one that failed.
+    pub fn release_output(&mut self) -> bool {
+        if self.released.is_some() || self.failure.lock().unwrap().is_some() {
+            return false;
+        }
+        // (Paused already, as the caller saw it: nothing sounds, so nothing to fade.)
+        self.playback.set_paused(true);
+        self.end_stream();
+        // (A seek a moment ago: the stream is no longer there to take it up.)
+        self.playback.settle_seek();
+        self.released = Some(Mutex::new(ReleasedWatch::new(Instant::now())));
+        true
+    }
+
+    /// The output was given back in a long pause ([`Player::release_output`]).
+    pub fn output_released(&self) -> bool {
+        self.released.is_some()
+    }
+
+    /// The stream thread closes the device as it ends.
+    fn end_stream(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
     }
 }
 
 impl Drop for Player {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+        self.end_stream();
         // `playback` drops after this, joining the render thread.
     }
 }
@@ -513,7 +553,8 @@ fn stream_thread(
     let frame_bytes = channels * format.bytes();
     let mut scratch = vec![0u8; period * frame_bytes];
     let io = pcm.io_bytes();
-    let mut stalls = 0;
+    // Writes that failed in a row.
+    let mut failed = 0;
     loop {
         if stop.load(Ordering::Acquire) {
             break;
@@ -527,17 +568,16 @@ fn stream_thread(
             match io.writei(&scratch[done * frame_bytes..]) {
                 Ok(n) => {
                     done += n;
-                    stalls = 0;
+                    failed = 0;
                 }
-                // EPIPE (underrun) and ESTRPIPE (suspend): prepare and carry on.
-                Err(e) if matches!(e.errno(), libc::EPIPE | libc::ESTRPIPE | libc::EINTR) => {
-                    stalls += 1;
-                    if stalls > 50 {
-                        return Err(UserError::DeviceStalled.into());
+                Err(e) => match WriteFailed::of(e.errno(), failed, || device.present()) {
+                    WriteFailed::Recover => {
+                        failed += 1;
+                        pcm.try_recover(e, true).map_err(alsa_err).context(UserError::DeviceUnplugged)?;
                     }
-                    pcm.try_recover(e, true).map_err(alsa_err).context(UserError::DeviceUnplugged)?;
-                }
-                Err(e) => return Err(alsa_err(e)).context(UserError::DeviceUnplugged),
+                    WriteFailed::Stalled => return Err(UserError::DeviceStalled.into()),
+                    WriteFailed::Unplugged => return Err(alsa_err(e)).context(UserError::DeviceUnplugged),
+                },
             }
         }
     }
