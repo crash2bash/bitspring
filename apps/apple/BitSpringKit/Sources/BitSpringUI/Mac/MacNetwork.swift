@@ -7,8 +7,9 @@ import SwiftUI
 /// opens one; a saved one's menu forgets it), Search again and Add a computer at the top. A
 /// server open has a line with the way back and the path (each step a click back), Play all,
 /// Shuffle and the menu; then its folders as rows and its tracks as a table (a double click or
-/// Return plays the folder's tracks from that one). Escape and ⌘[ go back a step. Every list
-/// keeps its place: going up lands where the folder below was opened from.
+/// Return plays the folder's tracks from that one). Escape and ⌘[ go back a step; ⌘R lists the
+/// open folder again. Every list keeps its place: going up lands where the folder below was
+/// opened from.
 struct MacNetwork: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
@@ -374,6 +375,16 @@ private struct MacNetFolder: View {
                     .id(place.key)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            // What a folder holds is kept for the session: this lists it again.
+            GlassKey(padding: 11, action: { network.reload() }) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Web.porcelain)
+            }
+            .keyboardShortcut("r", modifiers: .command)
+            .disabled(network.loading)
+            .help(keyHint(s.t("common.rescan"), "⌘R"))
+            .accessibilityLabel(s.t("common.rescan"))
             if let pinned = network.pinned() {
                 let label = s.t(pinned ? "net.unpin" : "net.pin")
                 GlassKey(padding: 11, action: { network.togglePin() }) {
