@@ -15,6 +15,9 @@ public static class LibraryUi
     /// <summary>The heart in a row: porcelain when on, quiet when off (brass is the signal's only).</summary>
     public static Brush HeartBrush(bool on) => Resource(on ? "PorcelainBrush" : "MistDimBrush");
 
+    /// <summary>The heart at a tile's foot: porcelain for a favourite album, mist for one with favourite tracks only.</summary>
+    public static Brush TileHeartBrush(bool on) => Resource(on ? "PorcelainBrush" : "MistBrush");
+
     public static string HeartLabel(Strings s, bool on) => s.T(on ? "fav.remove" : "fav.add");
 
     public static string AlbumHeartLabel(Strings s, bool on) => s.T(on ? "fav.removeAlbum" : "fav.addAlbum");

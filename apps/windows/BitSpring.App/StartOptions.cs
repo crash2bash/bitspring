@@ -22,7 +22,7 @@ public enum CoreChoice
 /// development build and with the stand-in only: <c>--channel=website|store</c> runs as that
 /// build (the Store's without streaming), <c>--update=latest|available|installing</c> has the
 /// stand-in say that of updates and checks at once. <c>--fake</c> or <c>--fake=processing</c>
-/// (also <c>empty</c>, <c>unplugged</c>, <c>scanning</c>), the stand-in core in that scene;
+/// (also <c>empty</c>, <c>unplugged</c>, <c>scanning</c>, <c>crash</c>), the stand-in core in that scene;
 /// <c>--core</c>, the real one (the default). For development only: <c>--snapshot
 /// &lt;file.png&gt;</c> draws the window once and writes it there, then quits
 /// (<c>--snapshot-xaml &lt;file.png&gt;</c>: XAML's own drawing of it, see
@@ -193,6 +193,7 @@ public sealed record StartOptions
                             "empty" => FakeScene.Empty,
                             "unplugged" => FakeScene.Unplugged,
                             "scanning" => FakeScene.Scanning,
+                            "crash" => FakeScene.Crash,
                             _ => FakeScene.BitPerfect,
                         },
                     };

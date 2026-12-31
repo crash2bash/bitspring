@@ -596,7 +596,13 @@ fn in_turn(app: AppHandle, cmd: jint) {
         });
         tx
     });
-    let slept = app.state::<AppState>().slept.load(Ordering::Acquire);
+    let state = app.state::<AppState>();
+    match cmd {
+        0 => _ = crate::key_pressed(&state, None),
+        1 | 2 => _ = crate::key_pressed(&state, Some(cmd == 1)),
+        _ => {}
+    }
+    let slept = state.slept.load(Ordering::Acquire);
     let _ = turns.send((app, cmd, slept));
 }
 
@@ -605,7 +611,7 @@ fn in_turn(app: AppHandle, cmd: jint) {
 fn play_or_pause(app: &AppHandle, cmd: jint, slept: u64) {
     let state = app.state::<AppState>();
     if cmd == 7 {
-        return crate::yield_output(&state);
+        return crate::yield_output(&state, |_| {});
     }
     let playing = state.player.lock().unwrap().as_ref().filter(|p| !p.is_finished()).map(|p| !p.is_paused() && p.output_error().is_none());
     if let Some(playing) = playing {
@@ -633,8 +639,8 @@ pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeCommand(_env: J
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
         match cmd {
-            3 => crate::jump(&state, 1),
-            4 => crate::jump(&state, -1),
+            3 => crate::jump(&state, 1, state.slept.load(Ordering::Acquire)),
+            4 => crate::jump(&state, -1, state.slept.load(Ordering::Acquire)),
             // A long press of the volume down key: the previous entry, not the button's restart.
             6 => crate::previous_entry(&state),
             5 => {

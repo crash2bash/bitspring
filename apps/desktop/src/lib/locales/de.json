@@ -1079,5 +1079,13 @@
   "settings.libTabsHelp": "Blende nicht genutzte Tabs aus und ordne die übrigen nach deinem Wunsch. Ein ausgeblendeter Bereich lässt sich weiterhin aus einem Album oder dem Player öffnen; solange er offen ist, ist sein Tab zu sehen.",
   "settings.libTabUp": "{name} nach oben",
   "settings.libTabDown": "{name} nach unten",
-  "settings.libTabsReset": "Standard wiederherstellen"
+  "settings.libTabsReset": "Standard wiederherstellen",
+  "sleep.title": "Sleep-Timer",
+  "sleep.help": "Pausiert die Musik von selbst, auch bei ausgeschaltetem Bildschirm.",
+  "sleep.helpComputer": "Pausiert die Musik von selbst.",
+  "sleep.minutes": "{n} Min.",
+  "sleep.track": "Wenn der Titel endet",
+  "sleep.left": "Die Musik pausiert in {time}",
+  "sleep.leftTrack": "Die Musik pausiert, wenn der Titel endet",
+  "sleep.off": "Ausschalten"
 }

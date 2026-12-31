@@ -27,9 +27,9 @@ public enum AppTab: String, CaseIterable, Hashable, Sendable {
     }
 }
 
-/// The sheets the header opens, and the library's folders.
+/// The sheets the header opens, the library's folders and the player's sleep timer.
 public enum AppSheet: String, Identifiable, Hashable, Sendable {
-    case output, enhancers, settings, folders
+    case output, enhancers, settings, folders, sleep
 
     public var id: String { rawValue }
 }
@@ -280,10 +280,13 @@ public final class AppModel {
 
     /// The playing track's cover tapped (clicked on the Mac): back to where the queue was
     /// started, while the track still belongs to it (``coverPlace(_:trackPath:)``): its folder,
-    /// the track list, its playlist; else its album.
+    /// the track list, its playlist; else its album. A track on the network leads to the Network
+    /// section, as it was left there.
     public func goToSource() {
         guard let now = store.now, !store.testing else { return }
         switch coverPlace(store.playedFrom, trackPath: now.path) {
+        case .network:
+            tab = .network
         case .album:
             goToLibrary(.album)
         case .folder:

@@ -1082,5 +1082,13 @@
   "settings.libTabsHelp": "Hide the tabs you don't use and put the rest in your order. A hidden section still opens from an album or the player, with its tab shown while it is open.",
   "settings.libTabUp": "Move {name} up",
   "settings.libTabDown": "Move {name} down",
-  "settings.libTabsReset": "Restore the default"
+  "settings.libTabsReset": "Restore the default",
+  "sleep.title": "Sleep timer",
+  "sleep.help": "Pauses the music by itself, with the screen off too.",
+  "sleep.helpComputer": "Pauses the music by itself.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "When the track ends",
+  "sleep.left": "The music pauses in {time}",
+  "sleep.leftTrack": "The music pauses when the track ends",
+  "sleep.off": "Turn off"
 }

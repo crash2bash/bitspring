@@ -3,7 +3,7 @@
 // on a touch screen) offers the album, the artist and the folder whatever it was started from.
 // (The Android app's PlayedFrom.kt, the same rules.)
 
-import { filePath, isInside } from "./paths.ts";
+import { filePath, isInside, isNetworkPath } from "./paths.ts";
 
 export type PlayedFromKind = "album" | "folder" | "tracks" | "playlist";
 
@@ -37,7 +37,9 @@ export type CoverPlace =
   /** The Tracks section. */
   | { kind: "tracks" }
   /** That playlist's page. */
-  | { kind: "playlist"; id: string };
+  | { kind: "playlist"; id: string }
+  /** The Network tab, where a track of a media server or a share was found: it is in no library. */
+  | { kind: "network" };
 
 /**
  * Back to where the queue was started, while the track playing still belongs to it: a track
@@ -45,6 +47,7 @@ export type CoverPlace =
  * anywhere below it; a playlist and the track list take what they were given.
  */
 export function coverPlace(from: PlayedFrom | null, trackPath: string): CoverPlace {
+  if (isNetworkPath(trackPath)) return { kind: "network" };
   switch (from?.kind) {
     case "folder":
       return from.value && isInside(filePath(trackPath), from.value) ? { kind: "folder" } : { kind: "album" };

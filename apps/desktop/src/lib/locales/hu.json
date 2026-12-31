@@ -1079,5 +1079,13 @@
   "settings.libTabsHelp": "Rejtsd el a nem használt lapokat, a többit rendezd a saját sorrendedbe. Az elrejtett rész albumból vagy a lejátszóból továbbra is megnyílik, és amíg nyitva van, a lapja látszik.",
   "settings.libTabUp": "{name} feljebb",
   "settings.libTabDown": "{name} lejjebb",
-  "settings.libTabsReset": "Alapértelmezés visszaállítása"
+  "settings.libTabsReset": "Alapértelmezés visszaállítása",
+  "sleep.title": "Elalvási időzítő",
+  "sleep.help": "Magától szünetelteti a zenét, kikapcsolt képernyőnél is.",
+  "sleep.helpComputer": "Magától szünetelteti a zenét.",
+  "sleep.minutes": "{n} perc",
+  "sleep.track": "A szám végén",
+  "sleep.left": "Szünet ennyi idő múlva: {time}",
+  "sleep.leftTrack": "Szünet a szám végén",
+  "sleep.off": "Kikapcsolás"
 }

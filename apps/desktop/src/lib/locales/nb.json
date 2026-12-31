@@ -1079,5 +1079,13 @@
   "settings.libTabsHelp": "Skjul fanene du ikke bruker, og sett resten i din egen rekkefølge. En skjult del åpnes fortsatt fra et album eller spilleren, og fanen vises mens den er åpen.",
   "settings.libTabUp": "Flytt {name} opp",
   "settings.libTabDown": "Flytt {name} ned",
-  "settings.libTabsReset": "Gjenopprett standard"
+  "settings.libTabsReset": "Gjenopprett standard",
+  "sleep.title": "Innsovningstimer",
+  "sleep.help": "Setter musikken på pause av seg selv, også med skjermen av.",
+  "sleep.helpComputer": "Setter musikken på pause av seg selv.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "Når sporet slutter",
+  "sleep.left": "Musikken settes på pause om {time}",
+  "sleep.leftTrack": "Musikken settes på pause når sporet slutter",
+  "sleep.off": "Slå av"
 }

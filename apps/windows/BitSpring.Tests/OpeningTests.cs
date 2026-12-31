@@ -37,6 +37,7 @@ public sealed class StartOptionsTests
     [InlineData("--fake=empty", FakeScene.Empty)]
     [InlineData("--fake=unplugged", FakeScene.Unplugged)]
     [InlineData("--fake=scanning", FakeScene.Scanning)]
+    [InlineData("--fake=crash", FakeScene.Crash)]
     public void TheStandInsScenes(string arg, FakeScene scene)
     {
         var o = StartOptions.Parse([arg]);

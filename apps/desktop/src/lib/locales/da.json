@@ -1079,5 +1079,13 @@
   "settings.libTabsHelp": "Skjul de faner, du ikke bruger, og sæt resten i din egen rækkefølge. En skjult sektion åbner stadig fra et album eller afspilleren, og dens fane vises, mens den er åben.",
   "settings.libTabUp": "Flyt {name} op",
   "settings.libTabDown": "Flyt {name} ned",
-  "settings.libTabsReset": "Gendan standard"
+  "settings.libTabsReset": "Gendan standard",
+  "sleep.title": "Sleeptimer",
+  "sleep.help": "Sætter selv musikken på pause, også med skærmen slukket.",
+  "sleep.helpComputer": "Sætter selv musikken på pause.",
+  "sleep.minutes": "{n} min.",
+  "sleep.track": "Når nummeret slutter",
+  "sleep.left": "Musikken sættes på pause om {time}",
+  "sleep.leftTrack": "Musikken sættes på pause, når nummeret slutter",
+  "sleep.off": "Slå fra"
 }

@@ -469,4 +469,198 @@ public sealed class PlayerStoreTests
         Assert.Equal(Near[1], s.Now?.Path);
         Assert.Equal(0, (double?)JsonNode.Parse(core.Asked.Last(a => a.Command == "play_file").Args)!["startAt"]);
     }
+
+    /// <summary>What the core was last told the queue is, and which entry plays.</summary>
+    private static (string[] Paths, int? Index) Mirrored(FakeBackend core)
+    {
+        var args = JsonNode.Parse(core.Asked.Last(a => a.Command == "set_queue").Args)!;
+        return ([.. args["paths"]!.AsArray().Select(p => (string)p!)], (int?)args["index"]);
+    }
+
+    [Fact]
+    public async Task RowsAreTakenOutAndMovedWhileTheMusicPlays()
+    {
+        var p = await Player.Loaded(FakeScene.BitPerfect);
+        var s = p.Store;
+        await s.PlayIndexAsync(1);
+        Assert.Equal([false, true, true, true], s.QueueRows.Select(r => r.CanUp));
+        Assert.Equal([true, true, true, false], s.QueueRows.Select(r => r.CanDown));
+        p.Core.Asked.Clear();
+        s.Remove(0);
+        Assert.Equal(["II. Adagio", "III. Scherzo", "IV. Finale"], s.QueueRows.Select(r => r.Title));
+        Assert.Equal(["1", "2", "3"], s.QueueRows.Select(r => r.Number));
+        Assert.Equal(0, s.Index);
+        Assert.Equal(0, Mirrored(p.Core).Index);
+        // The one playing one down, and the last one up: it plays on.
+        s.Move([0], 2);
+        s.Move([2], 1);
+        Assert.Equal(["III. Scherzo", "IV. Finale", "II. Adagio"], s.QueueRows.Select(r => r.Title));
+        Assert.Equal(2, s.Index);
+        Assert.Equal([false, false, true], s.QueueRows.Select(r => r.IsCurrent));
+        Assert.Equal([true, true, false], s.QueueRows.Select(r => r.CanDown));
+        Assert.True(s.Playing);
+        Assert.DoesNotContain(p.Core.Asked, a => a.Command is "stop" or "play_file");
+        // Taken out itself, the music stops; the rest of the queue stays.
+        s.Remove(2);
+        await s.RefreshAsync();
+        Assert.False(s.Playing);
+        Assert.Null(s.Now);
+        Assert.Equal(-1, s.Index);
+        Assert.Equal(2, s.QueueRows.Count);
+        Assert.Contains(p.Core.Asked, a => a.Command == "stop");
+    }
+
+    [Fact]
+    public async Task ARowTakenOutWhileATrackOpensLeavesThatTrackWhereItIsNow()
+    {
+        var (core, slow, s, _) = await SlowStarts();
+        var album = core.SampleQueue;
+        var start = s.PlayIndexAsync(2);
+        Assert.True(s.Loading);
+        s.Remove(1);
+        await slow.ReleaseAsync();
+        await start;
+        Assert.Equal(album[2], s.Now?.Path);
+        Assert.Equal(1, s.Index);
+        // The core, asked for entry 2, knows it is the second now: the last one follows it.
+        Assert.Equal([album[0], album[2], album[3]], Mirrored(core).Paths);
+        Assert.Equal(1, Mirrored(core).Index);
+
+        // The same moved, and the one that played till then taken out: what opens takes its place.
+        start = s.PlayIndexAsync(2);
+        s.Move([2], 0);
+        s.Remove(2);
+        Assert.DoesNotContain(core.Asked, a => a.Command == "stop");
+        await slow.ReleaseAsync();
+        await start;
+        Assert.Equal(album[3], s.Now?.Path);
+        Assert.Equal(0, s.Index);
+        Assert.Equal([album[3], album[0]], Mirrored(core).Paths);
+        Assert.Equal(0, Mirrored(core).Index);
+        Assert.True(s.Playing);
+    }
+
+    [Fact]
+    public async Task ATrackTakenOutWhileItOpensNeverBegins()
+    {
+        var (core, slow, s, _) = await SlowStarts();
+        // (Nothing plays meanwhile.)
+        core.Announce("remote", """{"kind":"stop"}""");
+        await s.RefreshAsync();
+        Assert.False(s.Status.Active);
+        var start = s.PlayIndexAsync(2);
+        s.Remove(2);
+        Assert.False(s.Loading);
+        await slow.ReleaseAsync();
+        await start;
+        Assert.Equal(0, core.Plays);
+        await s.RefreshAsync();
+        Assert.False(s.Playing);
+        Assert.Null(s.Error);
+        Assert.Equal(3, s.QueueRows.Count);
+        Assert.Equal(-1, s.Index);
+        Assert.False((await new PlayerApi(core).StatusAsync()).Active);
+    }
+
+    [Fact]
+    public async Task TakenOutWhileItOpensItLeavesWhatPlaysAtItsPlace()
+    {
+        var (core, slow, s, _) = await SlowStarts();
+        string plays = s.Now!.Path;
+        await s.SeekAsync(100);
+        var start = s.PlayIndexAsync(2);
+        s.Remove(2);
+        // The one taken out, open at last, doesn't begin.
+        await slow.ReleaseAsync();
+        await start;
+        Assert.Equal(0, core.Plays);
+        slow.Held.Clear();
+        await slow.ReleaseAsync();
+        await s.RefreshAsync();
+        Assert.False(s.Loading);
+        Assert.True(s.Playing);
+        Assert.Null(s.Error);
+        Assert.Equal(3, s.QueueRows.Count);
+        Assert.Equal(plays, s.Now?.Path);
+        Assert.Equal(plays, s.Queue[s.Index]);
+        Assert.Equal("1:40", s.PositionText);
+    }
+
+    [Fact]
+    public async Task ANewQueuesFirstTrackTakenOutWhileItOpensStartsNoOther()
+    {
+        var (core, slow, s, _) = await SlowStarts();
+        var start = s.PlayPathsAsync(Near, 1);
+        s.Remove(1);
+        slow.Held.Clear();
+        while (slow.Waiting > 0)
+        {
+            await slow.ReleaseAsync();
+        }
+        await start;
+        await s.RefreshAsync();
+        Assert.Equal(0, core.Plays);
+        Assert.False(s.Playing);
+        Assert.Null(s.Error);
+        Assert.Equal([Near[0], Near[2]], s.Queue);
+        Assert.Equal(-1, s.Index);
+    }
+
+    [Fact]
+    public async Task WhatPlaysTakenOutStopsWhenTheNextOneDoesNotStart()
+    {
+        var (core, slow, s, _) = await SlowStarts();
+        int playing = s.Index;
+        var start = s.PlayIndexAsync(playing + 1);
+        s.Remove(playing);
+        Assert.True((await new PlayerApi(core).StatusAsync()).Active);
+        // The output refuses the next one: what was taken out doesn't play on.
+        slow.Held.Clear();
+        core.Refuse("play_file");
+        await slow.ReleaseAsync();
+        await start;
+        Assert.Equal("err.play", s.Error?.Key);
+        Assert.False((await new PlayerApi(core).StatusAsync()).Active);
+        Assert.False(s.Playing);
+    }
+
+    [Fact]
+    public async Task ShuffledWhileATrackOpensTheRowsKeepTheirPlaces()
+    {
+        var (core, slow, s, _) = await SlowStarts();
+        string opening = s.Queue[2];
+        var start = s.PlayIndexAsync(2);
+        await s.ToggleShuffleAsync();
+        // Another row taken out: the one that opens is still wanted, and begins.
+        s.Remove(Enumerable.Range(0, s.Queue.Count).Last(i => s.Queue[i] != opening && i != s.Index));
+        slow.Held.Clear();
+        await slow.ReleaseAllAsync();
+        await start;
+        await s.RefreshAsync();
+        Assert.Equal(1, core.Plays);
+        Assert.Equal(opening, s.Now?.Path);
+        Assert.Equal(opening, s.Queue[s.Index]);
+    }
+
+    [Fact]
+    public async Task TheSleepTimersTimeDuringABlindTestKeepsTheMusicPaused()
+    {
+        foreach (bool over in new[] { true, false })
+        {
+            var time = new ManualTime();
+            var core = new FakeBackend(FakeScene.BitPerfect, time);
+            var s = new PlayerStore(new PlayerApi(core), new UiSettings(core.UiSettingsValues()), Texts.English, InlineDispatcher.Instance) { Clock = time };
+            s.AdoptQueue(core.SampleQueue, core.StartIndex);
+            await s.LoadAsync();
+            await s.SleepInAsync(10);
+            await s.RefreshAsync();
+            var abx = new AbxStore(new PlayerApi(core), s, InlineDispatcher.Instance) { Polling = false };
+            await abx.StartAsync(new AbxRequest(AbxKind.Processing, s.Queue[s.Index], "x"));
+            time.Advance(TimeSpan.FromMinutes(over ? 11 : 1));
+            await abx.CloseAsync();
+            await s.RefreshAsync();
+            Assert.True(s.Status.Active);
+            Assert.Equal(!over, s.Playing);
+        }
+    }
 }

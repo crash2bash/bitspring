@@ -16,7 +16,7 @@ struct MacShell: View {
     @State private var ambient: CGImage?
     /// Where the glow under the record's keys stands (the player says).
     @State private var glow: CGPoint?
-    /// The header's popovers (Enhancers, the output).
+    /// The popovers (Enhancers and the output under the header, the sleep timer).
     @State private var popovers = MacPopovers()
     /// The tab the last update showed: the mini player rises into place where playback starts,
     /// and only fades where a tab changes.
@@ -87,8 +87,8 @@ struct MacShell: View {
             try? await Task.sleep(for: .seconds(MacMotion.launchSpan + 0.2))
             MacLaunch.played = true
         }
-        // The processing and the output are popovers under their keys on the Mac: asked for as
-        // a sheet (`-sheet enhancers`, a debug path), they open there instead.
+        // The processing, the output and the sleep timer are popovers at their keys on the Mac:
+        // asked for as a sheet (`-sheet enhancers`, a debug path), they open there instead.
         .onChange(of: model.sheet, initial: true) { _, sheet in
             switch sheet {
             case .enhancers?:
@@ -97,6 +97,11 @@ struct MacShell: View {
             case .output?:
                 model.sheet = nil
                 popovers.open = .output
+            case .sleep?:
+                model.sheet = nil
+                // (Its key is on the player.)
+                model.tab = .player
+                popovers.open = .sleep
             case .settings?:
                 model.sheet = nil
                 popovers.settings = true

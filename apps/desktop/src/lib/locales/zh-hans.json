@@ -1079,5 +1079,13 @@
   "settings.libTabsHelp": "隐藏不用的标签页，其余按你的顺序排列。隐藏的部分仍可从专辑或播放器打开，打开时会显示它的标签页。",
   "settings.libTabUp": "上移{name}",
   "settings.libTabDown": "下移{name}",
-  "settings.libTabsReset": "恢复默认"
+  "settings.libTabsReset": "恢复默认",
+  "sleep.title": "睡眠定时器",
+  "sleep.help": "自动暂停音乐，屏幕关闭时也有效。",
+  "sleep.helpComputer": "自动暂停音乐。",
+  "sleep.minutes": "{n} 分钟",
+  "sleep.track": "当前歌曲结束时",
+  "sleep.left": "{time} 后暂停",
+  "sleep.leftTrack": "当前歌曲结束时暂停",
+  "sleep.off": "关闭"
 }

@@ -223,13 +223,15 @@ public struct NowPlaying: Codable, Sendable, Hashable {
     public var channels: Int
     public var duration: Double
     public var deviceName: String
+    /// The uid of that output (two may share a name).
+    public var deviceUid: String?
     public var signal: Signal
     /// The status `nowRev` this track started as.
     public var rev: Int64
 
     public init(
         path: String, title: String, artist: String?, album: String?, year: String?, cover: String?,
-        channels: Int, duration: Double, deviceName: String, signal: Signal, rev: Int64
+        channels: Int, duration: Double, deviceName: String, deviceUid: String? = nil, signal: Signal, rev: Int64
     ) {
         self.path = path
         self.title = title
@@ -240,6 +242,7 @@ public struct NowPlaying: Codable, Sendable, Hashable {
         self.channels = channels
         self.duration = duration
         self.deviceName = deviceName
+        self.deviceUid = deviceUid
         self.signal = signal
         self.rev = rev
     }
@@ -343,6 +346,8 @@ public struct Status: Codable, Sendable, Hashable {
     /// `NowPlaying.signalNow`); nil when nothing plays or the track heard isn't `now_playing`'s yet.
     public var bitPerfect: Bool?
     public var sourceTruncated: Bool?
+    /// The sleep timer, while one is set (the screens read ``PlayerStore/sleep``).
+    public var sleep: SleepTimer?
 
     public var hasLiveSignal: Bool { active && !finished }
 
@@ -373,6 +378,7 @@ public struct Status: Codable, Sendable, Hashable {
         level = try c.decodeIfPresent(Level.self, forKey: .level)
         bitPerfect = try c.decodeIfPresent(Bool.self, forKey: .bitPerfect)
         sourceTruncated = try c.decodeIfPresent(Bool.self, forKey: .sourceTruncated)
+        sleep = try c.decodeIfPresent(SleepTimer.self, forKey: .sleep)
     }
 }
 

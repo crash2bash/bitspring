@@ -1079,5 +1079,13 @@
   "settings.libTabsHelp": "Dölj flikar du inte använder och ordna resten som du vill. En dold del öppnas ändå från ett album eller spelaren, och dess flik syns medan den är öppen.",
   "settings.libTabUp": "Flytta upp {name}",
   "settings.libTabDown": "Flytta ner {name}",
-  "settings.libTabsReset": "Återställ standard"
+  "settings.libTabsReset": "Återställ standard",
+  "sleep.title": "Insomningstimer",
+  "sleep.help": "Pausar musiken av sig själv, även med skärmen släckt.",
+  "sleep.helpComputer": "Pausar musiken av sig själv.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "När låten tar slut",
+  "sleep.left": "Musiken pausas om {time}",
+  "sleep.leftTrack": "Musiken pausas när låten tar slut",
+  "sleep.off": "Stäng av"
 }

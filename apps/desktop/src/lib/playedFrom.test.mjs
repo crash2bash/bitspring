@@ -32,3 +32,12 @@ test("the cover leads back to where the queue was started", () => {
   // Started elsewhere (streaming, files added): the album.
   assert.deepEqual(coverPlace(null, `${music}/x.flac`), { kind: "album" });
 });
+
+test("the cover of a track on the network leads to the Network tab", () => {
+  assert.deepEqual(coverPlace(null, "http://192.168.1.10:9790/music/01.flac"), { kind: "network" });
+  assert.deepEqual(coverPlace(null, "smb://nas.local/Music/Kaleo/01.flac"), { kind: "network" });
+  // Whatever the queue was started from: it is in no album or folder of the library.
+  assert.deepEqual(coverPlace({ kind: "folder", value: music }, "smb://nas.local/Music/01.flac"), { kind: "network" });
+  // (A streaming track is not: its album is all the library can be asked for.)
+  assert.deepEqual(coverPlace(null, "qobuz:track:1"), { kind: "album" });
+});

@@ -9,8 +9,9 @@ import SwiftUI
 
 /// A column of a track table.
 enum TrackCell: Hashable {
-    /// `cover`: the album's cover in place of the number (the track list, where rows of every
-    /// album meet: Android's Tracks tab); its header is still the number's, and orders by it.
+    /// `cover`: the album's cover in place of the number (the track list, a mixed folder on the
+    /// network, where rows of every album meet: Android's Tracks tab); its header is still the
+    /// number's, and orders by it.
     case number, cover, title, artist, album, format, resolution, dr, time, rating, heart
 
     /// Its fixed width; nil: it shares what is left (by ``weight``).
@@ -276,6 +277,8 @@ struct MacTrackRow: View {
     var previous: String?
     /// The album's page: its place there, for the checks' marks after the title.
     var marks: (album: Album, place: Int)?
+    /// A track on the network: its picture there (``NetEntry/art``), for the cover's cell.
+    var art: String?
     let play: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
@@ -325,7 +328,7 @@ struct MacTrackRow: View {
             .accessibilityLabel(s.t("track.play", ["title": track.title]))
         case .cover:
             Button(action: play) {
-                MacRowCover(track: track, current: current, over: over, live: live)
+                MacRowCover(track: track, art: art, current: current, over: over, live: live)
             }
             .buttonStyle(MacKeyStyle())
             .accessibilityLabel(s.t("track.play", ["title": track.title]))
@@ -578,6 +581,8 @@ struct MacTrackTable: View {
 /// paused mark on it.
 struct MacRowCover: View {
     let track: LibTrack
+    /// A network track's picture, instead of a library album's.
+    var art: String?
     let current: Bool
     let over: Bool
     let live: Color
@@ -589,7 +594,9 @@ struct MacRowCover: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.corner, style: .circular)
         ZStack {
-            if let album = model.library.album(track.albumId) {
+            if let art {
+                NetArtView(art: art, side: Self.side, corner: Self.corner) { Web.slate700 }
+            } else if let album = model.library.album(track.albumId) {
                 MacArt(album: album, side: Self.side, corner: Self.corner)
             } else {
                 Web.slate700

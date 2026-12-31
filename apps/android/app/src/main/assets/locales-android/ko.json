@@ -42,12 +42,5 @@
   "settings.backupConfirm": "현재 설정을 BitSpring {version}에서 저장한 설정으로 바꿀까요? 앱이 다시 시작됩니다.",
   "settings.backupRestoreNow": "복원",
   "settings.backupFailed": "실패했습니다: {detail}",
-  "lib.wholeStorage": "모든 폴더",
-  "sleep.title": "취침 타이머",
-  "sleep.help": "화면이 꺼져 있어도 음악을 자동으로 일시정지합니다.",
-  "sleep.minutes": "{n}분",
-  "sleep.track": "곡이 끝나면",
-  "sleep.left": "{time} 후 일시정지",
-  "sleep.leftTrack": "곡이 끝나면 일시정지",
-  "sleep.off": "끄기"
+  "lib.wholeStorage": "모든 폴더"
 }

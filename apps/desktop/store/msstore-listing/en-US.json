@@ -23,5 +23,5 @@
     "dsd",
     "wasapi exclusive"
   ],
-  "releaseNotes": "• The sound follows a DAC or headphones: plug one in, and the music goes on there from the same place. Pull it out, and the music pauses instead of going on from the speakers. Plug it back in, and the output is picked again.\n• Older MP3 files with Cyrillic tags in Windows-1251 show their real titles instead of garbled letters. Files already in the library are read again at the next scan.\n• APE over the network starts at once: a track on a media server or a shared folder plays while it is still being read."
+  "releaseNotes": "• Sleep timer: click the moon on Now Playing, and the music pauses by itself after 10 to 120 minutes or when the track ends.\n• After 30 seconds of pause the DAC is free for other apps and the computer can go to sleep. Play goes on from the same place.\n• Play when headphones are connected: turn it on in Settings → Playback.\n• Queue: right-click a track to move or remove it.\n• Verify the rip: check a CD rip against the CUETools database from the album's page.\n• A heart under the cover marks favourite albums, and the music folders window has a Rescan button.\n• Cyrillic CUE sheets and lyrics in old files are read right."
 }

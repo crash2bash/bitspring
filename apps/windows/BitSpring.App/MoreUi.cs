@@ -79,7 +79,17 @@ public static class MoreUi
 
     public static Visibility WhenBadge(BadgeTone tone) => Ui.Shown(tone != BadgeTone.None);
 
+    /// <summary>The album page's line on the rip: in the caution colour when something is wrong with it.</summary>
+    public static Brush FindingBrush(bool warns) => warns ? BadgeBrush(BadgeTone.Suspect) : Resource("MistDimBrush");
+
     public static bool Not(bool on) => !on;
+
+    // MARK: The notices
+
+    /// <summary>One notice at a time: this one, unless an earlier run's error report is up.</summary>
+    public static bool WithoutCrash(bool wanted, bool crash) => wanted && !crash;
+
+    public static Visibility WhenNoCrash(bool wanted, bool crash) => Ui.Shown(wanted && !crash);
 
     // MARK: Streaming
 
@@ -141,8 +151,8 @@ public static class MoreUi
     /// <summary>A folder pinned as a screen reader says it: "hires, Living room NAS › Music, Offline".</summary>
     public static string PinName(string title, string where, string badge) => Words.List(title, where, badge);
 
-    /// <summary>A folder's row as a screen reader says it: "hires", "hires, Pinned".</summary>
-    public static string FolderName(string title, bool pinned) => Words.List(title, pinned ? Words.T("net.pinnedOne") : null);
+    /// <summary>A folder's row as a screen reader says it: "hires", "Glasshouse, Clara Voss, Pinned".</summary>
+    public static string FolderName(string title, string artist, bool pinned) => Words.List(title, artist, pinned ? Words.T("net.pinnedOne") : null);
 
     /// <summary>What the pin's key and its menu entry do: "Pin to Network", "Unpin".</summary>
     public static string PinWord(Strings s, bool pinned) => s.T(pinned ? "net.unpin" : "net.pin");

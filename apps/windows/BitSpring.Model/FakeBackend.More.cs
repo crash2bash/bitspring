@@ -4,12 +4,13 @@ using BitSpring.Core;
 
 namespace BitSpring.Model;
 
-// The stand-in core's playlists, quality check, blind test, streaming services and lyrics (the
-// Apple app's FakePlaylists, FakeChecks, FakeStreaming): playlists as playlists.rs keeps them,
-// smart ones picked by the rules of smart.rs, a verdict for every demo file with its spectrum, a
-// blind test with a hidden X that answers as the core's, a made-up Qobuz and TIDAL catalogue
-// (the design's albums), and the design's lyrics (the network's media servers and shares are in
-// FakeBackend.Network.cs). Nothing goes out: every answer is made here.
+// The stand-in core's playlists, quality and rip checks, blind test, streaming services and lyrics
+// (the Apple app's FakePlaylists, FakeChecks, FakeStreaming): playlists as playlists.rs keeps them,
+// smart ones picked by the rules of smart.rs, a verdict for every demo file with its spectrum, one
+// for every album a CD could hold, a blind test with a hidden X that answers as the core's, a
+// made-up Qobuz and TIDAL catalogue (the design's albums), and the design's lyrics (the network's
+// media servers and shares are in FakeBackend.Network.cs). Nothing goes out: every answer is made
+// here.
 public sealed partial class FakeBackend
 {
     /// <summary>Where the stand-in's sign-in page sends itself at the end (never opened: the stand-in signs in by itself).</summary>
@@ -90,6 +91,8 @@ public sealed partial class FakeBackend
             _ when command.StartsWith("streaming_", StringComparison.Ordinal) => StreamingAnswer(command, args),
             _ when command.StartsWith("network_", StringComparison.Ordinal) => NetworkAnswer(command, args),
             _ when command.StartsWith("update_", StringComparison.Ordinal) => UpdateAnswer(command),
+            _ when command.StartsWith("crash_", StringComparison.Ordinal) => CrashAnswer(command),
+            _ when command.StartsWith("rip_", StringComparison.Ordinal) => RipAnswer(command, args),
             _ => null,
         };
     }
@@ -632,6 +635,60 @@ public sealed partial class FakeBackend
             _ => (9.0, 6.0, -13.0),
         };
         return new Dynamics { Dr = dr + jitter, Lra = Math.Max(1, lra + jitter), Lufs = lufs - jitter, PeakDb = -0.3 - Math.Abs(jitter) / 3 };
+    }
+
+    // MARK: The rip check
+
+    /// <summary>Earlier rip checks, by the album's first file (as the core keeps them).</summary>
+    private readonly Dictionary<string, RipResult> ripCache = [];
+
+    /// <summary>The files of the album that starts with <paramref name="path"/> were replaced under the same names (tests).</summary>
+    public void FilesReplaced(string path) => ripCache.Remove(path);
+
+    /// <summary>The rip check can't reach the database (offline).</summary>
+    public bool RipOffline { get; set; }
+
+    /// <summary>How far a rip check that runs has read (a test holds the check and sets it); null: none is reading.</summary>
+    public IReadOnlyList<long>? RipReading { get; set; }
+
+    private byte[]? RipAnswer(string command, JsonElement args)
+    {
+        List<string> paths = args.TryGetProperty("paths", out var list) ? [.. list.EnumerateArray().Select(p => p.GetString() ?? "")] : [];
+        switch (command)
+        {
+            case "rip_cached":
+                return JsonSerializer.SerializeToUtf8Bytes(paths.Count > 0 ? ripCache.GetValueOrDefault(paths[0]) : null, Json.RipResult);
+            case "rip_progress":
+                return JsonSerializer.SerializeToUtf8Bytes(RipReading is { } read ? [.. read] : null, Json.ListInt64);
+            case "rip_check":
+                var own = Library.Tracks.Where(t => paths.Contains(t.Path)).ToList();
+                var result = RipOf(own);
+                // (An album that isn't a CD's is found out before the database is asked.)
+                if (RipOffline && result.Kind != "unfit")
+                {
+                    throw Refusal("serviceUnreachable", "The network is out of reach.", "CUETools Database");
+                }
+                if (paths.Count > 0)
+                {
+                    ripCache[paths[0]] = result;
+                }
+                return Serialize(result, Json.RipResult);
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>What the database says of a demo album, or that it isn't a rip it could look up.</summary>
+    private static RipResult RipOf(List<LibTrack> album)
+    {
+        const long At = 1_764_800_000;
+        return !Quality.RipFit(album) ? new RipResult { Kind = "unfit", Why = "format" }
+            : album[0].Album switch
+            {
+                "City Rain" => new RipResult { Status = "partly", Known = 12, Tracks = [.. album.Select((_, i) => (bool?)(i != 1))], CheckedAt = At },
+                "Quiet Harbour" => new RipResult { Status = "verified", Matching = 7, Known = 9, Offset = 6, CheckedAt = At },
+                _ => new RipResult { Status = "unknown", CheckedAt = At },
+            };
     }
 
     // MARK: The blind test

@@ -39,6 +39,10 @@ public partial class App : Application
             // A snapshot runs unattended: what stops it is written beside where the picture was to go.
             UnhandledException += (_, e) => File.WriteAllText(snapshot + ".error.txt", e.Exception.ToString());
         }
+        else if (options is { Core: CoreChoice.Real, DebugTask: null })
+        {
+            NoteCrashes(CoreFolders.Standard(options.Folders).Data);
+        }
         if (options.DebugTask is { } task)
         {
             // (A release build has none of these tasks: it only quits, and never opens a window for them.)
@@ -95,6 +99,25 @@ public partial class App : Application
         // (After the main window is there: the last window closing ends the app.)
         waiting?.Close();
         TakeEarlySecondStarts();
+    }
+
+    /// <summary>
+    /// Keeps a note of what brings the app down, for the listener to read at the next start and
+    /// pass on if they choose (<see cref="CrashNotes"/>; the core notes its own errors in the same
+    /// file): what the UI thread didn't catch, and what no other thread did. The app goes down as
+    /// it would have.
+    /// </summary>
+    private void NoteCrashes(string dataFolder)
+    {
+        string system = $"Windows ({Environment.OSVersion.Version}), {System.Runtime.InteropServices.RuntimeInformation.OSArchitecture}";
+        UnhandledException += (_, e) => CrashNotes.Note(dataFolder, Session.Version, system, "UI", e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            if (e.ExceptionObject is Exception error)
+            {
+                CrashNotes.Note(dataFolder, Session.Version, system, Thread.CurrentThread.Name ?? "unnamed", error);
+            }
+        };
     }
 
     // MARK: Second starts

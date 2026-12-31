@@ -130,6 +130,61 @@ public sealed class LibraryStoreTests
     }
 
     [Fact]
+    public async Task TheTilesSayWhereTheHeartsAre()
+    {
+        var s = await Scene.Loaded();
+        var lib = s.Library;
+        Assert.All(lib.Shelf, a => Assert.False(a.HasHeart));
+        var winter = s.Album("Strings in Winter");
+        await s.Player.Marks.SetFavoriteAsync(FakeLibrary.PlayerAlbum[0], true);
+        await s.Player.Marks.SetFavoriteAsync(FakeLibrary.PlayerAlbum[2], true);
+        // Two of its tracks: their number, beside an outline.
+        Assert.True(winter.HasHeart);
+        Assert.False(winter.IsFavorite);
+        Assert.Equal(("2", "Favourite tracks: 2"), (winter.FavTracks, winter.HeartTip));
+        Assert.Equal(["Strings in Winter"], lib.Shelf.Where(a => a.HasHeart).Select(a => a.Title));
+        lib.Open(winter);
+        await lib.ToggleAlbumFavoriteAsync();
+        Assert.True(winter.IsFavorite);
+        Assert.Equal("Favourite album. Favourite tracks: 2", winter.HeartTip);
+        // The album alone: the heart, no number.
+        await s.Player.Marks.SetFavoriteAsync(FakeLibrary.PlayerAlbum[0], false);
+        await s.Player.Marks.SetFavoriteAsync(FakeLibrary.PlayerAlbum[2], false);
+        Assert.Equal(("", "Favourite album"), (winter.FavTracks, winter.HeartTip));
+        // Tiles made anew (a scan, another language) have them too.
+        await lib.RescanAsync();
+        Assert.Equal("Favourite album", s.Album("Strings in Winter").HeartTip);
+        s.Player.Strings = Texts.Russian;
+        Assert.Equal(Texts.Russian.T("fav.album"), s.Album("Strings in Winter").HeartTip);
+        await lib.ToggleAlbumFavoriteAsync();
+        Assert.False(s.Album("Strings in Winter").HasHeart);
+    }
+
+    [Fact]
+    public async Task TheAlbumsFolderShownAndLeftOut()
+    {
+        var s = await Scene.Loaded();
+        var lib = s.Library;
+        Assert.Equal("", lib.AlbumPlace);
+        Assert.False(lib.HasAlbumFolder);
+        lib.Open(s.Album("City Rain"));
+        string folder = FolderPlace.Parent(lib.AlbumTracks[0].Path);
+        Assert.Equal(folder, lib.AlbumPlace);
+        Assert.Equal(folder, lib.AlbumFolder?.Path);
+        await lib.SkipFolderAsync(lib.AlbumFolder!);
+        Assert.Equal(folder, s.Last("library_skip_folder").GetProperty("path").GetString());
+        Assert.Null(lib.OpenAlbum);
+        Assert.Equal("", lib.AlbumPlace);
+        Assert.DoesNotContain(lib.Shelf, a => a.Title == "City Rain");
+        // A folder skipped elsewhere leaves the open page alone.
+        lib.Open(s.Album("Low Tide"));
+        var elsewhere = lib.AlbumFolder!;
+        lib.Open(s.Album("Glasshouse"));
+        await lib.SkipFolderAsync(elsewhere);
+        Assert.Equal("Glasshouse", lib.OpenAlbum?.Title);
+    }
+
+    [Fact]
     public async Task PlayingFromTheAlbumPageSendsTheAlbum()
     {
         var s = await Scene.Loaded();

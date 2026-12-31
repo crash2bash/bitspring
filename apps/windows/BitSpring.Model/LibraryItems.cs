@@ -32,6 +32,29 @@ public sealed partial class AlbumItem(Album album, string artist, string badge) 
     /// <summary>The album the track on show is from: its tile says "Playing", its title in the signal's colour.</summary>
     [ObservableProperty]
     public partial bool IsPlaying { get; internal set; }
+
+    /// <summary>The album itself carries the listener's heart: the tile's is filled.</summary>
+    [ObservableProperty]
+    public partial bool IsFavorite { get; private set; }
+
+    /// <summary>How many of its tracks do, beside the heart ("" for none).</summary>
+    [ObservableProperty]
+    public partial string FavTracks { get; private set; } = "";
+
+    /// <summary>The tile has a heart: "Favourite album. Favourite tracks: 3" ("" for none).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasHeart))]
+    public partial string HeartTip { get; private set; } = "";
+
+    public bool HasHeart => HeartTip.Length > 0;
+
+    /// <summary>The listener's hearts on it, as its tile shows them (AlbumTile.svelte's): on the album, on <paramref name="tracks"/> of its tracks.</summary>
+    internal void SetHearts(bool album, int tracks, Strings s)
+    {
+        IsFavorite = album;
+        FavTracks = tracks > 0 ? s.Num(tracks) : "";
+        HeartTip = s.Sentences(album ? s.T("fav.album") + (tracks > 0 ? "." : "") : null, tracks > 0 ? s.T("fav.tracksIn", ("n", s.Num(tracks))) : null);
+    }
 }
 
 /// <summary>A track row (the album page's, the Tracks section's, a folder's): its words, the heart, whether it plays.</summary>
@@ -94,6 +117,10 @@ public sealed partial class TrackItem(LibTrack track, string number, string arti
 
     /// <summary>How the badge looks; None: no badge.</summary>
     public BadgeTone QualityTone => Quality is { } r ? Model.Quality.ToneOf(r.Verdict.Kind) : BadgeTone.None;
+
+    /// <summary>The rip check found this track's audio unlike other people's rips of the disc (the album page's badge).</summary>
+    [ObservableProperty]
+    public partial bool RipDiffers { get; internal set; }
 
     /// <summary>The listener's stars (0: none), shown where the ratings are on.</summary>
     [ObservableProperty]

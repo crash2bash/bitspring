@@ -16,12 +16,17 @@ public sealed record NetServerItem(NetServer Server, string KindName, string Bad
 
     /// <summary>A saved server: it can be forgotten.</summary>
     public bool Saved => Server.Saved;
+
+    /// <summary>A saved computer: it can be signed in to anew, with another user name and password.</summary>
+    public bool CanChangeSignIn => Saved && IsComputer;
 }
 
-/// <summary>A folder of a server: its title, its picture when the server names one, and whether it is pinned above the servers.</summary>
+/// <summary>A folder of a server: its title, whose it is and its picture when the server names them (an album of a media server), and whether it is pinned above the servers.</summary>
 public sealed record NetFolderItem(NetEntry Entry, bool Pinned = false)
 {
     public string Title => Entry.Title;
+
+    public string Artist => Entry.Artist ?? Entry.AlbumArtist ?? "";
 
     public string? Art => Entry.Art;
 
@@ -41,8 +46,8 @@ public sealed record NetTrackItem(NetEntry Entry, int Index, string Number, stri
 /// <summary>
 /// The sign-in form asked for: a computer's address, user name and password, its shared folder
 /// and name. <see cref="Host"/> empty: "Add a computer"; else the computer that wants a user name
-/// and password (or refused the ones it had), filled in. <see cref="Share"/>: the shared folder that
-/// was being opened (a computer that hides its list of shares needs it named).
+/// and password (or refused the ones it had, or is to have others), filled in. <see cref="Share"/>:
+/// the shared folder that was being opened (a computer that hides its list of shares needs it named).
 /// </summary>
 public sealed record NetSignIn(string Host, string? Name = null, string? Share = null)
 {
@@ -67,6 +72,9 @@ public sealed partial class NetworkStore : ObservableObject
     private sealed record Level(string? Folder, string Title, string? Art)
     {
         public IReadOnlyList<NetEntry>? Entries { get; set; }
+
+        /// <summary>Where its list was scrolled to when a folder in it was opened: going back up lands there.</summary>
+        public double Place { get; set; }
     }
 
     private readonly PlayerApi api;
@@ -288,6 +296,22 @@ public sealed partial class NetworkStore : ObservableObject
         return BrowseAsync();
     }
 
+    /// <summary>
+    /// Where the list of the folder shown is scrolled to: the page says so as it leaves it (into a
+    /// folder in it, or to another section), and puts the list there when the folder shows again.
+    /// </summary>
+    public double Place
+    {
+        get => levels.Count > 0 ? levels[^1].Place : 0;
+        set
+        {
+            if (levels.Count > 0)
+            {
+                levels[^1].Place = value;
+            }
+        }
+    }
+
     /// <summary>A folder of the one shown, walked into.</summary>
     public Task OpenFolderAsync(NetEntry folder)
     {
@@ -432,6 +456,20 @@ public sealed partial class NetworkStore : ObservableObject
         SignIn = new NetSignIn("");
     }
 
+    /// <summary>
+    /// "Change user name and password" of a saved computer: the form, its address and name filled
+    /// in (the shared folder it was added with the core keeps). Taken, its shared folders open.
+    /// </summary>
+    public void ChangeSignIn(NetServer server)
+    {
+        if (!server.IsComputer || server.Host is not { Length: > 0 } host)
+        {
+            return;
+        }
+        wanted = null;
+        SignIn = new NetSignIn(host, server.Name != host ? server.Name : null);
+    }
+
     /// <summary>The form is up (the page has it): asked for no more.</summary>
     public void SignInShown() => SignIn = null;
 
@@ -562,7 +600,7 @@ public sealed partial class NetworkStore : ObservableObject
         {
             var level = levels[^1];
             IReadOnlyList<string> crumbs = [network, .. levels.Select(l => l.Title)];
-            // (Told only when it moves: the page scrolls to the top then, not for a folder pinned.)
+            // (Told only when it moves: the page scrolls to the folder's place then, not for a folder pinned.)
             if (!crumbs.SequenceEqual(Crumbs))
             {
                 Crumbs = crumbs;

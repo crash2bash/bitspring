@@ -42,12 +42,5 @@
   "settings.backupConfirm": "استبدال الإعدادات الحالية بالتي حفظها BitSpring {version}؟ سيُعاد تشغيل التطبيق.",
   "settings.backupRestoreNow": "استعادة",
   "settings.backupFailed": "تعذّر ذلك: {detail}",
-  "lib.wholeStorage": "كل المجلدات",
-  "sleep.title": "مؤقت النوم",
-  "sleep.help": "يوقف الموسيقى مؤقتًا من تلقاء نفسه، حتى والشاشة مطفأة.",
-  "sleep.minutes": "{n} دقيقة",
-  "sleep.track": "عند انتهاء المقطع",
-  "sleep.left": "تتوقف الموسيقى مؤقتًا بعد {time}",
-  "sleep.leftTrack": "تتوقف الموسيقى مؤقتًا عند انتهاء المقطع",
-  "sleep.off": "إيقاف"
+  "lib.wholeStorage": "كل المجلدات"
 }

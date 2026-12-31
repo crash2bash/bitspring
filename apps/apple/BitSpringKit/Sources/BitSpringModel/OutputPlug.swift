@@ -48,6 +48,13 @@ func pluggedOutput(_ arrived: [String], devices: [Device], selected: String) -> 
     }?.device
 }
 
+/// "Play when headphones are connected" is meant for `d`: headphones or a DAC. Not a display or
+/// AirPlay that is back, nor the speakers.
+func playsWhenPlugged(_ d: Device) -> Bool {
+    guard !d.network, !isVoiceOnly(d) else { return false }
+    return ["Usb", "Thunderbolt", "Bluetooth"].contains(d.transport) || d.transport == "BuiltIn" && !d.uid.hasPrefix("BuiltInSpeaker")
+}
+
 /// The output left behind, back as `d`: picked again? Nil: not yet (a headset in a call). Not when
 /// Bluetooth would take music that `plays` by now over a wire (`current`).
 func comesBack(_ d: Device, to current: Device?, plays: Bool) -> Bool? {

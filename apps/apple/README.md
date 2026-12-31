@@ -86,7 +86,7 @@ variant before replacing the shared XCFramework with the other.
 | `-album <title>` | That album's page open in the Library tab, once the library is in (with or without `-demo`). |
 | `-playlist <name>` | That playlist open in the Library's playlists (with or without `-demo`); `-rules YES` with it opens a smart playlist's rule editor. |
 | `-tags <album title>` | The tag editor open for that album, once the library is in (with or without `-demo`). |
-| `-sheet <output\|enhancers\|settings\|folders>` | A sheet open at the start (with or without `-demo`); on the Mac the output and Enhancers open as their popovers under the header's keys. |
+| `-sheet <output\|enhancers\|settings\|folders\|sleep>` | A sheet open at the start (with or without `-demo`); on the Mac the output and Enhancers open as their popovers under the header's keys, the sleep timer at the player's moon. |
 | `-eqBand <n>`, `-queuePopover YES` | Mac, debug builds: that band selected on the Equalizer; the mini player's queue open. |
 | `-scrollTo <part>` | With `-sheet`: the sheet full height, scrolled to that part (Enhancers: `upsampling`, `dsd`, `eq`, `crossfeed`, `level`, `lossy`; Settings: `playback`, `appearance`, `network`, `about`). Without a sheet, on the Equalizer tab (one column): `bands`, `ir`; on an album's page: `checks` (the head's foot, with the checks' keys and findings, and the first tracks). |
 | `-libraryFolder <path>` | Real core: that folder into the library (the Mac), unless it is there already. |
@@ -138,8 +138,8 @@ unfolded Duo, a Mac window), with the content width capped. One layout changes s
 The Mac has its own screens in the design's terms (`BitSpringUI/Mac`, design/mock/mac-*.html): one
 page at a time under the header (the shelf and the other sections under one bar, an artist's page, an
 album's and a playlist's in Now Playing's two columns), the Equalizer with the curve in a pane of glass,
-Enhancers and the output as popovers under their keys, its own Settings sheet, the mini player floating
-over the foot of the Library and the Equalizer. What follows is the iPhone's and the Duo's.
+Enhancers, the output and the sleep timer as popovers at their keys, its own Settings sheet, the mini
+player floating over the foot of the Library and the Equalizer. What follows is the iPhone's and the Duo's.
 
 The Library keeps its section switch and action menu above the results. An album or playlist
 opens on one scrolling page on a phone. With enough room (at least 700 points wide and more than

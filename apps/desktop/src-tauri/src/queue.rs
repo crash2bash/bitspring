@@ -21,6 +21,21 @@ pub enum Repeat {
     One,
 }
 
+/// The names Linux' system players know the modes by (MPRIS' LoopStatus: linux_media.rs).
+#[cfg(any(target_os = "linux", test))]
+impl Repeat {
+    const LOOP_STATUS: [(Self, &str); 3] = [(Self::Off, "None"), (Self::All, "Playlist"), (Self::One, "Track")];
+
+    pub fn loop_status(self) -> &'static str {
+        Self::LOOP_STATUS.iter().find(|(mode, _)| *mode == self).map_or("None", |(_, name)| name)
+    }
+
+    /// None: no such status.
+    pub fn from_loop_status(status: &str) -> Option<Self> {
+        Self::LOOP_STATUS.iter().find(|(_, name)| *name == status).map(|(mode, _)| *mode)
+    }
+}
+
 /// The play queue, mirrored from the UI so the next track starts from Rust — on time, and
 /// also while the UI sleeps (a locked iPhone suspends the web view, not the audio).
 #[derive(Default)]
@@ -113,6 +128,16 @@ mod tests {
             q.sleep = Some(Sleep::after(15, std::time::Duration::ZERO));
             assert_eq!(q.following(), after);
         }
+    }
+
+    #[test]
+    fn the_system_player_names_the_repeat_modes_its_own_way() {
+        for (mode, name) in [(Repeat::Off, "None"), (Repeat::One, "Track"), (Repeat::All, "Playlist")] {
+            assert_eq!(mode.loop_status(), name);
+            assert_eq!(Repeat::from_loop_status(name), Some(mode));
+        }
+        assert_eq!(Repeat::from_loop_status("playlist"), None);
+        assert_eq!(Repeat::from_loop_status(""), None);
     }
 
     /// The queue shrank under the playing track (the UI removed entries): nothing follows an

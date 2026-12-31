@@ -1,7 +1,7 @@
 <script lang="ts">
   import { i18n, LOCALES, t } from "./i18n.svelte";
   import { checkUpdates, updates } from "./updates.svelte";
-  import { api, errorText, inTauri, isAndroid, isIOS } from "./api";
+  import { api, errorText, inTauri, isAndroid, isIOS, isLinux } from "./api";
   import { packUi } from "./uiBackup";
   import { hasRemote, loadRemote, newAddress, remote, setRemote } from "./remote.svelte";
   import { look, LOOKS } from "./look.svelte";
@@ -20,6 +20,8 @@
     oncrossfade,
     folderPlayOn,
     onfolderplayon,
+    playOnPlug,
+    onplayonplug,
     onclose,
   }: {
     /** Pause, seek and stop fade over a few milliseconds. */
@@ -31,6 +33,9 @@
     /** A queue started in the Folders section goes on with the next folder. */
     folderPlayOn: boolean;
     onfolderplayon: (on: boolean) => void;
+    /** Paused music starts playing on a DAC plugged in (Linux). */
+    playOnPlug: boolean;
+    onplayonplug: (on: boolean) => void;
     /** Back to the screen the settings were opened from. */
     onclose: () => void;
   } = $props();
@@ -227,6 +232,19 @@
             <span class="knob" aria-hidden="true"></span>
           </span>
         </div>
+        <!-- (The macOS 12 and 13 app doesn't hear of a DAC plugged in.) -->
+        {#if isLinux}
+          <div class="row">
+            <div class="what">
+              <label for="set-play-on-plug">{t("settings.playOnPlug")}</label>
+              <p class="help">{t("settings.playOnPlugHelp")}</p>
+            </div>
+            <span class="switch">
+              <input id="set-play-on-plug" type="checkbox" role="switch" checked={playOnPlug} onchange={(e) => onplayonplug(e.currentTarget.checked)} />
+              <span class="knob" aria-hidden="true"></span>
+            </span>
+          </div>
+        {/if}
       </div>
     </section>
 

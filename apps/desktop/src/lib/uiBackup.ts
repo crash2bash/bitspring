@@ -16,7 +16,8 @@
 // it. A value of the wrong kind for a key the page knows (a list that is no list, say: a damaged
 // file, or another app's idea of it) is left out, so the page starts with its default for it and
 // not with a value it would fail on at every start, before its Settings could be reached; every
-// other key goes in as it is. Nothing secret is kept there (passwords and sign-ins are in the system's keyring, through
+// other key goes in as it is. The queue is no setting and isn't here (it is in the web view's
+// database, resumeStore.ts; a file of its own in the native apps). Nothing secret is kept there (passwords and sign-ins are in the system's keyring, through
 // the core).
 //
 // Restoring goes through the next start, as the core's stores do: the core puts the backup's
@@ -91,6 +92,8 @@ type Kind = "bool" | "number" | "text" | "texts" | "textOrNone" | "object" | "nu
  *  modules), with the kind of value it reads there. The language is the page's own text. */
 const KINDS: Record<string, Kind> = {
   device: "text",
+  deviceByHand: "text",
+  playOnPlug: "bool",
   exclusive: "bool",
   bitPerfectOutputs: "texts",
   dopDevices: "texts",
@@ -99,6 +102,7 @@ const KINDS: Record<string, Kind> = {
   repeat: "text",
   folderPlayOn: "bool",
   folderPlayOnTail: "text",
+  playedFrom: "text",
   dsp: "object",
   dspByDevice: "dspByDevice",
   eqHintDismissed: "texts",

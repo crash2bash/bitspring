@@ -2885,6 +2885,8 @@ impl Player {
         lift_pending_cap(pending);
         log::info!("USB direct: paused a long while: the stream stops, the DAC goes back to Android in {} s", IDLE_RELEASE.as_secs());
         u.stop();
+        // (A seek a moment ago: the stream is no longer there to take it up.)
+        self.io.playback.settle_seek();
         self.released = true;
         true
     }

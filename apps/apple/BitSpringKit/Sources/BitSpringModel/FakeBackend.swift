@@ -339,6 +339,19 @@ public final class FakeBackend: Backend {
         var outputs: [Device]?
         /// Outputs that are listed and won't open (tests).
         var wontOpen: Set<String> = []
+        /// iPhone: the route left when the one asked for goes while the next file opens.
+        var leaves: Device?
+        /// The next Play starts the track anew on this output (tests).
+        var routeAtPlay: Device?
+        /// The output was given back in a long pause: Play starts the track anew, if it can (tests).
+        var released = false
+        /// The output the last `play_file` asked for, when it is one listed (tests).
+        var playsOn: Device?
+        /// The sleep timer (`set_sleep_timer`), and every one as sent, in order, for tests.
+        var sleep: SleepTimer?
+        var sleepSent: [(minutes: Int?, endOfTrack: Bool)] = []
+        /// Every `set_dsd_wire` as sent, in order, for tests.
+        var dsdWireSent: [(uid: String, dop: Bool)] = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -593,6 +606,28 @@ public final class FakeBackend: Backend {
     public var fixedVolumeSent: [[String]] { state.withLock { $0.fixedVolumeSent } }
     /// The channel tests started, for tests.
     public var channelTests: Int { state.withLock { $0.channelTests } }
+    /// Every `set_sleep_timer` and `set_dsd_wire` so far, in order, for tests.
+    public var sleepSent: [(minutes: Int?, endOfTrack: Bool)] { state.withLock { $0.sleepSent } }
+    public var dsdWireSent: [(uid: String, dop: Bool)] { state.withLock { $0.dsdWireSent } }
+
+    /// The sleep timer's minutes are over now, for tests: the music pauses, and the core says that
+    /// something changed.
+    public func sleepTimeIsUp() {
+        state.withLock {
+            if $0.sleep?.endsAt != nil { $0.sleep = SleepTimer(endsAt: 0) }
+            sleepIfDue(&$0)
+        }
+        announce("player")
+    }
+
+    private func sleepIfDue(_ s: inout State) {
+        guard let ends = s.sleep?.endsAt, ends <= SleepTimer.clock() else { return }
+        s.sleep = nil
+        if s.now != nil, !s.paused {
+            setPosition(position(s), &s)
+            s.paused = true
+        }
+    }
     /// The EQ state as the stand-in keeps it, and how many saves were written, for tests.
     public var eqState: EqState { state.withLock { $0.eq.state } }
     public var eqWrites: Int { state.withLock { $0.eqWrites } }
@@ -620,6 +655,11 @@ public final class FakeBackend: Backend {
         hub.send(CoreEvent(name: name, payloadJSON: "null"))
     }
 
+    /// The core asks the player for `kind` (the `remote` event: a key of the system's, say).
+    public func remote(_ kind: String) {
+        hub.send(CoreEvent(name: "remote", payloadJSON: "{\"kind\":\"\(kind)\"}"))
+    }
+
     /// The outputs from now on, with no word of it (listed later than announced).
     public func relist(_ outputs: [Device]) { state.withLock { $0.outputs = outputs } }
 
@@ -627,8 +667,49 @@ public final class FakeBackend: Backend {
     public func holdOpening() { state.withLock { $0.opening = true } }
     public func letOpen() { state.withLock { $0.opening = false } }
 
+    /// A pause was long: the output is given back, and Play starts the track anew on it.
+    public func releasePaused() { state.withLock { $0.released = $0.paused && $0.now != nil } }
+
     /// Outputs that are listed and won't open (another app has them).
     public func wontOpen(_ uids: Set<String>) { state.withLock { $0.wontOpen = uids } }
+    /// iPhone: what the next track starts on is pulled out while its file opens; `left` is what stays.
+    public func pullOutWhileOpening(leaving left: Device) { state.withLock { $0.leaves = left } }
+
+    /// iPhone: Play after a long pause, with another route by then: the core starts the track
+    /// anew there by itself, and says only that something changed.
+    public func playAnew(on route: Device) {
+        state.withLock { startAnew(on: route, &$0) }
+        announce("player")
+    }
+
+    /// The same at the next Play the app itself asks for: found by its own look at the state.
+    public func changeRouteAtPlay(to route: Device) { state.withLock { $0.routeAtPlay = route } }
+
+    private func startAnew(on route: Device, _ s: inout State) {
+        s.outputs = [route]
+        setPosition(position(s), &s)
+        s.paused = false
+        s.rev += 1
+        s.now?.rev = s.rev
+        // (DSD goes as PCM to an output the core wasn't told the mode of.)
+        if s.now?.deviceUid != route.uid { s.now?.signal.dop = false }
+        s.now?.deviceName = route.name
+        s.now?.deviceUid = route.uid
+        s.playsOn = route
+        s.error = nil
+    }
+
+    /// iPhone: the headphones pulled out (or put away): the core pauses, says so as an error, and
+    /// iOS plays on `route` from now on.
+    public func pullOut(to route: Device) {
+        state.withLock { s in
+            s.outputs = [route]
+            setPosition(position(s), &s)
+            s.paused = true
+            s.error = EngineError(code: "deviceUnplugged")
+        }
+        announce("player")
+    }
 
     /// The outputs from now on, announced as the core does: `arrived` were plugged in.
     public func setOutputs(_ outputs: [Device], arrived: [String] = []) {
@@ -809,7 +890,8 @@ public final class FakeBackend: Backend {
     private static func nowPlaying(_ t: Track, device: Device, rev: Int64, cover: String? = coverDataURL) -> NowPlaying {
         NowPlaying(
             path: t.path, title: t.title, artist: t.artist, album: t.album, year: t.year,
-            cover: cover, channels: 2, duration: t.duration, deviceName: device.name, signal: t.signal, rev: rev
+            cover: cover, channels: 2, duration: t.duration, deviceName: device.name,
+            deviceUid: device.uid, signal: t.signal, rev: rev
         )
     }
 
@@ -887,7 +969,7 @@ public final class FakeBackend: Backend {
         // A library album's own artwork, else the demo album's.
         let id = s.shelf.all.tracks.first { $0.path == t.path }?.albumId
         let cover = s.streaming.track(t.path).map { $0.cover } ?? id.map { s.shelf.all.coverFile($0).map { URL(filePath: $0).absoluteString } } ?? Self.coverDataURL
-        s.now = Self.nowPlaying(t, device: devices[0], rev: s.rev, cover: tracks.contains { $0.path == t.path } ? albumCover : cover)
+        s.now = Self.nowPlaying(t, device: s.playsOn ?? devices[0], rev: s.rev, cover: tracks.contains { $0.path == t.path } ? albumCover : cover)
         if s.bitPerfect.contains(devices[0].key) {
             // (Bit-perfect mode: none of the output's processing, no EQ.)
             s.now!.signal = processed(t.signal, Self.unprocessed)
@@ -896,6 +978,7 @@ public final class FakeBackend: Backend {
             s.now!.signal = Self.withEq(s.now!.signal, s.eq.state, key: devices[0].key, web: options.content == .web)
         }
         s.paused = paused
+        s.released = false
         s.error = nil
         s.advanceError = nil
         setPosition(at, &s)
@@ -910,12 +993,17 @@ public final class FakeBackend: Backend {
             s.paused = true
             return
         }
-        start(next, at: 0, paused: false, &s)
+        // (A sleep timer for the end of the track: the next one waits, paused.)
+        let ends = s.sleep != nil && s.sleep?.endsAt == nil
+        if ends { s.sleep = nil }
+        start(next, at: 0, paused: ends, &s)
     }
 
     private func status(_ s: inout State) -> Status {
+        sleepIfDue(&s)
         advanceIfDone(&s)
         var st = Status()
+        st.sleep = s.sleep
         // (A blind test plays out of the queue, with nothing shown as playing.)
         let length = s.now?.duration ?? s.checks.abx?.prepared.seconds ?? 0
         st.active = s.now != nil || s.checks.abx != nil
@@ -1010,6 +1098,15 @@ public final class FakeBackend: Backend {
                 s.rev += 1
                 throw FakeEq.error("deviceBusy")
             }
+            if let left = s.leaves {
+                (s.leaves, s.outputs, s.now) = (nil, [left], nil)
+                throw FakeEq.error("deviceUnplugged")
+            }
+            // (iPhone: the route the UI knows of is gone.)
+            if case .string(let uid) = args["deviceUid"], let listed = s.outputs {
+                guard let on = listed.first(where: { $0.uid == uid }) else { throw FakeEq.error("deviceNotFound") }
+                s.playsOn = on
+            }
             var at = 0.0
             if case .number(let n) = args["startAt"] { at = n }
             var paused = false
@@ -1018,9 +1115,35 @@ public final class FakeBackend: Backend {
             return try json.encode(s.now)
         case "set_paused":
             if case .bool(let p) = args["paused"], p != s.paused {
+                // (A timer that ran out meanwhile was for the listening before this Play.)
+                if !p, let ends = s.sleep?.endsAt, ends <= SleepTimer.clock() { s.sleep = nil }
+                // (Its output taken by another app since: it says so and waits on, paused.)
+                if !p, s.released {
+                    s.rev += 1
+                    s.now?.rev = s.rev
+                    if let uid = s.now?.deviceUid, s.wontOpen.contains(uid) {
+                        s.advanceError = AdvanceError(name: s.now?.title ?? "", error: EngineError(code: "deviceBusy"))
+                        return Data("null".utf8)
+                    }
+                    s.advanceError = nil
+                    s.released = false
+                }
                 setPosition(position(s), &s)
                 s.paused = p
+                if !p, let route = s.routeAtPlay {
+                    s.routeAtPlay = nil
+                    startAnew(on: route, &s)
+                }
             }
+            return Data("null".utf8)
+        case "set_sleep_timer":
+            let minutes: Int? = if case .number(let n) = args["minutes"] { Int(n) } else { nil }
+            let endOfTrack = if case .bool(true) = args["endOfTrack"] { true } else { false }
+            s.sleepSent.append((minutes, endOfTrack))
+            s.sleep = endOfTrack ? SleepTimer() : minutes.map { SleepTimer(endsAt: SleepTimer.clock() + Int64($0) * 60_000) }
+            return Data("null".utf8)
+        case "set_dsd_wire":
+            if case .string(let uid) = args["deviceUid"], case .bool(let dop) = args["dop"] { s.dsdWireSent.append((uid, dop)) }
             return Data("null".utf8)
         case "seek":
             if case .number(let secs) = args["seconds"] {
@@ -1028,6 +1151,7 @@ public final class FakeBackend: Backend {
             }
             return Data("null".utf8)
         case "stop":
+            if s.sleep?.endsAt == nil { s.sleep = nil }
             s.now = nil
             s.index = nil
             s.rev += 1

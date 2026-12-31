@@ -15,6 +15,8 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Storage.Streams;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace BitSpring.App.Pages;
 
@@ -93,6 +95,35 @@ public sealed partial class NowPlayingPage : Page
         {
             PlaylistPickerFlyout.Show(MoreKey, entries, Store.Strings.T("pl.saveQueue"), Store.Strings.Tn("lib.nTracks", entries.Count));
         }
+    }
+
+    // MARK: The sleep timer
+
+    /// <summary>The panel opens: the times to choose from, in the language of the moment.</summary>
+    private void OnSleepOpening(object sender, object e)
+    {
+        var s = Store.Strings;
+        SleepTimes.Children.Clear();
+        for (int i = 0; i < SleepTimer.Minutes.Count; i++)
+        {
+            int minutes = SleepTimer.Minutes[i];
+            var key = new Button { Content = s.T("sleep.minutes", ("n", s.Num(minutes))), Style = (Style)Resources["SleepChoiceStyle"] };
+            key.Click += (_, _) => PickSleep(Store.SleepInAsync(minutes));
+            Grid.SetColumn(key, i % SleepTimes.ColumnDefinitions.Count);
+            Grid.SetRow(key, i / SleepTimes.ColumnDefinitions.Count);
+            SleepTimes.Children.Add(key);
+        }
+    }
+
+    private void OnSleepAfterTrack(object sender, RoutedEventArgs e) => PickSleep(Store.SleepAfterTrackAsync());
+
+    private void OnSleepOff(object sender, RoutedEventArgs e) => PickSleep(Store.SleepOffAsync());
+
+    /// <summary>A choice closes the panel: the key says how it stands from there on.</summary>
+    private void PickSleep(Task picked)
+    {
+        _ = picked;
+        SleepFlyout.Hide();
     }
 
     // MARK: Life
@@ -363,6 +394,11 @@ public sealed partial class NowPlayingPage : Page
                 names[i].Text = chain[i].Name;
                 details[i].Text = chain[i].Detail;
             }
+            // Each link says its own: brass where the signal passes untouched, violet where it is altered.
+            for (int i = 0; i < links.Length; i++)
+            {
+                links[i].Fill = Ui.SignalBrush(r.Links[i] is not null);
+            }
             // A new track, or the signal changed: the links light up again, one after another
             // from the file's end (Display.svelte's light-up).
             string key = $"{Store.Now?.Rev}|{r.Rates}|{r.Tone}";
@@ -457,6 +493,86 @@ public sealed partial class NowPlayingPage : Page
         }
         playAsked = index;
         Store.PlayIndexCommand.Execute(index);
+    }
+
+    private static QueueRow? RowOf(object sender) => (sender as FrameworkElement)?.Tag as QueueRow;
+
+    private void OnRowUp(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is { } row)
+        {
+            MoveRow(row, -1);
+        }
+    }
+
+    private void OnRowDown(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is { } row)
+        {
+            MoveRow(row, +1);
+        }
+    }
+
+    private void OnRowRemove(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is { } row)
+        {
+            RemoveRow(row);
+        }
+    }
+
+    /// <summary>The row out of the queue; the one playing stops. (The list's choice then goes by what plays, also where that is the same entry number as before.)</summary>
+    private void RemoveRow(QueueRow row)
+    {
+        Store.Remove(row.Position);
+        SyncQueueSelection();
+    }
+
+    /// <summary>The row one place up or down; false at the queue's end.</summary>
+    private bool MoveRow(QueueRow row, int by)
+    {
+        if (by < 0 ? !row.CanUp : !row.CanDown)
+        {
+            return false;
+        }
+        // (Before the row it goes above: one down is before the second after it.)
+        Store.Move(new[] { row.Position }, by < 0 ? row.Position - 1 : row.Position + 2);
+        return true;
+    }
+
+    /// <summary>On the row with the focus (which is not the chosen one, the row playing): Delete takes it out, Alt+↑/↓ moves it. The focus stays with it, or at its place.</summary>
+    private void OnQueueKey(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.OriginalSource is not ListViewItem item || QueueList.ItemFromContainer(item) is not QueueRow row)
+        {
+            return;
+        }
+        bool alt = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down);
+        switch (e.Key)
+        {
+            case VirtualKey.Delete:
+                e.Handled = true;
+                RemoveRow(row);
+                FocusRow(Math.Min(row.Position, Store.QueueRows.Count - 1));
+                break;
+            case VirtualKey.Up or VirtualKey.Down when alt:
+                e.Handled = true;
+                int by = e.Key == VirtualKey.Up ? -1 : 1;
+                if (MoveRow(row, by))
+                {
+                    FocusRow(row.Position + by);
+                }
+                break;
+        }
+    }
+
+    /// <summary>The focus to the row at <paramref name="index"/>, once the list has made it (its choice stays the row playing).</summary>
+    private void FocusRow(int index)
+    {
+        if (index >= 0)
+        {
+            DispatcherQueue.TryEnqueue(() => (QueueList.ContainerFromIndex(index) as Control)?.Focus(FocusState.Keyboard));
+        }
     }
 
     // MARK: Music in

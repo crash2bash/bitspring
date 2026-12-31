@@ -2,13 +2,13 @@
   import { onMount, untrack } from "svelte";
   import { trackSafeArea } from "$lib/safeArea";
   import { trackTouch } from "$lib/touch";
-  import { api, clock, isNetworkUid, isRemoteTrack, inTauri, isMac, isIOS, isAndroid, isLinux, khz, dsdName, artistLabel, errorText, signalNow, systemVolumeAtUnity, ARCHIVE_EXTENSIONS, AUDIO_EXTENSIONS, type Device, type DspSettings, type DsdStep, type FilterStep, type UpsampleFilter, type LibraryGoto, type EqState, type IrInfo, type NowPlaying, type PlaylistEntry, type Status, type StreamingStatus, type RemoteCommand } from "$lib/api";
+  import { api, clock, coverUrl, isNetworkUid, isRemoteTrack, inTauri, listenTo, isMac, isIOS, isAndroid, isLinux, khz, dsdName, artistLabel, errorText, signalNow, systemVolumeAtUnity, ARCHIVE_EXTENSIONS, AUDIO_EXTENSIONS, type Device, type DspSettings, type DsdStep, type FilterStep, type UpsampleFilter, type LibraryGoto, type EqState, type IrInfo, type NowPlaying, type PlaylistEntry, type Status, type StreamingStatus, type RemoteCommand } from "$lib/api";
   import { collator, i18n, sentences, t } from "$lib/i18n.svelte";
   import Settings from "$lib/Settings.svelte";
   import Heart from "$lib/Heart.svelte";
   import Stars from "$lib/Stars.svelte";
   import { loadMarks, markable, marks, marksLoadedOnce, setFavorite, setRating } from "$lib/marks.svelte";
-  import { labels, labelOf, remember } from "$lib/labels.svelte";
+  import { labels, labelOf, labelsOf, remember } from "$lib/labels.svelte";
   import AddToPlaylist from "$lib/AddToPlaylist.svelte";
   import Library from "$lib/Library.svelte";
   import Streaming from "$lib/Streaming.svelte";
@@ -38,12 +38,17 @@
   import { startGamepad } from "$lib/gamepad";
   import { appendAll, nextRepeat, shuffledOrder, straightOrder, type Repeat } from "$lib/playOrder";
   import { framed, onScrollOrResize, pitchOf, rowsInSight } from "$lib/inSight";
-  import { coverPlace, type PlayedFrom } from "$lib/playedFrom";
+  import { coverPlace, decodePlayedFrom, encodePlayedFrom, type PlayedFrom } from "$lib/playedFrom";
   import { libraryFolderTree } from "$lib/folderTree";
   import { folderSortOf } from "$lib/folderSort";
   import { playOnAfter, playsOn, type PlayOnNext } from "$lib/playOn";
   import PopMenu from "$lib/PopMenu.svelte";
   import { hold } from "$lib/hold";
+  import { OutputFollower, type Place } from "$lib/outputFollower";
+  import { dropGone, seekWaiting, spotToKeep, stillThere, type SavedPlace, type SavedQueue, type Shown, type Waiting } from "$lib/resume";
+  import { databaseShelf, PlaceStore } from "$lib/resumeStore";
+  import { ranOut, secondsLeft, sleepFrom, untilNextSecond, type SleepTimer } from "$lib/sleepTimer";
+  import SleepMenu from "$lib/SleepMenu.svelte";
   import { bitPerfectOffer, bitPerfectPossible, keptWithoutExclusive, modeNeedsExclusive, offersModeHint, savedBitPerfect, withBitPerfect } from "$lib/bitPerfect";
 
   // --- persisted preferences (per machine) ---
@@ -66,6 +71,11 @@
   /** The output that was picked when the app was last left, as saved: whose the EQ of an earlier
    *  version is (see `adoptEq`), even if it isn't connected now. */
   const launchDevice = untrack(() => selected);
+  /** The output the listener last picked by hand: a DAC picked so stays when another one is
+   *  plugged in (outputPlug.ts). Until this was kept only the listener moved to one: the first
+   *  start with it takes the output saved. */
+  let deviceByHand = load("deviceByHand", launchDevice);
+  save("deviceByHand", untrack(() => deviceByHand));
   // iOS has no shared/exclusive choice: our playback session never mixes with other apps.
   let exclusive = $state<boolean>(isIOS ? true : load("exclusive", true));
   /** The settings key of output `uid` (see `Device.key`): the list's, else the uid itself. */
@@ -179,6 +189,8 @@
 
   let queue = $state<string[]>([]);
   let index = $state(-1);
+  /** The queue, plain, as the core gets it and as it is kept: copied only when it changes. */
+  let paths = $derived($state.snapshot(queue));
   /** Each queue entry's place in the order the tracks were added in: what shuffle comes back to. */
   let straight: number[] = [];
   let nextPlace = 0;
@@ -191,9 +203,15 @@
     folderPlayOn = on;
     save("folderPlayOn", on);
   }
+  /** "Play when headphones are connected": paused music also starts playing on a DAC plugged in. */
+  let playOnPlug = $state<boolean>(load("playOnPlug", false));
+  function setPlayOnPlug(on: boolean) {
+    playOnPlug = on;
+    save("playOnPlug", on);
+  }
   /** The last track a folder put at the end of the queue: while the queue still ends with it, the
-   *  next folder follows it (null: the queue came from elsewhere). Saved as the other apps do,
-   *  which keep the queue itself between launches. */
+   *  next folder follows it (null: the queue came from elsewhere). Saved beside the queue,
+   *  which comes back at the next start. */
   let playOnTail = $state<string | null>(load("folderPlayOnTail", "") || null);
   function markPlayOnTail(path: string | null) {
     playOnTail = path;
@@ -201,10 +219,20 @@
   }
   let canNext = $derived(index < queue.length - 1 || (repeat === "all" && queue.length > 0));
   let now = $state<NowPlaying | null>(null);
+  /** The queue's entry waits to resume here, paused, with nothing loaded in the core: Play starts
+   *  it (resume.ts). Null: nothing waits. */
+  let waiting = $state.raw<Waiting | null>(null);
+  /** The track on show: what plays, else the one that waits to resume (which has no signal). */
+  let shown = $derived<Shown | null>(now ?? waiting?.track ?? null);
   let status = $state<Status>({ active: false, position: 0, duration: 0, paused: false, finished: false, peakDb: null, underruns: 0, buffering: false, buffered: 0, error: null, queueIndex: null, nowRev: 0, advanceError: null, systemVolume: null, wiredVolume: null, load: null, filterStep: null, dsdStep: null, crossfading: false, volumeDb: null, level: null });
+  /** The state on show: the core's, but the place of a track that waits to resume. */
+  let seen = $derived(waiting && !now ? { ...status, position: waiting.position, duration: waiting.track.duration } : status);
   /** The backend's nowRev we are showing; when it moves, the queue went on by itself. */
   let knownRev = 0;
   let lastOutputError: string | null = null;
+  /** The queue has played to its end, and nothing was started since (the output is let go a few
+   *  seconds later: `status` says then only that nothing is loaded). */
+  let ended = false;
   // `dsp` is the one set of processing settings of earlier versions (now each output has its
   // own, under `dspByDevice`). Its `eqPath` is their single AutoEQ file: moved into the preset
   // store on start.
@@ -347,7 +375,7 @@
 
   /** The glass backdrop's cover: the playing album's (lib/backdrop.ts makes its picture and
    *  fades it in when the album changes). */
-  let backdropCover = $derived(look.value === "glass" && !testing ? (now?.cover ?? null) : null);
+  let backdropCover = $derived(look.value === "glass" && !testing ? (shown?.cover ?? null) : null);
   // Desktop: the transport buttons' tooltips name their keyboard shortcuts.
   const modKey = isMac ? "⌘" : "Ctrl+";
   function hint(label: string, keys: string): string | undefined {
@@ -397,7 +425,7 @@
   /** The lyrics take the stage on the player screen (kept on from track to track). */
   let lyricsOn = $state<boolean>(load("lyrics", false));
   $effect(() => save("lyrics", lyricsOn));
-  let showLyrics = $derived(lyricsOn && !!now && !testing);
+  let showLyrics = $derived(lyricsOn && !!shown && !testing);
   /** An upright phone shows one of three things above the title: the cover, the signal readout
    *  or the words (the lyrics switch is the same one the computer's L key flips). */
   const portraitQuery = typeof window !== "undefined" ? window.matchMedia("(max-width: 700px) and (min-height: 501px)") : null;
@@ -442,22 +470,27 @@
   let libGoto = $state<LibraryGoto | null>(null);
   let gotoCount = 0;
   /** Where in the library the queue was started (null: elsewhere): where a click on the playing
-   *  cover leads. It belongs to that queue and goes with it: the queue starts empty at launch (so
-   *  nothing is kept for the next one), and an emptied queue, or one started afresh by adding to
-   *  an empty one, came from nowhere in particular. */
-  let playedFrom = $state<PlayedFrom | null>(null);
+   *  cover leads. It belongs to that queue and is kept with it for the next start; an emptied
+   *  queue, or one started afresh by adding to an empty one, came from nowhere in particular. */
+  let playedFrom = $state<PlayedFrom | null>(decodePlayedFrom(load("playedFrom", "")));
+  $effect(() => save("playedFrom", encodePlayedFrom(playedFrom)));
   /** Open the playing track's artist, album or folder in the library; "here", the cover's click:
-   *  back to where the queue was started (its folder, the track list, its playlist; else its album). */
+   *  back to where the queue was started (its folder, the track list, its playlist; else its album),
+   *  or to the Network tab, which opens where it was left. */
   function goToLibrary(kind: LibraryGoto["kind"] | "here") {
-    if (!now) return;
+    if (!shown) return;
     gotoMenu = null;
     let playlist: string | undefined;
     if (kind === "here") {
-      const place = coverPlace(playedFrom, now.path);
+      const place = coverPlace(playedFrom, shown.path);
+      if (place.kind === "network") {
+        screen = "network";
+        return;
+      }
       kind = place.kind;
       if (place.kind === "playlist") playlist = place.id;
     }
-    libGoto = { kind, playlist, path: now.path, artist: now.artist, album: now.album, n: ++gotoCount };
+    libGoto = { kind, playlist, path: shown.path, artist: shown.artist, album: shown.album, n: ++gotoCount };
     screen = "library";
   }
   /** The playing cover's menu (a right-click, a long press): its album, artist and folder. */
@@ -510,55 +543,154 @@
     setTimeout(() => (pickerOpen = true));
   }
 
+  /** The outputs as they come and go (outputFollower.ts, with the page as its player). On the
+   *  phones the page leaves pausing to the system. The macOS 12 and 13 app doesn't hear of an
+   *  output that is back: only Linux picks it again. */
+  let startedUp = () => {};
+  const outputs = new OutputFollower(
+    {
+      get devices() {
+        return devices;
+      },
+      get selected() {
+        return selected;
+      },
+      get byHand() {
+        return deviceByHand;
+      },
+      get live() {
+        return trackLive();
+      },
+      get loading() {
+        return loading;
+      },
+      get testing() {
+        return testing;
+      },
+      get blindTest() {
+        return !!abx.request;
+      },
+      get playOnPlug() {
+        return playOnPlug;
+      },
+      read: (search) =>
+        api.listDevices(search).catch((e) => {
+          error = t("err.devices", { error: errorText(e) });
+          return null;
+        }),
+      list: listDevices,
+      select: selectOutput,
+      play: async (at) => void (await playIndex(at.index, at.position, at.paused)),
+      async pause() {
+        await api.setPaused(true).catch(() => {});
+        // (The place the core paused at, before the other output takes the track on from there.)
+        await catchUp().catch(() => (status = { ...status, paused: true }));
+      },
+      async resume() {
+        await lookNow();
+        if (index >= 0 && index < queue.length && !ended) playOnPaused();
+      },
+      catchUp: lookNow,
+      opened: trackOpened,
+    },
+    new Promise<void>((done) => (startedUp = done)),
+    { pauses: !isIOS && !isAndroid, returns: isLinux },
+  );
+
   async function refreshDevices(search = isNetworkUid(selected)) {
-    try {
-      devices = await api.listDevices(search);
-      // A network player answers a few seconds after start-up: don't give up on it.
-      if (!devices.some((d) => d.uid === selected) && !isNetworkUid(selected)) {
-        selected = (devices.find((d) => d.isDefault) ?? devices[0])?.uid ?? "";
-      }
-      // An update from a version with one set of settings, where they couldn't be given to an
-      // output at once (Android): they become the picked output's.
-      // (Sent at once if the start-up has sent the picked output's settings already.)
-      if (legacyDsp && devices.some((d) => d.uid === selected)) {
-        storeDsp(keyOf(selected), legacyDsp);
-        if (dspPushed) applyDsp(dspOf(keyOf(selected)));
-      }
-      // Settings kept for an output take its name as the list has it now (they may have been
-      // stored while it was away, or it was renamed).
-      let renamed = false;
-      for (const d of devices) {
-        const e = dspByDevice[d.key];
-        if (e && e.name !== d.name) {
-          e.name = d.name;
-          renamed = true;
-        }
-      }
-      if (renamed) save("dspByDevice", $state.snapshot(dspByDevice));
-    } catch (e) {
-      error = t("err.devices", { error: errorText(e) });
-    }
+    if (await outputs.refresh(search)) adoptLegacyDsp();
   }
 
-  async function playIndex(i: number, startAt = 0, paused = false) {
-    if (i < 0 || i >= queue.length || !selected) return;
+  function listDevices(list: Device[]) {
+    devices = list;
+    // Settings kept for an output take its name as the list has it now (they may have been
+    // stored while it was away, or it was renamed).
+    let renamed = false;
+    for (const d of list) {
+      const e = dspByDevice[d.key];
+      if (e && e.name !== d.name) {
+        e.name = d.name;
+        renamed = true;
+      }
+    }
+    if (renamed) save("dspByDevice", $state.snapshot(dspByDevice));
+  }
+
+  /** An update from a version with one set of settings, where they couldn't be given to an output
+   *  at once (Android): they become the picked output's. (Sent at once if the start-up has sent
+   *  the picked output's settings already.) */
+  function adoptLegacyDsp() {
+    if (!legacyDsp || !devices.some((d) => d.uid === selected)) return;
+    storeDsp(keyOf(selected), legacyDsp);
+    if (dspPushed) applyDsp(dspOf(keyOf(selected)));
+  }
+
+  /** A track of the queue is loaded and not over: another output takes it along. */
+  function trackLive(): boolean {
+    return status.active && !status.finished && !testing && index >= 0;
+  }
+
+  /** A track being opened goes to the output picked when it started: a switch of output waits for
+   *  it, so that it moves that track, not the one before. (10 s at most: on Linux a card that
+   *  another app holds is tried for 7.) */
+  async function trackOpened() {
+    for (let i = 0; i < 200 && loading; i++) await new Promise((done) => setTimeout(done, 50));
+  }
+
+  /** The player's state now (with the window hidden the last one can be seconds old). */
+  async function lookNow() {
+    await catchUp().catch(() => {});
+  }
+
+  /** The output and the access the last track started here plays with. */
+  let playedOn = "";
+  /** Tracks started so far: `loading` lasts until the latest of them is open. */
+  let starts = 0;
+
+  /** The latest "couldn't play": it goes once the core could start the track after all. */
+  let playError = "";
+  const couldNotPlay = (name: string, cause: Parameters<typeof errorText>[0]) => (error = playError = t("err.play", { name, error: errorText(cause) }));
+
+  /** Starts entry `i`; false when it couldn't be. */
+  async function playIndex(i: number, startAt = 0, paused = false): Promise<boolean> {
+    if (i < 0 || i >= queue.length || !selected) return false;
+    const mine = ++starts;
     loading = true;
     testing = false;
     try {
       // Not before the core has the outputs in Bit-perfect mode (see `sendBitPerfect`).
       await bitPerfectSends;
       await fixedVolumeSends;
-      await api.setQueue($state.snapshot(queue), i, knownRev);
-      now = await api.playFile(queue[i], selected, accessExclusive, startAt, dop, i, paused);
+      await api.setQueue(paths, i, knownRev);
+      const [uid, access] = [selected, accessExclusive];
+      now = await api.playFile(queue[i], uid, access, startAt, dop, i, paused);
+      playedOn = `${uid}|${access}`;
       knownRev = now.rev;
       index = i;
+      ended = false;
+      waiting = null;
+      // (Where it starts, until the next look at the core says more: not where the track before was.)
+      status = { ...status, active: true, paused, finished: false, position: startAt, duration: now.duration };
       error = null;
       sweepKey++;
+      return true;
     } catch (e) {
-      error = t("err.play", { name: labelOf(queue[i]), error: errorText(e) });
+      couldNotPlay(labelOf(queue[i]), e);
+      // Waiting to resume, the place stays; another entry that didn't start waits in its stead.
+      if (waiting && (i !== index || queue[i] !== waiting.track.path)) waitAt(i);
       index = i;
+      // The output refused it in mid-track, and the core let the track go for the try: it waits
+      // at its place, for Play or for its output to come back.
+      if (!waiting && startAt > 0) {
+        await lookNow();
+        if (mine === starts && !status.active && index === i) {
+          waiting = { position: startAt, track: now?.path === queue[i] ? now : trackOf(queue[i]) };
+          now = null;
+        }
+      }
+      return false;
     } finally {
-      loading = false;
+      if (mine === starts) loading = false;
     }
   }
 
@@ -573,7 +705,7 @@
     const files = expanded.map((f) => f.path);
     const first = queue.length;
     append(files);
-    if (!status.active || status.finished) await playIndex(first);
+    if (!waiting && (!status.active || status.finished)) await playIndex(first);
   }
 
   async function pickFiles() {
@@ -657,11 +789,12 @@
     reorder(on ? shuffledOrder(queue.length, index) : straightOrder(straight));
   }
 
-  /** Append to the queue; start playing if nothing is. */
+  /** Append to the queue; start playing if nothing is (and no track waits to resume: what is added
+   *  waits behind it). */
   async function enqueue(paths: string[]) {
     const first = queue.length;
     append(paths);
-    if (!status.active || status.finished) await playIndex(first);
+    if (!waiting && (!status.active || status.finished)) await playIndex(first);
   }
 
   function removeAt(i: number) {
@@ -669,8 +802,13 @@
     straight.splice(i, 1);
     if (!queue.length) playedFrom = null;
     if (i < index) index--;
-    else if (i === index) {
-      api.stop();
+    else if (i !== index) return;
+    else if (waiting && queue.length) {
+      // The next one waits in its place (the one before, when it was the last).
+      waitAt(Math.min(i, queue.length - 1));
+    } else {
+      if (!waiting) api.stop();
+      waiting = null;
       now = null;
       index = -1;
     }
@@ -678,11 +816,141 @@
 
   function clearQueue() {
     api.stop();
+    emptyQueue();
+    now = null;
+  }
+
+  function emptyQueue() {
     replaceQueue([]);
     playedFrom = null;
     markPlayOnTail(null);
     index = -1;
-    now = null;
+    waiting = null;
+  }
+
+  // ---- where listening stopped, kept for the next start (resume.ts) ------------------------------
+  /** What the queue knows of the track at `path`: nothing is opened for it. */
+  function trackOf(path: string): Shown {
+    const l = labels[path];
+    return { path, title: labelOf(path), artist: l?.artist ?? null, album: l?.album ?? null, year: null, cover: null, duration: l?.duration ?? 0 };
+  }
+
+  /** The queue's entry `i` waits to resume now, from its start. */
+  function waitAt(i: number) {
+    index = i;
+    waiting = { position: 0, track: trackOf(queue[i]) };
+    void describeWaiting();
+  }
+
+  /** The names and the cover of the track that waits, from the library, when its cover wasn't kept
+   *  with it. */
+  async function describeWaiting() {
+    const path = waiting?.track.path;
+    if (!path || waiting?.track.cover || isRemoteTrack(path)) return;
+    try {
+      const found = (await api.libraryTracks()).find((t) => t.path === path);
+      const album = found && (await api.libraryAlbums()).find((a) => a.id === found.albumId);
+      if (!found || waiting?.track.path !== path) return;
+      const { title, artist, year } = found;
+      waiting = { ...waiting, track: { path, title, artist, album: found.album, year, cover: album?.hasCover ? coverUrl(album.id) : null, duration: found.duration || waiting.track.duration } };
+    } catch {
+      // (It keeps the queue's name.)
+    }
+  }
+
+  const places = new PlaceStore(databaseShelf());
+  /** How often the place is kept while music plays (ms): the app can be ended without a word. */
+  const KEEP_EVERY = 10_000;
+  /** Not before the last start's place was looked for: this start would overwrite it. */
+  let keeping = false;
+  /** A blind test has the player, until what it interrupted plays on. */
+  let blindTest = false;
+  let keptQueue: SavedQueue | null = null;
+
+  /** Keep the place as it stands. Not while a track starts, nor while the channel check or a blind
+   *  test has the player: the state is then not the queue's track's (the place was kept as the
+   *  test took over, and stays so). */
+  function keep() {
+    if (keeping && !loading && !testing && !advancing && !blindTest) places.save(placeNow());
+  }
+
+  function placeNow(): SavedPlace | null {
+    const loaded = now && status.active && !status.finished ? now.path : null;
+    const spot = spotToKeep(paths, index, { waiting, loaded, ended, position: status.position, duration: status.duration || now?.duration });
+    if (!spot) return null;
+    if (keptQueue?.paths !== paths) keptQueue = { paths, straight: [...straight], nextPlace, labels: labelsOf(paths) };
+    const path = paths[spot.index];
+    const { title, artist, album, year, cover, duration } = [now, waiting?.track].find((t) => t?.path === path) ?? trackOf(path);
+    return { queue: keptQueue, index: spot.index, position: spot.position, track: { path, title, artist, album, year, cover, duration: spot.duration || duration } };
+  }
+
+  /** What the place is kept again for when it changes, with the queue and the place waited at: not
+   *  the position, which moves at every look at the core (a seek keeps it itself). */
+  let placeKey = $derived([index, now?.rev, status.active, status.paused, status.finished, loading, testing].join());
+  $effect(() => {
+    void [paths, waiting, placeKey];
+    untrack(keep);
+  });
+  let playing = $derived(status.active && !status.paused && !testing);
+  $effect(() => {
+    if (!playing) return;
+    const timer = setInterval(async () => {
+      // (With the window hidden the last look at the core can be seconds old.)
+      if (document.visibilityState === "hidden") await lookNow();
+      keep();
+    }, KEEP_EVERY);
+    return () => clearInterval(timer);
+  });
+
+  /** At the start: the queue left last time comes back, its track waiting at its place, and from
+   *  then on the place is kept as it changes. Nothing is opened. What was queued or started
+   *  meanwhile wins, and so does a core that plays something else; one that plays this very track
+   *  (the page was loaded again) gets its queue back, and nothing waits. */
+  async function comeBack() {
+    const [saved, core] = await Promise.all([places.load(), api.status().catch(() => null)]);
+    const live = core?.active ? await api.nowPlaying().catch(() => null) : null;
+    if (saved && !queue.length && !loading && (!core?.active || live?.path === saved.queue.paths[saved.index])) {
+      const { paths, labels } = saved.queue;
+      remember(Object.entries(labels).map(([path, l]) => ({ ...l, path })));
+      queue = [...paths];
+      ({ straight, nextPlace } = saved.queue);
+      index = saved.index;
+      if (live) [now, knownRev] = [live, live.rev];
+      else waiting = { position: saved.position, track: saved.track ?? trackOf(paths[index]) };
+    }
+    keeping = true;
+    keep();
+    await describeWaiting();
+    await dropGoneEntries();
+  }
+
+  /** The library has looked through its folders at this start, and the queue gone by it. */
+  let libraryLooked = false;
+  /** Once it has, the queue that waits to resume loses the entries whose files are gone, quietly.
+   *  Only while it waits: once something plays, the queue is the listener's, and a track that can't
+   *  be found says so when it comes. */
+  async function dropGoneEntries() {
+    if (libraryLooked || !waiting) return;
+    const before = paths;
+    try {
+      const { folders, skipped, scanning } = await api.libraryStatus();
+      // (Asked again when the scan is over: the "library" event.)
+      if (scanning) return;
+      const tracks = await api.libraryTracks();
+      // (Changed meanwhile: looked at as it is now.)
+      if (paths !== before) return await dropGoneEntries();
+      if (libraryLooked || !waiting || loading) return;
+      libraryLooked = true;
+      const left = dropGone(before, straight, index, stillThere(folders, skipped, tracks.map((t) => t.path)));
+      if (!left) return emptyQueue();
+      if (left.paths.length === before.length) return;
+      queue = left.paths;
+      straight = left.straight;
+      if (left.same) index = left.index;
+      else waitAt(left.index);
+    } catch {
+      // (Nothing is known to be gone.)
+    }
   }
 
   // ---- folders played through (playOn.ts) ------------------------------------------------------
@@ -691,7 +959,7 @@
    *  one plays, and that may point at the new queue's last entry.) */
   let playOnNow = $derived(
     playsOn(folderPlayOn, index, queue, playOnTail, repeat, shuffle) &&
-      !loading && !testing && !abx.request && status.active && !status.finished && now?.path === queue[index],
+      !loading && !testing && !abx.request && (waiting ? !status.active : status.active && !status.finished && now?.path === queue[index]),
   );
   $effect(() => {
     // (Asked again if the queue changes while the next folder is looked for.)
@@ -783,10 +1051,25 @@
 
   async function togglePause() {
     if (!status.active) {
-      if (queue.length) await playIndex(Math.max(index, 0));
+      // (Waiting to resume, at its place.)
+      if (queue.length) await playIndex(Math.max(index, 0), waiting?.position);
       return;
     }
     await api.setPaused(!status.paused);
+  }
+  /** Plays on what is paused or stopped; what plays plays on. */
+  function playOnPaused() {
+    if (!status.active) togglePause();
+    else if (status.paused) api.setPaused(false);
+  }
+
+  /** To `seconds` into the track. Waiting to resume, the place moves, and no more: no sound. */
+  function seek(seconds: number) {
+    if (waiting && !status.active) waiting = seekWaiting(waiting, seconds);
+    else api.seek(seconds).then(lookNow).then(keep, () => {});
+  }
+  function seekBy(seconds: number) {
+    if (status.active || waiting) seek(Math.min(Math.max(seen.position + seconds, 0), seen.duration || Infinity));
   }
 
   /** With the queue on repeat its ends meet: next from the last track is the first, and back. */
@@ -796,17 +1079,20 @@
   }
 
   async function prev() {
-    if (status.position > 3 || (index <= 0 && repeat !== "all")) await api.seek(0);
+    if (status.position > 3 || (index <= 0 && repeat !== "all")) seek(0);
     else await playIndex(index > 0 ? index - 1 : queue.length - 1);
   }
 
   /** What a blind test interrupted: it plays on from there when the test is closed. */
-  let interrupted: { path: string; index: number; position: number; paused: boolean } | null = null;
+  let interrupted: { path: string; index: number; position: number; paused: boolean; sleep: Status["sleep"] } | null = null;
   $effect(() => {
     if (!abx.request) return;
     untrack(() => {
+      keep();
+      blindTest = true;
       const playing = status.active && !status.finished && !testing && index >= 0 && index < queue.length;
-      interrupted = playing ? { path: queue[index], index, position: status.position, paused: status.paused } : null;
+      interrupted = playing ? { path: queue[index], index, position: status.position, paused: status.paused, sleep: status.sleep } : null;
+      outputs.testBegins();
     });
   });
 
@@ -814,16 +1100,26 @@
     const was = interrupted;
     interrupted = null;
     abx.request = null;
-    await api.abxStop().catch(() => {});
-    // (Closed before the test had taken the output: the music never stopped.)
-    if (!was || queue[was.index] !== was.path || (await api.status()).active) return;
-    await playIndex(was.index, was.position, was.paused);
+    try {
+      await api.abxStop().catch(() => {});
+      // (Its output went meanwhile: it waits, paused, on the one that took its place.)
+      const outputGone = await outputs.testEnded();
+      // (Closed before the test had taken the output: the music never stopped.)
+      if (!was || queue[was.index] !== was.path) return;
+      const s = await api.status();
+      if (s.active) return;
+      // (The sleep timer's time came during the test: the music doesn't start again after it.)
+      await playIndex(was.index, was.position, was.paused || outputGone || ranOut(was.sleep, s.sleep));
+    } finally {
+      blindTest = false;
+    }
   }
 
   async function channelTest() {
     try {
       await bitPerfectSends;
       await fixedVolumeSends;
+      keep();
       const signal = await api.channelTest(selected);
       testing = true;
       error = null;
@@ -930,7 +1226,7 @@
 
   // Mirror the queue to the backend, which starts the next track by itself.
   $effect(() => {
-    api.setQueue($state.snapshot(queue), index < 0 ? null : index, knownRev);
+    api.setQueue(paths, index < 0 ? null : index, knownRev);
   });
 
   // The backend decides what follows a track that ends, so it knows how the keys stand.
@@ -984,6 +1280,8 @@
   /** Fetch the status; when the backend has moved on to another track by itself, show it. */
   async function catchUp() {
     status = await api.status();
+    sleep = sleepFrom(status.sleep, performance.now(), sleep);
+    if (!testing) ended = status.finished || (ended && !status.active);
     adoptFilterStep(status.filterStep);
     adoptDsdStep(status.dsdStep);
     if (status.nowRev === knownRev || loading) return;
@@ -991,43 +1289,65 @@
     const n = await api.nowPlaying();
     if (n && !testing) {
       now = n;
+      waiting = null;
       sweepKey++;
     }
     if (status.queueIndex !== null) index = status.queueIndex;
-    if (status.advanceError) error = t("err.play", { name: status.advanceError.name, error: errorText(status.advanceError.error) });
+    if (status.advanceError) couldNotPlay(status.advanceError.name, status.advanceError.error);
+    // (Refused before, after a long pause say: Play pressed again, and the core could start it.)
+    else if (status.active && n && !testing && error === playError) error = null;
   }
 
   // Switching device or access mode mid-track: continue the same track on the new output.
   let lastOutput = untrack(() => `${selected}|${exclusive}`);
   let lastSelected = untrack(() => selected);
   $effect(() => {
-    const key = `${selected}|${exclusive}`;
     save("device", selected);
     save("exclusive", exclusive);
-    if (key !== lastOutput) {
-      lastOutput = key;
-      const moved = selected !== lastSelected;
-      lastSelected = selected;
-      untrack(() => {
-        if (!exclusive) leaveWithoutExclusive();
-        switchOutput(selected, moved);
-      });
-    }
+    untrack(outputChanged);
   });
+  /** The output or the access mode may have changed: what plays follows, once for each change.
+   *  The answer as `OutputHost.select` has it. */
+  function outputChanged(): Promise<Place | null> {
+    const key = `${selected}|${exclusive}`;
+    if (key === lastOutput) return Promise.resolve(null);
+    lastOutput = key;
+    const moved = selected !== lastSelected;
+    lastSelected = selected;
+    adoptLegacyDsp();
+    if (!exclusive) leaveWithoutExclusive();
+    return switchOutput(selected, moved);
+  }
+  function selectOutput(uid: string): Promise<Place | null> {
+    selected = uid;
+    return outputChanged();
+  }
+  /** The output picked by hand: it stays the listener's choice (outputPlug.ts). */
+  function pickDevice(uid: string) {
+    outputs.picked(uid);
+    deviceByHand = uid;
+    save("deviceByHand", uid);
+    selectOutput(uid);
+  }
   /** Bumped on every switch of output: only the latest one goes on to restart the track. */
   let switches = 0;
   /** Another output (`moved`) or access mode: on another output, its own processing goes in
    *  first (the old output plays on meanwhile, untouched); then the track continues there. */
-  async function switchOutput(uid: string, moved: boolean) {
+  async function switchOutput(uid: string, moved: boolean): Promise<Place | null> {
     const mine = ++switches;
     if (moved) {
       filterStepped = null;
       dsdStepped = null;
       await applyDsp(dspOf(keyOf(uid)), uid);
-      if (mine !== switches) return;
     }
+    if (mine === switches) await trackOpened();
+    if (mine === switches) await lookNow();
+    // (It plays there already: opened there since, or never left, picked away and back at once.
+    // A blind test begun meanwhile has the player.)
+    if (mine !== switches || loading || abx.request || !trackLive() || playedOn === `${uid}|${accessExclusive}`) return null;
     // Same position, same pause state: switching outputs while paused stays paused.
-    if (status.active && !status.finished && !testing && index >= 0) playIndex(index, status.position, status.paused);
+    const at = { index, position: status.position, paused: status.paused };
+    return (await playIndex(at.index, at.position, at.paused)) ? null : at;
   }
 
   // DoP switched for the current device: only a DSD track needs to restart, or any track while
@@ -1045,6 +1365,39 @@
         playIndex(index, untrack(() => status.position), untrack(() => status.paused));
     }
   });
+
+  // ---- the sleep timer (sleepTimer.ts; it runs in the core) ----
+  let sleep = $state.raw<SleepTimer | null>(null);
+  /** The time left, counted down on the page's own clock: only what shows it is drawn again. */
+  let sleepLeft = $state<string | null>(null);
+  $effect(() => {
+    const ends = sleep?.ends ?? null;
+    if (ends === null) {
+      sleepLeft = null;
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const count = () => {
+      const now = performance.now();
+      const secs = secondsLeft(ends, now);
+      sleepLeft = clock(secs);
+      if (secs > 0) timer = setTimeout(count, untilNextSecond(ends, now));
+    };
+    count();
+    return () => clearTimeout(timer);
+  });
+  /** What the timer is about to do, in words; null: none is set. */
+  let sleepSays = $derived(sleep?.ends === null ? t("sleep.leftTrack") : sleepLeft === null ? null : t("sleep.left", { time: sleepLeft }));
+  let sleepMenu = $state<{ x: number; y: number } | null>(null);
+  function openSleepMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    sleepMenu = { x: r.left, y: r.top - 8 };
+  }
+  async function setSleep(minutes: number | null, endOfTrack = false) {
+    sleepMenu = null;
+    await api.setSleepTimer(minutes, endOfTrack).catch(() => {});
+    await lookNow();
+  }
 
   function onKey(e: KeyboardEvent) {
     // A blind test is open: the keys are its own.
@@ -1066,17 +1419,17 @@
       e.preventDefault();
       if (e.repeat || testing) return;
       if (e.key === "ArrowRight") next();
-      else if (now) prev();
+      else if (shown) prev();
     } else if (e.metaKey || e.ctrlKey) {
       // Leave the system's and the menu's shortcuts alone.
       return;
-    } else if (e.key === "ArrowRight" && status.active) {
-      api.seek(Math.min(status.position + 10, status.duration));
-    } else if (e.key === "ArrowLeft" && status.active) {
-      api.seek(Math.max(status.position - 10, 0));
+    } else if (e.key === "ArrowRight" && (status.active || waiting)) {
+      seekBy(10);
+    } else if (e.key === "ArrowLeft" && (status.active || waiting)) {
+      seekBy(-10);
     } else if (e.altKey || e.repeat) {
       return;
-    } else if (letter(e, "l") && now && !testing) {
+    } else if (letter(e, "l") && shown && !testing) {
       lyricsOn = !lyricsOn;
       screen = "player";
     } else if (letter(e, "f") && canMark) {
@@ -1087,12 +1440,12 @@
       repeat = nextRepeat(repeat);
     }
   }
-  /** The playing track can carry the listener's heart (a file; not the channel test, not a
+  /** The track on show can carry the listener's heart (a file; not the channel test, not a
    *  streaming track). */
-  let canMark = $derived(!!now && !testing && markable(now.path));
-  let isFavorite = $derived(canMark && marks.fav(now!.path));
+  let canMark = $derived(!!shown && !testing && markable(shown.path));
+  let isFavorite = $derived(canMark && marks.fav(shown!.path));
   function toggleFavorite() {
-    if (canMark) setFavorite(now!.path, !isFavorite);
+    if (canMark) setFavorite(shown!.path, !isFavorite);
   }
   /** A one-letter shortcut: the letter typed, or its key where the keyboard types another script (Cyrillic, Greek…). */
   function letter(e: KeyboardEvent, l: string): boolean {
@@ -1120,7 +1473,9 @@
       }
       await applyDsp(untrack(() => dsp));
       dspPushed = true;
+      startedUp();
     })();
+    void comeBack();
     refreshStreaming();
     if (!untrack(() => fades)) api.setFades(false).catch(() => {});
     if (untrack(() => crossfade) > 0) api.setCrossfade(untrack(() => crossfade)).catch(() => {});
@@ -1153,17 +1508,18 @@
       try {
         // The backend moved on to the next track (or stopped at one it couldn't play).
         await catchUp();
-        // iPhone: the output route changed (DAC unplugged) — pick up the new one; the device
-        // effect above then restarts the track there, paused.
+        // The output is gone (a DAC unplugged, the iPhone's route changed): the one that takes
+        // its place is picked, and the track waits there, paused.
         const outputError = status.error && JSON.stringify(status.error);
-        if (isIOS && outputError && outputError !== lastOutputError) refreshDevices();
+        if (outputError && outputError !== lastOutputError) void outputs.changed([], status.error?.code === "deviceUnplugged");
         lastOutputError = outputError;
         if (status.finished && testing && !advancing) {
           advancing = true;
           testing = false;
           await api.stop();
           now = null;
-          if (index >= 0) await playIndex(index);
+          // (What waits to resume waits on.)
+          if (index >= 0 && !waiting) await playIndex(index);
           advancing = false;
         }
       } catch {
@@ -1183,9 +1539,37 @@
     document.addEventListener("visibilitychange", onVisibility);
 
     let unlisten: (() => void) | undefined;
-    let unlistenRemote: (() => void) | undefined;
-    let unlistenMarks: (() => void) | undefined;
-    let unlistenPlayer: (() => void) | undefined;
+    /** What the core tells of (and a browser's stand-in: mock.ts). */
+    const heard = [
+      // A mark made without the window (the phone remote, the API, a scan): show it.
+      listenTo("marks", () => loadMarks()),
+      // A scan of the library is over (or began).
+      listenTo("library", () => dropGoneEntries()),
+      // The player changed by itself: its state now (see the polling above).
+      listenTo("player", () => poll()),
+      // A DAC plugged in or pulled out.
+      listenTo<{ arrived: string[] }>("outputs", ({ arrived }) => outputs.changed(arrived)),
+      // The phone remote and the system's player: their commands, carried out like the window's
+      // own buttons.
+      listenTo<RemoteCommand>("remote", (c) => {
+        if (c.kind === "toggle") togglePause();
+        // (The API's own: play and pause that say which, and stop.)
+        else if (c.kind === "resume") playOnPaused();
+        else if (c.kind === "pause") {
+          if (status.active && !status.paused) api.setPaused(true);
+        } else if (c.kind === "stop") {
+          api.stop();
+          now = null;
+        } else if (c.kind === "next") next();
+        else if (c.kind === "prev") prev();
+        else if (c.kind === "shuffle") setShuffle(c.on ?? !shuffle);
+        else if (c.kind === "repeat") repeat = c.mode ?? nextRepeat(repeat);
+        else if (c.kind === "seek") seek(c.secs);
+        else if (c.kind === "jump") playIndex(c.index);
+        else if (c.kind === "play") playPaths(c.paths, c.index);
+        else if (c.kind === "enqueue") enqueue(c.paths);
+      }),
+    ];
     let stopGamepad: (() => void) | undefined;
     // Linux: a game controller drives the window.
     if (inTauri && isLinux) {
@@ -1193,41 +1577,12 @@
         toggle: () => togglePause(),
         next: () => next(),
         prev: () => {
-          if (now) prev();
+          if (shown) prev();
         },
-        seekBy: (d) => {
-          if (status.active) api.seek(Math.min(Math.max(status.position + d, 0), status.duration));
-        },
+        seekBy,
       }).then((stop) => (stopGamepad = stop));
     }
     if (inTauri) {
-      // The phone remote: its commands, carried out like the window's own buttons.
-      import("@tauri-apps/api/event").then(async ({ listen }) => {
-        // A mark made without the window (the phone remote, the API, a scan): show it.
-        unlistenMarks = await listen("marks", () => loadMarks());
-        // The player changed by itself: its state now (see the polling above).
-        unlistenPlayer = await listen("player", () => poll());
-        unlistenRemote = await listen<RemoteCommand>("remote", ({ payload: c }) => {
-          if (c.kind === "toggle") togglePause();
-          // (The API's own: play and pause that say which, and stop.)
-          else if (c.kind === "resume") {
-            if (!status.active) togglePause();
-            else if (status.paused) api.setPaused(false);
-          } else if (c.kind === "pause") {
-            if (status.active && !status.paused) api.setPaused(true);
-          } else if (c.kind === "stop") {
-            api.stop();
-            now = null;
-          } else if (c.kind === "next") next();
-          else if (c.kind === "prev") prev();
-          else if (c.kind === "shuffle") setShuffle(c.on ?? !shuffle);
-          else if (c.kind === "repeat") repeat = c.mode ?? nextRepeat(repeat);
-          else if (c.kind === "seek") api.seek(c.secs);
-          else if (c.kind === "jump") playIndex(c.index);
-          else if (c.kind === "play") playPaths(c.paths, c.index);
-          else if (c.kind === "enqueue") enqueue(c.paths);
-        });
-      });
       import("@tauri-apps/api/webview").then(async ({ getCurrentWebview }) => {
         unlisten = await getCurrentWebview().onDragDropEvent((ev) => {
           const p = ev.payload;
@@ -1246,9 +1601,7 @@
       document.removeEventListener("visibilitychange", onVisibility);
       stopUpdateChecks();
       unlisten?.();
-      unlistenRemote?.();
-      unlistenMarks?.();
-      unlistenPlayer?.();
+      for (const h of heard) h.then((stop) => stop());
       stopGamepad?.();
     };
   });
@@ -1282,7 +1635,7 @@
     </nav>
     <div class="controls">
       <Enhancers settings={dsp} bypassed={bitPerfectMode} onbypassoff={() => setBitPerfectMode(false)} {eqName} {ir} track={now && !testing ? { path: now.path, title: now.title } : null} signal={now && !testing ? now.signal : null} load={status.load} stepped={filterStepped} {dsdStepped} device={dspDeviceName} others={dspOthers} onchange={(s) => applyDsp(s)} oncopy={copyDspFrom} onopeneq={() => (screen = "eq")} />
-      <DevicePicker {devices} bind:selected bind:exclusive bind:dopDevices bind:fixedVolumeOutputs bind:open={pickerOpen} bitPerfect={{ offer: bpOffer, on: bitPerfectMode }} onbitperfect={setBitPerfectMode} playing={liveRate} dsdEncoded={!!now?.signal.dsdOut} onrefresh={() => refreshDevices(true)} onchanneltest={channelTest} />
+      <DevicePicker {devices} {selected} onpick={pickDevice} bind:exclusive bind:dopDevices bind:fixedVolumeOutputs bind:open={pickerOpen} bitPerfect={{ offer: bpOffer, on: bitPerfectMode }} onbitperfect={setBitPerfectMode} playing={liveRate} dsdEncoded={!!now?.signal.dsdOut} onrefresh={() => refreshDevices(true)} onchanneltest={channelTest} />
       <RemoteButton />
       <button class="trigger gear" class:open={screen === "settings"} onclick={toggleSettings} aria-pressed={screen === "settings"} aria-label={t("settings.label")} title={t("settings.label")}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
@@ -1339,13 +1692,13 @@
     <!-- transport keys keep their tape direction in right-to-left languages -->
     <div class="keys" dir="ltr">
       <button class="key mode fav-key" class:on={isFavorite} onclick={toggleFavorite} aria-pressed={isFavorite} aria-label={t(isFavorite ? "fav.remove" : "fav.add")} title={hint(t(isFavorite ? "fav.remove" : "fav.add"), "F") ?? t(isFavorite ? "fav.remove" : "fav.add")} disabled={!canMark}>
-        {#key now?.path}<Heart on={isFavorite} size={18} beats />{/key}
+        {#key shown?.path}<Heart on={isFavorite} size={18} beats />{/key}
       </button>
       <button class="key mode shuffle-key" class:on={shuffle} onclick={() => setShuffle(!shuffle)} aria-pressed={shuffle} aria-label={t("common.shuffle")} title={hint(t("common.shuffle"), "S") ?? t("common.shuffle")} disabled={testing}>
         <!-- two lines that trade places -->
         <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 6.5h3.2c1.6 0 2.7.7 3.6 2.1l2.4 3.8c.9 1.4 2 2.1 3.6 2.1H19M3 14.5h3.2c1.2 0 2.1-.4 2.9-1.4M12.9 7.9c.8-1 1.7-1.4 2.9-1.4H19M16.5 4L19 6.5 16.5 9M16.5 12l2.5 2.5-2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </button>
-      <button class="key" onclick={prev} aria-label={t("common.prev")} title={hint(t("common.prev"), `${modKey}←`)} disabled={!now || testing}>
+      <button class="key" onclick={prev} aria-label={t("common.prev")} title={hint(t("common.prev"), `${modKey}←`)} disabled={!shown || testing}>
         <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M6 4v14M18 4L8 11l10 7z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
       </button>
       <button class="play" onclick={togglePause} aria-label={t(status.active && !status.paused ? "common.pause" : "common.play")} title={hint(t(status.active && !status.paused ? "common.pause" : "common.play"), t("keys.space"))} disabled={loading || (!now && !queue.length)}>
@@ -1362,18 +1715,25 @@
         <!-- a loop; with a 1 inside when it is the one track that repeats -->
         <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M4 10V8.5a3 3 0 0 1 3-3h10M14.5 3L17 5.5 14.5 8M18 12v1.5a3 3 0 0 1-3 3H5M7.5 14L5 16.5 7.5 19" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />{#if repeat === "one"}<path d="M9.9 9.4l1.7-1.2v5.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />{/if}</svg>
       </button>
-      <button
-        class="key mode lyr-key"
-        class:on={showLyrics}
-        onclick={() => (lyricsOn = !lyricsOn)}
-        aria-pressed={showLyrics}
-        aria-label={t(showLyrics ? "lyrics.hide" : "lyrics.show")}
-        title={`${t(showLyrics ? "lyrics.hide" : "lyrics.show")} (L)`}
-        disabled={!now || testing}
-      >
-        <!-- a speech bubble with a quotation mark: the words of the song -->
-        <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M4 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-7.5L6 20v-3.5H4A1.5 1.5 0 0 1 2.5 15V6A1.5 1.5 0 0 1 4 4.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /><path d="M8 9.2h2.2v2.1c0 1-.5 1.7-1.6 2M12.4 9.2h2.2v2.1c0 1-.5 1.7-1.6 2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
-      </button>
+      <span class="end-keys">
+        <button
+          class="key mode lyr-key"
+          class:on={showLyrics}
+          onclick={() => (lyricsOn = !lyricsOn)}
+          aria-pressed={showLyrics}
+          aria-label={t(showLyrics ? "lyrics.hide" : "lyrics.show")}
+          title={`${t(showLyrics ? "lyrics.hide" : "lyrics.show")} (L)`}
+          disabled={!shown || testing}
+        >
+          <!-- a speech bubble with a quotation mark: the words of the song -->
+          <svg width="18" height="18" viewBox="0 0 22 22" aria-hidden="true"><path d="M4 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-7.5L6 20v-3.5H4A1.5 1.5 0 0 1 2.5 15V6A1.5 1.5 0 0 1 4 4.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /><path d="M8 9.2h2.2v2.1c0 1-.5 1.7-1.6 2M12.4 9.2h2.2v2.1c0 1-.5 1.7-1.6 2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
+        </button>
+        <button class="key mode sleep-key" class:on={!!sleep} onclick={openSleepMenu} aria-haspopup="menu" aria-expanded={!!sleepMenu} aria-label={t("sleep.title")} title={sleepSays ?? t("sleep.title")} disabled={testing}>
+          <!-- a moon, with the time left beside it while the timer runs -->
+          <svg viewBox="0 0 22 22" aria-hidden="true"><path d="M18.65 11.67a7.65 7.65 0 1 1-8.32-8.32 5.95 5.95 0 0 0 8.32 8.32z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
+          {#if sleepLeft}<span class="num">{sleepLeft}</span>{/if}
+        </button>
+      </span>
     </div>
   {/snippet}
   {#if (screen === "player" || screen === "queue") && portrait}
@@ -1382,41 +1742,41 @@
   <main class="panel phone-np" class:phone-hidden={screen === "queue"}>
     <div class="faces seg" role="tablist" aria-label={t("np.faces")} use:liquidPill={face}>
       {#each ["cover", "signal", "lyrics"] as const as f (f)}
-        <button role="tab" aria-selected={face === f} class:sel={face === f} disabled={f === "lyrics" && (!now || testing)} data-label={t(`np.face.${f}`)} onclick={() => pickFace(f)}>{t(`np.face.${f}`)}</button>
+        <button role="tab" aria-selected={face === f} class:sel={face === f} disabled={f === "lyrics" && (!shown || testing)} data-label={t(`np.face.${f}`)} onclick={() => pickFace(f)}>{t(`np.face.${f}`)}</button>
       {/each}
     </div>
     <div class="face">
-      {#if face === "lyrics" && now}
-        <LyricsView {now} {status} onseek={(s) => api.seek(s)} />
+      {#if face === "lyrics" && shown}
+        <LyricsView now={shown} status={seen} onseek={seek} />
       {:else if face === "signal"}
-        <Display {now} {status} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} {sweepKey} part="readout" {modeHint} onmode={openBitPerfect} onseek={(s) => api.seek(s)} />
-      {:else if now && !testing}
+        <Display {now} status={seen} waiting={now ? null : shown?.title} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} {sweepKey} part="readout" {modeHint} onmode={openBitPerfect} onseek={seek} />
+      {:else if shown && !testing}
         <button class="cover" onclick={() => goToLibrary("here")} use:hold={(x, y) => (gotoMenu = { x, y })} title={t("np.openSource")} aria-haspopup="menu">
-          {#if now.cover}
-            <img src={now.cover} alt={t("common.cover", { album: now.album ?? now.title })} />
+          {#if shown.cover}
+            <img src={shown.cover} alt={t("common.cover", { album: shown.album ?? shown.title })} />
           {:else}
-            <span class="cover-initial" aria-hidden="true">{(now.album ?? now.title).slice(0, 1)}</span>
+            <span class="cover-initial" aria-hidden="true">{(shown.album ?? shown.title).slice(0, 1)}</span>
           {/if}
         </button>
       {:else}
         <div class="cover" class:test={testing}>
-          {#if now}<span class="cover-initial" aria-hidden="true">{(now.album ?? now.title).slice(0, 1)}</span>{/if}
+          {#if shown}<span class="cover-initial" aria-hidden="true">{(shown.album ?? shown.title).slice(0, 1)}</span>{/if}
         </div>
       {/if}
     </div>
     <div class="np-title">
-      {#if now}
+      {#if shown}
         <div class="np-names">
-          <h1>{now.title}</h1>
+          <h1>{shown.title}</h1>
           <p class="sub">
-            {#if now.artist}{#if testing}{now.artist}{:else}<button class="link" onclick={() => goToLibrary("artist")} title={t("np.openArtist")}>{artistLabel(now.artist)}</button>{/if}{/if}{#if now.artist && now.album}<span class="dot" aria-hidden="true">{" · "}</span>{/if}{#if now.album}{#if testing}{now.album}{:else}<button class="link" onclick={() => goToLibrary("album")} title={t("np.openAlbum")}><bdi>{now.album}</bdi></button>{/if}{/if}
+            {#if shown.artist}{#if testing}{shown.artist}{:else}<button class="link" onclick={() => goToLibrary("artist")} title={t("np.openArtist")}>{artistLabel(shown.artist)}</button>{/if}{/if}{#if shown.artist && shown.album}<span class="dot" aria-hidden="true">{" · "}</span>{/if}{#if shown.album}{#if testing}{shown.album}{:else}<button class="link" onclick={() => goToLibrary("album")} title={t("np.openAlbum")}><bdi>{shown.album}</bdi></button>{/if}{/if}
           </p>
           {#if marks.ratings && canMark}
-            <p class="np-stars"><Stars value={marks.rating(now.path)} label={t("rate.of", { title: now.title })} onchange={(n) => setRating(now!.path, n)} /></p>
+            <p class="np-stars"><Stars value={marks.rating(shown.path)} label={t("rate.of", { title: shown.title })} onchange={(n) => setRating(shown!.path, n)} /></p>
           {/if}
         </div>
         <button class="heart" class:on={isFavorite} onclick={toggleFavorite} aria-pressed={isFavorite} aria-label={t(isFavorite ? "fav.remove" : "fav.add")} disabled={!canMark}>
-          {#key now.path}<Heart on={isFavorite} size={22} beats />{/key}
+          {#key shown.path}<Heart on={isFavorite} size={22} beats />{/key}
         </button>
       {:else}
         <div class="np-names">
@@ -1426,49 +1786,49 @@
         </div>
       {/if}
     </div>
-    <Scrub large position={status.position} duration={status.duration || now?.duration || 0} disabled={!now?.signal || testing} onseek={(s) => api.seek(s)} />
+    <Scrub large position={seen.position} duration={seen.duration || shown?.duration || 0} disabled={!(now ?? shown?.duration) || testing} onseek={seek} />
     {@render transport()}
     <!-- (kept the strip's height while the readout is up, so the title and keys stay put) -->
     <div class="strip-slot">
       {#if face !== "signal"}
-        <Display {now} {status} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} part="strip" onseek={(s) => api.seek(s)} onopen={() => pickFace("signal")} />
+        <Display {now} status={seen} waiting={now ? null : shown?.title} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} part="strip" onseek={seek} onopen={() => pickFace("signal")} />
       {/if}
     </div>
   </main>
   {:else if screen === "player" || screen === "queue"}
   <main class="panel" class:phone-hidden={screen === "queue"} class:with-lyrics={showLyrics}>
     <div class="np">
-      {#if now && !testing}
+      {#if shown && !testing}
         <button class="cover" onclick={() => goToLibrary("here")} use:hold={(x, y) => (gotoMenu = { x, y })} title={t("np.openSource")} aria-haspopup="menu">
-          {#if now.cover}
-            <img src={now.cover} alt={t("common.cover", { album: now.album ?? now.title })} />
+          {#if shown.cover}
+            <img src={shown.cover} alt={t("common.cover", { album: shown.album ?? shown.title })} />
           {:else}
-            <span class="cover-initial" aria-hidden="true">{(now.album ?? now.title).slice(0, 1)}</span>
+            <span class="cover-initial" aria-hidden="true">{(shown.album ?? shown.title).slice(0, 1)}</span>
           {/if}
         </button>
       {:else}
         <div class="cover" class:test={testing}>
-          {#if now}
-            <span class="cover-initial" aria-hidden="true">{(now.album ?? now.title).slice(0, 1)}</span>
+          {#if shown}
+            <span class="cover-initial" aria-hidden="true">{(shown.album ?? shown.title).slice(0, 1)}</span>
           {/if}
         </div>
       {/if}
       <div class="np-info">
-        {#if now}
-          <h1>{now.title}</h1>
-          {#if now.artist}
+        {#if shown}
+          <h1>{shown.title}</h1>
+          {#if shown.artist}
             <p class="artist">
-              {#if testing}{now.artist}{:else}<button class="link" onclick={() => goToLibrary("artist")} title={t("np.openArtist")}>{artistLabel(now.artist)}</button>{/if}
+              {#if testing}{shown.artist}{:else}<button class="link" onclick={() => goToLibrary("artist")} title={t("np.openArtist")}>{artistLabel(shown.artist)}</button>{/if}
             </p>
           {/if}
-          {#if now.album}
+          {#if shown.album}
             <p class="album">
-              {#if testing}{now.album}{:else}<button class="link" onclick={() => goToLibrary("album")} title={t("np.openAlbum")}><bdi>{now.album}</bdi></button>{/if}{now.year ? `${t("list.sep")}${now.year}` : ""}
+              {#if testing}{shown.album}{:else}<button class="link" onclick={() => goToLibrary("album")} title={t("np.openAlbum")}><bdi>{shown.album}</bdi></button>{/if}{shown.year ? `${t("list.sep")}${shown.year}` : ""}
             </p>
           {/if}
           <!-- the stars of what plays, where they are switched on: the one place a phone has for them -->
           {#if marks.ratings && canMark}
-            <p class="np-stars"><Stars large value={marks.rating(now.path)} label={t("rate.of", { title: now.title })} onchange={(n) => setRating(now!.path, n)} /></p>
+            <p class="np-stars"><Stars large value={marks.rating(shown.path)} label={t("rate.of", { title: shown.title })} onchange={(n) => setRating(shown!.path, n)} /></p>
           {/if}
         {:else}
           <h1 class="idle">{t("np.idle")}</h1>
@@ -1478,15 +1838,15 @@
       </div>
     </div>
 
-    {#if showLyrics && now}
-      <LyricsView {now} {status} onseek={(s) => api.seek(s)} />
+    {#if showLyrics && shown}
+      <LyricsView now={shown} status={seen} onseek={seek} />
       <!-- phones: the readout makes way for the words; where the track is stays in view -->
-      <div class="lyr-time num" style={`--p: ${status.duration ? (status.position / status.duration) * 100 : 0}%`} aria-hidden="true">
-        <span>{clock(status.position)}</span><i></i><span>{clock(status.duration)}</span>
+      <div class="lyr-time num" style={`--p: ${seen.duration ? (seen.position / seen.duration) * 100 : 0}%`} aria-hidden="true">
+        <span>{clock(seen.position)}</span><i></i><span>{clock(seen.duration)}</span>
       </div>
     {/if}
 
-    <Display {now} {status} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} {sweepKey} {modeHint} onmode={openBitPerfect} onseek={(s) => api.seek(s)} />
+    <Display {now} status={seen} waiting={now ? null : shown?.title} {testing} error={error ?? (status.error && errorText(status.error))} {deviceName} {sweepKey} {modeHint} onmode={openBitPerfect} onseek={seek} />
 
     {@render transport()}
   </main>
@@ -1498,35 +1858,37 @@
     </main>
   {:else if screen === "settings"}
     <main class="lib">
-      <Settings {fades} onfades={setFades} {crossfade} oncrossfade={setCrossfade} {folderPlayOn} onfolderplayon={setFolderPlayOn} onclose={toggleSettings} />
+      <Settings {fades} onfades={setFades} {crossfade} oncrossfade={setCrossfade} {folderPlayOn} onfolderplayon={setFolderPlayOn} {playOnPlug} onplayonplug={setPlayOnPlug} onclose={toggleSettings} />
     </main>
   {:else if screen === "streaming" && streaming?.available}
     <main class="lib">
-      <Streaming status={streaming} home={tabAgain} currentPath={testing ? null : (now?.path ?? null)} onstatus={refreshStreaming} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
+      <Streaming status={streaming} home={tabAgain} currentPath={testing ? null : (shown?.path ?? null)} onstatus={refreshStreaming} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
     </main>
   {:else if screen === "network"}
     <main class="lib">
-      <Network home={tabAgain} currentPath={testing ? null : (now?.path ?? null)} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
+      <Network home={tabAgain} currentPath={testing ? null : (shown?.path ?? null)} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
     </main>
   {:else}
     <main class="lib">
-      <Library currentPath={testing ? null : (now?.path ?? null)} playing={!!now && !testing && status.active && !status.paused} goto={libGoto} ongoto={(n) => libGoto?.n === n && (libGoto = null)} home={tabAgain} {streaming} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
+      <Library currentPath={testing ? null : (shown?.path ?? null)} playing={!!now && !testing && status.active && !status.paused} goto={libGoto} ongoto={(n) => libGoto?.n === n && (libGoto = null)} home={tabAgain} {streaming} onplay={playPaths} onshuffle={playShuffled} onenqueue={enqueue} />
     </main>
   {/if}
 
-  {#if now && screen !== "player"}
-    <div class="mini" style={`--p: ${status.duration ? (status.position / status.duration) * 100 : 0}%`}>
+  {#if shown && screen !== "player"}
+    <div class="mini" style={`--p: ${seen.duration ? (seen.position / seen.duration) * 100 : 0}%`}>
       <div class="mini-np">
         <button class="mini-art" onclick={() => goToLibrary("here")} use:hold={(x, y) => (gotoMenu = { x, y })} title={t("np.openSource")} aria-label={t("np.openSource")} aria-haspopup="menu">
-          {#if now.cover}<img src={now.cover} alt="" />{/if}
+          {#if shown.cover}<img src={shown.cover} alt="" />{/if}
         </button>
         <span class="mini-text">
-          <button class="mini-title" onclick={() => (screen = "player")} title={t("mini.openPlayer")}>{now.title}</button>
-          {#if now.artist}<button class="mini-artist" onclick={() => goToLibrary("artist")} title={t("mini.openArtist")}>{artistLabel(now.artist)}</button>{/if}
+          <button class="mini-title" onclick={() => (screen = "player")} title={t("mini.openPlayer")}>{shown.title}</button>
+          {#if shown.artist}<button class="mini-artist" onclick={() => goToLibrary("artist")} title={t("mini.openArtist")}>{artistLabel(shown.artist)}</button>{/if}
         </span>
       </div>
       <!-- (Nothing reaches the DAC while the output has an error: no signal label then.) -->
-      {#if !status.error}
+      {#if !now}
+      <span class="mini-sig off"><i aria-hidden="true"></i>{t("signal.resumeReady")}</span>
+      {:else if !status.error}
       <span class="mini-sig" class:ok={exact}>
         <i aria-hidden="true"></i>{t(exact ? "signal.bitPerfect" : "signal.processing")}{t("list.sep")}{#if now.signal.dop && now.signal.dsdRate}{dsdName(now.signal.dsdRate)} DoP{:else if now.signal.dsdOut}DSD{now.signal.dsdOut} DoP{:else}{khz(now.signal.deviceRate)} {t("unit.khz")}{/if}
       </span>
@@ -1583,13 +1945,16 @@
     <AbxDialog request={abx.request} device={selected} exclusive={accessExclusive} onclose={endAbx} />
   {/if}
   <CrashNotice bind:showing={crashShowing} />
-  {#if gotoMenu && now && !testing}
+  {#if gotoMenu && shown && !testing}
     <PopMenu at={gotoMenu} label={t("np.gotoMenu")} onclose={() => (gotoMenu = null)}>
       <button role="menuitem" onclick={() => goToLibrary("album")}>{t("mini.openAlbum")}</button>
-      {#if now.artist}<button role="menuitem" onclick={() => goToLibrary("artist")}>{t("mini.openArtist")}</button>{/if}
+      {#if shown.artist}<button role="menuitem" onclick={() => goToLibrary("artist")}>{t("mini.openArtist")}</button>{/if}
       <!-- (a streaming or network track is in no library folder) -->
-      {#if !isRemoteTrack(now.path)}<button role="menuitem" onclick={() => goToLibrary("folder")}>{t("mini.openFolder")}</button>{/if}
+      {#if !isRemoteTrack(shown.path)}<button role="menuitem" onclick={() => goToLibrary("folder")}>{t("mini.openFolder")}</button>{/if}
     </PopMenu>
+  {/if}
+  {#if sleepMenu}
+    <SleepMenu at={sleepMenu} {sleep} says={sleepSays} canWaitForTrack={!!now && !testing && status.active && !status.finished} onpick={setSleep} onclose={() => (sleepMenu = null)} />
   {/if}
   {#if picker.entries}
     <!-- a picker per track (or folder): what it knows of the playlists is that track's -->
@@ -1788,6 +2153,9 @@
   }
   .mini-sig.ok {
     color: var(--brass);
+  }
+  .mini-sig.off {
+    color: var(--mist);
   }
   .mini-keys {
     display: flex;
@@ -2095,7 +2463,8 @@
 
   /* hardware keys */
   /* prev / play / next in the middle, shuffle and repeat on either side of them; the heart
-     and the lyrics key stand beside those, one on each side, and don't move the middle */
+     stands beside those on one side, the lyrics key and the sleep timer on the other, and don't
+     move the middle */
   .keys {
     display: grid;
     grid-template-columns: minmax(0, 1fr) repeat(5, auto) minmax(0, 1fr);
@@ -2105,8 +2474,14 @@
   .keys > .fav-key {
     justify-self: end;
   }
-  .keys > .lyr-key {
-    justify-self: start;
+  .end-keys {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .end-keys > .lyr-key {
+    flex: none;
   }
   .key {
     width: 52px;
@@ -2491,8 +2866,46 @@
   .keys .key.fav-key {
     margin-inline-end: 6px;
   }
-  /* narrow phones: the four of them in a row of their own under the transport */
-  @media (max-width: 480px) {
+  /* The sleep timer: a round key, wider by the time left while it runs. Where the time doesn't
+     fit whole it drops to a second line, out of sight: cut short it would read as another. */
+  .keys .key.sleep-key {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    justify-content: center;
+    column-gap: 4px;
+    width: auto;
+    min-width: 38px;
+    padding: 0 8px;
+    border-radius: 24px;
+    overflow: hidden;
+  }
+  .sleep-key > svg {
+    width: 18px;
+    height: 100%;
+  }
+  .sleep-key > .num {
+    display: flex;
+    align-items: center;
+    height: 100%;
+    font-size: var(--t-xs);
+    font-weight: 600;
+  }
+  /* a window made narrower than the app asks for (a tiling desktop): the row closes up */
+  @media (min-width: 701px) and (max-width: 800px) {
+    .keys {
+      gap: 10px;
+    }
+    .end-keys {
+      gap: 4px;
+    }
+    .keys .key.lyr-key {
+      margin-inline-start: 0;
+    }
+  }
+  /* narrow phones: the five of them in a row of their own under the transport (glass.css has
+     the same width) */
+  @media (max-width: 600px) {
     .keys {
       display: flex;
       flex-wrap: wrap;
@@ -2509,6 +2922,13 @@
       order: 2;
       width: 44px;
       height: 44px;
+    }
+    .end-keys {
+      display: contents;
+    }
+    .keys .key.sleep-key {
+      width: auto;
+      min-width: 44px;
     }
     .keys .key.lyr-key {
       margin-inline-start: 0;
@@ -2606,6 +3026,8 @@
     .panel.with-lyrics > .keys {
       grid-column: 1;
       grid-row: 4;
+      /* (closer together: with room for the time the sleep timer has left) */
+      gap: 12px;
     }
     .panel.with-lyrics > :global(.lyrics) {
       grid-column: 2;
@@ -2829,7 +3251,7 @@
       color: var(--slate-500);
     }
     /* the heart is in the title row, the words in the switch: the keys are the five of the
-       transport, in one row across */
+       transport and the sleep timer, in one row across */
     .phone-np .keys {
       display: flex;
       justify-content: space-between;
@@ -2839,8 +3261,11 @@
     .phone-np .keys::before {
       content: none;
     }
+    .phone-np .end-keys {
+      display: contents;
+    }
     .phone-np .keys > .fav-key,
-    .phone-np .keys > .lyr-key {
+    .phone-np .end-keys > .lyr-key {
       display: none;
     }
     .phone-np .keys .key.mode {

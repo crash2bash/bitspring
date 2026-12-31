@@ -116,7 +116,7 @@ public sealed partial class LibraryStore : ObservableObject
 
     /// <summary>The language the lists are worded in (the player's).</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CheckLabel), nameof(QualityLine), nameof(OpenCoverName), nameof(FoldersTip))]
+    [NotifyPropertyChangedFor(nameof(CheckLabel), nameof(QualityLine), nameof(RipLabel), nameof(OpenCoverName), nameof(FoldersTip))]
     public partial Strings Strings { get; private set; }
 
     /// <summary>The folders, the scan and the counts as last asked; null until the first answer.</summary>
@@ -459,6 +459,7 @@ public sealed partial class LibraryStore : ObservableObject
         tree = madeTree!;
         currentTrack = null;
         currentAlbum = null;
+        ShowHearts();
         ShowPlaying(currentPath);
         // The queue names tracks by their files; a CUE track's file is its whole album.
         if (index.CueTitles.Count > 0)
@@ -651,10 +652,22 @@ public sealed partial class LibraryStore : ObservableObject
             item.IsFavorite = marks.FavTracks.Contains(item.Path);
             item.Rating = marks.Rating(item.Path);
         }
+        ShowHearts();
         AlbumFavorite = OpenAlbum is { } open && marks.FavAlbums.Contains(open.Id);
         if (FavOnly || TrackSort is TrackSort.Fav or TrackSort.Rating)
         {
             Recompute();
+        }
+    }
+
+    /// <summary>The albums' tiles say which of them are favourites, and how many favourite tracks they hold.</summary>
+    private void ShowHearts()
+    {
+        var s = Strings;
+        var within = Library.FavTracksIn(marks.FavTracks, index.AlbumOfPath);
+        foreach (var item in albumItems.Values)
+        {
+            item.SetHearts(marks.FavAlbums.Contains(item.Id), within.GetValueOrDefault(item.Id), s);
         }
     }
 

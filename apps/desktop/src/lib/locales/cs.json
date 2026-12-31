@@ -1084,5 +1084,13 @@
   "settings.libTabsHelp": "Skryjte karty, které nepoužíváte, a zbylé seřaďte podle sebe. Skrytá sekce se dál otevírá z alba nebo přehrávače a její karta je vidět, dokud je otevřená.",
   "settings.libTabUp": "{name} výš",
   "settings.libTabDown": "{name} níž",
-  "settings.libTabsReset": "Obnovit výchozí"
+  "settings.libTabsReset": "Obnovit výchozí",
+  "sleep.title": "Časovač vypnutí",
+  "sleep.help": "Sám pozastaví hudbu, i s vypnutou obrazovkou.",
+  "sleep.helpComputer": "Sám pozastaví hudbu.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "Až skončí skladba",
+  "sleep.left": "Hudba se pozastaví za {time}",
+  "sleep.leftTrack": "Hudba se pozastaví, až skončí skladba",
+  "sleep.off": "Vypnout"
 }

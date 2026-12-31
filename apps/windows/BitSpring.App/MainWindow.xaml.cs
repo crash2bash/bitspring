@@ -148,6 +148,7 @@ public sealed partial class MainWindow : Window
         // (The command line can start in another section: --section=library, --view=, --open=album:…)
         section = options.StartSection;
         session.ShowStreaming += () => Sections.SelectedItem = StreamingSection;
+        session.ShowNetwork += () => Sections.SelectedItem = NetworkSection;
         session.AbxAsked += OnAbxAsked;
         session.Updates.ReadyToQuit += OnUpdateReady;
         session.Streaming.PropertyChanged += (_, e) =>
@@ -208,6 +209,8 @@ public sealed partial class MainWindow : Window
     public PlaylistStore Playlists => session.Playlists;
 
     public UpdateStore Updates => session.Updates;
+
+    public CrashStore Crashes => session.Crashes;
 
     /// <summary>Whether the title bar is short of room (the keys then drop their second words).</summary>
     public TitleFit Fit { get; } = new();
@@ -492,6 +495,19 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnEqHintDismiss(object sender, RoutedEventArgs e) => Store.DismissEqHint(Store.SelectedKey);
+
+    // MARK: The crash report
+
+    private void OnCrashShow(object sender, RoutedEventArgs e) => Crashes.ToggleShown();
+
+    private void OnCrashCopy(object sender, RoutedEventArgs e) => Crashes.Copy(text =>
+    {
+        var package = new DataPackage();
+        package.SetText(text);
+        Clipboard.SetContent(package);
+    });
+
+    private void OnCrashDelete(object sender, RoutedEventArgs e) => _ = Crashes.DismissAsync();
 
     // MARK: The update notice
 

@@ -1079,5 +1079,13 @@
   "settings.libTabsHelp": "Masquez les onglets inutiles et rangez les autres dans votre ordre. Une section masquée s'ouvre toujours depuis un album ou le lecteur, et son onglet s'affiche tant qu'elle est ouverte.",
   "settings.libTabUp": "Monter {name}",
   "settings.libTabDown": "Descendre {name}",
-  "settings.libTabsReset": "Rétablir par défaut"
+  "settings.libTabsReset": "Rétablir par défaut",
+  "sleep.title": "Minuterie de sommeil",
+  "sleep.help": "Met la musique en pause toute seule, même écran éteint.",
+  "sleep.helpComputer": "Met la musique en pause toute seule.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "À la fin du morceau",
+  "sleep.left": "Pause dans {time}",
+  "sleep.leftTrack": "Pause à la fin du morceau",
+  "sleep.off": "Désactiver"
 }

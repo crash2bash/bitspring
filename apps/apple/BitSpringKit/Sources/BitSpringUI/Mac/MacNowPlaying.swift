@@ -8,9 +8,10 @@ import SwiftUI
 /// - The record (leading): the cover, square and as wide as the column (clamp(300, 35.4 % of the
 ///   window, 480)), never so tall that the seek bar and the keys under it would not fit (then it
 ///   shrinks and stays centred); the seek bar 26 under it, the transport 26 under that.
-/// - The proof (trailing): the title, the artist and "album, year" with the lyrics and heart keys
-///   at its corner; the signal card 22 under them; the queue 20 under that, taking the rest of the
-///   height and scrolling in itself. With the lyrics on, the words take the queue's place.
+/// - The proof (trailing): the title, the artist and "album, year" with the sleep timer's, lyrics
+///   and heart keys at its corner; the signal card 22 under them; the queue 20 under that, taking
+///   the rest of the height and scrolling in itself. With the lyrics on, the words take the
+///   queue's place.
 struct MacNowPlaying: View {
     @Environment(AppModel.self) private var model
     @Environment(\.webViewport) private var viewport
@@ -53,8 +54,8 @@ struct MacNowPlaying: View {
 /// the window is short) with the title beside it, 48 under the header; the signal card 24 under
 /// them with the seek bar closing it (or, with the lyrics on, the words in its place, the seek
 /// bar under them); what is above the keys scrolls where the window is too short; the keys
-/// centred at the foot, 30 from the bottom, the heart and the lyrics key among them. 40 in from
-/// either side, at most 1100 wide and centred.
+/// centred at the foot, 30 from the bottom, the heart, the lyrics key and the sleep timer's among
+/// them. 40 in from either side, at most 1100 wide and centred.
 struct MacNowPlayingSide: View {
     @Environment(AppModel.self) private var model
     @Environment(\.webViewport) private var viewport
@@ -285,7 +286,8 @@ private struct MacSeek: View {
 /// Shuffle, previous, play, next, repeat in a row, 16 apart and centred: each key in a round key
 /// of glass (shuffle and repeat 40 with their icons in mist, previous and next 48 in porcelain),
 /// play a ring of 68 in the signal's colour with a faint fill and glow (glass.css `.keys`).
-/// `extras` (the Queue beside layout): the heart before them and the lyrics key after, 40 each.
+/// `extras` (the Queue beside layout): the heart before them, the lyrics key and the sleep
+/// timer's after, 40 each.
 /// They keep their tape direction in right-to-left languages.
 private struct MacTransport: View {
     var extras = false
@@ -296,6 +298,9 @@ private struct MacTransport: View {
         let store = model.store
         HStack(spacing: 16) {
             if extras {
+                // (As much on this side as the sleep timer takes on the other: play stays in the
+                // middle, over the backdrop's glow.)
+                Color.clear.frame(width: 40, height: 40)
                 let fav = store.isFavorite
                 MacHeartKey(on: fav, size: 40, iconSize: 17, enabled: store.canMark && store.now != nil, glass: true, label: s.t(fav ? "fav.remove" : "fav.add")) {
                     store.toggleFavorite()
@@ -319,6 +324,7 @@ private struct MacTransport: View {
                     model.settings.put("lyrics", !lyricsOn)
                 }
                 .help("\(s.t(lyricsOn ? "lyrics.hide" : "lyrics.show")) (L)")
+                MacSleepKey(size: 40, iconSize: 17, above: true)
             }
         }
         .frame(height: 68)
@@ -505,9 +511,10 @@ enum MacSweep {
 }
 
 /// The title (36, Barlow Semi Condensed 600), the artist (17) and "album, year" (15, mist), each
-/// name a link to its page in the library; at the corner the lyrics and heart keys (round keys of
-/// glass, 36), unless `cornerKeys` is off (the Queue beside layout has them in its key row).
-/// With nothing playing, what the web UI says and its Add files.
+/// name a link to its page in the library; at the corner the sleep timer's, lyrics and heart keys
+/// (round keys of glass, 36), unless `cornerKeys` is off (the Queue beside layout has them in its
+/// key row). With nothing playing, what the web UI says and its Add files, and of the keys the
+/// sleep timer's alone.
 private struct MacTitle: View {
     let lyricsOn: Bool
     var cornerKeys = true
@@ -587,17 +594,20 @@ private struct MacTitle: View {
             }
             .animation(MacMotion.or(Motion.content, reduceMotion), value: store.now?.rev)
             .accessibilityElement(children: .contain)
-            if store.now != nil && cornerKeys {
+            if cornerKeys {
                 HStack(spacing: 10) {
-                    QuietKey(icon: WebIcon.Design.lyrics, size: 36, iconSize: 18, colour: Web.mist, on: lyricsOn, enabled: !store.testing, glass: true, label: s.t(lyricsOn ? "lyrics.hide" : "lyrics.show")) {
-                        model.settings.put("lyrics", !lyricsOn)
+                    MacSleepKey(size: 36, iconSize: 18)
+                    if store.now != nil {
+                        QuietKey(icon: WebIcon.Design.lyrics, size: 36, iconSize: 18, colour: Web.mist, on: lyricsOn, enabled: !store.testing, glass: true, label: s.t(lyricsOn ? "lyrics.hide" : "lyrics.show")) {
+                            model.settings.put("lyrics", !lyricsOn)
+                        }
+                        .help("\(s.t(lyricsOn ? "lyrics.hide" : "lyrics.show")) (L)")
+                        let fav = store.isFavorite
+                        MacHeartKey(on: fav, size: 36, iconSize: 18, enabled: store.canMark, glass: true, label: s.t(fav ? "fav.remove" : "fav.add")) {
+                            store.toggleFavorite()
+                        }
+                        .help(keyHint(s.t(fav ? "fav.remove" : "fav.add"), "F"))
                     }
-                    .help("\(s.t(lyricsOn ? "lyrics.hide" : "lyrics.show")) (L)")
-                    let fav = store.isFavorite
-                    MacHeartKey(on: fav, size: 36, iconSize: 18, enabled: store.canMark, glass: true, label: s.t(fav ? "fav.remove" : "fav.add")) {
-                        store.toggleFavorite()
-                    }
-                    .help(keyHint(s.t(fav ? "fav.remove" : "fav.add"), "F"))
                 }
             }
         }

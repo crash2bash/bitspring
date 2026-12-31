@@ -260,4 +260,40 @@ public sealed class ReadoutTests
         Assert.Null(En.LiveRate(null));
         Assert.Equal("DSD256", En.LiveRate(bp! with { Signal = bp.Signal with { DsdOut = 256 } }));
     }
+
+    /// <summary>A queue waiting to resume, nothing loaded: the card says so, with the track's name.</summary>
+    [Fact]
+    public void ReadyToResume()
+    {
+        var r = Readout.Of(null, new Status(), "FiiO Q7", En, restoredTitle: "II. Adagio");
+        Assert.Equal(Tone.Off, r.Tone);
+        Assert.Equal("Ready to resume", r.Lamp);
+        Assert.Equal("II. Adagio", r.Source);
+        Assert.Equal("Press play to resume from your saved position.", r.Verdict);
+        Assert.Null(r.Rate);
+        Assert.Null(r.Chain);
+        // An error is said first.
+        Assert.Equal("Error", Readout.Of(null, new Status(), "FiiO Q7", En, "no", restoredTitle: "II. Adagio").Lamp);
+    }
+
+    /// <summary>The left/right check: what to listen for, instead of what became of the tones.</summary>
+    [Fact]
+    public async Task TheChannelCheckSaysWhatToListenFor()
+    {
+        var (bp, status) = await Scenes.StateOf(FakeScene.BitPerfect);
+        var tones = bp! with { Path = "", Signal = bp.Signal with { SourceRate = 48000, DeviceRate = 48000, BitPerfect = false } };
+        // (Also before a status speaks of it.)
+        foreach (var s in new[] { status, new Status() })
+        {
+            var r = Readout.Of(tones, s, "FiiO Q7", En, testing: true);
+            Assert.Equal(Tone.Ok, r.Tone);
+            Assert.Equal("Channel check", r.Lamp);
+            Assert.Equal("Test signal", r.Source);
+            Assert.Equal("First a low tone in the left ear, then a high one in the right. If it's the other way round, the channels are swapped.", r.Verdict);
+            Assert.Null(r.Rates);
+            Assert.Equal("48", r.Rate);
+            Assert.Equal(new ChainNode("File", "test"), r.Chain![0]);
+        }
+        Assert.Equal("Error", Readout.Of(tones, status with { Error = new EngineError { Code = "deviceUnplugged" } }, "FiiO Q7", En, testing: true).Lamp);
+    }
 }

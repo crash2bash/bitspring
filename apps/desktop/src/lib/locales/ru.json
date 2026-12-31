@@ -1092,5 +1092,13 @@
   "settings.libTabsHelp": "Скройте ненужные вкладки и расставьте остальные в своём порядке. Скрытый раздел всё равно открывается из альбома или плеера, и пока он открыт, его вкладка видна.",
   "settings.libTabUp": "{name}: выше",
   "settings.libTabDown": "{name}: ниже",
-  "settings.libTabsReset": "Вернуть как было"
+  "settings.libTabsReset": "Вернуть как было",
+  "sleep.title": "Таймер сна",
+  "sleep.help": "Сам ставит музыку на паузу, даже с выключенным экраном.",
+  "sleep.helpComputer": "Сам ставит музыку на паузу.",
+  "sleep.minutes": "{n} мин",
+  "sleep.track": "Когда закончится трек",
+  "sleep.left": "Пауза через {time}",
+  "sleep.leftTrack": "Пауза, когда закончится трек",
+  "sleep.off": "Выключить"
 }

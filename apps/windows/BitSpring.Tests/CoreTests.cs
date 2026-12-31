@@ -81,6 +81,24 @@ public sealed class RustBackendTests
         Assert.All(devices, d => Assert.False(d.Network));
         var marks = await api.MarksAsync();
         Assert.Empty(marks.Tracks);
+        // No rip checked before, and none being read.
+        Assert.Null(await api.RipCachedAsync([Path.Join(Core.Music, "none.flac")]));
+        Assert.Null(await api.RipProgressAsync());
+    }
+
+    /// <summary>What the app notes as it goes down, the core hands over at the next start with the paths taken out (crash.rs).</summary>
+    [Fact]
+    public async Task TheAppsOwnCrashNoteIsReadByTheCore()
+    {
+        var api = Core.Api;
+        CrashNotes.Append(Core.Folders.Data, CrashNotes.Compose("9.8.7", "Windows (10.0.26100.0), X64", "UI", "System.IO.IOException: no\n   at A.B() in C:\\Users\\Anna\\src\\A.cs:line 12\n   at C.D()", DateTimeOffset.UtcNow));
+        string? report = await api.CrashReportAsync();
+        Assert.NotNull(report);
+        Assert.StartsWith("BitSpring 9.8.7 — error report", report);
+        Assert.Contains("   at A.B() in <path>\n   at C.D()", report);
+        Assert.DoesNotContain("Anna", report);
+        await api.CrashDismissAsync();
+        Assert.Null(await api.CrashReportAsync());
     }
 
     [Fact]

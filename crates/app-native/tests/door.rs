@@ -292,11 +292,13 @@ fn the_sleep_timer_shows_in_the_status() {
     ok("set_sleep_timer", json!({ "minutes": 30 }));
     let ends_at = sleep()["endsAt"].as_u64().unwrap();
     assert!((before + 1_800_000..before + 1_830_000).contains(&ends_at), "{ends_at} from {before}");
+    let left = sleep()["leftMs"].as_u64().unwrap();
+    assert!((1_770_000..=1_800_000).contains(&left), "{left}");
     assert!(wait_for_event(|(name, _)| name == "player", Duration::from_secs(5)));
 
     // The end of a track wins over minutes, and goes with what was playing.
     ok("set_sleep_timer", json!({ "minutes": 30, "endOfTrack": true }));
-    assert_eq!(sleep(), json!({ "endsAt": null }));
+    assert_eq!(sleep(), json!({ "endsAt": null, "leftMs": null }));
     ok("stop", json!({}));
     assert!(sleep().is_null());
 

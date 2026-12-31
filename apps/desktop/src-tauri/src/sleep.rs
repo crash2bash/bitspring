@@ -35,16 +35,17 @@ pub struct SleepDto {
     /// `SystemClock.elapsedRealtime()`: the countdown shown agrees with the timer whatever is
     /// done to the time of day); None: when the track ends.
     pub ends_at: Option<u64>,
+    /// How long that is from this answer on, in milliseconds (0 once it is over), for a UI that
+    /// can't read that clock: a web page, and Windows, where it starts with the program. None:
+    /// when the track ends.
+    pub left_ms: Option<u64>,
 }
 
-impl From<Sleep> for SleepDto {
-    fn from(s: Sleep) -> Self {
-        Self {
-            ends_at: match s {
-                Sleep::At(at) => Some(at.as_millis() as u64),
-                Sleep::AfterTrack => None,
-            },
-        }
+impl SleepDto {
+    /// `timer` as it stands at `now` (the clock's time).
+    pub fn at(timer: Sleep, now: Duration) -> Self {
+        let Sleep::At(at) = timer else { return Self { ends_at: None, left_ms: None } };
+        Self { ends_at: Some(at.as_millis() as u64), left_ms: Some(at.saturating_sub(now).as_millis() as u64) }
     }
 }
 
@@ -70,8 +71,11 @@ mod tests {
 
     #[test]
     fn the_ui_gets_its_end_on_the_clock_or_none() {
-        let json = |s: Sleep| serde_json::to_value(SleepDto::from(s)).unwrap();
-        assert_eq!(json(Sleep::after(1, Duration::from_millis(5))), serde_json::json!({ "endsAt": 60_005 }));
-        assert_eq!(json(Sleep::AfterTrack), serde_json::json!({ "endsAt": null }));
+        let json = |s: Sleep, now: u64| serde_json::to_value(SleepDto::at(s, Duration::from_millis(now))).unwrap();
+        let minute = Sleep::after(1, Duration::from_millis(5));
+        assert_eq!(json(minute, 5), serde_json::json!({ "endsAt": 60_005, "leftMs": 60_000 }));
+        assert_eq!(json(minute, 20_005), serde_json::json!({ "endsAt": 60_005, "leftMs": 40_000 }));
+        assert_eq!(json(minute, 70_000), serde_json::json!({ "endsAt": 60_005, "leftMs": 0 }));
+        assert_eq!(json(Sleep::AfterTrack, 5), serde_json::json!({ "endsAt": null, "leftMs": null }));
     }
 }

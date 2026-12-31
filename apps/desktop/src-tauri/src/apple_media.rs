@@ -3,6 +3,7 @@
 //! from it, from headphone buttons, from CarPlay or a watch — and, on the Mac, from the
 //! keyboard's media keys (⏮ ⏯ ⏭), which macOS sends to whichever app is Now Playing.
 //!
+//! All are carried out in turn, off the main thread (media_keys.rs).
 //! iPhone: the commands act on the same state as the UI's buttons, so the UI just sees the
 //! change on its next status poll (the page may be suspended under the lock screen).
 //! Mac: track changes go to the window, like the phone remote's, so they behave exactly as its
@@ -10,12 +11,16 @@
 
 use std::ptr::NonNull;
 use std::sync::Mutex;
+#[cfg(target_os = "ios")]
+use std::sync::mpsc;
 use std::time::Instant;
 
 use block2::RcBlock;
 use objc2::encode::{Encode, Encoding, RefEncode};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
+#[cfg(target_os = "ios")]
+use objc2::{class, runtime::Bool};
 use objc2::{AnyThread, msg_send};
 use objc2_foundation::{NSData, NSMutableDictionary, NSNumber, NSString};
 use objc2_media_player::{
@@ -24,8 +29,11 @@ use objc2_media_player::{
     MPMediaItemPropertyTitle, MPNowPlayingInfoCenter, MPNowPlayingInfoPropertyElapsedPlaybackTime,
     MPNowPlayingInfoPropertyPlaybackRate, MPRemoteCommandCenter, MPRemoteCommandEvent, MPRemoteCommandHandlerStatus,
 };
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+#[cfg(target_os = "ios")]
+use tauri::Manager;
 
+#[cfg(target_os = "ios")]
 use crate::AppState;
 
 /// What the lock screen shows for the current track.
@@ -215,44 +223,61 @@ fn handler(app: &AppHandle, f: impl Fn(&AppHandle, &MPRemoteCommandEvent) + 'sta
     })
 }
 
+/// iPhone: iOS keeps the app running until this is dropped (see [`stay_awake`]).
+#[cfg(target_os = "ios")]
+pub(crate) struct Awake(#[allow(dead_code)] mpsc::Sender<()>);
+
+/// iPhone: have iOS keep the app running while something is carried out off the main thread that
+/// opens a file or the output. In a long pause the app sleeps (its output was given back, see
+/// `PAUSE_RELEASE`), as it does soon after a call has stopped the music, and iOS wakes it for one
+/// command or one notification alone: without this it could be put back to sleep before the
+/// music starts.
+#[cfg(target_os = "ios")]
+pub(crate) fn stay_awake() -> Awake {
+    let (awake, until) = mpsc::channel();
+    let until = Mutex::new(until);
+    // (Called on a thread of the system's, which keeps the app awake until the block returns;
+    // called again, with true, when the time is up, or at once where iOS gives none beyond the
+    // command's own: there is nothing to do about it, what is under way can't be broken off.)
+    let block = RcBlock::new(move |expired: Bool| {
+        if !expired.as_bool() {
+            let _: Result<(), _> = until.lock().unwrap_or_else(|p| p.into_inner()).recv();
+        }
+    });
+    let reason = NSString::from_str("Playing on");
+    // SAFETY: -[NSProcessInfo performExpiringActivityWithReason:usingBlock:] (iOS 8.2+) copies
+    // the block, whose captures are Send, and may be called from any thread.
+    unsafe {
+        let process: Retained<AnyObject> = msg_send![class!(NSProcessInfo), processInfo];
+        let _: () = msg_send![&*process, performExpiringActivityWithReason: &*reason, usingBlock: &*block];
+    }
+    Awake(awake)
+}
+
 /// Hook up the remote commands. Call once, on the main thread.
 pub fn install(app: &AppHandle) {
-    let paused = |app: &AppHandle, value: Option<bool>| {
-        let state = app.state::<AppState>();
-        let loaded = match state.player.lock().unwrap().as_ref() {
-            Some(p) => {
-                p.set_paused(value.unwrap_or(!p.is_paused()));
-                true
-            }
-            None => false,
-        };
-        // Mac: nothing loaded — "play" starts the window's queue, as its own play button does.
-        #[cfg(target_os = "macos")]
-        if !loaded && value != Some(true) {
-            crate::remote_command(app, "toggle");
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = loaded;
-    };
+    let play = |app: &AppHandle, play: Option<bool>| crate::media_keys::play(app, play);
     // iPhone: track changes open files, off the main thread.
     #[cfg(target_os = "ios")]
     let jump = |app: &AppHandle, delta: i64| {
         let app = app.clone();
-        std::thread::spawn(move || crate::jump(&app.state::<AppState>(), delta));
+        let slept = app.state::<AppState>().slept.load(std::sync::atomic::Ordering::Acquire);
+        crate::media_keys::in_turn(move || crate::jump(&app.state::<AppState>(), delta, slept));
     };
     #[cfg(target_os = "macos")]
     let jump = |app: &AppHandle, delta: i64| crate::remote_command(app, if delta > 0 { "next" } else { "prev" });
     // SAFETY: the shared command center is a singleton; handlers are retained by it.
     unsafe {
         let c = MPRemoteCommandCenter::sharedCommandCenter();
-        c.playCommand().addTargetWithHandler(&handler(app, move |a, _| paused(a, Some(false))));
-        c.pauseCommand().addTargetWithHandler(&handler(app, move |a, _| paused(a, Some(true))));
-        c.togglePlayPauseCommand().addTargetWithHandler(&handler(app, move |a, _| paused(a, None)));
+        c.playCommand().addTargetWithHandler(&handler(app, move |a, _| play(a, Some(true))));
+        c.pauseCommand().addTargetWithHandler(&handler(app, move |a, _| play(a, Some(false))));
+        c.togglePlayPauseCommand().addTargetWithHandler(&handler(app, move |a, _| play(a, None)));
         c.nextTrackCommand().addTargetWithHandler(&handler(app, move |a, _| jump(a, 1)));
         c.previousTrackCommand().addTargetWithHandler(&handler(app, move |a, _| jump(a, -1)));
         c.changePlaybackPositionCommand().addTargetWithHandler(&handler(app, |a, e| {
             let e: &MPChangePlaybackPositionCommandEvent = &*(e as *const _ as *const MPChangePlaybackPositionCommandEvent);
-            crate::seek_to(&a.state::<AppState>(), e.positionTime());
+            let secs = e.positionTime();
+            crate::media_keys::seek(a, None, move |_| secs);
         }));
     }
 }

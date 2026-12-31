@@ -31,11 +31,25 @@ public sealed class UiSettings
     private readonly bool noteTouched;
     private Task saving = Task.CompletedTask;
 
-    /// <summary>The settings in <paramref name="file"/> (none yet, or unreadable: empty).</summary>
+    /// <summary>
+    /// The settings in <paramref name="file"/> (none yet: empty). A file that can't be read as a
+    /// JSON object (damaged, or written by a newer version before a downgrade) is moved aside
+    /// first, to <c>&lt;name&gt;.bad-&lt;unix time&gt;</c>, as the core's stores do
+    /// (crates/engine/src/store.rs) and Android: started on empty, the next save would otherwise
+    /// overwrite every setting the listener had.
+    /// </summary>
     public UiSettings(string file)
     {
         this.file = file;
-        values = Read(file) ?? [];
+        if (Read(file) is { } read)
+        {
+            values = read;
+        }
+        else
+        {
+            values = [];
+            SetAside(file);
+        }
         noteTouched = Path.GetDirectoryName(file) is { } folder && File.Exists(Path.Join(folder, WebImport.CounterFile));
     }
 
@@ -171,6 +185,22 @@ public sealed class UiSettings
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
         {
             return null;
+        }
+    }
+
+    /// <summary>An unreadable <paramref name="file"/> out of the way of the next save (none there: nothing to do).</summary>
+    private static void SetAside(string file)
+    {
+        try
+        {
+            if (File.Exists(file))
+            {
+                File.Move(file, $"{file}.bad-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}");
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // (Can't be moved either: nothing more to be done for it.)
         }
     }
 

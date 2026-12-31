@@ -3,13 +3,16 @@
 //! keyboard's media keys (⏮ ⏯ ⏭) and from Bluetooth headphones.
 //!
 //! Track changes go to the window, like the phone remote's, so they behave exactly as its
-//! buttons do (the queue there may hold streaming tracks). Same shape as `apple_media.rs`, so
-//! `lib.rs` drives every platform the same way.
+//! buttons do (the queue there may hold streaming tracks); play, pause and seeks are carried out
+//! in turn (media_keys.rs). Same shape as `apple_media.rs`, so `lib.rs` drives every platform the
+//! same way.
 
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+#[cfg(not(native_shell))]
+use tauri::Manager;
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Media::{
     MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs, SystemMediaTransportControls,
@@ -20,8 +23,6 @@ use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAc
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 use windows::core::{HSTRING, Ref, Result, factory};
-
-use crate::AppState;
 
 /// What the system player shows for the current track.
 pub struct TrackInfo {
@@ -97,9 +98,10 @@ fn try_install(app: &AppHandle) -> Result<()> {
     let a = app.clone();
     smtc.ButtonPressed(&TypedEventHandler::new(
         move |_, args: Ref<SystemMediaTransportControlsButtonPressedEventArgs>| {
+            // (Windows sends Play or Pause for the one ⏯ key, by the status we set.)
             match args.ok()?.Button()? {
-                SystemMediaTransportControlsButton::Play => paused(&a, false),
-                SystemMediaTransportControlsButton::Pause => paused(&a, true),
+                SystemMediaTransportControlsButton::Play => crate::media_keys::play(&a, Some(true)),
+                SystemMediaTransportControlsButton::Pause => crate::media_keys::play(&a, Some(false)),
                 SystemMediaTransportControlsButton::Next => crate::remote_command(&a, "next"),
                 SystemMediaTransportControlsButton::Previous => crate::remote_command(&a, "prev"),
                 _ => {}
@@ -111,28 +113,12 @@ fn try_install(app: &AppHandle) -> Result<()> {
     smtc.PlaybackPositionChangeRequested(&TypedEventHandler::new(
         move |_, args: Ref<PlaybackPositionChangeRequestedEventArgs>| {
             let at = args.ok()?.RequestedPlaybackPosition()?;
-            crate::seek_to(&a.state::<AppState>(), at.Duration as f64 / 10_000_000.0);
+            crate::media_keys::seek(&a, None, move |_| at.Duration as f64 / 10_000_000.0);
             Ok(())
         },
     ))?;
     let _ = SMTC.set(smtc);
     Ok(())
-}
-
-/// Play or pause what is loaded; "play" with nothing loaded starts the window's queue, as its
-/// own play button does. (Windows sends Play or Pause for the one ⏯ key, by the status we set.)
-fn paused(app: &AppHandle, value: bool) {
-    let state = app.state::<AppState>();
-    let loaded = match state.player.lock().unwrap().as_ref() {
-        Some(p) => {
-            p.set_paused(value);
-            true
-        }
-        None => false,
-    };
-    if !loaded && !value {
-        crate::remote_command(app, "toggle");
-    }
 }
 
 /// A new track started.

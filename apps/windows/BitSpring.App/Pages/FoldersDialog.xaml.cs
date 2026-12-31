@@ -58,6 +58,8 @@ public sealed partial class FoldersDialog : ContentDialog
         _ = Library.SkipChoices is null ? Library.StartSkipAsync() : Library.SkipBackAsync();
     }
 
+    private void OnRescan(object sender, RoutedEventArgs e) => _ = Library.RescanAsync();
+
     private void OnRemove(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is string path)

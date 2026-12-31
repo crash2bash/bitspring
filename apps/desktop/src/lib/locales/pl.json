@@ -1084,5 +1084,13 @@
   "settings.libTabsHelp": "Ukryj nieużywane karty, a pozostałe ułóż we własnej kolejności. Ukryta sekcja nadal otwiera się z albumu lub odtwarzacza, a jej karta jest widoczna, dopóki jest otwarta.",
   "settings.libTabUp": "{name} wyżej",
   "settings.libTabDown": "{name} niżej",
-  "settings.libTabsReset": "Przywróć domyślne"
+  "settings.libTabsReset": "Przywróć domyślne",
+  "sleep.title": "Wyłącznik czasowy",
+  "sleep.help": "Sam wstrzymuje muzykę, także przy wyłączonym ekranie.",
+  "sleep.helpComputer": "Sam wstrzymuje muzykę.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "Po zakończeniu utworu",
+  "sleep.left": "Pauza za {time}",
+  "sleep.leftTrack": "Pauza po zakończeniu utworu",
+  "sleep.off": "Wyłącz"
 }

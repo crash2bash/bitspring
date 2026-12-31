@@ -18,30 +18,41 @@
 //! says so. DoP — where any scaling turns DSD into loud noise — still asks for the slider at
 //! maximum on every route (that reading can't prove a DAC route unscaled), with a watchdog that
 //! mutes within milliseconds if the volume moves or the route changes.
+//!
+//! What iOS does to the audio by itself (a call takes it, the route changes, the system's audio
+//! service starts over) is told to the app through [`watch_session`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::ptr::NonNull;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
+use block2::RcBlock;
 use coreaudio_sys as ca;
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2_avf_audio::{
-    AVAudioSession, AVAudioSessionCategoryPlayback, AVAudioSessionPortAirPlay, AVAudioSessionPortBluetoothA2DP,
-    AVAudioSessionPortBluetoothHFP, AVAudioSessionPortBluetoothLE, AVAudioSessionPortBuiltInSpeaker,
-    AVAudioSessionPortCarAudio, AVAudioSessionPortHDMI, AVAudioSessionPortHeadphones,
-    AVAudioSessionPortUSBAudio,
+    AVAudioSession, AVAudioSessionCategoryPlayback, AVAudioSessionInterruptionNotification,
+    AVAudioSessionInterruptionOptionKey, AVAudioSessionInterruptionOptions, AVAudioSessionInterruptionReasonKey,
+    AVAudioSessionInterruptionType, AVAudioSessionInterruptionTypeKey, AVAudioSessionMediaServicesWereResetNotification,
+    AVAudioSessionPortAirPlay, AVAudioSessionPortBluetoothA2DP, AVAudioSessionPortBluetoothHFP,
+    AVAudioSessionPortBluetoothLE, AVAudioSessionPortBuiltInReceiver, AVAudioSessionPortBuiltInSpeaker,
+    AVAudioSessionPortCarAudio, AVAudioSessionPortHDMI, AVAudioSessionPortHeadphones, AVAudioSessionPortUSBAudio,
+    AVAudioSessionRouteChangeNotification, AVAudioSessionRouteChangeReasonKey,
 };
-use objc2_foundation::NSString;
+use objc2_foundation::{NSDictionary, NSNotification, NSNotificationCenter, NSNumber, NSString};
 
 use crate::UserError;
 use crate::decode::Track;
+use crate::interruptions::Why;
 use crate::output::{self, OutBuf, OutFormat, PlayOptions, Playback, SignalPath, StreamFormat, Transport};
 use crate::rate::RateRange;
+use crate::route_watch::{Look, Place, Reason, RouteWatch};
 
 /// The common rates of both families, up to what iOS takes from a USB DAC: what a wired
 /// output is asked for when the track's own rate isn't the target (upsampling, DSD output).
@@ -99,6 +110,14 @@ struct Route {
     channels: u32,
     /// A wired digital output (USB DAC, adapter, line out, HDMI): worth asking for any rate.
     wired: bool,
+    /// The phone's own speaker, or its earpiece (during a call).
+    built_in: bool,
+}
+
+impl Route {
+    fn place(&self) -> Place {
+        Place { uid: self.uid.clone(), built_in: self.built_in }
+    }
 }
 
 fn is_port(port: &NSString, known: Option<&NSString>) -> bool {
@@ -114,6 +133,7 @@ fn current_route() -> Option<Route> {
         let port = outputs.firstObject()?;
         let kind = port.portType();
         let speaker = is_port(&kind, AVAudioSessionPortBuiltInSpeaker);
+        let built_in = speaker || is_port(&kind, AVAudioSessionPortBuiltInReceiver);
         let transport = if is_port(&kind, AVAudioSessionPortUSBAudio) {
             Transport::Usb
         } else if is_port(&kind, AVAudioSessionPortBluetoothA2DP)
@@ -125,7 +145,7 @@ fn current_route() -> Option<Route> {
             Transport::AirPlay
         } else if is_port(&kind, AVAudioSessionPortHDMI) {
             Transport::Hdmi
-        } else if speaker || is_port(&kind, AVAudioSessionPortHeadphones) {
+        } else if built_in || is_port(&kind, AVAudioSessionPortHeadphones) {
             Transport::BuiltIn
         } else {
             // Line out, car audio, and port types iOS adds later.
@@ -139,7 +159,8 @@ fn current_route() -> Option<Route> {
             channels: (s.outputNumberOfChannels().max(1) as u32).max(port.channels().map_or(0, |c| c.count() as u32)),
             // iOS names a USB DAC's port after the jack the DAC declares (the FiiO Q7 comes up
             // as Headphones, others as line out), so every wired port gets the full rate list.
-            wired: !speaker && !car && transport.can_be_bit_perfect(),
+            wired: !built_in && !car && transport.can_be_bit_perfect(),
+            built_in,
         })
     }
 }
@@ -180,6 +201,8 @@ pub struct DeviceInfo {
     pub is_default: bool,
     /// See [`Route::wired`].
     pub wired: bool,
+    /// See [`Route::built_in`].
+    pub built_in: bool,
 }
 
 /// The current output route, by its port UID.
@@ -210,6 +233,7 @@ impl Device {
             rates: rates.into_iter().map(RateRange::exact).collect(),
             is_default: true,
             wired: r.wired,
+            built_in: r.built_in,
         })
     }
 
@@ -229,6 +253,172 @@ pub fn output_devices() -> Result<Vec<DeviceInfo>> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The session: calls, other apps, changes of route
+// ---------------------------------------------------------------------------------------------
+
+/// What iOS did to the audio by itself, for the app to act on (see [`watch_session`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionEvent {
+    /// A call or another app took the audio: iOS has stopped the output already.
+    Taken,
+    /// It is over. `may_resume`: iOS says that music may go on.
+    Over { may_resume: bool },
+    /// iOS stopped the output as what it played on went away. The player on it says so itself
+    /// ([`Player::output_error`]), a moment later.
+    Unplugged,
+    /// The route changed, or something about it did. `plugged`: something was connected.
+    Route { plugged: bool },
+    /// What plays has to go on on another route: it is silent until it is started anew there
+    /// ([`Player::output_moved`]).
+    Moved,
+    /// The system's audio service started over: no output from before it works any more.
+    Reset,
+}
+
+/// What iOS said last, kept for the players' watchdogs and for the next start.
+struct Session {
+    /// Someone else has the audio.
+    away: bool,
+    /// How many times it was taken: a start tells by it that it was taken again meanwhile.
+    taken: u64,
+    /// As it was last given back: iOS's word that music may go on.
+    may_resume: bool,
+    /// When it was last given back.
+    back: Option<Instant>,
+    /// The last changes of route, and why.
+    notices: VecDeque<(Instant, Reason)>,
+}
+
+static SESSION: Mutex<Session> = Mutex::new(Session { away: false, taken: 0, may_resume: false, back: None, notices: VecDeque::new() });
+static TELL: OnceLock<Box<dyn Fn(SessionEvent) + Send + Sync>> = OnceLock::new();
+
+/// As many changes of route as are worth remembering: a plug makes a handful of notices.
+const NOTICES: usize = 16;
+/// After a call the route takes a moment to come back (headphones go from a call's sound to
+/// music's): what is paused meanwhile hasn't lost its output yet.
+const ROUTE_BACK_WITHIN: Duration = Duration::from_secs(5);
+
+fn tell_of(event: SessionEvent) -> bool {
+    TELL.get().map(|tell| tell(event)).is_some()
+}
+
+/// A call or another app has the audio, as far as iOS told: nothing sounds, and only a try
+/// ([`activate`]) says whether it would let go by now (another player never says it is done).
+pub fn audio_away() -> bool {
+    SESSION.lock().unwrap().away
+}
+
+/// How many times it was taken so far.
+pub fn times_taken() -> u64 {
+    SESSION.lock().unwrap().taken
+}
+
+/// Whether iOS let music go on by itself when the audio was last given back.
+pub fn gave_leave() -> bool {
+    SESSION.lock().unwrap().may_resume
+}
+
+/// Another app plays right now. iOS may not have told of it as taking the audio from us: not an
+/// app that was asleep, with its output given back. Bringing our session up would stop it.
+pub fn other_audio_playing() -> bool {
+    // SAFETY: a plain property call on the shared session.
+    unsafe { session().isOtherAudioPlaying() }
+}
+
+/// The strongest reason iOS gave for a change of route `since` then.
+fn reason_since(since: Instant) -> Option<Reason> {
+    SESSION.lock().unwrap().notices.iter().filter(|(at, _)| *at >= since).map(|(_, reason)| *reason).max()
+}
+
+fn note_reason(reason: Reason) {
+    let mut s = SESSION.lock().unwrap();
+    if s.notices.len() == NOTICES {
+        s.notices.pop_front();
+    }
+    s.notices.push_back((Instant::now(), reason));
+}
+
+/// The current route's uid.
+pub fn route_uid() -> Option<String> {
+    current_route().map(|r| r.uid)
+}
+
+/// From now until the process ends, `tell` is called with what iOS does to the audio by itself,
+/// on whatever thread iOS says so (the main one among them): it mustn't wait for anything. Once;
+/// a second call does nothing.
+pub fn watch_session(tell: impl Fn(SessionEvent) + Send + Sync + 'static) {
+    if TELL.set(Box::new(tell)).is_err() {
+        return;
+    }
+    // SAFETY: the names and keys are framework statics.
+    let (interruption, route, reset) =
+        unsafe { (AVAudioSessionInterruptionNotification, AVAudioSessionRouteChangeNotification, AVAudioSessionMediaServicesWereResetNotification) };
+    observe(interruption, |info| {
+        // SAFETY: as above.
+        let (kind, options, reason) =
+            unsafe { (AVAudioSessionInterruptionTypeKey, AVAudioSessionInterruptionOptionKey, AVAudioSessionInterruptionReasonKey) };
+        let Some(kind) = number(info, kind) else { return };
+        if kind == AVAudioSessionInterruptionType::Ended.0 {
+            let may_resume = number(info, options).is_some_and(|o| o & AVAudioSessionInterruptionOptions::ShouldResume.0 != 0);
+            {
+                let mut s = SESSION.lock().unwrap();
+                s.away = false;
+                s.may_resume = may_resume;
+                s.back = Some(Instant::now());
+            }
+            tell_of(SessionEvent::Over { may_resume });
+            return;
+        }
+        // (The older key's constant is deprecated; its name is its value.)
+        let suspended = number(info, Some(&NSString::from_str("AVAudioSessionInterruptionWasSuspendedKey"))).is_some_and(|n| n != 0);
+        match Why::of(number(info, reason), suspended) {
+            Why::Taken => {
+                {
+                    let mut s = SESSION.lock().unwrap();
+                    s.away = true;
+                    s.taken += 1;
+                }
+                tell_of(SessionEvent::Taken);
+            }
+            Why::Unplugged => {
+                note_reason(Reason::Unplugged);
+                tell_of(SessionEvent::Unplugged);
+            }
+            Why::Nothing => {}
+        }
+    });
+    observe(route, |info| {
+        // SAFETY: as above.
+        let reason = Reason::of(number(info, unsafe { AVAudioSessionRouteChangeReasonKey }).unwrap_or(0));
+        note_reason(reason);
+        tell_of(SessionEvent::Route { plugged: reason == Reason::Plugged });
+    });
+    observe(reset, |_| {
+        SESSION.lock().unwrap().away = false;
+        tell_of(SessionEvent::Reset);
+    });
+}
+
+/// Call `heard` with what comes with each notification `name` of the session's.
+fn observe(name: Option<&'static NSString>, heard: impl Fn(Option<&NSDictionary>) + Send + Sync + 'static) {
+    let block = RcBlock::new(move |note: NonNull<NSNotification>| {
+        // SAFETY: the center passes a live notification for the duration of the call.
+        heard(unsafe { note.as_ref() }.userInfo().as_deref());
+    });
+    // SAFETY: no queue: the block runs on the thread that posts, and captures only what may go
+    // there. The center keeps it, for good: nothing takes the observer off again.
+    unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(name, None, None, &block);
+    }
+}
+
+/// The number under `key` in a notification's info.
+fn number(info: Option<&NSDictionary>, key: Option<&NSString>) -> Option<usize> {
+    let key: &AnyObject = key?;
+    Some(info?.objectForKey(key)?.downcast::<NSNumber>().ok()?.unsignedIntegerValue())
+}
+
+// ---------------------------------------------------------------------------------------------
 // Playback
 // ---------------------------------------------------------------------------------------------
 
@@ -241,17 +431,28 @@ struct IoContext {
 
 pub struct Player {
     device: Device,
-    unit: ca::AudioUnit,
+    /// The route it was started on.
+    place: Place,
+    /// None once the output was given back ([`Player::release_output`]).
+    unit: Option<ca::AudioUnit>,
+    /// The unit was stopped for a call or another app, and kept ([`Player::stop_output`]).
+    stopped: bool,
     /// Boxed: the callback holds its address.
     io: Box<IoContext>,
     stop: Arc<AtomicBool>,
+    /// The output was given back during a long pause: the watchdog only looks out for a new route.
+    released: Arc<AtomicBool>,
+    /// The route is another one, this one, where the track has to be started anew
+    /// ([`Player::output_moved`]).
+    moved: Arc<Mutex<Option<String>>>,
     watchdog: Option<JoinHandle<()>>,
     failure: Arc<Mutex<Option<UserError>>>,
     pub path: SignalPath,
 }
 
-// SAFETY: the AudioUnit handle is only used from `start` and `drop`; the callback reaches
-// `io` through its own pointer.
+// SAFETY: the AudioUnit handle is only used from `start`, `release_output`, `stop_output`,
+// `start_output` and `drop` (all but the first with the player to themselves); the callback
+// reaches `io` through its own pointer.
 unsafe impl Send for Player {}
 unsafe impl Sync for Player {}
 
@@ -266,6 +467,26 @@ fn check(status: ca::OSStatus, what: &str) -> Result<()> {
     if status == 0 { Ok(()) } else { bail!("{what}: OSStatus {status}") }
 }
 
+/// Bring the session up: the audio is ours, or [`UserError::AudioBusy`] while iOS keeps it for a
+/// call. Another player's is taken from it.
+pub fn activate() -> Result<()> {
+    configure()?;
+    let taken = SESSION.lock().unwrap().taken;
+    // SAFETY: a plain call on the shared session.
+    unsafe { session().setActive_error(true) }.map_err(|e| {
+        log::warn!("setActive: {e}");
+        UserError::AudioBusy
+    })?;
+    let mut s = SESSION.lock().unwrap();
+    if s.away && s.taken == taken {
+        s.away = false;
+        // (Ours again because it was asked for.)
+        s.may_resume = true;
+        s.back = Some(Instant::now());
+    }
+    Ok(())
+}
+
 /// Ask iOS for `hz`, bring the session up, and return the rate the hardware actually runs at.
 fn activate_at(hz: f64) -> Result<f64> {
     configure()?;
@@ -277,17 +498,18 @@ fn activate_at(hz: f64) -> Result<f64> {
         }
         // ~20 ms buffers: low enough for snappy seeks, long enough to survive a busy UI.
         let _ = s.setPreferredIOBufferDuration_error(0.02);
-        s.setActive_error(true).map_err(|e| {
-            log::warn!("setActive: {e}");
-            UserError::AudioBusy
-        })?;
+        activate()?;
         Ok(s.sampleRate())
     }
 }
 
 impl Player {
     pub fn start(device: Device, track: Arc<Track>, opts: &PlayOptions) -> Result<Self> {
-        let info = device.info()?;
+        // (It was the route as the file was opened for it. The phone's own speaker in its place is
+        // what headphones leave when they are pulled out: said so, as the music must not go on
+        // from there by itself. Any other route is one that came.)
+        let info = device.info().map_err(|e| if current_route().is_some_and(|r| r.built_in) { UserError::DeviceUnplugged.into() } else { e })?;
+        let place = Place { uid: info.uid.clone(), built_in: info.built_in };
         let dop_ok = output::wire_dsd_rate(&track, opts).is_some_and(|r| device.supports_dop(r)) && dop_blocker().is_none();
         // iOS can't list a route's rates, so on a wired output ask for the file's own rate (or
         // the upsampling target) and read back what iOS took: a refused rate is resampled to
@@ -313,8 +535,11 @@ impl Player {
             Err(e) if info.wired => output::plan(&track, opts, &seen, &info.name, dop_ok, &layout).map_err(|_| e)?,
             Err(e) => return Err(e),
         };
-        let mut device_rate = activate_at(plan.target)?;
-        remember_rate(&info.uid, device_rate);
+        // (Without its output the plan is all there is: Play starts it anew, and asks iOS then.)
+        let mut device_rate = if opts.no_output { plan.target } else { activate_at(plan.target)? };
+        if !opts.no_output {
+            remember_rate(&info.uid, device_rate);
+        }
         if (device_rate - plan.target).abs() >= 0.5 {
             if plan.dop {
                 failed_dop().lock().unwrap().entry(info.uid.clone()).or_default().push(plan.target as u32);
@@ -348,12 +573,20 @@ impl Player {
         let path = output::signal_path(&track, opts, &plan, device_rate, Some(physical), OutFormat::F32, opts.exclusive, info.transport);
         let playback = Playback::new(track, opts, &plan, device_rate)?;
         let io = Box::new(IoContext { playback, mute: AtomicBool::new(false) });
-        let unit = open_unit(&io, device_rate, channels)?;
+        let unit = if opts.no_output {
+            io.playback.set_paused(true);
+            None
+        } else {
+            Some(open_unit(&io, device_rate, channels)?)
+        };
 
         let stop = Arc::new(AtomicBool::new(false));
+        let released = Arc::new(AtomicBool::new(unit.is_none()));
+        let moved = Arc::new(Mutex::new(None));
         let failure = Arc::new(Mutex::new(None));
         let watchdog = {
-            let (stop, failure, uid, dop) = (stop.clone(), failure.clone(), info.uid.clone(), plan.dop);
+            let (stop, released, moved, failure) = (stop.clone(), released.clone(), moved.clone(), failure.clone());
+            let (place, dop) = (place.clone(), plan.dop);
             let io_addr = &*io as *const IoContext as usize;
             std::thread::Builder::new()
                 .name("hifi-route".into())
@@ -361,51 +594,169 @@ impl Player {
                     // SAFETY: `io` is boxed and outlives this thread: Player::drop joins it
                     // before the box is freed.
                     let io = unsafe { &*(io_addr as *const IoContext) };
-                    watch(io, &uid, dop, &stop, &failure);
+                    watch(io, place, dop, &stop, &released, &moved, &failure);
                 })
                 .ok()
         };
-        Ok(Self { device, unit, io, stop, watchdog, failure, path })
+        Ok(Self { device, place, unit, stopped: false, io, stop, released, moved, watchdog, failure, path })
     }
 
     pub fn device(&self) -> Device {
         self.device.clone()
     }
 
-    /// The route changed under us (DAC unplugged, headphones pulled) — playback is paused —
+    /// The output went from under us (DAC unplugged, headphones pulled) — playback is paused —
     /// or, during DoP, the volume is below maximum (muted until it is back).
     pub fn output_error(&self) -> Option<UserError> {
         self.failure.lock().unwrap().clone()
     }
+
+    /// A pause of more than a moment: stop the output, keeping the playback itself (the track,
+    /// the position, paused). While the unit runs, even on silence, iOS takes the app for one
+    /// that plays: it never sleeps, screen off or not, and drains the battery for as long as the
+    /// pause lasts, and the lock screen offers Pause where Play belongs.
+    /// Without it iOS puts the app to sleep a moment after it leaves the screen, and wakes it
+    /// for Play on the lock screen. (The session stays active, as after the queue's end: iOS
+    /// takes it back itself when the app sleeps. The simulator never puts an app to sleep once
+    /// it has played, whatever it gives back: this shows on a device only.) The player plays no
+    /// more after this: Play has to start the track anew where it stands. True if it was
+    /// released now, false for one released already.
+    pub fn release_output(&mut self) -> bool {
+        if self.unit.is_none() {
+            return false;
+        }
+        // (Nothing sounds, so nothing to fade: paused already, as the caller saw it, or muted as
+        // the route changed, or iOS has stopped the unit for a call.)
+        self.io.playback.set_paused(true);
+        self.released.store(true, Ordering::Release);
+        *self.moved.lock().unwrap() = None;
+        self.close_unit();
+        // (A seek a moment ago, or one while muted: no callback is left to take it up.)
+        self.io.playback.settle_seek();
+        true
+    }
+
+    /// The output was given back in a long pause ([`Player::release_output`]).
+    pub fn output_released(&self) -> bool {
+        self.unit.is_none()
+    }
+
+    /// The route is another one now (headphones plugged in, an output picked in Control Center),
+    /// and the music is to go on there: nothing sounds until the track is started anew (or this
+    /// one given back, in a pause). The uid of that route: it is meant for no other.
+    pub fn output_moved(&self) -> Option<String> {
+        self.moved.lock().unwrap().clone()
+    }
+
+    /// For a player that can't be started anew elsewhere (a test): its output counts as gone.
+    pub fn output_lost(&self) {
+        self.io.playback.set_paused(true);
+        *self.failure.lock().unwrap() = Some(UserError::DeviceUnplugged);
+    }
+
+    /// A call or another app has the audio, and this player is to keep its output all the same
+    /// (a test, which nothing can start anew): iOS has stopped the unit, and doesn't start it
+    /// again by itself.
+    pub fn stop_output(&mut self) {
+        if let Some(unit) = self.unit {
+            self.stopped = true;
+            // SAFETY: the unit came from `open_unit` and is still open.
+            unsafe { ca::AudioOutputUnitStop(unit) };
+        }
+    }
+
+    /// Before a player plays on: its output again after [`Player::stop_output`].
+    pub fn start_output(&mut self) -> Result<()> {
+        if let Some(unit) = self.unit.filter(|_| self.stopped) {
+            activate()?;
+            // SAFETY: as in `stop_output`.
+            check(unsafe { ca::AudioOutputUnitStart(unit) }, "start RemoteIO")?;
+            self.stopped = false;
+        }
+        Ok(())
+    }
+
+    /// After a call: the route is one where this player's music may go on by itself (see
+    /// [`Place::goes_on_at`]). That route's uid; None while it isn't.
+    pub fn route_is_back(&self, soon: bool) -> Option<String> {
+        current_route().filter(|r| self.place.goes_on_at(&r.place(), soon)).map(|r| r.uid)
+    }
+
+    fn close_unit(&mut self) {
+        let Some(unit) = self.unit.take() else { return };
+        // SAFETY: the unit came from `open_unit`; after Stop the callback no longer runs.
+        unsafe {
+            ca::AudioOutputUnitStop(unit);
+            ca::AudioUnitUninitialize(unit);
+            ca::AudioComponentInstanceDispose(unit);
+        }
+    }
 }
 
+/// How often the watchdog looks at the route once the output was given back.
+const RELEASED_LOOK: Duration = Duration::from_millis(500);
+
 /// Watch the output while we play:
-/// - The route changed (DAC unplugged, headphones pulled): pause — Apple's rule, and the UI
-///   restarts the track on the new route, paused. DoP is also muted at once, so the new route
-///   never gets a burst of DoP-as-PCM noise.
+/// - The route changed: not a sound from the next buffer on, so the new route never gets a burst
+///   of DoP-as-PCM noise, nor the room what the headphones played. Then, by what iOS says of the
+///   change (see [`RouteWatch`]), what it played on went (DAC unplugged, headphones pulled):
+///   pause, Apple's rule; or the music goes on there (plugged in, picked by hand): the app starts
+///   it anew for that route ([`SessionEvent::Moved`]).
 /// - DoP and the volume left maximum: iOS would scale the DoP words into noise, so mute until
 ///   it is back at maximum.
 ///
+/// Only this decides what a change of route does to the player; the notices the app gets
+/// ([`SessionEvent::Route`]) are for what it shows.
+///
 /// Polls: fast enough during DoP that a scaled stream never reaches the ear for more than a few ms.
-fn watch(io: &IoContext, uid: &str, dop: bool, stop: &AtomicBool, failure: &Mutex<Option<UserError>>) {
+///
+/// Once the output was given back in a long pause (`released`) nothing sounds: it looks now and
+/// then, so that the UI still hears of the route it was on being gone. Only at the second look
+/// in a row, though: woken by Play on the lock screen with the route changed meanwhile, the app
+/// starts the track anew on the new one, and this player goes; the UI, told first, would load
+/// the track there paused.
+fn watch(io: &IoContext, place: Place, dop: bool, stop: &AtomicBool, released: &AtomicBool, moved: &Mutex<Option<String>>, failure: &Mutex<Option<UserError>>) {
     let every = Duration::from_millis(if dop { 5 } else { 40 });
+    let mut route = RouteWatch::new(place, Instant::now());
+    let mut low = false;
     while !stop.load(Ordering::Acquire) {
-        if current_route().is_none_or(|r| r.uid != uid) {
-            if dop {
-                io.mute.store(true, Ordering::Release);
+        let idle = released.load(Ordering::Acquire);
+        let away = {
+            let s = SESSION.lock().unwrap();
+            s.away || (idle && s.back.is_some_and(|at| at.elapsed() < ROUTE_BACK_WITHIN))
+        };
+        let there = current_route().map(|r| r.place());
+        match route.look(Instant::now(), there.as_ref(), away, idle, reason_since) {
+            // Nothing goes out as DoP any more: a volume below maximum is no news until Play.
+            Look::Fine if idle => {
+                failure.lock().unwrap().take_if(|e| matches!(e, UserError::DopVolume));
             }
-            io.playback.set_paused(true);
-            *failure.lock().unwrap() = Some(UserError::DeviceUnplugged);
-            return;
-        }
-        if dop {
-            let low = slider_volume() < FULL_VOLUME;
-            if low != io.mute.load(Ordering::Acquire) {
-                io.mute.store(low, Ordering::Release);
-                *failure.lock().unwrap() = low.then_some(UserError::DopVolume);
+            Look::Fine => {
+                let now = dop && slider_volume() < FULL_VOLUME;
+                io.mute.store(now, Ordering::Release);
+                if now != low {
+                    low = now;
+                    *failure.lock().unwrap() = low.then_some(UserError::DopVolume);
+                }
+            }
+            Look::Hold => io.mute.store(true, Ordering::Release),
+            Look::Moved => {
+                *moved.lock().unwrap() = there.map(|r| r.uid);
+                // (Nobody to start it anew: as if it had gone.)
+                if !tell_of(SessionEvent::Moved) {
+                    io.playback.set_paused(true);
+                    *failure.lock().unwrap() = Some(UserError::DeviceUnplugged);
+                    return;
+                }
+            }
+            Look::Gone => {
+                io.playback.set_paused(true);
+                *failure.lock().unwrap() = Some(UserError::DeviceUnplugged);
+                return;
             }
         }
-        std::thread::sleep(every);
+        // (Parked, not asleep: `drop` doesn't wait for the next look.)
+        std::thread::park_timeout(if idle { RELEASED_LOOK } else { every });
     }
 }
 
@@ -479,14 +830,10 @@ fn open_unit(io: &IoContext, rate: f64, channels: u32) -> Result<ca::AudioUnit> 
 
 impl Drop for Player {
     fn drop(&mut self) {
-        // SAFETY: the unit came from `open_unit`; after Stop the callback no longer runs.
-        unsafe {
-            ca::AudioOutputUnitStop(self.unit);
-            ca::AudioUnitUninitialize(self.unit);
-            ca::AudioComponentInstanceDispose(self.unit);
-        }
+        self.close_unit();
         self.stop.store(true, Ordering::Release);
         if let Some(t) = self.watchdog.take() {
+            t.thread().unpark();
             let _ = t.join();
         }
         // Then `io` drops, joining the render thread. The session stays active, so the next

@@ -381,6 +381,7 @@ struct SheetContent: View {
         case .enhancers: EnhancersSheet()
         case .settings: SettingsSheet()
         case .folders: FoldersSheet()
+        case .sleep: SleepSheet()
         }
     }
 }

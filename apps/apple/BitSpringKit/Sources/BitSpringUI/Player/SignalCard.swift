@@ -35,8 +35,8 @@ struct CardMetrics: Equatable {
 /// The Signal face's card (design/mock `.instrument`): one pane of the system's glass with the
 /// state line (the lamp in the signal's colour, the output and its connection), the dark display
 /// set into it (the rate and bits, the file's own format, the L/R meters with their scale and
-/// the held peak in the signal's colour), the chain of four stations joined by lines in the
-/// signal's colour, and the sentence. The display is not glass: it is the app's own inset screen.
+/// the held peak in the signal's colour), the chain of four stations joined by lines, and the
+/// sentence. The display is not glass: it is the app's own inset screen.
 ///
 /// Where the whole card doesn't fit (a short window: the folded iPhone Duo, a phone on its
 /// side, a large text size), whole parts give way, never half a row: first the sentence, then
@@ -61,7 +61,7 @@ struct SignalCard: View {
             InsetDisplay(readout: readout, showsFile: parts >= 1, metrics: metrics)
                 .padding(.top, metrics.compact ? 6 : 11)
             if parts >= 2, let chain = readout.chain {
-                ChainView(nodes: chain, links: readout.links, colour: colour, sweep: sweep, metrics: metrics)
+                ChainView(nodes: chain, links: readout.links, sweep: sweep, metrics: metrics)
                     .padding(.top, 15)
             }
             if parts >= 3 {
@@ -210,15 +210,15 @@ private struct Numbers: View {
 }
 
 /// File → Engine → DAC → Headphones (`.chain`): the stations (their name semibold, what each
-/// does under it in mist), joined by 2-point lines in the signal's colour, the lines sharing
-/// what is left of the row (never shorter than 10: the stations' words wrap first); a link that
-/// changes the signal in violet dashes. When the chain shows and with each new track or signal
+/// does under it in mist), joined by 2-point lines, the lines sharing
+/// what is left of the row (never shorter than 10: the stations' words wrap first). Each line is
+/// in its own colour (``Readout/links``, as in the other apps): brass where the signal passes
+/// untouched, violet dashes where it is changed. When the chain shows and with each new track or signal
 /// the lines light up one after another from the file's end (Display.svelte's `light-up`, in
 /// `Motion.content`, three `Motion.stagger` apart); with Reduce Motion they are simply there.
 private struct ChainView: View {
     let nodes: [ChainNode]
     let links: [String?]
-    let colour: Color
     let sweep: Int
     let metrics: CardMetrics
 
@@ -227,7 +227,7 @@ private struct ChainView: View {
             ForEach(Array(nodes.enumerated()), id: \.offset) { i, node in
                 if i > 0 {
                     let altered = i - 1 < links.count && links[i - 1] != nil
-                    Cable(colour: altered ? Look.violet : colour, dashed: altered, index: i - 1, sweep: sweep)
+                    Cable(colour: altered ? Look.violet : Look.brass, dashed: altered, index: i - 1, sweep: sweep)
                         .frame(minWidth: 10, maxWidth: .infinity)
                         .padding(.top, 8)
                 }

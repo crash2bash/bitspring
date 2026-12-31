@@ -421,14 +421,15 @@ impl Player {
         each!(self, p => p.output_error())
     }
     /// A long pause: give the output back to the system, keeping the playback (track,
-    /// position, paused) so Play can start it anew where it stands. Only Android's own USB
-    /// driver does (see `android_out::Player::release_output`), which otherwise holds the DAC
-    /// away from every other app; anywhere else nothing happens and this is false.
+    /// position, paused) so Play can start it anew where it stands. A paused output runs on, on
+    /// silence: it holds a DAC away from every other app (Mac, Windows, Linux, Android's own USB
+    /// driver), and keeps the computer, or the app on an iPhone, from going to sleep (see each
+    /// output's own `release_output`). False where nothing was given back: a network player,
+    /// Android's other outputs, one released already.
     pub fn release_output(&mut self) -> bool {
         match &mut self.kind {
-            #[cfg(target_os = "android")]
             Kind::Device(p) => p.release_output(),
-            _ => false,
+            Kind::Net(_) => false,
         }
     }
     /// Another app is to be heard on this output now: as [`Player::release_output`], and also an
@@ -437,7 +438,49 @@ impl Player {
         match &mut self.kind {
             #[cfg(target_os = "android")]
             Kind::Device(p) => p.yield_output(),
+            #[cfg(target_os = "ios")]
+            Kind::Device(p) => p.release_output(),
             _ => false,
+        }
+    }
+    /// iPhone: another app is to be heard, and this player keeps its output (see
+    /// `ios_out::Player::stop_output`).
+    #[cfg(target_os = "ios")]
+    pub fn stop_output(&mut self) {
+        if let Kind::Device(p) = &mut self.kind {
+            p.stop_output();
+        }
+    }
+    /// iPhone: before it plays on, its output again after [`Player::stop_output`].
+    #[cfg(target_os = "ios")]
+    pub fn start_output(&mut self) -> Result<()> {
+        match &mut self.kind {
+            Kind::Device(p) => p.start_output(),
+            Kind::Net(_) => Ok(()),
+        }
+    }
+    /// iPhone: the music is to go on on another route (see `ios_out::Player::output_moved`).
+    #[cfg(target_os = "ios")]
+    pub fn output_moved(&self) -> Option<String> {
+        match &self.kind {
+            Kind::Device(p) => p.output_moved(),
+            _ => None,
+        }
+    }
+    /// iPhone: the output counts as gone (see `ios_out::Player::output_lost`).
+    #[cfg(target_os = "ios")]
+    pub fn output_lost(&self) {
+        if let Kind::Device(p) = &self.kind {
+            p.output_lost();
+        }
+    }
+    /// iPhone: after a call, whether its music may go on by itself on the route there is (see
+    /// `ios_out::Player::route_is_back`).
+    #[cfg(target_os = "ios")]
+    pub fn route_is_back(&self, soon: bool) -> Option<String> {
+        match &self.kind {
+            Kind::Device(p) => p.route_is_back(soon),
+            _ => None,
         }
     }
     /// Android: this player only holds the track's place, paused; Play starts the track anew.
@@ -451,9 +494,16 @@ impl Player {
     /// no more, and Play starts the track anew.
     pub fn output_released(&self) -> bool {
         match &self.kind {
-            #[cfg(target_os = "android")]
             Kind::Device(p) => p.output_released(),
-            _ => false,
+            Kind::Net(_) => false,
+        }
+    }
+    /// What is left of a crossfade under way, for a playback that goes on from where this one
+    /// stands with its output given back (see [`output::Playback::crossfade_rest`]).
+    pub fn crossfade_rest(&self) -> Option<output::CrossfadeRest> {
+        match &self.kind {
+            Kind::Device(p) => p.crossfade_rest(),
+            Kind::Net(_) => None,
         }
     }
     pub fn update_eq(&self, eq: &EqPreset, bypass: bool) -> bool {

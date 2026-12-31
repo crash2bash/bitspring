@@ -4,6 +4,8 @@
 
 pub mod abx;
 pub mod archive;
+#[cfg(any(test, target_os = "linux"))]
+mod asound;
 pub mod boot_clock;
 pub mod channels;
 pub mod cue;
@@ -22,6 +24,8 @@ pub mod error;
 #[cfg(any(test, target_os = "macos"))]
 mod fixed_volume;
 pub mod fpu;
+#[cfg(any(test, target_os = "ios"))]
+pub mod interruptions;
 pub mod library;
 pub mod lyrics;
 pub mod lossless;
@@ -31,7 +35,7 @@ pub mod native_rate;
 pub mod net;
 pub mod opus;
 pub mod output;
-#[cfg(any(test, target_os = "macos", windows))]
+#[cfg(any(test, target_os = "macos", windows, target_os = "linux"))]
 pub mod output_watch;
 #[cfg(any(test, target_os = "android"))]
 mod native_feed;
@@ -42,6 +46,8 @@ pub mod playlist;
 pub mod quality;
 pub mod rate;
 pub mod ripcheck;
+#[cfg(any(test, target_os = "ios"))]
+mod route_watch;
 pub mod sacd;
 pub mod secrets;
 pub mod smart;

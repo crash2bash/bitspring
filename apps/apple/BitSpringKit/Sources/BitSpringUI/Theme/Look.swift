@@ -110,6 +110,8 @@ enum DesignIcon {
     static let heart = [Layer(d: heartPath)]
     static let heartOn = [Layer(d: heartPath, fill: true)]
     static let lyrics = [Layer(d: "M4 4.5h12a1.5 1.5 0 011.5 1.5v7a1.5 1.5 0 01-1.5 1.5H9l-3.5 2.7V14.5H4A1.5 1.5 0 012.5 13V6A1.5 1.5 0 014 4.5zM6.5 8.3h7M6.5 11h4.5")]
+    /// The sleep timer's: a crescent.
+    static let moon = [Layer(d: "M16.8 11A7 7 0 119 3.2a5.6 5.6 0 007.8 7.8z")]
     /// The settings key: a hub, a ring, and the teeth as a dashed ring.
     static let gear = [
         Layer(d: circle(10, 10, 2.4)),

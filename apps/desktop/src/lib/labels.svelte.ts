@@ -12,12 +12,28 @@ export interface Label {
 }
 
 export const labels: Record<string, Label> = $state({});
+/** The same, plain: a long queue is kept with its names (resume.ts), and each of them read out of
+ *  Svelte's state would leave a signal behind. */
+const plain = new Map<string, Label>();
 
 export function remember(list: { uri?: string | null; path?: string; title: string; artist?: string | null; album?: string | null; duration?: number | null }[]) {
   for (const t of list) {
     const key = t.uri ?? t.path;
-    if (key) labels[key] = { title: t.title, artist: t.artist ?? null, album: t.album ?? null, duration: t.duration || null };
+    if (!key) continue;
+    const label = { title: t.title, artist: t.artist ?? null, album: t.album ?? null, duration: t.duration || null };
+    labels[key] = label;
+    plain.set(key, label);
   }
+}
+
+/** What `remember` was told of these tracks, by path. */
+export function labelsOf(paths: readonly string[]): Record<string, Label> {
+  const out: Record<string, Label> = {};
+  for (const p of paths) {
+    const label = plain.get(p);
+    if (label) out[p] = label;
+  }
+  return out;
 }
 
 export function labelOf(path: string): string {

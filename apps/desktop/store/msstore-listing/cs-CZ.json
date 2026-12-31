@@ -23,5 +23,5 @@
     "audiofil",
     "dsd"
   ],
-  "releaseNotes": "• Zvuk se přepne na DAC nebo sluchátka: připojte je a hudba tam pokračuje od stejného místa. Odpojte je a hudba se pozastaví, místo aby hrála z reproduktorů. Po opětovném připojení se výstup znovu vybere.\n• Starší soubory MP3 s tagy v azbuce v kódování Windows-1251 ukazují skutečné názvy místo nečitelných znaků. Soubory, které už v knihovně jsou, se znovu načtou při příštím prohledání.\n• APE po síti začne hrát hned: skladba z mediálního serveru nebo sdílené složky hraje, i když se soubor ještě načítá."
+  "releaseNotes": "• Časovač vypnutí: klikněte na měsíc na obrazovce „Právě hraje“ a hudba se sama pozastaví po 10 až 120 minutách, nebo až skončí skladba.\n• Po 30 sekundách pauzy je DAC volný pro jiné aplikace a počítač může přejít do režimu spánku. Když hudbu znovu spustíte, pokračuje od stejného místa.\n• Přehrát po připojení sluchátek: zapnete v části Nastavení → Přehrávání.\n• Fronta: klikněte na skladbu pravým tlačítkem a přesuňte ji nebo odeberte.\n• Ověřit rip: na stránce alba porovnáte rip CD s databází CUETools.\n• Oblíbené jsou označené pod obaly alb a v okně „Složky s hudbou“ je tlačítko „Znovu prohledat“.\n• Azbuka v souborech CUE a textech písní ze starých souborů se čte správně."
 }

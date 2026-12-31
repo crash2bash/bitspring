@@ -91,11 +91,14 @@ public sealed class ResumeTests : IDisposable
         Assert.Equal("1:40", s.PositionText);
         Assert.Equal("7:18", s.DurationText);
         Assert.True(s.CanMark);
+        Assert.Equal("Ready to resume", s.Readout.Lamp);
+        Assert.Equal("II. Adagio", s.Readout.Source);
 
         // Play starts it there.
         await s.TogglePauseCommand.ExecuteAsync(null);
         Assert.Equal(1, again.Plays);
         Assert.True(s.Playing);
+        Assert.Equal("Bit-perfect", s.Readout.Lamp);
         Assert.Equal("II. Adagio", s.Now?.Title);
         Assert.Equal(100, (await new PlayerApi(again).StatusAsync()).Position, tolerance: 0.5);
     }

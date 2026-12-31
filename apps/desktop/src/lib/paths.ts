@@ -46,3 +46,8 @@ export function filePath(p: string): string {
  *  file in a folder of the archive's name ("/Music/Album.zip/CD 1/01.flac"), which a folder with
  *  such a name looks like too (only the disk can tell them apart). */
 export const inArchive = (path: string): boolean => /\.(zip|rar)[\\/]/i.test(filePath(path));
+
+/** A track on the network: a media server's file (http://…) or one on a share (smb://…). */
+export function isNetworkPath(path: string | null | undefined): boolean {
+  return !!path && /^(http|smb):\/\//i.test(path);
+}

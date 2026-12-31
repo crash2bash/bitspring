@@ -253,6 +253,11 @@ mod tests {
         let as_context: anyhow::Result<()> = Err(anyhow!("WASAPI: 0x88890004"));
         let e = as_context.context(UserError::DeviceUnplugged).unwrap_err();
         assert_eq!(UserError::of(&e), UserError::DeviceUnplugged);
+
+        // One code around another (a sound card gone in mid-stream isn't "not found"): the outer.
+        let gone: anyhow::Result<()> = Err(UserError::DeviceNotFound.into());
+        let e = gone.context(UserError::DeviceUnplugged).unwrap_err();
+        assert_eq!(UserError::of(&e), UserError::DeviceUnplugged);
     }
 
     #[test]

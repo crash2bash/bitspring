@@ -22,7 +22,7 @@ import AppKit
 ///   code of UiLocale.all), `-libview <albums|artists|tracks|genres|folders>`, `-libfolder
 ///   <path>` (the folder open in Folders), `-search <text>`,
 ///   `-ratings YES` (Settings › Star ratings on).
-/// - `-sheet <output|enhancers|settings>`: a sheet open at the start (also on the real core);
+/// - `-sheet <output|enhancers|settings|sleep>`: a sheet open at the start (also on the real core);
 ///   `-scrollTo <part>` opens it full height at that part (Enhancers: upsampling, dsd, eq,
 ///   crossfeed, level, lossy; Settings: playback, network, about); with no sheet, the Equalizer
 ///   tab at that part (bands, ir).

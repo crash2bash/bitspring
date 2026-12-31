@@ -8,6 +8,7 @@
   let {
     now,
     status,
+    waiting = null,
     testing = false,
     error = null,
     deviceName,
@@ -20,6 +21,9 @@
   }: {
     now: NowPlaying | null;
     status: Status;
+    /** The title of the queue's track that waits to resume (nothing plays: `now` is null; the
+     *  status has its place). */
+    waiting?: string | null;
     testing?: boolean;
     error?: string | null;
     deviceName: string;
@@ -86,6 +90,8 @@
     return steps;
   });
 
+  let duration = $derived(status.duration || now?.duration || 0);
+
   /** Bit-perfect, and bits cut on the way in, as they stand now. */
   let bits = $derived(now ? signalNow(now, status) : null);
   /** The path is bit-perfect and no software volume scales the samples now. */
@@ -111,6 +117,7 @@
 
   let lamp = $derived.by(() => {
     if (error) return { tone: "alarm", text: t("lamp.error") };
+    if (waiting) return { tone: "off", text: t("signal.resumeReady") };
     if (!signal) return { tone: "off", text: t("lamp.noSignal") };
     if (testing) return { tone: "ok", text: t("test.title") };
     if (clipping) return { tone: "alarm", text: t("lamp.clipping") };
@@ -124,6 +131,7 @@
 
   let verdict = $derived.by(() => {
     if (error) return error;
+    if (waiting) return t("signal.resumeHint");
     if (!signal || !links) return t("verdict.empty");
     if (testing) return t("verdict.test");
     if (status.crossfading)
@@ -320,7 +328,7 @@
         {:else if testing}
           {t("source.test")}
         {:else}
-          {t("source.waiting")}
+          {waiting ?? t("source.waiting")}
         {/if}
       </p>
     </div>
@@ -365,7 +373,7 @@
   {/if}
 
   {#if part === "all"}
-    <Scrub position={status.position} duration={status.duration || now?.duration || 0} disabled={!signal || testing} {onseek} />
+    <Scrub position={status.position} {duration} disabled={!(signal || (waiting && duration)) || testing} {onseek} />
   {/if}
 </section>
 {/if}

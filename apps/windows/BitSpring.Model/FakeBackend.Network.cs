@@ -204,7 +204,7 @@ public sealed partial class FakeBackend
             string dir = $"{MediaBase}/{Uri.EscapeDataString(a.Artist)}/{Uri.EscapeDataString(a.Title)}";
             string art = $"{dir}/cover.jpg";
             netArt[art] = a.Cover;
-            var folder = new NetEntry { Kind = "folder", Id = id, Title = a.Title, Art = art };
+            var folder = new NetEntry { Kind = "folder", Id = id, Title = a.Title, Artist = a.Artist, Art = art };
             albumFolders.Add(folder);
             (byArtist.TryGetValue(a.Artist, out var list) ? list : byArtist[a.Artist] = []).Add(folder);
             string ext = a.Format == "DSF" ? "dsf" : "flac";

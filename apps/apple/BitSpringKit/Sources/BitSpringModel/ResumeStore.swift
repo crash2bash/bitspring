@@ -104,26 +104,14 @@ public final class ResumeStore: @unchecked Sendable {
         do {
             data = try Data(contentsOf: file)
         } catch {
-            if FileManager.default.fileExists(atPath: file.path) { setAside(file, why: "can't read (\(error))") }
+            if FileManager.default.fileExists(atPath: file.path) { setAside(file, why: "can't read (\(error))", warn: warn) }
             return nil
         }
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
-            setAside(file, why: "not a listening place (\(error))")
+            setAside(file, why: "not a listening place (\(error))", warn: warn)
             return nil
-        }
-    }
-
-    /// `file` moved aside as `<name>.bad-<unix time>`, saying why.
-    private func setAside(_ file: URL, why: String) {
-        let to = file.deletingLastPathComponent().appending(path: "\(file.lastPathComponent).bad-\(Int64(Date().timeIntervalSince1970))")
-        do {
-            try? FileManager.default.removeItem(at: to)
-            try FileManager.default.moveItem(at: file, to: to)
-            warn("\(file.lastPathComponent): \(why), kept as \(to.lastPathComponent)")
-        } catch {
-            warn("\(file.lastPathComponent): \(why), and can't move it aside")
         }
     }
 
@@ -134,5 +122,17 @@ public final class ResumeStore: @unchecked Sendable {
         a.index == b.index && a.nextPlace == b.nextPlace && a.album == b.album && a.cover == b.cover
             && a.paths == b.paths && a.straight == b.straight && a.labels == b.labels
             && a.bookmarks == b.bookmarks
+    }
+}
+
+/// `file` moved aside as `<name>.bad-<unix time>`, saying why (the settings file too).
+func setAside(_ file: URL, why: String, warn: (String) -> Void) {
+    let to = file.deletingLastPathComponent().appending(path: "\(file.lastPathComponent).bad-\(Int64(Date().timeIntervalSince1970))")
+    do {
+        try? FileManager.default.removeItem(at: to)
+        try FileManager.default.moveItem(at: file, to: to)
+        warn("\(file.lastPathComponent): \(why), kept as \(to.lastPathComponent)")
+    } catch {
+        warn("\(file.lastPathComponent): \(why), and can't move it aside")
     }
 }

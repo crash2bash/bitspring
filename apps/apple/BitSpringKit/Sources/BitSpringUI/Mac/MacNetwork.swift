@@ -7,7 +7,8 @@ import SwiftUI
 /// opens one; a saved one's menu forgets it), Search again and Add a computer at the top. A
 /// server open has a line with the way back and the path (each step a click back), Play all,
 /// Shuffle and the menu; then its folders as rows and its tracks as a table (a double click or
-/// Return plays the folder's tracks from that one). Escape and ⌘[ go back a step.
+/// Return plays the folder's tracks from that one). Escape and ⌘[ go back a step. Every list
+/// keeps its place: going up lands where the folder below was opened from.
 struct MacNetwork: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
@@ -106,11 +107,13 @@ private struct MacNetServers: View {
                             .padding(.leading, 10)
                         }
                     }
+                    .scrollTargetLayout()
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentMargins(.bottom, macFootRoom, for: .scrollContent)
                 .softTopEdge()
                 .scrollerInMargin()
+                .keepsPlace(NetworkStore.serversPlace, in: network)
                 .animation(Motion.content, value: network.servers)
                 .animation(Motion.content, value: network.pins)
                 .onChange(of: model.networkHome) {
@@ -264,8 +267,9 @@ private struct MacNetFolder: View {
         let entries = network.entries.map { network.shown($0, order: model.library.textOrder) }
         let folders = entries?.filter(\.isFolder) ?? []
         let tracks = entries?.filter { !$0.isFolder } ?? []
-        let paths = tracks.map(\.id)
-        let cols = TrackCols([.number, .title, .artist, .album, .format, .time], width: width > 0 ? width : outer)
+        let rows = rows(of: tracks)
+        // Tracks of several albums have their pictures where one album's have their numbers.
+        let cols = TrackCols([tracks.ofSeveralAlbums ? .cover : .number, .title, .artist, .album, .format, .time], width: width > 0 ? width : outer)
         let now = model.store.now?.path
         VStack(alignment: .leading, spacing: 14) {
             bar(entries: entries, playable: !tracks.isEmpty)
@@ -276,13 +280,17 @@ private struct MacNetFolder: View {
                             if entries.isEmpty { note(s.t("net.empty")) }
                         } else if let error = network.error {
                             note(s.errorText(error), color: Web.alarm)
-                            if error.code == "networkLogin" {
-                                MacPrimaryKey(label: s.t("net.signInTitle", ["server": place.server.label]), height: 34) {
-                                    network.signIn(to: place.server)
+                            HStack(spacing: 10) {
+                                if error.code == "networkLogin" {
+                                    MacPrimaryKey(label: s.t("net.signInTitle", ["server": place.server.label]), height: 34) {
+                                        network.signIn(to: place.server)
+                                    }
                                 }
-                                .fixedSize()
-                                .padding(.leading, 10)
+                                GlassKey(action: { network.reload() }) {
+                                    Text(s.t("lyrics.retry")).font(Web.font(.medium, 14)).foregroundStyle(Web.porcelain)
+                                }
                             }
+                            .padding(.leading, 10)
                         } else {
                             HStack(spacing: 10) {
                                 ProgressView().controlSize(.small)
@@ -297,19 +305,22 @@ private struct MacNetFolder: View {
                             MacNetFolderRow(entry: f, first: i == 0)
                         }
                         if !tracks.isEmpty {
+                            // (Named: under a header without an id the system doesn't find its
+                            // way back to a track.)
                             MacTableHeader(cols: cols)
                                 .padding(.top, folders.isEmpty ? 0 : 22)
-                            // (By place: a server's playlist may hold the same track twice.)
-                            ForEach(Array(tracks.enumerated()), id: \.offset) { i, entry in
+                                .id("net.header")
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                                let entry = row.entry
                                 let current = entry.id == now
                                 let previous = i > 0 ? tracks[i - 1].id : nil
-                                let rule = i > 0 && !current && selected != entry.id && previous != now && previous != selected
-                                MacTrackRow(track: entry.asLibTrack, cols: cols, current: current, selected: selected == entry.id, focused: focused, rule: rule, previous: previous) {
+                                let rule = i > 0 && !current && selected != row.id && previous != now && rows[i - 1].id != selected
+                                MacTrackRow(track: entry.asLibTrack, cols: cols, current: current, selected: selected == row.id, focused: focused, rule: rule, previous: previous, art: entry.art) {
                                     network.play(tracks, from: i)
                                 }
                                 .onTapGesture(count: 2) { network.play(tracks, from: i) }
                                 .simultaneousGesture(TapGesture().onEnded {
-                                    selected = entry.id
+                                    selected = row.id
                                     focused = true
                                 })
                                 .contextMenu {
@@ -327,8 +338,9 @@ private struct MacNetFolder: View {
                 .softTopEdge()
                 .visibleWidth($width)
                 .scrollerInMargin()
-                .modifier(RowKeys(ids: paths, selected: $selected, focus: $focused, scroller: scroller) { path in
-                    if let i = paths.firstIndex(of: path) { network.play(tracks, from: i) }
+                .keepsPlace(place.key, in: network)
+                .modifier(RowKeys(ids: rows.map(\.id), selected: $selected, focus: $focused, scroller: scroller) { id in
+                    if let i = rows.firstIndex(where: { $0.id == id }) { network.play(tracks, from: i) }
                 })
             }
             // A list of its own for each folder.
@@ -339,6 +351,13 @@ private struct MacNetFolder: View {
         .onExitCommand { withAnimation(Motion.content) { network.back() } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(place.title)
+    }
+
+    /// The tracks with their rows' ids: a track's address, and for one listed again (a server's
+    /// playlist may hold it twice) its place too.
+    private func rows(of tracks: [NetEntry]) -> [(id: String, entry: NetEntry)] {
+        var seen = Set<String>()
+        return tracks.enumerated().map { i, t in (id: seen.insert(t.id).inserted ? t.id : "\(t.id)\n\(i)", entry: t) }
     }
 
     /// The way back (to the step above, or the servers), the path, the order of a media
@@ -437,7 +456,8 @@ private struct MacNetFolder: View {
 }
 
 /// A folder of the server, as the library's folders' rows: its picture (or the folder sign in
-/// brass on quiet glass), its name, a chevron. A click walks into it.
+/// brass on quiet glass), its name with the artist under it (a media server's album folder says
+/// whose it is), a chevron. A click walks into it.
 private struct MacNetFolderRow: View {
     let entry: NetEntry
     let first: Bool
@@ -447,6 +467,7 @@ private struct MacNetFolderRow: View {
     var body: some View {
         let network = model.network
         let pinned = network.pinned(entry) ?? false
+        let artist = (entry.artist ?? entry.albumArtist).map(s.artistLabel)
         Button { withAnimation(Motion.content) { network.open(folder: entry) } } label: {
             Hovering { over in
                 HStack(spacing: 14) {
@@ -456,10 +477,17 @@ private struct MacNetFolderRow: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(RoundedRectangle(cornerRadius: 7, style: .circular).fill(Web.glassQuiet))
                     }
-                    Text(entry.label)
-                        .font(Web.font(.regular, 15))
-                        .foregroundStyle(Web.porcelain)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.label)
+                            .font(Web.font(.regular, 15))
+                            .foregroundStyle(Web.porcelain)
+                        if let artist {
+                            Text(artist)
+                                .font(Web.font(.regular, 13))
+                                .foregroundStyle(Web.mockMistDim)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     if pinned {
                         Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(Web.brass)
                     }
@@ -481,7 +509,7 @@ private struct MacNetFolderRow: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(entry.label)
-        .accessibilityValue(pinned ? s.t("net.pinnedOne") : "")
+        .accessibilityValue(s.list(artist, pinned ? s.t("net.pinnedOne") : nil))
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(s.t("lib.openFolder", ["name": entry.label]))
         .contextMenu {

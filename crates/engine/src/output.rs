@@ -123,11 +123,34 @@ pub struct PlayOptions {
     /// Android's own outputs try the track's own rate as `native_rate::Mode::Always` does,
     /// whatever the native-rate setting is. Android only; every other output ignores it.
     pub bit_perfect_mode: bool,
+    /// Take up a crossfade the playback before this one was in the middle of (see
+    /// [`Playback::crossfade_rest`]), where this track starts inside its overlap.
+    pub crossfade: Option<CrossfadeRest>,
+    /// Open no output: the player only holds the track and its place, paused, as one whose output
+    /// was given back in a long pause, and Play starts it anew. iPhone only, for a track loaded
+    /// while a call or another app has the audio; every other output ignores it.
+    pub no_output: bool,
 }
 
 impl Default for PlayOptions {
     fn default() -> Self {
-        Self { exclusive: true, dsp: DspSettings::default(), start_at: 0.0, start_paused: false, fades: true, native_dsd: false, bit_perfect_mode: false }
+        Self { exclusive: true, dsp: DspSettings::default(), start_at: 0.0, start_paused: false, fades: true, native_dsd: false, bit_perfect_mode: false, crossfade: None, no_output: false }
+    }
+}
+
+/// The end of the track before, still to sound under the start of the one that plays: what is
+/// left of a crossfade when its playback has to be started anew.
+#[derive(Clone)]
+pub struct CrossfadeRest {
+    before: Arc<Track>,
+    /// The overlap, as in [`Slots`]: its first frame in the track before, and its length.
+    from: usize,
+    len: usize,
+}
+
+impl std::fmt::Debug for CrossfadeRest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CrossfadeRest").field("from", &self.from).field("len", &self.len).finish_non_exhaustive()
     }
 }
 
@@ -739,6 +762,17 @@ fn crossfade_gains(pos: usize, len: usize) -> (f32, f32) {
     (t.cos(), t.sin())
 }
 
+/// Whether `next` can follow `prev` in one playback without a break, or cross into it: the
+/// device keeps its rate and format, and the processing treats it the same way
+/// (`lossy_enhancers`: see [`Shared::lossy_enhancers`]).
+fn joins(prev: &Track, next: &Track, lossy_enhancers: bool) -> bool {
+    prev.sample_rate == next.sample_rate
+        && prev.channels == next.channels
+        && prev.layout == next.layout
+        && prev.is_dop() == next.is_dop()
+        && !(lossy_enhancers && (prev.lossy || next.lossy))
+}
+
 /// Frame `frame` of `track` for `device_channel`, with the end of the track before under it
 /// while a crossfade is under way.
 #[inline(always)]
@@ -923,11 +957,17 @@ struct RingState {
     /// Seek handshake: render bumps `flush_gen`, the callback discards the ring and echoes it.
     flush_gen: AtomicU64,
     flush_ack: AtomicU64,
+    /// The render thread has taken a seek and the callback hasn't echoed it yet: the position
+    /// is neither the old one nor the new one meanwhile (see [`Playback::settle_seek`]).
+    seeking: AtomicBool,
     render_done: AtomicBool,
     /// The render thread has let the chain's tail out at the end of the last track: nothing
     /// can join on any more (until a seek).
     tail_out: AtomicBool,
     quit: AtomicBool,
+    /// Tests: how many times the render thread's loop has gone round.
+    #[cfg(test)]
+    turns: AtomicU64,
     /// Peak |sample| after processing, as f32 bits (for a clipping indicator). Written by the
     /// side that runs the EQ: the callback, or the render thread when it encodes.
     peak: AtomicU32,
@@ -967,6 +1007,9 @@ impl Playback {
     /// Set up state (and the render thread when `plan.processing`) for a device running at
     /// `device_rate`. Returns once the ring has a head start, so IO can begin right away.
     pub(crate) fn new(track: Arc<Track>, opts: &PlayOptions, plan: &Plan, device_rate: f64) -> Result<Self> {
+        let rest = opts.crossfade.as_ref().filter(|r| {
+            plan.start_frame < r.len && !track.is_dop() && joins(&r.before, &track, opts.dsp.lossy.any())
+        });
         let slots = Arc::new(Slots {
             cur: AtomicPtr::new(ptr(&track)),
             next: AtomicPtr::new(std::ptr::null_mut()),
@@ -976,10 +1019,12 @@ impl Playback {
             seek_track: AtomicPtr::new(std::ptr::null_mut()),
             swap: AtomicPtr::new(std::ptr::null_mut()),
             next_overlap: AtomicUsize::new(0),
-            fading: AtomicPtr::new(std::ptr::null_mut()),
-            xf_from: AtomicUsize::new(0),
-            xf_len: AtomicUsize::new(0),
+            fading: AtomicPtr::new(rest.map_or(std::ptr::null_mut(), |r| ptr(&r.before))),
+            xf_from: AtomicUsize::new(rest.map_or(0, |r| r.from)),
+            xf_len: AtomicUsize::new(rest.map_or(0, |r| r.len)),
         });
+        // (Before the render thread starts: it reads both.)
+        let tracks = Mutex::new(rest.map(|r| r.before.clone()).into_iter().chain([track.clone()]).collect());
         let (ring, render) = if plan.processing {
             // What runs is what the plan decided, not what was asked for (see `effective`).
             let dsp = effective(&opts.dsp, plan.encode);
@@ -1024,9 +1069,12 @@ impl Playback {
                 boundary: AtomicU64::new(NO_BOUNDARY),
                 flush_gen: AtomicU64::new(0),
                 flush_ack: AtomicU64::new(0),
+                seeking: AtomicBool::new(false),
                 render_done: AtomicBool::new(false),
                 tail_out: AtomicBool::new(false),
                 quit: AtomicBool::new(false),
+                #[cfg(test)]
+                turns: AtomicU64::new(0),
                 peak: AtomicU32::new(0),
                 underruns: AtomicU64::new(0),
                 starved: AtomicBool::new(false),
@@ -1094,7 +1142,7 @@ impl Playback {
             volume_now: AtomicU32::new(1f32.to_bits()),
             volume_step: if plan.dop { 0.0 } else { (1.0 / (device_rate * VOLUME_RAMP_SECS).max(1.0)) as f32 },
         });
-        Ok(Self { shared, render, tracks: Mutex::new(vec![track]) })
+        Ok(Self { shared, render, tracks })
     }
 
     /// Stable pointer for an OS callback's user data. Valid until this `Playback` drops;
@@ -1151,14 +1199,9 @@ impl Playback {
         self.shared.slots.switches.load(Ordering::Acquire)
     }
 
-    /// Whether `next` can follow `prev` in this playback without a break: the device keeps its
-    /// rate and format, and the processing treats it the same way.
+    /// Whether `next` can follow `prev` in this playback without a break (see [`joins`]).
     fn can_follow(&self, prev: &Track, next: &Track) -> bool {
-        prev.sample_rate == next.sample_rate
-            && prev.channels == next.channels
-            && prev.layout == next.layout
-            && prev.is_dop() == next.is_dop()
-            && !(self.shared.lossy_enhancers && (prev.lossy || next.lossy))
+        joins(prev, next, self.shared.lossy_enhancers)
     }
 
     /// Line up `track` to follow the current one without a break (replacing one lined up
@@ -1184,6 +1227,19 @@ impl Playback {
     /// A crossfade is under way: the end of the track before still sounds under this one.
     pub fn crossfading(&self) -> bool {
         !self.shared.slots.fading.load(Ordering::Acquire).is_null()
+    }
+
+    /// The crossfade under way, for the playback that is to go on where this one stands (see
+    /// [`PlayOptions::crossfade`]). For one whose output was given back: nothing moves on there
+    /// any more. (None in the last half second of one on the processed path, where the render
+    /// thread is through with it already; next to nothing of the track before is left then.
+    /// None too while the track before is still the one heard: that one starts anew, and
+    /// crosses over when its end comes.)
+    pub fn crossfade_rest(&self) -> Option<CrossfadeRest> {
+        let (tracks, [heard, cur, _]) = self.tidy();
+        let s = &self.shared.slots;
+        let before = Self::owned(&tracks, s.fading.load(Ordering::Acquire)).filter(|_| cur == heard)?;
+        Some(CrossfadeRest { before, from: s.xf_from.load(Ordering::Relaxed), len: s.xf_len.load(Ordering::Relaxed) })
     }
 
     fn line_up(&self, track: Arc<Track>, overlap: usize) -> bool {
@@ -1237,6 +1293,7 @@ impl Playback {
         }
         // (One it replaces, if still waiting, is freed by the next tidy.)
         self.shared.slots.swap.store(p, Ordering::Release);
+        self.wake();
         true
     }
 
@@ -1385,6 +1442,15 @@ impl Playback {
         std::thread::sleep(Duration::from_millis(15));
     }
 
+    /// Have the render thread look at once at what was asked of it, or at the room in the ring,
+    /// rather than after its nap ([`FULL_NAP`]). Never from a device's callback: it may take a
+    /// system call.
+    pub(crate) fn wake(&self) {
+        if let Some(render) = &self.render {
+            render.thread().unpark();
+        }
+    }
+
     /// Jump within the track being heard. False when this playback can't — then open the
     /// track anew at that point and start it there:
     /// - the point is far from the part of a long file held in memory;
@@ -1406,7 +1472,36 @@ impl Playback {
         s.seek_req.store(frame, Ordering::Release);
         self.shared.finished.store(t.is_complete() && frame >= t.frames(), Ordering::Relaxed);
         drop(tracks);
+        self.wake();
         true
+    }
+
+    /// A seek asked for that the device's callback hasn't taken up yet: a few buffers at most
+    /// while it runs and isn't muted.
+    fn seek_pending(&self) -> bool {
+        // (In this order: a request no longer there was taken by a render thread that said so.)
+        self.shared.slots.seek_req.load(Ordering::Acquire) != NO_SEEK
+            || self.shared.ring.as_ref().is_some_and(|rs| rs.seeking.load(Ordering::Acquire))
+            || self.shared.jump_pending()
+    }
+
+    /// The output was given back and its callback runs no more: take up in its place a seek it
+    /// hadn't yet, which would stay half done otherwise (the position wrong, the render thread
+    /// looking for the answer every millisecond). Call only once the callback has stopped: the
+    /// ring has one reader.
+    pub(crate) fn settle_seek(&self) {
+        // (Played straight from the track, a seek still asked for is where it stands.)
+        let Some(rs) = &self.shared.ring else { return };
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while self.seek_pending() && Instant::now() < deadline {
+            let generation = rs.flush_gen.load(Ordering::Acquire);
+            if generation != rs.flush_ack.load(Ordering::Acquire) {
+                rs.ring.discard();
+                rs.played.store(0, Ordering::Relaxed);
+                rs.flush_ack.store(generation, Ordering::Release);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Playback is waiting for audio that hasn't been decoded/downloaded yet.
@@ -1460,8 +1555,38 @@ impl Drop for Playback {
     fn drop(&mut self) {
         if let (Some(rs), Some(handle)) = (&self.shared.ring, self.render.take()) {
             rs.quit.store(true, Ordering::Release);
+            handle.thread().unpark();
             let _ = handle.join();
         }
+    }
+}
+
+/// Looks out for a device that was given back in a long pause (`Player::release_output` of the
+/// Windows and Linux outputs): no stream runs on it that would break when it is unplugged. Asked
+/// whenever the app reads the status, it looks only every [`ReleasedWatch::EVERY`]; and one look
+/// is not enough: a computer waking up, a hub starting over take their devices away for a moment.
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) struct ReleasedWatch {
+    next: Instant,
+    missed: bool,
+}
+
+#[cfg(any(windows, target_os = "linux", test))]
+impl ReleasedWatch {
+    const EVERY: Duration = Duration::from_secs(2);
+
+    pub(crate) fn new(now: Instant) -> Self {
+        Self { next: now + Self::EVERY, missed: false }
+    }
+
+    /// True when `there` says no for the second look in a row.
+    pub(crate) fn gone(&mut self, now: Instant, there: impl FnOnce() -> bool) -> bool {
+        if now < self.next {
+            return false;
+        }
+        self.next = now + Self::EVERY;
+        let missing = !there();
+        std::mem::replace(&mut self.missed, missing) && missing
     }
 }
 
@@ -1472,7 +1597,7 @@ impl Drop for Playback {
 pub(crate) fn render_offline(track: Arc<Track>, dsp: &DspSettings) -> Result<Vec<f32>> {
     let rate = track.sample_rate as f64;
     let ch = track.channels;
-    let opts = PlayOptions { exclusive: true, dsp: dsp.clone(), start_at: 0.0, start_paused: false, fades: false, native_dsd: false, bit_perfect_mode: false };
+    let opts = PlayOptions { exclusive: true, dsp: dsp.clone(), start_at: 0.0, start_paused: false, fades: false, native_dsd: false, bit_perfect_mode: false, crossfade: None, no_output: false };
     let plan = Plan {
         target: rate,
         start_frame: 0,
@@ -1496,6 +1621,8 @@ pub(crate) fn render_offline(track: Arc<Track>, dsp: &DspSettings) -> Result<Vec
             if Instant::now() > deadline {
                 bail!("processing stalled");
             }
+            // (Pulled faster than any device would: the ring runs short while it still naps.)
+            p.wake();
             std::thread::sleep(Duration::from_micros(200));
         }
         let done = rs.render_done.load(Ordering::Acquire) && rs.ring.available() < FRAMES * ch;
@@ -1507,6 +1634,12 @@ pub(crate) fn render_offline(track: Arc<Track>, dsp: &DspSettings) -> Result<Vec
     }
     Ok(out)
 }
+
+/// How long the render thread sleeps while the ring is full. The ring holds half a second or
+/// more, so this much less of it is no risk, and each wake-up costs battery: looking every 2 ms,
+/// as it once did, woke a phone's processor hundreds of times a second to find nothing to do,
+/// in a pause too. Whoever asks it for something meanwhile wakes it ([`Playback::wake`]).
+const FULL_NAP: Duration = Duration::from_millis(50);
 
 /// The render thread: pulls source audio from RAM, runs the processing chain, keeps the ring
 /// topped up. Not realtime — it may sleep, and only has to stay ahead of the DAC on average.
@@ -1567,12 +1700,20 @@ fn render_loop(
     let mut load = Load { hint: crate::perf_hint::RenderHint::for_this_thread(helper.as_ref().and_then(Helper::tid)), ..Load::default() };
 
     while !rs.quit.load(Ordering::Acquire) {
+        #[cfg(test)]
+        rs.turns.fetch_add(1, Ordering::Relaxed);
         // SAFETY: `cur` stays in a slot (and so owned by the Playback) until we move it on.
         let track = unsafe { &*cur };
         if let Some(eq) = &rs.eq {
             eq.mailbox.collect();
         }
-        let seek = slots.seek_req.swap(NO_SEEK, Ordering::AcqRel);
+        let seek = if slots.seek_req.load(Ordering::Acquire) == NO_SEEK {
+            NO_SEEK
+        } else {
+            // (Said before the request goes: whoever finds it gone sees this.)
+            rs.seeking.store(true, Ordering::Release);
+            slots.seek_req.swap(NO_SEEK, Ordering::AcqRel)
+        };
         if seek != NO_SEEK && slots.seek_track.load(Ordering::Acquire) == cur {
             src = seek.min(track.frames());
             stretch = src;
@@ -1597,7 +1738,12 @@ fn render_loop(
                 }
                 std::thread::sleep(Duration::from_millis(1));
             }
+            rs.seeking.store(false, Ordering::Release);
             continue;
+        }
+        if seek != NO_SEEK {
+            // For a track that no longer plays: nothing to do.
+            rs.seeking.store(false, Ordering::Release);
         }
         let swap = slots.swap.load(Ordering::Acquire);
         if !swap.is_null() {
@@ -1640,7 +1786,8 @@ fn render_loop(
         if sent < out.len() {
             sent += rs.ring.push(&out[sent..]);
             if sent < out.len() {
-                nap();
+                // (A token left from an earlier wake only makes this one short.)
+                std::thread::park_timeout(FULL_NAP);
             }
             continue;
         }
@@ -2856,6 +3003,111 @@ pub(crate) mod tests {
             20.0 * (x.iter().fold(0f32, |m, v| m.max(v.abs())) as f64 / 0.1).log10()
         }
 
+        fn until(what: impl Fn() -> bool) {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !what() {
+                assert!(Instant::now() < deadline, "timed out");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+
+        /// With the ring full (a pause, or simply keeping up) the render thread sleeps: every
+        /// wake-up costs a phone's battery, and there is nothing to do.
+        #[test]
+        fn a_full_ring_lets_the_render_thread_sleep() {
+            let p = start(peak_eq(6.0, Phase::Minimum));
+            p.set_paused(true);
+            until(|| p.buffer_fill() == Some(1.0));
+            let turns = || p.shared().ring.as_ref().unwrap().turns.load(Ordering::Relaxed);
+            let before = turns();
+            std::thread::sleep(Duration::from_millis(500));
+            // (One turn a nap: 10. Looking every 2 ms, as it used to, made some 200.)
+            let made = turns() - before;
+            assert!(made <= 20, "{made} turns in half a second");
+        }
+
+        /// A seek and the end of a playback wake it: neither waits for the nap to end.
+        #[test]
+        fn a_napping_render_thread_is_woken_for_a_seek_and_the_end() {
+            let p = start(peak_eq(6.0, Phase::Minimum));
+            let generation = || p.shared().ring.as_ref().unwrap().flush_gen.load(Ordering::Acquire);
+            let mut waited = Duration::ZERO;
+            for i in 1..=20 {
+                until(|| p.buffer_fill() == Some(1.0));
+                let before = generation();
+                let asked = Instant::now();
+                assert!(p.seek(i as f64 / 10.0));
+                until(|| generation() != before);
+                waited += asked.elapsed();
+                pull(&p, 512);
+            }
+            until(|| p.buffer_fill() == Some(1.0));
+            let asked = Instant::now();
+            drop(p);
+            waited += asked.elapsed();
+            // (Waiting the naps out would take half of 21 on average.)
+            assert!(waited < FULL_NAP * 5, "{waited:?}");
+        }
+
+        /// An output given back just after a seek, before the device took it up: the playback
+        /// stands where it was to go, and the render thread sleeps again.
+        #[test]
+        fn a_seek_the_device_never_took_up_is_settled() {
+            let p = start(peak_eq(6.0, Phase::Minimum));
+            pull(&p, 4096);
+            for i in 1..=20 {
+                p.set_paused(true);
+                until(|| p.buffer_fill() == Some(1.0));
+                assert!(p.seek(i as f64 / 10.0));
+                p.settle_seek();
+                assert!(!p.seek_pending());
+                assert!((p.position_secs() - i as f64 / 10.0).abs() < 1e-3, "seek {i}: at {}", p.position_secs());
+            }
+            until(|| p.buffer_fill() == Some(1.0));
+            let turns = || p.shared().ring.as_ref().unwrap().turns.load(Ordering::Relaxed);
+            let before = turns();
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(turns() - before <= 20);
+        }
+
+        /// A device given back is looked for now and then, and gone only when it stays away.
+        #[test]
+        fn a_released_device_is_gone_at_the_second_look() {
+            let t0 = Instant::now();
+            let at = |secs: u64| t0 + Duration::from_secs(secs);
+            let mut w = ReleasedWatch::new(t0);
+            assert!(!w.gone(at(1), || unreachable!("too early to look")));
+            assert!(!w.gone(at(2), || true));
+            // Away for a moment, and back.
+            assert!(!w.gone(at(4), || false));
+            assert!(!w.gone(at(5), || unreachable!("looked a second ago")));
+            assert!(!w.gone(at(6), || true));
+            assert!(!w.gone(at(8), || false));
+            assert!(w.gone(at(10), || false));
+        }
+
+        /// A seek is pending from the moment it is asked for until the device has taken it up,
+        /// with no gap between.
+        #[test]
+        fn a_seek_is_pending_until_the_device_takes_it_up() {
+            let p = start(peak_eq(6.0, Phase::Minimum));
+            p.set_paused(true);
+            until(|| p.buffer_fill() == Some(1.0));
+            assert!(!p.seek_pending());
+            for i in 1..=20 {
+                assert!(p.seek(i as f64 / 10.0));
+                let deadline = Instant::now() + Duration::from_millis(10);
+                while Instant::now() < deadline {
+                    assert!(p.seek_pending(), "seek {i}: nothing was pulled");
+                }
+                until(|| {
+                    pull(&p, 512);
+                    !p.seek_pending()
+                });
+                assert!((p.position_secs() - i as f64 / 10.0).abs() < 1e-3, "seek {i}: at {}", p.position_secs());
+            }
+        }
+
         #[test]
         fn minimum_phase_edits_are_heard_within_a_buffer() {
             let p = start(peak_eq(6.0, Phase::Minimum));
@@ -3348,6 +3600,74 @@ pub(crate) mod tests {
             for (i, &v) in up.iter().enumerate().skip(fade) {
                 assert!((v - want[at + i]).abs() < 1e-6, "frame {}: {v} vs {}", at + i, want[at + i]);
             }
+        }
+
+        /// The output given back in a pause in the middle of an overlap, and Play: a new playback
+        /// from there on goes on with the mix.
+        #[test]
+        fn a_playback_started_anew_in_the_overlap_goes_on_with_the_mix() {
+            for processing in [false, true] {
+                // (Longer than the ring: the render thread is not through with the overlap yet.)
+                let (a, b) = (ramp(44_100, 0, 100_000), ramp(44_100, 200_000, 90_000));
+                let anew = |start_frame, crossfade| {
+                    let plan = Plan { target: 44_100.0, start_frame, lossy: None, resampled: false, processing, dop: false, encode: None, route: stereo_route() };
+                    Playback::new(b.clone(), &PlayOptions { crossfade, ..PlayOptions::default() }, &plan, 44_100.0).unwrap()
+                };
+                let full = |p: &Playback, frames: usize| {
+                    if let Some(rs) = &p.shared().ring {
+                        while rs.ring.available() < frames * 2 && !rs.render_done.load(Ordering::Acquire) {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                    }
+                };
+                let p = playback(a.clone(), processing);
+                assert!(p.queue_next_crossfading(b.clone(), 1.0));
+                assert!(p.crossfade_rest().is_none());
+                let mut out = Vec::new();
+                while out.len() < 60_000 {
+                    full(&p, 500);
+                    out.extend(callback(&p, 500));
+                }
+                assert!(p.crossfading() && Arc::ptr_eq(&p.heard(), &b));
+                p.set_paused(true);
+                callback(&p, 500);
+                let at = (p.position_secs() * 44_100.0).round() as usize;
+                let rest = p.crossfade_rest();
+                assert!(rest.is_some());
+                drop(p);
+
+                let want = crossed(&a, &b, 44_100);
+                let q = anew(at, rest.clone());
+                assert!(q.crossfading() && Arc::ptr_eq(&q.heard(), &b));
+                let mut out = Vec::new();
+                while out.len() < 90_000 {
+                    full(&q, 500);
+                    out.extend(callback(&q, 500));
+                }
+                let fade = (44_100.0 * FADE_SECS) as usize;
+                let from = 100_000 - 44_100 + at;
+                for i in fade..want.len() - from {
+                    assert!((out[i] - want[from + i]).abs() < 1e-6, "processing {processing}, frame {i}: {} vs {}", out[i], want[from + i]);
+                }
+                assert!(!q.crossfading());
+                q.heard();
+                drop((q, rest));
+                assert_eq!(Arc::strong_count(&a), 1, "A is no longer kept");
+            }
+        }
+
+        /// Only where the new playback starts inside the overlap, and can mix the two.
+        #[test]
+        fn a_crossfade_is_taken_up_only_inside_its_overlap() {
+            let (a, b) = (ramp(44_100, 0, 10_000), ramp(44_100, 50_000, 8_000));
+            let start = |track: &Arc<Track>, start_frame| {
+                let rest = CrossfadeRest { before: a.clone(), from: 6_000, len: 4_000 };
+                let plan = Plan { target: 44_100.0, start_frame, lossy: None, resampled: false, processing: false, dop: false, encode: None, route: stereo_route() };
+                Playback::new(track.clone(), &PlayOptions { crossfade: Some(rest), ..PlayOptions::default() }, &plan, 44_100.0).unwrap()
+            };
+            assert!(start(&b, 3_999).crossfading());
+            assert!(!start(&b, 4_000).crossfading());
+            assert!(!start(&ramp(48_000, 0, 8_000), 0).crossfading());
         }
 
         #[test]
@@ -4163,9 +4483,11 @@ pub(crate) mod tests {
                     boundary: AtomicU64::new(NO_BOUNDARY),
                     flush_gen: AtomicU64::new(0),
                     flush_ack: AtomicU64::new(0),
+                    seeking: AtomicBool::new(false),
                     render_done: AtomicBool::new(false),
                     tail_out: AtomicBool::new(false),
                     quit: AtomicBool::new(false),
+                    turns: AtomicU64::new(0),
                     peak: AtomicU32::new(0),
                     underruns: AtomicU64::new(0),
                     starved: AtomicBool::new(false),

@@ -127,8 +127,8 @@ private struct PageSizing: ViewModifier {
 /// The outputs to play to (DevicePicker.svelte): the list, read again while the sheet is open,
 /// the one picked marked with the signal's dot. On the Mac, network players in a group of their
 /// own (looked for while the sheet is open), a network player's volume, and exclusive access;
-/// on the iPhone (whose core has no network players), how its one output works. DoP where the
-/// output takes it.
+/// on the iPhone (whose core has no network players), the system's picker under its one output
+/// (``RoutePickerRow``) and how that one works. DoP where the output takes it.
 struct OutputSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
@@ -143,6 +143,9 @@ struct OutputSheet: View {
             List {
                 Section {
                     ForEach(local) { row($0) }
+                    #if os(iOS)
+                    RoutePickerRow().modifier(OutputRowGround())
+                    #endif
                 } header: {
                     // (The list's name, as DevicePicker.svelte's listbox has it.)
                     Text(s.t("dev.list")).font(BrandType.section).foregroundStyle(Palette.on).textCase(nil)

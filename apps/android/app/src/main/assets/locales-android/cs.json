@@ -42,12 +42,5 @@
   "settings.backupConfirm": "Nahradit současné nastavení tím, které uložil BitSpring {version}? Aplikace se znovu spustí.",
   "settings.backupRestoreNow": "Obnovit",
   "settings.backupFailed": "Nepovedlo se: {detail}",
-  "lib.wholeStorage": "Všechny složky",
-  "sleep.title": "Časovač vypnutí",
-  "sleep.help": "Sám pozastaví hudbu, i s vypnutou obrazovkou.",
-  "sleep.minutes": "{n} min",
-  "sleep.track": "Až skončí skladba",
-  "sleep.left": "Hudba se pozastaví za {time}",
-  "sleep.leftTrack": "Hudba se pozastaví, až skončí skladba",
-  "sleep.off": "Vypnout"
+  "lib.wholeStorage": "Všechny složky"
 }

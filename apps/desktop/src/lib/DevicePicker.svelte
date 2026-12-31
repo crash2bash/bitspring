@@ -8,13 +8,14 @@
 
   let {
     devices,
-    selected = $bindable(),
+    selected,
     exclusive = $bindable(),
     dopDevices = $bindable(),
     fixedVolumeOutputs = $bindable(),
     open = $bindable(false),
     bitPerfect,
     onbitperfect,
+    onpick,
     playing = null,
     dsdEncoded = false,
     onrefresh,
@@ -33,6 +34,8 @@
      *  whether it is on. */
     bitPerfect: { offer: BitPerfectOffer; on: boolean };
     onbitperfect: (on: boolean) => void;
+    /** Output `uid` was picked (the one picked already too: now it is the listener's choice). */
+    onpick: (uid: string) => void;
     /** What the picked output runs at for the loaded track ("96 kHz", "DSD256"), which the
      *  list's own rate (read when the list was) doesn't follow. Null: nothing is loaded. */
     playing?: string | null;
@@ -119,7 +122,7 @@
   }
 
   function choose(uid: string) {
-    selected = uid;
+    onpick(uid);
     open = false;
   }
 

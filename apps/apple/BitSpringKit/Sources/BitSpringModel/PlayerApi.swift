@@ -46,13 +46,16 @@ public struct PlayerApi: Sendable {
         let dop: Bool
         let index: Int?
         let paused: Bool
+        let ifRev: Int64?
     }
 
+    /// `ifRev`: only while what is loaded is still what `now_rev` said then; else the core
+    /// answers `playSuperseded` and what plays goes on.
     public func playFile(
         _ path: String, deviceUid: String, exclusive: Bool, startAt: Double = 0, dop: Bool = false,
-        index: Int? = nil, paused: Bool = false
+        index: Int? = nil, paused: Bool = false, ifRev: Int64? = nil
     ) async throws -> NowPlaying {
-        try await backend.call("play_file", PlayFile(path: path, deviceUid: deviceUid, exclusive: exclusive, startAt: startAt, dop: dop, index: index, paused: paused))
+        try await backend.call("play_file", PlayFile(path: path, deviceUid: deviceUid, exclusive: exclusive, startAt: startAt, dop: dop, index: index, paused: paused, ifRev: ifRev))
     }
 
     /// Fade over a few ms at pause, seek, stop and a change of track (applies at once).
@@ -108,6 +111,19 @@ public struct PlayerApi: Sendable {
     /// place with it (only if it plays there).
     public func setDsp(_ deviceUid: String, _ settings: DspSettings, dop: Bool? = nil) async throws -> DspResult {
         try await backend.call("set_dsp", SetDsp(deviceUid: deviceUid, settings: settings, dop: dop))
+    }
+
+    private struct SetDsdWire: Encodable {
+        let deviceUid: String
+        let dop: Bool
+        // (Native DSD is Android's own USB driver's.)
+        let native = false
+    }
+
+    /// How DSD goes to output `deviceUid`, on which something plays that needn't start again for
+    /// it (a PCM track): the queue's next DSD track goes that way.
+    public func setDsdWire(_ deviceUid: String, dop: Bool) async throws {
+        try await backend.call("set_dsd_wire", SetDsdWire(deviceUid: deviceUid, dop: dop))
     }
 
     private struct BitPerfectOutputs: Encodable {

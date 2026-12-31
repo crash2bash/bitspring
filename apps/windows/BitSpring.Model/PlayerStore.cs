@@ -97,7 +97,10 @@ public sealed partial class PlayerStore : ObservableObject
     /// and an older start neither begins there nor has its answer shown here.
     /// </summary>
     private int playSeq;
-    /// <summary>The queue entry the latest start is starting (−1: none on its way): the channel check overtaking it plays it afterwards.</summary>
+
+    /// <summary>What still plays was taken out of the queue while the next start is on its way: should that fail, it stops.</summary>
+    private bool stopIfNotStarted;
+    /// <summary>The queue entry the latest start is starting, wherever it is moved meanwhile (−1: none on its way): the channel check overtaking it plays it afterwards.</summary>
     private int starting = -1;
 
     /// <summary>The core's error for a numbered start overtaken while its file opened (it didn't begin).</summary>
@@ -159,6 +162,7 @@ public sealed partial class PlayerStore : ObservableObject
         eqHintDismissed = [.. settings.StringList("eqHintDismissed")];
         PlayedFrom = PlayedFrom.Decode(settings.String("playedFrom", ""));
         FolderPlayOn = settings.Bool("folderPlayOn", true);
+        PlayOnPlug = settings.Bool("playOnPlug", false);
         playOnTail = settings.String("folderPlayOnTail", "") is { Length: > 0 } tail ? tail : null;
         Strings = strings;
         ready = true;
@@ -433,7 +437,11 @@ public sealed partial class PlayerStore : ObservableObject
 
     // Any change of state: what is shown follows.
     partial void OnStringsChanged(Strings value) => Refresh();
-    partial void OnStatusChanged(Status value) => Refresh();
+    partial void OnStatusChanged(Status value)
+    {
+        FollowSleep();
+        Refresh();
+    }
     partial void OnNowChanged(NowPlaying? value) => Refresh();
     partial void OnErrorChanged(UiError? value) => Refresh();
     partial void OnQueueChanged(IReadOnlyList<string> value) => Refresh();
@@ -488,7 +496,7 @@ public sealed partial class PlayerStore : ObservableObject
         Position = Math.Clamp((Testing ? null : waiting?.Position) ?? Status.Position, 0, Math.Max(Duration, 0));
         PositionText = shown is null ? "–:––" : Format.Clock(Position);
         DurationText = shown is null ? "–:––" : Format.Clock(Duration);
-        Readout = Readout.Of(Now, Status, DeviceName, s, Error is { } e ? s.ErrorLine(e) : null);
+        Readout = Readout.Of(Now, Status, DeviceName, s, Error is { } e ? s.ErrorLine(e) : null, Testing, Now is null && !Testing ? shown?.Title : null);
         Dsp = DspOf(SelectedKey);
         EqName = EqState?.PresetName(SelectedKey);
         // (Bit-perfect mode passes the output's processing by, the lossy headroom too: nothing is
@@ -503,6 +511,8 @@ public sealed partial class PlayerStore : ObservableObject
             : s.List(s.T(SignalState == SignalState.BitPerfect ? "signal.bitPerfect" : "signal.processing"), s.LiveRate(live));
         OutputDot = SignalState != SignalState.None ? SignalState
             : Device?.BitPerfectCapable != false ? SignalState.BitPerfect : SignalState.Processed;
+        CanSleepAfterTrack = shown is not null && !ended && !Testing;
+        ShowSleep();
         RefreshQueueRows();
         FollowEqHint();
         KeepIfChanged();
@@ -561,7 +571,7 @@ public sealed partial class PlayerStore : ObservableObject
         for (int i = 0; i < q.Paths.Count; i++)
         {
             string path = q.Paths[i];
-            var row = new QueueRow(i, s.Num(i + 1), path, Label(path), lengths[i] is double l ? Format.Clock(l) : null) { IsCurrent = i == q.Index };
+            var row = new QueueRow(i, s.Num(i + 1), path, Label(path), lengths[i] is double l ? Format.Clock(l) : null) { IsCurrent = i == q.Index, CanDown = i < q.Paths.Count - 1 };
             if (i == QueueRows.Count)
             {
                 QueueRows.Add(row);
@@ -572,7 +582,8 @@ public sealed partial class PlayerStore : ObservableObject
             }
             else
             {
-                QueueRows[i].IsCurrent = i == q.Index;
+                QueueRows[i].IsCurrent = row.IsCurrent;
+                QueueRows[i].CanDown = row.CanDown;
             }
         }
         while (QueueRows.Count > q.Paths.Count)
@@ -747,8 +758,10 @@ public sealed partial class PlayerStore : ObservableObject
             return;
         }
         visible = on;
+        CountSleep();
         if (on)
         {
+            ShowSleep();
             PollNow();
         }
         else
@@ -861,9 +874,19 @@ public sealed partial class PlayerStore : ObservableObject
         statusFrom = Math.Max(statusFrom, asked);
         bool released = Status.Active && !s.Active && Now is not null && s.AdvanceError is null;
         statusAt = Stopwatch.GetTimestamp();
-        if (s.Finished)
+        // (Waiting to resume, what has finished in the core was a test. And a jump back from the
+        // queue's end plays its last track again. While the core lets the output go its answer is
+        // the one before, "buffering": nothing to go by.)
+        if (!Testing && !InBlindTest && waiting is null)
         {
-            ended = true;
+            if (s.Finished)
+            {
+                ended = true;
+            }
+            else if (s.Active && !s.Buffering)
+            {
+                ended = false;
+            }
         }
         Status = s;
         // At the end of the queue the core lets the DAC go and its rate goes back to the
@@ -878,6 +901,7 @@ public sealed partial class PlayerStore : ObservableObject
         {
             return;
         }
+        bool started = s.NowRev != knownRev;
         knownRev = s.NowRev;
         nowStale = false;
         int seq = signalSeq;
@@ -909,6 +933,12 @@ public sealed partial class PlayerStore : ObservableObject
         if (s.AdvanceError is { } advance)
         {
             Error = new UiError("err.play", advance.Name, advance.Error);
+        }
+        else if (started && s.Active && n is not null && Error?.Key == "err.play")
+        {
+            // (Refused before, after a long pause say: Play pressed again, and the core could
+            // start it this time.)
+            Error = null;
         }
     }
 
@@ -977,7 +1007,6 @@ public sealed partial class PlayerStore : ObservableObject
         starting = i;
         Loading = true;
         Testing = false;
-        int from = q.Index;
         NowPlaying n;
         string? asked = null;
         try
@@ -1000,7 +1029,14 @@ public sealed partial class PlayerStore : ObservableObject
             {
                 return;
             }
-            starting = -1;
+            (i, starting) = (starting, -1);
+            if (stopIfNotStarted)
+            {
+                // (Numbered: a start asked for since begins all the same.)
+                stopIfNotStarted = false;
+                Quietly(api.StopAsync(mine));
+                ShowNow(null);
+            }
             if (e is CoreException { Code: Superseded })
             {
                 Loading = false;
@@ -1014,11 +1050,23 @@ public sealed partial class PlayerStore : ObservableObject
             Error = new UiError("err.play", Label(path), PlayerApi.EngineErrorOf(e));
             // Waiting to resume, the place stays; another entry that didn't start waits in its
             // stead, from its start (as Play would try it next).
-            if (waiting is not null && i != from)
+            if (waiting is not null && i != q.Index)
             {
                 waiting = Waiting.Start;
             }
             SetIndex(i);
+            // The output refused it in mid-track, and the core let the track go for the try: it
+            // waits at its place, for Play or for its output to come back.
+            if (waiting is null && startAt > 0 && !await ActiveAsync())
+            {
+                if (mine != playSeq)
+                {
+                    return;
+                }
+                double length = Now?.Path == path ? Now.Duration : 0;
+                ShowNow(null);
+                waiting = new Waiting(startAt, length);
+            }
             Refresh();
             Loading = false;
             PollNow();
@@ -1030,7 +1078,9 @@ public sealed partial class PlayerStore : ObservableObject
         {
             return;
         }
+        int at = starting;
         starting = -1;
+        stopIfNotStarted = false;
         ShowNow(n);
         knownRev = n.Rev;
         ended = false;
@@ -1051,11 +1101,30 @@ public sealed partial class PlayerStore : ObservableObject
             SourceTruncated = null,
             Crossfading = false,
         };
-        SetIndex(i);
+        SetIndex(at);
+        // (Entries taken out or moved while its file opened have shifted it: the core still has the
+        // place it was asked at.)
+        if (at != i)
+        {
+            MirrorQueue();
+        }
         Error = null;
         Loading = false;
         // (The core's `player` event follows too; this shows the new state at once.)
         PollNow();
+    }
+
+    /// <summary>Whether the core has a track loaded (yes, too, when it can't say).</summary>
+    private async Task<bool> ActiveAsync()
+    {
+        try
+        {
+            return (await OnUi(api.StatusAsync())).Active;
+        }
+        catch (Exception)
+        {
+            return true;
+        }
     }
 
     /// <summary>Plays queue entry <paramref name="index"/> from its start.</summary>
@@ -1213,7 +1282,7 @@ public sealed partial class PlayerStore : ObservableObject
         }
     }
 
-    /// <summary>Takes entry <paramref name="index"/> out of the queue; the one playing stops.</summary>
+    /// <summary>Takes entry <paramref name="index"/> out of the queue; the one playing (or being started) stops.</summary>
     public void Remove(int index)
     {
         if (index < 0 || index >= q.Paths.Count)
@@ -1221,6 +1290,32 @@ public sealed partial class PlayerStore : ObservableObject
             return;
         }
         var (rest, current) = q.Removing(index);
+        bool opening = index == starting;
+        // (A queue just replaced still has the old one's index: what plays is then none of its.)
+        bool plays = rest.Index >= 0 && rest.Index < rest.Paths.Count && rest.Paths[rest.Index] == Now?.Path;
+        if (opening && !current && waiting is null && Status.HasLiveSignal && plays)
+        {
+            // Another track plays on until this one is open. It starts again where it is: newer,
+            // that keeps the one taken out from beginning, and what plays is the queue's either way.
+            var (at, paused) = (PositionNow(), Status.Paused);
+            SetQueue(rest);
+            _ = PlayIndexNowAsync(rest.Index, at, paused);
+            return;
+        }
+        if (opening)
+        {
+            // No longer wanted: numbered, the stop keeps it from beginning in the core once its
+            // file is open (as in ClearQueue).
+            int mine = ++playSeq;
+            Quietly(api.StopAsync(mine));
+            starting = -1;
+            stopIfNotStarted = false;
+            Loading = false;
+        }
+        else if (index < starting)
+        {
+            starting--;
+        }
         if (current && waiting is not null)
         {
             // The track waited at taken out: the next one waits in its place, from its start (the
@@ -1230,16 +1325,37 @@ public sealed partial class PlayerStore : ObservableObject
             SetWaiting(any ? Waiting.Start : null);
             return;
         }
+        if (opening && waiting is null)
+        {
+            // (What played till then has stopped with it.)
+            SetQueue(rest with { Index = -1 });
+            ShowNow(null);
+            return;
+        }
         SetQueue(rest);
+        // (Another entry on its way takes its place in the core: a stop could come in after it. If
+        // that one doesn't start, it is stopped then.)
         if (current && !Testing)
         {
+            if (starting >= 0)
+            {
+                stopIfNotStarted = true;
+                return;
+            }
             Quietly(api.StopAsync());
             ShowNow(null);
         }
     }
 
-    /// <summary>The entries at <paramref name="from"/> dragged to before <paramref name="to"/>; what plays goes on playing.</summary>
-    public void Move(IReadOnlyCollection<int> from, int to) => SetQueue(q.Moving(from, to));
+    /// <summary>The entries at <paramref name="from"/> moved to before <paramref name="to"/>; what plays goes on playing.</summary>
+    public void Move(IReadOnlyCollection<int> from, int to)
+    {
+        if (starting >= 0)
+        {
+            starting = (q with { Index = starting }).Moving(from, to).Index;
+        }
+        SetQueue(q.Moving(from, to));
+    }
 
     /// <summary>Stops, and empties the queue (the place kept goes with it: that is what the listener means).</summary>
     [RelayCommand]
@@ -1251,6 +1367,7 @@ public sealed partial class PlayerStore : ObservableObject
         int mine = ++playSeq;
         Quietly(api.StopAsync(mine));
         starting = -1;
+        stopIfNotStarted = false;
         Loading = false;
         Testing = false;
         waiting = null;
@@ -1353,7 +1470,13 @@ public sealed partial class PlayerStore : ObservableObject
         Shuffle = on;
         settings.Put("shuffle", on);
         MirrorModes();
-        SetQueue(q.Reordered(on ? PlayOrder.Shuffled(q.Paths.Count, q.Index, Random.Shared) : PlayOrder.Straight(q.Straight)));
+        var order = on ? PlayOrder.Shuffled(q.Paths.Count, q.Index, Random.Shared) : PlayOrder.Straight(q.Straight);
+        if (starting >= 0)
+        {
+            // (The entry still opening moves with the others: see Move.)
+            starting = (q with { Index = starting }).Reordered(order).Index;
+        }
+        SetQueue(q.Reordered(order));
         // (The queue may stand as it did, when its order was the straight one already.)
         WatchPlayOn();
     }

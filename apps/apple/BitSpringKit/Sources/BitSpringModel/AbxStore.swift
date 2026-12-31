@@ -32,6 +32,8 @@ public final class AbxStore {
     @ObservationIgnored private let player: PlayerStore
     /// What the test interrupted.
     @ObservationIgnored private var interrupted: Interrupted?
+    /// The sleep timer there was as the test began.
+    @ObservationIgnored private var sleep: SleepTimer?
     /// Each test its own number: answers for a closed one are dropped.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var timer: Task<Void, Never>?
@@ -54,6 +56,7 @@ public final class AbxStore {
     public func start(_ next: AbxRequest) {
         guard request == nil else { return }
         interrupted = player.interruption()
+        sleep = player.status.sleep
         generation += 1
         let mine = generation
         view = AbxView()
@@ -168,7 +171,7 @@ public final class AbxStore {
     @discardableResult
     public func close(resume: Bool = true) -> Task<Void, Never> {
         guard request != nil else { return Task {} }
-        let was = interrupted
+        let (was, sleep) = (interrupted, sleep)
         interrupted = nil
         request = nil
         generation += 1
@@ -191,10 +194,11 @@ public final class AbxStore {
             end?()
             player.handOver(false)
             let outputGone = await player.lookAtOutputsMissed()
-            let active = (try? await api.status())?.active ?? false
-            guard resume, var was, resumeAfterAbx(was, queue: player.queue, active: active) else { return }
-            // (Its output went during the test: not out loud on another one.)
-            if outputGone { was.paused = true }
+            let status = try? await api.status()
+            guard resume, var was, resumeAfterAbx(was, queue: player.queue, active: status?.active ?? false) else { return }
+            // (Its output went during the test: not out loud on another one. Nor after the sleep
+            // timer's time, which came during it.)
+            if outputGone || (status != nil && ranOut(sleep, now: status?.sleep)) { was.paused = true }
             await player.resume(was).value
         }
     }

@@ -65,11 +65,14 @@ public sealed class OutputPlugTests
         Assert.Null(OutputPlug.Plugged([], [Speakers, Dac], "speakers"));
     }
 
-    private static async Task<(PlayerStore Store, FakeBackend Core, UiSettings Settings)> Start(string selected, params string[] away)
+    private static Task<(PlayerStore Store, FakeBackend Core, UiSettings Settings)> Start(string selected, params string[] away) =>
+        Start(playOnPlug: false, selected, away);
+
+    private static async Task<(PlayerStore Store, FakeBackend Core, UiSettings Settings)> Start(bool playOnPlug, string selected, params string[] away)
     {
         var core = new FakeBackend(FakeScene.BitPerfect, new ManualTime());
         core.SetOutputsAway(away);
-        var settings = new UiSettings(new JsonObject { ["device"] = selected });
+        var settings = new UiSettings(new JsonObject { ["device"] = selected, ["playOnPlug"] = playOnPlug });
         var store = new PlayerStore(new PlayerApi(core), settings, Texts.English, InlineDispatcher.Instance);
         store.AdoptQueue(core.SampleQueue, core.StartIndex);
         store.RememberDurations(core.SampleDurations);
@@ -264,6 +267,189 @@ public sealed class OutputPlugTests
             await Task.Delay(10, TestContext.Current.CancellationToken);
         }
         Assert.Equal(FakeBackend.Speakers, store.Selected);
+        Assert.False(store.Playing);
+    }
+
+    // MARK: "Play when headphones are connected"
+
+    [Fact]
+    public async Task SwitchedOnPausedMusicPlaysAtTheDacPluggedIn()
+    {
+        var (store, core, _) = await Start(playOnPlug: true, FakeBackend.Speakers, FakeBackend.Q7);
+        core.Announce("remote", """{"kind":"pause"}""");
+        Assert.False(store.Playing);
+        core.SetOutputsAway([], FakeBackend.Q7);
+        Assert.Equal(FakeBackend.Q7, store.Selected);
+        Assert.True(store.Playing);
+        Assert.Equal("1:17", store.PositionText);
+        // Moved there paused, then played on: started once.
+        Assert.Equal(1, core.Plays);
+    }
+
+    [Fact]
+    public async Task ItIsOffUnlessSwitchedOnAndKept()
+    {
+        var settings = new UiSettings(new JsonObject());
+        var api = new PlayerApi(new FakeBackend(FakeScene.Empty, new ManualTime()));
+        var store = new PlayerStore(api, settings, Texts.English, InlineDispatcher.Instance);
+        Assert.False(store.PlayOnPlug);
+        store.SetPlayOnPlug(true);
+        Assert.True(settings.Bool("playOnPlug", false));
+        Assert.True(new PlayerStore(api, settings, Texts.English, InlineDispatcher.Instance).PlayOnPlug);
+        await settings.FlushAsync();
+    }
+
+    [Fact]
+    public async Task TheOutputLeftBehindBackPlaysOnToo()
+    {
+        var (store, core, _) = await Start(playOnPlug: true, FakeBackend.Q7);
+        core.SetOutputsAway([FakeBackend.Q7]);
+        Assert.Equal(FakeBackend.Speakers, store.Selected);
+        Assert.False(store.Playing);
+        // Plugged in again: picked again, and the music goes on there.
+        core.SetOutputsAway([], FakeBackend.Q7);
+        Assert.Equal(FakeBackend.Q7, store.Selected);
+        Assert.True(store.Playing);
+        Assert.Equal("1:17", store.PositionText);
+    }
+
+    [Fact]
+    public async Task BackAfterAMomentIsNoPlug()
+    {
+        var (store, core, _) = await Start(playOnPlug: true, FakeBackend.Q7);
+        core.SetOutputsAway([FakeBackend.Q7]);
+        core.SetOutputsAway([]);
+        Assert.Equal(FakeBackend.Q7, store.Selected);
+        Assert.False(store.Playing);
+    }
+
+    [Fact]
+    public async Task TheOnlyOutputBackWhilePickedPlaysOn()
+    {
+        var (store, core, _) = await Start(playOnPlug: true, FakeBackend.Q7, FakeBackend.Speakers, FakeBackend.Headphones);
+        await store.PlayIndexAsync(1);
+        // No other output: the one that went stays picked.
+        core.SetOutputsAway([FakeBackend.Q7, FakeBackend.Speakers, FakeBackend.Headphones]);
+        Assert.Equal(FakeBackend.Q7, store.Selected);
+        Assert.False(store.Playing);
+        core.SetOutputsAway([FakeBackend.Speakers, FakeBackend.Headphones], FakeBackend.Q7);
+        Assert.True(store.Playing);
+        Assert.Equal("II. Adagio", store.Title);
+    }
+
+    [Fact]
+    public async Task AStoppedQueuePlaysItsTrackAndAFinishedOneDoesNot()
+    {
+        var (store, core, _) = await Start(playOnPlug: true, FakeBackend.Speakers, FakeBackend.Q7);
+        core.Announce("remote", """{"kind":"stop"}""");
+        Assert.False(store.Status.Active);
+        core.SetOutputsAway([], FakeBackend.Q7);
+        Assert.True(store.Playing);
+        Assert.Equal("I. Allegro", store.Title);
+
+        var time = new ManualTime();
+        core = new FakeBackend(FakeScene.BitPerfect, time);
+        core.SetOutputsAway([FakeBackend.Q7]);
+        store = new PlayerStore(new PlayerApi(core), new UiSettings(new JsonObject { ["device"] = FakeBackend.Speakers, ["playOnPlug"] = true }), Texts.English, InlineDispatcher.Instance);
+        store.AdoptQueue(core.SampleQueue, 3);
+        await store.LoadAsync();
+        time.Advance(TimeSpan.FromHours(1));
+        await store.RefreshAsync();
+        Assert.True(store.Status.Finished);
+        core.SetOutputsAway([], FakeBackend.Q7);
+        Assert.Equal(FakeBackend.Q7, store.Selected);
+        Assert.False(store.Playing);
+        Assert.Equal(0, core.Plays);
+    }
+
+    [Fact]
+    public async Task WhatWaitsToResumeStartsAtItsPlace()
+    {
+        var core = new FakeBackend(FakeScene.Empty, new ManualTime());
+        core.SetOutputsAway([FakeBackend.Q7]);
+        var store = new PlayerStore(new PlayerApi(core), new UiSettings(new JsonObject { ["device"] = FakeBackend.Speakers, ["playOnPlug"] = true }), Texts.English, InlineDispatcher.Instance);
+        await store.LoadAsync();
+        await store.AddPathsAsync(FakeLibrary.PlayerAlbum, play: false);
+        await store.SeekAsync(100);
+        Assert.Equal(0, core.Plays);
+        core.SetOutputsAway([], FakeBackend.Q7);
+        Assert.Equal(1, core.Plays);
+        Assert.True(store.Playing);
+        Assert.Equal("1:40", store.PositionText);
+    }
+
+    [Fact]
+    public async Task ADacThatWontOpenOrADisplayStartsNothing()
+    {
+        var (store, core, _) = await Start(playOnPlug: true, FakeBackend.Speakers, FakeBackend.Q7);
+        core.Announce("remote", """{"kind":"pause"}""");
+        core.WontOpen.Add(FakeBackend.Q7);
+        core.SetOutputsAway([], FakeBackend.Q7);
+        // Back on the speakers, still paused: never out loud there.
+        Assert.Equal(FakeBackend.Speakers, store.Selected);
+        Assert.False(store.Playing);
+        Assert.Null(store.Error);
+
+        // Bluetooth headphones don't take the sound from a wire, nor start it there.
+        (store, core, _) = await Start(playOnPlug: true, FakeBackend.Q7, FakeBackend.Headphones);
+        core.Announce("remote", """{"kind":"pause"}""");
+        core.SetOutputsAway([], FakeBackend.Headphones);
+        Assert.Equal(FakeBackend.Q7, store.Selected);
+        Assert.False(store.Playing);
+    }
+
+    [Theory]
+    [InlineData("Usb", true)]
+    [InlineData("Bluetooth", true)]
+    [InlineData("BuiltIn", true)]
+    [InlineData("Hdmi", false)]
+    [InlineData("Virtual", false)]
+    public void OnlyHeadphonesAndDacsStartTheMusic(string transport, bool plays) =>
+        Assert.Equal(plays, OutputPlug.PlaysWhenPlugged(Output("x", transport)));
+
+    [Fact]
+    public async Task AnOutputThatWontOpenLosesNoPlace()
+    {
+        var (store, core, _) = await Start(playOnPlug: false, FakeBackend.Speakers);
+        await store.SeekAsync(100);
+        core.WontOpen.Add(FakeBackend.Q7);
+        store.PickDevice(FakeBackend.Q7);
+        await store.RefreshAsync();
+        Assert.Equal("err.play", store.Error?.Key);
+        Assert.False(store.Playing);
+        Assert.Equal("1:40", store.PositionText);
+        // Free again: Play goes on from there.
+        core.WontOpen.Clear();
+        await store.TogglePauseAsync();
+        Assert.True(store.Playing);
+        Assert.Null(store.Error);
+        Assert.Equal("1:40", store.PositionText);
+    }
+
+    [Fact]
+    public async Task PulledOutAgainWhileTheTrackOpensItStaysSilent()
+    {
+        var core = new FakeBackend(FakeScene.Empty, new ManualTime());
+        core.SetOutputsAway([FakeBackend.Q7]);
+        var slow = new SlowCore(core);
+        var store = new PlayerStore(new PlayerApi(slow), new UiSettings(new JsonObject { ["device"] = FakeBackend.Speakers, ["playOnPlug"] = true }), Texts.English, InlineDispatcher.Instance);
+        await store.LoadAsync();
+        await store.AddPathsAsync(FakeLibrary.PlayerAlbum, play: false);
+        slow.Held.Add("play_file");
+        core.SetOutputsAway([], FakeBackend.Q7);
+        Assert.True(store.Loading);
+        // Gone while the file opened, and the list read by someone else (the output panel).
+        slow.Held.Clear();
+        core.SetOutputsAway([FakeBackend.Q7]);
+        await store.RefreshDevicesAsync();
+        await slow.ReleaseAsync();
+        for (int i = 0; i < 300 && store.Selected != FakeBackend.Speakers; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.Equal(FakeBackend.Speakers, store.Selected);
+        Assert.False(store.Playing);
+        await Task.Delay(200, TestContext.Current.CancellationToken);
         Assert.False(store.Playing);
     }
 }

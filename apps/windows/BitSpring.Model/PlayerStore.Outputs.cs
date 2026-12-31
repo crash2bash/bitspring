@@ -1,9 +1,11 @@
 using System.Text.Json;
+using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BitSpring.Model;
 
 // A DAC or headphones plugged in or pulled out (OutputPlug.cs; the Apple app's PlayerStore,
-// "Outputs"): the music moves to what was plugged in, and pauses when its output goes.
+// "Outputs"): the music moves to what was plugged in, playing on there if the listener wants that
+// ("Play when headphones are connected"), and pauses when its output goes.
 public sealed partial class PlayerStore
 {
     /// <summary>How long to wait for an output plugged in to be listed, before each look.</summary>
@@ -18,6 +20,20 @@ public sealed partial class PlayerStore
 
     /// <summary>The pause of what played on an output that went.</summary>
     private Task? pausing;
+
+    /// <summary>The move back to the output left behind (<see cref="PickAgainOnceBackAsync"/>), until what plays is there.</summary>
+    private Task comingBack = Task.CompletedTask;
+
+    /// <summary>Music paused or stopped plays on at an output plugged in (<c>playOnPlug</c>, off unless switched on).</summary>
+    [ObservableProperty]
+    public partial bool PlayOnPlug { get; private set; }
+
+    /// <summary>"Play when headphones are connected" on or off, from the next plug on.</summary>
+    public void SetPlayOnPlug(bool on)
+    {
+        PlayOnPlug = on;
+        settings.Put("playOnPlug", on);
+    }
 
     /// <summary>Bumped on every plug and every output picked by hand: a plug still waiting for its output gives way to whatever came after it.</summary>
     private int plugs;
@@ -64,7 +80,8 @@ public sealed partial class PlayerStore
     /// The system's outputs changed (the core's <c>outputs</c>): the list follows at once, and
     /// what plays moves to a DAC or headphones among the <paramref name="arrived"/>
     /// (<see cref="OutputPlug.Plugged"/>), at its place, paused if it was, with that output's own
-    /// processing. Not during a blind test, nor the channel check.
+    /// processing. Not during a blind test, nor the channel check. With <see cref="PlayOnPlug"/>
+    /// what was paused then plays there.
     /// </summary>
     internal async Task OutputsChangedAsync(IReadOnlyList<string> arrived)
     {
@@ -106,10 +123,19 @@ public sealed partial class PlayerStore
                 break;
             }
         }
+        if (arrived.Count == 0)
+        {
+            return;
+        }
         // (The one picked is among them: it was left behind, and is back. That is the choice,
         // whatever other outputs came with it.)
-        if (arrived.Count == 0 || arrived.Contains(Selected))
+        if (arrived.Contains(Selected))
         {
+            string back = Selected;
+            await OnUi(comingBack);
+            // (Or it stands in for one that went at the same moment.)
+            await OnUi(switching);
+            await PlayOnPlugAsync(back, mine);
             return;
         }
         await TrackOpenedAsync();
@@ -121,7 +147,44 @@ public sealed partial class PlayerStore
         }
         leftBehind = null;
         await MoveByItselfAsync(plugged.Uid);
+        await PlayOnPlugAsync(plugged.Uid, mine);
     }
+
+    /// <summary>
+    /// Output <paramref name="uid"/> was plugged in (the plug numbered <paramref name="mine"/>)
+    /// and is the one picked: with <see cref="PlayOnPlug"/>, what is paused or stopped plays on
+    /// there, once the track has moved. Not if it couldn't be opened there, or another output was
+    /// picked meanwhile.
+    /// </summary>
+    private async Task PlayOnPlugAsync(string uid, int mine)
+    {
+        // (An output that is back is picked again whatever it is; only headphones and DACs start
+        // the music.)
+        bool There() => mine == plugs && Selected == uid && Devices.Any(d => d.Uid == uid && OutputPlug.PlaysWhenPlugged(d));
+        if (!PlayOnPlug || !There())
+        {
+            return;
+        }
+        await TrackOpenedAsync();
+        await CatchUpQuietlyAsync();
+        // (A track still loaded that wasn't opened on this output is another's.)
+        if (!There() || !PausedOnQueue() || (Status.HasLiveSignal && playedOn != uid))
+        {
+            return;
+        }
+        await OnRemoteAsync(new RemoteCommand { Kind = "resume" });
+        // (Pulled out while the track was being opened, which nothing pauses: it must not go on
+        // from the speakers. Another output picked meanwhile is the listener's.)
+        if (!Devices.Any(d => d.Uid == uid))
+        {
+            await PauseForGoneOutputAsync();
+        }
+    }
+
+    /// <summary>Something of the queue's is paused, stopped or waits to resume (not a queue played to its end, nor during a test).</summary>
+    private bool PausedOnQueue() =>
+        !Testing && !InBlindTest && !ended && !Loading && q.Index >= 0 && q.Index < q.Paths.Count
+        && (waiting is not null || !Status.Active || (Status.Paused && !Status.Finished));
 
     /// <summary>
     /// Moves to output <paramref name="uid"/>, plugged in or back, which nobody asked for by name.
@@ -226,7 +289,7 @@ public sealed partial class PlayerStore
             leftBehind = null;
             if (again)
             {
-                _ = MoveByItselfAsync(back);
+                comingBack = MoveByItselfAsync(back);
             }
         }
     }

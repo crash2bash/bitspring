@@ -1,9 +1,9 @@
 namespace BitSpring.Model;
 
-// The quality check as the commands answer it (api.ts's QualityReport; the engine's quality.rs),
-// and the pure parts of quality.ts, QualityDialog.svelte's chart and Library.svelte's album page
-// that decide what is said. The Apple app's Quality.swift is the twin. (The rip check, which asks
-// the CUETools database over the network, is not part of this app yet.)
+// The quality check and the rip check as the commands answer them (api.ts's QualityReport and
+// RipResult; the engine's quality.rs and ripcheck.rs), and the pure parts of quality.ts,
+// QualityDialog.svelte's chart and Library.svelte's album page that decide what is said. The
+// Apple app's Quality.swift is the twin.
 
 /// <summary>What the check concludes (the engine's <c>Verdict</c>): its kind, and for "padded" the bits the file really holds.</summary>
 public sealed record QualityVerdict
@@ -32,6 +32,27 @@ public sealed record QualityReport
     public int Clipped { get; set; }
     /// <summary>Seconds of audio that went into the spectrum (silence left out).</summary>
     public double AnalysedSecs { get; set; }
+}
+
+/// <summary>What checking a CD rip against other people's rips of the disc came to (<c>rip_check</c>, <c>rip_cached</c>).</summary>
+public sealed record RipResult
+{
+    /// <summary>"checked" | "unfit" (not a CD rip that could be checked)</summary>
+    public string Kind { get; set; } = "checked";
+    /// <summary>checked: "verified" | "partly" | "different" | "unknown"</summary>
+    public string? Status { get; set; }
+    /// <summary>Rips in the database with this very audio.</summary>
+    public int Matching { get; set; }
+    /// <summary>Rips of this disc in the database, whatever their audio.</summary>
+    public int Known { get; set; }
+    /// <summary>The shift in samples at which it matched (another pressing when not 0).</summary>
+    public long Offset { get; set; }
+    /// <summary>When partly: per track, the same as in the database (null: can't tell).</summary>
+    public IReadOnlyList<bool?> Tracks { get; set; } = [];
+    /// <summary>When, in Unix seconds.</summary>
+    public long CheckedAt { get; set; }
+    /// <summary>unfit: "format" | "frames" | "length"</summary>
+    public string? Why { get; set; }
 }
 
 /// <summary>How a verdict's badge looks in a track row: suspect in alarm, genuine as a tick, the rest quiet.</summary>
@@ -121,8 +142,52 @@ public static class Quality
     public static bool AlbumChecked(IReadOnlyList<string> paths, IReadOnlyDictionary<string, QualityReport> quality, IReadOnlyDictionary<string, Dynamics> dynamics) =>
         paths.Count > 0 && paths.All(p => quality.ContainsKey(p) && dynamics.ContainsKey(p));
 
+    // MARK: The rip check
+
+    /// <summary>
+    /// What a CD holds: 16 bits, 44.1 kHz, stereo, and not a lossy copy of it (Library.svelte's
+    /// <c>ripFit</c>): the albums the rip check is offered for.
+    /// </summary>
+    public static bool RipFit(IReadOnlyList<LibTrack> tracks) =>
+        tracks.Count > 0 && tracks.All(t => t is { Lossless: true, Bits: 16, SampleRate: 44_100, Channels: 2 });
+
+    /// <summary>"Verify the rip" is offered: nothing known yet, or the database didn't have the disc (and may by now).</summary>
+    public static bool RipOffer(bool fit, RipResult? rip) => fit && rip is null or { Kind: "checked", Status: "unknown" };
+
+    /// <summary>The database's rips disagree with track <paramref name="i"/> (its badge).</summary>
+    public static bool RipMiss(RipResult? rip, int i) =>
+        rip is { Kind: "checked", Status: "partly" } && i >= 0 && i < rip.Tracks.Count && rip.Tracks[i] == false;
+
+    /// <summary>The answer says something is wrong with the rip (its line warns).</summary>
+    public static bool RipBad(RipResult? rip) => rip is { Kind: "checked", Status: "partly" or "different" };
+
+    /// <summary>The track numbers (else places, counted from 1) of the tracks that differ.</summary>
+    public static IReadOnlyList<int> RipBadTracks(RipResult rip, IReadOnlyList<int?> numbers) =>
+        [.. rip.Tracks.Select((same, i) => (same, i)).Where(t => t.same == false).Select(t => (t.i < numbers.Count ? numbers[t.i] : null) ?? t.i + 1)];
+
     extension(Strings s)
     {
+        /// <summary>The rip check's verdict in a sentence, to follow "Rip:" (Library.svelte's <c>ripText</c>). <paramref name="numbers"/>: the album's track numbers, in disc order.</summary>
+        public string RipText(RipResult rip, IReadOnlyList<int?> numbers)
+        {
+            if (rip.Kind == "unfit")
+            {
+                return s.T($"rip.unfit.{rip.Why ?? "format"}");
+            }
+            switch (rip.Status)
+            {
+                case "verified":
+                    return s.Sentences(s.Tn("rip.verified", rip.Matching), rip.Offset != 0 ? s.T("rip.pressing", ("n", s.Num(Math.Abs(rip.Offset), 0))) : null);
+                case "partly":
+                    var bad = RipBadTracks(rip, numbers);
+                    return s.Tn("rip.partly", bad.Count, ("tracks", s.List([.. bad.Select(n => s.Num(n))])));
+                case "different":
+                    return s.Tn("rip.different", rip.Known);
+                default:
+                    return s.T("rip.unknown");
+            }
+        }
+
         public string VerdictLabel(string kind) => s.T($"q.v.{kind}");
 
         /// <summary>The sentence <see cref="Detail"/> picked, its figures filled in.</summary>

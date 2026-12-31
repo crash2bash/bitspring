@@ -104,7 +104,13 @@ const libUnder = (dir: string, parent: string) => dir === parent || dir.startsWi
 
 let mockVolume = 35;
 let mockRemote = false;
-const devices: Device[] = [
+/** ?linux: a Linux desktop's outputs, as ALSA lists them, System sound first. */
+const linuxDevices: Device[] = [
+  { uid: "alsa:default", key: "alsa:default", name: "System sound", transport: "Virtual", channels: 2, rates: [48000], nominalRate: 48000, isDefault: true, bitPerfectCapable: false, maxDop: null, network: false, model: null, protocol: null },
+  { uid: "alsa:PCH:0", key: "alsa:PCH:0", name: "Built-in speakers / headphones", transport: "BuiltIn", channels: 2, rates: [44100, 48000, 96000, 192000], nominalRate: 192000, isDefault: false, bitPerfectCapable: true, maxDop: null, network: false, model: null, protocol: null },
+  { uid: "alsa:Dongle:0", key: "alsa:Dongle:0", name: "USB-C headphones", transport: "Usb", channels: 2, rates: [44100, 48000, 96000], nominalRate: 96000, isDefault: false, bitPerfectCapable: true, maxDop: null, network: false, model: null, protocol: null },
+];
+const allDevices: Device[] = [
   { uid: "q7", key: "q7", name: "USB DAC", transport: "Usb", channels: 2, rates: [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000], nominalRate: 44100, isDefault: true, bitPerfectCapable: true, maxDop: 256, network: false, model: null, protocol: null },
   { uid: "spk", key: "spk", name: "Built-in Speakers", transport: "BuiltIn", channels: 2, rates: [44100, 48000, 88200, 96000], nominalRate: 44100, isDefault: false, bitPerfectCapable: true, maxDop: null, network: false, model: null, protocol: null },
   { uid: "air", key: "air", name: "AirPods Pro", transport: "Bluetooth", channels: 2, rates: [24000, 48000], nominalRate: 48000, isDefault: false, bitPerfectCapable: false, maxDop: null, network: false, model: null, protocol: null },
@@ -112,6 +118,67 @@ const devices: Device[] = [
   { uid: "upnp:sonos", key: "upnp:sonos", name: "Kitchen", transport: "Network", channels: 2, rates: [44100, 48000], nominalRate: 0, isDefault: false, bitPerfectCapable: true, maxDop: null, network: true, model: "Sonos Era 100", protocol: "UPnP" },
   { uid: "cast:shield", key: "cast:shield", name: "Living Room TV", transport: "Network", channels: 2, rates: [44100, 48000, 88200, 96000], nominalRate: 0, isDefault: false, bitPerfectCapable: true, maxDop: null, network: true, model: "SHIELD Android TV", protocol: "Chromecast" },
 ];
+/** Outputs pulled out: ?away=q7,alsa:Dongle:0 from the start, or as `bitspring` below has it. */
+const mockAway = new Set((new URLSearchParams(location.search).get("away") ?? "").split(",").filter(Boolean));
+/** Outputs another app holds: they refuse to open. */
+const mockBusy = new Set<string>();
+let devices: Device[] = [];
+function listOutputs() {
+  const linux = phone.has("linux");
+  const all = linux ? [linuxDevices[0], linuxDevices[1], allDevices[0], linuxDevices[2], ...allDevices.filter((d) => d.network)] : allDevices;
+  devices = all.filter((d) => !mockAway.has(d.uid));
+  if (!linux) return;
+  // Like the backend: a USB DAC is the default while there is one, else System sound.
+  const first = devices.find((d) => d.transport === "Usb") ?? devices[0];
+  devices = devices.map((d) => ({ ...d, isDefault: d === first }));
+}
+listOutputs();
+
+// ---- what the backend tells by itself ("player", "outputs", "remote"…) ------------------------
+const mockEvents = new EventTarget();
+export function mockListen(event: string, run: (payload: unknown) => void): () => void {
+  const on = (e: Event) => run((e as CustomEvent).detail);
+  mockEvents.addEventListener(event, on);
+  return () => mockEvents.removeEventListener(event, on);
+}
+/** (A moment later, as the backend's: it looks for changes every 40 ms.) */
+const emit = (event: string, payload: unknown = {}) => void setTimeout(() => mockEvents.dispatchEvent(new CustomEvent(event, { detail: payload })), 40);
+/** From the browser's console: `bitspring.unplug("q7")`, `bitspring.plug("q7")` (`plug("q7", false)`:
+ *  back after a moment, no plug), `bitspring.busy("q7")` (another app holds it),
+ *  `bitspring.emit("remote", { kind: "shuffle", on: true })`. */
+if (typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)) {
+  Object.assign(window, {
+    bitspring: {
+      emit,
+      plug(uid: string, arrived = true) {
+        mockAway.delete(uid);
+        listOutputs();
+        emit("outputs", { arrived: arrived ? [uid] : [] });
+      },
+      unplug(uid: string) {
+        mockAway.add(uid);
+        listOutputs();
+        // (What played there is stopped by the core, which says so too.)
+        if (lastDevice?.uid === uid) mockPause(true);
+        emit("outputs", { arrived: [] });
+      },
+      busy(uid: string, on = true) {
+        if (on) mockBusy.add(uid);
+        else mockBusy.delete(uid);
+      },
+    },
+  });
+}
+
+// ---- the sleep timer: when it ends on this page's clock, "track", or none ----------------------
+let mockSleep: number | "track" | null = null;
+let mockSleepTimer: ReturnType<typeof setTimeout> | undefined;
+/** Like the backend: the timer's time is up, or its track over. The music pauses, the timer is gone. */
+function mockSleepEnds() {
+  mockSleep = null;
+  if (duration > 0 && !paused) mockPause(true);
+  else emit("player");
+}
 
 /** Like the backend: each output's processing by settings key; one with none has the defaults. */
 const DSP_DEFAULTS: DspSettings = { upsampleKhz: null, upsampleFilter: null, upsampleTaps: 65536, crossfeed: null, convolution: null, headroom: true, restoreHighs: false, level: null, peakHeadroom: true, dsdOut: null, dsdOrder: 7 };
@@ -321,7 +388,8 @@ function mockNetBrowse(server: string, folder: string | null): NetEntry[] {
     });
   const folderOf = (id: string, title: string, a?: Album, artUrl?: string): NetEntry => {
     if (a?.hasCover && artUrl) mockNetArt.set(artUrl, a.id);
-    return { kind: "folder", id, title, art: a?.hasCover ? artUrl : null };
+    // (A media server says whose an album is; a share has only folders.)
+    return { kind: "folder", id, title, artist: server === NET_MEDIA ? a?.artist : null, art: a?.hasCover ? artUrl : null };
   };
   if (server === NET_MEDIA) {
     const f = folder ?? "0";
@@ -356,8 +424,17 @@ function mockSummary(p: (typeof mockLists)[number]) {
   return { id: p.id, name: p.name, count: p.entries.length, duration: p.entries.reduce((s, e) => s + (e.duration ?? 0), 0), updated: p.updated, smart: !!p.smart };
 }
 
+/** The channel check plays, not a track of the queue. */
+let mockTesting = false;
+const now = () => (paused ? pausedAt : (performance.now() - started) / 1000);
+function mockPause(on: boolean) {
+  if (on && !paused) pausedAt = now();
+  if (!on && paused) started = performance.now() - pausedAt * 1000;
+  paused = on;
+  emit("player");
+}
+
 export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
-  const now = () => (paused ? pausedAt : (performance.now() - started) / 1000);
   switch (cmd) {
     case "list_devices":
       return devices as T;
@@ -593,7 +670,15 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
         .flatMap((path) => (/\.(zip|rar)$/i.test(path) ? libTracks.filter((t) => libUnder(t.path, path)).map((t) => t.path) : [path]))
         .map((path) => ({ path, title: null, artist: null })) as T;
     case "play_file": {
-      const dev = devices.find((d) => d.uid === args.deviceUid) ?? devices[0];
+      const dev = devices.find((d) => d.uid === args.deviceUid);
+      if (!dev) throw { code: "deviceNotFound" };
+      if (mockBusy.has(dev.uid)) {
+        // Like the backend: what played before is over by the time the output is tried.
+        duration = 0;
+        await pause(600);
+        throw { code: "deviceBusy" };
+      }
+      mockTesting = false;
       lastDevice = dev;
       lastExclusive = args.exclusive as boolean;
       lastPath = args.path as string;
@@ -613,6 +698,7 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
         channels: 2, duration, deviceName: dev.name, signal, rev: ++mockRev,
       };
       mockNow = np;
+      emit("player");
       if (args.index !== null && args.index !== undefined) mockIndex = args.index as number;
       return np as T;
     }
@@ -643,9 +729,11 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
       return args.paths as T;
     case "status": {
       // Like the backend: at the end of a track the queue moves on by itself.
-      if (duration > 0 && !paused && now() >= duration && mockIndex !== null && lastDevice) {
+      if (duration > 0 && !paused && now() >= duration && mockIndex !== null && lastDevice && !mockTesting) {
+        const sleeps = mockSleep === "track";
         const next = mockRepeat === "one" ? mockIndex : mockRepeat === "all" && mockQueue.length ? (mockIndex + 1) % mockQueue.length : mockIndex + 1;
-        if (next < mockQueue.length) await mock("play_file", { path: mockQueue[next], deviceUid: lastDevice.uid, exclusive: lastExclusive, dop: lastDop, index: next });
+        if (next < mockQueue.length) await mock("play_file", { path: mockQueue[next], deviceUid: lastDevice.uid, exclusive: lastExclusive, dop: lastDop, index: next, paused: sleeps });
+        if (sleeps) mockSleepEnds();
       }
       const dsp = dspOf(lastDevice);
       const processing = !!(dsp.upsampleKhz || dsp.dsdOut || eqOn() || dsp.convolution || dsp.crossfeed);
@@ -677,7 +765,8 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
       const s: Status = {
         active: duration > 0, position: Math.min(now(), duration), duration, paused,
         finished: now() >= duration && duration > 0, peakDb: processing ? -3.4 : null, underruns: 0,
-        buffering: false, buffered: duration, error: null,
+        buffering: false, buffered: duration,
+        error: duration > 0 && lastDevice && mockAway.has(lastDevice.uid) ? { code: "deviceUnplugged" } : null,
         queueIndex: mockIndex, nowRev: mockRev, advanceError: null, volumeDb: null, systemVolume: isIOS ? 0.8 : null,
         load: processing && duration > 0 ? ((filter ? cost : 0.002) + dsdCost) * (1 + 0.08 * Math.sin(performance.now() / 900)) : null,
         filterStep: mockStep,
@@ -685,6 +774,7 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
         crossfading: false,
         // (As the backend: the gain as it stands now, which is what the readout shows.)
         level: long && long.levelBasis !== null && long.levelDb !== null ? { db: long.levelDb, basis: long.levelBasis, limited: long.levelLimited } : null,
+        sleep: mockSleep === null ? null : mockSleep === "track" ? { endsAt: null, leftMs: null } : { endsAt: Math.round(mockSleep), leftMs: Math.max(0, Math.round(mockSleep - performance.now())) },
       };
       return s as T;
     }
@@ -695,9 +785,12 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
       return [base + 2 * Math.sin(t * 13), base - 2 + 2 * Math.cos(t * 11)] as T;
     }
     case "set_paused":
-      if (args.paused && !paused) pausedAt = now();
-      if (!args.paused && paused) started = performance.now() - pausedAt * 1000;
-      paused = args.paused as boolean;
+      mockPause(args.paused as boolean);
+      return undefined as T;
+    case "set_sleep_timer":
+      clearTimeout(mockSleepTimer);
+      mockSleep = args.endOfTrack ? "track" : args.minutes ? performance.now() + (args.minutes as number) * 60_000 : null;
+      if (typeof mockSleep === "number") mockSleepTimer = setTimeout(mockSleepEnds, mockSleep - performance.now());
       return undefined as T;
     case "seek":
       started = performance.now() - (args.seconds as number) * 1000;
@@ -705,6 +798,7 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
       return undefined as T;
     case "stop":
       duration = 0;
+      if (mockSleep === "track") mockSleep = null;
       return undefined as T;
     case "set_fades":
     case "set_crossfade":
@@ -824,6 +918,8 @@ export async function mock<T>(cmd: string, args: Record<string, unknown> = {}): 
     case "eq_export_text":
       return "Preamp: -6.4 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.7\n" as T;
     case "channel_test":
+      // Three seconds of it, and the queue doesn't move on after them.
+      started = performance.now(); paused = false; pausedAt = 0; duration = 3; mockTesting = true;
       return { sourceRate: 44100, sourceBits: 24, deviceRate: 44100, dacBits: 32, dacFloat: false, integerMode: true, exclusive: true, transport: "Usb", resampled: false, eq: null, eqLinear: false, convolution: null, crossfeed: null, sourceLossy: false, headroomDb: null, headroomMeasured: true, restoreFromHz: null, levelDb: null, levelBasis: null, levelLimited: false, dsdRate: null, dop: false, dsdNote: null, dsdOut: null, dsdOutOrder: null, dsdOutNote: null, layout: "Stereo", downmix: null, bitPerfect: true } as T;
     case "playlists_list":
       return [...mockLists].sort((a, b) => b.updated - a.updated).map(mockSummary) as T;

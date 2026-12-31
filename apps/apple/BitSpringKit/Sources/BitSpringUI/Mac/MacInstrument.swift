@@ -8,8 +8,9 @@ import SwiftUI
 /// colour, the output with its connection), the dark display set into it (the rate and bits in
 /// 52-point numerals with the file's own format under them, the L/R meters with their scale and
 /// peak marks beside them, or under them where the column is narrower than 520), the chain of
-/// four stations joined by lines in the signal's colour, and the sentence; in the Queue beside
-/// layout, the seek bar under it all (`foot`). Frosted glass with a lit rim (``GlassPane``).
+/// four stations joined by lines that say each what it does to the signal, and the sentence; in
+/// the Queue beside layout, the seek bar under it all (`foot`). Frosted glass with a lit rim
+/// (``GlassPane``).
 ///
 /// When the signal's state changes its lamp pulses once, softly, the state's word and the
 /// sentence cross-fade and the colours follow in ``Motion/signal``.
@@ -55,7 +56,7 @@ struct MacInstrument: View {
             DarkDisplay(readout: readout, narrow: narrow)
                 .padding(.top, 11)
             if let chain = readout.chain {
-                MacChain(nodes: chain, colour: colour, sweep: sweep)
+                MacChain(nodes: chain, links: readout.links, sweep: sweep)
                     .padding(.top, 15)
             }
             Text(readout.verdict)
@@ -180,6 +181,9 @@ private struct DarkDisplay: View {
             .font(Web.font(.regular, 13.5))
             .foregroundStyle(Web.mist)
             .lineLimit(1)
+            // (A track waiting to resume is named here: a long title ends in "…" at about the
+            // figures' width rather than taking the meters' room.)
+            .frame(idealWidth: readout.restored ? 250 : nil, alignment: .leading)
             .frame(height: 17)
     }
 }
@@ -246,21 +250,23 @@ private struct MeterScale: View {
 }
 
 /// File → Engine → DAC → Headphones: the stations (13.5 semibold, what each does under it in
-/// 12.5), joined by 2-point lines in the signal's colour, 12 apart, the lines sharing what is
-/// left of the row (never shorter than 10: the stations' words wrap first). When the chain shows
+/// 12.5), joined by 2-point lines, 12 apart, the lines sharing what is left of the row (never
+/// shorter than 10: the stations' words wrap first). Each line is in its own colour
+/// (``Readout/links``, as in the other apps): brass where the signal passes untouched, violet
+/// dashes where it is changed, so the chain shows at which step that is. When the chain shows
 /// and with each new track or signal the lines light up one after another from the file's end
 /// (Display.svelte's `light-up`, in ``Motion/content`` each, ``MacMotion/chainStep`` apart); with
 /// Reduce Motion they are there.
 private struct MacChain: View {
     let nodes: [ChainNode]
-    let colour: Color
+    let links: [String?]
     let sweep: Int
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             ForEach(Array(nodes.enumerated()), id: \.offset) { i, node in
                 if i > 0 {
-                    MacCable(colour: colour, index: i - 1, sweep: sweep)
+                    MacCable(altered: i - 1 < links.count && links[i - 1] != nil, index: i - 1, sweep: sweep)
                         .frame(minWidth: 10, maxWidth: .infinity)
                         .padding(.top, 8)
                 }
@@ -284,15 +290,15 @@ private struct MacChain: View {
 }
 
 private struct MacCable: View {
-    let colour: Color
+    let altered: Bool
     let index: Int
     let sweep: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lit = true
 
     var body: some View {
-        Capsule()
-            .fill(colour.opacity(0.9))
+        CableLine(dashed: altered)
+            .fill(altered ? Web.violet : Web.brass.opacity(0.9))
             .frame(height: 2)
             // (From the leading end: the signal's direction in a right-to-left language too.)
             .scaleEffect(x: lit ? 1 : 0, anchor: .leading)
@@ -311,6 +317,21 @@ private struct MacCable: View {
             }
     }
 }
+
+/// The line itself: whole, or in dashes of 5 with 3 between them (as the iPhone's).
+private struct CableLine: Shape {
+    let dashed: Bool
+
+    func path(in rect: CGRect) -> Path {
+        guard dashed else { return Capsule().path(in: rect) }
+        var path = Path()
+        for x in stride(from: rect.minX, to: rect.maxX, by: 8) {
+            path.addPath(Capsule().path(in: CGRect(x: x, y: rect.minY, width: min(5, rect.maxX - x), height: rect.height)))
+        }
+        return path
+    }
+}
+
 /// Under the verdict (Android's BitPerfectModeLink): what Bit-perfect mode would do here, and the
 /// way to it, the output's popover, where it is turned on.
 private struct MacBitPerfectHint: View {
