@@ -543,8 +543,10 @@ fn pump_loop(inner: Arc<Inner>) {
         let finished = inner.playback.is_finished();
         let switched = inner.playback.switches() != switches;
         if got == 0 && !finished && !switched {
-            // Still decoding (or refilling after a seek): wait rather than send silence.
+            // Still decoding (or refilling after a seek): wait rather than send silence. (Sent
+            // ahead faster than it plays, the ring can run dry while its thread still naps.)
             drop(turn);
+            inner.playback.wake();
             std::thread::sleep(Duration::from_millis(3));
             continue;
         }

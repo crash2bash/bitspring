@@ -923,11 +923,17 @@ struct RingState {
     /// Seek handshake: render bumps `flush_gen`, the callback discards the ring and echoes it.
     flush_gen: AtomicU64,
     flush_ack: AtomicU64,
+    /// The render thread has taken a seek and the callback hasn't echoed it yet: the position
+    /// is neither the old one nor the new one meanwhile (see [`Playback::settle_seek`]).
+    seeking: AtomicBool,
     render_done: AtomicBool,
     /// The render thread has let the chain's tail out at the end of the last track: nothing
     /// can join on any more (until a seek).
     tail_out: AtomicBool,
     quit: AtomicBool,
+    /// Tests: how many times the render thread's loop has gone round.
+    #[cfg(test)]
+    turns: AtomicU64,
     /// Peak |sample| after processing, as f32 bits (for a clipping indicator). Written by the
     /// side that runs the EQ: the callback, or the render thread when it encodes.
     peak: AtomicU32,
@@ -1024,9 +1030,12 @@ impl Playback {
                 boundary: AtomicU64::new(NO_BOUNDARY),
                 flush_gen: AtomicU64::new(0),
                 flush_ack: AtomicU64::new(0),
+                seeking: AtomicBool::new(false),
                 render_done: AtomicBool::new(false),
                 tail_out: AtomicBool::new(false),
                 quit: AtomicBool::new(false),
+                #[cfg(test)]
+                turns: AtomicU64::new(0),
                 peak: AtomicU32::new(0),
                 underruns: AtomicU64::new(0),
                 starved: AtomicBool::new(false),
@@ -1237,6 +1246,7 @@ impl Playback {
         }
         // (One it replaces, if still waiting, is freed by the next tidy.)
         self.shared.slots.swap.store(p, Ordering::Release);
+        self.wake();
         true
     }
 
@@ -1385,6 +1395,15 @@ impl Playback {
         std::thread::sleep(Duration::from_millis(15));
     }
 
+    /// Have the render thread look at once at what was asked of it, or at the room in the ring,
+    /// rather than after its nap ([`FULL_NAP`]). Never from a device's callback: it may take a
+    /// system call.
+    pub(crate) fn wake(&self) {
+        if let Some(render) = &self.render {
+            render.thread().unpark();
+        }
+    }
+
     /// Jump within the track being heard. False when this playback can't — then open the
     /// track anew at that point and start it there:
     /// - the point is far from the part of a long file held in memory;
@@ -1406,7 +1425,38 @@ impl Playback {
         s.seek_req.store(frame, Ordering::Release);
         self.shared.finished.store(t.is_complete() && frame >= t.frames(), Ordering::Relaxed);
         drop(tracks);
+        self.wake();
         true
+    }
+
+    /// A seek asked for that the device's callback hasn't taken up yet: a few buffers at most
+    /// while it runs and isn't muted.
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
+    fn seek_pending(&self) -> bool {
+        // (In this order: a request no longer there was taken by a render thread that said so.)
+        self.shared.slots.seek_req.load(Ordering::Acquire) != NO_SEEK
+            || self.shared.ring.as_ref().is_some_and(|rs| rs.seeking.load(Ordering::Acquire))
+            || self.shared.jump_pending()
+    }
+
+    /// The output was given back and its callback runs no more: take up in its place a seek it
+    /// hadn't yet, which would stay half done otherwise (the position wrong, the render thread
+    /// looking for the answer every millisecond). Call only once the callback has stopped: the
+    /// ring has one reader.
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
+    pub(crate) fn settle_seek(&self) {
+        // (Played straight from the track, a seek still asked for is where it stands.)
+        let Some(rs) = &self.shared.ring else { return };
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while self.seek_pending() && Instant::now() < deadline {
+            let generation = rs.flush_gen.load(Ordering::Acquire);
+            if generation != rs.flush_ack.load(Ordering::Acquire) {
+                rs.ring.discard();
+                rs.played.store(0, Ordering::Relaxed);
+                rs.flush_ack.store(generation, Ordering::Release);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Playback is waiting for audio that hasn't been decoded/downloaded yet.
@@ -1460,6 +1510,7 @@ impl Drop for Playback {
     fn drop(&mut self) {
         if let (Some(rs), Some(handle)) = (&self.shared.ring, self.render.take()) {
             rs.quit.store(true, Ordering::Release);
+            handle.thread().unpark();
             let _ = handle.join();
         }
     }
@@ -1496,6 +1547,8 @@ pub(crate) fn render_offline(track: Arc<Track>, dsp: &DspSettings) -> Result<Vec
             if Instant::now() > deadline {
                 bail!("processing stalled");
             }
+            // (Pulled faster than any device would: the ring runs short while it still naps.)
+            p.wake();
             std::thread::sleep(Duration::from_micros(200));
         }
         let done = rs.render_done.load(Ordering::Acquire) && rs.ring.available() < FRAMES * ch;
@@ -1507,6 +1560,12 @@ pub(crate) fn render_offline(track: Arc<Track>, dsp: &DspSettings) -> Result<Vec
     }
     Ok(out)
 }
+
+/// How long the render thread sleeps while the ring is full. The ring holds half a second or
+/// more, so this much less of it is no risk, and each wake-up costs battery: looking every 2 ms,
+/// as it once did, woke a phone's processor hundreds of times a second to find nothing to do,
+/// in a pause too. Whoever asks it for something meanwhile wakes it ([`Playback::wake`]).
+const FULL_NAP: Duration = Duration::from_millis(50);
 
 /// The render thread: pulls source audio from RAM, runs the processing chain, keeps the ring
 /// topped up. Not realtime — it may sleep, and only has to stay ahead of the DAC on average.
@@ -1567,12 +1626,20 @@ fn render_loop(
     let mut load = Load { hint: crate::perf_hint::RenderHint::for_this_thread(helper.as_ref().and_then(Helper::tid)), ..Load::default() };
 
     while !rs.quit.load(Ordering::Acquire) {
+        #[cfg(test)]
+        rs.turns.fetch_add(1, Ordering::Relaxed);
         // SAFETY: `cur` stays in a slot (and so owned by the Playback) until we move it on.
         let track = unsafe { &*cur };
         if let Some(eq) = &rs.eq {
             eq.mailbox.collect();
         }
-        let seek = slots.seek_req.swap(NO_SEEK, Ordering::AcqRel);
+        let seek = if slots.seek_req.load(Ordering::Acquire) == NO_SEEK {
+            NO_SEEK
+        } else {
+            // (Said before the request goes: whoever finds it gone sees this.)
+            rs.seeking.store(true, Ordering::Release);
+            slots.seek_req.swap(NO_SEEK, Ordering::AcqRel)
+        };
         if seek != NO_SEEK && slots.seek_track.load(Ordering::Acquire) == cur {
             src = seek.min(track.frames());
             stretch = src;
@@ -1597,7 +1664,12 @@ fn render_loop(
                 }
                 std::thread::sleep(Duration::from_millis(1));
             }
+            rs.seeking.store(false, Ordering::Release);
             continue;
+        }
+        if seek != NO_SEEK {
+            // For a track that no longer plays: nothing to do.
+            rs.seeking.store(false, Ordering::Release);
         }
         let swap = slots.swap.load(Ordering::Acquire);
         if !swap.is_null() {
@@ -1640,7 +1712,8 @@ fn render_loop(
         if sent < out.len() {
             sent += rs.ring.push(&out[sent..]);
             if sent < out.len() {
-                nap();
+                // (A token left from an earlier wake only makes this one short.)
+                std::thread::park_timeout(FULL_NAP);
             }
             continue;
         }
@@ -2854,6 +2927,95 @@ pub(crate) mod tests {
 
         fn level_db(x: &[f32]) -> f64 {
             20.0 * (x.iter().fold(0f32, |m, v| m.max(v.abs())) as f64 / 0.1).log10()
+        }
+
+        fn until(what: impl Fn() -> bool) {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !what() {
+                assert!(Instant::now() < deadline, "timed out");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+
+        /// With the ring full (a pause, or simply keeping up) the render thread sleeps: every
+        /// wake-up costs a phone's battery, and there is nothing to do.
+        #[test]
+        fn a_full_ring_lets_the_render_thread_sleep() {
+            let p = start(peak_eq(6.0, Phase::Minimum));
+            p.set_paused(true);
+            until(|| p.buffer_fill() == Some(1.0));
+            let turns = || p.shared().ring.as_ref().unwrap().turns.load(Ordering::Relaxed);
+            let before = turns();
+            std::thread::sleep(Duration::from_millis(500));
+            // (One turn a nap: 10. Looking every 2 ms, as it used to, made some 200.)
+            let made = turns() - before;
+            assert!(made <= 20, "{made} turns in half a second");
+        }
+
+        /// A seek and the end of a playback wake it: neither waits for the nap to end.
+        #[test]
+        fn a_napping_render_thread_is_woken_for_a_seek_and_the_end() {
+            let p = start(peak_eq(6.0, Phase::Minimum));
+            let generation = || p.shared().ring.as_ref().unwrap().flush_gen.load(Ordering::Acquire);
+            let mut waited = Duration::ZERO;
+            for i in 1..=20 {
+                until(|| p.buffer_fill() == Some(1.0));
+                let before = generation();
+                let asked = Instant::now();
+                assert!(p.seek(i as f64 / 10.0));
+                until(|| generation() != before);
+                waited += asked.elapsed();
+                pull(&p, 512);
+            }
+            until(|| p.buffer_fill() == Some(1.0));
+            let asked = Instant::now();
+            drop(p);
+            waited += asked.elapsed();
+            // (Waiting the naps out would take half of 21 on average.)
+            assert!(waited < FULL_NAP * 5, "{waited:?}");
+        }
+
+        /// An output given back just after a seek, before the device took it up: the playback
+        /// stands where it was to go, and the render thread sleeps again.
+        #[test]
+        fn a_seek_the_device_never_took_up_is_settled() {
+            let p = start(peak_eq(6.0, Phase::Minimum));
+            pull(&p, 4096);
+            for i in 1..=20 {
+                p.set_paused(true);
+                until(|| p.buffer_fill() == Some(1.0));
+                assert!(p.seek(i as f64 / 10.0));
+                p.settle_seek();
+                assert!(!p.seek_pending());
+                assert!((p.position_secs() - i as f64 / 10.0).abs() < 1e-3, "seek {i}: at {}", p.position_secs());
+            }
+            until(|| p.buffer_fill() == Some(1.0));
+            let turns = || p.shared().ring.as_ref().unwrap().turns.load(Ordering::Relaxed);
+            let before = turns();
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(turns() - before <= 20);
+        }
+
+        /// A seek is pending from the moment it is asked for until the device has taken it up,
+        /// with no gap between.
+        #[test]
+        fn a_seek_is_pending_until_the_device_takes_it_up() {
+            let p = start(peak_eq(6.0, Phase::Minimum));
+            p.set_paused(true);
+            until(|| p.buffer_fill() == Some(1.0));
+            assert!(!p.seek_pending());
+            for i in 1..=20 {
+                assert!(p.seek(i as f64 / 10.0));
+                let deadline = Instant::now() + Duration::from_millis(10);
+                while Instant::now() < deadline {
+                    assert!(p.seek_pending(), "seek {i}: nothing was pulled");
+                }
+                until(|| {
+                    pull(&p, 512);
+                    !p.seek_pending()
+                });
+                assert!((p.position_secs() - i as f64 / 10.0).abs() < 1e-3, "seek {i}: at {}", p.position_secs());
+            }
         }
 
         #[test]
@@ -4163,9 +4325,11 @@ pub(crate) mod tests {
                     boundary: AtomicU64::new(NO_BOUNDARY),
                     flush_gen: AtomicU64::new(0),
                     flush_ack: AtomicU64::new(0),
+                    seeking: AtomicBool::new(false),
                     render_done: AtomicBool::new(false),
                     tail_out: AtomicBool::new(false),
                     quit: AtomicBool::new(false),
+                    turns: AtomicU64::new(0),
                     peak: AtomicU32::new(0),
                     underruns: AtomicU64::new(0),
                     starved: AtomicBool::new(false),

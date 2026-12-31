@@ -241,17 +241,20 @@ struct IoContext {
 
 pub struct Player {
     device: Device,
-    unit: ca::AudioUnit,
+    /// None once the output was given back ([`Player::release_output`]).
+    unit: Option<ca::AudioUnit>,
     /// Boxed: the callback holds its address.
     io: Box<IoContext>,
     stop: Arc<AtomicBool>,
+    /// The output was given back during a long pause: the watchdog only looks out for a new route.
+    released: Arc<AtomicBool>,
     watchdog: Option<JoinHandle<()>>,
     failure: Arc<Mutex<Option<UserError>>>,
     pub path: SignalPath,
 }
 
-// SAFETY: the AudioUnit handle is only used from `start` and `drop`; the callback reaches
-// `io` through its own pointer.
+// SAFETY: the AudioUnit handle is only used from `start`, `release_output` and `drop` (the last
+// two with the player to themselves); the callback reaches `io` through its own pointer.
 unsafe impl Send for Player {}
 unsafe impl Sync for Player {}
 
@@ -351,9 +354,11 @@ impl Player {
         let unit = open_unit(&io, device_rate, channels)?;
 
         let stop = Arc::new(AtomicBool::new(false));
+        let released = Arc::new(AtomicBool::new(false));
         let failure = Arc::new(Mutex::new(None));
         let watchdog = {
-            let (stop, failure, uid, dop) = (stop.clone(), failure.clone(), info.uid.clone(), plan.dop);
+            let (stop, released, failure) = (stop.clone(), released.clone(), failure.clone());
+            let (uid, dop) = (info.uid.clone(), plan.dop);
             let io_addr = &*io as *const IoContext as usize;
             std::thread::Builder::new()
                 .name("hifi-route".into())
@@ -361,11 +366,11 @@ impl Player {
                     // SAFETY: `io` is boxed and outlives this thread: Player::drop joins it
                     // before the box is freed.
                     let io = unsafe { &*(io_addr as *const IoContext) };
-                    watch(io, &uid, dop, &stop, &failure);
+                    watch(io, &uid, dop, &stop, &released, &failure);
                 })
                 .ok()
         };
-        Ok(Self { device, unit, io, stop, watchdog, failure, path })
+        Ok(Self { device, unit: Some(unit), io, stop, released, watchdog, failure, path })
     }
 
     pub fn device(&self) -> Device {
@@ -377,7 +382,48 @@ impl Player {
     pub fn output_error(&self) -> Option<UserError> {
         self.failure.lock().unwrap().clone()
     }
+
+    /// A pause of more than a moment: stop the output, keeping the playback itself (the track,
+    /// the position, paused). While the unit runs, even on silence, iOS takes the app for one
+    /// that plays: it never sleeps, screen off or not, and drains the battery for as long as the
+    /// pause lasts, and the lock screen offers Pause where Play belongs.
+    /// Without it iOS puts the app to sleep a moment after it leaves the screen, and wakes it
+    /// for Play on the lock screen. (The session stays active, as after the queue's end: iOS
+    /// takes it back itself when the app sleeps. The simulator never puts an app to sleep once
+    /// it has played, whatever it gives back: this shows on a device only.) The player plays no
+    /// more after this: Play has to start the track anew where it stands. True if it was
+    /// released now, false for one released already.
+    pub fn release_output(&mut self) -> bool {
+        if self.unit.is_none() {
+            return false;
+        }
+        // (Paused already, as the caller saw it: nothing sounds, so nothing to fade.)
+        self.io.playback.set_paused(true);
+        self.released.store(true, Ordering::Release);
+        self.close_unit();
+        // (A seek a moment ago, or one while muted: no callback is left to take it up.)
+        self.io.playback.settle_seek();
+        true
+    }
+
+    /// The output was given back in a long pause ([`Player::release_output`]).
+    pub fn output_released(&self) -> bool {
+        self.unit.is_none()
+    }
+
+    fn close_unit(&mut self) {
+        let Some(unit) = self.unit.take() else { return };
+        // SAFETY: the unit came from `open_unit`; after Stop the callback no longer runs.
+        unsafe {
+            ca::AudioOutputUnitStop(unit);
+            ca::AudioUnitUninitialize(unit);
+            ca::AudioComponentInstanceDispose(unit);
+        }
+    }
 }
+
+/// How often the watchdog looks at the route once the output was given back.
+const RELEASED_LOOK: Duration = Duration::from_millis(500);
 
 /// Watch the output while we play:
 /// - The route changed (DAC unplugged, headphones pulled): pause — Apple's rule, and the UI
@@ -387,10 +433,25 @@ impl Player {
 ///   it is back at maximum.
 ///
 /// Polls: fast enough during DoP that a scaled stream never reaches the ear for more than a few ms.
-fn watch(io: &IoContext, uid: &str, dop: bool, stop: &AtomicBool, failure: &Mutex<Option<UserError>>) {
+///
+/// Once the output was given back in a long pause (`released`) nothing sounds: it looks now and
+/// then, so that the UI still hears of the route it was on being gone. Only at the second look
+/// in a row, though: woken by Play on the lock screen with the route changed meanwhile, the app
+/// starts the track anew on the new one, and this player goes; the UI, told first, would load
+/// the track there paused.
+fn watch(io: &IoContext, uid: &str, dop: bool, stop: &AtomicBool, released: &AtomicBool, failure: &Mutex<Option<UserError>>) {
     let every = Duration::from_millis(if dop { 5 } else { 40 });
+    let mut seen_gone = false;
     while !stop.load(Ordering::Acquire) {
-        if current_route().is_none_or(|r| r.uid != uid) {
+        let idle = released.load(Ordering::Acquire);
+        let gone = current_route().is_none_or(|r| r.uid != uid);
+        if gone && idle && !seen_gone {
+            seen_gone = true;
+            std::thread::park_timeout(RELEASED_LOOK);
+            continue;
+        }
+        seen_gone = false;
+        if gone {
             if dop {
                 io.mute.store(true, Ordering::Release);
             }
@@ -398,14 +459,18 @@ fn watch(io: &IoContext, uid: &str, dop: bool, stop: &AtomicBool, failure: &Mute
             *failure.lock().unwrap() = Some(UserError::DeviceUnplugged);
             return;
         }
-        if dop {
+        if idle {
+            // Nothing goes out as DoP any more: a volume below maximum is no news until Play.
+            failure.lock().unwrap().take_if(|e| matches!(e, UserError::DopVolume));
+        } else if dop {
             let low = slider_volume() < FULL_VOLUME;
             if low != io.mute.load(Ordering::Acquire) {
                 io.mute.store(low, Ordering::Release);
                 *failure.lock().unwrap() = low.then_some(UserError::DopVolume);
             }
         }
-        std::thread::sleep(every);
+        // (Parked, not asleep: `drop` doesn't wait for the next look.)
+        std::thread::park_timeout(if idle { RELEASED_LOOK } else { every });
     }
 }
 
@@ -479,14 +544,10 @@ fn open_unit(io: &IoContext, rate: f64, channels: u32) -> Result<ca::AudioUnit> 
 
 impl Drop for Player {
     fn drop(&mut self) {
-        // SAFETY: the unit came from `open_unit`; after Stop the callback no longer runs.
-        unsafe {
-            ca::AudioOutputUnitStop(self.unit);
-            ca::AudioUnitUninitialize(self.unit);
-            ca::AudioComponentInstanceDispose(self.unit);
-        }
+        self.close_unit();
         self.stop.store(true, Ordering::Release);
         if let Some(t) = self.watchdog.take() {
+            t.thread().unpark();
             let _ = t.join();
         }
         // Then `io` drops, joining the render thread. The session stays active, so the next

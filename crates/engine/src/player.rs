@@ -421,12 +421,14 @@ impl Player {
         each!(self, p => p.output_error())
     }
     /// A long pause: give the output back to the system, keeping the playback (track,
-    /// position, paused) so Play can start it anew where it stands. Only Android's own USB
-    /// driver does (see `android_out::Player::release_output`), which otherwise holds the DAC
-    /// away from every other app; anywhere else nothing happens and this is false.
+    /// position, paused) so Play can start it anew where it stands. Android's own USB driver
+    /// does (see `android_out::Player::release_output`), which otherwise holds the DAC away
+    /// from every other app, and the iPhone (see `ios_out::Player::release_output`), where a
+    /// running output keeps the app from sleeping; anywhere else nothing happens and this is
+    /// false.
     pub fn release_output(&mut self) -> bool {
         match &mut self.kind {
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_os = "ios"))]
             Kind::Device(p) => p.release_output(),
             _ => false,
         }
@@ -451,7 +453,7 @@ impl Player {
     /// no more, and Play starts the track anew.
     pub fn output_released(&self) -> bool {
         match &self.kind {
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_os = "ios"))]
             Kind::Device(p) => p.output_released(),
             _ => false,
         }

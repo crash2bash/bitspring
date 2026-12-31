@@ -339,6 +339,8 @@ public final class FakeBackend: Backend {
         var outputs: [Device]?
         /// Outputs that are listed and won't open (tests).
         var wontOpen: Set<String> = []
+        /// The next Play starts the track anew on this output (tests).
+        var routeAtPlay: Device?
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -630,6 +632,26 @@ public final class FakeBackend: Backend {
     /// Outputs that are listed and won't open (another app has them).
     public func wontOpen(_ uids: Set<String>) { state.withLock { $0.wontOpen = uids } }
 
+    /// iPhone: Play after a long pause, with another route by then: the core starts the track
+    /// anew there by itself, and says only that something changed.
+    public func playAnew(on route: Device) {
+        state.withLock { startAnew(on: route, &$0) }
+        announce("player")
+    }
+
+    /// The same at the next Play the app itself asks for: found by its own look at the state.
+    public func changeRouteAtPlay(to route: Device) { state.withLock { $0.routeAtPlay = route } }
+
+    private func startAnew(on route: Device, _ s: inout State) {
+        s.outputs = [route]
+        setPosition(position(s), &s)
+        s.paused = false
+        s.rev += 1
+        s.now?.rev = s.rev
+        s.now?.deviceName = route.name
+        s.now?.deviceUid = route.uid
+    }
+
     /// The outputs from now on, announced as the core does: `arrived` were plugged in.
     public func setOutputs(_ outputs: [Device], arrived: [String] = []) {
         relist(outputs)
@@ -809,7 +831,8 @@ public final class FakeBackend: Backend {
     private static func nowPlaying(_ t: Track, device: Device, rev: Int64, cover: String? = coverDataURL) -> NowPlaying {
         NowPlaying(
             path: t.path, title: t.title, artist: t.artist, album: t.album, year: t.year,
-            cover: cover, channels: 2, duration: t.duration, deviceName: device.name, signal: t.signal, rev: rev
+            cover: cover, channels: 2, duration: t.duration, deviceName: device.name,
+            deviceUid: device.uid, signal: t.signal, rev: rev
         )
     }
 
@@ -1020,6 +1043,10 @@ public final class FakeBackend: Backend {
             if case .bool(let p) = args["paused"], p != s.paused {
                 setPosition(position(s), &s)
                 s.paused = p
+                if !p, let route = s.routeAtPlay {
+                    s.routeAtPlay = nil
+                    startAnew(on: route, &s)
+                }
             }
             return Data("null".utf8)
         case "seek":

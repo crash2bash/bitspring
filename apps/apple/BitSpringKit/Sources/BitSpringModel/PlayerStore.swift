@@ -602,7 +602,10 @@ public final class PlayerStore {
                 let outputError = status.error
                 if platform == .iPhone, outputError != nil, outputError != lastOutputError {
                     await refreshDevices()
+                } else if startedByCore {
+                    await followRoute()
                 }
+                startedByCore = false
                 lastOutputError = outputError
                 // The channel test is over: back to the queue's track, from its start.
                 if status.finished && testing {
@@ -629,6 +632,9 @@ public final class PlayerStore {
     }
 
     @ObservationIgnored private var lastOutputError: EngineError?
+    /// iPhone: the core started what plays by itself, whichever look found it (Play's own, say):
+    /// the next turn of the poll sees to its output (``followRoute()``).
+    @ObservationIgnored private var startedByCore = false
 
     /// The state now, before acting on it (tests, the remote with no screen up). The track too,
     /// when another look (the poll the start-up's settings set off) is fetching it right now.
@@ -658,6 +664,7 @@ public final class PlayerStore {
         adoptFilterStep(s.filterStep)
         adoptDsdStep(s.dsdStep)
         guard s.nowRev != knownRev || nowStale, !loading else { return }
+        let byCore = platform == .iPhone && s.nowRev != knownRev
         knownRev = s.nowRev
         nowStale = false
         let seq = signalSeq
@@ -671,6 +678,8 @@ public final class PlayerStore {
         // is no track: it stays on show until it ends.)
         if !testing && !(waiting != nil && n == nil) {
             showNow(s.advanceError != nil && !s.active ? nil : n)
+            // (Only now: another look meanwhile would go by the track before it.)
+            if byCore { startedByCore = true }
             // A track the core started itself: what it plays wins over a place waited at.
             if n != nil {
                 setWaiting(nil)
@@ -1695,6 +1704,31 @@ public final class PlayerStore {
         let now = (index: q.index, at: position(), paused: status.paused)
         tried = now
         await playIndexNow(now.index, startAt: now.at, paused: now.paused)
+    }
+
+    /// iPhone: Play after a long pause, from the lock screen say, goes to the route iOS has by
+    /// then, whatever was picked (the AirPods put away while the app slept: the core's
+    /// `find_device_to_play_on`). That output is picked here too. The track already plays there:
+    /// it starts again only for processing of that output's own, which the core may not know yet,
+    /// or for its DSD mode: the core plays PCM on an output it wasn't told the mode of.
+    private func followRoute() async {
+        guard let on = now?.deviceUid, !selected.isEmpty, on != selected, !testing, !inBlindTest else { return }
+        guard let list = try? await api.listDevices(search: false),
+            let route = list.first(where: { $0.uid == on }), route.uid != selected, !loading
+        else { return }
+        devices = list
+        selected = route.uid
+        lastSelected = route.uid
+        lastOutput = "\(route.uid)|\(exclusive)"
+        playedOn = route.uid
+        settings.put("device", route.uid)
+        filterStepped = nil
+        dsdStepped = nil
+        dopChanged()
+        // (The impulse response shown was the other output's; this one's comes with its settings.)
+        ir = nil
+        let own = dspOf(selectedKey)
+        if own != .defaults || dop { await applyDsp(own) }
     }
 
     @ObservationIgnored private var lastDop: Bool

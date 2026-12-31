@@ -1097,7 +1097,9 @@ impl Track {
             if !alive() {
                 return false;
             }
-            std::thread::sleep(Duration::from_millis(20));
+            // (Room comes a chunk at a time, every second or so of music, and never in a pause:
+            // looking more often only wakes the processor.)
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 

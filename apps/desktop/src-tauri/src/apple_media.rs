@@ -16,6 +16,8 @@ use block2::RcBlock;
 use objc2::encode::{Encode, Encoding, RefEncode};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
+#[cfg(target_os = "ios")]
+use objc2::{class, runtime::Bool};
 use objc2::{AnyThread, msg_send};
 use objc2_foundation::{NSData, NSMutableDictionary, NSNumber, NSString};
 use objc2_media_player::{
@@ -215,11 +217,90 @@ fn handler(app: &AppHandle, f: impl Fn(&AppHandle, &MPRemoteCommandEvent) + 'sta
     })
 }
 
+/// iPhone: carry out a remote command that opens a file or the output, off the main thread, and
+/// have iOS keep the app running until it is done. In a long pause the app sleeps (its output was
+/// given back, see `PAUSE_RELEASE`), and iOS wakes it for the command alone: without this it
+/// could be put back to sleep before the music starts.
+#[cfg(target_os = "ios")]
+fn awake(app: &AppHandle, f: impl FnOnce(&AppState) + Send + 'static) {
+    let app = app.clone();
+    let todo = Mutex::new(Some(f));
+    // (Called on a thread of the system's, which keeps the app awake until the block returns;
+    // called again, with true, when the time is up: the work is taken by then, and opening a
+    // file can't be broken off.)
+    let block = RcBlock::new(move |expired: Bool| {
+        let f = todo.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let Some(f) = f else { return };
+        if expired.as_bool() {
+            // True at the first call: iOS gives no time beyond the command's own. The block is
+            // to return at once then; the command is still carried out, in the time there is.
+            let app = app.clone();
+            std::thread::spawn(move || f(&app.state::<AppState>()));
+        } else {
+            f(&app.state::<AppState>());
+        }
+    });
+    let reason = NSString::from_str("Play from the lock screen");
+    // SAFETY: -[NSProcessInfo performExpiringActivityWithReason:usingBlock:] (iOS 8.2+) copies
+    // the block, whose captures are Send, and may be called from any thread.
+    unsafe {
+        let process: Retained<AnyObject> = msg_send![class!(NSProcessInfo), processInfo];
+        let _: () = msg_send![&*process, performExpiringActivityWithReason: &*reason, usingBlock: &*block];
+    }
+}
+
+/// iPhone: Play is on its way (see [`play_anew`]), and what is wanted by now: true to play,
+/// false to be paused after all.
+#[cfg(target_os = "ios")]
+static RESUMING: Mutex<Option<bool>> = Mutex::new(None);
+
+/// iPhone: Play for a player without its output: the track starts anew, off the main thread. A
+/// Pause that comes meanwhile finds only the old player, so it is kept in `resuming` (the lock on
+/// [`RESUMING`]) and done here.
+#[cfg(target_os = "ios")]
+fn play_anew(app: &AppHandle, resuming: &mut Option<bool>) {
+    *resuming = Some(true);
+    awake(app, |state| {
+        let wanted = || RESUMING.lock().unwrap_or_else(|p| p.into_inner());
+        {
+            let mut now = wanted();
+            if *now == Some(false) {
+                *now = None;
+                return;
+            }
+        }
+        crate::set_playing(state, true);
+        // (Held to the end: a command that comes now waits, and then finds the new player. Not
+        // through `set_playing`: it may wait for a file being opened, and the main thread, where
+        // the commands come, with it.)
+        let mut now = wanted();
+        if now.take() == Some(false) && let Some(p) = state.player.lock().unwrap().as_ref() {
+            p.set_paused(true);
+        }
+    });
+}
+
 /// Hook up the remote commands. Call once, on the main thread.
 pub fn install(app: &AppHandle) {
     let paused = |app: &AppHandle, value: Option<bool>| {
         let state = app.state::<AppState>();
+        #[cfg(target_os = "ios")]
+        let mut resuming = RESUMING.lock().unwrap_or_else(|p| p.into_inner());
+        #[cfg(target_os = "ios")]
+        if let Some(play) = resuming.as_mut() {
+            *play = value.map_or(!*play, |pause| !pause);
+            return;
+        }
         let loaded = match state.player.lock().unwrap().as_ref() {
+            // iPhone: Play when the output was given back in a long pause, or failed (the
+            // headphones pulled out), starts the track anew, as the UI's button does (see
+            // `set_playing`). (Looked at under the lock the output is given back under: it
+            // can't go between the look and letting the player play on.)
+            #[cfg(target_os = "ios")]
+            Some(p) if value != Some(true) && p.is_paused() && (p.output_released() || p.output_error().is_some()) => {
+                play_anew(app, &mut resuming);
+                true
+            }
             Some(p) => {
                 p.set_paused(value.unwrap_or(!p.is_paused()));
                 true
@@ -236,10 +317,7 @@ pub fn install(app: &AppHandle) {
     };
     // iPhone: track changes open files, off the main thread.
     #[cfg(target_os = "ios")]
-    let jump = |app: &AppHandle, delta: i64| {
-        let app = app.clone();
-        std::thread::spawn(move || crate::jump(&app.state::<AppState>(), delta));
-    };
+    let jump = |app: &AppHandle, delta: i64| awake(app, move |state| crate::jump(state, delta));
     #[cfg(target_os = "macos")]
     let jump = |app: &AppHandle, delta: i64| crate::remote_command(app, if delta > 0 { "next" } else { "prev" });
     // SAFETY: the shared command center is a singleton; handlers are retained by it.
