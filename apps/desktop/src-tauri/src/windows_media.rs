@@ -113,7 +113,7 @@ fn try_install(app: &AppHandle) -> Result<()> {
     smtc.PlaybackPositionChangeRequested(&TypedEventHandler::new(
         move |_, args: Ref<PlaybackPositionChangeRequestedEventArgs>| {
             let at = args.ok()?.RequestedPlaybackPosition()?;
-            crate::media_keys::seek(&a, move |_| at.Duration as f64 / 10_000_000.0);
+            crate::media_keys::seek(&a, None, move |_| at.Duration as f64 / 10_000_000.0);
             Ok(())
         },
     ))?;

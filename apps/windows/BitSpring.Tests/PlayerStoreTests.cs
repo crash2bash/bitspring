@@ -585,4 +585,42 @@ public sealed class PlayerStoreTests
         Assert.Equal(plays, s.Queue[s.Index]);
         Assert.Equal("1:40", s.PositionText);
     }
+
+    [Fact]
+    public async Task ANewQueuesFirstTrackTakenOutWhileItOpensStartsNoOther()
+    {
+        var (core, slow, s, _) = await SlowStarts();
+        var start = s.PlayPathsAsync(Near, 1);
+        s.Remove(1);
+        slow.Held.Clear();
+        while (slow.Waiting > 0)
+        {
+            await slow.ReleaseAsync();
+        }
+        await start;
+        await s.RefreshAsync();
+        Assert.Equal(0, core.Plays);
+        Assert.False(s.Playing);
+        Assert.Null(s.Error);
+        Assert.Equal([Near[0], Near[2]], s.Queue);
+        Assert.Equal(-1, s.Index);
+    }
+
+    [Fact]
+    public async Task WhatPlaysTakenOutStopsWhenTheNextOneDoesNotStart()
+    {
+        var (core, slow, s, _) = await SlowStarts();
+        int playing = s.Index;
+        var start = s.PlayIndexAsync(playing + 1);
+        s.Remove(playing);
+        Assert.True((await new PlayerApi(core).StatusAsync()).Active);
+        // The output refuses the next one: what was taken out doesn't play on.
+        slow.Held.Clear();
+        core.Refuse("play_file");
+        await slow.ReleaseAsync();
+        await start;
+        Assert.Equal("err.play", s.Error?.Key);
+        Assert.False((await new PlayerApi(core).StatusAsync()).Active);
+        Assert.False(s.Playing);
+    }
 }

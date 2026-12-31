@@ -1092,10 +1092,12 @@ public final class PlayerStore {
             }
             // iPhone: the route changed with no one to tell of it. The one there is now is the
             // one picked, and the track starts there.
-            if platform == .iPhone, cause.code == "deviceNotFound", !again {
+            // (Pulled out while the file opened: it is loaded for the speaker, and stays paused as
+            // whatever loses its output.)
+            if platform == .iPhone, ["deviceNotFound", "deviceUnplugged"].contains(cause.code), !again {
                 await refreshDevices()
                 if selected != asked, q.paths.indices.contains(i), q.paths[i] == path {
-                    await playIndexNow(i, startAt: startAt, paused: paused, again: true, ifRev: ifRev)
+                    await playIndexNow(i, startAt: startAt, paused: paused || cause.code == "deviceUnplugged", again: true, ifRev: ifRev)
                     return
                 }
             }

@@ -158,14 +158,14 @@ impl Player {
             return;
         }
         let duration = self.duration;
-        crate::media_keys::seek(&self.app, move |at| (at + offset as f64 / 1_000_000.0).clamp(0.0, duration));
+        crate::media_keys::seek(&self.app, Some(self.rev), move |at| (at + offset as f64 / 1_000_000.0).clamp(0.0, duration));
     }
 
     /// Absolute seek, for the track `track_id` (ignored if another one plays by now).
     fn set_position(&self, track_id: ObjectPath<'_>, position: i64) {
         if self.loaded && track_id.as_str() == track_path(self.rev) && position >= 0 {
             let to = (position as f64 / 1_000_000.0).min(self.duration);
-            crate::media_keys::seek(&self.app, move |_| to);
+            crate::media_keys::seek(&self.app, Some(self.rev), move |_| to);
         }
     }
 

@@ -59,7 +59,7 @@ public sealed partial class LibraryStore
         if (OpenAlbum is { } open && Quality.RipFit([.. AlbumTracks.Select(t => t.Track)]))
         {
             List<string> paths = [.. AlbumTracks.Select(t => t.Path)];
-            if (RipOf(open.Id, paths) is null && ripping?.Album != open.Id)
+            if (ripping?.Album != open.Id)
             {
                 ripLoad = LoadCachedRipAsync(open.Id, paths);
             }
@@ -69,6 +69,8 @@ public sealed partial class LibraryStore
 
     private async Task LoadCachedRipAsync(string album, List<string> paths)
     {
+        // (Asked each time: only the core sees that the files under these names are others now.)
+        var before = RipOf(album, paths);
         RipResult? found;
         try
         {
@@ -79,11 +81,18 @@ public sealed partial class LibraryStore
             return;
         }
         // (A check finished meanwhile knows better.)
-        if (found is null || RipOf(album, paths) is not null)
+        if (!ReferenceEquals(RipOf(album, paths), before) || ripping?.Album == album)
         {
             return;
         }
-        rips[album] = (paths, found);
+        if (found is not null)
+        {
+            rips[album] = (paths, found);
+        }
+        else if (!rips.Remove(album))
+        {
+            return;
+        }
         RipWords();
     }
 

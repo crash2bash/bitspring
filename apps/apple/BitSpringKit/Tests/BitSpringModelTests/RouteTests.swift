@@ -194,6 +194,21 @@ private let dac = route("Q7", "Usb", maxDop: 256)
         #expect(other.waiting != nil)
     }
 
+    /// Pulled out while the track opens: loaded for the speaker, and not a sound from it until Play.
+    @Test func pulledOutWhileATrackOpensItWaitsPaused() async {
+        let (store, backend) = await waiting(on: airPods)
+        backend.pullOutWhileOpening(leaving: speaker)
+        await store.togglePause().value
+        #expect(store.selected == speaker.uid)
+        await settled(store)
+        #expect(!store.playing)
+        #expect(store.error == nil)
+        #expect(store.position() >= 42 && store.position() < 44)
+        await store.togglePause().value
+        #expect(store.playing)
+        #expect(store.now?.deviceUid == speaker.uid)
+    }
+
     /// The app comes to the front: the route is read again.
     @Test func comingToTheFrontReadsTheRoute() async {
         let (store, backend) = await waiting()

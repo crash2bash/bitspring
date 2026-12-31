@@ -261,7 +261,8 @@ pub fn install(app: &AppHandle) {
     #[cfg(target_os = "ios")]
     let jump = |app: &AppHandle, delta: i64| {
         let app = app.clone();
-        crate::media_keys::in_turn(move || crate::jump(&app.state::<AppState>(), delta));
+        let slept = app.state::<AppState>().slept.load(std::sync::atomic::Ordering::Acquire);
+        crate::media_keys::in_turn(move || crate::jump(&app.state::<AppState>(), delta, slept));
     };
     #[cfg(target_os = "macos")]
     let jump = |app: &AppHandle, delta: i64| crate::remote_command(app, if delta > 0 { "next" } else { "prev" });
@@ -276,7 +277,7 @@ pub fn install(app: &AppHandle) {
         c.changePlaybackPositionCommand().addTargetWithHandler(&handler(app, |a, e| {
             let e: &MPChangePlaybackPositionCommandEvent = &*(e as *const _ as *const MPChangePlaybackPositionCommandEvent);
             let secs = e.positionTime();
-            crate::media_keys::seek(a, move |_| secs);
+            crate::media_keys::seek(a, None, move |_| secs);
         }));
     }
 }

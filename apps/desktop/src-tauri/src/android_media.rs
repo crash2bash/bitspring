@@ -633,8 +633,8 @@ pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeCommand(_env: J
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
         match cmd {
-            3 => crate::jump(&state, 1),
-            4 => crate::jump(&state, -1),
+            3 => crate::jump(&state, 1, state.slept.load(Ordering::Acquire)),
+            4 => crate::jump(&state, -1, state.slept.load(Ordering::Acquire)),
             // A long press of the volume down key: the previous entry, not the button's restart.
             6 => crate::previous_entry(&state),
             5 => {

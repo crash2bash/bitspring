@@ -281,13 +281,15 @@ struct Session {
     away: bool,
     /// How many times it was taken: a start tells by it that it was taken again meanwhile.
     taken: u64,
+    /// As it was last given back: iOS's word that music may go on.
+    may_resume: bool,
     /// When it was last given back.
     back: Option<Instant>,
     /// The last changes of route, and why.
     notices: VecDeque<(Instant, Reason)>,
 }
 
-static SESSION: Mutex<Session> = Mutex::new(Session { away: false, taken: 0, back: None, notices: VecDeque::new() });
+static SESSION: Mutex<Session> = Mutex::new(Session { away: false, taken: 0, may_resume: false, back: None, notices: VecDeque::new() });
 static TELL: OnceLock<Box<dyn Fn(SessionEvent) + Send + Sync>> = OnceLock::new();
 
 /// As many changes of route as are worth remembering: a plug makes a handful of notices.
@@ -309,6 +311,11 @@ pub fn audio_away() -> bool {
 /// How many times it was taken so far.
 pub fn times_taken() -> u64 {
     SESSION.lock().unwrap().taken
+}
+
+/// Whether iOS let music go on by itself when the audio was last given back.
+pub fn gave_leave() -> bool {
+    SESSION.lock().unwrap().may_resume
 }
 
 /// Another app plays right now. iOS may not have told of it as taking the audio from us: not an
@@ -352,12 +359,13 @@ pub fn watch_session(tell: impl Fn(SessionEvent) + Send + Sync + 'static) {
             unsafe { (AVAudioSessionInterruptionTypeKey, AVAudioSessionInterruptionOptionKey, AVAudioSessionInterruptionReasonKey) };
         let Some(kind) = number(info, kind) else { return };
         if kind == AVAudioSessionInterruptionType::Ended.0 {
+            let may_resume = number(info, options).is_some_and(|o| o & AVAudioSessionInterruptionOptions::ShouldResume.0 != 0);
             {
                 let mut s = SESSION.lock().unwrap();
                 s.away = false;
+                s.may_resume = may_resume;
                 s.back = Some(Instant::now());
             }
-            let may_resume = number(info, options).is_some_and(|o| o & AVAudioSessionInterruptionOptions::ShouldResume.0 != 0);
             tell_of(SessionEvent::Over { may_resume });
             return;
         }
@@ -434,8 +442,9 @@ pub struct Player {
     stop: Arc<AtomicBool>,
     /// The output was given back during a long pause: the watchdog only looks out for a new route.
     released: Arc<AtomicBool>,
-    /// The route is another one, where the track has to be started anew ([`Player::output_moved`]).
-    moved: Arc<AtomicBool>,
+    /// The route is another one, this one, where the track has to be started anew
+    /// ([`Player::output_moved`]).
+    moved: Arc<Mutex<Option<String>>>,
     watchdog: Option<JoinHandle<()>>,
     failure: Arc<Mutex<Option<UserError>>>,
     pub path: SignalPath,
@@ -494,7 +503,10 @@ fn activate_at(hz: f64) -> Result<f64> {
 
 impl Player {
     pub fn start(device: Device, track: Arc<Track>, opts: &PlayOptions) -> Result<Self> {
-        let info = device.info()?;
+        // (It was the route as the file was opened for it. The phone's own speaker in its place is
+        // what headphones leave when they are pulled out: said so, as the music must not go on
+        // from there by itself. Any other route is one that came.)
+        let info = device.info().map_err(|e| if current_route().is_some_and(|r| r.built_in) { UserError::DeviceUnplugged.into() } else { e })?;
         let place = Place { uid: info.uid.clone(), built_in: info.built_in };
         let dop_ok = output::wire_dsd_rate(&track, opts).is_some_and(|r| device.supports_dop(r)) && dop_blocker().is_none();
         // iOS can't list a route's rates, so on a wired output ask for the file's own rate (or
@@ -568,7 +580,7 @@ impl Player {
 
         let stop = Arc::new(AtomicBool::new(false));
         let released = Arc::new(AtomicBool::new(unit.is_none()));
-        let moved = Arc::new(AtomicBool::new(false));
+        let moved = Arc::new(Mutex::new(None));
         let failure = Arc::new(Mutex::new(None));
         let watchdog = {
             let (stop, released, moved, failure) = (stop.clone(), released.clone(), moved.clone(), failure.clone());
@@ -615,7 +627,7 @@ impl Player {
         // the route changed, or iOS has stopped the unit for a call.)
         self.io.playback.set_paused(true);
         self.released.store(true, Ordering::Release);
-        self.moved.store(false, Ordering::Release);
+        *self.moved.lock().unwrap() = None;
         self.close_unit();
         // (A seek a moment ago, or one while muted: no callback is left to take it up.)
         self.io.playback.settle_seek();
@@ -629,9 +641,9 @@ impl Player {
 
     /// The route is another one now (headphones plugged in, an output picked in Control Center),
     /// and the music is to go on there: nothing sounds until the track is started anew (or this
-    /// one given back, in a pause).
-    pub fn output_moved(&self) -> bool {
-        self.moved.load(Ordering::Acquire)
+    /// one given back, in a pause). The uid of that route: it is meant for no other.
+    pub fn output_moved(&self) -> Option<String> {
+        self.moved.lock().unwrap().clone()
     }
 
     /// For a player that can't be started anew elsewhere (a test): its output counts as gone.
@@ -701,7 +713,7 @@ const RELEASED_LOOK: Duration = Duration::from_millis(500);
 /// in a row, though: woken by Play on the lock screen with the route changed meanwhile, the app
 /// starts the track anew on the new one, and this player goes; the UI, told first, would load
 /// the track there paused.
-fn watch(io: &IoContext, place: Place, dop: bool, stop: &AtomicBool, released: &AtomicBool, moved: &AtomicBool, failure: &Mutex<Option<UserError>>) {
+fn watch(io: &IoContext, place: Place, dop: bool, stop: &AtomicBool, released: &AtomicBool, moved: &Mutex<Option<String>>, failure: &Mutex<Option<UserError>>) {
     let every = Duration::from_millis(if dop { 5 } else { 40 });
     let mut route = RouteWatch::new(place, Instant::now());
     let mut low = false;
@@ -727,7 +739,7 @@ fn watch(io: &IoContext, place: Place, dop: bool, stop: &AtomicBool, released: &
             }
             Look::Hold => io.mute.store(true, Ordering::Release),
             Look::Moved => {
-                moved.store(true, Ordering::Release);
+                *moved.lock().unwrap() = there.map(|r| r.uid);
                 // (Nobody to start it anew: as if it had gone.)
                 if !tell_of(SessionEvent::Moved) {
                     io.playback.set_paused(true);

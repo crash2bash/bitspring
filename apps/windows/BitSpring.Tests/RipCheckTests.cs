@@ -238,4 +238,20 @@ public sealed class RipCheckTests
         Assert.StartsWith("Rip: track 2", w.Library.RipLine);
         Assert.Equal(En.T("rip.check"), w.Library.RipLabel);
     }
+
+    [Fact]
+    public async Task RippedAnewUnderTheSameNamesTheAnswerIsGone()
+    {
+        var w = await World.Loaded();
+        await OpenAsync(w, "City Rain");
+        await w.Library.CheckRipAsync();
+        Assert.StartsWith("Rip: track 2", w.Library.RipLine);
+        await OpenAsync(w, "Quiet Harbour");
+        w.Core.FilesReplaced(w.Core.Library.Tracks.First(t => t.Album == "City Rain").Path);
+        await OpenAsync(w, "City Rain");
+        await w.Library.RipLoadedAsync();
+        Assert.Equal("", w.Library.RipLine);
+        Assert.True(w.Library.CanCheckRip);
+        Assert.All(w.Library.AlbumTracks, t => Assert.False(t.RipDiffers));
+    }
 }

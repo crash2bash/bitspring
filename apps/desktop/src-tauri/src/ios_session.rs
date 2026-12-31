@@ -96,7 +96,9 @@ fn go_on(state: &AppState, slept: u64) {
         std::thread::sleep(Duration::from_millis(100));
     };
     if back {
-        crate::set_playing_unless_asleep(state, true, slept);
+        // (Asked once more in turn: the listener may have paused it, or loaded another track paused,
+        // while iOS was asked for the audio.)
+        crate::set_playing_if(state, true, slept, || rules().starting());
     }
     rules().settled();
 }
@@ -107,9 +109,16 @@ fn go_on(state: &AppState, slept: u64) {
 /// hear of either: true, and the start says that the audio is taken.)
 ///
 /// `taken`: how many times the audio had been taken when the music was asked for. Taken again
-/// since, it isn't taken back: the listener turned to the other app while the file opened.
+/// since, it isn't taken back: the listener turned to the other app while the file opened. Taken
+/// and given back since, it plays only with iOS's word that music may go on, as what played before.
 pub fn may_play(taken: u64) -> bool {
-    let may = !ios_out::audio_away() || (ios_out::times_taken() == taken && ios_out::activate().is_ok());
+    let since = ios_out::times_taken() != taken;
+    let away = ios_out::audio_away();
+    if !away && since && !ios_out::gave_leave() {
+        rules().stays_paused();
+        return false;
+    }
+    let may = !away || (!since && ios_out::activate().is_ok());
     if may {
         rules().ours();
     } else {

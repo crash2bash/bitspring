@@ -1695,7 +1695,7 @@ fn fell_asleep(state: &AppState) {
 /// The listener presses Play: a timer whose minutes ran out while the app itself slept in a pause
 /// (an iPhone stops it altogether, and wakes it for this) was for the listening before it. It
 /// would pause the music a moment after it starts.
-fn drop_overdue_sleep(state: &AppState) {
+pub(crate) fn drop_overdue_sleep(state: &AppState) {
     state.queue.lock().unwrap().sleep.take_if(|s| s.due(boot_clock::now()));
 }
 
@@ -1794,7 +1794,8 @@ const PAUSE_RELEASE: Duration = Duration::from_secs(if cfg!(target_os = "ios") {
 /// a track is starting. (iPhone: an output that failed counts too. With the headphones pulled
 /// out it runs on, silent, and keeps the app awake as any other.)
 fn paused_holding(state: &AppState) -> Option<bool> {
-    let restartable = state.current.lock().unwrap().is_some();
+    // (A network player has nothing to give back: see [`PAUSE_RELEASE`].)
+    let restartable = state.current.lock().unwrap().as_ref().is_some_and(|c| !hifi_engine::net::is_network_uid(&c.device_uid));
     let player = player_now(state)?;
     Some(restartable && player.as_ref().is_some_and(|p| p.is_paused() && !p.is_finished() && !p.output_released() && (cfg!(target_os = "ios") || p.output_error().is_none())))
 }
@@ -1864,19 +1865,21 @@ pub(crate) fn follow_route(state: &AppState) {
     // (The player may just have gone on to the next track: that one is started anew.)
     took_over(state);
     let restartable = state.current.lock().unwrap().is_some();
-    let playing = {
+    let (playing, there) = {
         let mut player = state.player.lock().unwrap();
         // (Started anew by something else meanwhile?)
-        let Some(p) = player.as_mut().filter(|p| p.output_moved()) else { return };
-        if !restartable {
+        let Some((p, there)) = player.as_mut().and_then(|p| p.output_moved().map(|there| (p, there))) else { return };
+        // (Gone again while this waited its turn: the music goes on nowhere else by itself, above
+        // all not from the speaker.)
+        if !restartable || hifi_engine::ios_out::route_uid().as_ref() != Some(&there) {
             return p.output_lost();
         }
         let playing = !p.is_paused() && !p.is_finished();
         p.release_output();
-        playing
+        (playing, there)
     };
     if playing {
-        start_anew(state);
+        start_anew(state, Some(&there));
     }
 }
 
@@ -2165,9 +2168,9 @@ pub(crate) fn position_now(state: &AppState) -> f64 {
 
 /// Next (+1) or previous (−1) track, for controls outside the UI (lock screen, headphones).
 /// "Previous" more than 3 s into a track restarts it, like the UI's button.
+/// `slept`: the sleep timer's count when it was asked for.
 #[cfg_attr(desktop, allow(dead_code))]
-pub(crate) fn jump(state: &AppState, delta: i64) {
-    let slept = state.slept.load(Ordering::Acquire);
+pub(crate) fn jump(state: &AppState, delta: i64, slept: u64) {
     let _one = state.play_lock.lock().unwrap();
     if delta < 0 && position_now(state) > 3.0 {
         restart_from_top(state);
@@ -2194,7 +2197,6 @@ pub(crate) fn play_entry_again(state: &AppState, slept: u64) -> bool {
         q.index.filter(|&i| i < q.paths.len())
     };
     let Some(i) = entry else { return false };
-    drop_overdue_sleep(state);
     // (Something else was started meanwhile: that is what plays.)
     if state.player.lock().unwrap().as_ref().is_some_and(|p| !p.is_finished()) {
         set_playing_now(state, true);
@@ -2434,8 +2436,14 @@ pub(crate) fn set_playing(state: &AppState, play: bool) {
 /// [`set_playing`], but nothing plays when the sleep timer has ended the music since this was
 /// asked for (`slept`: the count then): a Play that had to wait its turn, the end of a call.
 pub(crate) fn set_playing_unless_asleep(state: &AppState, play: bool, slept: u64) {
+    set_playing_if(state, play, slept, || true);
+}
+
+/// [`set_playing_unless_asleep`], and only if `still`, asked once nothing can start, pause or
+/// load a track any more.
+pub(crate) fn set_playing_if(state: &AppState, play: bool, slept: u64, still: impl FnOnce() -> bool) {
     let _one = state.play_lock.lock().unwrap();
-    if play && state.slept.load(Ordering::Acquire) != slept {
+    if (play && state.slept.load(Ordering::Acquire) != slept) || !still() {
         return;
     }
     set_playing_now(state, play);
@@ -2469,16 +2477,17 @@ fn set_playing_now(state: &AppState, play: bool) {
             PlayAction::StartAnew => {}
         }
     }
-    start_anew(state);
+    start_anew(state, None);
 }
 
 /// What is loaded, whose player has no output any more, plays on from where it stands on a player
-/// of its own: see [`set_playing`]. Call with `play_lock` held.
-fn start_anew(state: &AppState) {
+/// of its own: see [`set_playing`]. `there`: on this output or not at all; None: where Play goes
+/// ([`find_device_to_play_on`]). Call with `play_lock` held.
+fn start_anew(state: &AppState, there: Option<&str>) {
     // (Android only has `log` collected: logcat.)
     #[cfg(target_os = "android")]
     log::info!("playing again after an output error or a long pause: starting the track anew where it stopped");
-    match restart_with(state, None, Some(false)) {
+    match restart_with(state, None, Some(false), there) {
         Ok(Some(_)) => {
             // The UI fetches what plays (its new signal path) when the revision moves.
             let rev = state.now_rev.load(Ordering::Acquire) + 1;
@@ -2519,7 +2528,17 @@ fn seek(state: State<'_, AppState>, seconds: f64) {
 /// Jump within the current track. In its last half second, when processing, the next track
 /// is already on its way to the device: then the track starts anew at that point.
 pub(crate) fn seek_to(state: &AppState, seconds: f64) {
+    seek_from(state, None, |_| seconds);
+}
+
+/// [`seek_to`] where `to` says, given where the track stands now. `rev`: only while what plays is
+/// still the track the system's player was given under it (`media_rev`).
+pub(crate) fn seek_from(state: &AppState, rev: Option<u64>, to: impl FnOnce(f64) -> f64) {
     let _one = state.play_lock.lock().unwrap();
+    if rev.is_some_and(|rev| rev != state.media_rev.load(Ordering::Acquire)) {
+        return;
+    }
+    let seconds = to(position_now(state));
     // (A seek done in place is where a player without its output resumes; one that can't be
     // notes it again: see `restart_with`.)
     *state.resume_at.lock().unwrap() = None;
@@ -2767,7 +2786,7 @@ fn restart(state: &AppState) -> CmdResult<Option<SignalDto>> {
 
 /// [`restart`], at `at` seconds instead of where it plays. Call with `play_lock` held.
 fn restart_locked(state: &AppState, at: Option<f64>) -> CmdResult<Option<SignalDto>> {
-    restart_with(state, at, None)
+    restart_with(state, at, None, None)
 }
 
 /// [`restart_locked`], playing (`Some(false)`) or paused (`Some(true)`) rather than as it was.
@@ -2777,7 +2796,7 @@ fn restart_locked(state: &AppState, at: Option<f64>) -> CmdResult<Option<SignalD
 /// couldn't do in place, a step down) starts nothing, so the DAC stays with the system; it only
 /// notes where to start (`resume_at`). Play then starts it there with the settings as they are
 /// by then (`set_playing`).
-fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdResult<Option<SignalDto>> {
+fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>, there: Option<&str>) -> CmdResult<Option<SignalDto>> {
     let play = paused == Some(false);
     let resume = {
         let player = state.player.lock().unwrap();
@@ -2797,7 +2816,11 @@ fn restart_with(state: &AppState, at: Option<f64>, paused: Option<bool>) -> CmdR
     let crossfade = crossfade.filter(|_| released && elsewhere.is_none());
     let mut current = state.current.lock().unwrap();
     let Some(cur) = current.as_mut() else { return Ok(None) };
-    let (device, wire) = if play { find_device_to_play_on(&cur.device_uid, cur.wire)? } else { (find_device(&cur.device_uid)?, cur.wire) };
+    let (device, wire) = match there {
+        Some(uid) => (find_device(uid)?, wire_on(uid, &cur.device_uid, cur.wire)),
+        None if play => find_device_to_play_on(&cur.device_uid, cur.wire)?,
+        None => (find_device(&cur.device_uid)?, cur.wire),
+    };
     // (Another one: iPhone, the route changed in a long pause. Its own settings from here on;
     // `current` names it once the track plays there.)
     let moved = device.uid() != cur.device_uid;
@@ -3440,7 +3463,7 @@ mod tests {
         assert!(state.player.lock().unwrap().is_none() && state.advance_error.lock().unwrap().is_none());
         assert_eq!(paused_holding(&state), Some(false));
         assert_eq!(release_paused_output(&state), Some(false));
-        assert!(matches!(restart_with(&state, Some(12.0), None), Ok(None)));
+        assert!(matches!(restart_with(&state, Some(12.0), None, None), Ok(None)));
         assert_eq!(seek_in_place(&state, 12.0), None);
         assert_eq!(*state.resume_at.lock().unwrap(), None);
     }
@@ -3568,7 +3591,7 @@ mod tests {
 
         set_playing(&state, false);
         assert_eq!(release_paused_output(&state), Some(true));
-        jump(&state, -1);
+        jump(&state, -1, state.slept.load(Ordering::Acquire));
         assert!(moves() && position_now(&state) < 2.0);
         assert_eq!(state.queue.lock().unwrap().index, Some(0));
         drop(state.player.lock().unwrap().take());

@@ -6,7 +6,6 @@
 //! iPhone and answers everything else on Linux. On an iPhone calls and changes of route have
 //! their turn here too (ios_session.rs), and the app is kept awake for each.
 
-#[cfg(target_os = "ios")]
 use std::sync::atomic::Ordering;
 use std::sync::{OnceLock, mpsc};
 
@@ -60,14 +59,15 @@ fn does(play: Option<bool>, playing: Option<bool>) -> Does {
 pub(crate) fn play(app: &AppHandle, play: Option<bool>) {
     let app = app.clone();
     #[cfg(target_os = "ios")]
-    let (play, slept) = (now(&app, play), app.state::<AppState>().slept.load(Ordering::Acquire));
+    let play = now(&app, play);
+    let slept = pressed(&app.state::<AppState>(), play);
     in_turn(move || {
         let state = app.state::<AppState>();
         // (A player whose output failed shows as paused: see `status`. iPhone: a queue played to
         // its end starts again as one whose player is gone by now.)
         let playing = state.player.lock().unwrap().as_ref().filter(|p| cfg!(desktop) || !p.is_finished()).map(|p| !p.is_paused() && p.output_error().is_none());
         match does(play, playing) {
-            Does::Playing(play) => crate::set_playing(&state, play),
+            Does::Playing(play) => crate::set_playing_unless_asleep(&state, play, slept),
             #[cfg(desktop)]
             Does::Queue => crate::remote_command(&app, "toggle"),
             #[cfg(target_os = "ios")]
@@ -79,6 +79,16 @@ pub(crate) fn play(app: &AppHandle, play: Option<bool>) {
             Does::Nothing => {}
         }
     });
+}
+
+/// The sleep timer's count as a key is pressed: the timer ending the music before the press has its
+/// turn has the last word. Not a timer that was over by the press (it can be, an iPhone's app was
+/// asleep at the time): the listener wants music after it. Never waits.
+fn pressed(state: &AppState, play: Option<bool>) -> u64 {
+    if play.unwrap_or_else(|| crate::player_now(state).is_some_and(|p| p.as_ref().is_none_or(|p| p.is_paused()))) {
+        crate::drop_overdue_sleep(state);
+    }
+    state.slept.load(Ordering::Acquire)
 }
 
 /// iPhone: what can be done of a press at once, before those that came before it are through
@@ -125,13 +135,11 @@ fn ask_ui_to_play(app: &AppHandle) {
 }
 
 /// Jump to where `to` says, in seconds, given where the track stands when this has its turn.
-pub(crate) fn seek(app: &AppHandle, to: impl FnOnce(f64) -> f64 + Send + 'static) {
+/// `rev`: the track it is meant for, as the system's player was given it; another one that plays by
+/// then is left alone. None: the system doesn't say.
+pub(crate) fn seek(app: &AppHandle, rev: Option<u64>, to: impl FnOnce(f64) -> f64 + Send + 'static) {
     let app = app.clone();
-    in_turn(move || {
-        let state = app.state::<AppState>();
-        let at = crate::position_now(&state);
-        crate::seek_to(&state, to(at));
-    });
+    in_turn(move || crate::seek_from(&app.state::<AppState>(), rev, to));
 }
 
 #[cfg(test)]

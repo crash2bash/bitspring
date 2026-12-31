@@ -642,6 +642,9 @@ public sealed partial class FakeBackend
     /// <summary>Earlier rip checks, by the album's first file (as the core keeps them).</summary>
     private readonly Dictionary<string, RipResult> ripCache = [];
 
+    /// <summary>The files of the album that starts with <paramref name="path"/> were replaced under the same names (tests).</summary>
+    public void FilesReplaced(string path) => ripCache.Remove(path);
+
     /// <summary>The rip check can't reach the database (offline).</summary>
     public bool RipOffline { get; set; }
 

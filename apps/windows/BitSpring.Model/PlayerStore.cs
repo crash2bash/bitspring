@@ -97,6 +97,9 @@ public sealed partial class PlayerStore : ObservableObject
     /// and an older start neither begins there nor has its answer shown here.
     /// </summary>
     private int playSeq;
+
+    /// <summary>What still plays was taken out of the queue while the next start is on its way: should that fail, it stops.</summary>
+    private bool stopIfNotStarted;
     /// <summary>The queue entry the latest start is starting, wherever it is moved meanwhile (−1: none on its way): the channel check overtaking it plays it afterwards.</summary>
     private int starting = -1;
 
@@ -1027,6 +1030,13 @@ public sealed partial class PlayerStore : ObservableObject
                 return;
             }
             (i, starting) = (starting, -1);
+            if (stopIfNotStarted)
+            {
+                // (Numbered: a start asked for since begins all the same.)
+                stopIfNotStarted = false;
+                Quietly(api.StopAsync(mine));
+                ShowNow(null);
+            }
             if (e is CoreException { Code: Superseded })
             {
                 Loading = false;
@@ -1070,6 +1080,7 @@ public sealed partial class PlayerStore : ObservableObject
         }
         int at = starting;
         starting = -1;
+        stopIfNotStarted = false;
         ShowNow(n);
         knownRev = n.Rev;
         ended = false;
@@ -1280,7 +1291,9 @@ public sealed partial class PlayerStore : ObservableObject
         }
         var (rest, current) = q.Removing(index);
         bool opening = index == starting;
-        if (opening && !current && waiting is null && Status.HasLiveSignal && rest.Index >= 0)
+        // (A queue just replaced still has the old one's index: what plays is then none of its.)
+        bool plays = rest.Index >= 0 && rest.Index < rest.Paths.Count && rest.Paths[rest.Index] == Now?.Path;
+        if (opening && !current && waiting is null && Status.HasLiveSignal && plays)
         {
             // Another track plays on until this one is open. It starts again where it is: newer,
             // that keeps the one taken out from beginning, and what plays is the queue's either way.
@@ -1296,6 +1309,7 @@ public sealed partial class PlayerStore : ObservableObject
             int mine = ++playSeq;
             Quietly(api.StopAsync(mine));
             starting = -1;
+            stopIfNotStarted = false;
             Loading = false;
         }
         else if (index < starting)
@@ -1319,9 +1333,15 @@ public sealed partial class PlayerStore : ObservableObject
             return;
         }
         SetQueue(rest);
-        // (Another entry on its way takes its place in the core: a stop could come in after it.)
-        if (current && !Testing && starting < 0)
+        // (Another entry on its way takes its place in the core: a stop could come in after it. If
+        // that one doesn't start, it is stopped then.)
+        if (current && !Testing)
         {
+            if (starting >= 0)
+            {
+                stopIfNotStarted = true;
+                return;
+            }
             Quietly(api.StopAsync());
             ShowNow(null);
         }
@@ -1347,6 +1367,7 @@ public sealed partial class PlayerStore : ObservableObject
         int mine = ++playSeq;
         Quietly(api.StopAsync(mine));
         starting = -1;
+        stopIfNotStarted = false;
         Loading = false;
         Testing = false;
         waiting = null;

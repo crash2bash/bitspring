@@ -461,8 +461,11 @@ impl Player {
     }
     /// iPhone: the music is to go on on another route (see `ios_out::Player::output_moved`).
     #[cfg(target_os = "ios")]
-    pub fn output_moved(&self) -> bool {
-        matches!(&self.kind, Kind::Device(p) if p.output_moved())
+    pub fn output_moved(&self) -> Option<String> {
+        match &self.kind {
+            Kind::Device(p) => p.output_moved(),
+            _ => None,
+        }
     }
     /// iPhone: the output counts as gone (see `ios_out::Player::output_lost`).
     #[cfg(target_os = "ios")]

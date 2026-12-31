@@ -339,6 +339,8 @@ public final class FakeBackend: Backend {
         var outputs: [Device]?
         /// Outputs that are listed and won't open (tests).
         var wontOpen: Set<String> = []
+        /// iPhone: the route left when the one asked for goes while the next file opens.
+        var leaves: Device?
         /// The next Play starts the track anew on this output (tests).
         var routeAtPlay: Device?
         /// The output was given back in a long pause: Play starts the track anew, if it can (tests).
@@ -670,6 +672,8 @@ public final class FakeBackend: Backend {
 
     /// Outputs that are listed and won't open (another app has them).
     public func wontOpen(_ uids: Set<String>) { state.withLock { $0.wontOpen = uids } }
+    /// iPhone: what the next track starts on is pulled out while its file opens; `left` is what stays.
+    public func pullOutWhileOpening(leaving left: Device) { state.withLock { $0.leaves = left } }
 
     /// iPhone: Play after a long pause, with another route by then: the core starts the track
     /// anew there by itself, and says only that something changed.
@@ -1093,6 +1097,10 @@ public final class FakeBackend: Backend {
                 s.now = nil
                 s.rev += 1
                 throw FakeEq.error("deviceBusy")
+            }
+            if let left = s.leaves {
+                (s.leaves, s.outputs, s.now) = (nil, [left], nil)
+                throw FakeEq.error("deviceUnplugged")
             }
             // (iPhone: the route the UI knows of is gone.)
             if case .string(let uid) = args["deviceUid"], let listed = s.outputs {
