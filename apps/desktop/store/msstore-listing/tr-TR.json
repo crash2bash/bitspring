@@ -23,5 +23,5 @@
     "dsd",
     "wasapi exclusive"
   ],
-  "releaseNotes": "• Ses, DAC'a veya kulaklığa geçer: taktığınızda müzik orada kaldığı yerden devam eder. Çıkardığınızda hoparlörlerden çalmak yerine duraklar. Yeniden taktığınızda çıkış tekrar seçilir.\n• Windows-1251 kodlamalı Kiril etiketli eski MP3 dosyaları, okunmaz karakterler yerine gerçek adlarını gösterir. Kitaplıkta zaten bulunan dosyalar bir sonraki taramada yeniden okunur.\n• Ağ üzerinden APE hemen başlar: medya sunucusundaki veya paylaşılan klasördeki bir parça, dosya hâlâ okunurken çalar."
+  "releaseNotes": "• Uyku zamanlayıcısı: \"Şimdi Çalıyor\" ekranındaki aya tıklayın; müzik 10 ila 120 dakika sonra veya parça bitince kendiliğinden duraklar.\n• 30 saniyelik duraklatmadan sonra DAC diğer uygulamalar için serbest kalır ve bilgisayar uyku moduna geçebilir. Müziği yeniden başlattığınızda kaldığı yerden devam eder.\n• Kulaklık takılınca çal: Ayarlar → Oynatma bölümünden açın.\n• Sıra: bir parçayı taşımak veya kaldırmak için sağ tıklayın.\n• Rip'i doğrula: albümün sayfasından bir CD rip'ini CUETools veritabanıyla karşılaştırın.\n• Favoriler albüm kapaklarının altında işaretlenir ve \"Müzik klasörleri\" penceresinde \"Yeniden tara\" düğmesi vardır.\n• Eski dosyalardaki Kiril harfli CUE dosyaları ve şarkı sözleri doğru okunur."
 }

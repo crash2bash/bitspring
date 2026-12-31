@@ -23,5 +23,5 @@
     "audiofil",
     "dsd"
   ],
-  "releaseNotes": "• Ljudet följer en DAC eller hörlurar: anslut dem så fortsätter musiken där från samma ställe. Dra ur dem så pausas musiken i stället för att fortsätta i högtalarna. Anslut dem igen så väljs utgången på nytt.\n• Äldre MP3-filer med kyrilliska taggar i Windows-1251 visar sina riktiga titlar i stället för oläsliga tecken. Filer som redan finns i biblioteket läses om vid nästa genomsökning.\n• APE över nätverket startar direkt: ett spår på en medieserver eller i en delad mapp spelas medan det fortfarande läses."
+  "releaseNotes": "• Insomningstimer: klicka på månen i ”Spelas nu” så pausas musiken av sig själv efter 10 till 120 minuter eller när låten tar slut.\n• Efter 30 sekunders paus är DAC:en ledig för andra appar och datorn kan gå in i strömsparläge. När du spelar igen fortsätter musiken från samma ställe.\n• Spela när hörlurar ansluts: slå på det i Inställningar → Uppspelning.\n• Kö: högerklicka på en låt för att flytta eller ta bort den.\n• Verifiera rippen: jämför en CD-rip med CUETools-databasen från albumets sida.\n• Favoriter är markerade under albumomslagen, och fönstret ”Musikmappar” har knappen ”Skanna om”.\n• Kyrilliska CUE-filer och låttexter i gamla filer läses rätt."
 }

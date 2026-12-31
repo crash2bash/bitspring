@@ -23,5 +23,5 @@
     "audiofil",
     "dsd"
   ],
-  "releaseNotes": "• Lyden følger en DAC eller hodetelefoner: Koble dem til, og musikken fortsetter der fra samme sted. Koble dem fra, og musikken settes på pause i stedet for å fortsette i høyttalerne. Koble dem til igjen, og utgangen velges på nytt.\n• Eldre MP3-filer med kyrilliske tagger i Windows-1251 viser de riktige titlene i stedet for uleselige tegn. Filer som allerede er i biblioteket, leses på nytt ved neste skanning.\n• APE over nettverket starter med en gang: Et spor på en medieserver eller i en delt mappe spilles mens det fortsatt leses."
+  "releaseNotes": "• Innsovningstimer: klikk på månen i «Spilles nå», så settes musikken på pause av seg selv etter 10 til 120 minutter eller når sporet slutter.\n• Etter 30 sekunders pause er DAC-en ledig for andre apper, og datamaskinen kan gå i hvilemodus. Når du spiller av igjen, fortsetter musikken fra samme sted.\n• Spill av når hodetelefoner kobles til: slå det på i Innstillinger → Avspilling.\n• Kø: høyreklikk på et spor for å flytte eller fjerne det.\n• Verifiser rippen: sammenlign en CD-rip med CUETools-databasen fra albumets side.\n• Favoritter er merket under albumomslagene, og vinduet «Musikkmapper» har knappen «Skann på nytt».\n• Kyrilliske CUE-ark og sangtekster i gamle filer leses riktig."
 }

@@ -23,5 +23,5 @@
     "audiofiili",
     "dsd"
   ],
-  "releaseNotes": "• Ääni siirtyy DACiin tai kuulokkeisiin: liitä ne, niin musiikki jatkuu niissä samasta kohdasta. Irrota ne, niin musiikki keskeytyy eikä jatku kaiuttimista. Kun liität ne takaisin, lähtö valitaan uudelleen.\n• Vanhat MP3-tiedostot, joiden kyrilliset tunnisteet ovat Windows-1251-merkistössä, näyttävät oikeat nimensä lukukelvottomien merkkien sijaan. Kirjastossa jo olevat tiedostot luetaan uudelleen seuraavassa skannauksessa.\n• APE verkon yli alkaa heti: mediapalvelimella tai jaetussa kansiossa oleva kappale soi, vaikka sitä vielä luetaan."
+  "releaseNotes": "• Uniajastin: napsauta kuuta kohdassa ”Nyt soi”, niin musiikki keskeytyy itsestään 10–120 minuutin kuluttua tai kun kappale päättyy.\n• Kun tauko on kestänyt 30 sekuntia, DAC vapautuu muille sovelluksille ja tietokone voi siirtyä lepotilaan. Kun jatkat toistoa, musiikki jatkuu samasta kohdasta.\n• Toista, kun kuulokkeet liitetään: ota käyttöön kohdassa Asetukset → Toisto.\n• Jono: siirrä tai poista kappale napsauttamalla sitä hiiren kakkospainikkeella.\n• Varmista rippaus: vertaa CD-rippausta CUETools-tietokantaan albumin sivulla.\n• Suosikit on merkitty albumien kansien alle, ja ”Musiikkikansiot”-ikkunassa on painike ”Skannaa uudelleen”.\n• Kyrilliset CUE-tiedostot ja sanoitukset luetaan oikein vanhoista tiedostoista."
 }

@@ -23,5 +23,5 @@
     "audiofil",
     "dsd"
   ],
-  "releaseNotes": "• Dźwięk przechodzi na DAC lub słuchawki: podłącz je, a muzyka zagra tam dalej od tego samego miejsca. Odłącz je, a muzyka się wstrzyma, zamiast grać z głośników. Podłącz ponownie, a wyjście znów zostanie wybrane.\n• Starsze pliki MP3 z tagami cyrylicą w Windows-1251 pokazują prawdziwe tytuły zamiast nieczytelnych znaków. Pliki, które są już w bibliotece, zostaną odczytane ponownie przy następnym skanowaniu.\n• APE przez sieć rusza od razu: utwór z serwera multimediów lub folderu udostępnionego gra, gdy plik jest jeszcze odczytywany."
+  "releaseNotes": "• Wyłącznik czasowy: kliknij księżyc na ekranie „Teraz odtwarzane”, a muzyka sama się wstrzyma po 10–120 minutach albo po zakończeniu utworu.\n• Po 30 sekundach pauzy DAC jest wolny dla innych aplikacji, a komputer może przejść w stan uśpienia. Po wznowieniu muzyka zagra dalej od tego samego miejsca.\n• Odtwarzaj po podłączeniu słuchawek: włącz w sekcji Ustawienia → Odtwarzanie.\n• Kolejka: kliknij utwór prawym przyciskiem, aby go przenieść lub usunąć.\n• Zweryfikuj rip: na stronie albumu porównasz rip płyty CD z bazą CUETools.\n• Ulubione są oznaczone pod okładkami albumów, a w oknie „Foldery z muzyką” jest przycisk „Skanuj ponownie”.\n• Cyrylica w plikach CUE i tekstach utworów ze starych plików jest odczytywana poprawnie."
 }
