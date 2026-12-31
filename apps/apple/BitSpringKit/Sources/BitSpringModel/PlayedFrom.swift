@@ -46,6 +46,9 @@ public struct PlayedFrom: Sendable, Hashable {
 
 /// Where a tap on the playing track's cover leads.
 public enum CoverPlace: Sendable, Hashable {
+    /// The Network section, where a track of a media server or a share was found: it isn't in the
+    /// library.
+    case network
     /// The track's album (also for anything started elsewhere: streaming, a file opened, the queue).
     case album
     /// The folder its file is in, in the Folders section.
@@ -60,6 +63,7 @@ public enum CoverPlace: Sendable, Hashable {
 /// from elsewhere (added to the queue later) leads to its album. A folder counts the track's file
 /// anywhere below it; a playlist and the track list take what they were given.
 public func coverPlace(_ from: PlayedFrom?, trackPath: String) -> CoverPlace {
+    if isNetworkPath(trackPath) { return .network }
     guard let from else { return .album }
     switch from.kind {
     case .folder:

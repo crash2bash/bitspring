@@ -110,6 +110,19 @@ public struct PlayerApi: Sendable {
         try await backend.call("set_dsp", SetDsp(deviceUid: deviceUid, settings: settings, dop: dop))
     }
 
+    private struct SetDsdWire: Encodable {
+        let deviceUid: String
+        let dop: Bool
+        // (Native DSD is Android's own USB driver's.)
+        let native = false
+    }
+
+    /// How DSD goes to output `deviceUid`, on which something plays that needn't start again for
+    /// it (a PCM track): the queue's next DSD track goes that way.
+    public func setDsdWire(_ deviceUid: String, dop: Bool) async throws {
+        try await backend.call("set_dsd_wire", SetDsdWire(deviceUid: deviceUid, dop: dop))
+    }
+
     private struct BitPerfectOutputs: Encodable {
         let keys: [String]
         let restart: Bool

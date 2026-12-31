@@ -346,6 +346,8 @@ public struct Status: Codable, Sendable, Hashable {
     /// `NowPlaying.signalNow`); nil when nothing plays or the track heard isn't `now_playing`'s yet.
     public var bitPerfect: Bool?
     public var sourceTruncated: Bool?
+    /// The sleep timer, while one is set (the screens read ``PlayerStore/sleep``).
+    public var sleep: SleepTimer?
 
     public var hasLiveSignal: Bool { active && !finished }
 
@@ -376,6 +378,7 @@ public struct Status: Codable, Sendable, Hashable {
         level = try c.decodeIfPresent(Level.self, forKey: .level)
         bitPerfect = try c.decodeIfPresent(Bool.self, forKey: .bitPerfect)
         sourceTruncated = try c.decodeIfPresent(Bool.self, forKey: .sourceTruncated)
+        sleep = try c.decodeIfPresent(SleepTimer.self, forKey: .sleep)
     }
 }
 

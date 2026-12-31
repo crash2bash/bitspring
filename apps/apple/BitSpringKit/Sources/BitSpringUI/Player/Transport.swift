@@ -6,7 +6,8 @@ import SwiftUI
 enum TitleStyle: Equatable {
     /// One column: a small cover beside the title on the Signal and Lyrics faces.
     case phone(thumb: Bool)
-    /// Beside the record (the unfolded Duo): the lyrics key beside the heart.
+    /// Beside the record (the unfolded Duo): the sleep timer's and the lyrics keys beside the
+    /// heart.
     case duo
 
     var title: CGFloat { self == .duo ? 30 : 26 }
@@ -55,16 +56,20 @@ struct TitleRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .animation(LaunchMoment.shared.settled ? Motion.moving(Motion.content, reduceMotion) : nil, value: WordsKey(now: store.now, error: store.error != nil))
-            if store.now != nil {
+            if duo || store.now != nil {
                 HStack(spacing: 0) {
-                    if duo {
-                        let lyrics = model.settings.bool("lyrics", false)
-                        BareKey(icon: DesignIcon.lyrics, side: 44, iconSide: 21, colour: Look.mist, on: lyrics, enabled: !store.testing, label: s.t(lyrics ? "lyrics.hide" : "lyrics.show")) {
-                            model.settings.put("lyrics", !lyrics)
+                    // (The timer's also with nothing playing, as in the faces' row.)
+                    if duo { SleepKey() }
+                    if store.now != nil {
+                        if duo {
+                            let lyrics = model.settings.bool("lyrics", false)
+                            BareKey(icon: DesignIcon.lyrics, side: 44, iconSide: 21, colour: Look.mist, on: lyrics, enabled: !store.testing, label: s.t(lyrics ? "lyrics.hide" : "lyrics.show")) {
+                                model.settings.put("lyrics", !lyrics)
+                            }
+                            .sensoryFeedback(.selection, trigger: lyrics)
                         }
-                        .sensoryFeedback(.selection, trigger: lyrics)
+                        PlayerHeartKey(store: store)
                     }
-                    PlayerHeartKey(store: store)
                 }
                 // (The icons' own edge in line with the column's, as the mock's 21-point heart.)
                 .padding(.trailing, -11)

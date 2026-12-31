@@ -230,6 +230,7 @@ public enum WebSettingsImport {
         "lib.favOnly": .bool,
         "lib.tabs": .texts,
         "folderPlayOn": .bool,
+        "playOnPlug": .bool,
         "ratings": .bool,
         "lyricsOnline": .bool,
         "stream.service": .text(["qobuz", "tidal"]),

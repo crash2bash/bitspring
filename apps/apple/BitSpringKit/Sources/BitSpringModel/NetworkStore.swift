@@ -110,6 +110,11 @@ public final class NetworkStore {
     @ObservationIgnored private var found: [FoundShare] = []
     /// Each folder's entries, as last listed this session.
     public private(set) var listings: [String: [NetEntry]] = [:]
+    /// The row each list was left at (its top one), by the open folder's ``NetPlace/key``
+    /// (``serversPlace``: the list of servers), as Android keeps them: going up lands where the
+    /// folder below was opened from. For the session.
+    @ObservationIgnored public var places: [String: String] = [:]
+    public static let serversPlace = ""
     @ObservationIgnored private var request = 0
     @ObservationIgnored private var browsing: Task<Void, Never>?
     @ObservationIgnored private var forms = 0
@@ -190,6 +195,7 @@ public final class NetworkStore {
     public func forget(_ server: NetServer) -> Task<Void, Never> {
         listings = listings.filter { !$0.key.hasPrefix(server.id + "\n") }
         sortedKept = sortedKept.filter { !$0.key.hasPrefix(server.id + "\n") }
+        places = places.filter { !$0.key.hasPrefix(server.id + "\n") }
         if place?.server.id == server.id { close() }
         servers.removeAll { $0.id == server.id && !isFound($0) }
         return Task {

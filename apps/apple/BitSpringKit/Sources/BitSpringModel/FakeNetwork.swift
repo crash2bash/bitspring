@@ -2,10 +2,11 @@ import BitSpringCore
 import Foundation
 
 // The stand-in core's network (FakeBackend's `network_*`, network.rs's commands): a media server
-// on a NAS with two albums under Music › Albums (art, tags, lengths, the formats as a server
-// says them), the same NAS's shares (Music, with an artist's folder and an album of files, and
-// its cover.jpg), a computer found on the network that wants a user name and password, and a
-// media server saved earlier that isn't on the network now. Every build has them, as the core.
+// on a NAS with three albums under Music › Albums (art, tags, lengths, the formats as a server
+// says them) and all their tracks in Music › All tracks, the same NAS's shares (Music, with an
+// artist's folder and an album of files, and its cover.jpg), a computer found on the network that
+// wants a user name and password, and a media server saved earlier that isn't on the network now.
+// Every build has them, as the core.
 
 struct FakeNetwork: Sendable {
     /// Computers added by hand, by host: (name, user).
@@ -64,6 +65,17 @@ struct FakeNetwork: Sendable {
         return "\(base)/\(album.artist.replacingOccurrences(of: " ", with: "%20"))/\(album.id)/\(String(format: "%02d", i + 1)).\(ext)"
     }
 
+    /// A media server's album as it lists its tracks.
+    private static func entries(_ a: Album) -> [NetEntry] {
+        a.tracks.enumerated().map { i, t in
+            NetEntry(
+                kind: "track", id: trackId(a, i), title: t.0, artist: a.artist, album: a.title, albumArtist: a.artist,
+                genre: a.genre, year: a.year, trackNumber: i + 1, discNumber: 1, duration: t.1, format: a.format,
+                art: "\(artBase)/\(a.id).jpg"
+            )
+        }
+    }
+
     private static func smbTrack(_ name: String) -> String {
         "smb://nas.local/Music/Kari%20Lunde%20Trio/Nordlys%20(2021)/\(name.replacingOccurrences(of: " ", with: "%20")).flac"
     }
@@ -79,13 +91,15 @@ struct FakeNetwork: Sendable {
             case "0":
                 return [NetEntry(kind: "folder", id: "music", title: "Music")]
             case "music":
-                return ["Albums", "Artists", "Genres", "Folders"].map { NetEntry(kind: "folder", id: "music/\($0.lowercased())", title: $0) }
+                return ["All tracks", "Albums", "Artists", "Genres", "Folders"].map { NetEntry(kind: "folder", id: "music/\($0.lowercased())", title: $0) }
             case "music/albums":
                 return Self.albums.map { a in
                     NetEntry(kind: "folder", id: "album/\(a.id)", title: a.title, artist: a.artist, art: "\(Self.artBase)/\(a.id).jpg")
                 }
             case "music/artists":
                 return Self.albums.map { NetEntry(kind: "folder", id: "artist/\($0.id)", title: $0.artist) }
+            case "music/all tracks":
+                return Self.albums.flatMap(Self.entries)
             case "music/genres", "music/folders":
                 return []
             case let f where f.hasPrefix("artist/"):
@@ -95,13 +109,7 @@ struct FakeNetwork: Sendable {
                 }
             case let f where f.hasPrefix("album/"):
                 guard let a = Self.albums.first(where: { "album/\($0.id)" == f }) else { throw CoreError.other("no such folder") }
-                return a.tracks.enumerated().map { i, t in
-                    NetEntry(
-                        kind: "track", id: Self.trackId(a, i), title: t.0, artist: a.artist, album: a.title, albumArtist: a.artist,
-                        genre: a.genre, year: a.year, trackNumber: i + 1, discNumber: 1, duration: t.1, format: a.format,
-                        art: "\(Self.artBase)/\(a.id).jpg"
-                    )
-                }
+                return Self.entries(a)
             default:
                 throw CoreError.other("no such folder")
             }

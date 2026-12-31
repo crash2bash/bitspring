@@ -55,10 +55,11 @@ enum PlayerArrangement: Equatable {
 
 /// The Player tab: what plays, how it reaches the DAC, and the keys.
 /// - Tall (an upright phone, the folded Duo: design/mock iphone-signal.html, iphone-cover.html):
-///   one column 16 in from the edges: the faces' switch 14 under the header, the face, then the
-///   title block, the seek bar 18 under it and the transport 14 under that, 14 over the tab bar.
-/// - Wide and short (a phone on its side): the switch and the face on the leading side, the
-///   title, the seek bar and the keys beside it.
+///   one column 16 in from the edges: the faces' switch 14 under the header with the sleep
+///   timer's key at the end of its row, the face, then the title block, the seek bar 18 under it
+///   and the transport 14 under that, 14 over the tab bar.
+/// - Wide and short (a phone on its side): the switch, the timer's key and the face on the
+///   leading side, the title, the seek bar and the keys beside it.
 /// - Wide and tall (the unfolded Duo: duo-open.html): the Mac's two columns, the gutter on the
 ///   window's midline so the fold falls in it: the record (the cover, the seek bar and the keys)
 ///   on the leading side; the title, the signal card and the queue (or the words) on the other.
@@ -128,7 +129,7 @@ private struct TallPlayer: View {
         VStack(spacing: 0) {
             // (The mock's 14 under its 38-point keys: the system's keys are 44 and sit lower,
             // so the switch keeps the mock's place, 112 from the top.)
-            FaceSwitch(face: face, pill: flow.pill)
+            FaceRow(face: face, pill: flow.pill)
                 .padding(.top, -4)
                 .arrivesAtLaunch(0, .fade)
             FaceView(face: face, flow: flow)
@@ -160,7 +161,7 @@ private struct WideShortPlayer: View {
         let face = CurrentFace.of(model)
         HStack(alignment: .center, spacing: 24) {
             VStack(spacing: 4) {
-                FaceSwitch(face: face, pill: flow.pill)
+                FaceRow(face: face, pill: flow.pill)
                 FaceView(face: face, flow: flow, compact: true)
                     .frame(maxHeight: .infinity)
             }
@@ -305,6 +306,48 @@ private struct FaceView: View {
     }
 }
 
+/// The faces' switch in the middle of its row and the sleep timer's key at the row's end.
+private struct FaceRow: View {
+    let face: Face
+    var pill: CGFloat?
+
+    var body: some View {
+        MiddleAndEnd(outset: (SleepKey.side - 21) / 2) {
+            FaceSwitch(face: face, pill: pill)
+            SleepKey()
+        }
+    }
+}
+
+/// The first view in the middle of the row, as tall as the row, and the second at its end,
+/// `outset` past it (a bare key's icon then ends where the column does, as the heart's). The
+/// first is offered what the second leaves it on both sides; where even its narrowest needs more
+/// (the largest text sizes), the second goes under it.
+private struct MiddleAndEnd: Layout {
+    let outset: CGFloat
+
+    private func arrange(_ width: CGFloat, _ subviews: Subviews) -> (middle: CGSize, end: CGSize, beside: Bool) {
+        let end = subviews[1].sizeThatFits(.unspecified)
+        let room = max(0, width - 2 * (end.width - outset))
+        let middle = subviews[0].sizeThatFits(ProposedViewSize(width: room, height: nil))
+        if middle.width <= room { return (middle, end, true) }
+        return (subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil)), end, false)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? subviews[0].sizeThatFits(.unspecified).width + 2 * subviews[1].sizeThatFits(.unspecified).width
+        let (middle, end, beside) = arrange(width, subviews)
+        return CGSize(width: width, height: middle.height + (beside ? 0 : end.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (middle, end, beside) = arrange(bounds.width, subviews)
+        subviews[0].place(at: CGPoint(x: bounds.midX, y: bounds.minY), anchor: .top, proposal: ProposedViewSize(middle))
+        let y = beside ? bounds.minY + middle.height / 2 : bounds.minY + middle.height + end.height / 2
+        subviews[1].place(at: CGPoint(x: bounds.maxX + outset, y: y), anchor: .trailing, proposal: ProposedViewSize(end))
+    }
+}
+
 /// Cover, Signal, Lyrics (`.faces`): the design's switch on the system's glass, 14.5 medium, the
 /// chosen face lit. (No lyrics to show with nothing playing, or for the channel test: as the web
 /// UI's tab.)
@@ -318,6 +361,7 @@ private struct FaceSwitch: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             segments(padH: 20)
+            segments(padH: 16)
             segments(padH: 12)
             segments(padH: 6)
         }
@@ -563,7 +607,8 @@ extension AppModel {
         let s = strings
         return Readout(
             now: store.now, status: store.status, deviceName: store.deviceName,
-            playerError: store.error.map(s.errorLine), testing: store.testing, strings: s, platform: platform
+            playerError: store.error.map(s.errorLine), testing: store.testing,
+            restoredTitle: store.waiting != nil && !store.testing ? store.now?.title : nil, strings: s, platform: platform
         )
     }
 }

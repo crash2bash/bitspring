@@ -23,4 +23,5 @@ private func demoApp(_ scene: DemoScene, face: String = "signal", tab: AppTab = 
 #Preview("Queue with the mini player") { demoApp(.bitPerfect, tab: .queue) }
 #Preview("Output sheet") { demoApp(.bitPerfect, sheet: .output) }
 #Preview("Settings") { demoApp(.bitPerfect, sheet: .settings) }
+#Preview("Sleep timer") { demoApp(.bitPerfect, sheet: .sleep) }
 #Preview("Arabic") { demoApp(.bitPerfect, language: "ar") }

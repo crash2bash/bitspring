@@ -13,6 +13,11 @@ extension View {
     func keepsPlace(_ key: String, in library: LibraryStore) -> some View {
         scrollPosition(id: Binding(get: { library.places[key] }, set: { library.places[key] = $0 }), anchor: .top)
     }
+
+    /// The same for a list of the Network section (``NetworkStore/places``).
+    func keepsPlace(_ key: String, in network: NetworkStore) -> some View {
+        scrollPosition(id: Binding(get: { network.places[key] }, set: { network.places[key] = $0 }), anchor: .top)
+    }
 }
 
 /// A `List`'s place (the system's scroll position doesn't follow a list): its rows say when they

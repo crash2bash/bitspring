@@ -30,6 +30,8 @@ let nativeKeys = """
     fav.addAlbum fav.removeAlbum fav.album fav.only fav.noTracks fav.noAlbums fav.tracksIn rate.give rate.clear
     settings.ratings settings.ratingsHelp common.playing common.rescan dur.hm dur.m dialog.musicFolder np.openAlbum
     np.openArtist mini.openAlbum mini.openArtist common.addFiles
+    signal.resumeReady signal.resumeHint settings.playOnPlug settings.playOnPlugHelp sleep.title sleep.help
+    sleep.helpComputer sleep.minutes sleep.track sleep.left sleep.leftTrack sleep.off
     """.split(whereSeparator: \.isWhitespace).map(String.init)
 
 @Suite struct StringsTests {
@@ -134,6 +136,31 @@ let nativeKeys = """
         #expect(again.stringList("dopDevices") == ["a", "b"])
         #expect(again.string("look", "") == "glass")
         #expect(again["dspByDevice"] == .object(["x": .object(["name": .string("Q7")])]))
+    }
+
+    /// Damaged, or no JSON object: kept beside, not overwritten by the next save (Android's
+    /// SettingsFilesTest.kt).
+    @Test func aDamagedFileIsMovedAside() async throws {
+        for text in [#"{"language":"de","excl"#, "[1,2]", ""] {
+            let folder = FileManager.default.temporaryDirectory.appending(path: "bitspring-settings-\(UUID().uuidString)")
+            let file = folder.appending(path: UiSettings.fileName)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+            var warned: [String] = []
+            let settings = UiSettings(file: file) { warned.append($0) }
+            #expect(settings.values.isEmpty)
+            #expect(warned.count == 1)
+            settings.put("repeat", "all")
+            await settings.flush()
+            let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+            #expect(names.count == 2)
+            let kept = try #require(names.first { $0.hasPrefix("\(UiSettings.fileName).bad-") })
+            #expect(try String(contentsOf: folder.appending(path: kept), encoding: .utf8) == text)
+            #expect(UiSettings(file: file).string("repeat", "") == "all")
+        }
+        // None yet: a fresh start, nothing moved and nothing said.
+        let none = FileManager.default.temporaryDirectory.appending(path: "bitspring-settings-\(UUID().uuidString)/\(UiSettings.fileName)")
+        #expect(UiSettings(file: none) { _ in Issue.record("nothing to warn of") }.values.isEmpty)
     }
 }
 

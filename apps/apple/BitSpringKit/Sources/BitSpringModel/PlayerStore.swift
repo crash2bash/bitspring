@@ -37,7 +37,10 @@ public final class PlayerStore {
     /// reads it is drawn again each time. The lists read ``signal``, ``playing`` and
     /// ``hasLiveSignal`` instead, which change only when they change.
     public private(set) var status = Status() {
-        didSet { settleSignal() }
+        didSet {
+            settleSignal()
+            if status.sleep != sleep { sleep = status.sleep }
+        }
     }
     /// When ``status`` was read: the position runs on from there while playing.
     public private(set) var statusAt = ContinuousClock.now
@@ -170,6 +173,16 @@ public final class PlayerStore {
     /// as `fixedVolumeOutputs`: DACs with a volume control of their own.
     public private(set) var fixedVolumeOutputs: [String]
 
+    /// Settings, "Play when headphones are connected" (the Mac's; off unless switched on, saved
+    /// under Android's key): what is paused or waits to resume plays on the DAC or headphones
+    /// just plugged in, once it has moved there (``outputsChanged(_:)``).
+    public private(set) var playOnPlug: Bool
+
+    public func switchPlayOnPlug(_ on: Bool) {
+        playOnPlug = on
+        settings.put("playOnPlug", on)
+    }
+
     /// The settings key of output `uid` (see `Device.key`): the list's, else the uid itself.
     public func key(of uid: String) -> String { devices.first { $0.uid == uid }?.key ?? uid }
     /// The settings key of the output picked.
@@ -222,6 +235,36 @@ public final class PlayerStore {
             p += Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
         }
         return min(max(p, 0), max(status.duration, 0))
+    }
+
+    // MARK: The sleep timer
+
+    /// The sleep timer while one is set, kept apart from the status it comes from: its key is
+    /// drawn again when it is set or over, not at every poll. The core pauses the music and
+    /// takes it off.
+    public private(set) var sleep: SleepTimer?
+
+    /// There is a track whose end the timer can wait for (none once the queue has played out,
+    /// though its last one is still shown).
+    public var canSleepAfterTrack: Bool { now != nil && !testing && !ended }
+
+    /// The music pauses `minutes` from now.
+    @discardableResult
+    public func sleepIn(_ minutes: Int) -> Task<Void, Never> { setSleep { try await $0.setSleepTimer(minutes: minutes) } }
+
+    /// The music pauses when the track that plays ends; the one after it waits, paused.
+    @discardableResult
+    public func sleepAfterTrack() -> Task<Void, Never> { setSleep { try await $0.setSleepTimer(endOfTrack: true) } }
+
+    @discardableResult
+    public func sleepOff() -> Task<Void, Never> { setSleep { try await $0.setSleepTimer() } }
+
+    private func setSleep(_ set: @escaping @Sendable (PlayerApi) async throws -> Void) -> Task<Void, Never> {
+        Task {
+            try? await set(api)
+            try? await catchUp()
+            pollNow()
+        }
     }
 
     // MARK: Processing, per output
@@ -318,6 +361,7 @@ public final class PlayerStore {
         if moved != from, let moved { settings.put("playedFrom", moved.encoded) }
         playedFrom = moved
         folderPlayOn = settings.bool("folderPlayOn", true)
+        playOnPlug = settings.bool("playOnPlug", false)
         // (Followed as the queue kept is, which its last track is part of.)
         let tail = settings.string("folderPlayOnTail", "")
         playOnTail = tail.isEmpty ? nil : relocatedPath(tail, home: home) { _ in true } ?? tail
@@ -452,7 +496,7 @@ public final class PlayerStore {
                     if let command = try? event.payload(as: RemoteCommand.self) {
                         Task { await onRemote(command) }
                     }
-                // A DAC or headphones plugged in or pulled out (the Mac).
+                // A DAC or headphones plugged in or pulled out.
                 case "outputs":
                     if let change = try? event.payload(as: OutputsChange.self) { outputsChanged(change.arrived) }
                 default: break
@@ -574,6 +618,8 @@ public final class PlayerStore {
     public func whileVisible() async {
         visible = true
         pollNow()
+        // (The route may have changed while the app slept, with no one to tell.)
+        if platform == .iPhone { routeChanged() }
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(3600))
         }
@@ -597,15 +643,17 @@ public final class PlayerStore {
             // The core moved on to the next track (or stopped at one it couldn't play). (A
             // failure is asked again at the next turn.)
             if (try? await catchUp()) != nil {
-                // iPhone: the output route changed (a DAC unplugged): pick up the new one; the
-                // switch of output then restarts the track there, paused.
+                // iPhone: the output route changed (a DAC unplugged): pick up the new one, and
+                // load the track there, paused.
                 let outputError = status.error
                 if platform == .iPhone, outputError != nil, outputError != lastOutputError {
                     await refreshDevices()
-                } else if startedByCore {
+                    await loadOnRoute()
+                }
+                if startedByCore {
+                    startedByCore = false
                     await followRoute()
                 }
-                startedByCore = false
                 lastOutputError = outputError
                 // The channel test is over: back to the queue's track, from its start.
                 if status.finished && testing {
@@ -654,7 +702,7 @@ public final class PlayerStore {
         let released = status.active && !s.active && now != nil && s.advanceError == nil && waiting == nil
         status = s
         statusAt = .now
-        if s.finished && !testing { ended = true }
+        if s.finished && !testing && !ended { ended = true }
         defer {
             keepIfChanged()
             playOnIfDue()
@@ -664,7 +712,8 @@ public final class PlayerStore {
         adoptFilterStep(s.filterStep)
         adoptDsdStep(s.dsdStep)
         guard s.nowRev != knownRev || nowStale, !loading else { return }
-        let byCore = platform == .iPhone && s.nowRev != knownRev
+        let started = s.nowRev != knownRev
+        let byCore = platform == .iPhone && started
         knownRev = s.nowRev
         nowStale = false
         let seq = signalSeq
@@ -680,6 +729,8 @@ public final class PlayerStore {
             showNow(s.advanceError != nil && !s.active ? nil : n)
             // (Only now: another look meanwhile would go by the track before it.)
             if byCore { startedByCore = true }
+            // (What the core played before this side started anything is no move of its.)
+            if playedOn.isEmpty { playedOn = n?.deviceUid ?? "" }
             // A track the core started itself: what it plays wins over a place waited at.
             if n != nil {
                 setWaiting(nil)
@@ -688,7 +739,13 @@ public final class PlayerStore {
         }
         // (Waiting to resume with nothing loaded, the entry waited at stays the queue's.)
         if n != nil || waiting == nil, let i = s.queueIndex { setIndex(i) }
-        if let advance = s.advanceError { error = UiError(key: "err.play", name: advance.name, cause: advance.error) }
+        if let advance = s.advanceError {
+            error = UiError(key: "err.play", name: advance.name, cause: advance.error)
+        } else if started, s.active, n != nil, error?.key == "err.play" {
+            // (Refused before, after a long pause say: Play pressed again, and the core could
+            // start it this time.)
+            error = nil
+        }
     }
 
     private func showNow(_ next: NowPlaying?) {
@@ -715,7 +772,7 @@ public final class PlayerStore {
     @ObservationIgnored private var keeping = false
     /// The queue played to its end (the last track finished, its output perhaps let go since):
     /// what is kept is its first track from the start. Until a track starts again.
-    @ObservationIgnored private var ended = false
+    private var ended = false
     /// ``now`` is the stand-in for the track waiting to resume, not what the core plays.
     @ObservationIgnored private var showingStandIn = false
     /// The artists of the entries the library may not know, as the place kept named them.
@@ -980,7 +1037,8 @@ public final class PlayerStore {
 
     // MARK: Playing
 
-    private func playIndexNow(_ i: Int, startAt: Double = 0, paused: Bool = false) async {
+    /// `again`: a second try, on the route found after the first (see below).
+    private func playIndexNow(_ i: Int, startAt: Double = 0, paused: Bool = false, again: Bool = false) async {
         // (Not before the core has the outputs in Bit-perfect mode as they were chosen. Only
         // while a send is under way: awaiting even a finished task leaves the main actor for a
         // moment, and a queue change could come in between.)
@@ -1015,8 +1073,18 @@ public final class PlayerStore {
             setIndexIfStill(i, path)
             error = nil
         } catch {
+            let cause = engineError(error)
+            // iPhone: the route changed with no one to tell of it. The one there is now is the
+            // one picked, and the track starts there.
+            if platform == .iPhone, cause.code == "deviceNotFound", !again {
+                await refreshDevices()
+                if selected != asked, q.paths.indices.contains(i), q.paths[i] == path {
+                    await playIndexNow(i, startAt: startAt, paused: paused, again: true)
+                    return
+                }
+            }
             if let asked { refusedOn = asked }
-            self.error = UiError(key: "err.play", name: label(of: path), cause: engineError(error))
+            self.error = UiError(key: "err.play", name: label(of: path), cause: cause)
             // Waiting to resume, the place stays; another entry that didn't start waits in its
             // stead, from its start (as the play key would try it next).
             if waiting != nil && i != from { setWaiting(.start) }
@@ -1340,7 +1408,8 @@ public final class PlayerStore {
     // MARK: Outputs
 
     /// Read the outputs again; the picked one gone, what plays there pauses and the system's
-    /// default takes its place, until the one gone is back (see ``leftBehind``). False when they
+    /// default takes its place, until the one gone is back (see ``leftBehind``). On the iPhone
+    /// the one route there is becomes the one picked (``takeRoute(_:)``). False when they
     /// couldn't be read.
     @discardableResult
     public func refreshDevices(search: Bool? = nil) async -> Bool {
@@ -1378,8 +1447,12 @@ public final class PlayerStore {
                 } else if let local = devices.first(where: \.isDefault) ?? devices.first(where: { !$0.network }) {
                     // (No output of this computer's left: the one that went stays picked until
                     // there is one. Never a network player, which may be in another room.)
-                    selectOutput(local.uid)
-                    if leftBehind != nil { standIn = local.uid }
+                    if platform == .iPhone {
+                        await takeRoute(local)
+                    } else {
+                        selectOutput(local.uid)
+                        if leftBehind != nil { standIn = local.uid }
+                    }
                 }
             } else if let back = leftBehind {
                 // Back, and the stand-in still picked: picked again. (Not under a blind test,
@@ -1452,10 +1525,12 @@ public final class PlayerStore {
 
     /// The system's outputs changed (the core's `outputs`): the list follows at once, and what
     /// plays moves to a DAC or headphones among the `arrived` (``pluggedOutput(_:devices:selected:)``),
-    /// at its place, paused if it was, with that output's own processing. Not during a blind
-    /// test, nor the channel check.
+    /// at its place, paused if it was, with that output's own processing; with ``playOnPlug``
+    /// what is paused then plays there. Not during a blind test, nor the channel check. On the
+    /// iPhone see ``routeChanged()``.
     @discardableResult
     func outputsChanged(_ arrived: [String]) -> Task<Void, Never> {
+        if platform == .iPhone { return routeChanged() }
         if !arrived.isEmpty { plugs += 1 }
         let mine = plugs
         return Task {
@@ -1477,9 +1552,15 @@ public final class PlayerStore {
                 guard mine == plugs else { return }
                 if arrived.allSatisfy({ uid in devices.contains { $0.uid == uid } }) { break }
             }
+            if arrived.isEmpty { return }
             // (The one picked is among them: it was left behind, and is back. That is the choice,
             // whatever other outputs came with it.)
-            if arrived.isEmpty || arrived.contains(selected) { return }
+            if arrived.contains(selected) {
+                let back = selected
+                await movingByItself?.value
+                await playIfPlugged(back, mine)
+                return
+            }
             await trackOpened()
             // (Its place now: with no window on screen the last look can be long past.)
             try? await catchUp()
@@ -1488,7 +1569,31 @@ public final class PlayerStore {
             else { return }
             leftBehind = nil
             await moveByItself(to: d.uid).value
+            await playIfPlugged(d.uid, mine)
         }
+    }
+
+    /// "Play when headphones are connected": what is paused, stopped or waits to resume plays on
+    /// output `uid`, which the plug `plug` (``plugs``) brought, once the track has moved there.
+    /// Not if the output refused it (the one before is picked again then), went meanwhile, or
+    /// another one was picked by hand since.
+    private func playIfPlugged(_ uid: String, _ plug: Int) async {
+        func there() -> Bool { plug == plugs && selected == uid && devices.contains { $0.uid == uid } }
+        guard playOnPlug, there() else { return }
+        // (With no window on screen the last look can be long past.)
+        try? await catchUp()
+        // (What is loaded on another output still wasn't moved.)
+        let elsewhere = status.hasLiveSignal && now?.deviceUid.map { $0 != uid } == true
+        guard there(), !elsewhere, pausedOnQueue else { return }
+        NSLog("BitSpring: headphones connected: playing on there")
+        await togglePauseNow()
+    }
+
+    /// Something of the queue's is paused, stopped or waits to resume (not a queue played to its
+    /// end, nor during a test).
+    private var pausedOnQueue: Bool {
+        guard !testing, !inBlindTest, !ended, !loading, q.paths.indices.contains(q.index) else { return false }
+        return waiting != nil || !status.active || (status.paused && !status.finished)
     }
 
     /// Move to output `uid`, plugged in or back, which nobody asked for by name. Listed, it may
@@ -1503,7 +1608,7 @@ public final class PlayerStore {
         tried = nil
         selectOutput(uid)
         let moving = switching
-        return Task {
+        let move = Task {
             @MainActor func ours() -> Bool { refusedOn == uid && selected == uid && mine == plugs && !loading && !testing && !inBlindTest }
             await moving?.value
             guard live, ours() else { return }
@@ -1515,7 +1620,12 @@ public final class PlayerStore {
             await switching?.value
             if !status.hasLiveSignal, selected == from, !loading, !inBlindTest { await playIndexNow(i, startAt: at, paused: paused) }
         }
+        movingByItself = move
+        return move
     }
+
+    /// The latest move nobody asked for by name, until it is settled where the music plays.
+    @ObservationIgnored private var movingByItself: Task<Void, Never>?
 
     /// The headset left behind is back, but in a call (``comesBack(_:to:plays:)``). Its end isn't
     /// told as an output coming or going: looked at again every few seconds until then.
@@ -1706,30 +1816,83 @@ public final class PlayerStore {
         await playIndexNow(now.index, startAt: now.at, paused: now.paused)
     }
 
-    /// iPhone: Play after a long pause, from the lock screen say, goes to the route iOS has by
-    /// then, whatever was picked (the AirPods put away while the app slept: the core's
-    /// `find_device_to_play_on`). That output is picked here too. The track already plays there:
-    /// it starts again only for processing of that output's own, which the core may not know yet,
-    /// or for its DSD mode: the core plays PCM on an output it wasn't told the mode of.
-    private func followRoute() async {
-        guard let on = now?.deviceUid, !selected.isEmpty, on != selected, !testing, !inBlindTest else { return }
-        guard let list = try? await api.listDevices(search: false),
-            let route = list.first(where: { $0.uid == on }), route.uid != selected, !loading
-        else { return }
-        devices = list
+    /// iPhone: the route changed (the core's `outputs`), or may have. iOS has one at a time and
+    /// chooses it itself: it is read again and picked, also with nothing loaded, so that Play
+    /// goes there. Nothing starts here: what plays as headphones or a DAC are plugged in the core
+    /// moves there itself (``followRoute()``), and what it pauses as they are pulled out is
+    /// loaded again as the error comes (``loadOnRoute()``).
+    @discardableResult
+    private func routeChanged() -> Task<Void, Never> {
+        Task {
+            await loaded?.value
+            await trackOpened()
+            if inBlindTest {
+                outputsMissed = true
+                return
+            }
+            await refreshDevices()
+        }
+    }
+
+    /// iPhone: `route`, the one there is, as the output picked, its own processing sent if the
+    /// core wasn't told it yet (kept there until something plays on it).
+    private func takeRoute(_ route: Device) async {
         selected = route.uid
         lastSelected = route.uid
         lastOutput = "\(route.uid)|\(exclusive)"
-        playedOn = route.uid
         settings.put("device", route.uid)
         filterStepped = nil
         dsdStepped = nil
         dopChanged()
-        // (The impulse response shown was the other output's; this one's comes with its settings.)
-        ir = nil
+        // (The impulse response shown was the other output's.)
+        let known = told[selectedKey]
+        ir = known?.ir
         let own = dspOf(selectedKey)
-        if own != .defaults || dop { await applyDsp(own) }
+        if own != known?.settings ?? .defaults { await applyDsp(own) }
     }
+
+    /// iPhone: the core started what plays anew by itself, on the route iOS has by then, whatever
+    /// was picked: Play after a long pause, from the lock screen say (the AirPods put away while
+    /// the app slept: the core's `find_device_to_play_on`), or headphones or a DAC plugged in as
+    /// it played. That output is picked here too. The track already plays there: it starts again
+    /// only for processing of that output's own the core wasn't told yet (``takeRoute(_:)``), or
+    /// to go out as DSD: the core plays PCM on an output it wasn't told the mode of.
+    private func followRoute() async {
+        guard let on = now?.deviceUid, !selected.isEmpty, !testing, !inBlindTest else { return }
+        if on != selected {
+            guard let list = try? await api.listDevices(search: false),
+                let route = list.first(where: { $0.uid == on }), !loading
+            else { return }
+            devices = list
+            if route.uid != selected { await takeRoute(route) }
+        }
+        // (The output it played on before: the queue went on by itself, or a pause was long.)
+        guard on != playedOn else { return }
+        playedOn = on
+        guard dop, !loading, let n = now, n.deviceUid == on, !n.signal.dop, n.signal.dsdOut == nil else { return }
+        // (A reason it can't go as DSD: the mode is known, and nothing is won by another start.)
+        if (n.signal.dsdRate != nil && n.signal.dsdNote == nil) || dsp.dsdOut != nil {
+            await applyDsp(dsp)
+        } else {
+            try? await api.setDsdWire(on, dop: true)
+        }
+    }
+
+    /// iPhone: what the core paused because its output went (the headphones pulled out) is loaded
+    /// again on the route there is now, paused where it stands: its error goes, and Play goes on
+    /// there. The core has the first word: what it starts anew by itself (Play pressed, something
+    /// plugged in rather than pulled out) must not be paused again from here.
+    private func loadOnRoute() async {
+        try? await Task.sleep(for: Self.coreMoves)
+        try? await catchUp()
+        guard canRestart, status.paused, status.error != nil, !status.buffering, !inBlindTest, !loading,
+            let on = now?.deviceUid, on != selected, devices.contains(where: { $0.uid == selected })
+        else { return }
+        await playIndexNow(q.index, startAt: position(), paused: true)
+    }
+
+    /// How long the core is given to go on by itself after an output's error.
+    static let coreMoves: Duration = .milliseconds(300)
 
     @ObservationIgnored private var lastDop: Bool
     @ObservationIgnored private var lastDopDevice: String
@@ -1850,6 +2013,10 @@ public final class PlayerStore {
 
     // MARK: Processing
 
+    /// The processing the core was last told of each output (settings keys), with the impulse
+    /// response it answered. One it wasn't told of has the defaults there.
+    @ObservationIgnored private var told: [String: (settings: DspSettings, ir: IrInfo?)] = [:]
+
     /// Keep `next` as the output `key`'s own.
     private func storeDsp(_ key: String, _ next: DspSettings) {
         let name = devices.first { $0.key == key }?.name ?? dspByDevice[key]?.name ?? key
@@ -1875,6 +2042,7 @@ public final class PlayerStore {
             let res = try await api.setDsp(uid, next, dop: dopDevices.contains(key))
             // An output that has only ever had the defaults gets no entry: nothing to copy from it.
             if dspByDevice[key] != nil || next != .defaults { storeDsp(key, next) }
+            told[key] = (next, res.convolution)
             // The impulse response shown is the picked output's (it may have changed meanwhile).
             if selectedKey == key { ir = res.convolution }
             if let signal = res.signal, !testing {
@@ -1913,6 +2081,7 @@ public final class PlayerStore {
         next.upsampleFilter = step.filter
         if step.taps == 1_048_576 || step.taps == 65536 { next.upsampleTaps = step.taps! }
         storeDsp(step.deviceKey, next)
+        told[step.deviceKey]?.settings = next
         if step.deviceKey == selectedKey { filterStepped = FilterStepped(filter: step.filter, taps: step.taps) }
         followSignal()
     }
@@ -1931,6 +2100,7 @@ public final class PlayerStore {
         next.dsdOut = dsdOut
         if step.order == 5 || step.order == 7 { next.dsdOrder = step.order! }
         storeDsp(step.deviceKey, next)
+        told[step.deviceKey]?.settings = next
         if step.deviceKey == selectedKey { dsdStepped = DsdStepped(dsdOut: dsdOut, order: step.order, kind: kind) }
         followSignal()
     }
@@ -2113,8 +2283,9 @@ public final class PlayerStore {
     // MARK: The phone remote and the local API
 
     private func onRemote(_ c: RemoteCommand) async {
-        // Out of sight the status is as old as the last look at it: look now.
-        if !visible { try? await catchUp() }
+        // Out of sight the status is as old as the last look at it: look now. (The system may
+        // also ask to resume just as the queue ends, before the last poll.)
+        if !visible || c.kind == "resume" { try? await catchUp() }
         // The test's sound only pauses, resumes and seeks: a track started from outside would
         // take the player from it.
         if inBlindTest {
@@ -2132,7 +2303,13 @@ public final class PlayerStore {
         case "toggle": await togglePauseNow()
         // (The API's own: play and pause that say which, and stop.)
         case "resume":
-            if !status.active { await togglePauseNow() } else if status.paused { try? await api.setPaused(false) }
+            // (A queue that has ended starts again as by the play key, whether the core still
+            // holds the output or not.)
+            if waiting != nil || !status.hasLiveSignal {
+                if !loading { await togglePauseNow() }
+            } else if status.paused {
+                try? await api.setPaused(false)
+            }
         case "pause":
             if status.active && !status.paused { try? await api.setPaused(true) }
         case "stop":

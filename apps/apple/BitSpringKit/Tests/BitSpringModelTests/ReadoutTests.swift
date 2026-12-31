@@ -55,6 +55,27 @@ func sceneState(_ scene: DemoScene, platform: Platform = .iPhone) async throws -
         }
     }
 
+    /// A place waits to be resumed, with nothing loaded: that, not "no signal".
+    @Test func aTrackWaitingToResumeIsReady() async throws {
+        let (now, _) = try await sceneState(.bitPerfect)
+        let r = Readout(now: now, status: Status(), deviceName: "", restoredTitle: "I. Allegro", strings: english)
+        #expect(r.tone == .off)
+        #expect(r.lamp == "Ready to resume")
+        #expect(r.verdict == "Press play to resume from your saved position.")
+        #expect(r.source == "I. Allegro")
+        #expect(r.restored)
+        #expect(r.chain == nil)
+        #expect(r.rate == nil)
+        #expect(r.rates == nil)
+        // A track that didn't start says why first.
+        let failed = Readout(now: now, status: Status(), deviceName: "", playerError: "no", restoredTitle: "I. Allegro", strings: english)
+        #expect(failed.tone == .alarm)
+        #expect(failed.verdict == "no")
+        let empty = Readout(now: nil, status: Status(), deviceName: "", strings: english)
+        #expect(empty.lamp == "No signal")
+        #expect(!empty.restored)
+    }
+
     @Test func processedUpsampledAndEqualised() async throws {
         let (now, status) = try await sceneState(.processed)
         let r = Readout(now: now, status: status, deviceName: "FiiO Q7", strings: english)

@@ -151,6 +151,29 @@ func makeStore(_ scene: DemoScene = .bitPerfect, settings: UiSettings = UiSettin
         #expect(r.verdict == line)
     }
 
+    /// The Mac: Play after a long pause, another app on the DAC by then. It says why and keeps the
+    /// place; once the DAC is free Play goes on there, and nothing speaks of the refusal any more.
+    @Test func playRefusedAfterALongPauseIsForgottenOnceItPlays() async throws {
+        let (store, backend) = await makeStore()
+        await store.togglePause().value
+        let at = store.position()
+        let uid = try #require(store.now?.deviceUid)
+        backend.releasePaused()
+        backend.wontOpen([uid])
+        await store.togglePause().value
+        await store.refresh()
+        #expect(store.error?.key == "err.play")
+        #expect(store.error?.cause.code == "deviceBusy")
+        #expect(store.status.paused)
+        #expect(store.now != nil)
+        #expect(store.position() == at)
+        backend.wontOpen([])
+        await store.togglePause().value
+        await store.refresh()
+        #expect(store.playing)
+        #expect(store.error == nil)
+    }
+
     @Test func pickingAnOutputContinuesThere() async {
         let settings = UiSettings(values: [:])
         let (store, _) = await makeStore(settings: settings)
@@ -186,16 +209,17 @@ func makeStore(_ scene: DemoScene = .bitPerfect, settings: UiSettings = UiSettin
         #expect(backend.dspSent.count == sent)
     }
 
-    /// The same with processing kept for that output: the core gets it, once.
+    /// The same with processing kept for that output by an earlier start: the core gets it, once.
     @Test func theRouteTheCorePlaysOnGetsItsOwnProcessing() async throws {
         let backend = FakeBackend(scene: .bitPerfect, platform: .iPhone)
-        let store = PlayerStore(api: PlayerApi(backend: backend), settings: UiSettings(values: [:]), platform: .iPhone)
+        var own = DspSettings.defaults
+        own.crossfeed = "light"
+        let settings = UiSettings(values: [:])
+        settings.put("dspByDevice", encoding: ["builtin:speaker": DspEntry(name: "Speaker", settings: own)])
+        let store = PlayerStore(api: PlayerApi(backend: backend), settings: settings, platform: .iPhone)
         store.adoptQueue(backend.sampleQueue, at: backend.startIndex)
         await store.load().value
         let speaker = try #require(store.devices.first { $0.uid == "builtin:speaker" })
-        var own = DspSettings.defaults
-        own.crossfeed = "light"
-        await store.applyDsp(own, uid: speaker.uid)
         await store.togglePause().value
         let sent = backend.dspSent.count
         backend.playAnew(on: speaker)
@@ -223,9 +247,10 @@ func makeStore(_ scene: DemoScene = .bitPerfect, settings: UiSettings = UiSettin
 
     /// Another output of the same name (two pairs of the same headphones) is another output. The
     /// core plays PCM there until it is told the DSD mode chosen for it, even one the output
-    /// before had too.
-    @Test func anotherOutputOfTheSameNameIsPickedWithItsOwnDsdMode() async throws {
-        let backend = FakeBackend(scene: .bitPerfect, platform: .iPhone)
+    /// before had too: a DSD track then starts again, another needn't.
+    @Test(arguments: [DemoScene.bitPerfect, .dsd])
+    func anotherOutputOfTheSameNameIsPickedWithItsOwnDsdMode(_ scene: DemoScene) async throws {
+        let backend = FakeBackend(scene: scene, platform: .iPhone)
         let settings = UiSettings(values: ["dopDevices": .array([.string("usb:fiio-q7"), .string("usb:fiio-q7-2")])])
         let store = PlayerStore(api: PlayerApi(backend: backend), settings: settings, platform: .iPhone)
         store.adoptQueue(backend.sampleQueue, at: backend.startIndex)
@@ -236,11 +261,18 @@ func makeStore(_ scene: DemoScene = .bitPerfect, settings: UiSettings = UiSettin
         twin.key = twin.uid
         let sent = backend.dspSent.count
         backend.playAnew(on: twin)
-        for _ in 0..<200 where backend.dspSent.count == sent { try? await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<200 where backend.dspSent.count == sent && backend.dsdWireSent.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(store.selected == twin.uid)
-        #expect(backend.dspSent.count == sent + 1)
-        #expect(backend.dspSent.last?.uid == twin.uid)
-        #expect(backend.dspSent.last?.dop == true)
+        if scene == .dsd {
+            #expect(backend.dspSent.count == sent + 1)
+            #expect(backend.dspSent.last?.uid == twin.uid)
+            #expect(backend.dspSent.last?.dop == true)
+            #expect(backend.dsdWireSent.isEmpty)
+        } else {
+            #expect(backend.dspSent.count == sent)
+            #expect(backend.dsdWireSent.map(\.uid) == [twin.uid])
+            #expect(backend.dsdWireSent.map(\.dop) == [true])
+        }
     }
 
     @Test func pollingFollowsTheCore() async {

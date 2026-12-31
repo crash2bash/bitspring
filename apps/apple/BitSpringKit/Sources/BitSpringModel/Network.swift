@@ -144,6 +144,21 @@ public struct NetEntry: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
+extension Sequence<NetEntry> {
+    /// The tracks among them are of several albums (a server's "All tracks", a mixed folder):
+    /// more than one picture is named. Their rows show the pictures then; one album's show their
+    /// numbers, its picture being on the folder that led there.
+    public var ofSeveralAlbums: Bool {
+        var first: String?
+        for entry in self where !entry.isFolder {
+            guard let art = entry.art else { continue }
+            if let first, first != art { return true }
+            first = art
+        }
+        return false
+    }
+}
+
 /// A queue entry on the network: a media server's file (`http://…`) or a share's (`smb://…`).
 /// Not a file of this device: nothing of a file's applies to it (the tag editor, Show in
 /// Finder, a heart or a rating, the checks, the blind test), as for a streaming track.

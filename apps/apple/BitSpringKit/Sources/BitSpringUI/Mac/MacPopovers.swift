@@ -2,13 +2,14 @@
 import BitSpringModel
 import SwiftUI
 
-/// Which of the header's popovers is open (Enhancers, the output): the keys present them, the
-/// shell opens one asked for elsewhere (`-sheet enhancers`, a debug path) in place of a sheet.
+/// Which popover is open: the header's (Enhancers, the output) or the player's sleep timer. The
+/// keys present them, the shell opens one asked for elsewhere (`-sheet enhancers`, a debug path) in
+/// place of a sheet.
 @MainActor
 @Observable
 final class MacPopovers {
     enum Kind: Hashable {
-        case enhancers, output
+        case enhancers, output, sleep
     }
 
     var open: Kind?

@@ -120,6 +120,131 @@ private let wiim = output("upnp:wiim", "Network", rate: 0, network: true)
         #expect(store.status.paused)
     }
 
+    // MARK: "Play when headphones are connected"
+
+    /// The store with the switch on, its first track started by the UI on `selected`, then paused.
+    private func startPaused(_ outputs: [Device], on selected: Device, playOnPlug: Bool = true) async -> (PlayerStore, FakeBackend) {
+        let (store, backend, settings) = await start(outputs, on: selected)
+        #expect(!store.playOnPlug)
+        store.switchPlayOnPlug(playOnPlug)
+        #expect(settings.bool("playOnPlug", !playOnPlug) == playOnPlug)
+        await store.playIndex(0).value
+        await store.togglePause().value
+        #expect(store.status.paused)
+        return (store, backend)
+    }
+
+    @Test func withTheSwitchOnPausedItPlaysThere() async {
+        let (store, backend) = await startPaused([speakers], on: speakers)
+        backend.setOutputs([speakers, dac], arrived: [dac.uid])
+        await until { store.selected == dac.uid && store.playing }
+        #expect(store.now?.deviceUid == dac.uid)
+        #expect(store.index == 0)
+        // (Moved there, then played: not started twice.)
+        #expect(backend.playFileCalls == 2)
+    }
+
+    @Test func waitingToResumeItPlaysThere() async {
+        let paths = FakeBackend(scene: .bitPerfect, platform: .mac).sampleQueue
+        let resume = ResumeStore(dir: FileManager.default.temporaryDirectory.appending(path: "plug-\(UUID().uuidString)", directoryHint: .isDirectory))
+        resume.saveNow(SavedPlace(paths: paths, straight: Array(paths.indices), nextPlace: paths.count, index: 1, position: 42, savedAt: 1000))
+        let backend = FakeBackend(scene: .none, platform: .mac)
+        backend.setOutputs([speakers])
+        let settings = UiSettings(values: ["device": .string(speakers.uid), "playOnPlug": .bool(true)])
+        let store = PlayerStore(api: PlayerApi(backend: backend), settings: settings, platform: .mac, resume: resume)
+        await store.load().value
+        #expect(store.waiting != nil)
+        backend.setOutputs([speakers, airPods], arrived: [airPods.uid])
+        await until { store.playing && !store.loading }
+        #expect(store.selected == airPods.uid)
+        #expect(store.now?.deviceUid == airPods.uid)
+        #expect(store.position() >= 42 && store.position() < 45)
+        #expect(backend.playFileCalls == 1)
+    }
+
+    /// The output left behind comes back: picked again, and it plays as any other plugged in.
+    @Test func theOneLeftBehindPlaysAgainOnceBack() async {
+        let (store, backend) = await startPaused([speakers, dac], on: dac)
+        backend.setOutputs([speakers])
+        await until { store.selected == speakers.uid && !store.loading && store.now?.deviceUid == speakers.uid }
+        backend.setOutputs([speakers, dac], arrived: [dac.uid])
+        await until { store.selected == dac.uid && store.playing }
+        #expect(store.now?.deviceUid == dac.uid)
+        // Back after a moment, which no one plugged in: it only comes back.
+        await store.togglePause().value
+        backend.setOutputs([speakers])
+        await until { store.selected == speakers.uid && !store.loading && store.now?.deviceUid == speakers.uid }
+        backend.setOutputs([speakers, dac])
+        await store.outputsChanged([]).value
+        await until { store.selected == dac.uid && !store.loading && store.now?.deviceUid == dac.uid }
+        #expect(store.status.paused)
+    }
+
+    /// No other output was there meanwhile: it stayed picked all along.
+    @Test func theOnlyOutputBackPlaysAgain() async {
+        let (store, backend) = await startPaused([dac], on: dac)
+        backend.setOutputs([])
+        await store.outputsChanged([]).value
+        #expect(store.selected == dac.uid)
+        backend.setOutputs([dac], arrived: [dac.uid])
+        await until { store.playing }
+        #expect(store.now?.deviceUid == dac.uid)
+    }
+
+    @Test func whatTakesNothingPlaysNothing() async {
+        // Refused: the music stays where it was, paused.
+        let (store, backend) = await startPaused([speakers], on: speakers)
+        backend.wontOpen([dac.uid])
+        backend.setOutputs([speakers, dac])
+        await store.outputsChanged([dac.uid]).value
+        await store.refresh()
+        #expect(store.selected == speakers.uid)
+        #expect(!store.playing)
+        // A display takes no sound, nor Bluetooth from a wire.
+        backend.setOutputs([speakers, dac, display])
+        await store.outputsChanged([display.uid]).value
+        #expect(!store.playing)
+        let (wired, jackBackend) = await startPaused([speakers, jack], on: jack)
+        jackBackend.setOutputs([speakers, jack, airPods])
+        await wired.outputsChanged([airPods.uid]).value
+        #expect(wired.selected == jack.uid)
+        #expect(!wired.playing)
+    }
+
+    @Test func leftBehindAndRefusedOnceBackItStaysPaused() async {
+        let (store, backend) = await startPaused([speakers, dac], on: dac)
+        backend.setOutputs([speakers])
+        await until { store.selected == speakers.uid && !store.loading && store.now?.deviceUid == speakers.uid }
+        // Another app took the DAC as it came back.
+        backend.wontOpen([dac.uid])
+        backend.setOutputs([speakers, dac])
+        await store.outputsChanged([dac.uid]).value
+        await store.refresh()
+        #expect(store.selected == speakers.uid)
+        #expect(!store.playing)
+    }
+
+    @Test func aQueuePlayedOutOrATestStaysQuiet() async {
+        let (store, backend) = await startPaused([speakers], on: speakers)
+        await store.playIndex(4).value
+        await store.seek(205).value
+        await store.refresh()
+        #expect(store.status.finished)
+        let starts = backend.playFileCalls
+        backend.setOutputs([speakers, dac])
+        await store.outputsChanged([dac.uid]).value
+        #expect(store.selected == dac.uid)
+        #expect(!store.playing)
+        #expect(backend.playFileCalls == starts)
+        // A blind test has the player.
+        let (tested, other) = await startPaused([speakers], on: speakers)
+        tested.handOver(true)
+        other.setOutputs([speakers, dac])
+        await tested.outputsChanged([dac.uid]).value
+        await tested.refresh()
+        #expect(!tested.playing)
+    }
+
     @Test func anotherOutputPickedMeanwhileStays() async {
         let (store, backend, _) = await start([speakers, display, dac], on: dac)
         backend.setOutputs([speakers, display])

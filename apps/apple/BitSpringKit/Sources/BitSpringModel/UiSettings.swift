@@ -57,15 +57,23 @@ public final class UiSettings {
     /// Saves run one after another, in the order made, so the newest is the one on disk.
     @ObservationIgnored private let saves = DispatchQueue(label: "app.bitspring.ui-settings", qos: .utility)
 
-    /// The settings in `file` (none yet, or unreadable: empty). `nil`: kept in memory only
-    /// (previews, tests).
-    public init(file: URL?) {
+    /// The settings in `file` (none yet: empty). `nil`: kept in memory only (previews, tests).
+    public init(file: URL?, warn: (String) -> Void = { NSLog("BitSpring: %@", $0) }) {
         self.file = file
-        if let file, let data = try? Data(contentsOf: file),
-           let object = try? JSONDecoder().decode([String: JSONValue].self, from: data) {
-            values = object
-        } else {
-            values = [:]
+        values = file.map { Self.load($0, warn: warn) } ?? [:]
+    }
+
+    /// The settings `file` holds; empty when there is none yet. A file that can't be read as a
+    /// JSON object (damaged, or written by a newer version before a downgrade) is moved aside to
+    /// `<name>.bad-<unix time>` first, as the core's stores do: started on empty, the next save
+    /// would otherwise overwrite every setting the listener had.
+    private static func load(_ file: URL, warn: (String) -> Void) -> [String: JSONValue] {
+        guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
+        do {
+            return try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: file))
+        } catch {
+            setAside(file, why: "can't read (\(error))", warn: warn)
+            return [:]
         }
     }
 

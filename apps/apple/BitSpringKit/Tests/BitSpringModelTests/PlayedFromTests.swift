@@ -50,6 +50,16 @@ private let music = "/storage/emulated/0/Music"
         #expect(coverPlace(PlayedFrom(.album, "a1"), trackPath: "\(music)/x.flac") == .album)
         // Started elsewhere (streaming, a file opened): the album.
         #expect(coverPlace(nil, trackPath: "\(music)/x.flac") == .album)
+        #expect(coverPlace(nil, trackPath: "qobuz:track:7") == .album)
+    }
+
+    @Test func aNetworkTracksCoverLeadsToTheNetwork() {
+        for path in ["http://192.168.1.5:8200/MediaItems/22.flac", "smb://nas/Music/a.flac", "SMB://nas/Music/a.flac"] {
+            #expect(coverPlace(nil, trackPath: path) == .network)
+            // Whatever the queue was started from.
+            #expect(coverPlace(PlayedFrom(.playlist, "p1"), trackPath: path) == .network)
+        }
+        #expect(coverPlace(nil, trackPath: "\(music)/http:/x.flac") == .album)
     }
 }
 

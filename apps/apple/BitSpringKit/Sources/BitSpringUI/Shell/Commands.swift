@@ -4,8 +4,8 @@ import BitSpringModel
 import SwiftUI
 
 /// The Mac's menus: File › Add files… (⌘O) and a Playback menu with the player's keys (Space,
-/// ⌘→, ⌘←, shuffle, repeat, the heart), in the UI's language. The system's media keys and Now
-/// Playing are the core's own (apple_media.rs): nothing here touches them.
+/// ⌘→, ⌘←, shuffle, repeat, the heart) and the sleep timer, in the UI's language. The system's
+/// media keys and Now Playing are the core's own (apple_media.rs): nothing here touches them.
 public struct PlayerCommands: Commands {
     let model: AppModel
 
@@ -50,6 +50,23 @@ public struct PlayerCommands: Commands {
             Divider()
             Button(s.t(store.isFavorite ? "fav.remove" : "fav.add")) { store.toggleFavorite() }
                 .disabled(!store.canMark)
+            Divider()
+            // (Its key's choices. No time left here: a menu isn't made again as it runs.)
+            Menu(s.t("sleep.title")) {
+                ForEach(SleepTimer.minutes, id: \.self) { n in
+                    Button(s.t("sleep.minutes", ["n": s.num(n)])) { store.sleepIn(n) }
+                }
+                Divider()
+                let atTrackEnd = store.sleep != nil && store.sleep?.endsAt == nil
+                Toggle(s.t("sleep.track"), isOn: Binding(get: { atTrackEnd }, set: { on in
+                    if on { store.sleepAfterTrack() } else { store.sleepOff() }
+                }))
+                .disabled(!store.canSleepAfterTrack && !atTrackEnd)
+                Divider()
+                Button(s.t("sleep.off")) { store.sleepOff() }
+                    .disabled(store.sleep == nil)
+            }
+            .disabled(test || store.testing)
         }
     }
 }

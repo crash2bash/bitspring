@@ -164,12 +164,58 @@ private func settle(_ network: NetworkStore, _ act: () -> Void) async {
         #expect(english.errorText(try #require(network.error)).contains(away.name))
     }
 
+    /// "Try again" under a folder's error: it is asked for anew, and what was said goes.
+    @Test func aFolderThatDidNotOpenIsTriedAgain() async throws {
+        let backend = FakeBackend(scene: .network, platform: .mac)
+        backend.quick = true
+        let api = PlayerApi(backend: backend)
+        let settings = UiSettings(values: [:])
+        let network = NetworkStore(api: api, settings: settings, player: PlayerStore(api: api, settings: settings, platform: .mac))
+        await network.open().value
+        let studio = try #require(network.servers.first { $0.id == "smb://\(FakeNetwork.studioHost)" })
+        await settle(network) { network.open(studio) }
+        #expect(network.error != nil)
+        await network.reload().value
+        #expect(network.error != nil, "it still doesn't open")
+        #expect(network.entries == nil)
+
+        _ = try await api.networkAddSmb(host: FakeNetwork.studioHost, user: "studio", password: "secret", name: nil, share: nil)
+        await network.reload().value
+        #expect(network.error == nil)
+        #expect(network.entries?.isEmpty == false)
+    }
+
+    /// A folder of several albums' tracks shows their pictures; an album's, and folders, don't.
+    @Test func aMixedFolderIsOfSeveralAlbums() async throws {
+        let (network, _) = await makeNetwork()
+        await network.open().value
+        let server = try #require(network.servers.first { $0.id == FakeNetwork.mediaServer })
+        await settle(network) { network.open(server) }
+        try await walk(network, into: "Music")
+        try await walk(network, into: "All tracks")
+        let all = try #require(network.entries)
+        #expect(all.ofSeveralAlbums)
+        #expect(!all.prefix(6).ofSeveralAlbums, "one album's")
+        // Tracks without a picture don't make a second one.
+        #expect(!([NetEntry(kind: "track", id: "x", title: "x")] + all.prefix(6)).ofSeveralAlbums)
+        network.back()
+        try await walk(network, into: "Albums")
+        let albums = try #require(network.entries)
+        #expect(Set(albums.compactMap(\.art)).count > 1)
+        #expect(!albums.ofSeveralAlbums, "folders have their pictures anyway")
+    }
+
     @Test func forgets() async throws {
         let (network, _) = await makeNetwork()
         await network.open().value
         let nas = try #require(network.servers.first { $0.id == "smb://nas.local" })
+        // (The lists' places on it go too; the others' stay.)
+        await settle(network) { network.open(nas) }
+        network.places[try #require(network.place).key] = "Music"
+        network.places[NetworkStore.serversPlace] = nas.id
         await network.forget(nas).value
         #expect(!network.servers.contains { $0.id == "smb://nas.local" })
+        #expect(network.places == [NetworkStore.serversPlace: nas.id])
     }
 
     @Test func networkPathsAreNoFiles() {
@@ -186,7 +232,7 @@ private func settle(_ network: NetworkStore, _ act: () -> Void) async {
         tab.network nav.network error.networkLogin error.networkUnreachable native.netIntro native.netDlnaIos
         net.searching net.searchAgain net.add net.mediaServer net.computer net.offline net.none net.noneHint net.empty
         net.forget net.changeSignIn net.signInTitle net.formText net.address net.addressHint net.user net.password
-        net.optional net.guestHint net.share net.shareHint net.name net.connect net.checking
+        net.optional net.guestHint net.share net.shareHint net.name net.connect net.checking lyrics.retry
         """.split(whereSeparator: \.isWhitespace).map(String.init)
 
     @Test(arguments: UiLocale.all)

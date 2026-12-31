@@ -66,6 +66,8 @@ enum WebIcon {
         /// With a 1 inside: the one track repeats (the web UI's mark, at this box's scale).
         static let repeatOne: [Layer] = repeatAll + [Layer(d: "M9 8.5l1.5-1.1v5.2", stroke: 1.5, cap: .round, join: .round)]
         static let lyrics: [Layer] = [Layer(d: "M4 4.5h12a1.5 1.5 0 011.5 1.5v7a1.5 1.5 0 01-1.5 1.5H9l-3.5 2.7V14.5H4A1.5 1.5 0 012.5 13V6A1.5 1.5 0 014 4.5zM6.5 8.3h7M6.5 11h4.5", stroke: 1.5, cap: .round, join: .round)]
+        /// The sleep timer's: a crescent (the iPhone's).
+        static let moon: [Layer] = [Layer(d: "M16.8 11A7 7 0 119 3.2a5.6 5.6 0 007.8 7.8z", stroke: 1.5, cap: .round, join: .round)]
         static let heartPath = "M10 16.5S3.2 12.6 3.2 7.9a3.5 3.5 0 016.8-1.3 3.5 3.5 0 016.8 1.3c0 4.7-6.8 8.6-6.8 8.6z"
         static let heart: [Layer] = [Layer(d: heartPath, stroke: 1.5, cap: .round, join: .round)]
         static let heartOn: [Layer] = [Layer(d: heartPath, fill: true, stroke: 1.5, cap: .round, join: .round)]

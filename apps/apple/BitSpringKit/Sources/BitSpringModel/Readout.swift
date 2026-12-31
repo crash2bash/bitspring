@@ -61,8 +61,9 @@ public struct Readout: Sendable, Hashable {
     public var rate: String?
     public var bits: String?
     public var dsd: String?
-    /// "File: 192 kHz, 24-bit, FLAC"
+    /// "File: 192 kHz, 24-bit, FLAC"; the title of a track waiting to resume (``restored``).
     public var source: String
+    public var restored = false
     public var chain: [ChainNode]?
     /// The three links between the four nodes: a reason when the link alters the signal.
     public var links: [String?]
@@ -78,8 +79,9 @@ public struct Readout: Sendable, Hashable {
     public var atDac = false
 
     /// `playerError`: the player's own error (a track that didn't start), shown before the core's.
-    /// `testing`: what plays is the channel test, not a track.
-    public init(now: NowPlaying?, status: Status, deviceName: String, playerError: String? = nil, testing: Bool = false, strings s: Strings, platform: Platform = .current) {
+    /// `testing`: what plays is the channel test, not a track. `restoredTitle`: the track waiting
+    /// to resume, with nothing loaded (``PlayerStore/waiting``).
+    public init(now: NowPlaying?, status: Status, deviceName: String, playerError: String? = nil, testing: Bool = false, restoredTitle: String? = nil, strings s: Strings, platform: Platform = .current) {
         let signal = (status.hasLiveSignal || testing) ? now?.signal : nil
         // (A DTS-CD is what the engine says, not its FLAC or WAV.)
         let format = now.flatMap { signal?.sourceFormat ?? Format.formatOf($0.path) }
@@ -162,6 +164,8 @@ public struct Readout: Sendable, Hashable {
 
         if error != nil {
             (tone, lamp) = (.alarm, s.t("lamp.error"))
+        } else if restoredTitle != nil {
+            (tone, lamp) = (.off, s.t("signal.resumeReady"))
         } else if signal == nil {
             (tone, lamp) = (.off, s.t("lamp.noSignal"))
         } else if testing {
@@ -206,6 +210,8 @@ public struct Readout: Sendable, Hashable {
 
         if let error {
             verdict = error
+        } else if restoredTitle != nil {
+            verdict = s.t("signal.resumeHint")
         } else if signal == nil {
             verdict = s.t("verdict.empty")
         } else if testing {
@@ -241,7 +247,8 @@ public struct Readout: Sendable, Hashable {
             rates = testing ? nil : [format, same ? to : "\(from) → \(to)"].compactMap { $0 }.joined(separator: " ")
             atDac = platform == .mac && !["Bluetooth", "AirPlay", "Virtual", "Aggregate"].contains(signal.transport)
         } else {
-            source = s.t("source.waiting")
+            source = restoredTitle ?? s.t("source.waiting")
+            restored = restoredTitle != nil
             chain = nil
             place = nil
             rate = nil

@@ -5,8 +5,9 @@ import SwiftUI
 /// Settings on the Mac (no mock: derived from the popovers'): a sheet of its own on the window,
 /// the heading and a close key, then the groups as plain sections between hairlines, each
 /// switch and choice as Enhancers has them. Playback (the short fades, crossfades between albums
-/// with their length), appearance (the language, the window's layout, star ratings), the network (lyrics from LRCLIB,
-/// the phone remote), and about (the version, the website, the licences).
+/// with their length, folders playing on, playing when headphones are connected), appearance (the
+/// language, the window's layout, star ratings), the network (lyrics from LRCLIB, the phone
+/// remote), and about (the version, the website, the licences).
 struct MacSettingsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.strings) private var s
@@ -39,6 +40,8 @@ struct MacSettingsSheet: View {
                             SignalNote(s.t("settings.fadesSignal")).padding(.top, 8)
                             MacCrossfade().padding(.top, 14)
                             PopSwitchLine(title: s.t("settings.folderPlayOn"), help: s.t("settings.folderPlayOnHelp"), isOn: store.folderPlayOn) { store.switchFolderPlayOn($0) }
+                                .padding(.top, 14)
+                            PopSwitchLine(title: s.t("settings.playOnPlug"), help: s.t("settings.playOnPlugHelp"), isOn: store.playOnPlug) { store.switchPlayOnPlug($0) }
                                 .padding(.top, 14)
                         }
                         PopRule()
