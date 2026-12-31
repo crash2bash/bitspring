@@ -450,7 +450,7 @@ mod tests {
     fn read_from(p: &Path, from: u64) -> Vec<Vec<u8>> {
         let h = probe_file(p).unwrap();
         let mut got = vec![Vec::new(); h.channels];
-        crate::dsd::read_bitstream(p, &h, from, |runs| {
+        crate::dsd::read_bitstream(p, &h, from, || true, |runs| {
             for (g, r) in got.iter_mut().zip(runs) {
                 g.extend_from_slice(r);
             }
@@ -878,7 +878,7 @@ mod tests {
         for (k, want) in &picks {
             let from = k * d.frame_bytes + 100;
             let mut first: Option<Vec<Vec<u8>>> = None;
-            crate::dsd::read_bitstream(&p, &h, from, |runs| {
+            crate::dsd::read_bitstream(&p, &h, from, || true, |runs| {
                 first = Some(runs.to_vec());
                 false
             })

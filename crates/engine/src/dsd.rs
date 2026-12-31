@@ -422,10 +422,11 @@ fn start_step(h: &DsdHeader) -> u64 {
 
 /// Read the sound data and hand it on as per-channel byte runs (MSB = oldest bit), in order,
 /// from byte `from` of each channel (a multiple of `start_step`). `sink` returns false to stop
-/// early.
-pub(crate) fn read_bitstream(path: &Path, h: &DsdHeader, from: u64, mut sink: impl FnMut(&[Vec<u8>]) -> bool) -> Result<()> {
+/// early. `wanted` says so where there is much to read before the first run (a SACD image that
+/// has to be read from its start); the others reach it at once.
+pub(crate) fn read_bitstream(path: &Path, h: &DsdHeader, from: u64, wanted: impl Fn() -> bool, mut sink: impl FnMut(&[Vec<u8>]) -> bool) -> Result<()> {
     if matches!(h.layout, Layout::Sacd) {
-        return crate::sacd::read_bitstream(&path.to_string_lossy(), from, sink);
+        return crate::sacd::read_bitstream(&path.to_string_lossy(), from, wanted, sink);
     }
     if matches!(h.layout, Layout::WavPack) {
         return crate::wavpack_dsd::read_bitstream(path, from, sink);
@@ -589,7 +590,7 @@ pub fn open_range_at(path: &Path, mode: DsdMode, range: Option<Range>, start_sec
         let mut pending: Vec<Vec<u8>> = vec![Vec::new(); ch];
         let mut frame_buf: Vec<u8> = Vec::new();
         let mut pcm: Vec<f32> = Vec::new();
-        let result = read_bitstream(&path, &h, from, |runs| {
+        let result = read_bitstream(&path, &h, from, || Arc::strong_count(&mine) > 1, |runs| {
             // Wait while the window ahead is full; stop once nobody will play it any more.
             if !mine.make_room(|| Arc::strong_count(&mine) > 1) {
                 return false;
@@ -950,7 +951,7 @@ impl DstDffWriter {
 /// (false stops), for tools; plus what its header says.
 pub fn read_runs(path: &Path, sink: impl FnMut(&[Vec<u8>]) -> bool) -> Result<DsdHeader> {
     let h = probe(path)?;
-    read_bitstream(path, &h, 0, sink)?;
+    read_bitstream(path, &h, 0, || true, sink)?;
     Ok(h)
 }
 
