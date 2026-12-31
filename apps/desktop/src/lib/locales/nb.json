@@ -392,7 +392,7 @@
   "lib.allFilesTitle": "Android skjuler noe av musikken din",
   "lib.allFilesCard": "Uten tilgang til alle filer ser ikke spilleren DSD-filer (DSF, DFF), SACD ISO-bilder, CUE-filer og zip- og rar-arkiver. Med tilgangen finner BitSpring dem i alle mapper og på minnekort.",
   "lib.allowAccess": "Gi tilgang",
-  "lib.oneFileHint": "Hele albumet i én fil? Android skjuler CUE-filen for BitSpring til du gir tilgang til mappen.",
+  "lib.oneFileHint": "Hele albumet i én fil? Android skjuler CUE-filen for BitSpring til du gir tilgang.",
   "lib.hideFolderAsk": "Hoppe over mappen «{name}» med alt som ligger i den?",
   "lib.iosOnlyFolder": "iPhone gir en app bare dens egen mappe, så det finnes ingen andre mapper å velge.",
   "lib.skipHelp": "En mappe som hoppes over, holdes utenfor biblioteket med alt som ligger i den: praktisk for ringetoner, samtaleopptak eller podkaster. Spillelister beholder sporene sine.",

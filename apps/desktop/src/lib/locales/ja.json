@@ -392,7 +392,7 @@
   "lib.allFilesTitle": "Android が一部の音楽を隠しています",
   "lib.allFilesCard": "すべてのファイルへのアクセスがないと、プレーヤーは DSD ファイル（DSF、DFF）、SACD ISO イメージ、CUE シート、zip や rar のアーカイブを認識できません。アクセスを許可すると、BitSpring はすべてのフォルダとメモリーカードからそれらを見つけます。",
   "lib.allowAccess": "アクセスを許可",
-  "lib.oneFileHint": "アルバム全体が 1 ファイルですか？フォルダへのアクセスを許可するまで、Android はその CUE シートを BitSpring から隠します。",
+  "lib.oneFileHint": "アルバム全体が 1 ファイルですか？アクセスを許可するまで、Android はその CUE シートを BitSpring から隠します。",
   "lib.hideFolderAsk": "フォルダ「{name}」を中身ごとスキップしますか？",
   "lib.iosOnlyFolder": "iPhoneはアプリに専用のフォルダしか与えないため、ほかに選べるフォルダはありません。",
   "lib.skipHelp": "スキップしたフォルダは、中身ごとライブラリから外れます。着信音、通話録音、ポッドキャストなどに便利です。プレイリストの曲はそのまま残ります。",

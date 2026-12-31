@@ -392,7 +392,7 @@
   "lib.allFilesTitle": "Android skrývá část hudby",
   "lib.allFilesCard": "Bez přístupu ke všem souborům přehrávač nevidí soubory DSD (DSF, DFF), obrazy SACD ISO, soubory CUE ani archivy zip a rar. S ním je BitSpring najde ve všech složkách i na paměťových kartách.",
   "lib.allowAccess": "Povolit přístup",
-  "lib.oneFileHint": "Celé album v jednom souboru? Android před BitSpringem skrývá jeho soubor CUE, dokud nepovolíte přístup ke složce.",
+  "lib.oneFileHint": "Celé album v jednom souboru? Android před BitSpringem skrývá jeho soubor CUE, dokud nepovolíte přístup.",
   "lib.hideFolderAsk": "Přeskakovat složku „{name}“ se vším, co v ní je?",
   "lib.iosOnlyFolder": "iPhone dává aplikaci jen její vlastní složku, takže tu není z čeho vybírat.",
   "lib.skipHelp": "Přeskakovaná složka zůstává mimo knihovnu se vším, co v ní je: hodí se pro vyzvánění, nahrávky hovorů nebo podcasty. Playlisty si své skladby ponechají.",

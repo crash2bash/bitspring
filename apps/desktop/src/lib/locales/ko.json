@@ -392,7 +392,7 @@
   "lib.allFilesTitle": "Android가 일부 음악을 숨기고 있습니다",
   "lib.allFilesCard": "모든 파일에 대한 액세스 권한이 없으면 플레이어가 DSD 파일(DSF, DFF), SACD ISO 이미지, CUE 시트, zip 및 rar 압축 파일을 볼 수 없습니다. 권한을 허용하면 BitSpring이 모든 폴더와 메모리 카드에서 찾아냅니다.",
   "lib.allowAccess": "접근 허용",
-  "lib.oneFileHint": "앨범 전체가 한 파일인가요? 폴더 접근을 허용하기 전까지 Android가 CUE 시트를 BitSpring에서 숨깁니다.",
+  "lib.oneFileHint": "앨범 전체가 한 파일인가요? 접근을 허용하기 전까지 Android가 CUE 시트를 BitSpring에서 숨깁니다.",
   "lib.hideFolderAsk": "“{name}” 폴더를 안에 든 것까지 모두 건너뛸까요?",
   "lib.iosOnlyFolder": "iPhone은 앱에 자체 폴더만 제공하므로 선택할 다른 폴더가 없습니다.",
   "lib.skipHelp": "건너뛴 폴더는 안에 든 것까지 모두 라이브러리에서 제외됩니다. 벨소리, 통화 녹음, 팟캐스트에 유용합니다. 플레이리스트의 트랙은 그대로 남습니다.",

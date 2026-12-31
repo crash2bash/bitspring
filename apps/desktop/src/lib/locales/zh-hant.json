@@ -392,7 +392,7 @@
   "lib.allFilesTitle": "Android 隱藏了你的部分音樂",
   "lib.allFilesCard": "沒有「所有檔案存取權」時，播放器看不到 DSD 檔案（DSF、DFF）、SACD ISO 映像檔、CUE 檔以及 zip 和 rar 壓縮檔。授予後，BitSpring 會在所有資料夾和記憶卡中找到它們。",
   "lib.allowAccess": "允許存取",
-  "lib.oneFileHint": "整張專輯是一個檔案？在你允許存取該資料夾之前，Android 會對 BitSpring 隱藏它的 CUE 檔。",
+  "lib.oneFileHint": "整張專輯是一個檔案？在你允許存取之前，Android 會對 BitSpring 隱藏它的 CUE 檔。",
   "lib.hideFolderAsk": "要略過資料夾「{name}」及其中的所有內容嗎？",
   "lib.iosOnlyFolder": "iPhone 只給應用程式它自己的資料夾，所以這裡沒有其他資料夾可選。",
   "lib.skipHelp": "被略過的資料夾連同其中的所有內容都不會進入資料庫：適合鈴聲、通話錄音或 Podcast。播放列表中的曲目會保留。",

@@ -36,12 +36,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import dev.local.hifi.AllFilesAccess
 import dev.local.hifi.R
 import dev.local.hifi.core.PlayedFrom
 import dev.local.hifi.core.Album
@@ -66,6 +68,7 @@ import dev.local.hifi.core.khz
 import dev.local.hifi.core.longDuration
 import dev.local.hifi.core.resolution
 import dev.local.hifi.core.sheetFolder
+import dev.local.hifi.core.sheetHidden
 import dev.local.hifi.i18n.LocalStrings
 import dev.local.hifi.i18n.Strings
 import dev.local.hifi.ui.components.Ic
@@ -98,7 +101,13 @@ fun AlbumPage(album: Album, library: LibraryState, player: PlayerState, nav: Lib
     val status = library.status
     val folder = remember(paths, status?.folders) { status?.let { albumFolder(paths, it.folders) } }
     val place = remember(paths) { commonFolder(paths) }
-    val sheets = remember(tracks, status?.hidden, status?.granted) { status?.let { sheetFolder(tracks, it.hidden, it.granted) } }
+    // A CUE sheet Android hides: the builds that ask for every file send to that one switch (as
+    // the Folders sheet does), which shows the sheets of all albums; Google Play's to this folder.
+    val ctx = LocalContext.current
+    val allFiles = rememberAllFilesOffered()
+    val sheetIsHidden = remember(tracks, status?.hidden, status?.granted) { status != null && sheetHidden(tracks, status.hidden, status.granted) }
+    val askAllFiles = allFiles && sheetIsHidden && !AllFilesAccess.granted.value
+    val sheets = remember(tracks, status?.hidden, status?.granted) { status?.let { sheetFolder(tracks, it.hidden, it.granted) } }.takeUnless { allFiles }
     var sheetError by remember(album.id) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     // Each album opens at its top.
@@ -216,10 +225,12 @@ fun AlbumPage(album: Album, library: LibraryState, player: PlayerState, nav: Lib
                         QuietLink(s.t("lib.showInFolders"), onClick = showInFolders)
                     }
                 }
-                if (sheets != null) {
+                if (askAllFiles || sheets != null) {
                     FlowRow(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.Center) {
                         Text(s.t("lib.oneFileHint"), style = Type.body, color = c.mist, modifier = Modifier.padding(end = 12.dp, top = 10.dp))
-                        QuietLink(s.t("lib.allowAccess"), onClick = {
+                        // (Back from the system's switch, the library scans again: MainActivity.onResume.)
+                        if (askAllFiles) QuietLink(s.t("lib.allowAllFiles"), onClick = { AllFilesAccess.open(ctx) })
+                        if (sheets != null) QuietLink(s.t("lib.allowAccess"), onClick = {
                             sheetError = null
                             scope.launch {
                                 try {

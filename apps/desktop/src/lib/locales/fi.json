@@ -392,7 +392,7 @@
   "lib.allFilesTitle": "Android piilottaa osan musiikistasi",
   "lib.allFilesCard": "Ilman pääsyä kaikkiin tiedostoihin soitin ei näe DSD-tiedostoja (DSF, DFF), SACD ISO -levykuvia, CUE-tiedostoja eikä zip- ja rar-arkistoja. Kun pääsy on sallittu, BitSpring löytää ne kaikista kansioista ja muistikorteilta.",
   "lib.allowAccess": "Salli pääsy",
-  "lib.oneFileHint": "Koko albumi yhdessä tiedostossa? Android piilottaa sen CUE-tiedoston BitSpringiltä, kunnes sallit pääsyn kansioon.",
+  "lib.oneFileHint": "Koko albumi yhdessä tiedostossa? Android piilottaa sen CUE-tiedoston BitSpringiltä, kunnes sallit pääsyn.",
   "lib.hideFolderAsk": "Ohitetaanko kansio ”{name}” kaikkine sisältöineen?",
   "lib.iosOnlyFolder": "iPhone antaa apille vain sen oman kansion, joten muita kansioita ei ole valittavana.",
   "lib.skipHelp": "Ohitettu kansio jää kirjaston ulkopuolelle kaikkine sisältöineen: kätevää soittoäänille, puhelutallenteille tai podcasteille. Soittolistat säilyttävät kappaleensa.",
