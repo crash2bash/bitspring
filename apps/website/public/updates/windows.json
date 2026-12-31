@@ -1,22 +1,22 @@
 {
-  "version": "0.30.3",
-  "notes": "- **The sound follows a DAC or headphones**: plug one in, and the music goes on there from the same place. Pull it out, and the music pauses instead of going on from the speakers; back in, the output is picked again. USB comes before the other outputs, and Bluetooth doesn't take the sound from a USB DAC. Displays, virtual outputs and network players don't take part.\n- **Cyrillic tags**: older MP3 files with Russian, Ukrainian and other Cyrillic tags in Windows-1251 show their real titles instead of “Êèíî”. Files already in the library are read again at the next scan.\n- **APE over the network starts at once**: a track on a media server or a shared folder plays while it is still being read. Before, the whole file was copied first, up to a minute on a slow network.",
-  "pub_date": "2026-12-28T07:17:26Z",
+  "version": "0.30.4",
+  "notes": "- **Sleep timer**: click the moon on Now Playing, and the music pauses by itself after 10 to 120 minutes or when the track ends.\n- **A long pause gives the DAC back**: after 30 seconds of pause the DAC is free for other apps and the computer can go to sleep. Play goes on from the same place. If another app holds the DAC by then, BitSpring says so and keeps the place.\n- **Play when headphones are connected**: with this switch on (Settings → Playback), paused music plays on as soon as you connect a DAC or headphones. Headphones in the jack count only on computers where Windows shows the jack as an output of its own.\n- **Queue**: right-click a track to move it up or down or to remove it. Delete and Alt+Up/Down do the same from the keyboard.\n- **Verify the rip**: an album's page can check a CD rip against the CUETools database and marks the tracks that differ. It goes online only when you ask.\n- **Library**: a Rescan button in the music folders window, and a heart under the cover marks favourite albums.\n- **Signal card**: every step of the path has its own colour, so you see where the sound is changed. After a restart the card says “Ready to resume”.\n- **Network**: a click on the playing cover opens the Network section, going up returns to the same place in the list, a saved computer's user name and password can be changed, and a media server's album folders show their artist.\n- **Cyrillic in CUE sheets and lyrics**: sheets that mix two encodings, `.lrc` files in Windows-1251 and lyrics inside older MP3s are read right.\n- **After a crash** BitSpring offers the report's text to copy. Nothing is sent by itself.",
+  "pub_date": "2026-12-31T12:45:41Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dE16RFZIWXQ4eUlRbGdYend0cnl3UGIvVy84RFRjeGZLRVQyWVJxSFdTTVdraEJneEd5aWN1bW52V2ZXYVRLVWVQSndZNWJpQXNsektIS3p3aUdHaUFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDQyMjQ2CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC4zCkQ4MXVQSEVhZlFISWY2WGlCNEs1NFVrRUZxUnZrQ3BrRkxFZ3lzU3pzVVd2bWVtRjZ2WUUwd1ZLTUFyTzdYQlZpVFM4ZXJBS1pzTlk2cjFIZkYyMEFRPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.3/BitSpring-windows-setup.exe",
-      "changed_in": "0.30.3"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dElVWWUreGFmakUvTE9mWHBoM2R2SVRGcEtPM1R1dlB2Ync3MjlpTzFnOTNUV3BFZWdBNzBOd1JObjNqUFQvS1d1eUxmUmVnaGZGTHcvL2pGeTJYbkFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzIxMTQxCWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC40CktRaGprTGtwM1p0dEx5MytrWjdEUDBMaEVzeTBzZ2llZmVhT0RnTnVUWENHMXpUdVpaN3BIR3pvb1FnWWJrKzBzSVZwTFVscm04OENmREw4K2V4VkJnPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.4/BitSpring-windows-setup.exe",
+      "changed_in": "0.30.4"
     },
     "windows-native-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dE16RFZIWXQ4eUlRbGdYend0cnl3UGIvVy84RFRjeGZLRVQyWVJxSFdTTVdraEJneEd5aWN1bW52V2ZXYVRLVWVQSndZNWJpQXNsektIS3p3aUdHaUFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDQyMjQ2CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC4zCkQ4MXVQSEVhZlFISWY2WGlCNEs1NFVrRUZxUnZrQ3BrRkxFZ3lzU3pzVVd2bWVtRjZ2WUUwd1ZLTUFyTzdYQlZpVFM4ZXJBS1pzTlk2cjFIZkYyMEFRPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.3/BitSpring-windows-setup.exe",
-      "changed_in": "0.30.3"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dElVWWUreGFmakUvTE9mWHBoM2R2SVRGcEtPM1R1dlB2Ync3MjlpTzFnOTNUV3BFZWdBNzBOd1JObjNqUFQvS1d1eUxmUmVnaGZGTHcvL2pGeTJYbkFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzIxMTQxCWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC40CktRaGprTGtwM1p0dEx5MytrWjdEUDBMaEVzeTBzZ2llZmVhT0RnTnVUWENHMXpUdVpaN3BIR3pvb1FnWWJrKzBzSVZwTFVscm04OENmREw4K2V4VkJnPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.4/BitSpring-windows-setup.exe",
+      "changed_in": "0.30.4"
     },
     "windows": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dE16RFZIWXQ4eUlRbGdYend0cnl3UGIvVy84RFRjeGZLRVQyWVJxSFdTTVdraEJneEd5aWN1bW52V2ZXYVRLVWVQSndZNWJpQXNsektIS3p3aUdHaUFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDQyMjQ2CWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC4zCkQ4MXVQSEVhZlFISWY2WGlCNEs1NFVrRUZxUnZrQ3BrRkxFZ3lzU3pzVVd2bWVtRjZ2WUUwd1ZLTUFyTzdYQlZpVFM4ZXJBS1pzTlk2cjFIZkYyMEFRPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.3/BitSpring-windows-setup.exe",
-      "changed_in": "0.30.3"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dElVWWUreGFmakUvTE9mWHBoM2R2SVRGcEtPM1R1dlB2Ync3MjlpTzFnOTNUV3BFZWdBNzBOd1JObjNqUFQvS1d1eUxmUmVnaGZGTHcvL2pGeTJYbkFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzIxMTQxCWZpbGU6Qml0U3ByaW5nLXdpbmRvd3Mtc2V0dXAuZXhlCXZlcnNpb246MC4zMC40CktRaGprTGtwM1p0dEx5MytrWjdEUDBMaEVzeTBzZ2llZmVhT0RnTnVUWENHMXpUdVpaN3BIR3pvb1FnWWJrKzBzSVZwTFVscm04OENmREw4K2V4VkJnPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.4/BitSpring-windows-setup.exe",
+      "changed_in": "0.30.4"
     }
   }
 }

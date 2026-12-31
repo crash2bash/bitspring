@@ -1,17 +1,17 @@
 {
-  "version": "0.30.3",
-  "notes": "- **Cyrillic tags**: older MP3 files with Russian, Ukrainian and other Cyrillic tags in Windows-1251 show their real titles instead of “Êèíî”. Files already in the library are read again at the next scan.\n- **APE over the network starts at once**: a track on a media server or a shared folder plays while it is still being read. Before, the whole file was copied first, up to a minute on a slow network.",
-  "pub_date": "2026-12-28T07:31:10Z",
+  "version": "0.30.4",
+  "notes": "- **Sleep timer**: click the moon on Now Playing, and the music pauses by itself after 10 to 120 minutes or when the track ends.\n- **The sound follows a USB DAC**: plug one in, and the music goes on there from the same place. Pull it out, and the music pauses; back in, the DAC is picked again. A DAC you picked by hand stays when you plug in another one.\n- **The queue comes back**: after a restart the queue is there again, at the same track and place (up to 10 seconds earlier if you quit while music was playing). Nothing plays until you press Play.\n- **A long pause gives the DAC back**: after 30 seconds of pause the DAC is free for other apps and the computer can go to sleep. Play goes on from the same place. If another app holds the DAC by then, BitSpring says so and keeps the place.\n- **Play when headphones are connected**: with this switch on (Settings → Playback), paused music plays on as soon as you plug in a USB DAC.\n- **The computer stays awake while music plays**, and can go to sleep again soon after it stops.\n- **Shuffle and repeat** can be switched with `playerctl` and from the desktop's media controls, where those have such keys.\n- **Network**: a click on the playing cover opens the Network tab, and a media server's album folders show their artist.\n- **Queue**: when you remove everything after the current track, the track that was next no longer plays.\n- **Cyrillic in CUE sheets and lyrics**: sheets that mix two encodings, `.lrc` files in Windows-1251 and lyrics inside older MP3s are read right.",
+  "pub_date": "2026-12-31T12:55:16Z",
   "platforms": {
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dE16ZjljSzRpZndZdFMzWFJicnAySERvRkpwblJyZThwbHlzMnZ6Y0V4cUJxMlZlMjUxSjMxU243Q1F6SEhXRDl2SjEyK25JaGQybUtqSlV5QTdlR2dvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDQzMDcwCWZpbGU6Qml0U3ByaW5nLWxpbnV4LkFwcEltYWdlCXZlcnNpb246MC4zMC4zCjJQS2FvRVZxWTBJMk5oVDVETk1LRUhJbHl2c2pNeHZHM0VBTjVnaDR1cU1oUWFHYnJFdExrQlkrdDB5dDQwV2N4NkVQd0tCSlhaU0RiSXQySGU1UUJnPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/linux-v0.30.3/BitSpring-linux.AppImage",
-      "changed_in": "0.30.3"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEhIajdObHhKWTlFL21wZkRsbXNrOVg2VjY3YWV1OVI4TWZFVytibDRmNThqcnRWdWZqZXJsVmQyRjIvRDNoRG5WOWZrcitUUnJLSVZOSU0wdjBUL2drPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzIxNzE1CWZpbGU6Qml0U3ByaW5nLWxpbnV4LkFwcEltYWdlCXZlcnNpb246MC4zMC40Cktma3ZkWnF2VTgreXBOYWxDOVIrT2txYUNVQmtLSG1WNDk5ZWdZVTVDVmtXdnYvY0I2dm5jWXlzc0dWS2NkNlZ2Zkl5NEtmOUtwUTZ5TFlGYUdZZkRBPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/linux-v0.30.4/BitSpring-linux.AppImage",
+      "changed_in": "0.30.4"
     },
     "linux": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dE16ZjljSzRpZndZdFMzWFJicnAySERvRkpwblJyZThwbHlzMnZ6Y0V4cUJxMlZlMjUxSjMxU243Q1F6SEhXRDl2SjEyK25JaGQybUtqSlV5QTdlR2dvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDQzMDcwCWZpbGU6Qml0U3ByaW5nLWxpbnV4LkFwcEltYWdlCXZlcnNpb246MC4zMC4zCjJQS2FvRVZxWTBJMk5oVDVETk1LRUhJbHl2c2pNeHZHM0VBTjVnaDR1cU1oUWFHYnJFdExrQlkrdDB5dDQwV2N4NkVQd0tCSlhaU0RiSXQySGU1UUJnPT0K",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/linux-v0.30.3/BitSpring-linux.AppImage",
-      "changed_in": "0.30.3"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEhIajdObHhKWTlFL21wZkRsbXNrOVg2VjY3YWV1OVI4TWZFVytibDRmNThqcnRWdWZqZXJsVmQyRjIvRDNoRG5WOWZrcitUUnJLSVZOSU0wdjBUL2drPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzIxNzE1CWZpbGU6Qml0U3ByaW5nLWxpbnV4LkFwcEltYWdlCXZlcnNpb246MC4zMC40Cktma3ZkWnF2VTgreXBOYWxDOVIrT2txYUNVQmtLSG1WNDk5ZWdZVTVDVmtXdnYvY0I2dm5jWXlzc0dWS2NkNlZ2Zkl5NEtmOUtwUTZ5TFlGYUdZZkRBPT0K",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/linux-v0.30.4/BitSpring-linux.AppImage",
+      "changed_in": "0.30.4"
     }
   }
 }

@@ -1,12 +1,12 @@
 {
-  "version": "0.30.4",
-  "notes": "- **The sound follows a DAC or headphones**: plug one in, and the music goes on there from the same place. Pull it out, and the music pauses instead of going on from the speakers; back in, the output is picked again. USB comes before the headphone jack, and wires before Bluetooth. Displays, AirPlay, virtual outputs and network players don't take part.\n- **Fixed volume, for each DAC**: for a DAC with a volume control of its own. While music plays, the Mac keeps that DAC at 100 % and the slider is gone. It is off until you turn it on in the output picker; turn the volume down on the DAC first.\n- **Cyrillic tags**: older MP3 files with Russian, Ukrainian and other Cyrillic tags in Windows-1251 show their real titles instead of “Êèíî”. Files already in the library are read again at the next scan.\n- **APE over the network starts at once**: a track on a media server or a shared folder plays while it is still being read. Before, the whole file was copied first, up to a minute on a slow network.",
-  "pub_date": "2026-12-28T07:26:32Z",
+  "version": "0.30.5",
+  "notes": "- **Sleep timer**: click the moon on Now Playing, and the music pauses by itself after 10 to 120 minutes or when the track ends.\n- **A long pause gives the DAC back**: after 30 seconds of pause the DAC is free for other apps and the computer can go to sleep. Play goes on from the same place. If another app holds the DAC by then, BitSpring says so and keeps the place.\n- **Play when headphones are connected**: with this switch on (Settings → Playback), paused music plays on as soon as you plug in headphones or a DAC.\n- **The signal path shows where the sound is changed**: a line is brass where the signal passes untouched and dashed violet where it is altered.\n- **Network**: a click on the playing cover opens the Network section, a folder that didn't open has a “Try again” key, going up lands on the folder you came from, and a media server's album folders show their artist.\n- **Cyrillic in CUE sheets and lyrics**: sheets that mix two encodings, `.lrc` files in Windows-1251 and lyrics inside older MP3s are read right.\n- **Queue**: when you remove everything after the current track, the track that was next no longer plays.",
+  "pub_date": "2026-12-31T12:41:59Z",
   "platforms": {
     "darwin-legacy": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dFBDb3Azb0V0L21xbjNtMHZlOHBITlpyc3ZNODVEcHlKaUpBK0w4TzlGZVU0OEhFTitXdHRWQUI5eWNHQ2dFQ1U2M25oUWRkbE5lblpyMXBsM0R4L2dVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NDQyNzkyCWZpbGU6Qml0U3ByaW5nLW1hYy1sZWdhY3kuYXBwLnRhci5negl2ZXJzaW9uOjAuMzAuNAphd1d4cjJETEt6V2M1THhiWDArY0FrMWQ2bElja3l2WFpBVEF3aFhrYlJmMDJzZ1U3WCtRK0QyUi94b3VJS3RlNFVoRURWVkhqSDVZN0RJL0lXVTFDQT09Cg==",
-      "url": "https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.4/BitSpring-mac-legacy.app.tar.gz",
-      "changed_in": "0.30.4"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTNTFpOHhMTjl4dEZCTUtSeHh0Z2NLQmNrMGVqYnZpc2orOWEyMmp5bWtQL3A2VGpqbFJ5a0hPWFFrTlROS1VMdTRDOTVudUdmV1FVUXVRZUgzbDNQZFFCVEVXM3BEcGdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzIwOTE5CWZpbGU6Qml0U3ByaW5nLW1hYy1sZWdhY3kuYXBwLnRhci5negl2ZXJzaW9uOjAuMzAuNQpUMm5abENQOUg5WnFMM0JQYWFJMURDUitHLzBBRHhTYmhqcHloTUwzVU0rcTlRRFFJZ3ZnQWlZTDdBRDlIZm16ekIzMHI5dGxYbFFheURjRkdsWk1DUT09Cg==",
+      "url": "https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.5/BitSpring-mac-legacy.app.tar.gz",
+      "changed_in": "0.30.5"
     }
   }
 }

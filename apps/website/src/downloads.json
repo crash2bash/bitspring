@@ -1,13 +1,13 @@
 {
   "macFile": {
-    "version": "0.30.4",
-    "tag": "mac-v0.30.4",
-    "url": "https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.4/BitSpring-mac.dmg"
+    "version": "0.30.5",
+    "tag": "mac-v0.30.5",
+    "url": "https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.5/BitSpring-mac.dmg"
   },
   "windowsFile": {
-    "version": "0.30.3",
-    "tag": "windows-v0.30.3",
-    "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.3/BitSpring-windows-setup.exe"
+    "version": "0.30.4",
+    "tag": "windows-v0.30.4",
+    "url": "https://github.com/crash2bash/bitspring/releases/download/windows-v0.30.4/BitSpring-windows-setup.exe"
   },
   "android": {
     "version": "0.30.12",
@@ -15,18 +15,18 @@
     "url": "https://github.com/crash2bash/bitspring/releases/download/android-v0.30.12/BitSpring-android.apk"
   },
   "linuxFile": {
-    "version": "0.30.3",
-    "tag": "linux-v0.30.3",
-    "url": "https://github.com/crash2bash/bitspring/releases/download/linux-v0.30.3/BitSpring-linux.AppImage"
+    "version": "0.30.4",
+    "tag": "linux-v0.30.4",
+    "url": "https://github.com/crash2bash/bitspring/releases/download/linux-v0.30.4/BitSpring-linux.AppImage"
   },
   "linuxDeb": {
-    "version": "0.30.3",
-    "tag": "linux-v0.30.3",
-    "url": "https://github.com/crash2bash/bitspring/releases/download/linux-v0.30.3/BitSpring-linux.deb"
+    "version": "0.30.4",
+    "tag": "linux-v0.30.4",
+    "url": "https://github.com/crash2bash/bitspring/releases/download/linux-v0.30.4/BitSpring-linux.deb"
   },
   "macLegacyFile": {
-    "version": "0.30.4",
-    "tag": "mac-v0.30.4",
-    "url": "https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.4/BitSpring-mac-legacy.dmg"
+    "version": "0.30.5",
+    "tag": "mac-v0.30.5",
+    "url": "https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.5/BitSpring-mac-legacy.dmg"
   }
 }
