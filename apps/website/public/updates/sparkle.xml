@@ -3,6 +3,16 @@
     <channel>
         <title>BitSpring</title>
         <item>
+            <title>0.30.5</title>
+            <description><![CDATA[<ul><li><b>Sleep timer</b>: click the moon on Now Playing, and the music pauses by itself after 10 to 120 minutes or when the track ends.</li><li><b>A long pause gives the DAC back</b>: after 30 seconds of pause the DAC is free for other apps and the computer can go to sleep. Play goes on from the same place. If another app holds the DAC by then, BitSpring says so and keeps the place.</li><li><b>Play when headphones are connected</b>: with this switch on (Settings → Playback), paused music plays on as soon as you plug in headphones or a DAC.</li><li><b>The signal path shows where the sound is changed</b>: a line is brass where the signal passes untouched and dashed violet where it is altered.</li><li><b>Network</b>: a click on the playing cover opens the Network section, a folder that didn't open has a “Try again” key, going up lands on the folder you came from, and a media server's album folders show their artist.</li><li><b>Cyrillic in CUE sheets and lyrics</b>: sheets that mix two encodings, `.lrc` files in Windows-1251 and lyrics inside older MP3s are read right.</li><li><b>Queue</b>: when you remove everything after the current track, the track that was next no longer plays.</li></ul>]]></description>
+            <pubDate>Thu, 31 Dec 2026 16:56:43 +0400</pubDate>
+            <link>https://bitspring.app/</link>
+            <sparkle:version>0.30.5</sparkle:version>
+            <sparkle:shortVersionString>0.30.5</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/crash2bash/bitspring/releases/download/mac-v0.30.5/BitSpring-mac-swift.app.tar.gz" length="27569719" type="application/octet-stream" sparkle:edSignature="VDdBnRmviay6TRVcg+HID1SeaO+B4b2n/wMvmvLuah+oSLoFJToHz/IyiwOFK4n/kppr4Eh+Q8C1N0fjOgb8Cw=="/>
+        </item>
+        <item>
             <title>0.30.4</title>
             <description><![CDATA[<ul><li><b>The sound follows a DAC or headphones</b>: plug one in, and the music goes on there from the same place. Pull it out, and the music pauses instead of going on from the speakers; back in, the output is picked again. USB comes before the headphone jack, and wires before Bluetooth. Displays, AirPlay, virtual outputs and network players don't take part.</li><li><b>Fixed volume, for each DAC</b>: for a DAC with a volume control of its own. While music plays, the Mac keeps that DAC at 100 % and the slider is gone. It is off until you turn it on in the output picker; turn the volume down on the DAC first.</li><li><b>Cyrillic tags</b>: older MP3 files with Russian, Ukrainian and other Cyrillic tags in Windows-1251 show their real titles instead of “Êèíî”. Files already in the library are read again at the next scan.</li><li><b>APE over the network starts at once</b>: a track on a media server or a shared folder plays while it is still being read. Before, the whole file was copied first, up to a minute on a slow network.</li></ul>]]></description>
             <pubDate>Mon, 28 Dec 2026 11:27:43 +0400</pubDate>

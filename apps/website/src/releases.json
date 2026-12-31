@@ -1,5 +1,38 @@
 [
   {
+    "version": "0.30.4",
+    "tag": "linux-v0.30.4",
+    "name": "BitSpring 0.30.4 for Linux",
+    "date": "2026-12-31T12:56:30Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/linux-v0.30.4",
+    "notes": "- **Sleep timer**: click the moon on Now Playing, and the music pauses by itself after 10 to 120 minutes or when the track ends.\n- **The sound follows a USB DAC**: plug one in, and the music goes on there from the same place. Pull it out, and the music pauses; back in, the DAC is picked again. A DAC you picked by hand stays when you plug in another one.\n- **The queue comes back**: after a restart the queue is there again, at the same track and place (up to 10 seconds earlier if you quit while music was playing). Nothing plays until you press Play.\n- **A long pause gives the DAC back**: after 30 seconds of pause the DAC is free for other apps and the computer can go to sleep. Play goes on from the same place. If another app holds the DAC by then, BitSpring says so and keeps the place.\n- **Play when headphones are connected**: with this switch on (Settings → Playback), paused music plays on as soon as you plug in a USB DAC.\n- **The computer stays awake while music plays**, and can go to sleep again soon after it stops.\n- **Shuffle and repeat** can be switched with `playerctl` and from the desktop's media controls, where those have such keys.\n- **Network**: a click on the playing cover opens the Network tab, and a media server's album folders show their artist.\n- **Queue**: when you remove everything after the current track, the track that was next no longer plays.\n- **Cyrillic in CUE sheets and lyrics**: sheets that mix two encodings, `.lrc` files in Windows-1251 and lyrics inside older MP3s are read right.",
+    "platforms": [
+      "Linux"
+    ]
+  },
+  {
+    "version": "0.30.4",
+    "tag": "windows-v0.30.4",
+    "name": "BitSpring 0.30.4 for Windows",
+    "date": "2026-12-31T12:50:56Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/windows-v0.30.4",
+    "notes": "- **Sleep timer**: click the moon on Now Playing, and the music pauses by itself after 10 to 120 minutes or when the track ends.\n- **A long pause gives the DAC back**: after 30 seconds of pause the DAC is free for other apps and the computer can go to sleep. Play goes on from the same place. If another app holds the DAC by then, BitSpring says so and keeps the place.\n- **Play when headphones are connected**: with this switch on (Settings → Playback), paused music plays on as soon as you connect a DAC or headphones. Headphones in the jack count only on computers where Windows shows the jack as an output of its own.\n- **Queue**: right-click a track to move it up or down or to remove it. Delete and Alt+Up/Down do the same from the keyboard.\n- **Verify the rip**: an album's page can check a CD rip against the CUETools database and marks the tracks that differ. It goes online only when you ask.\n- **Library**: a Rescan button in the music folders window, and a heart under the cover marks favourite albums.\n- **Signal card**: every step of the path has its own colour, so you see where the sound is changed. After a restart the card says “Ready to resume”.\n- **Network**: a click on the playing cover opens the Network section, going up returns to the same place in the list, a saved computer's user name and password can be changed, and a media server's album folders show their artist.\n- **Cyrillic in CUE sheets and lyrics**: sheets that mix two encodings, `.lrc` files in Windows-1251 and lyrics inside older MP3s are read right.\n- **After a crash** BitSpring offers the report's text to copy. Nothing is sent by itself.",
+    "platforms": [
+      "Windows"
+    ]
+  },
+  {
+    "version": "0.30.5",
+    "tag": "mac-v0.30.5",
+    "name": "BitSpring 0.30.5 for Mac",
+    "date": "2026-12-31T12:46:49Z",
+    "url": "https://github.com/crash2bash/bitspring/releases/tag/mac-v0.30.5",
+    "notes": "- **Sleep timer**: click the moon on Now Playing, and the music pauses by itself after 10 to 120 minutes or when the track ends.\n- **A long pause gives the DAC back**: after 30 seconds of pause the DAC is free for other apps and the computer can go to sleep. Play goes on from the same place. If another app holds the DAC by then, BitSpring says so and keeps the place.\n- **Play when headphones are connected**: with this switch on (Settings → Playback), paused music plays on as soon as you plug in headphones or a DAC.\n- **The signal path shows where the sound is changed**: a line is brass where the signal passes untouched and dashed violet where it is altered.\n- **Network**: a click on the playing cover opens the Network section, a folder that didn't open has a “Try again” key, going up lands on the folder you came from, and a media server's album folders show their artist.\n- **Cyrillic in CUE sheets and lyrics**: sheets that mix two encodings, `.lrc` files in Windows-1251 and lyrics inside older MP3s are read right.\n- **Queue**: when you remove everything after the current track, the track that was next no longer plays.",
+    "platforms": [
+      "macOS"
+    ]
+  },
+  {
     "version": "0.30.12",
     "tag": "android-v0.30.12",
     "name": "BitSpring 0.30.12 for Android",
