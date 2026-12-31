@@ -93,13 +93,14 @@ const MAX_CHANNELS: usize = 8;
 const SILENCE: u8 = 0x69;
 
 #[derive(Debug, Clone, Copy)]
-struct Header {
+pub(crate) struct Header {
     /// The whole block, header included.
     len: u64,
-    index: u64,
+    pub(crate) index: u64,
     /// None: unknown.
-    total: Option<u64>,
-    samples: u32,
+    pub(crate) total: Option<u64>,
+    /// 0: a block without audio.
+    pub(crate) samples: u32,
     flags: u32,
     crc: u32,
 }
@@ -136,22 +137,30 @@ fn parse_header(b: &[u8]) -> Option<Header> {
     })
 }
 
-/// The file, read block by block.
-struct Blocks {
+/// The file, read block by block (PCM's too, see [`crate::lossless`]).
+pub(crate) struct Blocks {
     f: File,
+    /// Where the part read ends (the file's end).
     len: u64,
-    pos: u64,
+    pub(crate) pos: u64,
+    /// How far past junk the next block is looked for.
+    reach: u64,
 }
 
 impl Blocks {
     fn open(path: &Path) -> Result<Self> {
         let f = File::open(path).with_context(|| format!("open {}", path.display()))?;
         let len = f.metadata()?.len();
-        Ok(Self { f, len, pos: 0 })
+        Ok(Self::within(f, 0..len, MAX_SKIP))
     }
 
-    /// The next block header from `pos` on (skipping junk for up to 1 MB), with its offset.
-    fn next_header(&mut self) -> Result<Option<(u64, Header)>> {
+    /// The blocks in `part` of the file, the next one looked for up to `reach` bytes past junk.
+    pub(crate) fn within(f: File, part: std::ops::Range<u64>, reach: u64) -> Self {
+        Self { f, len: part.end, pos: part.start, reach }
+    }
+
+    /// The next block header from `pos` on (skipping junk as far as `reach`), with its offset.
+    pub(crate) fn next_header(&mut self) -> Result<Option<(u64, Header)>> {
         let mut at = self.pos;
         let mut head = [0u8; HEADER];
         if at + HEADER as u64 <= self.len {
@@ -164,7 +173,7 @@ impl Blocks {
         // Not at a block: look further (tags at the end, or damage).
         let mut buf = vec![0u8; 64 << 10];
         at += 1;
-        while at + HEADER as u64 <= self.len && at - self.pos <= MAX_SKIP {
+        while at + HEADER as u64 <= self.len && at - self.pos <= self.reach {
             let n = (buf.len() as u64).min(self.len - at) as usize;
             self.f.seek(SeekFrom::Start(at))?;
             self.f.read_exact(&mut buf[..n])?;
@@ -182,7 +191,7 @@ impl Blocks {
 
     /// The next whole block (header included), or None at the end. A block cut short by the
     /// end of the file ends it too.
-    fn next_block(&mut self, buf: &mut Vec<u8>) -> Result<Option<Header>> {
+    pub(crate) fn next_block(&mut self, buf: &mut Vec<u8>) -> Result<Option<Header>> {
         let Some((at, h)) = self.next_header()? else { return Ok(None) };
         if at + h.len > self.len {
             return Ok(None);
@@ -195,8 +204,50 @@ impl Blocks {
     }
 
     /// Step over the block whose header `next_header` just returned at `at`.
-    fn skip(&mut self, at: u64, h: &Header) {
+    pub(crate) fn skip(&mut self, at: u64, h: &Header) {
         self.pos = at + h.len;
+    }
+
+    /// The sample after the last one of the whole blocks from `pos` on (their headers walked to
+    /// the end), those before sample `initial` left out: how long a file is that doesn't say.
+    pub(crate) fn walk_to_end(&mut self, initial: u64) -> Result<u64> {
+        let mut end = initial;
+        while let Some((at, h)) = self.next_header()?.filter(|(at, h)| at + h.len <= self.len) {
+            if h.samples > 0 && h.index >= initial {
+                end = end.max(h.index + h.samples as u64);
+            }
+            self.skip(at, &h);
+        }
+        Ok(end)
+    }
+
+    /// The block (a multichannel group's first) holding sample `target`, or the last one before
+    /// it: its first sample, `pos` left at it. None: there is none.
+    pub(crate) fn find(&mut self, target: u64) -> Result<Option<u64>> {
+        // The headers walked from a group not far before it. (Tried here and there in the file,
+        // the search doesn't go far past junk: a long tail would be read over and over. The
+        // walk then does.)
+        let reach = std::mem::replace(&mut self.reach, MAX_SKIP);
+        let near = near(self, target);
+        self.reach = reach;
+        self.pos = near?;
+        let mut start = None;
+        while let Some((at, h)) = self.next_header()? {
+            if h.samples > 0 && h.flags & INITIAL_BLOCK != 0 {
+                if h.index > target {
+                    break;
+                }
+                start = Some((at, h.index));
+                if target < h.index + h.samples as u64 {
+                    break;
+                }
+            }
+            self.skip(at, &h);
+        }
+        Ok(start.map(|(at, index)| {
+            self.pos = at;
+            index
+        }))
     }
 }
 
@@ -380,15 +431,7 @@ pub fn probe(path: &Path) -> Result<Head> {
         Some(t) => t,
         // Unknown (or a file cut from a longer one): where the last block ends.
         None => {
-            let initial = h.index;
-            let mut end = h.index + h.samples as u64;
-            while let Some((at, n)) = b.next_header()? {
-                if n.samples > 0 && n.index >= initial {
-                    end = end.max(n.index + n.samples as u64);
-                }
-                b.skip(at, &n);
-            }
-            end - initial
+            (h.index + h.samples as u64).max(b.walk_to_end(h.index)?) - h.index
         }
     };
     // Never trust the header beyond what the file could hold: every block takes 32 bytes
@@ -411,24 +454,9 @@ pub fn read_bitstream(path: &Path, from: u64, mut sink: impl FnMut(&[Vec<u8>]) -
     let f = format_of(&buf, &first)?;
     let initial = first.index;
     let total = probe_total(&first);
-    // Find the block group holding byte `from`: walk the headers from a group not far before it.
+    // The block group holding byte `from`.
     let target = initial + from;
-    b.pos = near(&mut b, target)?;
-    let mut start = None;
-    while let Some((at, h)) = b.next_header()? {
-        if h.samples > 0 && h.flags & INITIAL_BLOCK != 0 {
-            if h.index > target {
-                break;
-            }
-            start = Some((at, h.index));
-            if target < h.index + h.samples as u64 {
-                break;
-            }
-        }
-        b.skip(at, &h);
-    }
-    let Some((at, index)) = start else { return Ok(()) };
-    b.pos = at;
+    let Some(index) = b.find(target)? else { return Ok(()) };
     let mut skip = target.saturating_sub(index) as usize;
     let mut left = total.map(|t| t.saturating_sub(from));
     let mut out: Vec<Vec<u8>> = vec![Vec::new(); f.channels];
