@@ -42,12 +42,5 @@
   "settings.backupConfirm": "Ersätta nuvarande inställningar med de som sparades av BitSpring {version}? Appen startar om.",
   "settings.backupRestoreNow": "Återställ",
   "settings.backupFailed": "Det gick inte: {detail}",
-  "lib.wholeStorage": "Alla mappar",
-  "sleep.title": "Insomningstimer",
-  "sleep.help": "Pausar musiken av sig själv, även med skärmen släckt.",
-  "sleep.minutes": "{n} min",
-  "sleep.track": "När låten tar slut",
-  "sleep.left": "Musiken pausas om {time}",
-  "sleep.leftTrack": "Musiken pausas när låten tar slut",
-  "sleep.off": "Stäng av"
+  "lib.wholeStorage": "Alla mappar"
 }

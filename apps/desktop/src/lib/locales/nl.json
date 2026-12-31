@@ -1079,5 +1079,13 @@
   "settings.libTabsHelp": "Verberg tabbladen die je niet gebruikt en zet de rest in je eigen volgorde. Een verborgen onderdeel opent nog steeds vanuit een album of de speler; zolang het open is, is het tabblad te zien.",
   "settings.libTabUp": "{name} omhoog",
   "settings.libTabDown": "{name} omlaag",
-  "settings.libTabsReset": "Standaard herstellen"
+  "settings.libTabsReset": "Standaard herstellen",
+  "sleep.title": "Slaaptimer",
+  "sleep.help": "Pauzeert de muziek vanzelf, ook met het scherm uit.",
+  "sleep.helpComputer": "Pauzeert de muziek vanzelf.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "Als het nummer afloopt",
+  "sleep.left": "De muziek pauzeert over {time}",
+  "sleep.leftTrack": "De muziek pauzeert als het nummer afloopt",
+  "sleep.off": "Uitschakelen"
 }

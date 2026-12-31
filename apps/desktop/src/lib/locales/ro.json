@@ -1079,5 +1079,13 @@
   "settings.libTabsHelp": "Ascunde filele pe care nu le folosești și pune-le pe celelalte în ordinea ta. O secțiune ascunsă se deschide în continuare dintr-un album sau din player, iar fila ei apare cât timp e deschisă.",
   "settings.libTabUp": "Mută {name} mai sus",
   "settings.libTabDown": "Mută {name} mai jos",
-  "settings.libTabsReset": "Revino la implicit"
+  "settings.libTabsReset": "Revino la implicit",
+  "sleep.title": "Temporizator de somn",
+  "sleep.help": "Pune singur muzica pe pauză, chiar și cu ecranul stins.",
+  "sleep.helpComputer": "Pune singur muzica pe pauză.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "La sfârșitul piesei",
+  "sleep.left": "Muzica intră în pauză în {time}",
+  "sleep.leftTrack": "Muzica intră în pauză la sfârșitul piesei",
+  "sleep.off": "Dezactivează"
 }

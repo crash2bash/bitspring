@@ -42,12 +42,5 @@
   "settings.backupConfirm": "Korvataanko nykyiset asetukset BitSpring {version}:n tallentamilla? Sovellus käynnistyy uudelleen.",
   "settings.backupRestoreNow": "Palauta",
   "settings.backupFailed": "Ei onnistunut: {detail}",
-  "lib.wholeStorage": "Kaikki kansiot",
-  "sleep.title": "Uniajastin",
-  "sleep.help": "Keskeyttää musiikin itsestään, myös näytön ollessa pois päältä.",
-  "sleep.minutes": "{n} min",
-  "sleep.track": "Kun kappale päättyy",
-  "sleep.left": "Musiikin keskeytykseen {time}",
-  "sleep.leftTrack": "Musiikki keskeytyy, kun kappale päättyy",
-  "sleep.off": "Poista käytöstä"
+  "lib.wholeStorage": "Kaikki kansiot"
 }

@@ -42,12 +42,5 @@
   "settings.backupConfirm": "要以 BitSpring {version} 儲存的設定取代目前的設定嗎？應用程式會重新啟動。",
   "settings.backupRestoreNow": "還原",
   "settings.backupFailed": "無法完成：{detail}",
-  "lib.wholeStorage": "所有資料夾",
-  "sleep.title": "睡眠計時器",
-  "sleep.help": "自動暫停音樂，螢幕關閉時也有效。",
-  "sleep.minutes": "{n} 分鐘",
-  "sleep.track": "目前歌曲結束時",
-  "sleep.left": "{time} 後暫停",
-  "sleep.leftTrack": "目前歌曲結束時暫停",
-  "sleep.off": "關閉"
+  "lib.wholeStorage": "所有資料夾"
 }

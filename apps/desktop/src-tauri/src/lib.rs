@@ -1600,6 +1600,13 @@ fn fell_asleep(state: &AppState) {
     state.slept.fetch_add(1, Ordering::AcqRel);
 }
 
+/// The listener presses Play: a timer whose minutes ran out while the app itself slept in a pause
+/// (an iPhone stops it altogether, and wakes it for this) was for the listening before it. It
+/// would pause the music a moment after it starts.
+fn drop_overdue_sleep(state: &AppState) {
+    state.queue.lock().unwrap().sleep.take_if(|s| s.due(boot_clock::now()));
+}
+
 /// A sleep timer by minutes is set, and they are over.
 fn sleep_is_due(state: &AppState) -> bool {
     state.queue.lock().unwrap().sleep.is_some_and(|s| s.due(boot_clock::now()))
@@ -2117,7 +2124,7 @@ impl StatusDto {
 fn status(state: State<'_, AppState>) -> StatusDto {
     let (queue_index, sleep) = {
         let q = state.queue.lock().unwrap();
-        (q.index, q.sleep.map(SleepDto::from))
+        (q.index, q.sleep.map(|s| SleepDto::at(s, boot_clock::now())))
     };
     let now_rev = state.now_rev.load(Ordering::Acquire);
     let advance_error = state.advance_error.lock().unwrap().clone();
@@ -2242,6 +2249,9 @@ fn play_action(play: bool, output_gone: bool) -> PlayAction {
 /// A player whose output was given back during a long pause (see [`PAUSE_RELEASE`]) is
 /// started anew the same way: it has no error to show, only no output any more.
 pub(crate) fn set_playing(state: &AppState, play: bool) {
+    if play {
+        drop_overdue_sleep(state);
+    }
     set_playing_unless_asleep(state, play, state.slept.load(Ordering::Acquire));
 }
 
@@ -3153,6 +3163,25 @@ mod tests {
         assert!(!ok("eq.json", r#"{"presets":[{"id":"x","name":"Flat","bands":"none"}]}"#));
         assert!(!ok("eq.json", r#"{"presets":[{"name":"No id"}]}"#));
         assert!(ok("ui-settings.json", "anything"));
+    }
+
+    /// Play takes off a sleep timer that ran out unseen, and only that one.
+    #[test]
+    fn play_drops_an_overdue_sleep_timer() {
+        let state = AppState::default();
+        let set = |timer| state.queue.lock().unwrap().sleep = timer;
+        let left = || state.queue.lock().unwrap().sleep;
+        set(Some(Sleep::At(Duration::ZERO)));
+        set_playing(&state, false);
+        assert!(left().is_some());
+        set_playing(&state, true);
+        assert_eq!(left(), None);
+        assert_eq!(state.slept.load(Ordering::Acquire), 0);
+        for timer in [Sleep::after(15, boot_clock::now()), Sleep::AfterTrack] {
+            set(Some(timer));
+            set_playing(&state, true);
+            assert_eq!(left(), Some(timer));
+        }
     }
 
     /// The DSD mode chosen for one DAC never goes with the music to another: one that knows

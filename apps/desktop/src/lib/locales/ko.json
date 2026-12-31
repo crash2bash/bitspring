@@ -1079,5 +1079,13 @@
   "settings.libTabsHelp": "쓰지 않는 탭은 숨기고 나머지는 원하는 순서로 배치하세요. 숨긴 섹션도 앨범이나 플레이어에서 열 수 있고, 열려 있는 동안에는 탭이 보입니다.",
   "settings.libTabUp": "{name} 위로",
   "settings.libTabDown": "{name} 아래로",
-  "settings.libTabsReset": "기본값으로 되돌리기"
+  "settings.libTabsReset": "기본값으로 되돌리기",
+  "sleep.title": "취침 타이머",
+  "sleep.help": "화면이 꺼져 있어도 음악을 자동으로 일시정지합니다.",
+  "sleep.helpComputer": "음악을 자동으로 일시정지합니다.",
+  "sleep.minutes": "{n}분",
+  "sleep.track": "곡이 끝나면",
+  "sleep.left": "{time} 후 일시정지",
+  "sleep.leftTrack": "곡이 끝나면 일시정지",
+  "sleep.off": "끄기"
 }

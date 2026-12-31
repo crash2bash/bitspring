@@ -42,12 +42,5 @@
   "settings.backupConfirm": "Substituir as configurações atuais pelas salvas no BitSpring {version}? O app reinicia.",
   "settings.backupRestoreNow": "Restaurar",
   "settings.backupFailed": "Não deu certo: {detail}",
-  "lib.wholeStorage": "Todas as pastas",
-  "sleep.title": "Timer para dormir",
-  "sleep.help": "Pausa a música sozinho, mesmo com a tela desligada.",
-  "sleep.minutes": "{n} min",
-  "sleep.track": "Quando a faixa terminar",
-  "sleep.left": "A música pausa em {time}",
-  "sleep.leftTrack": "A música pausa quando a faixa terminar",
-  "sleep.off": "Desativar"
+  "lib.wholeStorage": "Todas as pastas"
 }

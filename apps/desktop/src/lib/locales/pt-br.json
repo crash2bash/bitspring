@@ -1079,5 +1079,13 @@
   "settings.libTabsHelp": "Oculte as abas que você não usa e organize as outras na sua ordem. Uma seção oculta ainda abre a partir de um álbum ou do player, e a aba dela aparece enquanto estiver aberta.",
   "settings.libTabUp": "Mover {name} para cima",
   "settings.libTabDown": "Mover {name} para baixo",
-  "settings.libTabsReset": "Restaurar padrão"
+  "settings.libTabsReset": "Restaurar padrão",
+  "sleep.title": "Timer para dormir",
+  "sleep.help": "Pausa a música sozinho, mesmo com a tela desligada.",
+  "sleep.helpComputer": "Pausa a música sozinho.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "Quando a faixa terminar",
+  "sleep.left": "A música pausa em {time}",
+  "sleep.leftTrack": "A música pausa quando a faixa terminar",
+  "sleep.off": "Desativar"
 }

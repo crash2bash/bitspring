@@ -1079,5 +1079,13 @@
   "settings.libTabsHelp": "Nascondi le schede che non usi e ordina le altre come preferisci. Una sezione nascosta si apre comunque da un album o dal lettore, e la sua scheda resta visibile finché è aperta.",
   "settings.libTabUp": "Sposta su {name}",
   "settings.libTabDown": "Sposta giù {name}",
-  "settings.libTabsReset": "Ripristina predefinite"
+  "settings.libTabsReset": "Ripristina predefinite",
+  "sleep.title": "Timer di spegnimento",
+  "sleep.help": "Mette in pausa la musica da solo, anche a schermo spento.",
+  "sleep.helpComputer": "Mette in pausa la musica da solo.",
+  "sleep.minutes": "{n} min",
+  "sleep.track": "Alla fine del brano",
+  "sleep.left": "La musica va in pausa tra {time}",
+  "sleep.leftTrack": "La musica va in pausa alla fine del brano",
+  "sleep.off": "Disattiva"
 }

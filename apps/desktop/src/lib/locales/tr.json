@@ -1079,5 +1079,13 @@
   "settings.libTabsHelp": "Kullanmadığınız sekmeleri gizleyin, kalanları istediğiniz sıraya koyun. Gizli bir bölüm yine bir albümden veya oynatıcıdan açılır; açık kaldığı sürece sekmesi görünür.",
   "settings.libTabUp": "{name} yukarı",
   "settings.libTabDown": "{name} aşağı",
-  "settings.libTabsReset": "Varsayılana dön"
+  "settings.libTabsReset": "Varsayılana dön",
+  "sleep.title": "Uyku zamanlayıcısı",
+  "sleep.help": "Müziği kendiliğinden duraklatır, ekran kapalıyken de.",
+  "sleep.helpComputer": "Müziği kendiliğinden duraklatır.",
+  "sleep.minutes": "{n} dk",
+  "sleep.track": "Parça bitince",
+  "sleep.left": "Müzik {time} sonra duraklar",
+  "sleep.leftTrack": "Müzik, parça bitince duraklar",
+  "sleep.off": "Kapat"
 }
