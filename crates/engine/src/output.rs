@@ -187,6 +187,9 @@ pub struct SignalPath {
     pub native: Option<NativeWire>,
     /// The gain this track plays at (volume levelling, peak headroom), when one applies.
     pub level: Option<Level>,
+    /// Android: our own USB driver plays on the DAC (not Android's bit-perfect mixer, which is
+    /// `exclusive` too).
+    pub usb_driver: bool,
     pub bit_perfect: bool,
     /// Android: the track plays at its own rate through Android's output (see
     /// [`crate::native_rate`]), confirmed by Android or kept on trust. Never bit-perfect or
@@ -629,6 +632,8 @@ pub(crate) fn signal_path(
         dsd_out: plan.encode,
         native: None,
         level: None,
+        // (The Android backend sets it for our own driver.)
+        usb_driver: false,
         // DoP gets this far only with the exact rate, a ≥24-bit integer format and exclusive
         // access (the backend checked). Only a DSD track's own bits are bit-perfect: PCM
         // encoded to DSD is a new signal.

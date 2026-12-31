@@ -55,7 +55,8 @@ data class FilterStepped(val filter: String?, val taps: Int?)
  *  the lighter modulator or turned the output off ("rate" | "order" | "off"). */
 data class DsdStepped(val dsdOut: Int?, val order: Int?, val kind: String)
 
-/** An output's own volume (api.ts `OutputVolume`): 0…100; "device" | "software" | "fixed". */
+/** An output's own volume (api.ts `OutputVolume`): 0…100; "device" | "software" | "fixed" (it
+ *  can't be moved: DSD as DoP on a DAC with no volume of its own, or [PlayerState.fixedVolume]). */
 @Serializable
 data class OutputVolume(val level: Int, val kind: String)
 

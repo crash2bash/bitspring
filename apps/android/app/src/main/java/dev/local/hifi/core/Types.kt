@@ -116,6 +116,8 @@ data class Signal(
      *  say (the "Always" setting). Null: the usual path (Android's mixer, our resampler). Never
      *  bit-perfect: what the firmware does after Android the app can't see. */
     val nativeRate: String? = null,
+    /** Our own USB driver plays on the DAC, not Android (whose bit-perfect mixer is [exclusive] too). */
+    val usbDriver: Boolean = false,
     val bitPerfect: Boolean,
 )
 

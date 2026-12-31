@@ -143,6 +143,13 @@ impl Scale {
     }
 }
 
+/// `level` is the full one, `full`, as a DAC with steps of `res` may tell it: one that rounds is
+/// less than a step below.
+#[cfg(any(target_os = "android", target_os = "linux", test))]
+pub(super) fn at_full(level: i16, full: i16, res: i16) -> bool {
+    i32::from(level) > i32::from(full) - i32::from(res.max(1))
+}
+
 /// Where a DAC's own volume goes, channel by channel, when a listening check's cap is lifted
 /// while it still plays: `target` (the level the listener last set; None = none set, so the
 /// channel's level before the check), but never louder than the channel stood before the check
@@ -197,6 +204,7 @@ mod device {
     use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
     use super::super::requests::{ControlRequest, parse_i16, uac1, uac2, volume_to_db};
+    use super::super::raised::{Keeper, Unit};
     use super::super::stream::{Shared, Transport, UsbDac, soft};
     use super::super::{StreamAlt, UacVersion, UsbAudioError};
     use super::super::descriptors::Access;
@@ -238,6 +246,9 @@ mod device {
         levels: Vec<(u8, i16)>,
         /// Set through us since.
         changed: bool,
+        /// Left at full level by a run of ours that was killed, and still to go down to `levels`
+        /// (see [`UsbDac::bring_down`]).
+        left: bool,
     }
 
     /// The volume control of one input terminal's path and its scale, kept on the `UsbDac` so
@@ -258,12 +269,20 @@ mod device {
         }
         let found = std::mem::take(&mut *lock(&shared.volume_found));
         for f in found.iter().filter(|f| f.changed) {
+            let mut all = true;
             for &(channel, raw) in &f.levels {
                 match shared.control_out(set_cur(f.uac, f.unit, channel, f.interface, raw)) {
                     Ok(()) => log::info!("USB audio: volume of unit {} channel {channel} given back at {} as found", f.unit, db(raw)),
                     Err(UsbAudioError::DeviceGone) => return,
-                    Err(e) => log::warn!("USB audio: giving the volume of unit {} channel {channel} back: {e}", f.unit),
+                    Err(e) => {
+                        log::warn!("USB audio: giving the volume of unit {} channel {channel} back: {e}", f.unit);
+                        all = false;
+                    }
                 }
+            }
+            // (Where one refused, the next time the DAC is ours it is tried again.)
+            if all && let Some(k) = shared.keeper.get() {
+                k.remove(f.unit);
             }
         }
     }
@@ -338,7 +357,32 @@ mod device {
             for (&channel, &raw) in self.control.channels.iter().zip(raws) {
                 s.control_out(set_cur(self.uac, self.control.unit, channel, self.interface, raw))?;
             }
+            self.placed(&s);
             Ok(())
+        }
+
+        /// It stands where it is meant to: nothing a killed run left is to be put right any more.
+        fn placed(&self, s: &Shared<T>) {
+            if let Some(f) = lock(&s.volume_found).iter_mut().find(|f| f.unit == self.control.unit) {
+                f.left = false;
+            }
+        }
+
+        /// From here on the DAC is to be at full level, also where a killed run left it there. The
+        /// levels it is to be given back at, channel by channel.
+        pub fn held_at_full(&self) -> Option<Vec<i16>> {
+            let s = self.shared().ok()?;
+            self.placed(&s);
+            lock(&s.volume_found).iter().find(|f| f.unit == self.control.unit).map(|f| f.levels.iter().map(|l| l.1).collect())
+        }
+
+        /// The DAC is about to go to full level: note on disk the levels it is to be given back
+        /// at, so that they outlive a kill (see [`super::super::raised`]). False if they can't be.
+        pub fn note_found(&self) -> bool {
+            let Ok(s) = self.shared() else { return false };
+            let Some(k) = s.keeper.get() else { return true };
+            let levels = lock(&s.volume_found).iter().find(|f| f.unit == self.control.unit).map(|f| f.levels.clone());
+            levels.is_none_or(|levels| k.put(Unit { unit: self.control.unit, full: self.scale.raw(100), levels }))
         }
 
         /// The level now, in percent.
@@ -357,6 +401,7 @@ mod device {
             for &channel in &self.control.channels {
                 s.control_out(set_cur(self.uac, self.control.unit, channel, self.interface, raw))?;
             }
+            self.placed(&s);
             Ok(())
         }
     }
@@ -384,15 +429,23 @@ mod device {
                 return Ok(None);
             };
             let link = alt.terminal_link;
-            let cached = lock(&self.volumes).iter().find(|v| v.0 == link).map(|v| v.1.clone());
+            // (None to be found once is none, unless we know of one left at full level: a DAC may
+            // not have answered for a moment.)
+            let left = || self.shared.keeper.get().is_some_and(Keeper::any);
+            let cached = lock(&self.volumes).iter().find(|v| v.0 == link).map(|v| v.1.clone()).filter(|v| v.is_some() || !left());
             let spec = match cached {
                 Some(spec) => spec,
                 None => {
                     let spec = self.find_volume(alt)?;
-                    lock(&self.volumes).push((link, spec.clone()));
+                    let mut volumes = lock(&self.volumes);
+                    volumes.retain(|v| v.0 != link);
+                    volumes.push((link, spec.clone()));
                     spec
                 }
             };
+            if let Some(s) = &spec {
+                self.bring_down(s.control.unit)?;
+            }
             Ok(spec.map(|Spec { control, scale }| Volume {
                 shared: Arc::downgrade(&self.shared),
                 uac: self.function.uac,
@@ -400,6 +453,55 @@ mod device {
                 control,
                 scale,
             }))
+        }
+
+        /// Note in `keeper` the levels the DAC goes back to Android at while it is held at full
+        /// level. One an app killed meanwhile left there goes back to them now, before anything
+        /// else is done with it (or once its volume is found, if it only tells it later).
+        pub fn keep_levels(&self, keeper: Keeper) {
+            let left_at_full = keeper.any();
+            let _ = self.shared.keeper.set(keeper);
+            if !left_at_full {
+                return;
+            }
+            for alt in &self.function.streams {
+                if let Err(e) = self.volume_beforehand(alt.interface, alt.alt_setting) {
+                    log::warn!("USB audio: looking for a volume left at full level: {e}");
+                    return;
+                }
+            }
+        }
+
+        /// [`UsbDac::volume`] before a stream runs on that alt: a DAC that has none to give yet is
+        /// asked again once one does.
+        pub fn volume_beforehand(&self, interface: u8, alt_setting: u8) -> Result<Option<Volume<T>>, UsbAudioError> {
+            let link = self.function.streams.iter().find(|a| a.interface == interface && a.alt_setting == alt_setting).map(|a| a.terminal_link);
+            let known = lock(&self.volumes).iter().any(|v| Some(v.0) == link);
+            let found = self.volume(interface, alt_setting)?;
+            // (An answer had while a stream ran stands.)
+            if found.is_none() && !known {
+                lock(&self.volumes).retain(|v| Some(v.0) != link);
+            }
+            Ok(found)
+        }
+
+        /// A unit a killed run of ours left at full level goes down to where it stood before. One
+        /// that refuses is asked again each time its volume is looked up (as a stream starts, too)
+        /// until it takes it, or another level.
+        fn bring_down(&self, unit: u8) -> Result<(), UsbAudioError> {
+            let left = lock(&self.shared.volume_found).iter().find(|f| f.unit == unit && f.left).map(|f| (f.uac, f.interface, f.levels.clone()));
+            let Some((uac, interface, levels)) = left else { return Ok(()) };
+            let mut down = true;
+            for (channel, raw) in levels {
+                if soft(self.shared.control_out(set_cur(uac, unit, channel, interface, raw)))?.is_none() {
+                    log::warn!("USB audio: the volume of unit {unit} channel {channel}, left at full level, doesn't go down to {} yet", db(raw));
+                    down = false;
+                }
+            }
+            if down && let Some(f) = lock(&self.shared.volume_found).iter_mut().find(|f| f.unit == unit) {
+                f.left = false;
+            }
+            Ok(())
         }
 
         fn find_volume(&self, alt: &StreamAlt) -> Result<Option<Spec>, UsbAudioError> {
@@ -438,10 +540,25 @@ mod device {
                 if scale.silence { ", and silence" } else { "" },
                 db(levels[0].1),
             );
-            let mut found = lock(&self.shared.volume_found);
-            if !found.iter().any(|f| f.unit == unit) {
-                found.push(Found { uac, interface, unit, levels, changed: false });
+            if lock(&self.shared.volume_found).iter().any(|f| f.unit == unit) {
+                return Ok(Some(Spec { control, scale }));
             }
+            // Left at full level by a run of ours that was killed: what it stood at before is
+            // what was found, and where it goes now (see `bring_down`).
+            let left = self.shared.keeper.get().and_then(|k| Some((k, k.get(unit)?)));
+            let before = left.as_ref().and_then(|(_, u)| u.before(&levels, scale.res));
+            let was_left = before.is_some();
+            if let Some(before) = before {
+                log::info!("USB audio: unit {unit} was left at full level by a run that was killed: back to {} as first found", db(before[0].1));
+                if let Some((k, u)) = &left {
+                    k.claim(Unit { levels: before.clone(), ..u.clone() });
+                }
+                levels = before;
+            } else if let Some((k, _)) = left {
+                log::info!("USB audio: unit {unit} no longer stands at the full level it was left at: taken as it is");
+                k.remove(unit);
+            }
+            lock(&self.shared.volume_found).push(Found { uac, interface, unit, levels, changed: was_left, left: was_left });
             Ok(Some(Spec { control, scale }))
         }
 
@@ -691,6 +808,9 @@ mod tests {
     // -----------------------------------------------------------------------------------------
 
     use super::super::stream::tests::{Ev, Fake, Unit, errors, open, q7_fake, requests, silence, want};
+    use super::super::fixed::{Dac, Fixed};
+    use super::super::raised::{Keeper, Raised};
+    use super::super::stream::give_back_orphan;
     use super::super::{UsbAudioError, UsbDac, UsbSpeed};
 
     fn uac2_unit(id: u8, cur: &[(u8, i16)], ranges: &[(i16, i16, i16)]) -> Unit {
@@ -771,6 +891,35 @@ mod tests {
         assert!(dac.volume(1, 9).unwrap().is_none());
     }
 
+    /// A DAC the listener wants at full volume, on the DAC itself (see [`super::super::fixed`]):
+    /// full before the first stream, back at the level last set once let go, with nothing playing;
+    /// and given back to Android at the level it was found at all the same.
+    #[test]
+    fn full_volume_on_the_dac() {
+        use super::super::fixed::{Dac, Fixed};
+        let fake = Fake::with(|s| s.units = vec![uac2_unit(0x0A, &[(0, -20 * DB), (1, 0), (2, 0)], &[(-127 * DB, 0, DB)])]);
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        let at = Dac { usb_id: 7, name: "Q7".into(), model: "2972:0047".into() };
+        let yes = || std::collections::HashSet::from([at.id()]);
+        let mut fixed = Fixed::default();
+        fixed.set(yes(), |_| None, |_| None);
+        let v = dac.volume(1, 1).unwrap().unwrap();
+        assert!(fixed.hold(&at, &v, None));
+        // Another alt on the same path is there already.
+        assert!(fixed.hold(&at, &dac.volume(1, 2).unwrap().unwrap(), None));
+        assert_eq!(sets(&fake, 0x0A, 0), [0]);
+        fixed.set(Default::default(), |_| Some(50), |_| None);
+        assert_eq!(sets(&fake, 0x0A, 0), [0, -30 * DB]);
+
+        fixed.set(yes(), |_| None, |_| None);
+        assert!(fixed.hold(&at, &v, None));
+        drop(dac);
+        assert_eq!(cur(&fake, 0x0A, 0), -20 * DB);
+        // Let go only now: Android's, and left alone.
+        fixed.set(Default::default(), |_| Some(50), |_| None);
+        assert_eq!(cur(&fake, 0x0A, 0), -20 * DB);
+    }
+
     /// UAC 1.0, master channel, silence settable (MIN = 0x8000) and no RES answer (1/256 dB).
     #[test]
     fn uac1_master_volume() {
@@ -838,6 +987,33 @@ mod tests {
         assert!(fake.events().is_empty());
     }
 
+    /// A DAC that answers about its volume only once a stream runs: asked before one, it is
+    /// asked again after; one asked once a stream runs isn't.
+    #[test]
+    fn a_dac_silent_beforehand_is_asked_again() {
+        let mut unit = uac2_unit(0x0A, &[(0, -20 * DB)], &[(-127 * DB, 0, DB)]);
+        unit.stall = true;
+        let fake = Fake::with(|s| s.units = vec![unit]);
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        assert!(dac.volume_beforehand(1, 1).unwrap().is_none());
+        fake.st().units[0].stall = false;
+        assert_eq!(dac.volume(1, 1).unwrap().unwrap().get(), Ok(67));
+        fake.clear();
+        assert!(dac.volume_beforehand(1, 1).unwrap().is_some());
+        assert!(fake.events().is_empty(), "what it answered is kept");
+
+        // Silent with a stream running, too: that answer stands, and it isn't asked at every start.
+        let mut unit = uac2_unit(0x0A, &[(0, -20 * DB)], &[(-127 * DB, 0, DB)]);
+        unit.stall = true;
+        let fake = Fake::with(|s| s.units = vec![unit]);
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        assert!(dac.volume(1, 1).unwrap().is_none());
+        fake.clear();
+        assert!(dac.volume_beforehand(1, 1).unwrap().is_none());
+        assert!(dac.volume(1, 1).unwrap().is_none());
+        assert!(fake.events().is_empty());
+    }
+
     /// Ranges that make no sense, and requests the DAC refuses: no control, asked once.
     #[test]
     fn odd_ranges_are_refused() {
@@ -890,6 +1066,314 @@ mod tests {
         again.set(90).unwrap();
         drop(dac);
         assert_eq!(sets(&fake, 0x0A, 0), [-54 * DB, -6 * DB, -20 * DB]);
+    }
+
+    /// Where a DAC stands that was put at full level, 100 % being 0 dB, and lost to a kill: the
+    /// app starts again with only what is on disk.
+    struct Killed {
+        dir: std::path::PathBuf,
+        fake: Fake,
+    }
+
+    impl Killed {
+        fn new(name: &str, at: i16) -> Self {
+            let dir = std::env::temp_dir().join(format!("hifi-killed-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let k = Self { dir, fake: Fake::with(|s| s.units = vec![uac2_unit(0x0A, &[(0, at)], &[(-127 * DB, 0, DB)])]) };
+            let (mut f, dac) = k.run();
+            assert!(f.hold(&at_full(), &dac.volume(1, 1).unwrap().unwrap(), None));
+            // (No give-back: what a kill is.)
+            std::mem::forget(dac);
+            assert_eq!(k.level(), 0);
+            k
+        }
+
+        fn keeper(&self) -> Keeper {
+            let r = Raised::default();
+            r.set_file(self.dir.join("usb-raised.json"));
+            r.of(7, "m", &[(7, "m".into())])
+        }
+
+        /// A run of the app that wants the DAC at full volume, with the DAC opened.
+        fn run(&self) -> (Fixed<super::Volume<Fake>>, UsbDac<Fake>) {
+            let mut f = Fixed::default();
+            let _ = f.set([at_full().id()].into(), |_| None, |_| None);
+            let dac = open(&self.fake, &fixtures::q7_like(), UsbSpeed::High);
+            dac.keep_levels(self.keeper());
+            (f, dac)
+        }
+
+        fn level(&self) -> i16 {
+            cur(&self.fake, 0x0A, 0)
+        }
+    }
+
+    impl Drop for Killed {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn at_full() -> Dac {
+        Dac { usb_id: 7, name: "DAC".into(), model: "m".into() }
+    }
+
+    #[test]
+    fn killed_at_full_level_it_is_still_given_back_as_first_found() {
+        let k = Killed::new("reopen", -20 * DB);
+        // Again, and again killed: our full level is never taken for the DAC's own.
+        for _ in 0..2 {
+            let (mut f, dac) = k.run();
+            assert_eq!(k.level(), -20 * DB, "down as it is opened, before anything plays");
+            assert!(f.hold(&at_full(), &dac.volume(1, 1).unwrap().unwrap(), None));
+            assert_eq!(k.level(), 0);
+            std::mem::forget(dac);
+        }
+        let (mut f, dac) = k.run();
+        assert!(f.hold(&at_full(), &dac.volume(1, 1).unwrap().unwrap(), None));
+        drop(dac);
+        assert_eq!(k.level(), -20 * DB);
+        assert!(!k.keeper().any(), "given back: nothing left to put right");
+    }
+
+    #[test]
+    fn killed_at_full_level_and_let_go_with_no_level_remembered() {
+        let k = Killed::new("let-go", -20 * DB);
+        let (mut f, dac) = k.run();
+        assert!(f.hold(&at_full(), &dac.volume(1, 1).unwrap().unwrap(), None));
+        let _ = f.set(Default::default(), |_| None, |_| None);
+        assert_eq!(k.level(), -20 * DB);
+        // Let go before the app was started again: nothing puts it at full level, either.
+        let k = Killed::new("let-go-before", -20 * DB);
+        let (_, dac) = k.run();
+        assert_eq!(dac.volume(1, 1).unwrap().unwrap().raw(), Ok(-20 * DB));
+        drop(dac);
+        assert_eq!(k.level(), -20 * DB);
+    }
+
+    #[test]
+    fn standing_anywhere_else_after_a_kill_it_is_taken_as_found() {
+        let k = Killed::new("elsewhere", -20 * DB);
+        // Plugged in again, and up at a level of its own; or its knob was turned.
+        k.fake.st().units[0].cur[0].1 = -40 * DB;
+        k.fake.clear();
+        let (mut f, dac) = k.run();
+        assert!(sets(&k.fake, 0x0A, 0).is_empty() && !k.keeper().any());
+        assert!(f.hold(&at_full(), &dac.volume(1, 1).unwrap().unwrap(), None));
+        drop(dac);
+        assert_eq!(k.level(), -40 * DB);
+    }
+
+    /// A DAC that takes no level until a stream runs goes down then.
+    #[test]
+    fn one_that_doesnt_go_down_at_once_is_asked_again() {
+        let k = Killed::new("later", -20 * DB);
+        k.fake.st().units[0].refuse_set = true;
+        let (_, dac) = k.run();
+        assert_eq!(k.level(), 0);
+        k.fake.st().units[0].refuse_set = false;
+        let v = dac.volume(1, 1).unwrap().unwrap();
+        assert_eq!(k.level(), -20 * DB);
+        // Once only: from here on its level is the listener's.
+        v.set(100).unwrap();
+        dac.volume(1, 2).unwrap().unwrap();
+        assert_eq!(k.level(), 0);
+        drop(dac);
+        assert_eq!(k.level(), -20 * DB);
+
+        // Wanted at full volume all the same: it stays there, and goes back to its own level.
+        let k = Killed::new("later-held", -20 * DB);
+        k.fake.st().units[0].refuse_set = true;
+        let (mut f, dac) = k.run();
+        let v = dac.volume(1, 1).unwrap().unwrap();
+        assert!(f.hold(&at_full(), &v, None));
+        k.fake.st().units[0].refuse_set = false;
+        dac.volume(1, 2).unwrap().unwrap();
+        assert_eq!(k.level(), 0, "no dip as the next track starts");
+        let _ = f.set(Default::default(), |_| None, |_| None);
+        assert_eq!(k.level(), -20 * DB);
+    }
+
+    /// One that didn't answer as a stream ran, either, is still looked for at the next.
+    #[test]
+    fn one_that_doesnt_answer_is_looked_for_again() {
+        let k = Killed::new("mum", -20 * DB);
+        k.fake.st().units[0].stall = true;
+        let (_, dac) = k.run();
+        assert!(dac.volume(1, 1).unwrap().is_none());
+        k.fake.st().units[0].stall = false;
+        assert!(dac.volume(1, 1).unwrap().is_some());
+        assert_eq!(k.level(), -20 * DB);
+        drop(dac);
+        assert!(k.level() == -20 * DB && !k.keeper().any());
+    }
+
+    /// At full level by itself, and held there: we never write, so there is nothing to put right.
+    #[test]
+    fn at_full_level_by_itself_nothing_is_noted() {
+        let k = Killed::new("own-full", -20 * DB);
+        drop(k.run().1);
+        k.fake.st().units[0].cur[0].1 = 0;
+        let (mut f, dac) = k.run();
+        assert!(f.hold(&at_full(), &dac.volume(1, 1).unwrap().unwrap(), None));
+        assert!(!k.keeper().any());
+        drop(dac);
+        assert_eq!(k.level(), 0);
+    }
+
+    /// A DAC with a battery, unplugged while held at full level in the middle of a stream, with
+    /// the app running on.
+    struct Unplugged {
+        raised: Raised,
+        fake: Fake,
+        fixed: Fixed<super::Volume<Fake>>,
+    }
+
+    impl Unplugged {
+        fn new() -> Self {
+            let fake = Fake::with(|s| s.units = vec![uac2_unit(0x0A, &[(0, -20 * DB)], &[(-127 * DB, 0, DB)])]);
+            let mut u = Self { raised: Raised::default(), fake, fixed: Fixed::default() };
+            let _ = u.fixed.set([at_full().id()].into(), |_| None, |_| None);
+            let dac = u.plugged(7);
+            assert!(u.hold(7, &dac));
+            u.fake.st().gone = true;
+            drop(dac);
+            u.fixed.forget(7);
+            u.fake.st().gone = false;
+            assert_eq!(u.level(), 0);
+            u
+        }
+
+        fn plugged(&self, usb_id: i32) -> UsbDac<Fake> {
+            let dac = open(&self.fake, &fixtures::q7_like(), UsbSpeed::High);
+            dac.keep_levels(self.raised.of(usb_id, "m", &[(usb_id, "m".into())]));
+            dac
+        }
+
+        fn hold(&mut self, usb_id: i32, dac: &UsbDac<Fake>) -> bool {
+            self.fixed.hold(&Dac { usb_id, ..at_full() }, &dac.volume(1, 1).unwrap().unwrap(), None)
+        }
+
+        fn level(&self) -> i16 {
+            cur(&self.fake, 0x0A, 0)
+        }
+    }
+
+    #[test]
+    fn unplugged_at_full_level_and_back_at_it() {
+        // Still wanted there: up again, and its own level is what is given back, once more too.
+        let mut u = Unplugged::new();
+        for id in [8, 9] {
+            let dac = u.plugged(id);
+            assert_eq!(u.level(), -20 * DB);
+            assert!(u.hold(id, &dac));
+            assert_eq!(u.level(), 0);
+            drop(dac);
+            assert_eq!(u.level(), -20 * DB);
+        }
+        // Let go while it plays, with no level remembered; or with one, and then given back.
+        for remembered in [None, Some(50)] {
+            let mut u = Unplugged::new();
+            let dac = u.plugged(8);
+            assert!(u.hold(8, &dac));
+            let _ = u.fixed.set(Default::default(), |_| remembered, |_| None);
+            assert_eq!(u.level(), if remembered.is_some() { -30 * DB } else { -20 * DB });
+            drop(dac);
+            assert_eq!(u.level(), -20 * DB);
+        }
+        // Let go while it was unplugged.
+        let mut u = Unplugged::new();
+        let _ = u.fixed.set(Default::default(), |_| None, |_| None);
+        let dac = u.plugged(8);
+        assert_eq!(dac.volume(1, 1).unwrap().unwrap().raw(), Ok(-20 * DB));
+        drop(dac);
+        assert_eq!(u.level(), -20 * DB);
+        // Put right: at full level by itself from here on, it stays there.
+        u.fake.st().units[0].cur[0].1 = 0;
+        drop(u.plugged(9));
+        assert_eq!(u.level(), 0);
+    }
+
+    #[test]
+    fn unplugged_at_full_level_and_back_elsewhere() {
+        for wanted in [true, false] {
+            let mut u = Unplugged::new();
+            u.fake.st().units[0].cur[0].1 = -40 * DB;
+            u.fake.clear();
+            let dac = u.plugged(8);
+            assert!(sets(&u.fake, 0x0A, 0).is_empty());
+            assert!(!u.raised.of(8, "m", &[(8, "m".into())]).any());
+            if wanted {
+                assert!(u.hold(8, &dac));
+            }
+            drop(dac);
+            assert_eq!(u.level(), -40 * DB);
+        }
+    }
+
+    /// Two DACs of one model: the one that stays plugged in stands at full level by itself, and
+    /// is opened while the other, unplugged as it was held there, is away.
+    #[test]
+    fn one_of_two_back_after_the_other_at_full_level_by_itself_was_opened() {
+        let dac_at = |at| Fake::with(|s| s.units = vec![uac2_unit(0x0A, &[(0, at)], &[(-127 * DB, 0, DB)])]);
+        let (a, b) = (dac_at(-20 * DB), dac_at(0));
+        let raised = Raised::default();
+        let plugged = |fake: &Fake, id: i32, all: &[i32]| {
+            let dac = open(fake, &fixtures::q7_like(), UsbSpeed::High);
+            dac.keep_levels(raised.of(id, "m", &all.iter().map(|&i| (i, "m".into())).collect::<Vec<_>>()));
+            dac
+        };
+        let mut f = Fixed::default();
+        let _ = f.set([at_full().id()].into(), |_| None, |_| None);
+        let dac = plugged(&a, 7, &[7, 8]);
+        assert!(f.hold(&at_full(), &dac.volume(1, 1).unwrap().unwrap(), None));
+        a.st().gone = true;
+        drop(dac);
+        f.forget(7);
+        a.st().gone = false;
+
+        let dac = plugged(&b, 8, &[8]);
+        assert!(f.hold(&Dac { usb_id: 8, ..at_full() }, &dac.volume(1, 1).unwrap().unwrap(), None));
+        drop(dac);
+        assert_eq!(cur(&b, 0x0A, 0), 0, "left where it stood by itself");
+        drop(plugged(&a, 9, &[8, 9]));
+        assert_eq!(cur(&a, 0x0A, 0), -20 * DB, "back at its own level");
+    }
+
+    /// The levels are on disk before the DAC gets the first write to full level.
+    #[test]
+    fn noted_before_the_write() {
+        let k = Killed::new("order", -20 * DB);
+        let (mut f, dac) = k.run();
+        drop(dac);
+        assert!(!k.keeper().any());
+        let (_, dac) = k.run();
+        k.fake.st().units[0].refuse_set = true;
+        assert!(!f.hold(&at_full(), &dac.volume(1, 1).unwrap().unwrap(), None));
+        assert!(k.keeper().any() && k.level() == -20 * DB);
+        // Not given back while it refuses: kept, for the next time.
+        drop(dac);
+        assert!(k.keeper().any());
+    }
+
+    /// One left without its driver by the kill goes back to the kernel at the level it had, also
+    /// if nothing is played on it; one that wasn't left at full level is never taken for that.
+    #[test]
+    fn an_orphan_left_at_full_level_goes_down_first() {
+        let k = Killed::new("orphan", -20 * DB);
+        k.fake.clear();
+        assert_eq!(give_back_orphan(k.fake.clone(), &fixtures::q7_like(), Some(UsbSpeed::High), k.keeper()), Ok(true));
+        assert_eq!(k.level(), -20 * DB);
+        assert!(!k.keeper().any());
+        assert_eq!(k.fake.events()[k.fake.events().len() - 2..], [Ev::Attach(0), Ev::Attach(1)]);
+        k.fake.clear();
+        assert_eq!(give_back_orphan(k.fake.clone(), &fixtures::q7_like(), Some(UsbSpeed::High), k.keeper()), Ok(true));
+        assert!(!k.fake.events().iter().any(|e| matches!(e, Ev::Claim(_))));
+        // With a driver on it, someone has it: left alone.
+        let k = Killed::new("driven", -20 * DB);
+        k.fake.st().drivers = vec![(0, "snd-usb-audio".to_string())];
+        assert_eq!(give_back_orphan(k.fake.clone(), &fixtures::q7_like(), Some(UsbSpeed::High), k.keeper()), Ok(false));
+        assert!(k.level() == 0 && k.keeper().any());
     }
 
     /// A handle doesn't keep the DAC: dropping the `UsbDac` gives it back at once, and the

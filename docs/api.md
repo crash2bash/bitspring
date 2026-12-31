@@ -133,8 +133,8 @@ The cover image of an album, or of the track that plays now. `404` when there is
 knob, the same volume as the system's slider moves); on Android, a USB DAC that BitSpring
 plays on itself. `{ "volume": null }` otherwise: BitSpring doesn't scale the
 samples it sends to a DAC (except on Android, for a USB DAC with no volume of its own, below
-100). On a Mac, an output with **Fixed volume** on is held at 100 while it plays; setting its
-volume does nothing.
+100). On a Mac and on Android, an output with **Fixed volume** on is held at 100 while it plays;
+setting its volume does nothing.
 
 ## Events
 

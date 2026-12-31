@@ -19,6 +19,16 @@ pub fn settings_key(uid: &str, transport: Transport, name: &str) -> String {
     }
 }
 
+/// The USB DAC of Android's a "Fixed volume" entry is for, as the engine knows it ("<name>@<model>"):
+/// the entry is the DAC's settings key, `@` and its model. None for any other output's, and for
+/// one with no model: the name alone may be another DAC's.
+#[cfg(any(target_os = "android", test))]
+pub fn usb_dac(entry: &str) -> Option<&str> {
+    let dac = entry.strip_prefix("android:Usb:")?;
+    let (name, model) = dac.rsplit_once('@')?;
+    (!name.is_empty() && !model.is_empty()).then_some(dac)
+}
+
 /// [`settings_key`] of `device`.
 pub fn of(device: &Output) -> String {
     settings_key(device.uid(), device.transport(), device.name())
@@ -45,6 +55,20 @@ mod tests {
         // The same name over another connection is another output.
         assert_ne!(settings_key("android:5", Transport::Bluetooth, "Q7"), settings_key("android:6", Transport::Usb, "Q7"));
         assert_eq!(of_uid("android:17"), None);
+    }
+
+    #[test]
+    fn a_usb_dac_by_its_key_and_model() {
+        let q7 = settings_key("android:usb:2972:0047:1.04", Transport::Usb, " FiiO Q7 ");
+        assert_eq!(usb_dac(&format!("{q7}@2972:0047:1.04")), Some("FiiO Q7@2972:0047:1.04"));
+        // No model: no yes for this very DAC.
+        assert_eq!((usb_dac(&q7), usb_dac(&format!("{q7}@"))), (None, None));
+        // Nothing else a settings backup may name: other outputs, another system's.
+        for (transport, name) in [(Transport::BuiltIn, "Speaker"), (Transport::Bluetooth, "Q7"), (Transport::Hdmi, "TV")] {
+            assert_eq!(usb_dac(&format!("{}@2972:0047:1.04", settings_key("android:3", transport, name))), None);
+        }
+        assert_eq!(usb_dac("AppleUSBAudioEngine:FiiO:Q7:1234:1"), None);
+        assert_eq!(usb_dac("android:Usb:@2972:0047:1.04"), None);
     }
 
     #[test]

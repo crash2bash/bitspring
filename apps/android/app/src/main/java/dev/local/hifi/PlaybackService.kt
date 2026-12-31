@@ -92,7 +92,8 @@ class PlaybackService : Service() {
     /** [hardwareVolume] from Rust: no volume of ours (Android's own has the keys). */
     private const val VOLUME_NONE = -1
     /** [hardwareVolume] from Rust, [dacLevel]: full level that can't be changed (DSD as DoP to
-     *  a DAC with no volume of its own: the bits can't be scaled). The session keeps the keys
+     *  a DAC with no volume of its own: the bits can't be scaled; or a DAC the listener wants at
+     *  full volume, "Fixed volume" in the output sheet). The session keeps the keys
      *  and stays at full: Android's own volume, which would get them otherwise, doesn't reach
      *  the DAC either. */
     private const val VOLUME_FIXED = -2

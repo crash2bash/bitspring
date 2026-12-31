@@ -76,7 +76,7 @@ class FakeBackend(coverDir: File) : Backend {
 
     private val direct = Signal(
         sourceRate = 192000, sourceBits = 24, deviceRate = 192000.0, dacBits = 32, integerMode = true,
-        exclusive = true, transport = "Usb", bitPerfect = true,
+        exclusive = true, transport = "Usb", usbDriver = true, bitPerfect = true,
     )
     private val tracks = listOf(
         Track("/storage/emulated/0/Music/Halvorsen Quartet/Strings in Winter/01 I. Allegro.flac", "I. Allegro", 251.0, direct),
@@ -258,7 +258,7 @@ class FakeBackend(coverDir: File) : Backend {
             }
             // Taken and forgotten: the stand-in has no processing, no library, no output volume.
             "set_dsp" -> """{"signal":null,"convolution":null}"""
-            "set_fades", "set_crossfade", "set_native_rate", "set_bit_perfect_outputs", "output_volume", "cover_path" -> "null"
+            "set_fades", "set_crossfade", "set_native_rate", "set_bit_perfect_outputs", "set_fixed_volume_outputs", "output_volume", "cover_path" -> "null"
             "store_reads" -> "true"
             "eq_state" -> json.encodeToString(EqState())
             "loudness_status" -> json.encodeToString(LoudnessStatus())

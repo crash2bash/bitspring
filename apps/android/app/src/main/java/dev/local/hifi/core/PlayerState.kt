@@ -389,6 +389,8 @@ class PlayerState(
                 nativeRateSends.withLock { runCatching { api.setNativeRate(nativeRate) } }
                 // The outputs in Bit-perfect mode too: a track can't start with their processing.
                 bitPerfectSends.withLock { runCatching { api.setBitPerfectOutputs(bitPerfectOutputs) } }
+                // And those held at full volume: the first sound is at full level already.
+                syncFixedVolume()
             } finally {
                 nativeRateSent.complete(Unit)
             }
@@ -692,6 +694,7 @@ class PlayerState(
     private suspend fun playIndexNow(i: Int, startAt: Double = 0.0, paused: Boolean = false): Boolean {
         // (At the start: not before the engine has the native-rate choice, see [load].)
         nativeRateSent.await()
+        syncFixedVolume()
         if (i < 0 || i >= q.paths.size || selected.isEmpty()) return false
         val path = q.paths[i]
         val from = q.index
@@ -1594,8 +1597,12 @@ class PlayerState(
     /** The DAC report of a USB DAC our driver opened (see [PlayerApi.dacReport]). */
     suspend fun dacReport(uid: String, mode: String): String? = api.dacReport(uid, mode)
 
-    /** The output's own volume, when it has one (a USB DAC our driver plays on); null: none. */
-    suspend fun outputVolume(uid: String): OutputVolume? = api.outputVolume(uid)
+    /** The output's own volume, when it has one (a USB DAC our driver plays on); null: none. (As
+     *  it is with the latest choice of full volume, not one the engine has yet to hear of.) */
+    suspend fun outputVolume(uid: String): OutputVolume? {
+        syncFixedVolume()
+        return api.outputVolume(uid)
+    }
 
     fun setOutputVolume(uid: String, volume: Int) = quietly { api.setOutputVolume(uid, volume) }
 
@@ -1805,7 +1812,8 @@ class PlayerState(
         scope.launch {
             try {
                 nativeRateSent.await()
-                val signal = api.channelTest(uid)
+                syncFixedVolume()
+                val signal = api.channelTest(uid, exclusive)
                 testing = true
                 error = null
                 now = NowPlaying(
@@ -1987,6 +1995,44 @@ class PlayerState(
 
     /** Bumped on every native-rate choice: only the latest one restarts the track. */
     private var nativeRateChoices = 0
+
+    // ---- fixed volume, per DAC -----------------------------------------------------------------
+
+    private val fixedVolumes = FixedVolume(
+        settings.stringList("fixedVolumeOutputs"),
+        save = { settings.putStringList("fixedVolumeOutputs", it) },
+        send = api::setFixedVolumeOutputs,
+    )
+
+    /** The picked output can be held at full volume (see [canFixVolume]). */
+    val canFixVolume: Boolean get() {
+        val d = picked
+        val n = now
+        val androidPlays = status.active && !testing && n != null && n.deviceName == d?.name && !n.signal.usbDriver
+        return canFixVolume(d, exclusive, throughAndroid = usbNoAccess != null || androidPlays)
+    }
+
+    /** The picked output is held at full volume while something plays on it. */
+    val fixedVolume: Boolean get() = canFixVolume && picked?.fixedVolumeKey?.let { it in fixedVolumes } == true
+
+    /** [dac], the one the listener was asked about, held at full volume from now on, or let go (back
+     *  at the level last set for it). Nothing unless it is still the output picked. On only when
+     *  asked for: with no volume control of its own, a DAC is at its loudest there. */
+    fun setFixedVolume(dac: Device, on: Boolean) {
+        if (!stillAsked(dac, picked) || (on && !canFixVolume)) return
+        fixedVolumes.set(dac.fixedVolumeKey ?: return, on)
+        scope.launch { syncFixedVolume() }
+    }
+
+    private suspend fun syncFixedVolume() {
+        try {
+            fixedVolumes.sync()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("BitSpring", "fixed volume: the engine wasn't told", e)
+        }
+    }
 
     // ---- the phone remote ----------------------------------------------------------------------
 

@@ -477,6 +477,10 @@ struct SignalDto {
     /// bit-perfect): "confirmed" when Android reported the output runs at that rate,
     /// "unconfirmed" when kept without that (the "Always" mode). None elsewhere.
     native_rate: Option<&'static str>,
+    /// Android: our own USB driver plays on the DAC, not Android (its bit-perfect mixer is
+    /// `exclusive` too).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    usb_driver: bool,
 }
 
 /// What native DSD a device offers. Only DACs it is offered on have one: "should work" when not
@@ -556,6 +560,7 @@ impl From<&SignalPath> for SignalDto {
             }),
             dsd_native: false,
             bit_perfect: p.bit_perfect,
+            usb_driver: p.usb_driver,
             native_rate: p.native_rate.map(|n| if n.confirmed { "confirmed" } else { "unconfirmed" }),
         }
     }
@@ -1071,8 +1076,8 @@ pub(crate) struct VolumeDto {
     pub(crate) level: u32,
     /// "device": the output's own volume. "software": the player's, for a USB DAC with none
     /// of its own (below 100 the samples are scaled). "fixed": shown, but it can't be moved
-    /// (DSD as DoP to such a DAC plays at full level; Mac: the listener wants the device at
-    /// full level, see `set_fixed_volume_outputs`).
+    /// (DSD as DoP to such a DAC plays at full level; or the listener wants the output at full
+    /// level, see `set_fixed_volume_outputs`).
     kind: &'static str,
 }
 
@@ -1108,11 +1113,15 @@ fn set_output_volume(uid: String, volume: u32) {
 }
 
 /// The outputs the listener wants at full volume, by settings key (all of them: those not named
-/// are let go, and stay where they are): a DAC with a volume control of its own. While
-/// something plays on one, its volume is held at 100 %. Mac only so far, where the key is the
-/// uid; elsewhere it is taken and does nothing.
+/// are let go): a DAC with a volume control of its own. While something plays on one, its volume
+/// is held at 100 %. On a Mac, where the key is the uid, one let go stays where it is. On
+/// Android only USB DACs our own driver plays on, each by its settings key, `@` and its model
+/// ("android:Usb:QX13@2972:0101:1.00"; any other, and one with no model, is passed over); one let
+/// go is back at the level last set for it. Elsewhere it does nothing.
 #[tauri::command(async)]
 fn set_fixed_volume_outputs(keys: Vec<String>) {
+    #[cfg(target_os = "android")]
+    let keys = keys.iter().filter_map(|k| device_key::usb_dac(k)).map(str::to_string).collect();
     outputs::set_fixed_volume_outputs(keys);
 }
 
@@ -2017,8 +2026,10 @@ fn restart_from_top(state: &AppState) {
 
 /// `generation`: the check's number, from a UI that numbers what it starts: a track still
 /// opening that was asked for before it doesn't begin over it ([`PlayGenerations`]).
+/// `exclusive`: as for a track (true unless said). On Android false leaves a USB DAC to Android,
+/// where our own driver would take it, at full volume if the listener wants it there.
 #[tauri::command(async)]
-fn channel_test(state: State<'_, AppState>, device_uid: String, generation: Option<u64>) -> CmdResult<SignalDto> {
+fn channel_test(state: State<'_, AppState>, device_uid: String, generation: Option<u64>, exclusive: Option<bool>) -> CmdResult<SignalDto> {
     if let Some(g) = generation {
         state.play_gens.taken(g);
     }
@@ -2032,7 +2043,8 @@ fn channel_test(state: State<'_, AppState>, device_uid: String, generation: Opti
     // The test bypasses processing: crossfeed would blur exactly what it checks.
     let _one = state.play_lock.lock().unwrap();
     *state.current.lock().unwrap() = None;
-    start(&state, &device, Arc::new(testsignal::channel_test(rate)), PlayOptions::default(), None)
+    let opts = PlayOptions { exclusive: exclusive.unwrap_or(true), ..Default::default() };
+    start(&state, &device, Arc::new(testsignal::channel_test(rate)), opts, None)
 }
 
 impl StatusDto {

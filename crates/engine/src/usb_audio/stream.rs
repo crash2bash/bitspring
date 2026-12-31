@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use super::dsd::{DsdLayout, DsdRate, ModeSwitch, NativeSpec, RawRates};
 use super::pack::{choose_raw_alt, feedback_mode, only_implicit_feedback, out_format_for, playable};
+use super::raised::Keeper;
 use super::requests::{self, ControlRequest, Data, FreqRange, uac1, uac2};
 use super::usbfs::{IsoUrb, Urb, errno};
 use super::{
@@ -346,6 +347,8 @@ pub(super) struct Shared<T: Transport> {
     /// The DAC's volume levels as our driver first found them, given back with the DAC if they
     /// were changed through us (see [`super::volume::give_back_levels`]).
     pub(super) volume_found: Mutex<Vec<super::volume::Found>>,
+    /// Where they are noted while the DAC is held at full level (see [`UsbDac::keep_levels`]).
+    pub(super) keeper: OnceLock<Keeper>,
     /// The vendor mode we last switched the DAC to, if we ever did. A DAC we never switched
     /// gets no vendor request at all.
     vendor: Mutex<Option<VendorMode>>,
@@ -500,19 +503,7 @@ impl<T: Transport> Drop for Shared<T> {
 /// descriptors; the function and configuration are found as [`UsbDac::with_transport`] finds
 /// them.
 pub fn reattach_orphan<T: Transport>(t: &T, raw: &[u8]) -> Result<bool, UsbAudioError> {
-    let device = parse(raw)?;
-    let mut answer = [0u8; 1];
-    let active = soft(t.control(&get_configuration(), &mut answer, CONTROL_TIMEOUT_MS))?.filter(|&n| n >= 1).map(|_| answer[0]);
-    let function = pick_function(&device, active).ok_or(UsbAudioError::NoPlayback)?;
-    if t.kernel_driver(function.control_interface)?.is_some() {
-        return Ok(false);
-    }
-    let mut interfaces = vec![function.control_interface];
-    for i in function.streams.iter().map(|s| s.interface).chain(audio_interfaces(raw, function.configuration)) {
-        if !interfaces.contains(&i) {
-            interfaces.push(i);
-        }
-    }
+    let Some(interfaces) = orphan(t, raw)? else { return Ok(false) };
     for i in interfaces {
         match t.attach_kernel_driver(i) {
             Ok(()) => {}
@@ -523,13 +514,51 @@ pub fn reattach_orphan<T: Transport>(t: &T, raw: &[u8]) -> Result<bool, UsbAudio
     Ok(true)
 }
 
-/// [`reattach_orphan`] on the DAC behind a usbfs file descriptor (Android: as
+/// The interfaces of an orphan (see [`reattach_orphan`]) in the order they go back; None for a
+/// DAC with a driver.
+fn orphan<T: Transport>(t: &T, raw: &[u8]) -> Result<Option<Vec<u8>>, UsbAudioError> {
+    let device = parse(raw)?;
+    let mut answer = [0u8; 1];
+    let active = soft(t.control(&get_configuration(), &mut answer, CONTROL_TIMEOUT_MS))?.filter(|&n| n >= 1).map(|_| answer[0]);
+    let function = pick_function(&device, active).ok_or(UsbAudioError::NoPlayback)?;
+    if t.kernel_driver(function.control_interface)?.is_some() {
+        return Ok(None);
+    }
+    let mut interfaces = vec![function.control_interface];
+    for i in function.streams.iter().map(|s| s.interface).chain(audio_interfaces(raw, function.configuration)) {
+        if !interfaces.contains(&i) {
+            interfaces.push(i);
+        }
+    }
+    Ok(Some(interfaces))
+}
+
+/// [`reattach_orphan`], for a DAC that may have been left at full volume (`keeper`): its volume
+/// goes back first, which takes the DAC for a moment, and giving that up reattaches the drivers.
+pub fn give_back_orphan<T: Transport>(t: T, raw: &[u8], speed: Option<UsbSpeed>, keeper: Keeper) -> Result<bool, UsbAudioError> {
+    if !keeper.any() {
+        return reattach_orphan(&t, raw);
+    }
+    if orphan(&t, raw)?.is_none() {
+        return Ok(false);
+    }
+    match UsbDac::with_transport(t, raw, speed) {
+        Ok(dac) => dac.keep_levels(keeper),
+        Err(UsbAudioError::DeviceGone) => return Err(UsbAudioError::DeviceGone),
+        Err(e) => log::warn!("USB audio: taking a DAC left at full volume, to turn it down: {e}"),
+    }
+    Ok(true)
+}
+
+/// [`give_back_orphan`] on the DAC behind a usbfs file descriptor (Android: as
 /// [`UsbDac::open`] takes it), which is closed afterwards.
 #[cfg(any(target_os = "android", target_os = "linux"))]
-pub fn reattach_orphan_fd(fd: std::os::fd::OwnedFd) -> Result<bool, UsbAudioError> {
+pub fn give_back_orphan_fd(fd: std::os::fd::OwnedFd, keeper: Keeper) -> Result<bool, UsbAudioError> {
     let t = super::usbfs::Usbfs::new(fd);
     let raw = t.read_descriptors()?;
-    reattach_orphan(&t, &raw)
+    // (Not known: guessed. It is no reason to leave the DAC without its driver.)
+    let speed = t.speed().ok().flatten();
+    give_back_orphan(t, &raw, speed, keeper)
 }
 
 /// A USB DAC taken from the kernel's driver, ready to play.
@@ -589,6 +618,7 @@ impl<T: Transport> UsbDac<T> {
             streaming: AtomicBool::new(false),
             last_stream: Mutex::new(None),
             volume_found: Mutex::new(Vec::new()),
+            keeper: OnceLock::new(),
             vendor: Mutex::new(None),
         };
         let active = soft(shared.control_in(get_configuration()))?.and_then(|a| a.first().copied());
@@ -718,6 +748,16 @@ impl<T: Transport> UsbDac<T> {
     pub(crate) fn out_format(&self, want: Want) -> Result<OutFormat, UsbAudioError> {
         let alt = choose_alt(&self.function.streams, self.speed, want)?;
         out_format_for(alt).ok_or(UsbAudioError::NoAlt { rate: want.rate, dop: want.dop })
+    }
+
+    /// The interface and alt setting a stream for `want` will take, known before starting it: the
+    /// same choice [`UsbDac::start`] makes.
+    #[cfg_attr(
+        not(any(test, target_os = "android")),
+        expect(dead_code, reason = "only android_out drives USB DACs itself so far")
+    )]
+    pub(crate) fn alt_for(&self, want: Want) -> Result<(u8, u8), UsbAudioError> {
+        choose_alt(&self.function.streams, self.speed, want).map(|a| (a.interface, a.alt_setting))
     }
 
     /// Set the DAC up for `want` and start streaming. `render` fills each transfer: it gets
@@ -1922,6 +1962,8 @@ pub(super) mod tests {
         pub(in crate::usb_audio) ranges: Vec<VolumeRange>,
         /// Every volume request stalls.
         pub(in crate::usb_audio) stall: bool,
+        /// SET CUR stalls.
+        pub(in crate::usb_audio) refuse_set: bool,
     }
 
     impl Unit {
@@ -1937,6 +1979,7 @@ pub(super) mod tests {
             match (req.request_type, req.request) {
                 // GET CUR (UAC 2.0) / GET_CUR (UAC 1.0)
                 (0xA1, 0x01 | 0x81) => answer(data, &self.cur[cur].1.to_le_bytes()),
+                (0x21, 0x01) if self.refuse_set => Err(STALL_ERR),
                 // SET CUR, both
                 (0x21, 0x01) if req.out_bytes().len() == 2 => {
                     self.cur[cur].1 = i16::from_le_bytes([req.out_bytes()[0], req.out_bytes()[1]]);
@@ -2025,7 +2068,7 @@ pub(super) mod tests {
         /// Nothing ever completes, not even discarded URBs.
         frozen: bool,
         /// The driver bound to each interface (none for those not here).
-        drivers: Vec<(u8, String)>,
+        pub(in crate::usb_audio) drivers: Vec<(u8, String)>,
         /// Reattaching the kernel driver to these says EBUSY (already bound).
         attach_busy: Vec<u8>,
         /// What vendor requests fail with; None: they go through.
@@ -2793,6 +2836,19 @@ pub(super) mod tests {
             UsbAudioError::ImplicitFeedback.to_string(),
             "the DAC needs implicit feedback, which this driver doesn't do yet"
         );
+    }
+
+    /// The alt setting told before a stream starts is the one it takes: what is set on its path
+    /// beforehand (the DAC's own volume) is set on the right one.
+    #[test]
+    fn the_alt_is_known_before_the_stream() {
+        let fake = q7_fake(0);
+        let dac = open(&fake, &fixtures::q7_like(), UsbSpeed::High);
+        for w in [want(48_000, 16), want(48_000, 24), want(96_000, 32), Want { rate: 176_400, source_bits: 24, dop: true }] {
+            let before = dac.alt_for(w).unwrap();
+            let stream = dac.start(w, silence(), errors().1).unwrap();
+            assert_eq!(before, (stream.info().interface, stream.info().alt_setting), "{w:?}");
+        }
     }
 
     /// A stream that starts on a new rate, alt setting or DoP gets a lead-in of silence while

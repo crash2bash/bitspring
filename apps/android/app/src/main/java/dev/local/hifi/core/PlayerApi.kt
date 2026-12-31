@@ -99,6 +99,11 @@ class PlayerApi(private val backend: Backend) {
         putJsonArray("keys") { keys.forEach { add(it) } }
         put("restart", restart)
     }
+    /** The DACs ([fixedVolumeKey]) held at full volume while our USB driver plays on them, all of
+     *  them: one no longer among them is back at the level last set for it. */
+    suspend fun setFixedVolumeOutputs(keys: List<String>): Unit = run("set_fixed_volume_outputs") {
+        putJsonArray("keys") { keys.forEach { add(it) } }
+    }
     /** [text] reads as the core's store [name] ("eq.json", "playlists.json") does at a start, by
      *  that store's own reader (a settings backup's file, before it replaces a working one). */
     suspend fun storeReads(name: String, text: String): Boolean = call("store_reads") {
@@ -161,7 +166,11 @@ class PlayerApi(private val backend: Backend) {
 
     /** A low tone on the left, then a high one on the right, on output [deviceUid] (the processing
      *  bypassed); answers its signal path. What played is stopped. */
-    suspend fun channelTest(deviceUid: String): Signal = call("channel_test") { put("deviceUid", deviceUid) }
+    /** [exclusive]: on a USB DAC through our own driver, as [playFile]. */
+    suspend fun channelTest(deviceUid: String, exclusive: Boolean): Signal = call("channel_test") {
+        put("deviceUid", deviceUid)
+        put("exclusive", exclusive)
+    }
 
     /** How much of the library has its loudness measured (for volume levelling). */
     suspend fun loudnessStatus(): LoudnessStatus = call("loudness_status")

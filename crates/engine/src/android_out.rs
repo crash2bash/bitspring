@@ -54,7 +54,9 @@ use crate::native_rate::{self, Asked, Decision, Format, Got, Hardware, Mode, Nat
 use crate::output::{self, NativeWire, OutBuf, OutFormat, PlayOptions, Playback, SignalPath, SoftVolume, StreamFormat, Transport};
 use crate::player::{OutputVolume, VolumeKind};
 use crate::rate::RateRange;
+use crate::usb_audio::fixed::{Dac, Fixed, Pending};
 use crate::usb_audio::listing::{self, Caps, Known, Memory, UsbEntry, direct_id};
+use crate::usb_audio::raised::{Keeper, Raised};
 use crate::usb_audio::requests::{rate_ranges, volume_to_db};
 use crate::usb_audio::dsd::report::{NativeLines, function_lines, wire_line};
 use crate::usb_audio::dsd::{self as native, Answer, DacReport, DsdProfile, DsdRate, Heard, NativeSpec, Trust};
@@ -408,7 +410,7 @@ fn usb_streaming(on: bool) {
 enum Shown {
     /// A level the keys and the panel can move, in percent.
     Level(u32),
-    /// Full level, and nothing can move it (see [`LiveVolume::Fixed`]).
+    /// Full level, and nothing can move it (see [`LiveVolume::Fixed`] and [`Live::full`]).
     Fixed,
 }
 
@@ -429,6 +431,15 @@ fn tell_volume(shown: Option<Shown>) {
     });
     if let Err(e) = r {
         log::warn!("USB direct: telling the app the volume: {e:#}");
+    }
+}
+
+/// A playback's volume went away: say so, unless another has one by now (it told its own).
+fn tell_volume_gone() {
+    let _levels = levels();
+    let another = usb_state().has_volume();
+    if !another {
+        tell_volume(None);
     }
 }
 
@@ -501,11 +512,16 @@ struct Live {
     usb_id: i32,
     /// The output's uid, which the app's volume commands name it by.
     uid: String,
+    /// The DAC, as the listener's choice of full volume knows it.
+    dac: Dac,
     failure: Arc<Mutex<Option<UserError>>>,
     unplugged: Arc<AtomicBool>,
     /// This playback's volume. Taken away when the DAC stops being this playback's
     /// (unplugged, given back during a pause, the player dropped).
     volume: Option<LiveVolume>,
+    /// That volume is at full level because the listener wants the DAC there (see
+    /// [`set_fixed_volume_outputs`]), and nothing moves it.
+    full: bool,
     /// It sends native DSD: while its layout isn't confirmed on the DAC, a listening check's
     /// cap holds (see [`UsbState::unconfirmed_native_plays`]).
     native: bool,
@@ -574,10 +590,10 @@ struct UsbState {
 }
 
 /// One of a DAC's volume controls, its scale, and levels on it, channel by channel.
-type Levels = (VolumeControl, Scale, Vec<i16>);
+type LevelsOn = (VolumeControl, Scale, Vec<i16>);
 
 /// A DAC model, levels on one of its volume controls, and the cap of the check that left them.
-type Unrestored = (String, Levels, u32);
+type Unrestored = (String, LevelsOn, u32);
 
 /// A listening check's hold on a DAC's own volume.
 struct ListenCap {
@@ -585,6 +601,7 @@ struct ListenCap {
     /// the device.
     uid: String,
     usb_id: i32,
+    name: String,
     model: String,
     /// Percent.
     cap: u32,
@@ -593,7 +610,7 @@ struct ListenCap {
     token: u64,
     /// The DAC's own levels, channel by channel, on each control the cap held down, as they
     /// stood when it first did: the check ends no louder than them (see [`put_back_before`]).
-    before: Vec<Levels>,
+    before: Vec<LevelsOn>,
     /// A level the listener set during the check at or under the cap (one above it was held
     /// at the cap): theirs once the check ends, as it would have been without one.
     asked: Option<u32>,
@@ -637,9 +654,26 @@ impl UsbState {
     }
 
     /// The volume of the newest playback on our driver that has one (on output `uid`, if
-    /// given).
-    fn volume_of(&self, uid: Option<&str>) -> Option<LiveVolume> {
-        self.live.iter().rev().filter(|l| uid.is_none_or(|u| l.uid == u)).find_map(|l| l.volume.clone())
+    /// given), and whether it is held at full level ([`Live::full`]).
+    fn volume_of(&self, uid: Option<&str>) -> Option<(LiveVolume, bool)> {
+        self.live.iter().rev().filter(|l| uid.is_none_or(|u| l.uid == u)).find_map(|l| Some((l.volume.clone()?, l.full)))
+    }
+
+    /// The cap of the listening check that runs on DAC model `model`, in percent.
+    fn cap_on(&self, model: &str) -> Option<u32> {
+        self.listen_cap.as_ref().filter(|c| c.model == model).map(|c| c.cap)
+    }
+
+    /// The levels a listening check's cap found on this control and couldn't put back.
+    fn unrestored(&self, model: &str, control: &VolumeControl) -> Option<Vec<i16>> {
+        self.unrestored.iter().find(|(m, (c, ..), _)| m == model && c == control).map(|(_, (_, _, raws), _)| raws.clone())
+    }
+
+    /// The same, with that cap: taken.
+    fn take_unrestored(&mut self, model: &str, control: &VolumeControl) -> Option<(Vec<i16>, u32)> {
+        let i = self.unrestored.iter().position(|(m, (c, ..), _)| m == model && c == control)?;
+        let (_, (_, _, raws), cap) = self.unrestored.remove(i);
+        Some((raws, cap))
     }
 }
 
@@ -654,10 +688,37 @@ fn usb_state() -> std::sync::MutexGuard<'static, UsbState> {
     USB.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// The DACs the listener wants at full volume. Locked over every change of a volume, from the
+/// decision to the write and to what the media session is told of it: a level decided on before
+/// a DAC was let go (or put at full level) never lands after. Taken before [`USB`], and after
+/// [`RELEASING`]; nobody who holds it lists, opens or gives back a DAC.
+static LEVELS: LazyLock<Mutex<Levels>> = LazyLock::new(Default::default);
+
+type Levels = Fixed<Volume<Usbfs>>;
+
+/// The levels a DAC held at full volume goes back to Android at, should the app be killed
+/// meanwhile.
+static RAISED: LazyLock<Raised> = LazyLock::new(Default::default);
+
+/// [`RAISED`] for `usb`, one of the DACs `attached`.
+fn raised_of(usb: &UsbEntry, attached: &[UsbEntry]) -> Keeper {
+    RAISED.of(usb.usb_id, &usb.model_key(), &by_id(attached))
+}
+
+fn by_id(attached: &[UsbEntry]) -> Vec<(i32, String)> {
+    attached.iter().map(|e| (e.usb_id, e.model_key())).collect()
+}
+
+fn levels() -> std::sync::MutexGuard<'static, Levels> {
+    LEVELS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// Keep what our driver learns of each DAC model (its rates, its DoP rates) in `file`, so a
 /// DAC plugged in again is listed with them before it is opened. The app calls this at
-/// start-up; without it they are remembered only while the app runs.
+/// start-up; without it they are remembered only while the app runs. The levels a DAC held at full
+/// volume goes back to are kept beside it.
 pub fn remember_dacs_in(file: std::path::PathBuf) {
+    RAISED.set_file(file.with_file_name("usb-raised.json"));
     usb_state().memory.set_file(file);
 }
 
@@ -703,6 +764,7 @@ pub fn note_denied(usb_id: i32) {
 /// Give a DAC back to Android: release its interfaces and let the kernel's driver have it
 /// again, then close Kotlin's connection.
 fn release(usb_id: i32, dac: UsbDac<Usbfs>) {
+    levels().forget(usb_id);
     drop(dac);
     usb_close(usb_id);
     log::info!("USB direct: DAC {usb_id} given back to Android");
@@ -831,8 +893,12 @@ fn usb_changed(usb_id: i32, attached: bool) {
             (held, had_volume && !u.has_volume())
         }
     };
+    if !attached {
+        RAISED.detached(usb_id);
+        levels().forget(usb_id);
+    }
     if volume_gone {
-        tell_volume(None);
+        tell_volume_gone();
     }
     if let Some(h) = held {
         release_parked(h);
@@ -914,10 +980,12 @@ static ORPHAN_CHECK: Mutex<()> = Mutex::new(());
 /// died while it held it (see [`crate::usb_audio::stream::reattach_orphan`]): its sound card
 /// stays gone until it is replugged otherwise. Each attached DAC is checked once: at the first
 /// listing of the process, or when it is first seen after that. Only DACs we may open without
-/// asking (never a permission dialog for this) and don't hold or play on. Returns the ids of
+/// asking (never a permission dialog for this) and don't hold or play on. One that was held at
+/// full volume goes back at the level it had before that. Returns the ids of
 /// those given back. Failures are only logged.
 fn give_back_orphans(usb: &[UsbEntry]) -> HashSet<i32> {
     let _one = ORPHAN_CHECK.lock().unwrap_or_else(|p| p.into_inner());
+    RAISED.attached(&by_id(usb));
     let todo: Vec<&UsbEntry> = {
         let mut u = usb_state();
         let ours = u.ours();
@@ -929,7 +997,9 @@ fn give_back_orphans(usb: &[UsbEntry]) -> HashSet<i32> {
     let mut given_back = HashSet::new();
     for e in todo {
         let name = e.name.trim();
-        let r = usb_open(e.usb_id).and_then(|(fd, _)| crate::usb_audio::stream::reattach_orphan_fd(fd).map_err(anyhow::Error::from));
+        let r = usb_open(e.usb_id).and_then(|(fd, _)| {
+            crate::usb_audio::stream::give_back_orphan_fd(fd, raised_of(e, usb)).map_err(anyhow::Error::from)
+        });
         usb_close(e.usb_id);
         match r {
             Ok(true) => {
@@ -1411,6 +1481,7 @@ fn open_dac(usb: &UsbEntry, name: &str) -> Result<UsbDac<Usbfs>, Direct> {
             });
         }
     };
+    dac.keep_levels(raised_of(usb, &usb_devices()));
     // The report from here on has what the descriptors say, also if what follows fails.
     let mut report = report_of(usb, name, &raw);
     report.bcd = Some(dac.device().bcd_device);
@@ -1682,9 +1753,18 @@ fn play_direct(
     // The player's own volume as the listener left it for this DAC model, in place before the
     // first sample goes out: never a moment louder than that. (Only a DAC found without a
     // volume of its own was ever given one; any other starts at full level, untouched.)
-    let model = usb.model_key();
-    let software = usb_state().memory.software_volume(&model).map(|p| p.min(100));
-    if let Some(p) = software {
+    // (Not where the listener wants the DAC at full volume: nothing is scaled there.)
+    let at = Dac { usb_id, name: name.trim().to_string(), model: usb.model_key() };
+    let software = usb_state().memory.software_volume(&at.model).map(|p| p.min(100));
+    // Held until the stream is among `live`: a choice of full volume made (or taken back) while
+    // it starts waits, and finds it, so nothing plays on at a level given up meanwhile.
+    let mut lv = levels();
+    let stream_alt = match native {
+        Some((spec, _)) => (spec.profile.interface, spec.profile.alt_setting),
+        None => dac.alt_for(want).map_err(refusal)?,
+    };
+    let full = full_before_start(&mut lv, dac, stream_alt, &at);
+    if let Some(p) = software.filter(|_| !full) {
         playback.start_at_volume(software_gain(p));
     }
     let io = Box::new(IoContext { playback, format, channels });
@@ -1827,24 +1907,29 @@ fn play_direct(
         non_mixable: true,
     };
     let mut path = output::signal_path(track, &opts_eff, &plan, rate as f64, Some(physical), format, true, Transport::Usb);
+    path.usb_driver = true;
     if let Some((spec, trust)) = native {
         let confirmed = trust == Trust::Confirmed;
         path.native = Some(NativeWire { layout: spec.profile.layout, dsd: spec.dsd, confirmed, perfect: path.bit_perfect });
         // Bit-perfect is said only where the layout was confirmed on this DAC.
         path.bit_perfect &= confirmed;
     }
-    let (volume, shown) = live_volume(dac, &si, name, &model, &io.playback, software);
     // Live before the hold is let go: from here a listening check that ends finds this native
     // stream playing, and its cap holds until the stream stops (see `set_listening_cap`).
     let unplugged = Arc::new(AtomicBool::new(false));
+    let (volume, full, shown) = live_volume(&mut lv, dac, &si, &at, &io.playback, software);
     usb_state().live.push(Live {
         usb_id,
         uid: uid.to_string(),
+        dac: at,
         failure: failure.clone(),
         unplugged: unplugged.clone(),
         volume: Some(volume.clone()),
+        full,
         native: native.is_some(),
     });
+    tell_volume(Some(shown));
+    drop(lv);
     if hold && failure.lock().unwrap().is_none() {
         // Released only with every channel of the DAC's own volume read back under the cap. A
         // DAC with none (DSD can't be scaled) has the listener's own volume and the warning; one
@@ -1890,7 +1975,6 @@ fn play_direct(
             return Err(Direct::Tell(UserError::NativeRefused { device: name.trim().to_string(), dsd, remembered: false }.into()));
         }
     }
-    tell_volume(Some(shown));
     Ok(Player {
         device: device.clone(),
         out: Out::Usb(UsbOut { usb_id, dac: None, stream: slot, native: native_out }),
@@ -2054,7 +2138,9 @@ pub fn set_listening_cap(uid: &str, cap: Option<u32>, token: u64) -> bool {
         put_back_before(lifted);
         return true;
     };
-    let Some(usb) = list().ok().and_then(|l| l.into_iter().find(|d| d.uid == uid)).and_then(|d| d.usb) else { return false };
+    let Some(info) = list().ok().and_then(|l| l.into_iter().find(|d| d.uid == uid)) else { return false };
+    let name = info.name.trim().to_string();
+    let Some(usb) = info.usb else { return false };
     let mut u = usb_state();
     // (A check begun again on the same output while the last one's cap still holds: the DAC
     // still stands at that cap, and the level before it is the one to put back.)
@@ -2065,7 +2151,7 @@ pub fn set_listening_cap(uid: &str, cap: Option<u32>, token: u64) -> bool {
         u.unrestored = rest;
         before = mine.into_iter().map(|(_, levels, _)| levels).collect();
     }
-    u.listen_cap = Some(ListenCap { uid: uid.to_string(), usb_id: usb.usb_id, model, cap: cap.min(100), token, before, asked, lift_pending: false });
+    u.listen_cap = Some(ListenCap { uid: uid.to_string(), usb_id: usb.usb_id, name, model, cap: cap.min(100), token, before, asked, lift_pending: false });
     true
 }
 
@@ -2077,8 +2163,24 @@ pub fn set_listening_cap(uid: &str, cap: Option<u32>, token: u64) -> bool {
 /// doesn't jump back up. Levels on controls nothing plays on now: with a level remembered, it
 /// comes down to the lowest of them; with none, they are kept for the next stream on their
 /// control.
+///
+/// A DAC the listener wants at full volume goes there again instead, and what was asked for
+/// during the check isn't remembered: the level remembered is the one for when it is let go.
 fn put_back_before(lifted: Option<ListenCap>) {
-    let Some(ListenCap { uid, model, cap, mut before, asked, .. }) = lifted else { return };
+    let Some(ListenCap { uid, usb_id, name, model, cap, mut before, asked, .. }) = lifted else { return };
+    let mut lv = levels();
+    if lv.wants(&Dac { usb_id, name, model: model.clone() }) {
+        {
+            // (Where one not put at full level yet stood before the check: what it goes back to.)
+            let mut u = usb_state();
+            for on in before.into_iter().filter(|(control, ..)| lv.back(usb_id, control).is_none()) {
+                u.take_unrestored(&model, &on.0);
+                u.unrestored.push((model.clone(), on, cap));
+            }
+        }
+        apply_fixed(&mut lv);
+        return;
+    }
     if let Some(p) = asked {
         let changed = usb_state().memory.set_volume(&model, p);
         if changed {
@@ -2089,7 +2191,7 @@ fn put_back_before(lifted: Option<ListenCap>) {
         let mut u = usb_state();
         (u.memory.volume(&model), u.volume_of(Some(&uid)))
     };
-    if let Some(LiveVolume::Dac { handle, .. }) = live {
+    if let Some((LiveVolume::Dac { handle, .. }, _)) = live {
         let was = before.iter().position(|(control, ..)| control == handle.control()).map(|i| before.remove(i));
         put_back_on(&handle, &model, remembered, was.as_ref().map(|(_, _, raws)| raws.as_slice()), cap);
     }
@@ -2113,7 +2215,7 @@ fn put_back_before(lifted: Option<ListenCap>) {
         None => {
             let mut u = usb_state();
             for levels in before {
-                u.unrestored.retain(|(m, (control, ..), _)| !(*m == model && *control == levels.0));
+                u.take_unrestored(&model, &levels.0);
                 u.unrestored.push((model.clone(), levels, cap));
             }
         }
@@ -2164,39 +2266,47 @@ fn lift_pending_cap(lifted: Option<ListenCap>) {
 /// The volume of the stream just started, and what the media session is to show for it: the
 /// DAC's own where it has one on this path; else the player's (`software`: the level the
 /// listener last left it at for this DAC model, which `playback` was started at; None = never
-/// set, so full level and nothing scaled); else, for DoP, none that can move.
+/// set, so full level and nothing scaled); else, for DoP, none that can move. True with it where
+/// it is at full level because the listener wants the DAC there ([`Live::full`]).
 fn live_volume(
+    lv: &mut Levels,
     dac: &UsbDac<Usbfs>,
     si: &StreamInfo,
-    name: &str,
-    model: &str,
+    at: &Dac,
     playback: &Playback,
     software: Option<u32>,
-) -> (LiveVolume, Shown) {
+) -> (LiveVolume, bool, Shown) {
+    let Dac { name, model, .. } = at;
     let gain = playback.volume();
-    if let Some((volume, level)) = dac_volume(dac, si, name, model) {
+    if let Some((volume, level, full)) = dac_volume(lv, dac, si, at) {
         // The DAC's own always wins, and the two never run together: whatever level the
         // player's was started at (a DAC that had none when it was last here), it lets go.
         if let Some(g) = gain.as_ref().filter(|_| software.is_some_and(|p| p < 100)) {
             g.set(1.0);
             log::info!("USB direct: {name} has a volume of its own now: the player's goes back to 100 %");
         }
-        return (volume, Shown::Level(level));
+        return (volume, full, if full { Shown::Fixed } else { Shown::Level(level) });
     }
     match gain {
         Some(gain) => {
             let percent = software.unwrap_or(100);
-            if percent < 100 {
+            let full = wants_full(lv, at);
+            // (As it was started, unless a listening check began or ended since.)
+            gain.set(if full { 1.0 } else { software_gain(percent) });
+            if full {
+                log::info!("USB direct: {name} is to be at full volume: nothing is scaled");
+            } else if percent < 100 {
                 let db = 20.0 * f64::from(gain.gain().max(1e-9)).log10();
                 log::info!("USB direct: the player's volume at {percent} % ({db:.1} dB), as last set for {name}: the samples are scaled");
             } else {
                 log::info!("USB direct: the player's volume at 100 %: nothing is scaled");
             }
-            (LiveVolume::Software { gain, percent: Arc::new(AtomicU32::new(percent)), model: model.to_string() }, Shown::Level(percent))
+            let shown = if full { Shown::Fixed } else { Shown::Level(percent) };
+            (LiveVolume::Software { gain, percent: Arc::new(AtomicU32::new(percent)), model: model.to_string() }, full, shown)
         }
         None => {
             log::info!("USB direct: DSD bits can't be scaled: this plays at full level, with no volume from the player");
-            (LiveVolume::Fixed, Shown::Fixed)
+            (LiveVolume::Fixed, false, Shown::Fixed)
         }
     }
 }
@@ -2204,8 +2314,10 @@ fn live_volume(
 /// The DAC's own volume on the path of the stream just started (see
 /// [`crate::usb_audio::volume`]), with its level in percent. If the user has set a level for
 /// this DAC model through the app before, the DAC is set to it; otherwise its level is left as
-/// it is. None when the DAC has no volume of its own there.
-fn dac_volume(dac: &UsbDac<Usbfs>, si: &StreamInfo, name: &str, model: &str) -> Option<(LiveVolume, u32)> {
+/// it is. One the listener wants at full volume goes there (the last of the answer says so),
+/// except under a listening check. None when the DAC has no volume of its own there.
+fn dac_volume(lv: &mut Levels, dac: &UsbDac<Usbfs>, si: &StreamInfo, at: &Dac) -> Option<(LiveVolume, u32, bool)> {
+    let Dac { usb_id, name, model } = at;
     let handle = match dac.volume(si.interface, si.alt_setting) {
         Ok(Some(h)) => h,
         Ok(None) => {
@@ -2219,8 +2331,12 @@ fn dac_volume(dac: &UsbDac<Usbfs>, si: &StreamInfo, name: &str, model: &str) -> 
     };
     let (remembered, cap) = {
         let mut u = usb_state();
-        (u.memory.volume(model), u.listen_cap.as_ref().filter(|c| c.model == model).map(|c| c.cap))
+        (u.memory.volume(model), u.cap_on(model))
     };
+    if wants_full(lv, at) && hold_full(lv, at, &handle) {
+        log::info!("USB direct: {name}'s own volume at 100 %, held there for the listener");
+        return Some((LiveVolume::Dac { handle, model: model.clone() }, 100, true));
+    }
     // A listening check: no louder than its cap from the first byte, and never louder than the
     // DAC stands now (turned down by hand, it stays there). The level remembered for the model
     // isn't touched; the one the DAC had is kept to put back after.
@@ -2228,11 +2344,16 @@ fn dac_volume(dac: &UsbDac<Usbfs>, si: &StreamInfo, name: &str, model: &str) -> 
     let capped = cap.map(|c| {
         let ceiling = handle.scale().raw(c);
         let now = handle.raws().ok();
-        if let Some(lc) = usb_state().listen_cap.as_mut().filter(|lc| lc.model == model)
+        // (One at full level for the listener: the level it goes back to when it is let go.)
+        let back = lv.back(*usb_id, handle.control()).map(|back| match remembered {
+            Some(p) => vec![handle.scale().raw(p); back.len()],
+            None => back.to_vec(),
+        });
+        if let Some(lc) = usb_state().listen_cap.as_mut().filter(|lc| lc.model == *model)
             && !lc.before.iter().any(|(control, ..)| control == handle.control())
             && let Some(raws) = &now
         {
-            lc.before.push((handle.control().clone(), handle.scale(), raws.clone()));
+            lc.before.push((handle.control().clone(), handle.scale(), back.unwrap_or_else(|| raws.clone())));
         }
         match now {
             Some(raws) => {
@@ -2267,14 +2388,10 @@ fn dac_volume(dac: &UsbDac<Usbfs>, si: &StreamInfo, name: &str, model: &str) -> 
             }
             None => {
                 // (Levels a listening check found the DAC at, and couldn't put back then.)
-                let unrestored = {
-                    let mut u = usb_state();
-                    let at = u.unrestored.iter().position(|(m, (control, ..), _)| m.as_str() == model && control == handle.control());
-                    at.map(|i| u.unrestored.remove(i))
-                };
+                let unrestored = usb_state().take_unrestored(model, handle.control());
                 // As a check's end puts levels back: none louder than the DAC stands now where
                 // it was turned below the cap; none at all where it can't be read.
-                let levels = unrestored.and_then(|(_, (_, _, raws), cap)| {
+                let levels = unrestored.and_then(|(raws, cap)| {
                     handle.raws().ok().map(|now| after_listening_check(None, Some(&raws), &now, handle.scale().raw(cap)))
                 });
                 if let Some(raws) = levels
@@ -2297,7 +2414,113 @@ fn dac_volume(dac: &UsbDac<Usbfs>, si: &StreamInfo, name: &str, model: &str) -> 
         "USB direct: {name}'s own volume at {level} % ({db}){}",
         if remembered.is_some() { ", as last set for it" } else { ", as found" }
     );
-    Some((LiveVolume::Dac { handle, model: model.to_string() }, level))
+    Some((LiveVolume::Dac { handle, model: model.clone() }, level, false))
+}
+
+/// The listener wants this DAC at full volume, and no listening check runs on it: the check's
+/// cap is there for the listener's ears, and comes first.
+fn wants_full(lv: &Levels, at: &Dac) -> bool {
+    lv.wants(at) && usb_state().cap_on(&at.model).is_none()
+}
+
+/// The DAC's own volume to full level (see [`Fixed::hold`]).
+fn hold_full(lv: &mut Levels, at: &Dac, handle: &Volume<Usbfs>) -> bool {
+    let before = usb_state().unrestored(&at.model, handle.control());
+    let full = lv.hold(at, handle, before);
+    if full {
+        // (Kept with the hold now.)
+        usb_state().take_unrestored(&at.model, handle.control());
+    }
+    full
+}
+
+/// Before a stream starts on alt `on` (interface, alt setting) of a DAC the listener wants at
+/// full volume: its own volume goes there now, so the first sample already plays at it (a stream
+/// like the last one has no lead-in to do it under). True when it is to be at full level, also
+/// for a DAC with no volume of its own. ([`live_volume`] looks again once the stream runs.)
+/// And one still at full level that is no longer to be there goes back first.
+fn full_before_start(lv: &mut Levels, dac: &UsbDac<Usbfs>, on: (u8, u8), at: &Dac) -> bool {
+    settle(lv);
+    if !wants_full(lv, at) {
+        return false;
+    }
+    if let Ok(Some(handle)) = dac.volume_beforehand(on.0, on.1) {
+        hold_full(lv, at, &handle);
+    }
+    true
+}
+
+/// See [`Fixed::settle`].
+fn settle(lv: &mut Levels) {
+    let pending = lv.settle(|model| usb_state().memory.volume(model), |model| usb_state().cap_on(model));
+    leave_to_check(pending);
+}
+
+/// A listening check puts these levels back as it ends, unless it noted some itself.
+fn leave_to_check(pending: Vec<Pending>) {
+    let mut u = usb_state();
+    for p in pending {
+        if let Some(lc) = u.listen_cap.as_mut().filter(|lc| lc.model == p.dac.model)
+            && !lc.before.iter().any(|(control, ..)| *control == p.control)
+        {
+            lc.before.push((p.control, p.scale, p.levels));
+        }
+    }
+}
+
+/// The USB DACs, by name and model ([`Dac::id`]), the listener wants at full volume: all of them,
+/// those not named are let go, and another DAC of the same name isn't one of them. One our driver
+/// plays on goes to full level now: the DAC's own volume, or, where it has none, the player's,
+/// which then scales nothing. Nothing moves it from there: not the volume keys, the system's
+/// volume panel, the app or its remotes ([`set_volume`]); only a listening check's cap comes
+/// before it. One let go is back at the level the listener last set for the model, else where it
+/// stood before, never louder than it was held.
+///
+/// Only a playback on our own driver ever looks here, so an output of Android's (the speaker,
+/// headphones, Bluetooth, a DAC played through Android) keeps Android's volume, whatever name a
+/// restored settings backup brings.
+pub fn set_fixed_volume_outputs(dacs: HashSet<String>) {
+    let mut lv = levels();
+    let pending = lv.set(dacs, |model| usb_state().memory.volume(model), |model| usb_state().cap_on(model));
+    leave_to_check(pending);
+    apply_fixed(&mut lv);
+}
+
+/// The playbacks on our driver as the listener's choice of full volume has them now, and the
+/// media session with them. (The DACs let go are down already: [`Fixed::set`].)
+fn apply_fixed(lv: &mut Levels) {
+    let live: Vec<_> = {
+        let u = usb_state();
+        u.live.iter().filter_map(|l| Some((l.failure.clone(), l.dac.clone(), l.volume.clone()?, l.full))).collect()
+    };
+    let mut changed = false;
+    for (id, at, volume, was) in live {
+        let full = match &volume {
+            _ if was => lv.wants(&at),
+            LiveVolume::Dac { handle, .. } => wants_full(lv, &at) && hold_full(lv, &at, handle),
+            LiveVolume::Software { .. } => wants_full(lv, &at),
+            LiveVolume::Fixed => false,
+        };
+        if full == was {
+            continue;
+        }
+        if let LiveVolume::Software { gain, percent, .. } = &volume {
+            gain.set(if full { 1.0 } else { software_gain(percent.load(Ordering::Acquire)) });
+        }
+        log::info!("USB direct: {}: {}", at.name, if full { "held at full volume" } else { "its volume can be set again" });
+        if let Some(l) = usb_state().live.iter_mut().find(|l| Arc::ptr_eq(&l.failure, &id)) {
+            l.full = full;
+        }
+        changed = true;
+    }
+    if !changed {
+        return;
+    }
+    let now = usb_state().volume_of(None);
+    // (A level that can't be read: the session stays at full, where no key turns anything up.)
+    if let Some(v) = now.and_then(|(volume, full)| level_of(&volume, full)) {
+        tell_volume(Some(if v.kind == VolumeKind::Fixed { Shown::Fixed } else { Shown::Level(v.percent) }));
+    }
 }
 
 /// Write the remembered volume levels out a moment after the last change (a held volume key
@@ -2321,16 +2544,19 @@ fn save_volume_soon() {
 /// Set the volume of the newest playback on our driver that has one (on output `uid`, if
 /// given) to `percent`, and remember it for the DAC model: the DAC's own, or the player's.
 /// The volume set and the level it was set to (below `percent` while a listening check holds
-/// the DAC under its cap), or None when there is none to set (also DoP's fixed one) or the DAC
-/// refused.
-fn set_volume(uid: Option<&str>, percent: u32) -> Option<(LiveVolume, u32)> {
+/// the DAC under its cap), or None when there is none to set (also DoP's fixed one, and one the
+/// listener wants at full level) or the DAC refused.
+fn set_volume(_levels: &Levels, uid: Option<&str>, percent: u32) -> Option<(LiveVolume, u32)> {
     let percent = percent.min(100);
-    let volume = usb_state().volume_of(uid)?;
+    let (volume, full) = usb_state().volume_of(uid)?;
+    if full {
+        return None;
+    }
     match &volume {
         LiveVolume::Dac { handle, model } => {
             // While a listening check holds the model: no louder than its cap, and the level
             // isn't remembered (it is the check's, not the listener's).
-            let cap = usb_state().listen_cap.as_ref().filter(|c| c.model == *model).map(|c| c.cap);
+            let cap = usb_state().cap_on(model);
             let set = cap.map_or(percent, |c| percent.min(c));
             if let Err(e) = handle.set(set) {
                 log::warn!("USB direct: setting the DAC's own volume to {set} %: {e}");
@@ -2361,9 +2587,11 @@ fn set_volume(uid: Option<&str>, percent: u32) -> Option<(LiveVolume, u32)> {
     Some((volume, percent))
 }
 
-/// The level a volume stands at now, as the app and the media session show it.
-fn level_of(volume: &LiveVolume) -> Option<OutputVolume> {
+/// The level a volume stands at now, as the app and the media session show it (`full`: held at
+/// full level for the listener).
+fn level_of(volume: &LiveVolume, full: bool) -> Option<OutputVolume> {
     Some(match volume {
+        _ if full => OutputVolume { percent: 100, kind: VolumeKind::Fixed },
         LiveVolume::Dac { handle, .. } => OutputVolume {
             percent: handle.get().inspect_err(|e| log::debug!("USB direct: reading the DAC's own volume: {e}")).ok()?,
             kind: VolumeKind::Device,
@@ -2375,18 +2603,19 @@ fn level_of(volume: &LiveVolume) -> Option<OutputVolume> {
 
 /// The volume of output `uid` while our driver plays on it: the DAC's own where it has one
 /// (the samples stay untouched), else the player's software volume (which scales them below
-/// 100 %), else, for DoP on such a DAC, full level that can't be changed. None for any other
-/// output.
+/// 100 %), else, for DoP on such a DAC, full level that can't be changed; as neither can one the
+/// listener wants at full volume. None for any other output.
 pub fn output_volume(uid: &str) -> Option<OutputVolume> {
-    let volume = usb_state().volume_of(Some(uid))?;
-    level_of(&volume)
+    let (volume, full) = usb_state().volume_of(Some(uid))?;
+    level_of(&volume, full)
 }
 
 /// Set the volume of output `uid` (see [`output_volume`]) from the app; the media session
 /// follows. False when there is none to set.
 pub fn set_output_volume(uid: &str, percent: u32) -> bool {
-    let Some((volume, _)) = set_volume(Some(uid), percent) else { return false };
-    tell_volume(Some(Shown::Level(level_of(&volume).map_or(percent.min(100), |v| v.percent))));
+    let lv = levels();
+    let Some((volume, _)) = set_volume(&lv, Some(uid), percent) else { return false };
+    tell_volume(Some(Shown::Level(level_of(&volume, false).map_or(percent.min(100), |v| v.percent))));
     true
 }
 
@@ -2420,7 +2649,9 @@ pub extern "system" fn Java_dev_local_hifi_PlaybackService_nativeSetVolume(_env:
                     }
                 }
             };
-            let applied = set_volume(None, next).map(|(_, set)| set);
+            // (Held until it is told back, too: a DAC put at full level meanwhile says so after.)
+            let lv = levels();
+            let applied = set_volume(&lv, None, next).map(|(_, set)| set);
             // A level held under a listening check's cap is told back, unless a newer request
             // already waits (it says its own); one told is followed by the level that ends up
             // set, so the session never keeps a correction a later request overtook.
@@ -2880,7 +3111,7 @@ impl Player {
         };
         let (volume_gone, pending) = volume_gone;
         if volume_gone {
-            tell_volume(None);
+            tell_volume_gone();
         }
         lift_pending_cap(pending);
         log::info!("USB direct: paused a long while: the stream stops, the DAC goes back to Android in {} s", IDLE_RELEASE.as_secs());
@@ -2975,7 +3206,7 @@ impl Drop for Player {
                 // (The next track's stream, if one follows, tells it again: the app waits a
                 // moment before giving the keys back to Android's volume.)
                 if volume_gone {
-                    tell_volume(None);
+                    tell_volume_gone();
                 }
                 // The stream stops here, before `io` drops (after a release it is gone
                 // already, and the DAC parked: nothing left to do).
