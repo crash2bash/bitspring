@@ -112,6 +112,8 @@ public sealed partial class SettingsPage : Page
 
     private void OnFolderPlayOnToggled(object sender, RoutedEventArgs e) => Settings.SetFolderPlayOn(FolderPlayOnSwitch.IsOn);
 
+    private void OnPlayOnPlugToggled(object sender, RoutedEventArgs e) => Settings.SetPlayOnPlug(PlayOnPlugSwitch.IsOn);
+
     private void OnCrossfadeToggled(object sender, RoutedEventArgs e) => Settings.SetCrossfade(CrossfadeSwitch.IsOn);
 
     private void OnCrossfadeLengthPicked(object sender, SelectionChangedEventArgs e)

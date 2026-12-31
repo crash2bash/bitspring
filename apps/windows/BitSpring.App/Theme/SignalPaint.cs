@@ -57,7 +57,7 @@ public static class Palette
 /// <summary>
 /// Recolours the app's shared signal brushes (Brand.xaml's <c>LiveBrush</c>, <c>ToneBrush</c>,
 /// the play key's face and sign) when the signal changes, in one short cross-fade, so everything
-/// painted with them (the seek bar, the current row, the selector's pill, the chain) turns
+/// painted with them (the seek bar, the current row, the selector's pill, the lamp) turns
 /// together. The Composition glows listening to <see cref="LiveChanged"/> follow in the same time.
 /// </summary>
 public sealed class SignalPaint

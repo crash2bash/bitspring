@@ -5,10 +5,10 @@
   - The record (leading): the cover, square and as wide as the column (about 38 % of the
     window, 280 to 480), never so tall that the seek bar and the keys under it would not fit;
     the seek bar 28 under it, the transport 26 under that.
-  - The proof (trailing): the title, the artist and "album, year", with the lyrics, heart and
-    more keys at its corner; the signal card 20 under them; the queue 18 under that, taking the
-    rest of the height and scrolling in itself. When the window is too short for all of it, the
-    column scrolls as a whole.
+  - The proof (trailing): the title, the artist and "album, year", with the lyrics, heart, sleep
+    timer and more keys at its corner; the signal card 20 under them; the queue 18 under that,
+    taking the rest of the height and scrolling in itself. When the window is too short for all of
+    it, the column scrolls as a whole.
   Sizes the layout can't say by itself (the column, the cover) are set by the page as it is
   resized (NowPlayingPage.xaml.cs).
 -->
@@ -26,9 +26,15 @@
         <!-- A queue row (the mock's .row): 36 high, 2 apart, the playing one chosen. -->
         <Style x:Key="QueueRowStyle" TargetType="ListViewItem">
             <Setter Property="MinHeight" Value="34" />
-            <Setter Property="Padding" Value="0,0,16,0" />
+            <Setter Property="Padding" Value="0" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Margin" Value="0,0,0,2" />
+            <Setter Property="FontFamily" Value="{StaticResource BarlowRegular}" />
+        </Style>
+        <!-- The sleep timer's choices: the system's buttons in the app's type, as wide as their place. -->
+        <Style x:Key="SleepChoiceStyle" TargetType="Button">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="4,5,4,6" />
             <Setter Property="FontFamily" Value="{StaticResource BarlowRegular}" />
         </Style>
     </Page.Resources>
@@ -367,6 +373,82 @@
                             Visibility="{x:Bind Store.HasShown, Mode=OneWay}">
                             <FontIcon FontSize="18" Glyph="{x:Bind local:Ui.HeartGlyph(Store.IsFavorite), Mode=OneWay}" Style="{StaticResource GlyphIcon}" />
                         </Button>
+                        <!--
+                            The sleep timer: a moon, with a quiet fill and the time left beside it while one is
+                            set (the moon alone for the end of the track). Its panel: what it does, or how long it
+                            still has; the times, the end of the track, and off. A choice starts it over.
+                        -->
+                        <Button
+                            x:Name="SleepKey"
+                            Height="36"
+                            MinWidth="36"
+                            AutomationProperties.HelpText="{x:Bind Store.SleepLine, Mode=OneWay}"
+                            AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'sleep.title'), Mode=OneWay}"
+                            Background="{x:Bind local:MoreUi.KeyFill(Store.SleepOn), Mode=OneWay}"
+                            IsEnabled="{x:Bind local:Ui.NotTesting(Store.Testing), Mode=OneWay}"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            ToolTipService.ToolTip="{x:Bind local:Ui.T(Store.Strings, 'sleep.title'), Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock
+                                    Margin="9,0,-3,0"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.AccessibilityView="Raw"
+                                    Foreground="{StaticResource PorcelainBrush}"
+                                    Style="{StaticResource FigureText}"
+                                    Text="{x:Bind Store.SleepTime, Mode=OneWay}"
+                                    Visibility="{x:Bind local:Ui.ShownIf(Store.SleepTime), Mode=OneWay}" />
+                                <FontIcon
+                                    Margin="9,0"
+                                    FontSize="18"
+                                    Glyph="&#xE708;"
+                                    Style="{StaticResource GlyphIcon}" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <Flyout x:Name="SleepFlyout" Opening="OnSleepOpening" Placement="BottomEdgeAlignedRight">
+                                    <StackPanel Width="320">
+                                        <TextBlock
+                                            Margin="0"
+                                            AutomationProperties.HeadingLevel="Level2"
+                                            Style="{StaticResource FlyoutHeadingText}"
+                                            Text="{x:Bind local:Ui.T(Store.Strings, 'sleep.title'), Mode=OneWay}" />
+                                        <TextBlock
+                                            Margin="0,3,0,14"
+                                            Style="{StaticResource MistText}"
+                                            Text="{x:Bind Store.SleepLine, Mode=OneWay}"
+                                            TextTrimming="None"
+                                            TextWrapping="WrapWholeWords" />
+                                        <!-- The times, made by the page as the panel opens. -->
+                                        <Grid
+                                            x:Name="SleepTimes"
+                                            ColumnSpacing="6"
+                                            RowSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                        </Grid>
+                                        <Button
+                                            Margin="0,6,0,0"
+                                            Click="OnSleepAfterTrack"
+                                            Content="{x:Bind local:Ui.T(Store.Strings, 'sleep.track'), Mode=OneWay}"
+                                            IsEnabled="{x:Bind Store.CanSleepAfterTrack, Mode=OneWay}"
+                                            Style="{StaticResource SleepChoiceStyle}" />
+                                        <Button
+                                            Margin="0,14,0,0"
+                                            Click="OnSleepOff"
+                                            Content="{x:Bind local:Ui.T(Store.Strings, 'sleep.off'), Mode=OneWay}"
+                                            Style="{StaticResource SleepChoiceStyle}"
+                                            Visibility="{x:Bind Store.SleepOn, Mode=OneWay}" />
+                                    </StackPanel>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
                         <!-- More: music into the queue; where the track is in the library; into a playlist. -->
                         <Button
                             x:Name="MoreKey"
@@ -513,7 +595,7 @@
                             </Grid>
                         </Border>
 
-                        <!-- File → Engine → DAC → Headphones, joined in the lamp's colour. -->
+                        <!-- File → Engine → DAC → Headphones, each link in the colour of what it does to the signal. -->
                         <Grid
                             x:Name="Chain"
                             Margin="0,15,0,0"
@@ -583,7 +665,10 @@
                     </StackPanel>
                 </Border>
 
-                <!-- The queue: a ListView, the playing row chosen (the system's fill and pill, in the state's colour). -->
+                <!--
+                    The queue: a ListView, the playing row chosen (the system's fill and pill, in the state's
+                    colour). A row is moved and taken out from its menu, by Alt+↑/↓ and Delete, as a playlist's.
+                -->
                 <Grid
                     x:Name="QueuePart"
                     Grid.Row="2"
@@ -631,6 +716,7 @@
                         ItemClick="OnQueueItemClick"
                         ItemContainerStyle="{StaticResource QueueRowStyle}"
                         ItemsSource="{x:Bind Store.QueueRows}"
+                        KeyDown="OnQueueKey"
                         SelectionChanged="OnQueueSelectionChanged"
                         SelectionMode="Single"
                         SingleSelectionFollowsFocus="False">
@@ -640,7 +726,42 @@
                         </ListView.Resources>
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="model:QueueRow">
-                                <Grid ColumnSpacing="12">
+                                <Grid
+                                    MinHeight="34"
+                                    Padding="0,0,16,0"
+                                    Background="Transparent"
+                                    ColumnSpacing="12">
+                                    <!-- (The grid is as large as the row, and filled: a right-click anywhere on it opens this.) -->
+                                    <Grid.ContextFlyout>
+                                        <MenuFlyout>
+                                            <MenuFlyoutItem
+                                                Click="OnRowUp"
+                                                IsEnabled="{x:Bind CanUp}"
+                                                Tag="{x:Bind}"
+                                                Text="{x:Bind local:LibraryUi.Word('pl.up')}">
+                                                <MenuFlyoutItem.KeyboardAccelerators>
+                                                    <KeyboardAccelerator Key="Up" IsEnabled="False" Modifiers="Menu" />
+                                                </MenuFlyoutItem.KeyboardAccelerators>
+                                            </MenuFlyoutItem>
+                                            <MenuFlyoutItem
+                                                Click="OnRowDown"
+                                                IsEnabled="{x:Bind CanDown, Mode=OneWay}"
+                                                Tag="{x:Bind}"
+                                                Text="{x:Bind local:LibraryUi.Word('pl.down')}">
+                                                <MenuFlyoutItem.KeyboardAccelerators>
+                                                    <KeyboardAccelerator Key="Down" IsEnabled="False" Modifiers="Menu" />
+                                                </MenuFlyoutItem.KeyboardAccelerators>
+                                            </MenuFlyoutItem>
+                                            <MenuFlyoutItem
+                                                Click="OnRowRemove"
+                                                Tag="{x:Bind}"
+                                                Text="{x:Bind local:LibraryUi.Word('pl.removeShort')}">
+                                                <MenuFlyoutItem.KeyboardAccelerators>
+                                                    <KeyboardAccelerator Key="Delete" IsEnabled="False" />
+                                                </MenuFlyoutItem.KeyboardAccelerators>
+                                            </MenuFlyoutItem>
+                                        </MenuFlyout>
+                                    </Grid.ContextFlyout>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="7" />
                                         <ColumnDefinition Width="22" />

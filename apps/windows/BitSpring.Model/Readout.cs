@@ -34,7 +34,7 @@ public sealed record ChainNode(string Name, string Detail);
 public sealed record Readout
 {
     public Tone Tone { get; private init; }
-    /// <summary>"Bit-perfect", "Processing", "No signal", ...</summary>
+    /// <summary>"Bit-perfect", "Processing", "No signal", "Ready to resume", ...</summary>
     public string Lamp { get; private init; } = "";
     /// <summary>"FiiO Q7, WASAPI exclusive"; null with nothing playing.</summary>
     public string? Place { get; private init; }
@@ -43,7 +43,7 @@ public sealed record Readout
     public string? Bits { get; private init; }
     /// <summary>"DSD128": what goes out as DoP instead of a rate and bits.</summary>
     public string? Dsd { get; private init; }
-    /// <summary>"File: 192 kHz, 24-bit, FLAC"</summary>
+    /// <summary>"File: 192 kHz, 24-bit, FLAC"; the title of a track that waits to resume.</summary>
     public string Source { get; private init; } = "";
     /// <summary>File, Engine, the DAC, Headphones, each with what it does; null with nothing playing.</summary>
     public IReadOnlyList<ChainNode>? Chain { get; private init; }
@@ -51,7 +51,7 @@ public sealed record Readout
     public IReadOnlyList<string?> Links { get; private init; } = [null, null, null];
     /// <summary>The sentence under the chain: the promise ("The DAC gets exactly the samples stored in the file.") or what changes it ("Processed: …").</summary>
     public string Verdict { get; private init; } = "";
-    /// <summary>"FLAC 192/24 → 192/32": the one-line form.</summary>
+    /// <summary>"FLAC 192/24 → 192/32": the one-line form; null with nothing playing, and for the channel check.</summary>
     public string? Rates { get; private init; }
     /// <summary>The big numbers are the DAC's own format, so they can be captioned as such: in exclusive mode only (shared, they are the Windows mixer's format), and not over Bluetooth or AirPlay, nor to a virtual or aggregate device.</summary>
     public bool AtDac { get; private init; }
@@ -59,11 +59,13 @@ public sealed record Readout
     /// <summary>
     /// The readout for <paramref name="now"/> as <paramref name="status"/> has it, on the output
     /// named <paramref name="deviceName"/>. <paramref name="playerError"/>: the player's own error
-    /// (a track that didn't start), shown before the core's.
+    /// (a track that didn't start), shown before the core's. <paramref name="testing"/>: what plays
+    /// is the channel check, not a track. <paramref name="restoredTitle"/>: nothing is loaded, and
+    /// the queue's track of that title waits to resume.
     /// </summary>
-    public static Readout Of(NowPlaying? now, Status status, string deviceName, Strings s, string? playerError = null)
+    public static Readout Of(NowPlaying? now, Status status, string deviceName, Strings s, string? playerError = null, bool testing = false, string? restoredTitle = null)
     {
-        var signal = status.HasLiveSignal ? now?.Signal : null;
+        var signal = status.HasLiveSignal || testing ? now?.Signal : null;
         // (A DTS-CD is what the engine says, not its FLAC or WAV.)
         string? format = now is null ? null : signal?.SourceFormat ?? Format.FormatOf(now.Path);
         string? layout = signal is null || signal.Layout == "Stereo" ? null : s.LayoutName(signal.Layout);
@@ -177,7 +179,9 @@ public sealed record Readout
 
         (Tone tone, string lamp) =
             error is not null ? (Tone.Alarm, s.T("lamp.error"))
+            : restoredTitle is not null ? (Tone.Off, s.T("signal.resumeReady"))
             : signal is null ? (Tone.Off, s.T("lamp.noSignal"))
+            : testing ? (Tone.Ok, s.T("test.title"))
             : clipping ? (Tone.Alarm, s.T("lamp.clipping"))
             // For the seconds two tracks overlap, nothing is bit-perfect: the lamp says so.
             : status.Crossfading ? (Tone.Dsp, s.T("lamp.crossfade"))
@@ -214,7 +218,9 @@ public sealed record Readout
 
         string verdict =
             error is not null ? error
+            : restoredTitle is not null ? s.T("signal.resumeHint")
             : signal is null ? s.T("verdict.empty")
+            : testing ? s.T("verdict.test")
             : status.Crossfading ? s.Sentences(s.T("verdict.crossfade"), exact ? s.T("verdict.crossfadeAfter") : Steady(signal))
             : Steady(signal);
 
@@ -225,7 +231,7 @@ public sealed record Readout
             Verdict = verdict,
             Dsd = dsdShown,
             Links = [decode, toDac, output],
-            Source = s.T("source.waiting"),
+            Source = restoredTitle ?? s.T("source.waiting"),
         };
         if (signal is null)
         {
@@ -233,7 +239,11 @@ public sealed record Readout
         }
 
         string source;
-        if (signal.DsdRate is int fileDsd)
+        if (testing)
+        {
+            source = s.T("source.test");
+        }
+        else if (signal.DsdRate is int fileDsd)
         {
             string mhz = $"{s.Num(fileDsd / 1e6, maxFraction: 2)} {s.T("unit.mhz")}";
             source = s.T("source.file", ("details", s.List(Format.DsdName(fileDsd), mhz, format, layout)));
@@ -260,7 +270,7 @@ public sealed record Readout
             Place = s.List(s.DeviceLabel(deviceName), signal.Transport == "Network" ? s.TransportLabel(signal.Transport) : s.WasapiMode(signal.Exclusive)),
             Rate = dsdShown is null ? s.Khz(signal.DeviceRate) : null,
             Bits = dsdShown is null ? signal.DacBits?.ToString(CultureInfo.InvariantCulture) : null,
-            Rates = string.Join(" ", new[] { format, same ? to : $"{from} → {to}" }.Where(p => p is not null)),
+            Rates = testing ? null : string.Join(" ", new[] { format, same ? to : $"{from} → {to}" }.Where(p => p is not null)),
             // Only in exclusive mode: shared, the format is the Windows mixer's (32-bit float),
             // not what the DAC runs at.
             AtDac = signal.Exclusive && signal.Transport is not ("Bluetooth" or "AirPlay" or "Virtual" or "Aggregate"),

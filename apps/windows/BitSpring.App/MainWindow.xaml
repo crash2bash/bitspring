@@ -242,7 +242,8 @@
                   The update notice (UpdateNotice.svelte), the website's build only: a newer
                   version, what is new in it, Install (the app saves, quits, and the installer
                   starts it again) or Later (until the next start). While it downloads, its
-                  progress. Above the headphone hint when both are up.
+                  progress. Above the headphone hint when both are up. (Both wait while the crash
+                  report's notice, below, is up: none covers another.)
                 -->
                 <StackPanel
                     Width="340"
@@ -271,7 +272,7 @@
                         BorderThickness="1"
                         CornerRadius="8"
                         IsClosable="False"
-                        IsOpen="{x:Bind Updates.NoticeShown, Mode=OneWay}"
+                        IsOpen="{x:Bind local:MoreUi.WithoutCrash(Updates.NoticeShown, Crashes.HasReport), Mode=OneWay}"
                         Message="{x:Bind Updates.CurrentLine, Mode=OneWay}"
                         Severity="Informational"
                         Title="{x:Bind Updates.AvailableLine, Mode=OneWay}">
@@ -333,7 +334,7 @@
                         BorderBrush="#1FFFFFFF"
                         BorderThickness="1"
                         CornerRadius="8"
-                        Visibility="{x:Bind Store.HasEqHint, Mode=OneWay}">
+                        Visibility="{x:Bind local:MoreUi.WhenNoCrash(Store.HasEqHint, Crashes.HasReport), Mode=OneWay}">
                         <StackPanel Spacing="12">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
@@ -368,6 +369,110 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
+                <!--
+                  A report of an earlier run's error, kept on this machine (CrashNotice.svelte): what it
+                  holds and that the app sends it nowhere, its text on demand, and the ways out: copied,
+                  taken to GitHub's page for a new issue (pasted there by the listener), or deleted. It
+                  scrolls where the window is too short for it.
+                -->
+                <ScrollViewer
+                    x:Name="CrashNotice"
+                    Width="340"
+                    Margin="18"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Visibility="{x:Bind Crashes.HasReport, Mode=OneWay}">
+                    <ScrollViewer.Resources>
+                        <!-- (The porcelain main key again: the notices above keep theirs to themselves.) -->
+                        <SolidColorBrush x:Key="AccentButtonBackground" Color="#EBE8EDEA" />
+                        <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#F5F2F6F4" />
+                        <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#D6D9DEDB" />
+                        <SolidColorBrush x:Key="AccentButtonForeground" Color="#11181C" />
+                        <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#11181C" />
+                        <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#3A4146" />
+                        <SolidColorBrush x:Key="AccentButtonBorderBrush" Color="Transparent" />
+                        <SolidColorBrush x:Key="AccentButtonBorderBrushPointerOver" Color="Transparent" />
+                        <SolidColorBrush x:Key="AccentButtonBorderBrushPressed" Color="Transparent" />
+                    </ScrollViewer.Resources>
+                    <Border
+                        Padding="16,14,16,14"
+                        AutomationProperties.LiveSetting="Polite"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'crash.title'), Mode=OneWay}"
+                        Background="#20282E"
+                        BorderBrush="#1FFFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="8">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Ellipse
+                                    Width="7"
+                                    Height="7"
+                                    Margin="0,7,0,0"
+                                    VerticalAlignment="Top"
+                                    Fill="{StaticResource AlarmBrush}" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    AutomationProperties.HeadingLevel="Level2"
+                                    FontFamily="{StaticResource BarlowSemiBold}"
+                                    FontSize="13.5"
+                                    LineHeight="19"
+                                    Text="{x:Bind local:Ui.T(Store.Strings, 'crash.title'), Mode=OneWay}"
+                                    TextWrapping="WrapWholeWords" />
+                            </Grid>
+                            <TextBlock
+                                FontFamily="{StaticResource BarlowRegular}"
+                                FontSize="12.5"
+                                Foreground="{StaticResource MistBrush}"
+                                LineHeight="18"
+                                Text="{x:Bind local:Ui.T(Store.Strings, 'crash.sub'), Mode=OneWay}"
+                                TextWrapping="WrapWholeWords" />
+                            <HyperlinkButton
+                                x:Name="CrashShowKey"
+                                Padding="0"
+                                Click="OnCrashShow"
+                                Content="{x:Bind Crashes.ShowLabel, Mode=OneWay}"
+                                FontFamily="{StaticResource BarlowMedium}"
+                                Foreground="{StaticResource PorcelainBrush}" />
+                            <!-- (A report is code and English: left to right in every language.) -->
+                            <ScrollViewer
+                                MaxHeight="180"
+                                Padding="10,8,10,8"
+                                Background="#33000000"
+                                CornerRadius="4"
+                                FlowDirection="LeftToRight"
+                                Visibility="{x:Bind Crashes.Shown, Mode=OneWay}">
+                                <TextBlock
+                                    FontFamily="Consolas"
+                                    FontSize="11.5"
+                                    Foreground="{StaticResource PorcelainBrush}"
+                                    IsTextSelectionEnabled="True"
+                                    Text="{x:Bind Crashes.Report, Mode=OneWay}"
+                                    TextWrapping="Wrap" />
+                            </ScrollViewer>
+                            <controls:FlowPanel>
+                                <Button
+                                    Click="OnCrashCopy"
+                                    Content="{x:Bind Crashes.CopyLabel, Mode=OneWay}"
+                                    FontFamily="{StaticResource BarlowMedium}"
+                                    Style="{StaticResource AccentButtonStyle}" />
+                                <Button
+                                    Click="OnCrashDelete"
+                                    Content="{x:Bind local:Ui.T(Store.Strings, 'crash.delete'), Mode=OneWay}"
+                                    FontFamily="{StaticResource BarlowMedium}" />
+                                <!-- (Nothing is put in the address: the listener pastes the text there, if they want to send it.) -->
+                                <HyperlinkButton
+                                    Content="{x:Bind local:Ui.T(Store.Strings, 'crash.github'), Mode=OneWay}"
+                                    FontFamily="{StaticResource BarlowMedium}"
+                                    Foreground="{StaticResource PorcelainBrush}"
+                                    NavigateUri="https://github.com/crash2bash/bitspring/issues/new" />
+                            </controls:FlowPanel>
+                        </StackPanel>
+                    </Border>
+                </ScrollViewer>
                 <!-- What was just done to the playlists ("Added to Road trip"), for a moment. -->
                 <Border
                     Margin="18"

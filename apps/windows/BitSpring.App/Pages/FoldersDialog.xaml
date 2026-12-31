@@ -2,8 +2,8 @@
 <!--
   The music folders (design/mock/win-library-folders.jpg; LibraryFolders.svelte): a ContentDialog
   560 wide. The library folders with their counts and Remove, the folders skipped inside them
-  ("except Podcasts") with Include, how far a scan is, the files it couldn't read. "Skip a folder…"
-  walks the folders in place of the list. The keys: Add folder (porcelain), Skip a folder…, Close.
+  ("except Podcasts") with Include, Rescan, how far a scan is, the files it couldn't read. "Skip a
+  folder…" walks the folders in place of the list. The keys: Add folder (porcelain), Skip a folder…, Close.
 -->
 <ContentDialog
     x:Class="BitSpring.App.Pages.FoldersDialog"
@@ -163,6 +163,19 @@
                 Foreground="{StaticResource MistBrush}"
                 Text="{x:Bind local:Ui.T(Library.Strings, 'lib.noFolders'), Mode=OneWay}"
                 Visibility="{x:Bind local:LibraryUi.WhenNone(Library.FolderList), Mode=OneWay}" />
+            <!-- The folders looked through again, for music that came or went while the app ran (each start looks by itself). -->
+            <Button
+                x:Name="RescanKey"
+                Margin="0,12,0,0"
+                Click="OnRescan"
+                IsEnabled="{x:Bind local:MoreUi.Not(Library.Scanning), Mode=OneWay}"
+                Style="{StaticResource RowKeyStyle}"
+                Visibility="{x:Bind local:LibraryUi.WhenAny(Library.FolderList), Mode=OneWay}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon FontSize="14" Glyph="&#xE72C;" Style="{StaticResource GlyphIcon}" />
+                    <TextBlock FontFamily="{StaticResource BarlowMedium}" Text="{x:Bind local:Ui.T(Library.Strings, 'common.rescan'), Mode=OneWay}" />
+                </StackPanel>
+            </Button>
         </StackPanel>
 
         <!-- "Skip a folder…": the folders here, each to skip or to walk into. -->

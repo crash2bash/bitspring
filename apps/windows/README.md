@@ -89,7 +89,7 @@ Program Files, set `DOTNET_ROOT` to it first.
 - `--fake`: the stand-in core, bit-perfect; `--fake=processing`, upsampled; `--fake=empty`,
   nothing queued and no library (the first start); `--fake=unplugged`, the DAC pulled out
   mid-track; `--fake=scanning`, a library scan under way, with a folder skipped and files that
-  couldn't be read. The stand-in has four outputs (the FiiO Q7 over USB, the system's speakers,
+  couldn't be read; `--fake=crash`, a report of an earlier run's error waiting. The stand-in has four outputs (the FiiO Q7 over USB, the system's speakers,
   Bluetooth headphones, a network player), answers the channel check with three silent seconds,
   the levelling with a library part measured, and the phone remote with a made-up address. The stand-in's library is the design mock's ten albums in two folders. Nothing
   is opened, nothing plays, nothing is kept. With it (in a development build), `--channel=website|store`
@@ -101,6 +101,8 @@ Where listening stopped is kept beside `ui-settings.json`, as the Android app ke
 when the queue or the state changes, and `resume-position.json` (the position alone), written
 every 10 s while music plays. At the next start the queue comes back with its track paused at
 the place, nothing opened in the core until Play; entries whose files are gone are left out.
+A `ui-settings.json` that can't be read (damaged, or a newer version's) is moved aside to
+`ui-settings.json.bad-<unix time>`, never written over.
 
 For development: `--lang=<code>` sets the UI language (`ar` for right to left), `--size=<w>x<h>`
 or `--size=min` the window's size, and `--snapshot <file.png>` writes the window as the screen
@@ -165,6 +167,20 @@ sign-in window (WebView2) opens only on the listener's Sign in, on the real core
   threads; the store posts each to the dispatcher before acting on it.
 - **Polling.** `store.SetVisible(true/false)` as the window is shown or hidden: the status is
   polled every 250 ms while music plays, every 2 s at rest, not at all out of sight.
+- **The sleep timer.** The moon on Now Playing: `SleepInAsync(minutes)`, `SleepAfterTrackAsync()`,
+  `SleepOffAsync()` (`set_sleep_timer`). It is the core's, which pauses the music and takes it off
+  by itself, with the window minimised too. `status.sleep` says how long it still has (its end is
+  on a clock only the core can read), and `SleepTime` counts down from that once a second while
+  the window can be seen. It is not kept: it goes with the app.
+- **The queue.** A row is moved up or down and taken out from its menu, by Alt+↑/↓ and Delete
+  (`Move`, `Remove`). Taken out, the one playing stops; what is still opening keeps its place
+  among the entries left.
+- **Outputs coming and going.** The core's `outputs` event: the music moves to a DAC or
+  headphones plugged in and pauses when its output goes (`OutputPlug`, `PlayerStore.Outputs`).
+  With "Play when headphones are connected" (`playOnPlug`, off at first) what was paused, stopped
+  or waiting then plays there.
+- **The cover.** `Session.GoToSource`: back to where the queue was started (`CoverPlace`): the
+  folder, the track list, the playlist, the album, or the Network section for a track found there.
 - **The library.** `new LibraryStore(api, store, settings, dispatcher)` beside the player
   (`Session`), then `await library.LoadAsync()`, which follows the core's `library` event; and
   `library.SetVisible(...)` as its section shows or goes (the status is asked every 10 s, every
@@ -176,7 +192,23 @@ sign-in window (WebView2) opens only on the listener's Sign in, on the real core
   Now Playing menu and the bar at the foot come back with `Session.Goto`. A folder played from
   the Folders section goes on into the next one as its last track starts (`PlayOn`): the player
   asks `PlayerStore.FolderAfter`, which the library answers whether its page is open or not. The
-  section bar shows `LibraryStore.RowTabs`, the tabs chosen in the settings (`LibTabs`).
+  section bar shows `LibraryStore.RowTabs`, the tabs chosen in the settings (`LibTabs`). The core
+  scans at each start and when the folders change; music copied in meanwhile comes with Rescan, in
+  the music folders dialog (`RescanAsync`). A tile's foot has the listener's hearts (the album's
+  own, how many of its tracks have one). An album page's menu says where its files are (the tip on
+  "Show in Folders") and can leave that folder out of the library (`SkipFolderAsync`, asked first).
+- **The album page's checks.** "Check quality" (`CheckQualityAsync`) and, for an album a CD could
+  hold, "Verify the rip" (`CheckRipAsync`, `rip_check`): the whole album read and compared with
+  other people's rips in the CUETools database. It is the one thing in the library that goes
+  online, so the page asks first (`RipDialog`); answers from before (`rip_cached`) show as the
+  album opens, and the tracks that differ say so in their rows.
+- **The network.** `NetworkStore`: going back up lands where the folder's list was left (`Place`,
+  told by the page, which has the list). A saved computer's user name and password are changed
+  from its menu (`ChangeSignIn`, the sign-in form again).
+- **Error reports.** Rust panics are written by the core to `crash.txt` in the data folder, and so
+  is an exception nothing in the app caught (`CrashNotes`, from `App.NoteCrashes`). The next start
+  says there is a report (`CrashStore`, the notice at the window's foot, the others waiting
+  meanwhile): to read, to copy, to take to GitHub by hand, or to delete. The app sends it nowhere.
 - **Enhancers, output, settings.** `session.Enhancers.SetOpen(true/false)` and
   `session.Output.SetOpen(...)` as their flyouts open and close: the levelling's progress and the
   output's volume are asked only while open. A pick goes to the panel (`PickUpsample`,
@@ -186,7 +218,7 @@ sign-in window (WebView2) opens only on the listener's Sign in, on the real core
   (`channel_test`) takes over the output for three seconds, then the track that was on starts
   again (one waiting, paused at its place, keeps waiting).
   The settings page binds to `SettingsStore`: smooth pause and seek (`set_fades`), folders played
-  through, crossfade (`set_crossfade`), the language (the strings swapped live), star ratings and lyrics online
+  through, playing when headphones are connected, crossfade (`set_crossfade`), the language (the strings swapped live), star ratings and lyrics online
   (kept for stage 7), the phone remote (`remote_enable`, `remote_new_address`, asked about
   first). Updates: `UpdateStore` (`Session.Updates`) asks the core's `update_check` 8 s after
   start and daily, quietly; a newer version shows a notice at the window's foot (what's new,

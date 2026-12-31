@@ -81,6 +81,18 @@ public sealed partial class PlayerApi(IBackend backend)
     public Task SetCrossfadeAsync(double secs) => Run("set_crossfade", Args(w => w.WriteNumber("secs", secs)));
 
     /// <summary>
+    /// The sleep timer: the music pauses <paramref name="minutes"/> from now, or
+    /// (<paramref name="endOfTrack"/>) when the track that plays ends; neither: off. The core
+    /// pauses and takes it off by itself (<see cref="Status.Sleep"/> says how it stands).
+    /// </summary>
+    public Task SetSleepTimerAsync(int? minutes = null, bool endOfTrack = false) =>
+        Run("set_sleep_timer", Args(w =>
+        {
+            WriteNumber(w, "minutes", minutes);
+            w.WriteBoolean("endOfTrack", endOfTrack);
+        }));
+
+    /// <summary>
     /// The outputs (settings keys) in Bit-perfect mode, all of them: no processing, no EQ, no
     /// crossfade and no fades there, whatever is kept for them (kept as it is, for when the mode
     /// is off again). What plays restarts in place if its output came in or left: its new signal

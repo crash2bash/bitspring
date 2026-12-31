@@ -4,8 +4,8 @@
   (design/mock/win-settings.html, #settings): the back arrow and the title, then section heads
   and cards (the toolkit's SettingsCard and SettingsExpander), each with its icon, its name and
   help, and its control on the right. Playback (smooth pause and seek; folders played through;
-  crossfade, opening to its length), Appearance (the language, star ratings, the library's tabs,
-  opening to their list), Network (lyrics from the internet; the phone remote, opening to its code
+  playing when headphones are connected; crossfade, opening to its length), Appearance (the
+  language, star ratings, the library's tabs, opening to their list), Network (lyrics from the internet; the phone remote, opening to its code
   and address), Backup (the settings saved to a file and restored from one), About (the version, the site and the privacy policy). Switches neutral.
 -->
 <Page
@@ -125,6 +125,20 @@
                         OffContent=""
                         OnContent=""
                         Toggled="OnFolderPlayOnToggled" />
+                </toolkit:SettingsCard>
+                <toolkit:SettingsCard
+                    Description="{x:Bind local:Ui.T(Store.Strings, 'settings.playOnPlugHelp'), Mode=OneWay}"
+                    Header="{x:Bind local:Ui.T(Store.Strings, 'settings.playOnPlug'), Mode=OneWay}">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE7F6;" Style="{StaticResource CardIcon}" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ToggleSwitch
+                        x:Name="PlayOnPlugSwitch"
+                        AutomationProperties.Name="{x:Bind local:Ui.T(Store.Strings, 'settings.playOnPlug'), Mode=OneWay}"
+                        IsOn="{x:Bind Settings.PlayOnPlug, Mode=OneWay}"
+                        OffContent=""
+                        OnContent=""
+                        Toggled="OnPlayOnPlugToggled" />
                 </toolkit:SettingsCard>
                 <toolkit:SettingsExpander
                     Description="{x:Bind local:Ui.T(Store.Strings, 'settings.crossfadeHelp'), Mode=OneWay}"

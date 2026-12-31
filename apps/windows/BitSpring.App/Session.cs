@@ -41,6 +41,7 @@ public sealed class Session
         Streaming = new StreamingStore(api, store, settings, ui) { Allowed = options.Channel.HasStreaming() };
         Network = new NetworkStore(api, store, settings, ui);
         Updates = new UpdateStore(api, store, ui);
+        Crashes = new CrashStore(api, store, ui);
         var playlists = new PlaylistStore(api, store, Library, Streaming, ui);
         Playlists = playlists;
         // (After the playlists: a backup waits for their writes on the way.)
@@ -105,6 +106,9 @@ public sealed class Session
     /// <summary>The website build's updates (a build that doesn't update itself shows none of them).</summary>
     public UpdateStore Updates { get; }
 
+    /// <summary>The report of an earlier run's error, if there is one.</summary>
+    public CrashStore Crashes { get; }
+
     /// <summary>The quiet update checks, stopped when the app closes.</summary>
     private IDisposable? updateChecks;
 
@@ -118,6 +122,9 @@ public sealed class Session
     public event Action? ShowStreaming;
 
     public void OpenStreaming() => ShowStreaming?.Invoke();
+
+    /// <summary>The network section was asked for (the cover of a track found there).</summary>
+    public event Action? ShowNetwork;
 
     public StartOptions Options { get; }
 
@@ -207,6 +214,7 @@ public sealed class Session
     public async Task StartAsync()
     {
         await Store.LoadAsync();
+        await Crashes.LoadAsync();
         if (Rust is null && Options.Open == "settings")
         {
             // The stand-in's phone remote on, as the design mock shows it (the real core's
@@ -306,7 +314,7 @@ public sealed class Session
     /// <summary>
     /// The playing track's cover clicked (the bar at the foot's, Now Playing's): back to where the
     /// queue was started, while the track still belongs to it (<see cref="CoverPlace.Of"/>): its
-    /// folder, the track list, its playlist; else its album.
+    /// folder, the track list, its playlist, the network section; else its album.
     /// </summary>
     public void GoToSource()
     {
@@ -323,6 +331,9 @@ public sealed class Session
                 Library.CloseAlbum();
                 Library.View = LibView.Tracks;
                 ShowLibrary?.Invoke();
+                break;
+            case CoverPlace.Network:
+                ShowNetwork?.Invoke();
                 break;
             case CoverPlace.Playlist playlist:
                 Library.CloseAlbum();

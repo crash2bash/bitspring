@@ -2,8 +2,9 @@ using System.Text.Json;
 
 namespace BitSpring.Model;
 
-// The commands of the playlists, the quality check, the blind test, the streaming services, the
-// network's media servers and shares, and the stars (api.ts's names, as PlayerApi.cs has the rest).
+// The commands of the playlists, the quality check, the rip check, the blind test, the streaming
+// services, the network's media servers and shares, and the stars (api.ts's names, as PlayerApi.cs
+// has the rest).
 public sealed partial class PlayerApi
 {
     // MARK: Stars
@@ -113,6 +114,21 @@ public sealed partial class PlayerApi
 
     /// <summary>Checks one file (reads it whole: seconds).</summary>
     public Task<QualityReport> QualityCheckAsync(string path) => Need("quality_check", Args(w => w.WriteString("path", path)), Json.QualityReport);
+
+    // MARK: The rip check
+
+    /// <summary>What an earlier check of this album came to (its tracks' files, in disc order), if the files are as they were; null: never checked.</summary>
+    public Task<RipResult?> RipCachedAsync(IReadOnlyList<string> paths) => Ask("rip_cached", Args(w => WriteStrings(w, "paths", paths)), Json.RipResult);
+
+    /// <summary>The tracks read by the check that runs now, of how many; null: none is reading.</summary>
+    public async Task<(int Done, int Total)?> RipProgressAsync() =>
+        await Ask("rip_progress", null, Json.ListInt64).ConfigureAwait(false) is [long done, long total] ? ((int)done, (int)total) : null;
+
+    /// <summary>
+    /// Compares the album with other people's rips of the same CD: reads all of it, then asks the
+    /// CUETools database once (the lengths of the disc's tracks are all that is sent).
+    /// </summary>
+    public Task<RipResult> RipCheckAsync(IReadOnlyList<string> paths) => Need("rip_check", Args(w => WriteStrings(w, "paths", paths)), Json.RipResult);
 
     // MARK: The blind test
 

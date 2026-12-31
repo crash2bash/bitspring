@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using BitSpring.Core;
 using BitSpring.Model;
 
@@ -117,6 +118,47 @@ public sealed class NetworkTests
     }
 
     [Fact]
+    public async Task GoingBackUpLandsWhereTheListWasLeft()
+    {
+        var (_, net) = await Opened();
+        net.SetVisible(true);
+        // (No folder open: nowhere to be.)
+        net.Place = 300;
+        Assert.Equal(0, net.Place);
+        await net.OpenServerAsync(ServerNamed(net, "MinimServer [Living room NAS]"));
+        await net.OpenFolderAsync(net.FolderRows[0].Entry);
+        net.Place = 1240;
+        await net.OpenFolderAsync(net.FolderRows[2].Entry);
+        // A folder just walked into starts at its top.
+        Assert.Equal(0, net.Place);
+        net.Place = 80;
+        net.Up();
+        Assert.Equal(1240, net.Place);
+        Assert.Equal(4, net.FolderRows.Count);
+        // By the path bar too; the servers forget it all.
+        net.GoTo(1);
+        Assert.Equal(0, net.Place);
+        await net.OpenFolderAsync(net.FolderRows[0].Entry);
+        Assert.Equal(0, net.Place);
+        net.Place = 40;
+        net.GoTo(0);
+        Assert.Equal(0, net.Place);
+    }
+
+    [Fact]
+    public async Task AnAlbumsFolderNamesItsArtist()
+    {
+        var (_, net) = await Opened();
+        net.SetVisible(true);
+        await net.OpenServerAsync(ServerNamed(net, "MinimServer [Living room NAS]"));
+        Assert.All(net.FolderRows, f => Assert.Equal("", f.Artist));
+        await net.OpenFolderAsync(net.FolderRows[0].Entry);
+        Assert.Equal(["Clara Voss", "Nordlys Ensemble", "Ada Marlow", "Echo Field"], net.FolderRows.Select(f => f.Artist));
+        // A server that names only the album's artist.
+        Assert.Equal("Various", new NetFolderItem(new NetEntry { Kind = "folder", Id = "1", AlbumArtist = "Various" }).Artist);
+    }
+
+    [Fact]
     public async Task AMediaServersTracksInTheOrderChosen()
     {
         var (w, net) = await Opened();
@@ -227,6 +269,32 @@ public sealed class NetworkTests
         Assert.True(ServerNamed(net, "Studio PC").Saved);
         await net.OpenServerAsync(studio);
         Assert.Equal(["Masters"], net.FolderRows.Select(f => f.Title));
+    }
+
+    [Fact]
+    public async Task ASavedComputersAccountChanged()
+    {
+        var (w, net) = await Opened();
+        net.SetVisible(true);
+        // Offered for a computer that is saved: not for one only found, nor for a media server.
+        Assert.Equal(["Living room NAS"], net.ServerRows.Where(r => r.CanChangeSignIn).Select(r => r.Name));
+        var nas = ServerNamed(net, "Living room NAS");
+        net.ChangeSignIn(nas);
+        Assert.Equal(new NetSignIn("nas.local", "Living room NAS"), net.SignIn);
+        Assert.False(net.SignIn!.IsNew);
+        net.SignInShown();
+        var (server, error) = await net.AddComputerAsync("nas.local", "alex", "secret", "Living room NAS", "");
+        Assert.Null(error);
+        // (No share named: the core keeps the one the computer was added with.)
+        Assert.Equal(JsonValueKind.Null, w.Last("network_add_smb").GetProperty("share").ValueKind);
+        await net.OpenSignedInAsync(server!);
+        Assert.Equal(["Network", "Living room NAS"], net.Crumbs);
+        // One known by its address alone has no name to fill in; a media server has no account.
+        net.ChangeSignIn(new NetServer { Id = "smb://192.168.1.9", Kind = "smb", Name = "192.168.1.9", Saved = true });
+        Assert.Equal(new NetSignIn("192.168.1.9"), net.SignIn);
+        net.SignInShown();
+        net.ChangeSignIn(ServerNamed(net, "MinimServer [Living room NAS]"));
+        Assert.Null(net.SignIn);
     }
 
     [Fact]
@@ -343,7 +411,7 @@ public sealed class NetworkTests
             "nav.network", "net.searching", "net.searchAgain", "net.add", "net.none", "net.offline", "net.mediaServer",
             "net.computer", "net.forget", "net.empty", "net.address", "net.addressHint", "net.user", "net.password",
             "net.share", "net.name", "net.optional", "net.guestHint", "net.shareHint", "net.connect", "net.signInTitle",
-            "net.pinned", "net.servers", "net.pin", "net.unpin", "net.pinnedOne",
+            "net.pinned", "net.servers", "net.pin", "net.unpin", "net.pinnedOne", "net.changeSignIn",
             "error.networkLogin", "error.networkUnreachable",
         ];
         foreach (var locale in UiLocale.All)

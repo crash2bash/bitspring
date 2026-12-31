@@ -9,7 +9,7 @@
     those sections), the tracks as a ListView with column heads, the folders as a path bar and a
     ListView, the playlists' place (stage 7), or the empty library's way in.
   - An album's page over all of it: a BreadcrumbBar back, the cover with its keys, the title,
-    the facts and the tracks.
+    the facts, what the quality and rip checks found, and the tracks.
   Which part shows, the tiles' size and the lists' contents are set by the page (LibraryPage.xaml.cs).
 -->
 <Page
@@ -217,6 +217,32 @@
                         Style="{StaticResource FigureText}"
                         Text="{x:Bind Badge}" />
                 </StackPanel>
+                <!--
+                    The listener's hearts, at the line's end: filled, the album is a favourite; the number,
+                    that many of its tracks are (beside an outline where the album isn't).
+                -->
+                <StackPanel
+                    Grid.Row="3"
+                    Margin="0,2,0,0"
+                    HorizontalAlignment="Right"
+                    Background="Transparent"
+                    Orientation="Horizontal"
+                    Spacing="4"
+                    ToolTipService.ToolTip="{x:Bind HeartTip, Mode=OneWay}"
+                    Visibility="{x:Bind HasHeart, Mode=OneWay}">
+                    <TextBlock
+                        AutomationProperties.Name="{x:Bind HeartTip, Mode=OneWay}"
+                        FontSize="12.5"
+                        Foreground="{x:Bind local:LibraryUi.TileHeartBrush(IsFavorite), Mode=OneWay}"
+                        Style="{StaticResource FigureText}"
+                        Text="{x:Bind FavTracks, Mode=OneWay}" />
+                    <FontIcon
+                        VerticalAlignment="Center"
+                        FontSize="12"
+                        Foreground="{x:Bind local:LibraryUi.TileHeartBrush(IsFavorite), Mode=OneWay}"
+                        Glyph="{x:Bind local:Ui.HeartGlyph(IsFavorite), Mode=OneWay}"
+                        Style="{StaticResource GlyphIcon}" />
+                </StackPanel>
             </Grid>
         </DataTemplate>
 
@@ -308,6 +334,20 @@
                                 Visibility="{x:Bind local:MoreUi.BadgeTick(QualityTone), Mode=OneWay}" />
                         </Grid>
                     </Button>
+                    <!-- The rip check's: other people's rips of the disc have something else here. (A suspect verdict's look.) -->
+                    <Border
+                        Padding="6,1,6,2"
+                        VerticalAlignment="Center"
+                        Background="#26FCE100"
+                        CornerRadius="4"
+                        ToolTipService.ToolTip="{x:Bind local:LibraryUi.Word('rip.trackHelp')}"
+                        Visibility="{x:Bind RipDiffers, Mode=OneWay}">
+                        <TextBlock
+                            AutomationProperties.Name="{x:Bind local:LibraryUi.Word('rip.trackHelp')}"
+                            FontSize="12"
+                            Foreground="#FCE100"
+                            Text="{x:Bind local:LibraryUi.Word('rip.track')}" />
+                    </Border>
                 </StackPanel>
                 <TextBlock Grid.Column="2" Style="{StaticResource CellText}" Text="{x:Bind Badge}" />
                 <TextBlock Grid.Column="3" Style="{StaticResource CellText}" Text="{x:Bind Dr, Mode=OneWay}" />
@@ -1393,9 +1433,24 @@
                                             <FontIcon Glyph="&#xE710;" />
                                         </MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>
-                                    <MenuFlyoutItem Click="OnAlbumShowInFolders" Text="{x:Bind local:Ui.T(Library.Strings, 'lib.showInFolders'), Mode=OneWay}">
+                                    <!-- Where the files are (the folder's path as the entry's tip), and that folder out of the library. -->
+                                    <MenuFlyoutItem
+                                        Click="OnAlbumShowInFolders"
+                                        Text="{x:Bind local:Ui.T(Library.Strings, 'lib.showInFolders'), Mode=OneWay}"
+                                        ToolTipService.ToolTip="{x:Bind Library.AlbumPlace, Mode=OneWay}"
+                                        Visibility="{x:Bind Library.AlbumPlace, Mode=OneWay, Converter={StaticResource TextShown}}">
                                         <MenuFlyoutItem.Icon>
                                             <FontIcon Glyph="&#xE8B7;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutSeparator Visibility="{x:Bind Library.HasAlbumFolder, Mode=OneWay}" />
+                                    <MenuFlyoutItem
+                                        Click="OnAlbumHideFolder"
+                                        Text="{x:Bind local:Ui.T(Library.Strings, 'lib.hideFolder'), Mode=OneWay}"
+                                        ToolTipService.ToolTip="{x:Bind Library.AlbumPlace, Mode=OneWay}"
+                                        Visibility="{x:Bind Library.HasAlbumFolder, Mode=OneWay}">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xED1A;" />
                                         </MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>
                                 </MenuFlyout>
@@ -1473,13 +1528,28 @@
                             Text="{x:Bind Library.QualityLine, Mode=OneWay}"
                             TextWrapping="Wrap"
                             Visibility="{x:Bind Library.HasQualityText, Mode=OneWay}" />
+                        <!-- The rip check's answer ("Rip: verified. The audio is the same as in 7 other rips of this disc."), in the caution colour when something is wrong with the rip. -->
+                        <TextBlock
+                            FontSize="13"
+                            Foreground="{x:Bind local:MoreUi.FindingBrush(Library.RipWarns), Mode=OneWay}"
+                            Style="{StaticResource FigureText}"
+                            Text="{x:Bind Library.RipLine, Mode=OneWay}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind Library.RipLine, Mode=OneWay, Converter={StaticResource TextShown}}" />
                         <TextBlock
                             FontSize="13"
                             Foreground="{StaticResource AlarmBrush}"
                             Text="{x:Bind Library.QualityError, Mode=OneWay}"
                             TextWrapping="WrapWholeWords"
                             Visibility="{x:Bind Library.QualityError, Mode=OneWay, Converter={StaticResource TextShown}}" />
-                        <StackPanel Margin="-8,0,0,0" Orientation="Horizontal" Spacing="4">
+                        <TextBlock
+                            FontSize="13"
+                            Foreground="{StaticResource AlarmBrush}"
+                            Text="{x:Bind Library.RipError, Mode=OneWay}"
+                            TextWrapping="WrapWholeWords"
+                            Visibility="{x:Bind Library.RipError, Mode=OneWay, Converter={StaticResource TextShown}}" />
+                        <!-- (On a second line where a long language's words don't fit on one.) -->
+                        <controls:FlowPanel Margin="-8,0,0,0" LineSpacing="0" Spacing="4">
                             <HyperlinkButton
                                 x:Name="CheckQualityKey"
                                 Padding="8,2"
@@ -1490,13 +1560,22 @@
                                 IsEnabled="{x:Bind local:MoreUi.Not(Library.CheckingQuality), Mode=OneWay}"
                                 Visibility="{x:Bind Library.CanCheckQuality, Mode=OneWay}" />
                             <HyperlinkButton
+                                x:Name="CheckRipKey"
+                                Padding="8,2"
+                                Click="OnCheckRip"
+                                Content="{x:Bind Library.RipLabel, Mode=OneWay}"
+                                FontSize="13"
+                                Foreground="{StaticResource PorcelainBrush}"
+                                IsEnabled="{x:Bind local:MoreUi.Not(Library.CheckingRip), Mode=OneWay}"
+                                Visibility="{x:Bind Library.CanCheckRip, Mode=OneWay}" />
+                            <HyperlinkButton
                                 x:Name="AlbumAddKey"
                                 Padding="8,2"
                                 Click="OnAlbumAddToPlaylist"
                                 Content="{x:Bind local:Ui.T(Library.Strings, 'pl.add'), Mode=OneWay}"
                                 FontSize="13"
                                 Foreground="{StaticResource PorcelainBrush}" />
-                        </StackPanel>
+                        </controls:FlowPanel>
                     </StackPanel>
                     <Grid
                         Grid.Row="4"

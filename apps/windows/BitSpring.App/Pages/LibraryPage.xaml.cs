@@ -1133,6 +1133,15 @@ public sealed partial class LibraryPage : Page
 
     private void OnAlbumShowInFolders(object sender, RoutedEventArgs e) => Library.ShowInFolders();
 
+    /// <summary>"Don't show this folder" for the album's own: asked first, as in the Folders section; its page then closes.</summary>
+    private void OnAlbumHideFolder(object sender, RoutedEventArgs e)
+    {
+        if (Library.AlbumFolder is { } folder)
+        {
+            _ = HideFolderAsync(folder);
+        }
+    }
+
     /// <summary>"Add to playlist": the album's tracks.</summary>
     private void OnAlbumAddToPlaylist(object sender, RoutedEventArgs e)
     {
@@ -1154,6 +1163,35 @@ public sealed partial class LibraryPage : Page
     private void OnAlbumRowPlay(object sender, RoutedEventArgs e) => PlayAlbumFrom((sender as FrameworkElement)?.Tag as TrackItem);
 
     private void OnCheckQuality(object sender, RoutedEventArgs e) => _ = Library.CheckQualityAsync();
+
+    private bool ripAsked;
+
+    /// <summary>"Verify the rip": asked first (the one thing in the library that goes online), then checked.</summary>
+    private async void OnCheckRip(object sender, RoutedEventArgs e)
+    {
+        if (ripAsked || XamlRoot is null)
+        {
+            return;
+        }
+        ripAsked = true;
+        bool yes = false;
+        try
+        {
+            yes = await new RipDialog(session) { XamlRoot = XamlRoot }.ShowAsync() == ContentDialogResult.Primary;
+        }
+        catch (Exception)
+        {
+            // (Another dialog was up.)
+        }
+        finally
+        {
+            ripAsked = false;
+        }
+        if (yes)
+        {
+            await Library.CheckRipAsync();
+        }
+    }
 
     private void OnQualityBadge(object sender, RoutedEventArgs e)
     {

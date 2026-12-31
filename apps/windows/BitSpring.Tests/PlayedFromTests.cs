@@ -38,6 +38,12 @@ public sealed class PlayedFromTests
         Assert.IsType<CoverPlace.Tracks>(CoverPlace.Of(new PlayedFrom(PlayedFromKind.Tracks), $@"{Music}\x.flac"));
         Assert.Equal(new CoverPlace.Playlist("p1"), CoverPlace.Of(new PlayedFrom(PlayedFromKind.Playlist, "p1"), $@"{Music}\x.flac"));
         Assert.IsType<CoverPlace.Album>(CoverPlace.Of(new PlayedFrom(PlayedFromKind.Album, "a1"), $@"{Music}\x.flac"));
+        // On a share or a media server: the Network section, whatever the queue was started from.
+        foreach (string address in new[] { "smb://nas.local/Music/01.flac", "http://192.168.1.5:8200/MediaItems/22.flac" })
+        {
+            Assert.IsType<CoverPlace.Network>(CoverPlace.Of(null, address));
+            Assert.IsType<CoverPlace.Network>(CoverPlace.Of(new PlayedFrom(PlayedFromKind.Playlist, "p1"), address));
+        }
         // Started elsewhere (streaming, a file opened): the album.
         Assert.IsType<CoverPlace.Album>(CoverPlace.Of(null, $@"{Music}\x.flac"));
     }

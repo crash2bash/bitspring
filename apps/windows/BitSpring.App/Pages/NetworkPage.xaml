@@ -134,6 +134,15 @@
                     <Grid.ContextFlyout>
                         <MenuFlyout>
                             <MenuFlyoutItem
+                                Click="OnChangeSignIn"
+                                Tag="{x:Bind Server}"
+                                Text="{x:Bind local:LibraryUi.Word('net.changeSignIn')}"
+                                Visibility="{x:Bind CanChangeSignIn}">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE8D7;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem
                                 Click="OnForget"
                                 IsEnabled="{x:Bind Saved}"
                                 Tag="{x:Bind Server}"
@@ -183,12 +192,12 @@
                 </Grid>
             </DataTemplate>
 
-            <!-- ===== A folder: its picture (if it has one), its name, a pin when it is pinned, the way in ===== -->
+            <!-- ===== A folder: its picture (if it has one), its name, under it its artist (an album of a media server), a pin when it is pinned, the way in ===== -->
             <DataTemplate x:Key="FolderTemplate" x:DataType="model:NetFolderItem">
                 <Grid
                     Height="48"
                     Padding="8,0,12,0"
-                    AutomationProperties.Name="{x:Bind local:MoreUi.FolderName(Title, Pinned)}"
+                    AutomationProperties.Name="{x:Bind local:MoreUi.FolderName(Title, Artist, Pinned)}"
                     Background="Transparent"
                     ColumnSpacing="12">
                     <Grid.ContextFlyout>
@@ -221,13 +230,19 @@
                             Style="{StaticResource GlyphIcon}" />
                         <controls:CoverView NetArt="{x:Bind Art}" />
                     </Grid>
-                    <TextBlock
-                        Grid.Column="1"
-                        VerticalAlignment="Center"
-                        FontSize="14.5"
-                        Style="{StaticResource BodyText}"
-                        Text="{x:Bind Title}"
-                        TextTrimming="CharacterEllipsis" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock
+                            FontSize="14.5"
+                            Style="{StaticResource BodyText}"
+                            Text="{x:Bind Title}"
+                            TextTrimming="CharacterEllipsis" />
+                        <TextBlock
+                            FontSize="13"
+                            Style="{StaticResource MistText}"
+                            Text="{x:Bind Artist}"
+                            TextTrimming="CharacterEllipsis"
+                            Visibility="{x:Bind Artist, Converter={StaticResource TextShown}}" />
+                    </StackPanel>
                     <FontIcon
                         Grid.Column="2"
                         FontSize="13"

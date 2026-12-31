@@ -257,6 +257,8 @@ public sealed class ProcessingTests
         Assert.True(p.Store.Testing);
         Assert.Equal("Channel check", p.Store.Title);
         Assert.Equal("First a low tone in the left ear, then a high one in the right", p.Store.Artist);
+        Assert.Equal("Channel check", p.Store.Readout.Lamp);
+        Assert.Equal("Test signal", p.Store.Readout.Source);
         // The panel says nothing of the check's signal.
         Assert.Null(p.Enhancers.FilterLoad);
 
@@ -267,6 +269,7 @@ public sealed class ProcessingTests
         Assert.Single(p.Sent("stop"));
         Assert.Equal(1, p.Core.Plays);
         Assert.Equal("I. Allegro", p.Store.Title);
+        Assert.Equal("Bit-perfect", p.Store.Readout.Lamp);
         Assert.Equal(0, (double?)p.LastSent("play_file")["startAt"]);
     }
 
@@ -363,6 +366,11 @@ public sealed class ProcessingTests
         Assert.False(s.FolderPlayOn);
         Assert.False(p.Settings.Bool("folderPlayOn", true));
         s.SetFolderPlayOn(true);
+        // Playing when headphones are connected: off, until switched on.
+        Assert.False(s.PlayOnPlug);
+        s.SetPlayOnPlug(true);
+        Assert.True(s.PlayOnPlug);
+        Assert.True(p.Settings.Bool("playOnPlug", false));
         Assert.True(p.Settings.Bool("folderPlayOn", false));
 
         s.SetCrossfade(true);

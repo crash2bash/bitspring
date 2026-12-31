@@ -301,6 +301,8 @@ public sealed record Status
     /// </summary>
     public bool? BitPerfect { get; set; }
     public bool? SourceTruncated { get; set; }
+    /// <summary>The sleep timer; null: none is set.</summary>
+    public SleepTimer? Sleep { get; set; }
 
     /// <summary>Something is loaded and not over: what the readout and the meters show.</summary>
     [JsonIgnore]

@@ -31,6 +31,7 @@ public sealed partial class NetworkPage : Page
             Network.SetVisible(true);
             SyncSort();
             ShowRows();
+            TakePlace();
             if (session.Rust is null && session.Options.Open is "network" or "network:signin")
             {
                 _ = LookAsync(session.Options.Open);
@@ -55,6 +56,7 @@ public sealed partial class NetworkPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        KeepPlace();
         Network.SetVisible(false);
     }
 
@@ -112,9 +114,30 @@ public sealed partial class NetworkPage : Page
         }
         else if (e.PropertyName == nameof(NetworkStore.Crumbs))
         {
-            // (Another level: from its top.)
-            ScrollerOf(FolderPane)?.ChangeView(null, 0, null, true);
+            // (Another level: at the place its list was left, once the store has told of its rows too.)
+            DispatcherQueue.TryEnqueue(TakePlace);
         }
+    }
+
+    /// <summary>The store is told where the open folder's list is scrolled to, as the page leaves it: going back up lands there.</summary>
+    private void KeepPlace()
+    {
+        if (Network.IsOpen && ScrollerOf(FolderPane) is { } scroller)
+        {
+            Network.Place = scroller.VerticalOffset;
+        }
+    }
+
+    /// <summary>The open folder's list where it was left; one just walked into, at its top.</summary>
+    private void TakePlace()
+    {
+        if (!Network.IsOpen)
+        {
+            return;
+        }
+        // (The rows are measured first: a list can't scroll further than it knows it goes.)
+        FolderPane.UpdateLayout();
+        ScrollerOf(FolderPane)?.ChangeView(null, Network.Place, null, true);
     }
 
     /// <summary>
@@ -246,6 +269,15 @@ public sealed partial class NetworkPage : Page
         }
     }
 
+    /// <summary>Another user name and password for a saved computer: the sign-in form, which opens it once they are taken.</summary>
+    private void OnChangeSignIn(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: NetServer server })
+        {
+            Network.ChangeSignIn(server);
+        }
+    }
+
     private void OnForget(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: NetServer server })
@@ -260,6 +292,7 @@ public sealed partial class NetworkPage : Page
     {
         if (e.ClickedItem is NetFolderItem folder)
         {
+            KeepPlace();
             _ = Network.OpenFolderAsync(folder.Entry);
         }
         else if (e.ClickedItem is NetTrackItem track)

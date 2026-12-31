@@ -186,6 +186,49 @@ public sealed class UiSettingsTests
         }
     }
 
+    /// <summary>Damaged, it is kept beside the new one: the next save would overwrite every setting in it.</summary>
+    [Theory]
+    [InlineData("""{"language":"ru","shuf""")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("")]
+    public async Task AnUnreadableFileIsMovedAside(string text)
+    {
+        string folder = Path.Join(Path.GetTempPath(), $"bitspring-settings-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string file = Path.Join(folder, UiSettings.FileName);
+            File.WriteAllText(file, text);
+            // (A look for a snapshot moves nothing.)
+            Assert.Equal("off", UiSettings.ReadFromFolder(folder).String("repeat", "off"));
+            Assert.True(File.Exists(file));
+
+            var settings = UiSettings.InFolder(folder);
+            Assert.Equal("off", settings.String("repeat", "off"));
+            Assert.False(File.Exists(file));
+            string kept = Assert.Single(Directory.GetFiles(folder));
+            Assert.Matches(@"^ui-settings\.json\.bad-\d+$", Path.GetFileName(kept));
+            Assert.Equal(text, File.ReadAllText(kept));
+            settings.Put("repeat", "all");
+            await settings.FlushAsync();
+            Assert.Equal("all", UiSettings.InFolder(folder).String("repeat", ""));
+            Assert.Equal(text, File.ReadAllText(kept));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void NoFileYetLeavesNothingBehind()
+    {
+        string folder = Path.Join(Path.GetTempPath(), $"bitspring-settings-{Guid.NewGuid():N}");
+        Assert.Equal("off", UiSettings.InFolder(folder).String("repeat", "off"));
+        Assert.False(Directory.Exists(folder));
+    }
+
     [Fact]
     public void WrongTypesReadAsTheFallback()
     {

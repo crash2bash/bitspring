@@ -4,8 +4,8 @@ namespace BitSpring.Model;
 
 /// <summary>
 /// One row of the queue as the Now Playing screen lists it: "2  II. Adagio  7:18". The store
-/// replaces a row when what it says changes, and only moves <see cref="IsCurrent"/> when the
-/// playing entry does, so a list bound to <see cref="PlayerStore.QueueRows"/> keeps its rows (and
+/// replaces a row when what it says changes, and only moves <see cref="IsCurrent"/> (and
+/// <see cref="CanDown"/>) when the playing entry (the queue's end) does, so a list bound to <see cref="PlayerStore.QueueRows"/> keeps its rows (and
 /// its scroll position) as the track moves on.
 /// </summary>
 public sealed partial class QueueRow(int position, string number, string path, string title, string? duration) : ObservableObject
@@ -27,6 +27,13 @@ public sealed partial class QueueRow(int position, string number, string path, s
     /// <summary>The entry playing (or loaded, paused): drawn in the signal's colour.</summary>
     [ObservableProperty]
     public partial bool IsCurrent { get; internal set; }
+
+    /// <summary>There is an entry above it: it can be moved up.</summary>
+    public bool CanUp => Position > 0;
+
+    /// <summary>There is an entry below it: it can be moved down.</summary>
+    [ObservableProperty]
+    public partial bool CanDown { get; internal set; }
 
     internal bool Says(QueueRow other) =>
         Position == other.Position && Number == other.Number && Path == other.Path && Title == other.Title && Duration == other.Duration;

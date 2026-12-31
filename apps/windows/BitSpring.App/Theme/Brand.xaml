@@ -34,7 +34,7 @@
 
     <!--
       The colour of what plays (the play key, the seek bar, the current row, the selector's
-      pill) and of the lamp (the state's word, the chain, the sentence). Recoloured in place.
+      pill) and of the lamp (the state's word, the sentence). Recoloured in place.
     -->
     <SolidColorBrush x:Key="LiveBrush" Color="{StaticResource BrassColor}" />
     <SolidColorBrush x:Key="ToneBrush" Color="{StaticResource BrassColor}" />
@@ -157,14 +157,17 @@
         <Setter Property="TextTrimming" Value="None" />
         <Setter Property="TextWrapping" Value="WrapWholeWords" />
     </Style>
-    <!-- A link between two stations: 2 high, level with the names, in the lamp's colour. -->
+    <!--
+      A link between two stations: 2 high, level with the names. Brass where it passes the signal
+      on untouched; the page turns those that alter it violet.
+    -->
     <Style x:Key="ChainLink" TargetType="Rectangle">
         <Setter Property="Height" Value="2" />
         <Setter Property="RadiusX" Value="1" />
         <Setter Property="RadiusY" Value="1" />
         <Setter Property="Margin" Value="0,9,0,0" />
         <Setter Property="VerticalAlignment" Value="Top" />
-        <Setter Property="Fill" Value="{StaticResource ToneBrush}" />
+        <Setter Property="Fill" Value="{StaticResource BrassBrush}" />
     </Style>
 
     <!-- ===== Icons ===== -->

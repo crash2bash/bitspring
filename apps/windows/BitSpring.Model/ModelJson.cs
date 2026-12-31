@@ -54,6 +54,7 @@ namespace BitSpring.Model;
 [JsonSerializable(typeof(Imported))]
 [JsonSerializable(typeof(List<QualityReport>))]
 [JsonSerializable(typeof(QualityReport))]
+[JsonSerializable(typeof(RipResult))]
 [JsonSerializable(typeof(AbxInfo))]
 [JsonSerializable(typeof(AbxProgress))]
 [JsonSerializable(typeof(StreamingStatus))]

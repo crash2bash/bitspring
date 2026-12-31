@@ -21,6 +21,9 @@ public enum FakeScene
 
     /// <summary>The bit-perfect scene while the library scans (1,410 of 2,190), a folder skipped, three files unreadable.</summary>
     Scanning,
+
+    /// <summary>The bit-perfect scene with a report of an earlier run's error waiting to be read.</summary>
+    Crash,
 }
 
 /// <summary>
@@ -148,6 +151,9 @@ public sealed partial class FakeBackend : IBackend
         [LivingRoom] = new OutputVolume { Level = 40, Kind = "device" },
     };
     private int remoteKey = 1;
+    /// <summary>The sleep timer: when its minutes are over (a timestamp of <see cref="time"/>), or set to the end of the track.</summary>
+    private long? sleepAt;
+    private bool sleepAfterTrack;
 
     /// <summary>
     /// The stand-in, playing the first movement 1:17 in, in <paramref name="scene"/> (with
@@ -178,6 +184,7 @@ public sealed partial class FakeBackend : IBackend
         dsp[Q7] = DspOfScene(scene);
         // The design's presets kept, off on the Q7 (it plays bit-perfect); none on a first start.
         eq = scene == FakeScene.Empty ? new FakeEq() : new FakeEq(FakeEq.Design(Q7, playingOn: false));
+        crash = scene == FakeScene.Crash ? DemoCrash : null;
         if (scene == FakeScene.Unplugged)
         {
             Unplug();
@@ -385,6 +392,8 @@ public sealed partial class FakeBackend : IBackend
                 finished = false;
                 position = 0;
                 nowRev++;
+                // (That track is gone; a timer by the clock goes on.)
+                sleepAfterTrack = false;
                 return Null;
             case "set_play_modes":
                 repeat = args.GetProperty("repeat").GetString() switch
@@ -395,6 +404,12 @@ public sealed partial class FakeBackend : IBackend
                 };
                 return Null;
             case "set_fades" or "set_crossfade":
+                return Null;
+            case "set_sleep_timer":
+                sleepAfterTrack = args.TryGetProperty("endOfTrack", out var end) && end.ValueKind == JsonValueKind.True;
+                sleepAt = !sleepAfterTrack && args.TryGetProperty("minutes", out var minutes) && minutes.ValueKind == JsonValueKind.Number && minutes.GetInt32() > 0
+                    ? time.GetTimestamp() + minutes.GetInt32() * 60 * time.TimestampFrequency
+                    : null;
                 return Null;
             case "set_bit_perfect_outputs":
                 return SetBitPerfect(args);
@@ -488,10 +503,22 @@ public sealed partial class FakeBackend : IBackend
 
     private bool Running => active && !paused && !finished;
 
-    /// <summary>The position runs on to now; at the end of a track the queue goes on as the core's does.</summary>
+    /// <summary>The position runs on to now; the sleep timer pauses what plays when its time comes.</summary>
     private void RunClock()
     {
         long now = time.GetTimestamp();
+        if (sleepAt is long due && due <= now)
+        {
+            RunTo(Math.Max(due, since));
+            paused = paused || Running;
+            sleepAt = null;
+        }
+        RunTo(now);
+    }
+
+    /// <summary>The position runs on to <paramref name="now"/>; at the end of a track the queue goes on as the core's does.</summary>
+    private void RunTo(long now)
+    {
         if (Running)
         {
             position += time.GetElapsedTime(since, now).TotalSeconds;
@@ -509,6 +536,13 @@ public sealed partial class FakeBackend : IBackend
         while (Running && test is null && position >= Current.Duration)
         {
             double over = position - Current.Duration;
+            // The sleep timer set to this track's end: what follows waits at its start.
+            if (sleepAfterTrack)
+            {
+                sleepAfterTrack = false;
+                over = 0;
+                paused = true;
+            }
             if (repeat == RepeatMode.One)
             {
                 position = over;
@@ -524,6 +558,7 @@ public sealed partial class FakeBackend : IBackend
                 position = Current.Duration;
                 active = false;
                 finished = true;
+                paused = false;
                 break;
             }
             nowRev++;
@@ -547,7 +582,22 @@ public sealed partial class FakeBackend : IBackend
         Crossfading = Crossfading,
         BitPerfect = Truncating ? false : null,
         SourceTruncated = Truncating ? true : null,
+        Sleep = SleepNow(),
     };
+
+    /// <summary>The sleep timer as the core says it: its end on the clock, and how long that is from now.</summary>
+    private SleepTimer? SleepNow()
+    {
+        if (sleepAt is not long at)
+        {
+            return sleepAfterTrack ? new SleepTimer() : null;
+        }
+        return new SleepTimer
+        {
+            EndsAt = (long)time.GetElapsedTime(0, at).TotalMilliseconds,
+            LeftMs = (long)time.GetElapsedTime(time.GetTimestamp(), at).TotalMilliseconds,
+        };
+    }
 
     private NowPlaying? NowPlayingNow() => active || finished ? NowOf(Current) : null;
 

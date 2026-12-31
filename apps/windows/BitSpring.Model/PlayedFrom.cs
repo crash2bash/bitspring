@@ -61,16 +61,21 @@ public abstract record CoverPlace
     /// <summary>The Tracks section.</summary>
     public sealed record Tracks : CoverPlace;
 
+    /// <summary>The Network section, as it was left (a track found there is in no library).</summary>
+    public sealed record Network : CoverPlace;
+
     /// <summary>That playlist's page.</summary>
     public sealed record Playlist(string Id) : CoverPlace;
 
     /// <summary>
     /// Back to where the queue was started, while the track playing still belongs to it: a track
     /// from elsewhere (added to the queue later) leads to its album. A folder counts the track's
-    /// file anywhere below it; a playlist and the track list take what they were given.
+    /// file anywhere below it; a playlist and the track list take what they were given. A track on
+    /// the network leads to its section, whatever the queue was started from (Android's too).
     /// </summary>
     public static CoverPlace Of(PlayedFrom? from, string trackPath) => from?.Kind switch
     {
+        _ when BitSpring.Model.Network.IsNetworkPath(trackPath) => new Network(),
         PlayedFromKind.Folder when from.Value.Length > 0 && FolderPlace.IsInside(Format.FilePath(trackPath), from.Value) => new Folder(),
         PlayedFromKind.Tracks => new Tracks(),
         PlayedFromKind.Playlist when from.Value.Length > 0 => new Playlist(from.Value),

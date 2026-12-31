@@ -4,10 +4,10 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace BitSpring.Model;
 
 /// <summary>
-/// The Settings page (Settings.svelte): playback (fades, folders played through, crossfade and its
-/// length), the language and star ratings, lyrics from the internet and the phone remote, the settings' backup
-/// (SettingsStore.Backup.cs), and the version. What the
-/// core takes goes to it through the player; the rest is kept in the UI settings under the web
+/// The Settings page (Settings.svelte): playback (fades, folders played through, playing when
+/// headphones are connected, crossfade and its length), the language and star ratings, lyrics
+/// from the internet and the phone remote, the settings' backup (SettingsStore.Backup.cs), and
+/// the version. What the core takes goes to it through the player; the rest is kept in the UI settings under the web
 /// page's keys (<c>language</c>, <c>ratings</c>, <c>lyricsOnline</c>). A language picked shows at
 /// once: the store's <see cref="PlayerStore.Strings"/> change.
 /// </summary>
@@ -55,6 +55,10 @@ public sealed partial class SettingsStore : ObservableObject
     /// <summary>A queue started in the Folders section goes on into the next folder.</summary>
     [ObservableProperty]
     public partial bool FolderPlayOn { get; private set; }
+
+    /// <summary>Paused music plays on at headphones or a DAC plugged in.</summary>
+    [ObservableProperty]
+    public partial bool PlayOnPlug { get; private set; }
 
     [ObservableProperty]
     public partial bool Crossfade { get; private set; }
@@ -113,7 +117,7 @@ public sealed partial class SettingsStore : ObservableObject
 
     private void OnPlayerChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(PlayerStore.Strings) or nameof(PlayerStore.Fades) or nameof(PlayerStore.FolderPlayOn) or nameof(PlayerStore.Crossfade))
+        if (e.PropertyName is nameof(PlayerStore.Strings) or nameof(PlayerStore.Fades) or nameof(PlayerStore.FolderPlayOn) or nameof(PlayerStore.PlayOnPlug) or nameof(PlayerStore.Crossfade))
         {
             Refresh();
         }
@@ -124,6 +128,7 @@ public sealed partial class SettingsStore : ObservableObject
         var s = player.Strings;
         Fades = player.Fades;
         FolderPlayOn = player.FolderPlayOn;
+        PlayOnPlug = player.PlayOnPlug;
         Crossfade = player.Crossfade > 0;
         var lengths = CrossfadeLengths.Select(n => s.T("settings.crossfadeSecs", ("n", s.Num(n)))).ToList();
         if (!lengths.SequenceEqual(CrossfadeChoices))
@@ -163,6 +168,14 @@ public sealed partial class SettingsStore : ObservableObject
         if (on != player.FolderPlayOn)
         {
             player.SetFolderPlayOn(on);
+        }
+    }
+
+    public void SetPlayOnPlug(bool on)
+    {
+        if (on != player.PlayOnPlug)
+        {
+            player.SetPlayOnPlug(on);
         }
     }
 

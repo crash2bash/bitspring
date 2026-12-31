@@ -52,6 +52,17 @@ public sealed partial class LibraryStore
     [ObservableProperty]
     public partial bool AlbumFavorite { get; private set; }
 
+    /// <summary>Where its files are: the folder that holds them all ("" with none: they are in more than one library folder).</summary>
+    [ObservableProperty]
+    public partial string AlbumPlace { get; private set; } = "";
+
+    /// <summary>That folder when it can be left out of the library: inside a library folder, not one itself (those are the music folders dialog's). Null: nothing to offer.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAlbumFolder))]
+    public partial FolderNode? AlbumFolder { get; private set; }
+
+    public bool HasAlbumFolder => AlbumFolder is not null;
+
     /// <summary>The name of the section the album was opened from, the breadcrumb's first step ("Albums").</summary>
     [ObservableProperty]
     public partial string AlbumCrumb { get; private set; } = "";
@@ -73,7 +84,10 @@ public sealed partial class LibraryStore
             AlbumTracks = [];
             AlbumFacts = AlbumFormat = AlbumDynamics = "";
             AlbumFavorite = false;
+            AlbumFolder = null;
+            AlbumPlace = "";
             QualityWords();
+            RipWords();
             return;
         }
         AlbumTracks = TracksOf(open.Album);
@@ -81,7 +95,11 @@ public sealed partial class LibraryStore
         AlbumFormat = s.AlbumFormat(open.Album);
         AlbumDynamics = s.DynamicsLine(albumDynamics.GetValueOrDefault(open.Id));
         AlbumFavorite = marks.FavAlbums.Contains(open.Id);
+        var place = FolderHolding([.. AlbumTracks.Select(t => t.Path)]);
+        AlbumPlace = place?.Path ?? "";
+        AlbumFolder = place?.Parent is not null ? place : null;
         QualityOnOpen();
+        RipOnOpen();
     }
 
     /// <summary>The heart beside the album's title.</summary>
@@ -230,14 +248,26 @@ public sealed partial class LibraryStore
     }
 
     /// <summary>
-    /// "Don't show this folder" (the Folders section's menu): skipped, with everything in it, as
-    /// the music folders dialog skips one; the section steps out of it if it was inside.
+    /// "Don't show this folder" (the Folders section's menu, the album page's): skipped, with
+    /// everything in it, as the music folders dialog skips one; the section steps out of it if it
+    /// was inside, and the page of an album in it closes.
     /// </summary>
     public async Task SkipFolderAsync(FolderNode folder)
     {
         string? parent = folder.Parent?.Path;
+        string? shown = OpenAlbum?.Id;
+        bool within = AlbumPlace.Length > 0 && FolderPlace.IsInside(AlbumPlace, folder.Path);
         await FolderCommandAsync(api.LibrarySkipFolderAsync(folder.Path));
-        if (FolderError is null && FolderPath is { } open && FolderPlace.IsInside(open, folder.Path))
+        if (FolderError is not null)
+        {
+            return;
+        }
+        // (The scan that takes the album out of the library comes later.)
+        if (within && OpenAlbum?.Id == shown)
+        {
+            CloseAlbum();
+        }
+        if (FolderPath is { } open && FolderPlace.IsInside(open, folder.Path))
         {
             FolderPath = parent;
             Recompute();
