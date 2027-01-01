@@ -16,6 +16,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use symphonia::core::io::MediaSource;
 
 use crate::decode::{Track, TrackMeta, WINDOW_BYTES};
+use crate::wavpack_dsd::Blocks;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -152,37 +153,34 @@ fn open_source(path: &Path, kind: Kind) -> Result<(Info, Box<dyn Source>)> {
     Ok((info, source))
 }
 
-/// The audio of a file, its tags left unread. `head`: only so many bytes of a WavPack or TTA
-/// file (otherwise read whole) past an ID3v2 tag in front, for what its start decodes to; the
-/// blocks or frames cut off at the end are left out.
+/// The audio of a file, its tags left unread: only what tells its format is read here (an
+/// album in one file takes gigabytes), the rest as it is decoded. `head`: only so many bytes of
+/// a WavPack or TTA file past an ID3v2 tag in front, for what its start decodes to; the blocks
+/// or frames cut off at the end are left out.
 fn open_audio(path: &Path, kind: Kind, head: Option<u64>) -> Result<(Info, Box<dyn Source>)> {
-    let read = || -> Result<Vec<u8>> {
-        let Some(n) = head else { return std::fs::read(path).with_context(|| format!("open {}", path.display())) };
-        let mut f = File::open(path).with_context(|| format!("open {}", path.display()))?;
-        // (A cover in it can take megabytes.)
-        let tag = leading_tag(&mut f);
-        f.seek(SeekFrom::Start(tag))?;
-        let mut bytes = Vec::new();
-        f.take(n).read_to_end(&mut bytes)?;
-        Ok(bytes)
-    };
+    let mut file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let meta = TrackMeta::default();
     match kind {
         Kind::Ape => {
-            let file = BufReader::new(File::open(path).with_context(|| format!("open {}", path.display()))?);
-            let (info, ape) = Ape::open(file)?;
+            let (info, ape) = Ape::open(BufReader::new(file))?;
             Ok((info, Box::new(ape)))
         }
         Kind::WavPack => {
-            let w = WavPack::new(read()?)?;
+            let len = file.metadata()?.len();
+            let part = match head {
+                Some(n) => {
+                    // (A cover in it can take megabytes.)
+                    let tag = leading_tag(&mut file);
+                    tag..len.min(tag + n)
+                }
+                None => 0..len,
+            };
+            let w = WavPack::open(Blocks::within(file, part, u64::MAX))?;
             let info = Info { kind, sample_rate: w.rate, channels: w.channels, bits: w.bits, float: w.float, frames: w.frames, meta };
             Ok((info, Box::new(w)))
         }
         Kind::Tta => {
-            let mut t = Tta::new(read()?)?;
-            if head.is_some() {
-                t.count = t.whole_frames();
-            }
+            let t = Tta::open(file, head)?;
             let h = t.header();
             let info = Info { kind, sample_rate: h.sample_rate, channels: h.channels as usize, bits: h.bits_per_sample as u32, float: false, frames: h.total_samples as u64, meta };
             Ok((info, Box::new(t)))
@@ -517,12 +515,15 @@ impl<R: Read + Seek + Send> Source for Ape<R> {
 // WavPack
 // ---------------------------------------------------------------------------------------------
 
-/// The file in memory, cut into its blocks (each decodes on its own).
+/// The file, read a block at a time (each decodes on its own).
 struct WavPack {
-    bytes: Vec<u8>,
-    /// (byte range, first frame, frames) of each block that carries audio.
-    blocks: Vec<(std::ops::Range<usize>, u64, u32)>,
-    next: usize,
+    blocks: Blocks,
+    /// The first block with audio: its offset, first frame and frames.
+    first: (u64, u64, u32),
+    /// The frame the next block starts at, unless blocks are missing.
+    at: u64,
+    /// The block being decoded, as it is in the file.
+    block: Vec<u8>,
     rate: u32,
     channels: usize,
     bits: u32,
@@ -531,53 +532,59 @@ struct WavPack {
 }
 
 impl WavPack {
-    fn new(bytes: Vec<u8>) -> Result<Self> {
-        let mut blocks = Vec::new();
-        let mut at = 0;
+    /// Reads the first block, and the others' headers when it doesn't say how many frames
+    /// there are (an encoder that was fed from a pipe).
+    fn open(mut blocks: Blocks) -> Result<Self> {
+        // (Said by the block at the start, which may be one without audio.)
         let mut total = None;
-        while at + wavicle::block::HEADER_LEN <= bytes.len() {
-            if &bytes[at..at + 4] != b"wvpk" {
-                // Tags (APEv2, ID3v1) at the end, or garbage: look for the next block.
-                match bytes[at + 1..].windows(4).position(|w| w == b"wvpk") {
-                    Some(p) => at += 1 + p,
-                    None => break,
-                }
-                continue;
+        let (at, h) = loop {
+            let (at, h) = blocks.next_header()?.ok_or_else(|| anyhow!("WavPack: no audio"))?;
+            total = total.or(h.total.filter(|_| h.index == 0));
+            if h.samples > 0 {
+                break (at, h);
             }
-            let h = wavicle::BlockHeader::parse(&bytes[at..]).map_err(|e| anyhow!("WavPack: {e}"))?;
-            let len = h.block_len();
-            if at + len > bytes.len() {
-                break;
-            }
-            if h.block_index == 0 && total.is_none() {
-                total = h.total_samples;
-            }
-            if h.block_samples > 0 {
-                blocks.push((at..at + len, h.block_index, h.block_samples));
-            }
-            at += len;
-        }
-        let first = blocks.first().ok_or_else(|| anyhow!("WavPack: no audio"))?;
+            blocks.skip(at, &h);
+        };
+        let mut block = Vec::new();
+        blocks.next_block(&mut block)?.ok_or_else(|| anyhow!("WavPack: no audio"))?;
         // The format, from decoding the first block.
-        let d = wavicle::decode_stream(&bytes[first.0.clone()]).map_err(|e| anyhow!("WavPack: {e}"))?;
-        let frames = total.unwrap_or_else(|| blocks.iter().map(|b| b.1 + b.2 as u64).max().unwrap_or(0));
+        let d = wavicle::decode_stream(&block).map_err(|e| anyhow!("WavPack: {e}"))?;
+        let frames = match total {
+            Some(total) => total,
+            None => (h.index + h.samples as u64).max(blocks.walk_to_end(h.index)?),
+        };
+        blocks.pos = at;
         // The bits actually used: the header gives the container width (16/24/32).
-        Ok(Self { rate: d.sample_rate, channels: d.channels as usize, bits: d.bits_per_sample, float: d.is_float, frames, bytes, blocks, next: 0 })
+        Ok(Self { rate: d.sample_rate, channels: d.channels as usize, bits: d.bits_per_sample, float: d.is_float, frames, blocks, first: (at, h.index, h.samples), at: h.index, block })
     }
 }
 
 impl Source for WavPack {
     fn seek(&mut self, frame: u64) -> Result<usize> {
-        let i = self.blocks.iter().rposition(|b| b.1 <= frame).unwrap_or(0);
-        self.next = i;
-        Ok((frame - self.blocks[i].1.min(frame)) as usize)
+        let (at, first, frames) = self.first;
+        let found = if frame < first + frames as u64 { None } else { self.blocks.find(frame)? };
+        let index = found.unwrap_or_else(|| {
+            self.blocks.pos = at;
+            first
+        });
+        self.at = index;
+        Ok((frame - index.min(frame)) as usize)
     }
 
     fn next(&mut self) -> Result<Option<Vec<i32>>> {
-        let Some((range, ..)) = self.blocks.get(self.next).cloned() else { return Ok(None) };
-        self.next += 1;
-        let d = wavicle::decode_stream(&self.bytes[range]).map_err(|e| anyhow!("WavPack: {e}"))?;
-        Ok(Some(d.samples))
+        while let Some(h) = self.blocks.next_block(&mut self.block)? {
+            if h.samples > 0 {
+                // (A header damaged is passed over as junk. An error, as for a block's audio:
+                // what follows would play earlier than it is.)
+                if h.index > self.at {
+                    bail!("WavPack: damaged at frame {}", self.at);
+                }
+                self.at = h.index + h.samples as u64;
+                let d = wavicle::decode_stream(&self.block).map_err(|e| anyhow!("WavPack: {e}"))?;
+                return Ok(Some(d.samples));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -585,36 +592,59 @@ impl Source for WavPack {
 // True Audio
 // ---------------------------------------------------------------------------------------------
 
-/// The file in memory; the decoder (which borrows it) is made for each frame.
+/// The file, read a frame at a time by the table in its header.
 struct Tta {
-    bytes: Vec<u8>,
+    file: File,
+    /// Where the stream starts in the file (past a tag in front): the table counts from there.
+    base: u64,
+    /// The stream's start, its header and the table of its frames in it. The decoder (which
+    /// borrows it) is made for each frame.
+    table: Vec<u8>,
+    /// The frame being decoded, as it is in the file.
+    frame: Vec<u8>,
     next: usize,
     count: usize,
 }
 
 impl Tta {
-    fn new(bytes: Vec<u8>) -> Result<Self> {
-        let count = oxideav_tta::Decoder::new(&bytes).map_err(|e| anyhow!("TTA: {e}"))?.frames.len();
-        Ok(Self { bytes, next: 0, count })
+    /// `head`: only the frames that lie whole in so many bytes of the stream.
+    fn open(mut file: File, head: Option<u64>) -> Result<Self> {
+        let base = leading_tag(&mut file);
+        let len = file.metadata()?.len().saturating_sub(base);
+        let end = head.map_or(len, |n| n.min(len));
+        file.seek(SeekFrom::Start(base))?;
+        let mut start = (&mut file).take(end);
+        let mut table = Vec::new();
+        let count = loop {
+            let more = start.by_ref().take(TTA_TABLE_STEP).read_to_end(&mut table)?;
+            match oxideav_tta::Decoder::new(&table) {
+                // The table goes on (over four hours of music).
+                Err(oxideav_tta::Error::Truncated) if more > 0 => {}
+                Err(e) => bail!("TTA: {e}"),
+                Ok(d) if head.is_some() => break d.frames.iter().take_while(|f| f.file_offset + f.disk_size as u64 <= end).count(),
+                // (A file cut short: an error, once playing gets there.)
+                Ok(d) => break d.frames.len(),
+            }
+        };
+        Ok(Self { file, base, table, frame: Vec::new(), next: 0, count })
     }
 
     fn header(&self) -> oxideav_tta::StreamHeader {
-        oxideav_tta::Decoder::new(&self.bytes).expect("parsed in new").header
-    }
-
-    /// The frames from the start that lie whole in the bytes (all of them, in a whole file).
-    fn whole_frames(&self) -> usize {
-        let d = oxideav_tta::Decoder::new(&self.bytes).expect("parsed in new");
-        d.frames.iter().take_while(|f| f.file_offset + f.disk_size as u64 <= self.bytes.len() as u64).count()
+        oxideav_tta::Decoder::new(&self.table).expect("parsed in open").header
     }
 }
+
+/// How much of a TTA file's start is read at a time until its table is in: a table of four
+/// hours of music.
+const TTA_TABLE_STEP: u64 = 64 << 10;
 
 impl Source for Tta {
     fn seek(&mut self, frame: u64) -> Result<usize> {
         if frame == 0 {
+            self.next = 0;
             return Ok(0);
         }
-        let d = oxideav_tta::Decoder::new(&self.bytes).map_err(|e| anyhow!("TTA: {e}"))?;
+        let d = oxideav_tta::Decoder::new(&self.table).map_err(|e| anyhow!("TTA: {e}"))?;
         let p = d.seek_to_sample(frame).map_err(|e| anyhow!("TTA: {e}"))?;
         self.next = p.frame_index;
         Ok(p.sample_offset_in_frame as usize)
@@ -624,8 +654,13 @@ impl Source for Tta {
         if self.next >= self.count {
             return Ok(None);
         }
-        let d = oxideav_tta::Decoder::new(&self.bytes).map_err(|e| anyhow!("TTA: {e}"))?;
-        let samples = d.decode_frame_at(self.next).map_err(|e| anyhow!("TTA frame {}: {e}", self.next))?;
+        let d = oxideav_tta::Decoder::new(&self.table).map_err(|e| anyhow!("TTA: {e}"))?;
+        let f = &d.frames[self.next];
+        self.file.seek(SeekFrom::Start(self.base + f.file_offset))?;
+        self.frame.clear();
+        // (As much as is there: the size is the file's word, a file cut short has less.)
+        (&mut self.file).take(f.disk_size as u64).read_to_end(&mut self.frame)?;
+        let samples = oxideav_tta::decode_frame(&d.header, f, &self.frame).map_err(|e| anyhow!("TTA frame {}: {e}", self.next))?;
         self.next += 1;
         Ok(Some(samples))
     }
@@ -966,6 +1001,135 @@ mod tests {
             parts.push((t.significant_bits(), Some(want)));
         }
         assert!(parts.iter().all(|(got, want)| got == want), "{parts:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Ten seconds that don't compress, so the files are long enough to be searched in.
+    fn noise() -> Vec<i32> {
+        let mut x = 1u32;
+        std::iter::repeat_with(|| {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 16) as i32 - 32_768
+        })
+        .take(10 * 44_100 * 2)
+        .collect()
+    }
+
+    fn rest(source: &mut dyn Source) -> Vec<i32> {
+        let mut all = Vec::new();
+        while let Some(block) = source.next().unwrap() {
+            all.extend(block);
+        }
+        all
+    }
+
+    /// WavPack and TTA are read from the disk as they decode: from any frame on they give what
+    /// decoding from the start gives there.
+    #[test]
+    fn found_in_the_file_from_any_frame() {
+        let dir = std::env::temp_dir().join(format!("bitspring-lossless-seek-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let samples = noise();
+        let frames = samples.len() as u64 / 2;
+        let params = wavicle::EncodeParams { channels: 2, sample_rate: 44_100, bits_per_sample: 16 };
+        let wv = wavicle::encode_int(params, &samples).unwrap();
+        let tta = oxideav_tta::encode(&samples, 2, 16, 44_100).unwrap();
+        let mut tagged = b"ID3\x04\x00\x00\x00\x00\x00\x05".to_vec();
+        tagged.extend([0u8; 5]);
+        tagged.extend(&tta);
+        // Blocks that don't say how many frames there are, a megabyte and a half of junk among
+        // them and a tag after.
+        let starts: Vec<usize> = (0..wv.len() - 4).filter(|&i| &wv[i..i + 4] == b"wvpk").collect();
+        assert!(starts.len() > 8, "{} blocks", starts.len());
+        let mut piped = wv.clone();
+        for &at in &starts {
+            piped[at + 12..at + 16].fill(0xff);
+        }
+        piped.splice(starts[5]..starts[5], std::iter::repeat_n(0u8, 3 << 19));
+        piped.extend(b"APETAGEX, or what else follows the last block");
+        for (name, bytes) in [("a.wv", &wv), ("piped.wv", &piped), ("a.tta", &tta), ("tagged.tta", &tagged)] {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            let (info, mut source) = open_audio(&p, Kind::of(&p).unwrap(), None).unwrap();
+            assert_eq!((info.frames, info.sample_rate, info.channels, info.bits), (frames, 44_100, 2, 16), "{name}");
+            assert!(rest(&mut *source) == samples, "{name}");
+            for frame in [0, 1, 22_049, 22_050, 44_100, 200_001, 333_333, frames - 1, 5] {
+                let skip = source.seek(frame).unwrap();
+                assert!(rest(&mut *source)[skip * 2..] == samples[frame as usize * 2..], "{name} from {frame}");
+            }
+        }
+        // Cut short: what is there plays, as long as the header says it would be.
+        let p = dir.join("cut.wv");
+        std::fs::write(&p, &wv[..starts[6] + 100]).unwrap();
+        let (info, mut source) = open_audio(&p, Kind::WavPack, None).unwrap();
+        let got = rest(&mut *source);
+        assert_eq!(info.frames, frames);
+        assert!(!got.is_empty() && got.len() < samples.len() && got == samples[..got.len()]);
+        // One that doesn't say how long it is: as long as its whole blocks.
+        let last = piped.windows(4).rposition(|w| w == b"wvpk").unwrap();
+        std::fs::write(&p, &piped[..last + 100]).unwrap();
+        let (info, mut source) = open_audio(&p, Kind::WavPack, None).unwrap();
+        assert_eq!(rest(&mut *source).len() as u64, info.frames * 2);
+        // One whose length only a block without audio in front says.
+        let mut told = wv[..32].to_vec();
+        told[4..8].copy_from_slice(&24u32.to_le_bytes());
+        told[20..24].fill(0);
+        told.extend(&piped[..last + 100]);
+        std::fs::write(&p, &told).unwrap();
+        assert_eq!(open_audio(&p, Kind::WavPack, None).unwrap().0.frames, frames);
+        // A block whose header is damaged: an error there, and nothing plays out of its place.
+        let mut damaged = wv.clone();
+        damaged[starts[6] + 9] = 0;
+        std::fs::write(&p, &damaged).unwrap();
+        let (_, mut source) = open_audio(&p, Kind::WavPack, None).unwrap();
+        let error = std::iter::repeat_with(|| source.next()).take(20).find_map(Result::err).unwrap();
+        assert!(error.to_string().starts_with("WavPack: damaged at frame"), "{error}");
+        let skip = source.seek(frames - 1).unwrap();
+        assert!(rest(&mut *source)[skip * 2..] == samples[samples.len() - 2..]);
+        let p = dir.join("cut.tta");
+        std::fs::write(&p, &tta[..tta.len() / 2]).unwrap();
+        let (info, mut source) = open_audio(&p, Kind::Tta, None).unwrap();
+        assert_eq!(info.frames, frames);
+        assert!(source.next().unwrap().unwrap()[..] == samples[..info.sample_rate as usize * 256 / 245 * 2]);
+        let error = std::iter::repeat_with(|| source.next()).take(20).find_map(Result::err).unwrap();
+        assert!(error.to_string().starts_with("TTA frame"), "{error}");
+        // Looked at from its start only, the frames that are there are all there is; and no
+        // more is read for the table than was asked for.
+        let mut got = 0;
+        pcm16(&p, |s| {
+            got += s.len();
+            true
+        })
+        .unwrap();
+        assert!(got > 0 && got < samples.len());
+        assert!(pcm16_within(&p, 30, |_| true).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Listing a file takes its start and its tags, and finding a place in it a few looks,
+    /// however long it is (an album's image is looked at again at every scan): a terabyte, most
+    /// of it a hole.
+    #[cfg(unix)]
+    #[test]
+    fn a_long_file_is_not_read_whole() {
+        let dir = std::env::temp_dir().join(format!("bitspring-lossless-long-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let samples: Vec<i32> = noise();
+        let params = wavicle::EncodeParams { channels: 2, sample_rate: 44_100, bits_per_sample: 16 };
+        for (name, bytes) in [
+            ("a.wv", wavicle::encode_int(params, &samples).unwrap()),
+            ("a.tta", oxideav_tta::encode(&samples, 2, 16, 44_100).unwrap()),
+        ] {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            File::options().write(true).open(&p).unwrap().set_len(1 << 40).unwrap();
+            let (info, _) = crate::library::scan_file(&p).unwrap();
+            assert_eq!((info.duration, info.bits, info.size), (10.0, Some(16), 1 << 40), "{name}");
+            let (_, mut source) = open_audio(&p, Kind::of(&p).unwrap(), None).unwrap();
+            let skip = source.seek(333_333).unwrap();
+            let got = source.next().unwrap().unwrap();
+            assert!(got[skip * 2..] == samples[333_333 * 2..][..got.len() - skip * 2], "{name}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
