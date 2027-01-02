@@ -392,7 +392,7 @@
   "lib.allFilesTitle": "Android verbirgt einen Teil deiner Musik",
   "lib.allFilesCard": "Ohne Zugriff auf alle Dateien sieht der Player keine DSD-Dateien (DSF, DFF), SACD-ISO-Abbilder, CUE-Dateien sowie ZIP- und RAR-Archive. Mit dem Zugriff findet BitSpring sie in allen Ordnern und auf Speicherkarten.",
   "lib.allowAccess": "Zugriff erlauben",
-  "lib.oneFileHint": "Das ganze Album in einer Datei? Android verbirgt die CUE-Datei vor BitSpring, bis du den Zugriff auf den Ordner erlaubst.",
+  "lib.oneFileHint": "Das ganze Album in einer Datei? Android verbirgt die CUE-Datei vor BitSpring, bis du den Zugriff erlaubst.",
   "lib.hideFolderAsk": "Ordner „{name}“ mit allem, was darin liegt, überspringen?",
   "lib.iosOnlyFolder": "Das iPhone gibt einer App nur ihren eigenen Ordner, deshalb gibt es hier keine anderen Ordner zur Auswahl.",
   "lib.skipHelp": "Ein übersprungener Ordner bleibt mit allem, was darin liegt, außerhalb der Mediathek: praktisch für Klingeltöne, Anrufaufzeichnungen oder Podcasts. Playlists behalten ihre Titel.",

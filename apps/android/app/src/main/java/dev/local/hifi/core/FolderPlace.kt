@@ -56,18 +56,26 @@ fun albumFolder(paths: List<String>, libraryFolders: List<String>): String? {
 
 /**
  * Android: the album is one long file (20 minutes or more) in a folder whose CUE sheets Android
- * hides: most likely a CD ripped to one file whose sheet the app can't see. The library folder
- * to ask for (the outermost that holds it, or the one below a storage's root: [pickable]), or
- * null, also when it is in a folder already [granted].
+ * hides: most likely a CD ripped to one file whose sheet the app can't see. The outermost library
+ * folder that holds it, or null, also when it is in a folder already [granted].
  */
-fun sheetFolder(tracks: List<LibTrack>, hidden: List<String>, granted: List<String> = emptyList()): String? {
+private fun hidingFolder(tracks: List<LibTrack>, hidden: List<String>, granted: List<String>): String? {
     if (tracks.size != 1 || tracks[0].duration < 20 * 60) return null
     val path = tracks[0].path
     // Already given (a folder inside a whole storage), or the app's own folder: its sheets are read.
     if ("/Android/data/" in path || granted.any { isInside(path, it) }) return null
-    val outer = hidden.filter { isInside(path, it) }.minByOrNull { it.length } ?: return null
-    return pickable(outer, path)
+    return hidden.filter { isInside(path, it) }.minByOrNull { it.length }
 }
+
+/** Android most likely hides the album's CUE sheet ([hidingFolder]): what "All files access"
+ *  would show, wherever the file lies. */
+fun sheetHidden(tracks: List<LibTrack>, hidden: List<String>, granted: List<String> = emptyList()): Boolean =
+    hidingFolder(tracks, hidden, granted) != null
+
+/** The folder to ask the picker for to see that sheet: the library folder that holds the album,
+ *  or the one below a storage's root ([pickable]). Null when there is none to ask for. */
+fun sheetFolder(tracks: List<LibTrack>, hidden: List<String>, granted: List<String> = emptyList()): String? =
+    hidingFolder(tracks, hidden, granted)?.let { pickable(it, tracks[0].path) }
 
 /**
  * The folder to ask the system's picker for, for [path] in library folder [folder]: the folder

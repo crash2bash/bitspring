@@ -392,7 +392,7 @@
   "lib.allFilesTitle": "Android ascunde o parte din muzică",
   "lib.allFilesCard": "Fără acces la toate fișierele, playerul nu vede fișierele DSD (DSF, DFF), imaginile SACD ISO, fișierele CUE și arhivele zip și rar. Cu acest acces, BitSpring le găsește în toate dosarele și pe cardurile de memorie.",
   "lib.allowAccess": "Permite accesul",
-  "lib.oneFileHint": "Tot albumul într-un singur fișier? Android îi ascunde fișierul CUE de BitSpring până când permiți accesul la dosar.",
+  "lib.oneFileHint": "Tot albumul într-un singur fișier? Android îi ascunde fișierul CUE de BitSpring până când permiți accesul.",
   "lib.hideFolderAsk": "Omiți dosarul „{name}” cu tot ce conține?",
   "lib.iosOnlyFolder": "iPhone-ul îi dă unei aplicații doar propriul dosar, așa că nu există alte dosare de ales.",
   "lib.skipHelp": "Un dosar omis rămâne în afara bibliotecii cu tot ce conține: util pentru tonuri de apel, înregistrări de apeluri sau podcasturi. Playlisturile își păstrează piesele.",

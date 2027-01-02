@@ -392,7 +392,7 @@
   "lib.allFilesTitle": "Android oculta parte de la música",
   "lib.allFilesCard": "Sin acceso a todos los archivos, el reproductor no ve los archivos DSD (DSF, DFF), las imágenes SACD ISO, las hojas CUE ni los archivos comprimidos zip y rar. Con él, BitSpring los encuentra en todas las carpetas y en las tarjetas de memoria.",
   "lib.allowAccess": "Permitir acceso",
-  "lib.oneFileHint": "¿Todo el álbum en un solo archivo? Android le oculta su hoja CUE a BitSpring hasta que permitas el acceso a la carpeta.",
+  "lib.oneFileHint": "¿Todo el álbum en un solo archivo? Android le oculta su hoja CUE a BitSpring hasta que permitas el acceso.",
   "lib.hideFolderAsk": "¿Omitir la carpeta «{name}» con todo lo que contiene?",
   "lib.iosOnlyFolder": "El iPhone solo da a cada app su propia carpeta, así que no hay otras carpetas que elegir.",
   "lib.skipHelp": "Una carpeta omitida queda fuera de la biblioteca con todo lo que contiene: útil para tonos de llamada, grabaciones de llamadas o podcasts. Las playlists conservan sus pistas.",

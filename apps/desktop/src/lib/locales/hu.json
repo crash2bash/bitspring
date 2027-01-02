@@ -392,7 +392,7 @@
   "lib.allFilesTitle": "Az Android elrejti a zene egy részét",
   "lib.allFilesCard": "Az összes fájlhoz való hozzáférés nélkül a lejátszó nem látja a DSD-fájlokat (DSF, DFF), a SACD ISO-képfájlokat, a CUE-fájlokat, valamint a zip- és rar-archívumokat. A hozzáféréssel a BitSpring minden mappában és a memóriakártyákon is megtalálja őket.",
   "lib.allowAccess": "Hozzáférés engedélyezése",
-  "lib.oneFileHint": "Az egész album egy fájlban? Az Android elrejti a CUE-fájlját a BitSpring elől, amíg nem engedélyezed a hozzáférést a mappához.",
+  "lib.oneFileHint": "Az egész album egy fájlban? Az Android elrejti a CUE-fájlját a BitSpring elől, amíg nem engedélyezed a hozzáférést.",
   "lib.hideFolderAsk": "Kimaradjon a(z) „{name}” mappa a teljes tartalmával együtt?",
   "lib.iosOnlyFolder": "Az iPhone egy appnak csak a saját mappáját adja oda, így nincs más választható mappa.",
   "lib.skipHelp": "A kihagyott mappa a teljes tartalmával együtt kimarad a könyvtárból: hasznos csengőhangokhoz, hívásfelvételekhez vagy podcastokhoz. A lejátszási listák megtartják a számaikat.",

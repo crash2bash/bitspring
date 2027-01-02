@@ -14,6 +14,7 @@ import dev.local.hifi.core.parentOf
 import dev.local.hifi.core.pickable
 import dev.local.hifi.core.removableCount
 import dev.local.hifi.core.sheetFolder
+import dev.local.hifi.core.sheetHidden
 import dev.local.hifi.core.volumeOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -68,6 +69,22 @@ class FolderPlaceTest {
         assertNull(sheetFolder(listOf(tr("$music/Rips/cd.flac", 5 * 60.0)), hidden))
         assertNull(sheetFolder(listOf(tr("$music/a.flac", 45 * 60.0), tr("$music/b.flac", 45 * 60.0)), hidden))
         assertNull(sheetFolder(listOf(tr("/other/cd.flac", 45 * 60.0)), hidden))
+    }
+
+    @Test
+    fun allFilesAccessIsOfferedWhereverTheSheetIsHidden() {
+        val root = "/storage/emulated/0"
+        val hidden = listOf(root)
+        // Also where the picker has no folder to give: right in the storage's root or in Download.
+        for (path in listOf("$root/Music/Rips/cd.flac", "$root/cd.flac", "$root/Download/cd.flac")) {
+            assertTrue(path, sheetHidden(listOf(tr(path, 45 * 60.0)), hidden))
+        }
+        assertFalse(sheetHidden(listOf(tr("$music/cd.flac", 5 * 60.0)), hidden))
+        assertFalse(sheetHidden(listOf(tr("$music/a.flac", 45 * 60.0), tr("$music/b.flac", 45 * 60.0)), hidden))
+        // Every file is read already (nothing hidden), or this folder's are.
+        assertFalse(sheetHidden(listOf(tr("$music/cd.flac", 45 * 60.0)), emptyList()))
+        assertFalse(sheetHidden(listOf(tr("$music/cd.flac", 45 * 60.0)), hidden, listOf(music)))
+        assertFalse(sheetHidden(listOf(tr("$root/Android/data/app.bitspring.player/files/Music/cd.flac", 45 * 60.0)), hidden))
     }
 
     @Test

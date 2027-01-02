@@ -235,7 +235,7 @@ private fun FolderItem(r: FolderRow, info: LibrarySubfolder?, onRun: (suspend Pl
 
 /** Whether this build asks for "All files access" (the website and 4PDA builds, on Android 11+). */
 @Composable
-private fun rememberAllFilesOffered(): Boolean {
+internal fun rememberAllFilesOffered(): Boolean {
     val ctx = LocalContext.current
     return remember { AllFilesAccess.offered(ctx) }
 }
