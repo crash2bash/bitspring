@@ -30,6 +30,7 @@ import dev.local.hifi.core.MarksStore
 import dev.local.hifi.core.PlayerApi
 import dev.local.hifi.core.PlayerState
 import dev.local.hifi.core.Plugged
+import dev.local.hifi.core.RatingAsk
 import dev.local.hifi.core.playOnPlug
 import dev.local.hifi.core.ResumeStore
 import dev.local.hifi.core.UiSettings
@@ -84,6 +85,9 @@ class AppCore(private val app: App, val backend: Backend) {
     val checks = AlbumChecks(api, scope, library)
     val crashes = CrashReports(api, scope)
 
+    /** When to open Google Play's rating window; null in the builds that have none. */
+    val rating: RatingAsk? = if (StoreReview.AVAILABLE && backend !is FakeBackend) RatingAsk(settings) else null
+
     /** Debug builds (`--es usbAccess denied|granted|real`): what the screens take Android's answer
      *  about a USB DAC to be, to show the refused state without refusing anything. */
     var usbAccessOverride: Boolean? = null
@@ -112,6 +116,13 @@ class AppCore(private val app: App, val backend: Backend) {
         // (Android says "becoming noisy" only while something plays.)
         player.onOutputGone = { PlaybackService.staysPaused() }
         watchWidgets(app)
+        rating?.let { r ->
+            player.onPlayedOut = {
+                r.trackPlayed()
+                Log.i(App.TAG, "rating: ${r.tracks} of ${RatingAsk.TRACKS} tracks played to the end")
+            }
+            scope.launch { snapshotFlow { player.troubled }.collect { if (it) r.trouble() } }
+        }
         crashes.load()
         // (The stand-in has no updates to look for.)
         if (backend !is FakeBackend) updates.start()

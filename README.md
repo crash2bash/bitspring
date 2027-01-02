@@ -128,5 +128,6 @@ npm run build:appstore        # Mac App Store build (sandboxed, no streaming or 
 
 BitSpring player is licensed under the [GNU General Public License, version 3 only](LICENSE).
 Versions already distributed under MIT may still be used under those terms. [NOTICE](NOTICE)
-preserves the original copyright and license notices. Third-party components retain their
-own licenses. The separate website source is licensed under [MIT](apps/website/LICENSE).
+preserves the original copyright and license notices, and adds a permission to combine the
+player with Google's In-App Review library, as the Google Play build does. Third-party
+components retain their own licenses. The separate website source is licensed under [MIT](apps/website/LICENSE).

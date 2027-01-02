@@ -35,6 +35,17 @@ for every build type, so it says `enabled` in the website's debug and benchmark 
 those must never fetch or install the published APK. The Kotlin namespace is `dev.local.hifi` in every flavor (the JNI
 names Rust exports depend on it).
 
+And one part only `play` has: Google Play's own window with the stars (Google's In-App Review
+library, `src/play/java`; the other two get a stand-in without the library, `src/noreview`). It
+opens once in the app's life: after 10 tracks played to their end, not in the first opening, with
+nothing having failed in this one, at a quiet moment on the Library tab (`core/RatingAsk.kt`,
+`MainActivity.offerRating`). Play allows no question before it, and no button that opens it. The
+real window comes only to a copy installed from Play (an internal testing track or internal app
+sharing will do, under an account that hasn't rated the app yet); a debug build goes through the
+same steps with Google's stand-in, which shows nothing: `adb logcat -s BitSpring | grep rating`.
+Google's library isn't free software: the permission to combine the GPL app with it is in the
+root `NOTICE`. Another closed library would need one of its own.
+
 The Network tab (media servers and shared folders, `docs/network-sources.md`) is in all three.
 Its words are this app's own for now, in `app/src/main/assets/locales-android/<code>.json`,
 read over the shared `apps/desktop/src/lib/locales` (a key there of the same name gives way).

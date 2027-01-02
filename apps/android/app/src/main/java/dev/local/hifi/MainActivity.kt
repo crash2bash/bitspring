@@ -41,10 +41,12 @@ import dev.local.hifi.core.DsdStepped
 import dev.local.hifi.core.DspSettings
 import dev.local.hifi.core.FilterStepped
 import dev.local.hifi.core.PlayerApi
+import dev.local.hifi.core.RatingAsk
 import dev.local.hifi.i18n.Strings
 import dev.local.hifi.i18n.resolveLocale
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -62,6 +64,12 @@ class MainActivity : ComponentActivity() {
 
         private const val REQUEST_STORAGE = 1
         private const val REQUEST_FOLDER = 2
+
+        /** How long nothing is touched on the Library tab before a rating is asked for. */
+        private const val RATING_CALM_MS = 1_500L
+
+        /** The Play Store's answer is waited for this long. */
+        private const val RATING_WAIT_MS = 5_000L
         private var current: WeakReference<MainActivity>? = null
 
         /**
@@ -144,6 +152,7 @@ class MainActivity : ComponentActivity() {
                 // Ask the engine how it stands only while the app can be seen.
                 repeatOnLifecycle(Lifecycle.State.STARTED) { model.core.whileVisible() }
             }
+            model.core.rating?.let { rating -> launch { repeatOnLifecycle(Lifecycle.State.STARTED) { offerRating(rating) } } }
             setContent {
                 CompositionLocalProvider(LocalGlassBlur provides blur, LocalGlassTuning provides glassTuning) {
                     AppShell(model.player, model.core.library, model.settings, model.shell, model.dictionaries, model.core.updates, model.core.checks, model.core.crashes)
@@ -184,6 +193,45 @@ class MainActivity : ComponentActivity() {
         try {
             nativeStorageGranted()
         } catch (_: UnsatisfiedLinkError) {
+        }
+    }
+
+    /** Touches and keys so far: whether someone is busy with the screen ([offerRating]). */
+    private var touches = 0
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        touches++
+    }
+
+    /**
+     * While the screens are in sight: Google Play's rating window, when its time has come
+     * ([RatingAsk]) and the listener arrives at the Library tab (opens the app there, or comes
+     * from another tab) and leaves it alone for a moment. Never over the player, nor into the
+     * middle of choosing something: then it waits for the next arrival.
+     */
+    private suspend fun offerRating(rating: RatingAsk) {
+        val shell = model.shell
+        rating.opened()
+        try {
+            snapshotFlow { shell.tab == Tab.Library }.collectLatest { arrived ->
+                if (!arrived || !rating.due) return@collectLatest
+                val before = touches
+                fun calm() = touches == before && rating.due && shell.restsInLibrary && !model.player.loading && !model.player.troubled &&
+                    model.core.crashes.report == null && !model.core.updates.noticeShown && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                    // (Not under the notification shade, a menu, or beside another app being used.)
+                    hasWindowFocus()
+                delay(RATING_CALM_MS)
+                if (!calm()) return@collectLatest
+                val open = withTimeoutOrNull(RATING_WAIT_MS) { StoreReview.prepare(this@MainActivity) } ?: return@collectLatest rating.refused()
+                if (!calm()) return@collectLatest
+                // (First: the window may outlive this screen, or the process end under it.)
+                rating.asked()
+                android.util.Log.i(App.TAG, "rating: Google Play is asked to show its window")
+                open(this@MainActivity)
+            }
+        } finally {
+            rating.hidden()
         }
     }
 

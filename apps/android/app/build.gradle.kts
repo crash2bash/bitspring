@@ -133,6 +133,9 @@ android {
     sourceSets {
         // The Kotlin half of the core's door (Native, CoreException) lives beside its Rust half.
         getByName("main").kotlin.srcDir(rootProject.file("../../crates/android/kotlin"))
+        // StoreReview: Google Play's rating window in the play flavor (src/play), a stand-in without
+        // Google's library in the other two.
+        for (flavor in listOf("site", "forum")) getByName(flavor).kotlin.srcDir("src/noreview/java")
     }
 
     buildFeatures {
@@ -324,6 +327,7 @@ dependencies {
     implementation(libs.coil.compose)
     "siteImplementation"(libs.coil.network.okhttp)
     "forumImplementation"(libs.coil.network.okhttp)
+    "playImplementation"(libs.play.review)
     implementation(libs.haze)
     testImplementation(libs.junit)
 }

@@ -9,6 +9,7 @@ coreKtx = "1.19.1"
 serialization = "1.9.0"
 coil = "3.4.0"
 haze = "1.7.3"
+playReview = "2.0.2"
 
 [libraries]
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
@@ -26,6 +27,7 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
+play-review = { module = "com.google.android.play:review", version.ref = "playReview" }
 junit = { module = "junit:junit", version = "4.13.2" }
 
 [plugins]

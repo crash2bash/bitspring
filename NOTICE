@@ -4,6 +4,24 @@ BitSpring copyright and license notices
 BitSpring player is licensed under the GNU General Public License,
 version 3 only. See LICENSE.
 
+Additional permission under GNU GPL version 3 section 7
+-------------------------------------------------------
+
+If you modify BitSpring player, or any covered work, by linking or combining it
+with Google's Play In-App Review library (com.google.android.play:review) and the
+Google libraries it needs (com.google.android.play:core-common,
+com.google.android.gms:play-services-basement and
+com.google.android.gms:play-services-tasks), or modified versions of them,
+containing parts covered by the Play Core Software Development Kit Terms of
+Service or the Android Software Development Kit License, the copyright holder of
+BitSpring player grants you additional permission to convey the resulting work.
+The Corresponding Source for a non-source form of such a combination need not
+include the source code of those libraries.
+
+Only the Google Play build of the Android app contains them. This permission is
+given for the parts of BitSpring player whose copyright Oleksandr Hurov holds;
+the parts by others, named below, stay under their own licenses.
+
 BitSpring material previously distributed under the MIT License
 -----------------------------------------------------------
 
