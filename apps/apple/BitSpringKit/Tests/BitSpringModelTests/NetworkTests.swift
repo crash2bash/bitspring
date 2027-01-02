@@ -3,6 +3,7 @@
 // form opens; a wrong one is said there; the right one opens it), a server forgotten, the paths
 // that are no files, and the section's words in every language.
 
+import BitSpringCore
 import Foundation
 import Testing
 
@@ -30,6 +31,27 @@ private func walk(_ network: NetworkStore, into title: String) async throws {
 private func settle(_ network: NetworkStore, _ act: () -> Void) async {
     act()
     for _ in 0..<300 where network.loading { try? await Task.sleep(for: .milliseconds(10)) }
+}
+
+/// The stand-in core, with a file that turns up in every folder of a server once `add` is called.
+private actor GrowingFolders: Backend {
+    static let added = NetEntry(kind: "track", id: "smb://nas.local/Music/New Song.flac", title: "New Song")
+
+    private let inner: FakeBackend
+    private var grown = false
+
+    init(_ inner: FakeBackend) { self.inner = inner }
+
+    func add() { grown = true }
+
+    func invoke(_ command: String, argsJSON: String) async throws -> Data {
+        let answer = try await inner.invoke(command, argsJSON: argsJSON)
+        guard grown, command == "network_browse" else { return answer }
+        let entries = try JSONDecoder().decode([NetEntry].self, from: answer)
+        return try JSONEncoder().encode(entries + [Self.added])
+    }
+
+    nonisolated var events: AsyncStream<CoreEvent> { inner.events }
 }
 
 @MainActor
@@ -83,6 +105,30 @@ private func settle(_ network: NetworkStore, _ act: () -> Void) async {
         #expect(network.place?.atTop == true)
         network.close()
         #expect(network.place == nil)
+    }
+
+    @Test func aFolderListedAgainShowsAFileAddedSince() async throws {
+        let fake = FakeBackend(scene: .network, platform: .mac)
+        fake.quick = true
+        let backend = GrowingFolders(fake)
+        let api = PlayerApi(backend: backend)
+        let settings = UiSettings(values: [:])
+        let network = NetworkStore(api: api, settings: settings, player: PlayerStore(api: api, settings: settings, platform: .mac))
+        await network.open().value
+        let nas = try #require(network.servers.first { $0.id == "smb://nas.local" })
+        await settle(network) { network.open(nas) }
+        try await walk(network, into: "Music")
+        let before = try #require(network.entries)
+
+        // Opened again it is as listed before; reloaded, it is asked for.
+        await backend.add()
+        await settle(network) { network.back() }
+        try await walk(network, into: "Music")
+        #expect(network.entries == before)
+        await network.reload().value
+        #expect(network.entries == before + [GrowingFolders.added])
+        #expect(network.place?.title == "Music")
+        #expect(!network.loading)
     }
 
     @Test func aMediaServersTracksInTheOrderChosen() async throws {
