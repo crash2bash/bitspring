@@ -6,11 +6,11 @@
 //! multichannel one instead.
 
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
-use scarletbook::{Area, Disc, Slot};
+use scarletbook::{Area, Disc, SeekPolicy, Slot, SpeculativeOptions};
 
 use crate::decode::TrackMeta;
 use crate::library::TrackInfo;
@@ -39,13 +39,20 @@ pub fn track_path(image: &Path, number: u8) -> String {
     format!("{}{MARK}{number}", image.to_string_lossy())
 }
 
+fn open_file(image: &str) -> Result<File> {
+    File::open(image).with_context(|| format!("open {image}"))
+}
+
 fn open(image: &str) -> Result<Disc<BufReader<File>>> {
-    let f = File::open(image).with_context(|| format!("open {image}"))?;
-    Disc::open(BufReader::new(f)).map_err(|e| anyhow!("SACD image: {e}"))
+    open_disc(open_file(image)?)
+}
+
+fn open_disc<R: Read + Seek>(image: R) -> Result<Disc<BufReader<R>>> {
+    Disc::open(BufReader::new(image)).map_err(|e| anyhow!("SACD image: {e}"))
 }
 
 /// The area we play: stereo when the disc has one.
-fn area(disc: &Disc<BufReader<File>>) -> Result<&Area> {
+fn area<R: Read + Seek>(disc: &Disc<R>) -> Result<&Area> {
     let areas = &disc.toc().areas;
     areas
         .iter()
@@ -128,10 +135,18 @@ pub fn probe(path: &str) -> Result<TrackHead> {
 }
 
 /// Read a track's DSD from byte `from` of each channel (a multiple of [`FRAME_BYTES`]), as
-/// per-channel runs (MSB = oldest bit). `sink` returns false to stop.
-pub fn read_bitstream(path: &str, from: u64, mut sink: impl FnMut(&[Vec<u8>]) -> bool) -> Result<()> {
+/// per-channel runs (MSB = oldest bit). `sink` returns false to stop. `wanted` is asked before
+/// every read of the image, the ones that look for the track's start included: once it says
+/// false, reading ends there, with an error (what was read is not the whole track, and must
+/// not be measured as if it were).
+pub fn read_bitstream(path: &str, from: u64, wanted: impl Fn() -> bool, sink: impl FnMut(&[Vec<u8>]) -> bool) -> Result<()> {
     let (image, Some(n)) = split(path) else { return Err(anyhow!("not a SACD track")) };
-    let mut disc = open(image)?;
+    let image = WhileWanted { inner: open_file(image)?, wanted: &wanted };
+    read_track(image, n, from, sink)
+}
+
+fn read_track<R: Read + Seek>(image: R, n: u8, from: u64, mut sink: impl FnMut(&[Vec<u8>]) -> bool) -> Result<()> {
+    let mut disc = open_disc(image)?;
     let (slot, first, end, ch) = {
         let area = area(&disc)?;
         let t = area.tracks.iter().find(|t| t.number == n).ok_or_else(|| anyhow!("SACD image has no track {n}"))?;
@@ -140,6 +155,7 @@ pub fn read_bitstream(path: &str, from: u64, mut sink: impl FnMut(&[Vec<u8>]) ->
     if first >= end {
         return Ok(());
     }
+    disc.set_seek_policy(slot, seek_policy()).map_err(|e| anyhow!("SACD: {e}"))?;
     let mut out: Vec<Vec<u8>> = vec![Vec::with_capacity(FRAME_BYTES as usize); ch];
     for frame in disc.range_audio(slot, first, end).map_err(|e| anyhow!("SACD: {e}"))? {
         let frame = frame.map_err(|e| anyhow!("SACD: {e}"))?;
@@ -154,9 +170,42 @@ pub fn read_bitstream(path: &str, from: u64, mut sink: impl FnMut(&[Vec<u8>]) ->
     Ok(())
 }
 
+/// Search for a track's first frame instead of reading all the audio before it, which for the
+/// last track of a disc is over a gigabyte (half a minute from a NAS). The frames are the same
+/// ones on any disc whose frame numbers only go up, as on every well-formed one; where the
+/// layout or the numbers the search sees say otherwise, the disc is read from its start.
+fn seek_policy() -> SeekPolicy {
+    SeekPolicy::Speculative(SpeculativeOptions::new().with_exact_when_suspect(true))
+}
+
+/// A reader that fails once `wanted` says false, so that a long read ends with the interest
+/// in it.
+struct WhileWanted<'a, R, W> {
+    inner: R,
+    wanted: &'a W,
+}
+
+impl<R: Read, W: Fn() -> bool> Read for WhileWanted<'_, R, W> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if !(self.wanted)() {
+            // (Not `Interrupted`: that one is tried again.)
+            return Err(io::Error::other("no longer wanted"));
+        }
+        self.inner.read(buf)
+    }
+}
+
+impl<R: Seek, W> Seek for WhileWanted<'_, R, W> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.inner.seek(pos)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use std::io::Cursor;
 
     // A synthetic disc image, after the builder in scarletbook's own tests
     // (tests/common/mod.rs, MIT OR Apache-2.0): a master TOC, a 2-channel area TOC with
@@ -297,7 +346,7 @@ mod tests {
 
         let read = |path: &str, from: u64| {
             let mut got: Vec<Vec<u8>> = vec![Vec::new(); 2];
-            read_bitstream(path, from, |runs| {
+            read_bitstream(path, from, || true, |runs| {
                 for (g, r) in got.iter_mut().zip(runs) {
                     g.extend_from_slice(r);
                 }
@@ -318,6 +367,96 @@ mod tests {
 
         let head = crate::dsd::probe(Path::new(&tracks[0].path)).unwrap();
         assert_eq!((head.rate, head.channels, head.samples), (2_822_400, 2, 4 * FRAME_BYTES * 8));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Counts the bytes read from what it wraps.
+    struct Counted<'a, R>(R, &'a Cell<usize>);
+
+    impl<R: Read> Read for Counted<'_, R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1.set(self.1.get() + n);
+            Ok(n)
+        }
+    }
+
+    impl<R: Seek> Seek for Counted<'_, R> {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            self.0.seek(pos)
+        }
+    }
+
+    /// A disc with 9 MB of audio, long enough for a search: track two starts 8 MB in.
+    fn long_disc() -> Vec<u8> {
+        let frames: Vec<(u32, Vec<u8>)> = (0..900).map(|n| (n, frame(n))).collect();
+        image(&[(0, 800), (800, 100)], &frames)
+    }
+
+    /// The first channel of the first `frames` frames of `track` from its frame `from` on, and
+    /// the bytes read from the image for them.
+    fn first_frames(img: &[u8], track: u8, from: u32, frames: usize) -> (Vec<u8>, usize) {
+        let (bytes, mut got, mut left) = (Cell::new(0), Vec::new(), frames);
+        read_track(Counted(Cursor::new(img), &bytes), track, from as u64 * FRAME_BYTES, |runs| {
+            got.extend_from_slice(&runs[0]);
+            left -= 1;
+            left > 0
+        })
+        .unwrap();
+        (got, bytes.get())
+    }
+
+    #[test]
+    fn a_late_track_starts_without_reading_the_audio_before_it() {
+        let img = long_disc();
+        for (track, start, from) in [(1, 0, 0), (1, 0, 399), (1, 0, 799), (2, 800, 0), (2, 800, 1), (2, 800, 57), (2, 800, 99)] {
+            let (got, bytes) = first_frames(&img, track, from, 1);
+            assert!(got == channel(start + from, 0), "track {track} from frame {from}");
+            // (An area's start is read as before when it is near: 4 MB at most.)
+            if start + from >= 799 {
+                assert!(bytes < 1 << 20, "track {track} from frame {from}: {bytes} bytes read");
+            }
+        }
+        let (got, _) = first_frames(&img, 2, 0, 100);
+        assert!(got == (800..900).flat_map(|n| channel(n, 0)).collect::<Vec<u8>>());
+    }
+
+    #[test]
+    fn a_disc_with_a_doubtful_layout_is_read_from_its_start() {
+        let mut img = long_disc();
+        // Its audio is said to run on past the end of the image.
+        let end = AREA_TOC_LSN * S + 76;
+        let last = u32::from_be_bytes(img[end..end + 4].try_into().unwrap());
+        put32(&mut img, end, last + 1000);
+        let (got, bytes) = first_frames(&img, 2, 0, 1);
+        assert!(got == channel(800, 0));
+        assert!(bytes > 7 << 20, "only {bytes} bytes read");
+    }
+
+    #[test]
+    fn a_track_nobody_wants_any_more_is_not_read_on() {
+        let img = long_disc();
+        let (bytes, asked) = (Cell::new(0), Cell::new(0));
+        // Let go once the disc is open and the search has begun.
+        let wanted = || {
+            asked.set(asked.get() + 1);
+            bytes.get() < 200_000
+        };
+        let image = WhileWanted { inner: Counted(Cursor::new(&img[..]), &bytes), wanted: &wanted };
+        let mut frames = 0;
+        let r = read_track(image, 1, 0, |_| {
+            frames += 1;
+            true
+        });
+        assert!(r.is_err() && frames < 100, "{frames} frames");
+        assert!(bytes.get() < 1 << 20, "{} bytes read", bytes.get());
+
+        let dir = std::env::temp_dir().join(format!("bitspring-sacd-unwanted-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let iso = dir.join("Disc.iso");
+        std::fs::write(&iso, &img).unwrap();
+        let r = read_bitstream(&track_path(&iso, 2), 0, || false, |_| panic!("a frame of a track nobody wants"));
+        assert!(r.is_err(), "an unfinished read passed for a whole one");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
