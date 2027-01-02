@@ -26,6 +26,21 @@ struct Persisted {
     folder_covers: HashMap<String, FolderCover>,
 }
 
+impl Persisted {
+    /// The index as it is once the app's folder is at `documents`: an iPhone moves it on updates
+    /// and restores, and the tracks go with it (as the marks and the playlists do). Otherwise
+    /// every folder would show on its own until the scan is through, nothing in the library
+    /// would play until then, and the scan would read every file again.
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    fn moved_to(mut self, documents: &Path) -> Self {
+        for t in &mut self.tracks {
+            t.path = crate::folders::rebase(&t.path, documents);
+        }
+        crate::folders::rebase_keys(&mut self.folder_covers, documents);
+        self
+    }
+}
+
 /// What the last scan saw of an album folder: its time then, and whether a cover picture
 /// (`folder_image`) was in it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -271,7 +286,13 @@ impl Library {
     /// Load the saved index, then refresh it in the background (new or changed files only).
     pub fn load(app: &AppHandle) -> Self {
         let lib = Library::default();
-        if let Some(saved) = index_path(app).and_then(|p| hifi_engine::store::load_json::<Persisted>(&p)) {
+        let saved = index_path(app).and_then(|p| hifi_engine::store::load_json::<Persisted>(&p));
+        #[cfg(target_os = "ios")]
+        let saved = match phone_music_dirs(app).first() {
+            Some(documents) => saved.map(|s| s.moved_to(Path::new(documents))),
+            None => saved,
+        };
+        if let Some(saved) = saved {
             let mut g = lib.0.lock().unwrap();
             g.albums = Arc::new(group_albums(&saved.tracks));
             g.tracks = Arc::new(saved.tracks);
@@ -1097,6 +1118,53 @@ mod tests {
         art[0].has_cover = true;
         assert!(!folder_covers(&group_albums(&art), &art, &HashMap::new()).contains_key(&key(&with)));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An iPhone's index saved before an update moved the app's folder: its tracks (a CUE
+    /// sheet's and an archive's too) and its folders' covers are where the music is now, in one
+    /// library folder, and the scan finds the files it knows.
+    #[cfg(unix)]
+    #[test]
+    fn an_index_follows_the_iphone_app_folder() {
+        let (was, now) = ("/var/mobile/Containers/Data/Application/OLD-ID/Documents", "/var/mobile/Containers/Data/Application/NEW-ID/Documents");
+        let track = |path: String| TrackInfo {
+            path,
+            title: "One".into(),
+            artist: Some("X".into()),
+            album_artist: None,
+            album: Some("Y".into()),
+            genre: None,
+            year: None,
+            track_number: None,
+            disc_number: None,
+            duration: 1.0,
+            sample_rate: 44_100,
+            bits: Some(16),
+            channels: 2,
+            format: "FLAC".into(),
+            lossless: true,
+            has_cover: true,
+            size: 7,
+            mtime: 9,
+            scanner: library::SCANNER,
+        };
+        let names = ["Музыка/1.flac", "Rip/Image.flac#cue:0-300", "Box.zip/Disc 1/01.flac"];
+        let index = |at: &str| Persisted {
+            folders: vec![at.to_string()],
+            tracks: names.iter().map(|n| track(format!("{at}/{n}"))).collect(),
+            folder_covers: HashMap::from([(format!("{at}/Музыка"), FolderCover { mtime: 5, has: true })]),
+            ..Default::default()
+        };
+        let paths = |p: &Persisted| p.tracks.iter().map(|t| t.path.clone()).collect::<Vec<_>>();
+        let here = index(now);
+        let moved = index(was).moved_to(Path::new(now));
+        assert_eq!(paths(&moved), paths(&here));
+        assert_eq!(moved.folder_covers, here.folder_covers);
+        // (What the scan knows a file by, beside its path.)
+        assert!(moved.tracks.iter().all(|t| (t.size, t.mtime) == (7, 9)));
+        assert!(group_albums(&moved.tracks)[0].cover_track.as_deref().is_some_and(|c| c.starts_with(now)));
+        // Nothing has moved: the index stays as it was.
+        assert_eq!(paths(&index(now).moved_to(Path::new(now))), paths(&here));
     }
 
     /// An index saved before folder covers were kept still loads (none known until the scan).
